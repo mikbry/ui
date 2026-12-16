@@ -76,9 +76,10 @@ pub mod prelude {
         ContextMenu, DirectionProvider, Empty, HoverCard, Image, ImageFit, ImageSource, InputGroup,
         InputGroupAlign, InputOtp, InputOtpKey, Item, ItemGroup, ItemMedia, ItemSize, ItemVariant,
         Kbd, KbdGroup, Label, MenuList, Menubar, MenubarMenu, MenubarSelection, Mikui, Pagination,
-        Progress, RadioGroup, ScrollArea, SegmentedSelect, Select as SelectComponent, Separator,
-        SeparatorOrientation, Skeleton, Slider, Spinner, Table, TableCell, TableRow, Tabs, Text,
-        TextField, Textarea, TextureHandle, Toggle, Tooltip, View,
+        Progress, RadioGroup, ScrollArea, SegmentedSelect, Select as SelectComponent, SelectOption,
+        Separator, SeparatorOrientation, Skeleton, Slider, Spinner, Table, TableCell, TableRow,
+        Tabs, Text, TextField, Textarea, TextureHandle, Toggle, ToggleGroup, ToggleGroupItem,
+        Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -104,7 +105,8 @@ pub mod prelude {
         Select, Select as HeadlessSelect, SelectBuilder, Sheet, Sidebar, SidebarMode, SidebarSide,
         Slider as HeadlessSlider, SliderBuilder, Tabs as HeadlessTabs, TabsBuilder,
         Text as HeadlessText, TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight,
-        TextareaEditState, Toggle as HeadlessToggle, ToggleBuilder, TooltipState,
+        TextareaEditState, Toggle as HeadlessToggle, ToggleBuilder, ToggleGroupMode,
+        ToggleGroupState, ToggleItemState, TooltipState,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored

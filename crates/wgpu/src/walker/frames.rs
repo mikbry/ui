@@ -8,8 +8,9 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Chart/Spinner
-//! and the retained Sidebar, Menubar and Navigation Menu with zero rotation.
+//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Chart/Spinner
+//! plus named images and the retained Sidebar, Menubar and Navigation Menu
+//! with zero rotation.
 //! Other renderers may introduce scopes. They and all rotations fail closed,
 //! including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
@@ -49,6 +50,8 @@ pub struct FrameSnapshot {
     combobox_geometry: bool,
     navigation_geometry: bool,
     checkbox_geometry: bool,
+    toggle_geometry: [bool; 2],
+    slider_geometry: bool,
     progress_geometry: bool,
     chart_geometry: bool,
     menubar_geometry: bool,
@@ -84,6 +87,8 @@ impl FrameSnapshot {
             combobox_geometry: registry.combobox_geometry,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
+            toggle_geometry: registry.toggle_geometry,
+            slider_geometry: registry.slider_geometry,
             progress_geometry: registry.progress_geometry,
             chart_geometry: registry.chart_geometry,
             menubar_geometry,
@@ -151,19 +156,30 @@ impl FrameSnapshot {
             let supported_leaf = node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, props }
                     if ((type_name == "checkbox" && self.checkbox_geometry)
+                        || (type_name == "slider" && self.slider_geometry)
                         || (type_name == "progress" && self.progress_geometry)
                         || (type_name == "chart" && self.chart_geometry))
                         && props.is_object() && !props["x"].is_number() && !props["y"].is_number());
             let menubar = self.menubar_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == mikui_core::components::menubar::TYPE_NAME);
+            let supported_toggle = matches!(&node.kind, NodeKind::Custom {type_name,..}
+                if (type_name=="toggle_group" && self.toggle_geometry[0])
+                || (type_name=="toggle_button" && self.toggle_geometry[1] && node.children.is_empty()));
             // The arc rotates inside a fixed square. Only the leaf box
             // contributes a frame, independent of the current phase.
             let supported_spinner = self.spinner_geometry
                 && node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. }
                     if type_name == mikui_core::components::Spinner::TYPE_NAME);
+            // Avatar fit changes UVs inside the same layout box. Unnamed
+            // images retain the existing unsupported-frame behavior.
+            let named_image = node.children.is_empty()
+                && matches!(&node.kind, NodeKind::Image(img)
+                    if img.alt.as_deref().is_some_and(|alt| !alt.is_empty()));
             if !panel
+                && !named_image
                 && !supported_spinner
+                && !supported_toggle
                 && !menubar
                 && !supported_navigation
                 && !supported_leaf

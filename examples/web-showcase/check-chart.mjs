@@ -27,7 +27,7 @@ export async function checkChart({ evaluate, send, origin }) {
     link.closest('.mikui-navigation-item').querySelector('button').focus();
   `);
   await key('Enter');
-  for (let i = 0; i < 10 && !await evaluate('document.activeElement === link'); i++) await key('Tab');
+  for (let i = 0; i < 24 && !await evaluate('document.activeElement === link'); i++) await key('Tab');
   assert(await evaluate('document.activeElement === link'));
   await key('Enter');
   await key('Tab');

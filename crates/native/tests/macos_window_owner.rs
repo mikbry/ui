@@ -832,6 +832,51 @@ mod appkit {
             ));
         }
         combo.pressable = false;
+
+        // Typed buttons share a publication with the editor without taking
+        // over its disclosure role or its native focus handling.
+        use mikui_native::appkit::AccessibilityValue::{Combobox, Radio, ToggleButton};
+        for value in [Radio(true), ToggleButton(false)] {
+            assert!(!attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![combo.clone()],
+                None,
+                [(4, value)].into(),
+            ));
+        }
+        let toggle = node(5, None, AccessibilityRole::Button, "Bold", true);
+        let radio = node(6, None, AccessibilityRole::Button, "Right", true);
+        for pressed in [false, true] {
+            attachment.invalidate();
+            assert!(attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![toggle.clone(), combo.clone(), radio.clone()],
+                Some(4),
+                [
+                    (4, Combobox),
+                    (5, ToggleButton(pressed)),
+                    (6, Radio(!pressed))
+                ]
+                .into(),
+            ));
+            let children = query::<Id>(view, c"accessibilityChildren");
+            for (selector, role, expected) in [
+                (c"firstObject", c"AXButton", pressed),
+                (c"lastObject", c"AXRadioButton", !pressed),
+            ] {
+                let button = query::<Id>(children, selector);
+                let actual = query::<Id>(button, c"accessibilityRole");
+                assert_eq!(CStr::from_ptr(query(actual, c"UTF8String")), role);
+                let value = query::<Id>(button, c"accessibilityValue");
+                assert!(!value.is_null());
+                assert_eq!(query::<Bool>(value, c"boolValue"), Bool::from(expected));
+                assert_eq!(
+                    query::<Bool>(button, c"isAccessibilityFocused"),
+                    Bool::from(false)
+                );
+            }
+        }
+        attachment.invalidate();
         // A single editor cannot also publish a checkbox value.
         assert!(!attachment.publish_with_roles(
             attachment.generation().unwrap(),

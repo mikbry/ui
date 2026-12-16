@@ -2,7 +2,7 @@ use super::input::AppKitInputSessionId;
 use super::{
     assert_main_thread, class, class_addMethod, from_objc_bool, ns_string, objc_allocateClassPair,
     objc_msgSend, objc_registerClassPair, sel, send0, send0_rect, send1, shared_application,
-    to_objc_bool, AutoreleasePool, Id, NSRect, ObjcBool, Sel,
+    string_from_ns_string, to_objc_bool, AutoreleasePool, Id, NSRect, ObjcBool, Sel,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -43,7 +43,9 @@ struct Size {
 }
 
 const WINDOW_STYLE: usize = 1 | 2 | 4 | 8; // titled, closable, miniaturizable, resizable
-                                           // AppKit documents a 10,000-point WindowServer size limit for setContentSize:.
+const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15; // NSWindowStyleMaskFullSizeContentView
+const TITLE_HIDDEN: isize = 1; // NSWindowTitleHidden
+                               // AppKit documents a 10,000-point WindowServer size limit for setContentSize:.
 const MAX_FRAME_SIZE: f64 = 10_000.0;
 // Keep both frame corners in a conservative range of screen coordinates.
 const MAX_FRAME_COORDINATE: f64 = 32_767.0;
@@ -204,6 +206,27 @@ pub struct WindowMetrics {
     pub in_live_resize: bool,
 }
 
+/// Title-bar presentation for an owned [`AppKitWindow`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AppKitWindowChrome {
+    /// The standard opaque title bar above the content.
+    #[default]
+    Standard,
+    /// Content extends under a transparent title bar with no title text.
+    /// AppKit keeps the native close, minimize and zoom buttons, so
+    /// dragging, full screen and the window menu behave as usual.
+    Compact,
+}
+
+impl AppKitWindowChrome {
+    fn style(self) -> usize {
+        match self {
+            Self::Standard => WINDOW_STYLE,
+            Self::Compact => WINDOW_STYLE | FULL_SIZE_CONTENT_VIEW,
+        }
+    }
+}
+
 /// An owned, initially hidden AppKit window with a stable content view.
 ///
 /// Create and use the window on the macOS main thread. The host controls
@@ -260,7 +283,22 @@ impl AppKitWindow {
     /// sizes, or if AppKit fails to create the window. The decorated frame
     /// dimensions must be at most 10,000 points and both corners must be
     /// within ±32,767 points on each axis.
-    pub fn new(title: &str, [x, y]: [f64; 2], content_size: [f64; 2]) -> Self {
+    pub fn new(title: &str, origin: [f64; 2], content_size: [f64; 2]) -> Self {
+        Self::with_chrome(title, origin, content_size, AppKitWindowChrome::Standard)
+    }
+
+    /// Create a window like [`Self::new`] with the requested title-bar chrome.
+    ///
+    /// # Panics
+    ///
+    /// Panics under the same conditions as [`Self::new`].
+    pub fn with_chrome(
+        title: &str,
+        [x, y]: [f64; 2],
+        content_size: [f64; 2],
+        chrome: AppKitWindowChrome,
+    ) -> Self {
+        let style = chrome.style();
         let [width, height] = content_size;
         let content_rect = NSRect {
             x,
@@ -274,7 +312,7 @@ impl AppKitWindow {
         unsafe {
             shared_application();
             let window_class = keys::window_class();
-            check_frame(initial_frame_rect(window_class, content_rect));
+            check_frame(initial_frame_rect(window_class, content_rect, style));
             let observer_class = observer_class();
             let allocated: Id = send0(window_class, sel("alloc"));
             let init: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, ObjcBool) -> Id =
@@ -283,7 +321,7 @@ impl AppKitWindow {
                 allocated,
                 sel("initWithContentRect:styleMask:backing:defer:"),
                 content_rect,
-                WINDOW_STYLE,
+                style,
                 2, // NSBackingStoreBuffered
                 to_objc_bool(false),
             );
@@ -300,7 +338,32 @@ impl AppKitWindow {
                 panic!("AppKit window has no content view");
             };
             send0::<Id>(content.as_ptr(), sel("retain"));
+            // Report the pointer leaving the content view while the window
+            // stays key: AppKit sends no coordinate outside the view for it.
+            // MouseEnteredAndExited | ActiveInActiveApp | InVisibleRect.
+            let tracking: unsafe extern "C" fn(Id, Sel, NSRect, usize, Id, Id) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let area = tracking(
+                send0(class("NSTrackingArea"), sel("alloc")),
+                sel("initWithRect:options:owner:userInfo:"),
+                NSRect::default(),
+                0x01 | 0x40 | 0x200,
+                content.as_ptr(),
+                ptr::null_mut(),
+            );
+            if !area.is_null() {
+                send1::<_, ()>(content.as_ptr(), sel("addTrackingArea:"), area);
+                send0::<()>(area, sel("release"));
+            }
             send1::<_, ()>(window.as_ptr(), sel("setTitle:"), ns_string(title));
+            if chrome == AppKitWindowChrome::Compact {
+                send1::<_, ()>(
+                    window.as_ptr(),
+                    sel("setTitlebarAppearsTransparent:"),
+                    to_objc_bool(true),
+                );
+                send1::<_, ()>(window.as_ptr(), sel("setTitleVisibility:"), TITLE_HIDDEN);
+            }
 
             let events = Rc::new(Events::default());
             WINDOW_EVENTS
@@ -374,6 +437,21 @@ impl AppKitWindow {
     /// Whether the window has closed, including through AppKit's close button.
     pub fn is_closed(&self) -> bool {
         self.events.closed.get()
+    }
+
+    /// Whether the window's effective appearance is a dark variant, so a
+    /// host can follow the system light/dark setting. Read it on the main
+    /// thread when AppKit reports an appearance change or before a frame.
+    pub fn prefers_dark(&self) -> bool {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            let appearance: Id = send0(self.window.as_ptr(), sel("effectiveAppearance"));
+            if appearance.is_null() {
+                return false;
+            }
+            let name: Id = send0(appearance, sel("name"));
+            !name.is_null() && string_from_ns_string(name).contains("Dark")
+        }
     }
 
     /// Whether AppKit reports no visible part of the window, including
@@ -531,13 +609,13 @@ unsafe fn send1_rect(receiver: Id, selector: Sel, rect: NSRect) -> NSRect {
     }
 }
 
-unsafe fn initial_frame_rect(window_class: Id, content: NSRect) -> NSRect {
+unsafe fn initial_frame_rect(window_class: Id, content: NSRect, style: usize) -> NSRect {
     let selector = sel("frameRectForContentRect:styleMask:");
     #[cfg(target_arch = "aarch64")]
     {
         let call: unsafe extern "C" fn(Id, Sel, NSRect, usize) -> NSRect =
             std::mem::transmute(objc_msgSend as *const ());
-        call(window_class, selector, content, WINDOW_STYLE)
+        call(window_class, selector, content, style)
     }
     #[cfg(target_arch = "x86_64")]
     {
@@ -547,13 +625,23 @@ unsafe fn initial_frame_rect(window_class: Id, content: NSRect) -> NSRect {
         let call: unsafe extern "C" fn(*mut NSRect, Id, Sel, NSRect, usize) =
             std::mem::transmute(objc_msgSend_stret as *const ());
         let mut result = std::mem::MaybeUninit::uninit();
-        call(
-            result.as_mut_ptr(),
-            window_class,
-            selector,
-            content,
-            WINDOW_STYLE,
-        );
+        call(result.as_mut_ptr(), window_class, selector, content, style);
         result.assume_init()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_chrome_keeps_native_buttons_and_resizing() {
+        assert_eq!(AppKitWindowChrome::default(), AppKitWindowChrome::Standard);
+        assert_eq!(AppKitWindowChrome::Standard.style(), WINDOW_STYLE);
+        let compact = AppKitWindowChrome::Compact.style();
+        // Titled, closable, miniaturizable and resizable stay set, so the
+        // traffic lights, zoom, full screen and title-bar drag are native.
+        assert_eq!(compact & WINDOW_STYLE, WINDOW_STYLE);
+        assert_eq!(compact & FULL_SIZE_CONTENT_VIEW, FULL_SIZE_CONTENT_VIEW);
     }
 }

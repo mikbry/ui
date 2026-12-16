@@ -85,6 +85,26 @@ export async function checkItem({ evaluate, send, origin }) {
   assert(await evaluate('document.activeElement === buttons[2]'));
   await key(' ');
   assert.equal(await evaluate('report()'), 'Refresh (2)');
+  // Tab can focus the next preview before smooth scrolling reveals it.
+  await evaluate(`
+    window.trigger = document.querySelector('#hover-card-preview button');
+    buttons[2].scrollIntoView({block:'end', behavior:'instant'});
+  `);
+  assert(await evaluate('trigger.getBoundingClientRect().top >= innerHeight'));
+  await key('Tab');
+  assert(await evaluate('document.activeElement === trigger'));
+  await delay(900);
+  assert(await evaluate(`document.getElementById(trigger.getAttribute('aria-describedby'))
+    ?.matches('[data-slot=hover-card-content]')`), 'focused preview opens after scrolling');
+  // The second Hover Card profile precedes the Native Select.
+  await key('Tab');
+  await key('Tab');
+  assert(await evaluate('document.activeElement === document.querySelector("#native-select-example [name=fruit]")'));
+  // Shift+Tab back through both Hover Card profiles to the last Item button.
+  for (let i = 0; i < 3; i++) await key('Tab', 8);
+  await delay(400);
+  assert(await evaluate(`document.activeElement === buttons[2] &&
+    !trigger.hasAttribute('aria-describedby') && report() === 'Refresh (2)'`));
   await key('Tab', 8);
   assert(await evaluate('document.activeElement === buttons[0]'));
   for (const width of [1024, 360, 280]) {

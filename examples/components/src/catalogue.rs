@@ -13,7 +13,6 @@ pub struct Entry {
 
 enum Preview {
     Recipe(fn() -> View),
-    InputGroup,
     Resizable,
     DataTable,
     Item,
@@ -71,8 +70,16 @@ static GROUPS: &[Group] = &[
         entries: &[
             recipe!("button", "Button", buttons),
             recipe!("button-group", "Button Group", button_groups),
-            recipe!("toggle", "Toggle", toggles),
-            recipe!("toggle-group", "Toggle Group", toggle_groups),
+            Entry {
+                id: "toggle",
+                label: "Toggle",
+                preview: Preview::Recipe(showcase_common::toggles::toggle),
+            },
+            Entry {
+                id: "toggle-group",
+                label: "Toggle Group",
+                preview: Preview::Recipe(showcase_common::toggles::group),
+            },
             Entry {
                 id: "menubar",
                 label: "Menubar",
@@ -87,17 +94,28 @@ static GROUPS: &[Group] = &[
             Entry {
                 id: "input-group",
                 label: "Input Group",
-                preview: Preview::InputGroup,
+                preview: Preview::Recipe(|| {
+                    showcase_common::input_groups(|name| println!("Input Group: {name}"))
+                }),
             },
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),
             Entry {
+                id: "native-select",
+                label: "Native Select",
+                preview: Preview::Recipe(showcase_common::native_select_examples),
+            },
+            Entry {
                 id: "combobox",
                 label: "Combobox",
                 preview: Preview::Recipe(comboboxes),
             },
-            recipe!("slider", "Slider", sliders),
+            Entry {
+                id: "slider",
+                label: "Slider",
+                preview: Preview::Recipe(showcase_common::slider::recipe),
+            },
             recipe!("textarea", "Textarea", textareas),
         ],
     },
@@ -145,9 +163,19 @@ static GROUPS: &[Group] = &[
                 preview: Preview::Item,
             },
             Entry {
+                id: "hover-card",
+                label: "Hover Card",
+                preview: Preview::Recipe(showcase_common::hover_card::recipe),
+            },
+            Entry {
                 id: "typography",
                 label: "Typography",
                 preview: Preview::Recipe(showcase_common::typography::preview),
+            },
+            Entry {
+                id: "avatar",
+                label: "Avatar",
+                preview: Preview::Recipe(showcase_common::avatar::recipe),
             },
             Entry {
                 id: "chart",
@@ -197,64 +225,6 @@ pub fn listing() -> String {
     list
 }
 
-// The sidebar leaves less room than the standalone showcase. Reflow the
-// existing controls in place so resize preserves focus and edits.
-struct InputGroupPreview {
-    content: NodeId,
-    textarea: NodeId,
-}
-
-impl InputGroupPreview {
-    fn mount(core: &mut Mikui, content: NodeId) -> Result<Self, ClassParseError> {
-        use mikui_core::components::input_group::slot_parent;
-
-        let registry = core.registry().clone();
-        let tree = core.tree_mut();
-        let recipe = showcase_common::input_groups(|name| println!("Input Group: {name}"))
-            .lower_to_tree(tree, content, &registry)?;
-        let mut textarea = None;
-        let mut rows = Vec::new();
-        for node in tree.nodes() {
-            let Some((group, inline)) = slot_parent(tree, node) else {
-                continue;
-            };
-            if group.parent != Some(recipe) {
-                continue;
-            }
-            match &node.kind {
-                NodeKind::View(_) if !inline => rows.push(node.id),
-                NodeKind::Custom { type_name, .. } if type_name == "textarea" => {
-                    textarea = Some(node.id)
-                }
-                _ => {}
-            }
-        }
-        for row in rows {
-            tree.set_class(row, "flex flex-col sm:flex-row items-center gap-2")?;
-        }
-        let preview = Self {
-            content,
-            textarea: textarea.expect("draft editor in the Input Group recipe"),
-        };
-        preview.fit(core, true)?;
-        Ok(preview)
-    }
-
-    // Only direction and visibility support sm: overrides. The native
-    // textarea's fixed 240px default otherwise widens every sibling group.
-    fn fit(&self, core: &mut Mikui, narrow: bool) -> Result<(), ClassParseError> {
-        let (padding, area) = if narrow {
-            ("flex flex-col gap-6 p-1", "flex-1 w-20")
-        } else {
-            ("flex flex-col gap-6 p-8", "flex-1")
-        };
-        let tree = core.tree_mut();
-        tree.set_class(self.content, padding)?;
-        tree.set_class(self.textarea, area)?;
-        Ok(())
-    }
-}
-
 const PANES: &str = "flex flex-col sm:flex-row flex-1 h-0";
 
 pub struct Catalogue {
@@ -263,7 +233,6 @@ pub struct Catalogue {
     data_table: Option<crate::data_table::Preview>,
     item: Option<crate::item::Preview>,
     pub toast_mount: Option<NodeId>,
-    input_group: Option<InputGroupPreview>,
     send: Rc<dyn Fn(Event)>,
     navigation: Vec<(&'static Entry, NodeId)>,
     preview: Option<(&'static Entry, NodeId)>,
@@ -313,7 +282,6 @@ impl Catalogue {
                 data_table: None,
                 item: None,
                 toast_mount: None,
-                input_group: None,
                 send,
                 navigation,
                 preview: None,
@@ -331,15 +299,6 @@ impl Catalogue {
             }
         }
         Ok(())
-    }
-
-    pub fn fit_input_group(&self, app: &WgpuApp) {
-        if let Some(preview) = &self.input_group {
-            let narrow = app.scene().viewport.width < mikui_runtime::BREAKPOINT_SM_PX;
-            preview
-                .fit(&mut app.core().unwrap().borrow_mut(), narrow)
-                .expect("static preview classes");
-        }
     }
 
     pub fn select(
@@ -363,12 +322,12 @@ impl Catalogue {
                 .class("flex-1 h-0")
                 .lower_to_tree(tree, self.body, &registry)?;
             // Leave room for all four keycaps beside the fixed sidebar at 360px.
-            let class = if entry.id == "chart" {
-                "flex flex-col gap-3 p-2"
-            } else if entry.id == "kbd" {
-                "flex flex-col gap-6 px-2 py-8"
-            } else {
-                "flex flex-col gap-6 p-8"
+            let class = match entry.id {
+                // In a 240px stacked window the menu leaves 112px for both tracks and the title.
+                "slider" => "flex flex-col px-4 py-1",
+                "chart" => "flex flex-col gap-3 p-2",
+                "kbd" | "input-group" => "flex flex-col gap-6 px-2 py-8",
+                _ => "flex flex-col gap-6 p-8",
             };
             let content = tree.push_view(preview, class)?;
             // The typography document supplies its own top-level heading.
@@ -382,7 +341,6 @@ impl Catalogue {
         let mut data_table = None;
         let mut item = None;
         let mut toast_mount = None;
-        let mut input_group = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
                 // Discarded controls may read the owner when the builder drops.
@@ -401,9 +359,6 @@ impl Catalogue {
                     .map(|table| data_table = Some(table))
                     .map_err(Into::into)
             }
-            Preview::InputGroup => InputGroupPreview::mount(&mut core.borrow_mut(), content)
-                .map(|preview| input_group = Some(preview))
-                .map_err(Into::into),
             Preview::Resizable => crate::resizable::mount(app, content),
             Preview::Toast => {
                 let send = Rc::clone(&self.send);
@@ -429,7 +384,6 @@ impl Catalogue {
         self.data_table = data_table;
         self.item = item;
         self.toast_mount = toast_mount;
-        self.input_group = input_group;
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
             tree.remove_node(node);
@@ -593,7 +547,7 @@ mod tests {
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
-        // Both groups and Empty fit beside the menu here, but Item stacks below it.
+        // Button Group, Hover Card, Input Group and Empty fit beside the menu here, but Item stacks below it.
         app.set_surface_size(640, 240, 1.);
         catalogue
             .select(&mut app, find("button-group").unwrap())
@@ -601,16 +555,23 @@ mod tests {
         assert!(app.update_frame());
         for id in [
             "item",
+            "hover-card",
+            "item",
             "button-group",
             "item",
             "empty",
             "item",
+            "native-select",
+            "spinner",
+            "native-select",
             "input-group",
             "empty",
             "input-group",
             "typography",
             "input-group",
             "item",
+            "native-select",
+            "button-group",
         ] {
             let &(entry, button) = catalogue
                 .navigation
@@ -629,7 +590,6 @@ mod tests {
             };
             assert_eq!(next.id, id);
             assert!(catalogue.select(&mut app, next).unwrap());
-            catalogue.fit_input_group(&app);
             app.update_frame();
             assert_eq!(app.focused_node(), Some(button));
             let hit = app
@@ -641,6 +601,131 @@ mod tests {
             assert!(
                 hit.rect.origin.y >= clip.origin.y && hit.rect.height_end() <= clip.height_end()
             );
+        }
+    }
+
+    #[test]
+    fn empty_focus_ring_follows_tab_after_switching_previews() {
+        use mikui_wgpu::Primitive;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1280, 720, 1.0);
+        for id in ["native-select", "spinner", "empty"] {
+            catalogue.select(&mut app, find(id).unwrap()).unwrap();
+            assert!(app.update_frame());
+        }
+
+        let core = Rc::clone(app.core().unwrap());
+        let actions = ["New project", "Import"].map(|label| {
+            core.borrow()
+                .tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == label))
+                .unwrap()
+                .id
+        });
+        let hit = |app: &WgpuApp, id| {
+            let entry = app
+                .hit_test_entries()
+                .iter()
+                .find(|h| h.node == id)
+                .unwrap();
+            (entry.rect, entry.action.unwrap())
+        };
+        let check = |app: &WgpuApp, focused| {
+            assert_eq!(app.focused_node(), Some(focused));
+            for id in actions {
+                let (rect, _) = hit(app, id);
+                // The focus stroke surrounds the button's own chrome.
+                let ring = app.scene().primitives.iter().any(|p| {
+                    let Primitive::Quad(quad) = p else {
+                        return false;
+                    };
+                    quad.stroke.as_ref().is_some_and(|s| {
+                        s.width > 0.0 && s.color.a > 0.0 && quad.rect == rect.expand(s.width)
+                    })
+                });
+                assert_eq!(ring, id == focused, "focus ring on {id:?}");
+            }
+        };
+        assert!(app.focus_node(catalogue.preview.unwrap().1));
+        assert!(app.update_frame());
+        for id in actions {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            check(&app, id);
+            let (_, action) = hit(&app, id);
+            assert!(core.borrow().tree().actions().fire(action).is_dirty());
+        }
+        for width in [360, 320] {
+            app.set_surface_size(width, 720, 1.0);
+            assert!(app.update_frame());
+            crate::desktop::reveal_focus_after_resize(&mut app);
+            check(&app, actions[1]);
+        }
+        assert!(app.apply_tab_press(true));
+        assert!(app.update_frame());
+        check(&app, actions[0]);
+    }
+
+    #[test]
+    fn select_callbacks_are_reclaimed_on_failed_and_replaced_previews() {
+        use mikui_core::components::{Component, Select, SelectOption};
+
+        struct Unregistered;
+        impl Component for Unregistered {}
+
+        fn recipe() -> View {
+            View::new().child(
+                Select::native("Fruit")
+                    .item(SelectOption::new("apple", "Apple"))
+                    .item(SelectOption::new("plum", "Plum"))
+                    .on_value_change(|_| {}),
+            )
+        }
+        static VALID: Entry = Entry {
+            id: "valid",
+            label: "Valid",
+            preview: Preview::Recipe(recipe),
+        };
+        // Unknown CSS utilities are tolerated. An unregistered sibling
+        // produces a ClassParseError after the Select has been lowered.
+        static FAILED: Entry = Entry {
+            id: "failed",
+            label: "Failed",
+            preview: Preview::Recipe(|| recipe().child(Unregistered)),
+        };
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let core = Rc::clone(app.core().unwrap());
+        let initial_slots = core.borrow().tree().actions().len();
+        for _ in 0..5 {
+            catalogue.select(&mut app, &VALID).unwrap();
+            let action = {
+                let mut core = core.borrow_mut();
+                let tree = core.tree_mut();
+                let id = tree
+                    .nodes()
+                    .find_map(|node| match &node.kind {
+                        NodeKind::Custom { type_name, .. } if type_name == "select" => {
+                            Some(node.id)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                mikui_core::components::select::select(tree, id, 1).unwrap()
+            };
+            let error = catalogue.select(&mut app, &FAILED).unwrap_err();
+            assert!(error.is::<ClassParseError>());
+            assert!(core.borrow().tree().actions().fire(action).is_dirty());
+            catalogue
+                .select(&mut app, find("progress").unwrap())
+                .unwrap();
+            assert!(!core.borrow().tree().actions().contains(action));
+            // len counts allocated slots, including those available for reuse.
+            assert_eq!(core.borrow().tree().actions().len(), initial_slots + 4);
         }
     }
 
@@ -726,6 +811,106 @@ mod tests {
     }
 
     #[test]
+    fn toggle_previews_fit_below_and_beside_the_menu() {
+        use mikui_runtime::{access_semantics, AccessRole};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        for (route, count) in [("toggle", 2), ("toggle-group", 6)] {
+            catalogue.select(&mut app, find(route).unwrap()).unwrap();
+            for (width, left, top) in [(360, 0.0, 128.0), (1024, 224.0, 0.0)] {
+                app.set_surface_size(width, 480, 1.0);
+                assert!(app.update_frame());
+                let core = app.core().unwrap().borrow();
+                let hits = app
+                    .hit_test_entries()
+                    .iter()
+                    .filter(|hit| {
+                        let info = access_semantics(core.tree().get(hit.node).unwrap());
+                        if !matches!(
+                            info.role,
+                            AccessRole::ToggleButton(_) | AccessRole::Radio(_)
+                        ) {
+                            return false;
+                        }
+                        assert!(info.name.is_some());
+                        assert_eq!(hit.disabled, info.disabled);
+                        assert!(
+                            hit.rect.origin.x >= left
+                                && hit.rect.origin.y >= top
+                                && hit.rect.width_end() <= width as f32
+                                && hit.rect.height_end() <= 480.0,
+                            "{:?}",
+                            hit.rect
+                        );
+                        true
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(hits.len(), count);
+                assert_eq!(hits.iter().filter(|hit| hit.disabled).count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn avatar_preview_paints_one_image_and_one_passive_fallback() {
+        use mikui_wgpu::Primitive;
+
+        check_scrolled_selection("table", "avatar");
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("avatar").unwrap()).unwrap();
+        for (width, height) in [(320, 480), (900, 240)] {
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            let mut images = 0;
+            let mut initials = 0;
+            for primitive in &app.scene().primitives {
+                let rect = match primitive {
+                    Primitive::Image(image) => {
+                        images += 1;
+                        image.rect
+                    }
+                    Primitive::Text(text) if text.content == "CN" || text.content == "JD" => {
+                        assert_eq!(text.content, "JD");
+                        initials += 1;
+                        text.rect
+                    }
+                    _ => continue,
+                };
+                assert!(rect.size.width > 0.0 && rect.size.height > 0.0);
+                assert!(
+                    rect.origin.x >= 0.0 && rect.width_end() <= width as f32,
+                    "{rect:?}"
+                );
+                assert!(
+                    rect.origin.y >= 0.0 && rect.height_end() <= height as f32,
+                    "{rect:?}"
+                );
+            }
+            assert_eq!((images, initials), (1, 1));
+            let nodes: Vec<_> = app
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .nodes()
+                .filter(|node| {
+                    matches!(
+                        mikui_runtime::access_semantics(node).name.as_deref(),
+                        Some("CN" | "JD")
+                    )
+                })
+                .map(|node| node.id)
+                .collect();
+            assert_eq!(nodes.len(), 2);
+            for id in nodes {
+                assert!(!app.hit_test_entries().iter().any(|hit| hit.node == id));
+                assert!(!app.focus_node(id));
+            }
+        }
+    }
+
+    #[test]
     fn kbd_preview_keeps_all_legends_in_view_and_out_of_focus_order() {
         use mikui_wgpu::{Primitive, TextAlign};
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
@@ -805,6 +990,23 @@ mod tests {
             assert_eq!(labels, expected);
             app.toggle_theme();
         }
+    }
+
+    #[test]
+    fn native_select_is_a_separate_inputs_preview_with_two_enabled_triggers() {
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let entry = find("native-select").unwrap();
+        assert!(listing().contains("  select\n  native-select\n"));
+        assert!(catalogue.select(&mut app, entry).unwrap());
+        assert!(app.update_frame());
+        let core = app.core().unwrap().borrow();
+        let hits: Vec<_> = app.hit_test_entries().iter().filter(|hit| {
+            matches!(&core.tree().get(hit.node).unwrap().kind, NodeKind::Custom { type_name, props } if type_name == "select" && props["option_meta"].is_array())
+        }).collect();
+        assert_eq!(hits.iter().filter(|h| !h.disabled).count(), 2);
+        assert_eq!(hits[0].rect.size.height, 36.0);
+        assert_eq!(hits[1].rect.size.height, 32.0);
     }
 
     #[test]
@@ -1080,7 +1282,7 @@ mod tests {
         let app = select_from_sidebar("input-group");
         let core = app.core().unwrap().borrow();
         let tree = core.tree();
-        assert_eq!(tree.nodes().filter(|node| is_group(node)).count(), 3);
+        assert_eq!(tree.nodes().filter(|node| is_group(node)).count(), 4);
         let prefix = tree
             .nodes()
             .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == "https://"))
@@ -1140,7 +1342,6 @@ mod tests {
             };
             assert_eq!(next.id, id);
             assert!(catalogue.select(&mut app, next).unwrap());
-            catalogue.fit_input_group(&app);
             assert!(app.update_frame());
 
             let preview = catalogue.preview.unwrap().1;
@@ -1196,7 +1397,6 @@ mod tests {
                     .set_text_field_value(project, &value, value.len(), None);
             }
             app.set_surface_size(width, 800, 1.0);
-            catalogue.fit_input_group(&app);
             assert!(app.update_frame());
             let viewport = Rect::new(Point::new(0.0, 0.0), app.scene().viewport);
             assert_eq!(viewport.size.width, width as f32);
@@ -1235,8 +1435,8 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(editors, 2);
-            assert_eq!(actions, ["Check", "Send"]);
+            assert_eq!(editors, 3);
+            assert_eq!(actions, ["Check", "Send", "Go"]);
         }
     }
 
@@ -1250,7 +1450,6 @@ mod tests {
         catalogue
             .select(&mut app, find("input-group").unwrap())
             .unwrap();
-        catalogue.fit_input_group(&app);
         assert!(app.update_frame());
         let core = Rc::clone(app.core().unwrap());
         assert!(app.focus_node(catalogue.preview.unwrap().1));
@@ -1307,9 +1506,13 @@ mod tests {
         catalogue
             .select(&mut app, find("input-group").unwrap())
             .unwrap();
-        catalogue.fit_input_group(&app);
         assert!(app.update_frame());
-        // Reverse Tab skips the disabled group and enters at Send.
+        // Reverse Tab skips the disabled group and enters at the last live
+        // action, then walks back through the short textarea to Send.
+        let go = tab(&mut app, true);
+        button(go, "Go");
+        let short = tab(&mut app, true);
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(short));
         let send = tab(&mut app, true);
         button(send, "Send");
         let area = tab(&mut app, true);
@@ -1324,10 +1527,9 @@ mod tests {
         catalogue
             .select(&mut app, find("data-table").unwrap())
             .unwrap();
-        catalogue.fit_input_group(&app);
         catalogue.sync(&mut app).unwrap();
         assert!(app.update_frame());
-        for id in [field, check, area, send] {
+        for id in [field, check, area, send, short, go] {
             assert!(core.borrow().tree().get(id).is_none());
             assert!(!app.focus_node(id));
         }
@@ -1341,6 +1543,68 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn grouped_slider_keeps_both_tracks_inside_the_narrow_preview() {
+        use mikui_runtime::interact::{press, Selector};
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(360, 240, 1.0);
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        assert!(app.update_frame());
+        press(
+            app.core().unwrap().borrow().tree(),
+            Selector::Label("Slider"),
+        )
+        .unwrap();
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
+        assert_eq!(next.id, "slider");
+        catalogue.select(&mut app, next).unwrap();
+        assert!(app.update_frame());
+        for width in [360, 640, 320, 900] {
+            if width != 360 {
+                app.set_surface_size(width, 240, 1.0);
+                assert!(app.update_frame());
+            }
+            assert!(app.focus_node(catalogue.preview.unwrap().1));
+            let sliders: Vec<_> = app
+                .hit_test_entries()
+                .iter()
+                .filter(|hit| hit.value_rect.is_some())
+                .cloned()
+                .collect();
+            assert_eq!(sliders.len(), 2, "{width}: {sliders:?}");
+            for (index, hit) in sliders.iter().enumerate() {
+                let rect = hit.rect;
+                let clip = hit.clip_rect.expect("preview clip");
+                assert_eq!(rect.intersect(clip), rect, "{width}: {hit:?}");
+                assert!(rect.origin.x > 0.0 && rect.width_end() < width as f32);
+                if width < 640 {
+                    assert!(rect.origin.y >= 128.0);
+                } else {
+                    assert!(rect.origin.x > 224.0);
+                }
+                assert!(
+                    rect.size.width > 90.0 && rect.height_end() < 240.0,
+                    "{width}: {hit:?}"
+                );
+                assert_eq!(hit.disabled, index == 1);
+                assert_eq!(
+                    hit_test(app.hit_test_entries(), rect.center()).map(|h| h.node),
+                    (!hit.disabled).then_some(hit.node)
+                );
+                assert_eq!(app.focus_node(hit.node), !hit.disabled);
+            }
+            assert_eq!(app.focused_node(), Some(sliders[0].node));
+        }
+        catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
+        assert!(app.update_frame());
+        assert_eq!(app.focused_node(), None);
     }
 
     #[test]
@@ -1504,6 +1768,99 @@ mod tests {
             assert!(names.iter().all(|name| statuses.contains(*name)));
         }
         assert!(!app.update_frame());
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_grouped_actions() {
+        check_hover_card_switch("button-group");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_item() {
+        check_hover_card_switch("item");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_spinner() {
+        check_hover_card_switch("spinner");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_empty() {
+        check_hover_card_switch("empty");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_typography() {
+        check_hover_card_switch("typography");
+    }
+
+    fn check_hover_card_switch(next: &str) {
+        use mikui_core::components::{hover_card, open_hover_card};
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(360, 240, 1.0);
+        let core = Rc::clone(app.core().unwrap());
+        let select = |app: &mut WgpuApp, catalogue: &mut Catalogue, id: &str| {
+            let &(_, node) = catalogue
+                .navigation
+                .iter()
+                .find(|(e, _)| e.id == id)
+                .unwrap();
+            assert!(app.focus_node(node));
+            assert!(app.update_frame());
+            let hits = app.hit_test_entries();
+            let rect = hits.iter().find(|hit| hit.node == node).unwrap().rect;
+            assert!(rect.origin.y >= 0.0 && rect.height_end() <= 128.0);
+            let hit = hit_test(hits, rect.center()).unwrap();
+            assert_eq!(hit.node, node);
+            core.borrow().tree().actions().fire(hit.action.unwrap());
+            let Event::Select(next) = selection.take().unwrap() else {
+                panic!("expected selection")
+            };
+            assert_eq!(next.id, id);
+            assert!(catalogue.select(app, next).unwrap());
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(node));
+        };
+        assert!(app.update_frame());
+        select(&mut app, &mut catalogue, "hover-card");
+        let triggers = hover_card::all_trigger_ids(core.borrow().tree());
+        assert_eq!(triggers.len(), 2);
+        // Traverse the remaining sidebar buttons before entering the preview.
+        let selected = catalogue
+            .navigation
+            .iter()
+            .position(|(_, node)| Some(*node) == app.focused_node())
+            .unwrap();
+        for &(_, node) in &catalogue.navigation[selected + 1..] {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(node));
+        }
+        assert!(app.apply_tab_press(false));
+        assert!(app.update_frame());
+        assert_eq!(app.focused_node(), Some(catalogue.preview.unwrap().1));
+        for &id in &triggers {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(id));
+            let hits = app.hit_test_entries();
+            let rect = hits.iter().find(|hit| hit.node == id).unwrap().rect;
+            assert!(rect.origin.y >= 128.0 && rect.height_end() <= 240.0);
+            assert_eq!(hit_test(hits, rect.center()).unwrap().node, id);
+        }
+        let panel = hover_card::content_id_of(core.borrow().tree(), triggers[1]).unwrap();
+        assert!(open_hover_card(core.borrow_mut().tree_mut(), triggers[1]));
+        assert!(app.update_frame());
+        assert!(app.hit_test_entries().iter().any(|hit| hit.node == panel));
+        select(&mut app, &mut catalogue, next);
+        assert!(hover_card::all_trigger_ids(core.borrow().tree()).is_empty());
+        assert!(!app.hit_test_entries().iter().any(|hit| hit.node == panel));
+        assert!(!app.focus_node(triggers[0]));
     }
 
     #[test]

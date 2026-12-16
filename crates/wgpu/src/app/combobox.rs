@@ -2,13 +2,13 @@
 //! node. Its single retained editor participates in normal focus, selection,
 //! clipboard and IME handling. Only committed changes reach the filter.
 
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
 use mikui_core::error::MikuiError;
 use mikui_core::geometry;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, RuntimeCtx};
 use serde_json::Value;
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::WgpuApp;
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
@@ -68,7 +68,7 @@ fn display(state: &Snapshot) -> &str {
 
 // The owned AppKit adapter supports focus and expanded state on this
 // single editor. Expose result feedback without adding phantom row actions.
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub(super) fn accessibility_help(state: &Snapshot, value: &str) -> String {
     let model = &state.model;
     if !model.is_open() {
@@ -300,6 +300,15 @@ impl WgpuApp {
         true
     }
 
+    /// Whether an open Combobox popup paints over `cursor`. Popup rows sit
+    /// above every page control, so the page must not claim a press there.
+    pub(super) fn over_combobox_popup(&self, cursor: Point) -> bool {
+        self.comboboxes
+            .popup
+            .as_ref()
+            .is_some_and(|popup| crate::types::rect_contains(popup.rect, cursor))
+    }
+
     pub(super) fn combobox_press(&mut self, cursor: Point, had_preedit: bool) -> bool {
         self.comboboxes.press = None;
         let Some(popup) = &self.comboboxes.popup else {
@@ -406,4 +415,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
+#[cfg(winit_shell)]
 mod tests;

@@ -7,9 +7,10 @@
 //!
 //! 1. **Press** at `(x, y)` — hit-test the per-frame `Vec<HitTestEntry>`
 //!    in reverse paint order. If the cursor lands on an entry, **arm**
-//!    that `NodeId`. No action fires yet.
+//!    that `NodeId`. Tree-backed Selects arm only their trigger or the
+//!    enabled option under the pointer. No action fires yet.
 //! 2. **Release** at `(x, y)` — hit-test again. The action fires only if
-//!    the release lands on the *same* armed node. If the release lands
+//!    the release lands on the same armed target. If the release lands
 //!    elsewhere (or on no node), the armed state clears without firing.
 //! 3. **`CursorLeft`** — cursor exited the window: clear armed state
 //!    without firing (the user moved off and the press is cancelled).
@@ -29,10 +30,10 @@
 //! callers consume [`ClickHit`]'s cloned `ActionId` *after* dropping the
 //! per-frame hit vector borrow.
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::dpi::PhysicalPosition;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::event::{ElementState, MouseButton};
+#[cfg(native_shell)]
+use crate::platform::PhysicalPosition;
+#[cfg(native_shell)]
+use crate::platform::{ElementState, MouseButton};
 
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
@@ -54,6 +55,7 @@ pub struct KeyboardActivation {
 enum ActivationKind {
     Button,
     Toggle,
+    ToggleButton,
     MenuList,
     NavigationControl,
 }
@@ -80,6 +82,9 @@ impl KeyboardActivation {
                 let node = tree.get(id)?;
                 if crate::components::navigation_menu::retained::enabled(node) {
                     return Some(ActivationKind::NavigationControl);
+                }
+                if mikui_core::components::toggle_group::enabled(tree, id) {
+                    return Some(ActivationKind::ToggleButton);
                 }
                 return match &node.kind {
                     NodeKind::Button(b) if !b.disabled && b.on_press.is_some() => {
@@ -175,6 +180,9 @@ impl KeyboardActivation {
         }
         Some(match self.kind {
             ActivationKind::NavigationControl => None,
+            ActivationKind::ToggleButton => {
+                return mikui_core::components::toggle_group::activate(tree, id)
+            }
             ActivationKind::Toggle => mikui_core::components::toggle::activate(tree, id),
             ActivationKind::MenuList => {
                 return mikui_core::components::menu_list::activate(
@@ -191,16 +199,51 @@ impl KeyboardActivation {
     }
 }
 use crate::theme::WgpuTheme;
-use crate::types::{rect_contains, rect_contains_rounded, Point, Rect, Size};
+use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
 use crate::walker::HitTestEntry;
 
-/// Pointer-state machine. One instance owned by `WgpuApp`; updated each
-/// frame from the winit event stream.
-///
-/// The state machine is intentionally tiny: a latched cursor (for DPI
-/// conversion + first-frame guard) and an `armed: Option<NodeId>` slot.
-/// Everything else — fire/no-fire/cancel — is derived from those two
-/// fields plus the hit-test outcome at each event.
+// A Select has one hit rect and focus stop, but multiple activation targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PressTarget {
+    Node,
+    Trigger,
+    Option(usize),
+    Inert,
+}
+
+fn select_target(props: &serde_json::Value, rect: Rect, cursor: Point) -> PressTarget {
+    use mikui_core::components::select::{self, Row};
+    if props["disabled"] == true {
+        return PressTarget::Inert;
+    }
+    let top = rect.origin.y + crate::components::select::trigger_height(props);
+    if cursor.y < top {
+        return PressTarget::Trigger;
+    }
+    let row = ((cursor.y - top) / crate::components::SELECT_OPTION_ROW_HEIGHT_PX) as usize;
+    match select::rows(props).nth(row) {
+        Some(Row::Option {
+            index,
+            disabled: false,
+            ..
+        }) if props["open"] == true => PressTarget::Option(index),
+        _ => PressTarget::Inert,
+    }
+}
+
+fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTarget {
+    match tree
+        .and_then(|tree| tree.get(hit.node))
+        .map(|node| &node.kind)
+    {
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
+            select_target(props, hit.rect, cursor)
+        }
+        _ => PressTarget::Node,
+    }
+}
+
+/// Latched cursor and press state, shared by native and canvas input.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PointerState {
     /// Most recent cursor position in *physical* pixels. `None` until the
@@ -214,11 +257,8 @@ pub struct PointerState {
     /// P2#1) — see [`PointerState::cursor_present`] for the flag that
     /// *does* track whether the cursor is actually inside the window.
     physical_pos: Option<(f64, f64)>,
-    /// Node armed by the most recent press, awaiting release. `None`
-    /// between releases, after a cancellation, and at startup. Cleared
-    /// on release (regardless of fire/no-fire), on `CursorLeft`, and on
-    /// `Escape` press.
-    armed: Option<NodeId>,
+    /// Remember inert presses for focus only. They never arm a click.
+    pressed: Option<(NodeId, PressTarget)>,
     /// Whether the cursor is currently known to be inside the window
     /// (#192, tooltip hover trigger). Set on `update_cursor`/
     /// `update_cursor_raw`; cleared by [`PointerState::on_cursor_left`].
@@ -236,7 +276,7 @@ impl PointerState {
     /// `winit` only emits `CursorMoved` while the pointer is inside the
     /// window, so this also marks the cursor present again after a prior
     /// `CursorLeft`.
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     pub fn update_cursor(&mut self, position: PhysicalPosition<f64>) {
         self.physical_pos = Some((position.x, position.y));
         self.cursor_present = true;
@@ -268,7 +308,8 @@ impl PointerState {
     /// production callers should route through [`PointerState::on_press`]
     /// / [`PointerState::on_release`] / [`PointerState::cancel`].
     pub fn armed(&self) -> Option<NodeId> {
-        self.armed
+        let (node, target) = self.pressed?;
+        (target != PressTarget::Inert).then_some(node)
     }
 
     /// Node currently under the latched cursor, if any — a read-only
@@ -283,6 +324,12 @@ impl PointerState {
     /// `cursor_present` check, this would otherwise keep reporting the
     /// last node the (now-stale) latched position happened to sit over,
     /// showing a tooltip for a control the mouse has actually left.
+    pub fn present_cursor(&self, scale_factor: f64) -> Option<Point> {
+        self.cursor_present
+            .then(|| self.cursor_logical(scale_factor))
+            .flatten()
+    }
+
     pub fn hovered(&self, hit_entries: &[HitTestEntry], scale_factor: f64) -> Option<NodeId> {
         if !self.cursor_present {
             return None;
@@ -301,9 +348,19 @@ impl PointerState {
     /// Never fires an action: per Codex round-10 Q4, activation happens
     /// on release-inside-same-node, not on press.
     pub fn on_press(&mut self, hit_entries: &[HitTestEntry], cursor: Point) -> Option<NodeId> {
-        let hit = hit_test(hit_entries, cursor);
-        self.armed = hit.map(|h| h.node);
-        self.armed
+        self.on_press_with_tree(hit_entries, cursor, None)
+    }
+
+    /// Resolve the pressed part of a composite control in the current tree.
+    pub fn on_press_with_tree(
+        &mut self,
+        hit_entries: &[HitTestEntry],
+        cursor: Point,
+        tree: Option<&AppTree>,
+    ) -> Option<NodeId> {
+        self.pressed =
+            hit_test(hit_entries, cursor).map(|hit| (hit.node, press_target(tree, hit, cursor)));
+        self.armed()
     }
 
     /// Release handler. Hit-tests `hit_entries` at `cursor` and returns
@@ -315,13 +372,26 @@ impl PointerState {
     /// The armed slot clears unconditionally on release, win or lose,
     /// so the next event starts fresh.
     pub fn on_release(&mut self, hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit> {
-        let armed = self.armed.take();
-        let hit = hit_test(hit_entries, cursor)?;
-        if armed == Some(hit.node) {
-            Some(hit)
-        } else {
-            None
-        }
+        self.on_release_with_tree(hit_entries, cursor, None).1
+    }
+
+    /// Return the focus target and the independently eligible click. A drag
+    /// between rows stays within the Select without activating either row.
+    pub fn on_release_with_tree(
+        &mut self,
+        hit_entries: &[HitTestEntry],
+        cursor: Point,
+        tree: Option<&AppTree>,
+    ) -> (Option<NodeId>, Option<ClickHit>) {
+        let pressed = self.pressed.take();
+        let Some(hit) = hit_test(hit_entries, cursor) else {
+            return (None, None);
+        };
+        let Some((node, target)) = pressed.filter(|(node, _)| *node == hit.node) else {
+            return (None, None);
+        };
+        let matches = target != PressTarget::Inert && target == press_target(tree, hit, cursor);
+        (Some(node), matches.then_some(hit))
     }
 
     /// Clear the armed slot without firing. Call from `Escape` press
@@ -330,7 +400,7 @@ impl PointerState {
     /// does not move the mouse out of the window, so a hover query must
     /// keep reporting whatever is actually under the cursor.
     pub fn cancel(&mut self) {
-        self.armed = None;
+        self.pressed = None;
     }
 
     /// Mouse left the window entirely. Clears the armed slot (no fire —
@@ -342,7 +412,7 @@ impl PointerState {
     /// (review P2#1, gesture ownership is a separate, unaffected
     /// concern from hover).
     pub fn on_cursor_left(&mut self) {
-        self.armed = None;
+        self.pressed = None;
         self.cursor_present = false;
     }
 
@@ -445,6 +515,7 @@ fn is_dynamically_activated_custom(type_name: &str) -> bool {
     matches!(
         type_name,
         "toggle"
+            | "toggle_button"
             | "menu_list"
             | "checkbox"
             | "segmented_select"
@@ -526,6 +597,7 @@ pub fn dispatch_custom_click(
             let index = row_index_at(hit_rect, cursor.y, count);
             return Some(mikui_core::components::menu_list::activate(tree, node, index).flatten());
         }
+        "toggle_button" => return mikui_core::components::toggle_group::activate(tree, node),
         "toggle" => mikui_core::components::toggle::activate(tree, node),
         "checkbox" => mikui_core::components::checkbox::activate(tree, node),
         "segmented_select" => {
@@ -568,36 +640,15 @@ pub fn dispatch_custom_click(
             let index = segment_index_at(hit_rect, cursor.x, tab_count);
             mikui_core::components::tabs::select(tree, node, index)
         }
-        // #581: `Select`'s whole-control `hit_rect` covers the trigger
-        // plus, only while open, the option list stacked below it (see
-        // `crate::components::select`'s own in-flow-not-popover module
-        // doc). A click in the trigger's own band toggles open/closed;
-        // a click below it resolves to an option row via
-        // `row_index_at` on just the list's own sub-rect, exactly
-        // `"radio_group"`'s own vertical-stack resolution above, just
-        // offset past the trigger.
         "select" => {
-            let trigger_bottom = hit_rect.origin.y + crate::components::SELECT_TRIGGER_HEIGHT_PX;
-            if cursor.y < trigger_bottom {
-                mikui_core::components::select::toggle(tree, node)
-            } else {
-                let option_count = match tree.get(node).map(|n| &n.kind) {
-                    Some(NodeKind::Custom { props, .. }) => props
-                        .get("options")
-                        .and_then(|v| v.as_array())
-                        .map(|a| a.len())
-                        .unwrap_or(0),
-                    _ => 0,
-                };
-                let list_rect = Rect::new(
-                    Point::new(hit_rect.origin.x, trigger_bottom),
-                    Size::new(
-                        hit_rect.size.width,
-                        (hit_rect.origin.y + hit_rect.size.height - trigger_bottom).max(0.0),
-                    ),
-                );
-                let index = row_index_at(list_rect, cursor.y, option_count);
-                mikui_core::components::select::select(tree, node, index)
+            use mikui_core::components::select;
+            let NodeKind::Custom { props, .. } = &tree.get(node)?.kind else {
+                return None;
+            };
+            match select_target(props, hit_rect, cursor) {
+                PressTarget::Trigger => select::toggle(tree, node),
+                PressTarget::Option(index) => select::select(tree, node, index),
+                _ => None,
             }
         }
         // #580/#598: click-to-position for a `Slider` — the only
@@ -632,7 +683,7 @@ pub fn dispatch_custom_click(
 /// into that one, since a type can need one without the other (an
 /// `"input_otp"` node is never clicked to resolve an action the way
 /// `"toggle"`/`"segmented_select"` are; it only ever needs keys).
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
     matches!(type_name, "input_otp")
 }
@@ -650,14 +701,14 @@ fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
 /// `apply_focused_text_field_key` itself: `mikui-web`'s WebGPU canvas
 /// mode handles Toggle release gestures through [`KeyboardActivation`],
 /// but does not yet dispatch `"input_otp"` keystrokes through this helper.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub fn dispatch_custom_key(
     tree: &mut AppTree,
     node: NodeId,
-    physical_key: winit::keyboard::PhysicalKey,
+    physical_key: crate::platform::PhysicalKey,
     text: Option<&str>,
 ) -> Option<Option<ActionId>> {
-    use winit::keyboard::{KeyCode, PhysicalKey};
+    use crate::platform::{KeyCode, PhysicalKey};
 
     let type_name = match tree.get(node).map(|n| &n.kind) {
         Some(NodeKind::Custom { type_name, .. })
@@ -698,7 +749,7 @@ pub fn dispatch_custom_key(
 /// ```ignore
 /// if let Some(state) = left_button_state(button, state) { ... }
 /// ```
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub fn left_button_state(button: MouseButton, state: ElementState) -> Option<ElementState> {
     (button == MouseButton::Left).then_some(state)
 }
@@ -845,7 +896,11 @@ pub fn text_field_caret_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input_for_viewport(true, viewport_width);
+    let style = crate::walker::input_group::editor_style(
+        tree,
+        tree.get(node_id)?,
+        theme.input_for_viewport(true, viewport_width),
+    );
     let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, caret))
 }
@@ -878,7 +933,11 @@ pub fn text_field_word_click_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input_for_viewport(true, viewport_width);
+    let style = crate::walker::input_group::editor_style(
+        tree,
+        tree.get(node_id)?,
+        theme.input_for_viewport(true, viewport_width),
+    );
     let at = word_click_byte_at_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, at))
 }
@@ -931,6 +990,33 @@ pub fn textarea_caret_hit(
     x: f32,
     y: f32,
 ) -> Option<(NodeId, usize)> {
+    textarea_caret_hit_for_viewport(
+        tree,
+        hit_entries,
+        text_system,
+        font_id,
+        theme,
+        target,
+        x,
+        y,
+        f32::INFINITY,
+    )
+}
+
+/// [`textarea_caret_hit`] with the host's real viewport width, so a click
+/// resolves against the same line metrics (24px below `md`) the renderer paints.
+#[allow(clippy::too_many_arguments)]
+pub fn textarea_caret_hit_for_viewport(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    text_system: &dyn mikui_text::TextSystem,
+    font_id: mikui_text::FontId,
+    theme: &WgpuTheme,
+    target: Option<NodeId>,
+    x: f32,
+    y: f32,
+    viewport: f32,
+) -> Option<(NodeId, usize)> {
     let node_id = target?;
     let (value, caret) = match tree.get(node_id).map(|node| &node.kind) {
         Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
@@ -951,7 +1037,13 @@ pub fn textarea_caret_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input(true);
+    let style = crate::walker::input_group::area_style(
+        tree,
+        tree.get(node_id)?,
+        theme,
+        viewport,
+        theme.input(true),
+    );
     let text_rect = field_rect.inset(style.padding);
     let line_height = style
         .text_style
@@ -978,10 +1070,17 @@ pub fn textarea_caret_hit(
     );
 
     let line_count = lines.len();
+    // Resolve the row inside the viewport first, as an integer, and only
+    // then add the first visible row. The last hittable row is the last one
+    // the paint clip (`text_rect`) shows at all, so a partially visible row
+    // stays clickable, while padding above or below the clip lands on the
+    // nearest visible row, never on one scrolled out of view.
     let line_index = if line_height > 0.0 {
-        (((y - text_rect.origin.y + scroll_offset_y) / line_height)
-            .floor()
-            .max(0.0)) as usize
+        let last_visible_row =
+            ((text_rect.size.height / line_height).ceil() as usize).saturating_sub(1);
+        let viewport_row = ((y - text_rect.origin.y).max(0.0) / line_height).floor() as usize;
+        let first_visible_row = (scroll_offset_y / line_height).round() as usize;
+        first_visible_row + viewport_row.min(last_visible_row)
     } else {
         0
     };
@@ -2105,6 +2204,248 @@ mod tests {
         let root = app.tree().get(app.tree().root()).unwrap();
         let field = root.children[0];
         (app, field)
+    }
+
+    /// Below `md` a grouped textarea paints 24px lines; a click 22px under
+    /// the text origin is still on line 0 there, but line 1 on desktop.
+    #[test]
+    fn grouped_textarea_caret_hit_uses_the_viewport_line_height() {
+        use mikui_runtime::NodeKind;
+        let app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(mikui_core::components::Textarea::new(
+                "a\nb\nc",
+            )),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+            .expect("grouped textarea")
+            .id;
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 120.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let caret_at = |viewport: f32| {
+            let style = crate::walker::input_group::area_style(
+                app.tree(),
+                app.tree().get(field).unwrap(),
+                &theme,
+                viewport,
+                theme.input(true),
+            );
+            let origin = rect.inset(style.padding).origin;
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hit_tests,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                origin.x + 10_000.0,
+                origin.y + 22.0,
+                viewport,
+            )
+            .expect("click on a grouped textarea resolves")
+            .1
+        };
+        assert_eq!(caret_at(390.0), 1, "24px lines: still line 0");
+        assert_eq!(caret_at(1280.0), 3, "20px lines: line 1");
+    }
+
+    /// A short (`h-8`) grouped editor shows one row. A click in its padding,
+    /// below that row, must not resolve to the hidden second line, at either
+    /// line height, and a scrolled caret line stays the visible one.
+    #[test]
+    fn short_grouped_textarea_click_in_padding_stays_on_the_visible_row() {
+        use mikui_runtime::NodeKind;
+        let mut app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(
+                mikui_core::components::Textarea::new("a\nb\nc").class("h-8"),
+            ),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+            .expect("grouped textarea")
+            .id;
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 32.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let hit = |app: &mikui_core::components::Mikui, viewport: f32, dy: f32| {
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hit_tests,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                rect.origin.x + 10_000.0,
+                rect.origin.y + dy,
+                viewport,
+            )
+            .expect("click resolves")
+            .1
+        };
+        for viewport in [390.0, 1280.0] {
+            // Unfocused, first line: y=30 is padding below the one visible row.
+            assert_eq!(hit(&app, viewport, 30.0), 1, "viewport {viewport}");
+            assert_eq!(
+                hit(&app, viewport, 2.0),
+                1,
+                "top padding, viewport {viewport}"
+            );
+        }
+        // Focused with the caret on the second line: the visible row is line 1
+        // (value offsets a=0..1, b=2..3), still reachable, and the padding
+        // below it does not reach line 2.
+        if let Some(node) = app.tree_mut().get_mut(field) {
+            if let NodeKind::Custom { props, .. } = &mut node.kind {
+                props["caret"] = serde_json::json!(3);
+            }
+        }
+        app.tree_mut().focus_text_field(field);
+        for viewport in [390.0, 1280.0] {
+            assert_eq!(
+                hit(&app, viewport, 16.0),
+                3,
+                "scrolled row, viewport {viewport}"
+            );
+            assert_eq!(hit(&app, viewport, 30.0), 3, "padding, viewport {viewport}");
+        }
+    }
+
+    /// Hit rows come from the paint clip: a partially visible row is
+    /// clickable, padding lands on the nearest visible row, and none of it
+    /// drifts at deep scroll offsets at either line height.
+    #[test]
+    fn textarea_click_rows_follow_the_paint_clip_including_partial_rows_and_deep_scroll() {
+        use mikui_runtime::NodeKind;
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let field_of = |app: &mikui_core::components::Mikui| {
+            app.tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+                .expect("textarea")
+                .id
+        };
+        let hit = |app: &mikui_core::components::Mikui,
+                   field: NodeId,
+                   rect: Rect,
+                   viewport: f32,
+                   dy: f32| {
+            let hits = vec![HitTestEntry {
+                rect,
+                node: field,
+                action: None,
+                disabled: false,
+                corner_radii: CornerRadii::all(0.0),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            }];
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hits,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                rect.origin.x + 10_000.0,
+                rect.origin.y + dy,
+                viewport,
+            )
+            .expect("click resolves")
+            .1
+        };
+
+        // 39px of text viewport at 20px rows: the second row is 19px visible.
+        let app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(mikui_core::components::Textarea::new(
+                "a\nb\nc",
+            )),
+        );
+        let field = field_of(&app);
+        let style = crate::walker::input_group::area_style(
+            app.tree(),
+            app.tree().get(field).unwrap(),
+            &theme,
+            1280.0,
+            theme.input(true),
+        );
+        let (top, bottom) = (style.padding.top, style.padding.bottom);
+        let rect = Rect::new(
+            Point::new(10.0, 10.0),
+            Size::new(300.0, 39.0 + top + bottom),
+        );
+        assert_eq!(hit(&app, field, rect, 1280.0, top + 5.0), 1, "first row");
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 30.0),
+            3,
+            "partial second row"
+        );
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 38.9),
+            3,
+            "bottom of the partial row"
+        );
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 39.0 + bottom),
+            3,
+            "bottom padding"
+        );
+        assert_eq!(hit(&app, field, rect, 1280.0, 1.0), 1, "top padding");
+
+        // Deep scroll: one visible row showing row 2000 of 2100.
+        let value = (0..2100)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start_of_2000: usize = (0..2000).map(|n: usize| n.to_string().len() + 1).sum();
+        let end_of_2000 = start_of_2000 + "2000".len();
+        for viewport in [1280.0, 390.0] {
+            let mut app = mikui_core::components::Mikui::new().child(
+                mikui_core::components::InputGroup::textarea(
+                    mikui_core::components::Textarea::new(&value).class("h-8"),
+                ),
+            );
+            let field = field_of(&app);
+            if let Some(node) = app.tree_mut().get_mut(field) {
+                if let NodeKind::Custom { props, .. } = &mut node.kind {
+                    props["caret"] = serde_json::json!(start_of_2000);
+                }
+            }
+            app.tree_mut().focus_text_field(field);
+            let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 32.0));
+            for dy in [0.5, 10.0, 16.0, 28.0, 31.5] {
+                assert_eq!(
+                    hit(&app, field, rect, viewport, dy),
+                    end_of_2000,
+                    "deep scroll, viewport {viewport}, dy {dy}"
+                );
+            }
+        }
     }
 
     #[test]

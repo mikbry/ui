@@ -10,7 +10,7 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 120, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
+    session.resize(100, 136, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
                    "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
                    "Download [", "] 40%", "Project framework", "Input Group",
@@ -39,21 +39,30 @@ def paged_showcase(session):
         os.write(session.master, keys)
         session.expect(*wanted, absent=absent)
 
-    send(page_down, "[ Item ]", "[ Typography ]", "Loading...", "Saving changes...")
-    send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
-    send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
+    send(page_down, "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]")
+    send(page_down, "Express", "Europe (disabled)")
+    send(page_down, "Loading...", "Saving changes...", "No results",
+         absent=("[ New project ]", "[ Import ]"))
+    send(page_down, "No projects", "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
     send(b"\r" + down + b" ", "Personal workspace")
-    send(page_down, "[ Primary ]", "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))
-    # The split actions start the next page, ahead of the Combobox.
-    send(page_down, "[ Send ][ Schedule ]", "Project framework", absent=("[Project name]",))
-    send(b"\r" + down + b" ", "[ Send ][ Schedule ]")
-    send(page_down, "Input Group", "https://[Project name].dev", "[ Check ]", "Plain text", "[ Send ]")
-    send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
-    send(down + b"\r" + down * 2 + b" ", "[ Check ]", "[ Send ]")
-    send(page_up, "[ Send ][ Schedule ]", "Project framework", absent=("[ Check ]",))
-    send(page_up, "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))
-    send(page_down, "[ Send ][ Schedule ]", "Project framework")
-    send(page_down, "https://[test].dev", "[ Send ]", absent=("[ Schedule ]",))
+    send(page_down, "[ Primary ]", "Button Group", absent=("[ Undo ]", "[ Schedule ]"))
+    # Slider shares a page with the actions. Input Group spans the next two
+    # pages, so its Send must remain distinct from theirs.
+    send(page_down, "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]", "Slider", absent=("[Project name]",))
+    # Undo takes the first focus stop. Five Down keys reach Send.
+    send(down * 5 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    send(page_down, "Project framework", "Input Group", "https://[Project name].dev")
+    send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
+    send(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
+    # Check is the first focus stop on this page, followed by Message.
+    send(b"\r", "[ Send ]")
+    send(down * 2 + b" ", "[ Send ]")
+    send(page_up, "https://[test].dev", absent=("[ Send ]",))
+    send(page_up, "[ Send ][ Schedule ]", "Slider", absent=("[ Check ]",))
+    send(page_up, "[ Primary ]", "Button Group", absent=("[ Schedule ]",))
+    send(page_down, "[ Send ][ Schedule ]", "Slider")
+    send(page_down, "Project framework", "https://[test].dev", absent=("[ Schedule ]",))
+    send(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
     # Paging must not transfer activation to a retired action or the other Send.
     assert re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript) == [
         b"Empty: New project", b"Empty: Import",
@@ -97,7 +106,11 @@ def input_group(session):
     step("\r\t", "Message")
     step("\rline1\rline2", "line1", "line2█")
     step("\t", "[ Send ]")
-    step(" \t", "[café]")  # Send, then skip the disabled group.
+    step(" \t", "Short")  # Send, then skip the disabled group.
+    step("\t", "[ Go ]")
+    step("\t", "[café]")  # Wraps to the first editor.
+    step("\x1b[Z", "[ Go ]")
+    step("\x1b[Z", "Short")
     step("\x1b[Z", "[ Send ]")
     step("\x1b[B", "[archive]")
     step("\r\x1b[B", "[ Edit ]")  # Enter cannot start editing archive.

@@ -425,6 +425,8 @@ impl Mikui {
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
+                Event::Key(key) if self.handle_toggle_key(key) => {}
+                Event::Key(key) if self.handle_native_select_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -457,18 +459,8 @@ impl Mikui {
                     KeyCode::Right if self.selected_is_adjustable() => {
                         self.adjust_selected(true);
                     }
-                    KeyCode::Left | KeyCode::Up => {
-                        self.app.select_prev(self.selectables.len());
-                        // #345: arrow-key navigation moves scroll focus
-                        // along with the cursor once it lands inside a
-                        // different top-level `ScrollArea` — see this
-                        // method's own doc.
-                        self.sync_focused_scroll_area();
-                    }
-                    KeyCode::Right | KeyCode::Down => {
-                        self.app.select_next(self.selectables.len());
-                        self.sync_focused_scroll_area();
-                    }
+                    KeyCode::Left | KeyCode::Up => self.step_cursor(true),
+                    KeyCode::Right | KeyCode::Down => self.step_cursor(false),
                     KeyCode::Enter => self.handle_enter(),
                     KeyCode::Char(' ') => self.activate_selected(),
                     KeyCode::PageDown => {
@@ -507,6 +499,37 @@ impl Mikui {
         }
 
         Ok(())
+    }
+
+    fn handle_toggle_key(&mut self, key: KeyEvent) -> bool {
+        use mikui_core::{components::toggle_group, input::Key};
+        let Some(Selectable::Toggle(toggle)) = self.selectables.get(self.app.selected_index())
+        else {
+            return false;
+        };
+        let id = toggle.node;
+        if !toggle_group::enabled(self.core.tree(), id) {
+            return false;
+        }
+        let navigation = match key.code {
+            KeyCode::Enter | KeyCode::Char(' ') => return key.kind == KeyEventKind::Repeat,
+            KeyCode::Left => Key::Left,
+            KeyCode::Right => Key::Right,
+            KeyCode::Home => Key::Home,
+            KeyCode::End => Key::End,
+            _ => return false,
+        };
+        let Some(target) = toggle_group::navigate(self.core.tree_mut(), id, navigation) else {
+            return false;
+        };
+        if let Some(index) = self
+            .selectables
+            .iter()
+            .position(|row| matches!(row,Selectable::Toggle(item) if item.node == target))
+        {
+            self.app.set_selected_index(index);
+        }
+        true
     }
 
     /// Tab normally belongs to scroll-area switching. In a group outside
@@ -731,6 +754,50 @@ impl Mikui {
         }
     }
 
+    fn selected_select(&self) -> Option<NodeId> {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::Select(select)) => Some(select.node),
+            _ => None,
+        }
+    }
+
+    // Only the cursor owner can confirm a highlight. Compare identities
+    // because a layout pass can also move a control to a different index.
+    fn close_departed_select(&mut self, previous: Option<NodeId>) -> bool {
+        let Some(node) = previous.filter(|&id| self.selected_select() != Some(id)) else {
+            return false;
+        };
+        if !matches!(self.core.tree().get(node).map(|n| &n.kind),
+            Some(NodeKind::Custom { props, .. }) if props["open"] == true)
+        {
+            return false;
+        }
+        mikui_core::components::select::close(self.core.tree_mut(), node);
+        true
+    }
+
+    fn step_cursor(&mut self, backwards: bool) {
+        let previous = self.selected_select();
+        if backwards {
+            self.app.select_prev(self.selectables.len());
+        } else {
+            self.app.select_next(self.selectables.len());
+        }
+        self.sync_focused_scroll_area();
+        if self.close_departed_select(previous) {
+            self.build_layout();
+        }
+    }
+
+    // Pointer targets are resolved against the painted layout. Move first,
+    // then collapse the old rows before projecting the new popup.
+    fn focus_control(&mut self, index: usize) {
+        let previous = self.selected_select();
+        self.app.set_selected_index(index);
+        self.sync_focused_scroll_area();
+        self.close_departed_select(previous);
+    }
+
     /// Move the console's per-area scroll focus (#345) onto whichever
     /// top-level `ScrollArea` the currently-selected control lives inside,
     /// extending the existing unified selection cursor to double as the
@@ -746,6 +813,16 @@ impl Mikui {
     /// way to reach an area the cursor can't, e.g. one with no interactive
     /// controls of its own.
     fn sync_focused_scroll_area(&mut self) {
+        // Cursor moves normally skip layout. An entering or departing
+        // preview changes the retained rows under that cursor.
+        if self
+            .selectables
+            .iter()
+            .any(|row| matches!(row, Selectable::HoverCardTrigger(_)))
+            && self.sync_hover_cards()
+        {
+            self.build_layout();
+        }
         if let Some(area) = self
             .selectables
             .get(self.app.selected_index())
@@ -876,8 +953,7 @@ impl Mikui {
             Selectable::Select(select) => {
                 // Same write-back shape as `RadioGroup`/`SegmentedSelect`
                 // above — `select_next`/`select_previous` wrap and
-                // commit directly, never opening a list on this backend
-                // at all (see `ConsoleSelect`'s own doc).
+                // commit directly.
                 let node = select.node;
                 let action_id = if forward {
                     mikui_core::components::select::select_next(self.core.tree_mut(), node)
@@ -896,6 +972,47 @@ impl Mikui {
         }
 
         self.build_layout();
+    }
+
+    fn handle_native_select_key(&mut self, key: KeyEvent) -> bool {
+        let Some(Selectable::Select(select)) = self.selectables.get(self.app.selected_index())
+        else {
+            return false;
+        };
+        let node = select.node;
+        let Some(NodeKind::Custom { props, .. }) =
+            self.core.tree().get(node).map(|node| &node.kind)
+        else {
+            return false;
+        };
+        if !props["option_meta"].is_array() || select.disabled {
+            return false;
+        }
+        let open = props["open"] == true;
+        let leaving = matches!(
+            key.code,
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::PageUp | KeyCode::PageDown
+        );
+        let name = match key.code {
+            KeyCode::Enter | KeyCode::Char(' ') if key.kind == KeyEventKind::Repeat => return true,
+            KeyCode::Enter | KeyCode::Char(' ') => "Enter",
+            KeyCode::Up if open => "ArrowUp",
+            KeyCode::Down if open => "ArrowDown",
+            KeyCode::Home if open => "Home",
+            KeyCode::End if open => "End",
+            KeyCode::Esc if open => "Escape",
+            _ if open && leaving => "Escape",
+            _ => return false,
+        };
+        if let Some(action) =
+            mikui_core::components::select::key_down(self.core.tree_mut(), node, name)
+        {
+            self.core.tree_mut().fire_action(action).drain_emitted();
+        }
+        self.core.tree_mut().mark_dirty();
+        self.build_layout();
+        // Let the normal page/focus handler run after cancellation.
+        !leaving
     }
 
     fn apply_text_field_editing_key(&mut self, key: KeyEvent) {
@@ -1338,7 +1455,9 @@ impl Mikui {
     }
 
     fn build_layout_following(&mut self, resize_focus: Option<NodeId>) {
+        let previous = self.selected_select();
         self.build_layout_pass(resize_focus);
+        let select_closed = self.close_departed_select(previous);
         // #582: every `HoverCard` trigger's own `open` is derived purely
         // from selection, so it must be re-synced after *every*
         // `build_layout` call, not just a specific key handler — see
@@ -1349,7 +1468,7 @@ impl Mikui {
         // trigger in document order, so toggling it can't shift which
         // selectable index the trigger itself (or anything above it)
         // occupies.
-        if self.sync_hover_cards() {
+        if self.sync_hover_cards() || select_closed {
             self.build_layout_pass(resize_focus);
         }
         let focused = self.selected_menubar();
@@ -1469,16 +1588,7 @@ impl Mikui {
             Some(Selectable::HoverCardTrigger(trigger)) => Some(trigger.node),
             _ => None,
         };
-        let tree = self.core.tree_mut();
-        let mut changed = false;
-        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
-            changed |= if Some(trigger_id) == selected_trigger {
-                mikui_core::components::open_hover_card(tree, trigger_id)
-            } else {
-                mikui_core::components::close_hover_card(tree, trigger_id)
-            };
-        }
-        changed
+        crate::components::select_hover_card(self.core.tree_mut(), selected_trigger)
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -1599,6 +1709,24 @@ impl Mikui {
                 (Some(bar), _) => menubar::instructions(&bar.model, width),
                 (_, Some(Selectable::ResizeHandle(handle))) => {
                     resize_footer(handle.orientation, width)
+                }
+                (_, Some(Selectable::Toggle(toggle)))
+                    if mikui_core::components::toggle_group::enabled(
+                        self.core.tree(),
+                        toggle.node,
+                    ) =>
+                {
+                    let hint = if mikui_core::components::toggle_group::group(
+                        self.core.tree(),
+                        toggle.node,
+                    )
+                    .is_some()
+                    {
+                        "↑↓ Row  ←→ Item  Space Toggle  q Quit"
+                    } else {
+                        "↑↓ Row  Space/Enter Toggle  q Quit"
+                    };
+                    hint.chars().take(width.saturating_sub(1)).collect()
                 }
                 _ => footer_instructions(
                     self.editing,
@@ -2839,16 +2967,8 @@ fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> StyledContent<S
     }
 }
 
-/// Decide the styled text for a `Select` row (#581) — unlike
-/// `tabs_styled_content`/`segmented_select_styled_content`'s space-
-/// joined-with-brackets convention, this shows **only** the committed
-/// option, flanked by cycle chevrons (`‹ Dark ›`), not every option on
-/// the row: a real `Select` exists precisely because its option list is
-/// often long (timezones, countries, …), where space-joining every
-/// option — fine for `Tabs`'/`SegmentedSelect`'s own handful of short
-/// labels — would overrun the terminal width. See [`ConsoleSelect`]'s
-/// own doc for why there's still no disclosure list to reveal here;
-/// Left/Right (the chevrons hint at) just cycles the shown value.
+/// Keep the trigger on one line. The chevrons indicate Left/Right cycling.
+/// An expanded Native Select paints its grouped rows below this trigger.
 fn select_styled_content(select: &ConsoleSelect, is_selected: bool) -> StyledContent<String> {
     let value = select
         .options
@@ -4472,6 +4592,34 @@ mod tests {
     }
 
     #[test]
+    fn retained_cursor_moves_switch_previews_without_a_resize() {
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(mikui_core::components::HoverCard::new("One").content("First"))
+            .child(mikui_core::components::HoverCard::new("Two").content("Second"))
+            .child(
+                mikui_core::components::HoverCard::new("Three")
+                    .content("Hidden")
+                    .disabled(true),
+            );
+        app.retained_layout = Some(RetainedLayout::default());
+        app.build_layout();
+        for expected in [Some("Second"), None, Some("First")] {
+            app.app.select_next(app.selectables.len());
+            app.sync_focused_scroll_area();
+            let bodies: Vec<_> = app
+                .layout
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Body(body) => Some(body.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bodies, expected.as_slice());
+        }
+    }
+
+    #[test]
     fn selecting_a_hover_card_trigger_opens_it_and_reveals_its_content_row() {
         let app = Mikui::new().expect("init mikui-console");
         let mut app = app
@@ -4831,6 +4979,36 @@ mod tests {
     }
 
     #[test]
+    fn toggle_group_arrows_skip_disabled_rows_and_activation_keeps_focus() {
+        use mikui_core::components::{ToggleGroup, ToggleGroupItem};
+        let mut app = Mikui::new().unwrap().child(
+            ToggleGroup::multiple("Tools")
+                .item(ToggleGroupItem::new("A").pressed(true))
+                .item(ToggleGroupItem::new("B").disabled(true))
+                .item(ToggleGroupItem::new("C").aria_label("Copy")),
+        );
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 2);
+        assert!(app
+            .layout
+            .iter()
+            .any(|line| matches!(line,Line::Muted(text) if text.contains("B (disabled)"))));
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(app.handle_toggle_key(key(KeyCode::Right)));
+        assert_eq!(app.app.selected_index(), 1);
+        assert_eq!(app.selectables[1].label(), "Copy");
+        assert!(matches!(&app.selectables[1],Selectable::Toggle(t) if !t.checked));
+        app.handle_enter();
+        assert!(app
+            .selectables
+            .iter()
+            .all(|row| matches!(row,Selectable::Toggle(t) if t.checked)));
+        assert_eq!(app.app.selected_index(), 1);
+        assert!(app.handle_toggle_key(key(KeyCode::Right)));
+        assert_eq!(app.app.selected_index(), 0);
+    }
+
+    #[test]
     fn space_on_a_toggle_flips_it_and_fires_on_change() {
         // #580: `activate_selected`'s `Toggle` special case drives
         // `mikui_core::components::toggle::activate`, the single write-back
@@ -5069,6 +5247,57 @@ mod tests {
                 .any(|l| *l == Line::Body("password panel content".to_string())),
             "tab 1's panel must render now that it's selected"
         );
+    }
+
+    #[test]
+    fn native_select_keeps_one_cursor_and_confirms_only_enabled_options() {
+        use mikui_core::components::{Select, SelectOption};
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = Rc::clone(&seen);
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(
+                Select::native("Fruit")
+                    .placeholder("Choose")
+                    .group(
+                        "Fruit",
+                        [
+                            SelectOption::new("a", "Apple"),
+                            SelectOption::new("b", "Banana").disabled(true),
+                            SelectOption::new("c", "Cherry"),
+                        ],
+                    )
+                    .on_change(move |index| record.borrow_mut().push(index)),
+            )
+            .child(Select::native("Disabled").option("None").disabled(true));
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 1);
+        assert_eq!(app.selectables[0].label(), "Choose");
+        let press = |app: &mut Mikui, code| {
+            assert!(app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)))
+        };
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        assert!(app.layout.contains(&Line::Heading("  Fruit".into())));
+        assert!(app
+            .layout
+            .contains(&Line::Muted("    Banana (disabled)".into())));
+        assert!(app.layout.contains(&Line::Body("  > Cherry".into())));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.selectables[0].label(), "Choose");
+        assert!(seen.borrow().is_empty());
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.selectables[0].label(), "Cherry");
+        for code in [KeyCode::Tab, KeyCode::PageDown] {
+            press(&mut app, KeyCode::Enter);
+            press(&mut app, KeyCode::Home);
+            assert!(!app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)));
+            assert!(!app.layout.contains(&Line::Heading("  Fruit".into())));
+            assert_eq!(app.selectables[0].label(), "Cherry");
+        }
+        assert_eq!(*seen.borrow(), [2]);
     }
 
     #[test]

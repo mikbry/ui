@@ -20,14 +20,14 @@ def check_rows(session):
 
 def grouped_direction(session):
     session.expect("GitHub")
-    session.resize(40, 54, "Spinner", "Data Table")
+    session.resize(40, 68, "Spinner", "Data Table")
     step(session, b"\x1b[6~", "Project framework")
     step(session, b"\x1b[6~", "Direction", "INV-2048", "[ Confirm ]")
     check_rows(session)
-    # The page starts at Input Group's Send. Arrow navigation visits
+    # From Project name, move past Check and Message to Send, then past
     # both disabled archive controls before the first LTR action.
     down = b"\x1b[B"
-    step(session, b"\r" + down * 3, "[ Send ]", "[archive]", "[ Edit order ]")
+    step(session, b"\r" + down * 5, "[ Send ]", "[archive]", "[ Edit order ]")
     assert session.transcript.count(b"Input Group: Send") == 1
     check_actions(session)
     assert session.transcript.count(b"Input Group:") == 1

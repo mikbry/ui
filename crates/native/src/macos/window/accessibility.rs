@@ -16,6 +16,7 @@ extern "C" {
     static NSAccessibilityButtonRole: Id;
     static NSAccessibilityCheckBoxRole: Id;
     static NSAccessibilityComboBoxRole: Id;
+    static NSAccessibilityRadioButtonRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
     static NSAccessibilityMenuBarRole: Id;
@@ -25,6 +26,7 @@ extern "C" {
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityTextFieldRole: Id;
     static NSAccessibilityProgressIndicatorRole: Id;
+    static NSAccessibilitySliderRole: Id;
     static NSAccessibilityFocusedAttribute: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
@@ -69,6 +71,10 @@ impl AccessibilityRole {
 pub enum AccessibilityValue {
     /// Specializes a [AccessibilityRole::Button]. `None` means mixed.
     Checkbox(Option<bool>),
+    /// A button with a persistent pressed value.
+    ToggleButton(bool),
+    /// A single-selection toggle group item.
+    Radio(bool),
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
@@ -78,6 +84,9 @@ pub enum AccessibilityValue {
     Heading(u8),
     /// A named, read-only static text leaf with a zero minimum.
     Progress { value: f64, max: f64 },
+    /// A non-pressable static text leaf published as an AXSlider. The
+    /// retained owner supplies the range and handles keyboard adjustments.
+    Slider { min: f64, value: f64, max: f64 },
     /// A progress indicator with no numeric attributes.
     IndeterminateProgress,
     /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
@@ -94,11 +103,26 @@ impl PartialEq for AccessibilityValue {
         let equal = |a: f64, b: f64| a == b || (a.is_nan() && b.is_nan());
         match (self, other) {
             (Self::Checkbox(a), Self::Checkbox(b)) => a == b,
+            (Self::ToggleButton(a), Self::ToggleButton(b)) | (Self::Radio(a), Self::Radio(b)) => {
+                a == b
+            }
             (Self::TextField(a), Self::TextField(b)) | (Self::Chart(a), Self::Chart(b)) => a == b,
             (Self::Heading(a), Self::Heading(b)) => a == b,
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
                 equal(*a, *b) && equal(*m, *n)
             }
+            (
+                Self::Slider {
+                    min: l,
+                    value: a,
+                    max: m,
+                },
+                Self::Slider {
+                    min: r,
+                    value: b,
+                    max: n,
+                },
+            ) => equal(*l, *r) && equal(*a, *b) && equal(*m, *n),
             (Self::IndeterminateProgress, Self::IndeterminateProgress)
             | (Self::Combobox, Self::Combobox) => true,
             _ => false,
@@ -113,7 +137,9 @@ impl AccessibilityValue {
 
     fn compatible_with(&self, node: &AccessibilityNode, bars: &[u64], popup: Option<u64>) -> bool {
         match self {
-            Self::Checkbox(_) => node.role == AccessibilityRole::Button,
+            Self::Checkbox(_) | Self::ToggleButton(_) | Self::Radio(_) => {
+                node.role == AccessibilityRole::Button
+            }
             Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
             Self::Chart(readout) => {
                 node.role == AccessibilityRole::Group
@@ -129,6 +155,16 @@ impl AccessibilityValue {
                     && !node.focusable
                     && !node.pressable
                     && (1..=6).contains(level)
+            }
+            Self::Slider { min, value, max } => {
+                node.role == AccessibilityRole::StaticText
+                    && !node.pressable
+                    && !bars.contains(&node.id)
+                    && popup != Some(node.id)
+                    && min.is_finite()
+                    && max.is_finite()
+                    && min < max
+                    && (*min..=*max).contains(value)
             }
             Self::Progress { value, max }
                 if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
@@ -897,8 +933,22 @@ impl<'window> AccessibilityAttachment<'window> {
                     {
                         NSAccessibilityTextFieldRole
                     }
+                    AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::Slider { .. })) =>
+                    {
+                        NSAccessibilitySliderRole
+                    }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
-                    AccessibilityRole::Button if value.is_some() => NSAccessibilityCheckBoxRole,
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::Radio(_))) =>
+                    {
+                        NSAccessibilityRadioButtonRole
+                    }
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::Checkbox(_))) =>
+                    {
+                        NSAccessibilityCheckBoxRole
+                    }
                     AccessibilityRole::Disclosure { .. } if value.is_some() => {
                         NSAccessibilityComboBoxRole
                     }
@@ -918,6 +968,14 @@ impl<'window> AccessibilityAttachment<'window> {
                         sel("numberWithInt:"),
                         checked.map_or(2, i32::from),
                     )),
+                    Some(
+                        AccessibilityValue::ToggleButton(pressed)
+                        | AccessibilityValue::Radio(pressed),
+                    ) => Some(send1(
+                        class("NSNumber"),
+                        sel("numberWithInt:"),
+                        i32::from(*pressed),
+                    )),
                     Some(AccessibilityValue::Heading(level)) => Some(send1(
                         class("NSNumber"),
                         sel("numberWithInt:"),
@@ -925,6 +983,7 @@ impl<'window> AccessibilityAttachment<'window> {
                     )),
                     Some(
                         AccessibilityValue::Combobox
+                        | AccessibilityValue::Slider { .. }
                         | AccessibilityValue::Progress { .. }
                         | AccessibilityValue::IndeterminateProgress,
                     )
@@ -933,11 +992,18 @@ impl<'window> AccessibilityAttachment<'window> {
                 if let Some(value) = ax_value {
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
                 }
-                if let Some(AccessibilityValue::Progress { value, max }) = value {
+                let range = match value {
+                    Some(AccessibilityValue::Progress { value, max }) => Some((0., *value, *max)),
+                    Some(AccessibilityValue::Slider { min, value, max }) => {
+                        Some((*min, *value, *max))
+                    }
+                    _ => None,
+                };
+                if let Some((min, value, max)) = range {
                     for (setter, number) in [
-                        ("setAccessibilityMinValue:", 0.0),
-                        ("setAccessibilityMaxValue:", *max),
-                        ("setAccessibilityValue:", *value),
+                        ("setAccessibilityMinValue:", min),
+                        ("setAccessibilityMaxValue:", max),
+                        ("setAccessibilityValue:", value),
                     ] {
                         let number: Id = send1(class("NSNumber"), sel("numberWithDouble:"), number);
                         send1::<_, ()>(object, sel(setter), number);
@@ -1101,7 +1167,9 @@ mod tests {
 
     #[test]
     fn value_changes_require_the_same_control_kind() {
-        use AccessibilityValue::{Checkbox, Heading, IndeterminateProgress, Progress, TextField};
+        use AccessibilityValue::{
+            Checkbox, Heading, IndeterminateProgress, Progress, Radio, TextField, ToggleButton,
+        };
         assert_eq!(Heading(2), Heading(2));
         assert!(Heading(3).changed_from(&Heading(2)));
         assert!(!Heading(2).changed_from(&IndeterminateProgress));
@@ -1112,6 +1180,13 @@ mod tests {
         assert!(!filled.changed_from(&filled));
         assert!(!filled.changed_from(&Checkbox(None)));
         assert!(!Checkbox(Some(true)).changed_from(&filled));
+        for control in [ToggleButton, Radio] {
+            assert_eq!(control(true), control(true));
+            assert!(!control(false).changed_from(&control(false)));
+            assert!(control(true).changed_from(&control(false)));
+        }
+        assert_ne!(ToggleButton(true), Radio(true));
+        assert!(!ToggleButton(true).changed_from(&Radio(false)));
         let progress = Progress {
             value: 0.0,
             max: 1.0,
