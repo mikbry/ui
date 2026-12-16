@@ -11,7 +11,7 @@ from retained_toast_pty import check_modes
 def button_group(session):
     session.expect("GitHub")
     # Fit Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
-    rows = 84
+    rows = 85
     session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]",
                    "Loading...", "Saving changes...", "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",

@@ -80,6 +80,7 @@ fn transform_path(
 }
 
 /// The point in `affine`'s source space that lands on `p`, or `None` for a singular transform.
+#[cfg(native_shell)]
 fn unapply(affine: &Affine2, p: Point) -> Option<Point> {
     let det = affine.a * affine.d - affine.b * affine.c;
     if !det.is_finite() || det.abs() < 1e-9 {
@@ -127,6 +128,7 @@ pub(crate) fn anchor_in_viewport(
 /// transformed one maps the cursor back through its own composed transform for its silhouette (so its rounded corners are exact),
 /// and through each enclosing `ScrollArea`'s own transform for that area's rounded mask, so a clipped or rotated-away corner is
 /// excluded rather than admitted by a bounding box. Clips the hit records that are not ScrollAreas are not applied.
+#[cfg(native_shell)]
 fn admits(
     tree: &AppTree,
     entry: &HitTestEntry,
@@ -161,6 +163,7 @@ fn admits(
 /// The topmost painted hit region at `cursor`, blockers included (the viewport-space counterpart of the ordinary hit lookup): the
 /// latest-painted admitting entry wins, so a normal or inert entry painted over a transformed trigger hides it, and a transformed
 /// trigger is only reached where it is actually painted.
+#[cfg(native_shell)]
 pub(crate) fn viewport_hit_entry<'a>(
     tree: &AppTree,
     hits: &'a [HitTestEntry],
@@ -246,7 +249,7 @@ pub(super) fn paint(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, native_shell))]
 mod tests {
     use super::*;
     use mikui_core::components::{HoverCard, Mikui};

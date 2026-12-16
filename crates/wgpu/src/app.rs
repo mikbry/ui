@@ -1130,6 +1130,8 @@ impl WgpuApp {
             #[cfg(all(target_os = "macos", feature = "appkit-host"))]
             appkit_key_owner: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            hover_cards: hover_cards::HoverCards::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             focus_ring_fade_anchor: None,

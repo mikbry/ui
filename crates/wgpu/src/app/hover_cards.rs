@@ -624,7 +624,7 @@ mod tests {
         // Placed against the painted trigger, not the layout rectangle.
         assert!(
             overlay.origin.y >= painted.height_end() - 0.6
-                || overlay.height_end() <= painted.origin.y + 0.6
+                || overlay.bottom() <= painted.origin.y + 0.6
         );
     }
 }

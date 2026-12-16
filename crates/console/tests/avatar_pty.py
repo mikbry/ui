@@ -30,7 +30,7 @@ def grouped_avatar(session):
     down = b"\x1b[B"
     os.write(session.master, down)
     session.expect("[> File]")
-    os.write(session.master, b"\t" + down * 4 + b"\r")
+    os.write(session.master, b"\t" + down * 5 + b"\r")
     exercise(session)
     session.resize(100, 30, "CN", "JD")
     os.write(session.master, b"\x1b")
