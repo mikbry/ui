@@ -289,10 +289,10 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     // Scene transform index and pixels per Spinner path unit, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
@@ -309,9 +309,9 @@ pub struct WgpuRendererRegistry {
 impl WgpuRendererRegistry {
     pub fn new() -> Self {
         Self {
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             spinner_slots: Default::default(),
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
@@ -349,7 +349,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         registry.register(crate::app::combobox::Renderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
@@ -392,7 +392,7 @@ impl WgpuRendererRegistry {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
             }
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             mikui_core::components::combobox::TYPE_NAME => {
                 self.combobox_geometry =
                     TypeId::of::<T>() == TypeId::of::<crate::app::combobox::Renderer>()
@@ -3003,7 +3003,7 @@ mod tests {
         assert!(registry.has_renderer_for("checkbox"));
         assert!(registry.has_renderer_for("kbd"));
         assert!(registry.has_renderer_for("kbd_group"));
-        let has_editor = cfg!(all(feature = "winit", not(target_arch = "wasm32")));
+        let has_editor = cfg!(native_shell);
         assert_eq!(
             registry.has_renderer_for(mikui_core::components::combobox::TYPE_NAME),
             has_editor

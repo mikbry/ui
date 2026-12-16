@@ -392,20 +392,23 @@ GPU. The catalogue uses the shared shadcn parity recipes.
 [Layout → Direction](examples/shadcn-parity/README.md#direction) compares
 LTR and RTL orders with a nested LTR invoice and focusable actions.
 
-On macOS, set `MIKUI_APPKIT=1` to open the grouped catalogue or a direct
-preview with the owned AppKit accessibility bridge. Scroll the sidebar to
+On macOS the grouped catalogue and direct previews open in the owned AppKit
+window with the native accessibility bridge. Set `MIKUI_APPKIT=0` (or
+`winit`) for the winit compatibility loop. Scroll the sidebar to
 **Data display → Typography**, or open it directly with the second command.
 
 ```sh
-MIKUI_APPKIT=1 cargo run --locked -p components
-MIKUI_APPKIT=1 cargo run --locked -p components -- typography
-MIKUI_APPKIT=1 cargo run --locked -p components -- combobox
+cargo run --locked -p components
+cargo run --locked -p components -- typography
+cargo run --locked -p components -- combobox
+MIKUI_APPKIT=winit cargo run --locked -p components   # compatibility loop
+MIKUI_APPKIT=smoke cargo run --locked -p components -- button   # foreground AX proof
 ```
 
-The opt-in host supports sidebar clicks, Tab and Enter or Space, scrolling
+The AppKit host supports sidebar clicks, Tab and Enter or Space, scrolling
 and native accessibility actions. In Combobox, type to filter, move with
 Up or Down, confirm with Enter, or dismiss with Escape. Marked text stays
-in the editor until committed. The default window still uses winit.
+in the editor until committed. `--window-smoke` and `HEADLESS` stay on winit.
 See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
 for the foreground macOS tests.
 

@@ -177,6 +177,17 @@ fn main() {
 
     drop(handle);
 
+    // A private, uniquely named pasteboard round-trips plain text, including
+    // non-ASCII, without touching whatever the user has copied.
+    {
+        let sample = "mikui clipboard — café 日本語";
+        check!(
+            mikui_native::appkit::__debug_private_pasteboard_round_trip(sample).as_deref()
+                == Some(sample),
+            "a pasteboard returns the text just written"
+        );
+    }
+
     if failures.is_empty() {
         println!("macos_appkit: all checks passed");
     } else {
