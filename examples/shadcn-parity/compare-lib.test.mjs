@@ -1275,7 +1275,7 @@ test('the recipes still differ the way the gutter explanation says (guard: chang
   assert.match(read('mikui.css'), /\.scroll-area\.parity-scroll \{[^}]*width: 20rem;[^}]*border: 1px solid/);
 });
 
-// --- Astra round 8: unmeasured applicable rows never pass; font audit sees a target missing everywhere; capture schema is strict ---
+// --- unmeasured applicable rows never pass; font audit sees a target missing everywhere; capture schema is strict ---
 import { fontBlock as fontBlockR8, diffBounds as diffBoundsR8, diffReports as diffReportsR8, buildCases as buildCasesR8, buildResult as buildResultR8, partitionFindings as partitionR8, validateCaptureManifest as validateR8, verifyCaptureManifest as verifyR8, buildCaptureManifest as buildCaptureR8 } from './compare-lib.mjs';
 
 test('an applicable row missing either or both values never passes and no allowlist can excuse it', () => {
@@ -1346,8 +1346,6 @@ test('font audit: an applicable target with no computed fontFamily on either pan
   // A selected target absent from both panes in every combo is still required (never inferred from keys observed).
   for (const side of ['mikui', 'shadcn']) assert.deepEqual(fontBlockR8(full, fonts, [...sel, { name: 'absent' }])[side].incompleteFamilies, ['a: absent', 'b: absent'], side);
   assert.equal(fontBlockR8(full, fonts, [...sel, { name: 'absent' }]).mikui.normalized, false);
-  // The only exemption is explicit, from the target's own scenario applicability.
-  assert.deepEqual(fontBlockR8(full, fonts, [...sel, { name: 'absent', notInScenarios: ['a', 'b'] }]).mikui.incompleteFamilies, []);
   // And a non-selected target missing its family is ignored.
   const extra = { a: both({ ...full.a.mikui, other: { x: 1 } }, full.a.shadcn), b: full.b };
   assert.deepEqual(fontBlockR8(extra, fonts, sel).mikui.incompleteFamilies, []);
@@ -1378,7 +1376,7 @@ test('capture-only manifests: compared:false stays valid; compared:true, missing
   assert.ok(!validateR8(built).some((p) => p.code === 'unsupported-assertion'));
 });
 
-// --- Astra round 9: bounds offsets derive from boundsRoot; the font audit requires every selected target ---
+// --- bounds offsets derive from boundsRoot; the font audit requires every selected target ---
 import { TARGETS as R9_TARGETS } from './parity-targets.mjs';
 import { diffBounds as diffBoundsR9, buildResult as buildResultR9, fontBlock as fontBlockR9 } from './compare-lib.mjs';
 

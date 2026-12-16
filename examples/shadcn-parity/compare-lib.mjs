@@ -306,9 +306,8 @@ function boundsMeasurements(a, b, fields, target = {}) {
     const av = a?.[field];
     const bv = b?.[field];
     const offset = field === 'x' || field === 'y';
-    const absent = (v) => v === null || v === undefined;
     // A genuinely rootless target has no offsets to compare (null on both panes).
-    if (offset && !rooted && absent(av) && absent(bv)) continue;
+    if (offset && !rooted && isMissingValue(av) && isMissingValue(bv)) continue;
     const missing = !isNum(av) || !isNum(bv);
     out.push({
       field,
@@ -975,21 +974,18 @@ export function fontBlock(reports, fontReports = {}, targets = null, referenceFo
   };
   // Every selected target is required: the producer captures all of them on both panes in every
   // combination, so a target absent from a pane (even from both panes in every combination) is
-  // reported, never inferred away from the keys observed. A selected target is exempt only where
-  // its definition says so explicitly: `target.notInScenarios` lists combo-key prefixes (none today).
-  // Without a selection (legacy callers) the observed keys stand in for it.
+  // reported, never inferred away from the keys observed. Only a legacy call with no selection
+  // falls back to the observed keys.
+  const required = targets
+    ? targets.map((t) => t.name)
+    : [...new Set(Object.values(reports).flatMap((perSide) => ['mikui', 'shadcn'].flatMap((s) => Object.keys(perSide?.[s] ?? {}))))];
   const incompleteFamilies = (side) => {
     const missing = [];
-    const observed = new Set();
-    for (const perSide of Object.values(reports)) {
-      for (const s of ['mikui', 'shadcn']) for (const name of Object.keys(perSide?.[s] ?? {})) observed.add(name);
-    }
-    const selected = targets ? targets : [...observed].map((name) => ({ name }));
     for (const [combo, perSide] of Object.entries(reports)) {
       const here = perSide?.[side] ?? {};
-      const required = selected.filter((t) => !(t.notInScenarios ?? []).some((p) => combo.startsWith(p))).map((t) => t.name);
-      if (!required.length || required.every((n) => typeof here[n]?.fontFamily !== 'string')) missing.push(`${combo}: no selected target font-family`);
-      else for (const n of required) if (typeof here[n]?.fontFamily !== 'string') missing.push(`${combo}: ${n}`);
+      const lacks = (n) => typeof here[n]?.fontFamily !== 'string';
+      if (!required.length || required.every(lacks)) missing.push(`${combo}: no selected target font-family`);
+      else for (const n of required) if (lacks(n)) missing.push(`${combo}: ${n}`);
     }
     return missing;
   };
