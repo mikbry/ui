@@ -40,9 +40,10 @@ env:
 # `clippy` job's doc comment for the (scope, not technical-blocker)
 # rationale.
 #
-# The macOS legs of `fmt`/`clippy`/`test` and the Windows UIA job use the
+# The macOS legs of `fmt`/`test` and the Windows UIA job use the
 # `ci:full-matrix` label on PRs (#609). Windows also requires a code change.
-# Pushes to `main` enable both gates. Linux legs never require the label.
+# Pushes to `main` enable the full matrix. Clippy runs on both Linux and macOS
+# without the label.
 #
 # **The dedicated `mikui-py-bindings` job below** still runs the two
 # interpreter-LINKED tests — byte-identical snapshot parity + a live
@@ -118,7 +119,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
             echo "Result: docs-only change — skipping GPU + bindings + release + msrv code jobs."
           fi
-      # Label-gate (#609) for macOS fmt/clippy/test and Windows UIA (#605).
+      # Label-gate (#609) for macOS fmt/test and Windows UIA (#605).
       #
       # `push` (main) always reports `full-matrix=true`: same backstop
       # convention as `code` above — the post-merge push-to-main full run is
@@ -209,8 +210,8 @@ jobs:
     # macOS needs `maturin develop`") is already and independently
     # Linux-only via the dedicated `mikui-py-bindings` job, untouched here.
     #
-    # Label-gated macOS leg (#609): see the `fmt` job's doc comment — same
-    # dynamic-matrix shape, same "Linux unaffected" guarantee.
+    # Run both Clippy legs on PRs so platform-specific lint failures are
+    # caught before merge, including on PRs without `ci:full-matrix`.
     #
     # `if: ${{ !cancelled() }}` (#609 review fix): see the `fmt` job's doc
     # comment — without it, a `changes` job failure would skip this job
@@ -220,7 +221,7 @@ jobs:
     if: ${{ !cancelled() }}
     strategy:
       matrix:
-        os: ${{ needs.changes.outputs.full-matrix == 'false' && fromJson('["ubuntu-latest"]') || fromJson('["ubuntu-latest","macos-latest"]') }}
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
