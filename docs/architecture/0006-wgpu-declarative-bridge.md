@@ -374,7 +374,7 @@ occluded surface can't spin). The first `Drawn` clears the flag, after which
 `Skipped` returns to a no-op so a quiescent UI idles rather than busy-redraws.
 `NeedsReconfigure` always drives another frame. This logic lives in the
 `WgpuApp::handle_render_outcome_for_redraw` seam, asserted by unit tests; it
-deliberately does **not** adopt StoneSketch's redraw-after-every-input-event
+deliberately does **not** adopt a redraw-after-every-input-event
 pattern, which would defeat idle-frame quiescence for a UI framework.
 
 ### Resize-active redraw pump
@@ -608,7 +608,7 @@ through this flag. See the [Vulkan maintenance10 proposal on sRGB resolves](http
 The multisampled view and its resolve target share a format, and the
 renderer retains the format and sample count across resize.
 
-**History.** Sprint 5 added 4× MSAA with no StoneSketch upstream parent (the
+**History.** Sprint 5 added 4× MSAA with no upstream reference for MSAA (the
 reference HUD pipeline runs at `sample_count = 1`). Sprint 6 (#93) pinned it
 back to `1`, suspecting the MSAA-resolve-into-sRGB step of double-applying sRGB
 encoding when resolving a multisampled sRGB texture into the sRGB swapchain.

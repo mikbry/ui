@@ -2919,7 +2919,7 @@ impl WgpuApp {
     /// - `Skipped`: retry while `first_paint_pending` and retries remain;
     ///   changed Toast coverage gets a separate delayed wake until presented.
     ///   `Skipped` never touches the resize pump — skipped frames don't burn
-    ///   its budget (StoneSketch-style).
+    ///   its budget (like a redraw-on-demand pump).
     /// - `NeedsReconfigure`: surface was reconfigured by the caller; drive
     ///   another frame and keep first paint pending.
     #[cfg(not(target_arch = "wasm32"))]
@@ -3017,7 +3017,7 @@ impl WgpuApp {
 
     /// True while the resize pump is armed — i.e. `about_to_wait` should
     /// drive another redraw this tick. A pure read: the pump is *not*
-    /// drained by being asked whether to redraw (StoneSketch-style — the
+    /// drained by being asked whether to redraw (a budgeted resize-redraw pump — the
     /// budget is measured in presented frames, not event-loop ticks).
     #[cfg(not(target_arch = "wasm32"))]
     fn resize_redraw_pump_armed(&self) -> bool {
@@ -3047,7 +3047,7 @@ impl WgpuApp {
     }
 
     /// Consume one frame of the resize pump budget. Called only on a
-    /// successful `RenderOutcome::Drawn` (operator's 2026-06-09 StoneSketch
+    /// successful `RenderOutcome::Drawn` (operator's 2026-06-09
     /// deep-read): the active-redraw window measures *presented* frames, so
     /// `Skipped` frames under GPU pressure during fast resize do not burn the
     /// budget — otherwise the bridge exhausts before the gesture ends and the
@@ -15493,7 +15493,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn drawn_decrements_resize_redraw_pending() {
-        // StoneSketch-style (operator's 2026-06-09 deep-read): the pump
+        // Budgeted resize-redraw pump (operator's 2026-06-09 deep-read): the pump
         // decays on presented frames, so a `Drawn` outcome consumes exactly
         // one frame of the budget. Note this DECREMENTS by one — it does not
         // CLEAR the pump (the earlier Codex Q3 "Drawn does not clear" still
@@ -15512,7 +15512,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn skipped_does_not_consume_resize_redraw_budget() {
-        // StoneSketch-style: skipped frames don't burn the pump budget.
+        // Budgeted resize-redraw pump: skipped frames don't burn the pump budget.
         // Critical for fast-drag scenarios where GPU pressure may cause
         // some frames to skip — the pump must keep retrying without
         // counting skipped frames against the active-redraw window.
