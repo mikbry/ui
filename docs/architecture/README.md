@@ -100,10 +100,11 @@ and the records below.
   surface). Three layers; renderers implement elements only, and components
   are built from elements and headless state.
 - [ADR 0022 — Application core: application, window, platform](0022-application-core.md)
-  — One application per process owns the event loop and the renderer state
-  shared by its windows; each window owns its tree, focus and surface. A
-  platform trait, implemented once per environment, replaces `PlatformHost`;
-  `Application` and `Window` replace the public `Mikui`, `app()` and `run!`.
+  — One application per process (per mount on a browser page) owns the
+  event loop and the renderer state shared by its windows; each window owns
+  its tree, focus and surface. A platform trait, implemented once per
+  environment, replaces `PlatformHost`; `Application` and `Window` replace
+  the public `Mikui`, `app()` and `run!`.
 
 ## ADR format conventions
 

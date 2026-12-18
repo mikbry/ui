@@ -33,7 +33,9 @@ of [ADR 0018](0018-vocabulary-and-layers.md).
 
 ### Application
 
-One per process. It owns the shared state; commands and the keymap; tasks and
+One per process, with one exception: on a browser page, each independent
+mount is its own application (see "Applications with one window" below). It
+owns the shared state; commands and the keymap; tasks and
 wake (a handle another thread uses to wake the event loop); locale, text
 direction and appearance (light or dark, accent); fonts; the event loop; the
 renderer state shared by all windows; and the list of windows.
@@ -58,8 +60,10 @@ pub trait Platform {
     fn create_window(&mut self, options: &WindowOptions) -> Result<WindowId, PlatformError>;
     /// Close a window and release its surface.
     fn close_window(&mut self, id: WindowId);
-    /// Run the event loop until the application exits.
-    fn run(&mut self, app: &mut ApplicationState) -> Result<(), PlatformError>;
+    /// Run the event loop until the application exits. On a browser page
+    /// it registers callbacks that own the application state and returns
+    /// at once; the browser's own loop then drives them.
+    fn run(&mut self, app: ApplicationState) -> Result<(), PlatformError>;
     /// Wake the event loop from any thread.
     fn wake_handle(&self) -> WakeHandle;
     /// Read the clipboard; `done` runs once with the result, because a
@@ -78,15 +82,24 @@ pub trait Platform {
     fn set_timer(&mut self, delay: Duration, token: TimerToken);
     /// Install the application menu or a window's menu.
     fn set_menu(&mut self, id: Option<WindowId>, menu: &Menu);
-    /// Open the native share sheet.
-    fn share(&mut self, request: &ShareRequest);
+    /// Open the native share sheet; an error when the platform cannot
+    /// start the request, so the caller can offer a fallback.
+    fn share(&mut self, request: &ShareRequest) -> Result<(), PlatformError>;
 }
 ```
 
 ### Renderer split
 
-Caches must not be per window, so a second window opens without rebuilding any
-cache.
+Caches are owned by the application, never by a window, so a second window
+reuses them. A window whose surface format is new (for example a transparent
+dialog) adds its own pipeline variant to the shared cache; nothing already
+cached is rebuilt.
+
+Embedding is the exception to window ownership: the engine lends its device,
+queue, encoder and frame target for each frame
+([ADR 0012](0012-host-owned-gpu-embedding.md)), so the embedded application
+owns no surface, does not present, and records into the engine's single
+submission.
 
 | Renderer | Shared by the application | Per window |
 |---|---|---|
@@ -100,7 +113,9 @@ A terminal is an application whose platform supports exactly one window, the
 terminal itself; overlays stay in the tree. A browser page is an application
 with one window, the element it mounts into. Several independent mounts on one
 page (today `Mikui::new_in(root_id)` in `crates/web/src/high_level.rs:49`) are
-several applications, each with one window; they share nothing, as today.
+several applications, each with one window. They share no tree, focus or
+action state, as today; document-wide preferences such as font mode and
+contrast stay shared through the page, as today.
 Opening a second window on these platforms returns an error.
 
 ### Public API
@@ -165,13 +180,16 @@ bootstrap that calls it and nothing else.
 | Target | Bootstrap allowed |
 |---|---|
 | Native (Graphics) | `fn main` calls `app()?.run()` |
-| Web | the browser start function (`#[wasm_bindgen(start)]`) calls `app()?.run()` |
+| Web | the browser start function (`#[wasm_bindgen(start)]`) calls `app()` and `run()`, maps a `MikuiError` to a `JsValue` for its result, and returns once the page is mounted |
 | Console | `fn main` calls `app()?.run()`; the Console platform does the terminal set-up (raw mode, alternate screen) and restores the terminal on exit |
 
 Outside that bootstrap, application code imports `mikui` only, never a renderer
 crate. Embedding demos are the exception: they own the loop. While the renderer
 features still exclude each other, the renderer is chosen by the one enabled
-feature of `mikui`, per target in `Cargo.toml`. Choosing the renderer at run
+feature of `mikui` in each build: Graphics and Console both build for native
+targets, so the target alone does not choose; each build enables exactly one of
+`mikui/wgpu`, `mikui/console` or `mikui/web` (for example one small binary
+crate per renderer, each with its bootstrap). Choosing the renderer at run
 time is later work and needs the features to stop excluding each other.
 
 ## Consequences
