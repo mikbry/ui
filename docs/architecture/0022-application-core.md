@@ -2,9 +2,10 @@
 
 ## Status
 
-Proposed, 2026-12-18. Records the application core decided on 2026-12-17;
-awaiting the maintainer's confirmation of the design before any platform is
-ported.
+Proposed, 2026-12-18; revised 2026-12-19 after the maintainer's review
+([issue #1218](https://github.com/mikbry/ui/issues/1218)). Records the
+application core decided on 2026-12-17. Confirmed once these revisions are
+accepted; no platform is ported before then.
 
 ## Context
 
@@ -31,6 +32,20 @@ anywhere.
 Introduce one application core shared by the three renderers. Terms are those
 of [ADR 0018](0018-vocabulary-and-layers.md).
 
+### Three registers
+
+An application deals with three things, and each has its own contract.
+
+- **Views** are immediate-mode authoring over the retained tree: a function
+  from state to a tree, re-run and reconciled.
+- **The retained tree** is the contract every renderer implements.
+- **The scene** is immediate painting, in the Graphics renderer only, with no
+  layout, focus or accessibility.
+
+Views produce the retained tree. The Graphics renderer turns the tree into a
+scene. Application code may also paint a scene directly on Graphics, and then
+takes on what the tree would have given it: layout, focus and accessibility.
+
 ### Application
 
 One per process, with one exception: on a browser page, each independent
@@ -45,6 +60,8 @@ renderer state shared by all windows; and the list of windows.
 Zero or more per application. A window owns its tree, its focus, hover, scroll
 and text-editing state, its overlay stack, its per-window renderer state (for
 Graphics, its scene) and its surface. A dialog or a menu may be its own window.
+The window also owns the instance of its accessibility tree (see
+"Accessibility" below).
 
 ### Platform trait
 
@@ -52,6 +69,8 @@ One implementation per environment: winit, AppKit, Windows, a browser page, a
 terminal, and embedding in another engine (the embedder supplies the surface
 and the events). `PlatformHost` grows into this trait and stays in
 `mikui-core`. A test platform implements it without a window system.
+Each implementation also owns the operating-system accessibility bridge for
+its environment (see "Accessibility" below).
 
 ```rust
 // Sketch, not compiled.
@@ -64,7 +83,8 @@ pub trait Platform {
     /// it registers callbacks that own the application state and returns
     /// at once; the browser's own loop then drives them.
     fn run(&mut self, app: ApplicationState) -> Result<(), PlatformError>;
-    /// Wake the event loop from any thread.
+    /// Wake the event loop from any thread. This method is the cross-thread
+    /// wake helper; there is no other.
     fn wake_handle(&self) -> WakeHandle;
     /// Read the clipboard; `done` runs once with the result, because a
     /// browser page cannot answer synchronously.
@@ -88,6 +108,21 @@ pub trait Platform {
 }
 ```
 
+### Accessibility
+
+Accessibility belongs to the platform, not to a renderer.
+
+| Part | Lives in | Today |
+|---|---|---|
+| Semantics (role, name, actions) on nodes | `mikui-runtime` (`crates/runtime/src/semantics.rs`) | already there |
+| The neutral accessibility tree | `mikui-a11y` (`crates/a11y`) | already there |
+| Bridges to the operating system: AppKit, UI Automation, AT-SPI | each implementation of the platform trait | inside the Graphics renderer's application shell (`crates/graphics/src/app/appkit_accessibility.rs`, `windows_accessibility/`, `linux_accessibility/`); they move out with the platform port |
+| ARIA in the DOM | the Web renderer, as `mikui-a11y` attributes on the elements it emits | already there |
+
+A renderer takes no part in accessibility, except Web, whose DOM carries ARIA.
+The Platform implementation for an environment builds its bridge from the
+window's neutral tree.
+
 ### Renderer split
 
 Caches are owned by the application, never by a window, so a second window
@@ -100,6 +135,11 @@ queue, encoder and frame target for each frame
 ([ADR 0012](0012-host-owned-gpu-embedding.md)), so the embedded application
 owns no surface, does not present, and records into the engine's single
 submission.
+
+The HUD is the application built this way: one window and no platform window
+of its own, embedded in an engine through that path. Helpers specific to a HUD
+live in `mikui-hud` ([ADR 0013](0013-mkui-goal-and-three-backend-bar.md)),
+which no renderer and not `mikui-core` depends on.
 
 | Renderer | Shared by the application | Per window |
 |---|---|---|
@@ -203,6 +243,13 @@ time is later work and needs the features to stop excluding each other.
 - Examples move to the README's shape, and the README's program becomes an
   example compiled in CI for each renderer in both import spellings.
 - Focus and input move into the window, so one code path serves all renderers.
+- The cross-thread wake helper (the platform trait's `wake_handle`) and the
+  keyed-rows helper both land with the application core, not before. The
+  keyed-rows helper belongs to the view register: it gives rows the keys that
+  reconciliation needs, and builds lists of such rows.
+- The legacy `UiBuilder` (`crates/graphics/src/builder.rs`, exported by the
+  Graphics prelude), an immediate-mode builder that paints panels straight into
+  a scene, is removed in a separate change.
 - Costs: a breaking change of the public API (`Mikui`, `app()` and `run!` go);
   a long port of the Graphics renderer's application file; until the port ends,
   two shapes coexist.

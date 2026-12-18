@@ -97,8 +97,11 @@ and the records below.
 - [ADR 0018 — Vocabulary and layers: elements, headless, components](0018-vocabulary-and-layers.md)
   — One term per concept (element, headless, component, block, registry,
   renderer, backend, primitive, scene, application, window, platform,
-  surface). Three layers; renderers implement elements only, and components
-  are built from elements and headless state.
+  surface, recipe). Three layers: elements, headless, components. A
+  component's headless state and named parts are in `mikui-core`
+  (colourless), its recipe in `mikui-style`, and each renderer realizes it
+  from both. Whether a renderer may realize a component itself, instead of
+  lowering it into elements, is an open question for the maintainer.
 - [ADR 0019 — Own the stack: the rule and its exceptions](0019-own-the-stack.md)
   — mikui writes its stack; a new external dependency in a library crate
   needs either an exception with a reason and an exit, or a place in one of
@@ -116,7 +119,8 @@ and the records below.
   event loop and the renderer state shared by its windows; each window owns
   its tree, focus and surface. A platform trait, implemented once per
   environment, replaces `PlatformHost`; `Application` and `Window` replace
-  the public `Mikui`, `app()` and `run!`.
+  the public `Mikui`, `app()` and `run!`. Views, the retained tree and the
+  scene are three registers; accessibility belongs to the platform.
 
 ## ADR format conventions
 
