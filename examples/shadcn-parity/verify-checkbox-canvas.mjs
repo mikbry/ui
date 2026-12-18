@@ -16,24 +16,31 @@ const load = async name => JSON.parse(await readFile(new URL(`main-71fd/${name}/
 const original = JSON.parse(await readFile(new URL('before-slug/measurements.json', root), 'utf8'));
 const reconciliation = JSON.parse(await readFile(new URL('source-reconciliation.json', root), 'utf8'));
 const summary = { status: 'incomplete', crop: '40x40, DPR 1; channel tolerance 8', rows: [] };
-const shared = ['crates/web/styles.css', 'crates/graphics/src/components/checkbox.rs',
-  'crates/graphics/src/bridge.rs', 'crates/graphics/src/theme.rs'];
+// The retained captures key their sources by the paths they had when they
+// were recorded, before the crate moved from crates/wgpu to crates/graphics
+// (#1179). Look them up under those names; read files at their current path.
+const recorded = path => `crates/wgpu/src/${path}`;
+const currentPath = path => path.replace(/^crates\/wgpu\//, 'crates/graphics/');
+const shared = ['crates/web/styles.css', recorded('components/checkbox.rs'),
+  recorded('bridge.rs'), recorded('theme.rs')];
 const sha = data => createHash('sha256').update(data).digest('hex');
 const currentBuildSources = retainedOnly ? null : await buildSources();
 let geometryControls = 0;
 // The walker changed upstream only in cfg(test) probes and Badge assertions.
 // Pin both audited versions; never relabel the historical capture's sources.
-const walker = 'crates/graphics/src/walker.rs';
-assert.equal(original.sourceSha256[walker], reconciliation.historicalWalkerSha256);
+const walker = recorded('walker.rs');
 const verifier = 'examples/shadcn-parity/verify-checkbox-canvas.mjs';
-const assertDigest = (hash, label) => assert.match(hash, /^[a-f0-9]{64}$/, label);
+const assertDigest = (hash, label) => assert.match(hash ?? '', /^[a-f0-9]{64}$/, label);
+for (const path of [walker, ...shared])
+  assertDigest(original.sourceSha256[path], `${path}: recorded under its capture-time path`);
+assert.equal(original.sourceSha256[walker], reconciliation.historicalWalkerSha256);
 async function verifySourceMap(entries, label) {
   assert(Object.keys(entries).length > 0, `${label}: source inventory`);
   for (const [path, hash] of Object.entries(entries)) {
     assertDigest(hash, `${path}: ${label} digest`);
     // The verifier runs after capture and is not an input to its pixels.
     if (!retainedOnly && path !== verifier)
-      assert.equal(sha(await readFile(new URL(`../../${path}`, import.meta.url))), hash, `${path}: ${label}`);
+      assert.equal(sha(await readFile(new URL(`../../${currentPath(path)}`, import.meta.url))), hash, `${path}: ${label}`);
   }
 }
 await verifySourceMap(reconciliation.reconciledFilesSha256, 'reconciled main source');
