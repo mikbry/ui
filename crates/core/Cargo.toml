@@ -30,6 +30,9 @@ image-webp = { workspace = true }
 # JSON across construction frontends. Snapshot is opt-in for production
 # builds (see ADR 0005); the dev-dep flips it on for tests.
 mikui-runtime = { path = "../runtime", features = ["snapshot"] }
+# Field validation tests read the accessibility projection of a control.
+mikui-a11y = { path = "../a11y" }
+mikui-layout = { path = "../layout" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }

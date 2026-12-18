@@ -536,6 +536,12 @@ fn subtree(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
     all
 }
 
+/// Whether custom props can hold an `invalid` key: an object, or null (which
+/// indexing turns into an object). Any other JSON value would panic on write.
+fn accepts_flag(props: &serde_json::Value) -> bool {
+    props.is_object() || props.is_null()
+}
+
 fn current_messages(tree: &AppTree, error: NodeId) -> Vec<String> {
     let mut messages = Vec::new();
     let mut pending: Vec<_> = tree.get(error).map_or(Vec::new(), |n| n.children.clone());
@@ -630,7 +636,18 @@ pub fn set_field_errors(
         (Some(_), count) if count > 0 => existing == errors && listed == (count > 1),
         _ => false,
     };
-    if canonical && current == invalid {
+    // The control can be flipped directly (`set_text_field_invalid`,
+    // `set_custom_props`), so its own flag is part of "nothing to do".
+    // Custom props that are neither an object nor null carry no flag and
+    // cannot take one, so they never count as out of step.
+    let control_state = match tree.get(control).map(|node| &node.kind) {
+        Some(NodeKind::TextField(input)) => Some(input.invalid),
+        Some(NodeKind::Custom { props, .. }) if accepts_flag(props) => {
+            Some(props["invalid"] == true)
+        }
+        _ => None,
+    };
+    if canonical && current == invalid && control_state.is_none_or(|state| state == invalid) {
         return Ok(None);
     }
 
@@ -680,7 +697,7 @@ pub fn set_field_errors(
         Some(NodeKind::TextField(_)) => {
             tree.set_text_field_invalid(control, invalid);
         }
-        Some(NodeKind::Custom { props, .. }) => {
+        Some(NodeKind::Custom { props, .. }) if accepts_flag(props) => {
             let mut next = props.clone();
             next["invalid"] = invalid.into();
             tree.set_custom_props(control, &next);
