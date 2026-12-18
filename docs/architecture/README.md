@@ -99,6 +99,12 @@ and the records below.
   renderer, backend, primitive, scene, application, window, platform,
   surface). Three layers; renderers implement elements only, and components
   are built from elements and headless state.
+- [ADR 0019 — Own the stack: the rule and its exceptions](0019-own-the-stack.md)
+  — mikui writes its stack; a new external dependency in a library crate
+  needs either an exception with a reason and an exit, or a place in one of
+  the dependency groups the ADR classifies (proposed, awaiting the
+  maintainer). Four exceptions are recorded: HarfRust, AccessKit,
+  `crossterm`, future locale data.
 - [ADR 0022 — Application core: application, window, platform](0022-application-core.md)
   — One application per process (per mount on a browser page) owns the
   event loop and the renderer state shared by its windows; each window owns
