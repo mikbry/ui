@@ -22,6 +22,15 @@ fn field(event: &Event, name: &str) -> JsValue {
     js_sys::Reflect::get(event, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
 }
 
+/// The DOM interface name of `event` (`KeyboardEvent`, `PointerEvent`, ...),
+/// from its `Symbol.toStringTag`, which also holds for events of another frame.
+fn interface(event: &Event) -> String {
+    js_sys::Reflect::get(event, &js_sys::Symbol::to_string_tag())
+        .ok()
+        .and_then(|tag| tag.as_string())
+        .unwrap_or_default()
+}
+
 pub(crate) fn render(document: &Document, props: &Value) -> Result<Element, JsValue> {
     let bubble = document.create_element("div")?;
     bubble.set_attribute("role", "tooltip")?;
@@ -188,24 +197,37 @@ impl TooltipBinding {
             let Some(rc) = weak.upgrade() else {
                 return;
             };
-            // Read the event's fields before borrowing the state. Any page
-            // script can dispatch a plain `Event` named `keydown` or
-            // `pointerdown`; a typed getter on it throws, and a throw while
-            // the state is borrowed leaves it borrowed for good. A property
-            // lookup does not throw and works for events from any frame.
-            let key = (name == "keydown").then(|| field(&event, "key").as_string());
-            if key == Some(None) {
-                return;
-            }
-            let press = (name == "pointerdown").then(|| {
-                match (
-                    field(&event, "clientX").as_f64(),
-                    field(&event, "clientY").as_f64(),
-                ) {
-                    (Some(x), Some(y)) => Some(Point::new(x as f32, y as f32)),
-                    _ => None,
+            // Check the event before borrowing the state. Any page script
+            // can dispatch a plain `Event` named `keydown` or `pointerdown`;
+            // a typed getter on it throws, and a throw while the state is
+            // borrowed leaves it borrowed for good. Such events are ignored.
+            // The interface check and the property lookups do not throw and
+            // work for events from any frame.
+            let key = match name {
+                "keydown" if interface(&event) == "KeyboardEvent" => {
+                    match field(&event, "key").as_string() {
+                        Some(key) => Some(key),
+                        None => return,
+                    }
                 }
-            });
+                "keydown" => return,
+                _ => None,
+            };
+            let press = match name {
+                "pointerdown"
+                    if matches!(interface(&event).as_str(), "PointerEvent" | "MouseEvent") =>
+                {
+                    match (
+                        field(&event, "clientX").as_f64(),
+                        field(&event, "clientY").as_f64(),
+                    ) {
+                        (Some(x), Some(y)) => Some(Point::new(x as f32, y as f32)),
+                        _ => return,
+                    }
+                }
+                "pointerdown" => return,
+                _ => None,
+            };
             let mut interaction = rc.borrow_mut();
             interaction.advance();
             match name {
@@ -219,7 +241,7 @@ impl TooltipBinding {
                         stack.escape_target() == Some(interaction.node)
                             || (stack.is_empty() && interaction.state.pending_delay().is_some())
                     };
-                    if key.flatten().as_deref() == Some("Escape") && dismiss {
+                    if key.as_deref() == Some("Escape") && dismiss {
                         interaction.state.dismiss();
                         event.stop_immediate_propagation();
                     }
@@ -233,9 +255,7 @@ impl TooltipBinding {
                         let stack = interaction.stack.borrow();
                         (stack.is_empty() && interaction.state.pending_delay().is_some())
                             || (stack.top_node() == Some(interaction.node)
-                                && press
-                                    .flatten()
-                                    .is_some_and(|p| stack.outside_press_dismisses(p, None)))
+                                && press.is_some_and(|p| stack.outside_press_dismisses(p, None)))
                     };
                     if !inside && dismiss {
                         // Dismiss during capture while allowing the outside

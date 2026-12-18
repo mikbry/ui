@@ -394,3 +394,33 @@ fn binding_works_after_plain_pointerdown_event() {
     drop(row.binding.take());
     assert_eq!(errors.count.get(), 0);
 }
+
+#[wasm_bindgen_test]
+fn keydown_that_is_not_a_keyboard_event_does_not_dismiss() {
+    let row = Row::new();
+    let errors = WindowErrors::new();
+    row.event("focus");
+    assert!(row.shown());
+    let forged = Event::new("keydown").unwrap();
+    js_sys::Reflect::set(&forged, &"key".into(), &"Escape".into()).unwrap();
+    let doc = row.anchor.owner_document().unwrap();
+    doc.dispatch_event(&forged).unwrap();
+    assert!(row.shown(), "only a keyboard event's Escape dismisses");
+    row.escape();
+    assert!(!row.shown());
+    assert_eq!(errors.count.get(), 0);
+}
+
+#[wasm_bindgen_test(async)]
+async fn plain_pointerdown_does_not_cancel_pending_show() {
+    let row = Row::new();
+    let errors = WindowErrors::new();
+    row.event("pointerenter");
+    assert!(!row.shown());
+    let doc = row.anchor.owner_document().unwrap();
+    doc.dispatch_event(&Event::new("pointerdown").unwrap())
+        .unwrap();
+    sleep(120).await;
+    assert!(row.shown(), "a plain pointerdown is ignored, not a press");
+    assert_eq!(errors.count.get(), 0);
+}
