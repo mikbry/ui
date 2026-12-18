@@ -305,3 +305,122 @@ async fn outside_press_reaches_target_and_cancels_pending_show_and_open_tooltip(
         .remove_event_listener_with_callback("pointerdown", on_pointerdown.as_ref().unchecked_ref())
         .unwrap();
 }
+
+/// Counts the `error` events the window reports while it is alive. An
+/// exception thrown by an event listener does not reach `dispatchEvent`'s
+/// caller; the browser reports it to the window instead.
+struct WindowErrors {
+    count: Rc<Cell<u32>>,
+    listener: Closure<dyn FnMut(Event)>,
+}
+
+impl WindowErrors {
+    fn new() -> Self {
+        let count = Rc::new(Cell::new(0));
+        let listener = Closure::wrap(Box::new({
+            let count = count.clone();
+            move |event: Event| {
+                count.set(count.get() + 1);
+                // Keep the expected failure out of the test runner's log.
+                event.prevent_default();
+            }
+        }) as Box<dyn FnMut(Event)>);
+        web_sys::window()
+            .unwrap()
+            .add_event_listener_with_callback("error", listener.as_ref().unchecked_ref())
+            .unwrap();
+        Self { count, listener }
+    }
+}
+
+impl Drop for WindowErrors {
+    fn drop(&mut self) {
+        web_sys::window()
+            .unwrap()
+            .remove_event_listener_with_callback("error", self.listener.as_ref().unchecked_ref())
+            .unwrap();
+    }
+}
+
+#[wasm_bindgen_test]
+fn plain_keydown_event_does_not_throw() {
+    let row = Row::new();
+    let errors = WindowErrors::new();
+    let doc = row.anchor.owner_document().unwrap();
+    doc.dispatch_event(&Event::new("keydown").unwrap()).unwrap();
+    assert_eq!(
+        errors.count.get(),
+        0,
+        "a plain keydown event must not throw"
+    );
+}
+
+#[wasm_bindgen_test]
+fn binding_works_after_plain_keydown_event() {
+    let mut row = Row::new();
+    let errors = WindowErrors::new();
+    let doc = row.anchor.owner_document().unwrap();
+    doc.dispatch_event(&Event::new("keydown").unwrap()).unwrap();
+    row.event("focus");
+    assert!(row.shown(), "focus opens the tooltip after a plain keydown");
+    row.escape();
+    assert!(
+        !row.shown(),
+        "Escape closes the tooltip after a plain keydown"
+    );
+    drop(row.binding.take());
+    assert_eq!(errors.count.get(), 0);
+}
+
+#[wasm_bindgen_test]
+fn binding_works_after_plain_pointerdown_event() {
+    let mut row = Row::new();
+    let errors = WindowErrors::new();
+    row.event("focus");
+    assert!(row.shown());
+    let doc = row.anchor.owner_document().unwrap();
+    doc.dispatch_event(&Event::new("pointerdown").unwrap())
+        .unwrap();
+    assert_eq!(
+        errors.count.get(),
+        0,
+        "a plain pointerdown event must not throw"
+    );
+    row.escape();
+    assert!(
+        !row.shown(),
+        "Escape closes the tooltip after a plain pointerdown"
+    );
+    drop(row.binding.take());
+    assert_eq!(errors.count.get(), 0);
+}
+
+#[wasm_bindgen_test]
+fn keydown_that_is_not_a_keyboard_event_does_not_dismiss() {
+    let row = Row::new();
+    let errors = WindowErrors::new();
+    row.event("focus");
+    assert!(row.shown());
+    let forged = Event::new("keydown").unwrap();
+    js_sys::Reflect::set(&forged, &"key".into(), &"Escape".into()).unwrap();
+    let doc = row.anchor.owner_document().unwrap();
+    doc.dispatch_event(&forged).unwrap();
+    assert!(row.shown(), "only a keyboard event's Escape dismisses");
+    row.escape();
+    assert!(!row.shown());
+    assert_eq!(errors.count.get(), 0);
+}
+
+#[wasm_bindgen_test(async)]
+async fn plain_pointerdown_does_not_cancel_pending_show() {
+    let row = Row::new();
+    let errors = WindowErrors::new();
+    row.event("pointerenter");
+    assert!(!row.shown());
+    let doc = row.anchor.owner_document().unwrap();
+    doc.dispatch_event(&Event::new("pointerdown").unwrap())
+        .unwrap();
+    sleep(120).await;
+    assert!(row.shown(), "a plain pointerdown is ignored, not a press");
+    assert_eq!(errors.count.get(), 0);
+}
