@@ -94,6 +94,11 @@ and the records below.
 - [ADR 0017 — macOS-first native windowing and input](0017-macos-native-windowing-and-input.md)
   — Proposed native AppKit interface, separate renderer dependency boundary,
   winit upgrade/fork comparison, and migration gates for public #676.
+- [ADR 0018 — Vocabulary and layers: elements, headless, components](0018-vocabulary-and-layers.md)
+  — One term per concept (element, headless, component, block, registry,
+  renderer, backend, primitive, scene, application, window, platform,
+  surface). Three layers; renderers implement elements only, and components
+  are built from elements and headless state.
 
 ## ADR format conventions
 
