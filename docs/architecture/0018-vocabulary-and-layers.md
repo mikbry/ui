@@ -41,7 +41,7 @@ Use the following terms, and only in these senses.
 | Primitive | an item of a scene in the Graphics renderer: a draw item (quad, glyph, path and so on) or a change of render state that later items depend on (clip, transform) | "scene primitive" |
 | Scene | the ordered primitives of one frame of one window, or of one offscreen target, in the Graphics renderer | "display list" |
 | Application | one per process, and one per mount on a browser page; owns the windows, the event loop and the renderer state they share | |
-| Window | one surface with its own tree and its own per-window renderer state. A terminal and a browser page are applications with one window | |
+| Window | one surface with its own tree and its own per-window renderer state. A terminal is an application with one window; on a browser page, each mount is an application with one window, the element it mounts into | |
 | Platform | the implementation of the platform trait for one environment: AppKit, winit, Windows, a browser page, a terminal | "host" |
 | Surface | where a backend presents: a window's drawable, a web canvas, an overlay in another application | "host" |
 
@@ -85,8 +85,9 @@ Open, for the maintainer. Two options:
    recipe, instead of lowering it into elements.
 
 The final wording of the rule "renderers implement elements only" waits for the
-maintainer's answer. Until then no renderer is required to drop, or to add,
-by-name knowledge of a component.
+maintainer's answer. Until then the existing by-name dispatch stays as it is,
+and a new component enters as a tree component, not as a renderer-owned
+component ([CONTRIBUTING.md](../../CONTRIBUTING.md), rule 3).
 
 Where each term lives in the code today:
 

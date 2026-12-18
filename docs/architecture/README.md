@@ -97,9 +97,10 @@ and the records below.
 - [ADR 0018 — Vocabulary and layers: elements, headless, components](0018-vocabulary-and-layers.md)
   — One term per concept (element, headless, component, block, registry,
   renderer, backend, primitive, scene, application, window, platform,
-  surface, recipe). Three layers: headless components in `mikui-core`
-  (colourless), their recipes in `mikui-style`, and a realization in each
-  renderer. Whether a renderer may realize a component itself, instead of
+  surface, recipe). Three layers: elements, headless, components. A
+  component's headless state and named parts are in `mikui-core`
+  (colourless), its recipe in `mikui-style`, and each renderer realizes it
+  from both. Whether a renderer may realize a component itself, instead of
   lowering it into elements, is an open question for the maintainer.
 - [ADR 0019 — Own the stack: the rule and its exceptions](0019-own-the-stack.md)
   — mikui writes its stack; a new external dependency in a library crate
