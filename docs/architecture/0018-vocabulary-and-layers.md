@@ -43,8 +43,8 @@ Use the following terms, and only in these senses.
 
 "Host" is not a term. In prose, say "environment" for what a platform targets.
 Primitive and scene belong to the Graphics renderer only; Web and Console have
-no scene. Application, window and platform are defined in detail by ADR 0022,
-to come.
+no scene. Application, window and platform are defined in detail by
+[ADR 0022](0022-application-core.md).
 
 The three renderers are `mikui-web`, `mikui-console` and `mikui-graphics`,
 which turns the tree into a scene of primitives.
