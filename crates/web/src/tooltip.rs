@@ -17,6 +17,11 @@ use serde_json::Value;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window};
 
+/// A property of `event`, or `undefined` when it has none.
+fn field(event: &Event, name: &str) -> JsValue {
+    js_sys::Reflect::get(event, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
+}
+
 pub(crate) fn render(document: &Document, props: &Value) -> Result<Element, JsValue> {
     let bubble = document.create_element("div")?;
     bubble.set_attribute("role", "tooltip")?;
@@ -183,6 +188,24 @@ impl TooltipBinding {
             let Some(rc) = weak.upgrade() else {
                 return;
             };
+            // Read the event's fields before borrowing the state. Any page
+            // script can dispatch a plain `Event` named `keydown` or
+            // `pointerdown`; a typed getter on it throws, and a throw while
+            // the state is borrowed leaves it borrowed for good. A property
+            // lookup does not throw and works for events from any frame.
+            let key = (name == "keydown").then(|| field(&event, "key").as_string());
+            if key == Some(None) {
+                return;
+            }
+            let press = (name == "pointerdown").then(|| {
+                match (
+                    field(&event, "clientX").as_f64(),
+                    field(&event, "clientY").as_f64(),
+                ) {
+                    (Some(x), Some(y)) => Some(Point::new(x as f32, y as f32)),
+                    _ => None,
+                }
+            });
             let mut interaction = rc.borrow_mut();
             interaction.advance();
             match name {
@@ -191,13 +214,12 @@ impl TooltipBinding {
                 "focus" => interaction.state.set_focused(true),
                 "blur" => interaction.state.set_focused(false),
                 "keydown" => {
-                    let key = event.unchecked_ref::<web_sys::KeyboardEvent>();
                     let dismiss = {
                         let stack = interaction.stack.borrow();
                         stack.escape_target() == Some(interaction.node)
                             || (stack.is_empty() && interaction.state.pending_delay().is_some())
                     };
-                    if key.key() == "Escape" && dismiss {
+                    if key.flatten().as_deref() == Some("Escape") && dismiss {
                         interaction.state.dismiss();
                         event.stop_immediate_propagation();
                     }
@@ -209,13 +231,11 @@ impl TooltipBinding {
                         .is_some_and(|t| interaction.anchor.contains(Some(&t)));
                     let dismiss = {
                         let stack = interaction.stack.borrow();
-                        let p = event.unchecked_ref::<web_sys::MouseEvent>();
                         (stack.is_empty() && interaction.state.pending_delay().is_some())
                             || (stack.top_node() == Some(interaction.node)
-                                && stack.outside_press_dismisses(
-                                    Point::new(p.client_x() as f32, p.client_y() as f32),
-                                    None,
-                                ))
+                                && press
+                                    .flatten()
+                                    .is_some_and(|p| stack.outside_press_dismisses(p, None)))
                     };
                     if !inside && dismiss {
                         // Dismiss during capture while allowing the outside
