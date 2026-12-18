@@ -64,10 +64,18 @@ gamepad example uses `gilrs` (optional). They are not covered.
   [ADR 0002](0002-mkui-text-own-the-stack.md): the permission is scoped to the
   opt-in `shaping::opentype` adapters, and the default text path never
   reaches it.
-- **Exit.** The owned shaper covers the same scripts as the adapter, passes
-  the same fixtures (`owned_vs_harfrust` already compares the two for Latin
-  and Arabic), and replaces the adapter on the opt-in path. Then the feature
-  and the dependency are removed.
+- **Exit.** The owned shaper reaches parity at the current entry points,
+  not only on the span fixtures (`owned_vs_harfrust` already compares the
+  two for Latin and Arabic, but tolerates some owned face refusals): the bidi
+  planner and the retained paint path give the same result, including the
+  whole-input retry on another face after a refusal, and the normal-entry
+  right-to-left verification of the
+  [shaping notes](../../crates/text/src/shaping/README.md) passes. Then the
+  owned shaper becomes the implementation behind the `opentype-shaping`
+  feature and the HarfRust dependency is removed. The feature itself stays,
+  because it gates public modules (`shaping::opentype` in `mikui-text`, and
+  modules of `mikui-graphics`); removing or renaming it would be a separate
+  breaking change.
 
 #### AccessKit
 
@@ -129,7 +137,7 @@ the library crates. It is proposed and awaits the maintainer.
 
 | Group | Crates (library crates, as found) | Reason | Exit |
 |---|---|---|---|
-| GPU and windowing | `wgpu` 30.0.1 (`mikui-graphics`, `mikui-vector2d-wgpu`; optional in `mikui-web` behind `webgpu`); `bytemuck` 1.25.0 (same two); `winit` 0.30.12 (`mikui-graphics`, optional, non-wasm, feature `winit`); `pollster` 0.4.0 (`mikui-graphics`, optional except on macOS, features `winit` and `offscreen`); `objc2-quartz-core` 0.3.2 (`mikui-graphics`, macOS, optional, pulled in by the `winit` feature) | The GPU API and the cross-platform window layer are the platform interface. [ADR 0017](0017-macos-native-windowing-and-input.md) already replaces winit on macOS with an owned AppKit layer: `mikui` selects `appkit-host` there, and `winit` remains an opt-in route. | Owned platform layers per ADR 0017 and [ADR 0022](0022-application-core.md), which retire `winit` and `objc2-quartz-core`. `wgpu` stays as the Graphics renderer's GPU interface (the backend of [ADR 0018](0018-vocabulary-and-layers.md)), not replaced. |
+| GPU and windowing | `wgpu` 30.0.1 (`mikui-graphics`, `mikui-vector2d-wgpu`; optional in `mikui-web` behind `webgpu`); `bytemuck` 1.25.0 (same two); `winit` 0.30.12 (`mikui-graphics`, optional, non-wasm, feature `winit`); `pollster` 0.4.0 (`mikui-graphics`, optional except on macOS, features `winit` and `offscreen`); `objc2-quartz-core` 0.3.2 (`mikui-graphics`, macOS, optional, pulled in by the `winit` feature) | The GPU API and the cross-platform window layer are the platform interface. [ADR 0017](0017-macos-native-windowing-and-input.md) already replaces winit on macOS with an owned AppKit layer: `mikui` selects `appkit-host` there, and `winit` remains an opt-in route. | `winit` and `objc2-quartz-core`: on macOS the owned AppKit layer already makes them optional. Elsewhere [ADR 0022](0022-application-core.md) ports the winit loop onto the platform trait and keeps it as the Windows and Linux platform; `winit` is removed only when owned platforms replace it on every operating system that still uses it, which no ADR plans yet. `wgpu` stays as the Graphics renderer's GPU interface (the backend of [ADR 0018](0018-vocabulary-and-layers.md)), not replaced. `bytemuck` stays with `wgpu`: it packs vertex and uniform data into GPU buffers; exit, hand-written byte packing, if it ever costs anything. `pollster` blocks on `wgpu`'s asynchronous adapter and device requests (the windowed renderer's start-up and the offscreen renderer use it); exit, an owned minimal executor, if it ever costs anything. |
 | Browser bindings | `wasm-bindgen` 0.2 (`mikui-web`; `mikui-core` on wasm32; optional in `mikui`); `web-sys` 0.3 (`mikui-web`; optional in `mikui`); `js-sys` 0.3 and `wasm-bindgen-futures` 0.4 (`mikui-web`); `console_error_panic_hook` 0.1 (`mikui-web`, optional) | The only way Rust compiled to WebAssembly reaches the browser API. | None. |
 | Operating-system bindings | `windows` and `windows-core` `=0.62.2` (`mikui-graphics`, Windows, optional, feature `windows-accessibility`); `libc` 0.2 (`mikui-c`) | Bindings to the system API, not functionality. | None. |
 | Language bindings | `pyo3` 0.29.0 (`mikui-py`); `cbindgen` 0.29.2 (`mikui-c`, build); `pyo3-build-config` 0.29.0 (`mikui-py`, build) | The Python and C bindings. | None. |
