@@ -630,7 +630,14 @@ pub fn set_field_errors(
         (Some(_), count) if count > 0 => existing == errors && listed == (count > 1),
         _ => false,
     };
-    if canonical && current == invalid {
+    // The control can be flipped directly (`set_text_field_invalid`,
+    // `set_custom_props`), so its own flag is part of "nothing to do".
+    let control_state = match tree.get(control).map(|node| &node.kind) {
+        Some(NodeKind::TextField(input)) => Some(input.invalid),
+        Some(NodeKind::Custom { props, .. }) => Some(props["invalid"] == true),
+        _ => None,
+    };
+    if canonical && current == invalid && control_state.is_none_or(|state| state == invalid) {
         return Ok(None);
     }
 
