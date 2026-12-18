@@ -69,6 +69,7 @@ pub mod canvas;
 pub mod carousel;
 pub mod components;
 pub mod date_picker;
+mod deferred;
 pub mod dialog;
 pub mod drawer;
 pub mod dropdown;

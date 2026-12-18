@@ -200,6 +200,15 @@ impl Calendar {
         self.on_change = Some(Box::new(callback));
         self
     }
+    /// Swap the change callback, returning the previous one. Hosts that must
+    /// notify after releasing their own state (the browser projections) take
+    /// the callback out and re-deliver its values once that state is released.
+    pub fn replace_on_change(
+        &mut self,
+        callback: Option<Box<dyn Fn(Option<CalendarDate>)>>,
+    ) -> Option<Box<dyn Fn(Option<CalendarDate>)>> {
+        std::mem::replace(&mut self.on_change, callback)
+    }
     pub fn selected(&self) -> Option<CalendarDate> {
         self.state.selected
     }
