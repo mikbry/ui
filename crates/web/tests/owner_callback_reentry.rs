@@ -120,10 +120,20 @@ fn picker() -> PickerMount {
         let weak = weak.clone();
         let model = Calendar::new(date(2026, 12, 1), range()).on_change(move |day| {
             let owner = weak.upgrade().unwrap();
-            let _ = owner.is_open();
             let read = owner.selected();
             sink.record(read);
             assert_eq!(read, day, "callback must see the committed selection");
+            // Selection and dismissal are committed before notifying.
+            assert!(!owner.is_open(), "callback must see the dismissed popup");
+            let label = owner
+                .element()
+                .query_selector(".date-picker-trigger")
+                .unwrap()
+                .unwrap()
+                .text_content()
+                .unwrap();
+            let expected = day.map_or_else(|| "Choose date".into(), |d| d.to_string());
+            assert_eq!(label, expected, "callback must see the updated trigger");
         });
         WebDatePicker::new(&layer, NodeId::from_raw(1, 0), "Date", model).unwrap()
     });

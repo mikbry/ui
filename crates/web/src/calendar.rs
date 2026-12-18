@@ -243,10 +243,12 @@ impl WebCalendar {
                     }
                     let callback = p.on_select.clone();
                     drop(p);
-                    notify.flush();
+                    // A composing owner (Date Picker) finishes selection and
+                    // dismissal in `on_select` before change callbacks run.
                     if let (Some(date), Some(callback)) = (selected, callback) {
                         callback(date);
                     }
+                    notify.flush();
                 }
             }
         }) as Box<dyn Fn(Event)>);
