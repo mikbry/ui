@@ -105,6 +105,12 @@ and the records below.
   the dependency groups the ADR classifies (proposed, awaiting the
   maintainer). HarfRust and AccessKit are to be removed; `crossterm` is a
   temporary exception and locale data an exception.
+- [ADR 0021 — Catalogue registry: the fields of an entry](0021-catalogue-registry.md)
+  — One data registry replaces the hand-kept lists (catalogue entries,
+  showcase recipes, parity table, parity targets). An entry names its parts,
+  its recipe in `mikui-style`, props, states, preview, snippets, shadcn/ui
+  reference and acceptance; the pages, check inventory and parity index are
+  generated from it (proposed, awaiting the maintainer).
 - [ADR 0022 — Application core: application, window, platform](0022-application-core.md)
   — One application per process (per mount on a browser page) owns the
   event loop and the renderer state shared by its windows; each window owns
