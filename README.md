@@ -244,7 +244,8 @@ are documented as ADRs (Architecture Decision Records) under
 
 New contributors and reviewers should start with the
 [ADR index](docs/architecture/README.md) for the format conventions and
-one-sentence summaries.
+one-sentence summaries. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening
+a pull request.
 
 Design directions that are real but not yet decided or scheduled live as
 proposals under [`docs/proposals/`](docs/proposals/README.md) instead —
