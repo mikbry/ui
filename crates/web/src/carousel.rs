@@ -6,6 +6,7 @@
 //! accessibility. No timers, gestures, animation or shared-tree integration.
 use std::{cell::RefCell, rc::Rc};
 
+use crate::deferred::Deferred;
 use mikui_core::headless::{Carousel, CarouselOrientation, Focusable, HeadlessComponent};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, KeyboardEvent};
@@ -67,6 +68,9 @@ type Listener = (EventTarget, &'static str, Closure<dyn FnMut(Event)>);
 pub struct WebCarousel {
     projection: Rc<RefCell<Projection>>,
     listeners: Vec<Listener>,
+    // The change callback is delivered only after the projection borrow is
+    // released, so it can read this owner back (#1181).
+    notify: Rc<Deferred<Option<usize>>>,
 }
 
 impl WebCarousel {
@@ -81,6 +85,12 @@ impl WebCarousel {
     ) -> Result<Self, JsValue> {
         carousel.set_slide_count(slides.len());
         carousel.blur();
+        // Installed after `set_slide_count`, which may notify during construction.
+        let user = carousel
+            .replace_on_change(None)
+            .map(Rc::<dyn Fn(Option<usize>)>::from);
+        let (notify, push) = Deferred::new(user);
+        carousel.replace_on_change(Some(Box::new(push)));
         let root: HtmlElement = document.create_element("section")?.dyn_into()?;
         root.set_attribute("role", "region")?;
         root.set_attribute("aria-roledescription", "carousel")?;
@@ -138,6 +148,7 @@ impl WebCarousel {
         let mut owner = Self {
             projection,
             listeners: Vec::new(),
+            notify,
         };
         for (name, action) in [("focus", 0), ("blur", 1), ("keydown", 2)] {
             let target: EventTarget = owner.projection.borrow().navigation.clone().into();
@@ -187,6 +198,7 @@ impl WebCarousel {
         action: impl Fn(&mut Projection, &Event) + 'static,
     ) -> Result<(), JsValue> {
         let weak = Rc::downgrade(&self.projection);
+        let notify = self.notify.clone();
         let callback = Closure::wrap(Box::new(move |event: Event| {
             if let Some(projection) = weak.upgrade() {
                 // Focus recovery during sync can synchronously dispatch focus/blur.
@@ -198,6 +210,8 @@ impl WebCarousel {
                 if let Err(error) = p.sync() {
                     web_sys::console::error_1(&error);
                 }
+                drop(p);
+                notify.flush();
             }
         }) as Box<dyn FnMut(Event)>);
         target.add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())?;
@@ -216,7 +230,10 @@ impl WebCarousel {
     pub fn select(&self, index: usize) -> Result<(), JsValue> {
         let mut p = self.projection.borrow_mut();
         p.carousel.select(index);
-        p.sync()
+        let synced = p.sync();
+        drop(p);
+        self.notify.flush();
+        synced
     }
     pub fn set_disabled(&self, disabled: bool) -> Result<(), JsValue> {
         let mut p = self.projection.borrow_mut();

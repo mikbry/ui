@@ -59,6 +59,18 @@ impl Sheet {
         self
     }
 
+    /// Swap the open-change callback, returning the previous one. Hosts that
+    /// must notify after releasing their own state (the browser projection)
+    /// take the callback out and re-deliver its values once that state is
+    /// released.
+    #[allow(clippy::type_complexity)]
+    pub fn replace_on_open_change(
+        &mut self,
+        callback: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    ) -> Option<Arc<dyn Fn(bool) + Send + Sync>> {
+        std::mem::replace(&mut self.on_change, callback)
+    }
+
     pub fn set_trigger_disabled(&mut self, disabled: bool) {
         self.trigger_disabled = disabled;
     }

@@ -43,6 +43,15 @@ impl Carousel {
     pub fn builder() -> CarouselBuilder {
         CarouselBuilder::default()
     }
+    /// Swap the change callback, returning the previous one. Hosts that must
+    /// notify after releasing their own state (the browser projections) take
+    /// the callback out and re-deliver its values once that state is released.
+    pub fn replace_on_change(
+        &mut self,
+        handler: Option<Box<dyn Fn(Option<usize>)>>,
+    ) -> Option<Box<dyn Fn(Option<usize>)>> {
+        std::mem::replace(&mut self.on_change, handler)
+    }
     pub fn selected(&self) -> Option<usize> {
         self.state.selected
     }
