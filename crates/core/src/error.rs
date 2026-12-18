@@ -10,7 +10,7 @@ use thiserror::Error;
 ///
 /// `MikuiError` is `Send + Sync` on native targets so it can flow through
 /// `Result<_, MikuiError>` across spawned tasks if backends introduce async at
-/// the edges (e.g. `pollster::block_on` in `mikui-wgpu`). On `wasm32` the
+/// the edges (e.g. `pollster::block_on` in `mikui-graphics`). On `wasm32` the
 /// `JsValue` variant is enabled and the enum is intentionally `!Send + !Sync`
 /// — errors there are local to the single-threaded WASM context.
 #[derive(Debug, Error)]
@@ -86,7 +86,7 @@ impl From<wasm_bindgen::JsValue> for MikuiError {
 
 // `MikuiError` must stay `Send + Sync` on native targets (rustdoc on the enum
 // promises it so backends can carry errors across spawned tasks, e.g.
-// `pollster::block_on` in `mikui-wgpu`). This whole module — rather than just
+// `pollster::block_on` in `mikui-graphics`). This whole module — rather than just
 // the one `#[test]` — is native-only: on `wasm32` nothing would be left in
 // it once the assertion is cfg'd out, leaving a dangling `use super::*;`.
 #[cfg(all(test, not(target_arch = "wasm32")))]

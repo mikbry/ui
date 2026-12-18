@@ -8,22 +8,22 @@ license.workspace = true
 [features]
 # Default ON (#259's acceptance bar: a plain `cargo run -p host-embed-wgpu
 # --release` must render real anti-aliased text). Still a real, separately
-# disable-able feature — not a bare `mikui-wgpu` dependency feature — so
+# disable-able feature — not a bare `mikui-graphics` dependency feature — so
 # `cargo run -p host-embed-wgpu --no-default-features` and
 # `cargo clippy -p host-embed-wgpu --no-default-features` stay meaningful,
 # the same shape `atoms-on-wgpu`/`vector-showcase`/`text` already use for
 # their own opt-in `slug` features.
 #
-# Defaulting this on unifies `mikui-wgpu`'s `slug` feature ON across the
+# Defaulting this on unifies `mikui-graphics`'s `slug` feature ON across the
 # *whole* `--workspace` build graph once this crate is in it, which flips
-# CI's `workspace-default` leg's `mikui-wgpu` build to `slug`-on too — losing
-# that leg's exercise of `mikui-wgpu`'s `cfg(not(feature = "slug"))` path
+# CI's `workspace-default` leg's `mikui-graphics` build to `slug`-on too — losing
+# that leg's exercise of `mikui-graphics`'s `cfg(not(feature = "slug"))` path
 # (verified: `cargo test --workspace ... --all-targets` still passes 878/878
 # with this unified on, so nothing actually regresses under `slug`; only the
 # *default-off* path stops being covered by that one leg). `.github/
 # workflows/ci.yml` pins that lost coverage back with a dedicated
-# `mikui-wgpu-default` test leg + a default-features `mikui-wgpu` clippy line.
-slug = ["mikui-wgpu/slug", "dep:mikui-vector2d"]
+# `mikui-graphics-default` test leg + a default-features `mikui-graphics` clippy line.
+slug = ["mikui-graphics/slug", "dep:mikui-vector2d"]
 default = ["slug"]
 # Native window and child lease for the immediate HUD, selected before winit starts.
 appkit-accessibility = ["dep:mikui-native"]
@@ -45,12 +45,12 @@ required-features = ["input-coordinate-probe"]
 [dependencies]
 # The "host": owns its own wgpu instance/adapter/device/queue/surface and a
 # lit 3D cube pass, exactly like a real game/engine host would (#175).
-# `default-features = false`: `mikui-wgpu`'s own crate default pulls in
+# `default-features = false`: `mikui-graphics`'s own crate default pulls in
 # `slug` (#285). Without this, `--no-default-features` on this crate (see
-# the `slug` feature above) can't turn Slug off, since `mikui-wgpu` would
+# the `slug` feature above) can't turn Slug off, since `mikui-graphics` would
 # still bring it in via its own default (#323). This crate's own `slug`
 # feature forward is the only path to turning it on.
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["winit"] }
 mikui-text = { path = "../../crates/text" }
 # Only for the `#[cfg(test)]` CPU proof that HUD text actually routes through
 # the Slug lane (`SlugBlobCache`/`SlugConfig`) — optional, forwarded by `slug`
@@ -58,7 +58,7 @@ mikui-text = { path = "../../crates/text" }
 mikui-vector2d = { path = "../../crates/vector2d", optional = true }
 # `mikui_core::headless::MenuList` — the pause overlay's keyboard-navigable
 # menu list (#255); this crate's render functions have no menu-list atom of
-# their own (mikui-wgpu's components layer only draws it), so the headless
+# their own (mikui-graphics's components layer only draws it), so the headless
 # selection/navigation logic comes from mikui-core directly.
 mikui-core = { path = "../../crates/core" }
 # `NodeId` (#271) — `mikui_core::overlay::OverlayBinding::new`'s own

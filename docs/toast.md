@@ -64,7 +64,7 @@ the replacement has the same mount and row IDs.
 ```rust,ignore
 let mount = ToastViewport::new(ToastPlacement::BottomRight)
     .lower_to_tree(core.tree_mut(), parent, &registry)?;
-let mut app = mikui_wgpu::Mikui::from_core(core)?.into_app();
+let mut app = mikui_graphics::Mikui::from_core(core)?.into_app();
 let deadline = Instant::now() + Duration::from_secs(4);
 let id = app.push_toast(mount, ToastVariant::Success, "Changes saved", Some(deadline)).unwrap();
 let action = app.toast_stack(mount).unwrap().action(ToastTarget::Dismiss(id));
@@ -123,8 +123,8 @@ The separate offscreen GPU readback checks pixels without presenting a window.
 The bitmap command enables `winit` explicitly because the test drives `WgpuApp`.
 
 ```sh
-cargo test --locked -p mikui-wgpu --features offscreen --lib retained_toast_real_adapter_readback -- --ignored --nocapture
-cargo test --locked -p mikui-wgpu --no-default-features --features offscreen,winit --lib retained_toast_real_adapter_readback -- --ignored --nocapture
+cargo test --locked -p mikui-graphics --features offscreen --lib retained_toast_real_adapter_readback -- --ignored --nocapture
+cargo test --locked -p mikui-graphics --no-default-features --features offscreen,winit --lib retained_toast_real_adapter_readback -- --ignored --nocapture
 ```
 
 ## DOM announcement lifecycle

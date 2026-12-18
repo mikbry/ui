@@ -11,16 +11,16 @@
 //! ```text
 //! mikui-vector2d        ->  mikui-text             (CPU paths; no GPU)
 //! mikui-vector2d-wgpu   ->  mikui-vector2d + wgpu  (this crate; GPU packing)
-//! mikui-wgpu            ->  mikui-vector2d-wgpu    (consumes the adapter)
+//! mikui-graphics            ->  mikui-vector2d-wgpu    (consumes the adapter)
 //! ```
 //!
-//! - This crate **never depends on `mikui-wgpu`** — it is consumed by it, not
+//! - This crate **never depends on `mikui-graphics`** — it is consumed by it, not
 //!   the other way around.
 //! - This crate **owns no window, surface, adapter selection, or frame
 //!   lifecycle**. [`SlugAdapter::new`] is initialised from a borrowed
 //!   `&wgpu::Device` plus the target color format; [`SlugAdapter::prepare`]
 //!   borrows `&wgpu::Device` + `&wgpu::Queue`. Surface negotiation, the render
-//!   pass, clear/load/store, and present all stay in `mikui-wgpu`.
+//!   pass, clear/load/store, and present all stay in `mikui-graphics`.
 //! - Browser WebGPU is out of scope (#66) — native WGPU only.
 //!
 //! ## What it owns
@@ -95,7 +95,7 @@ pub use gradient::{svg_path_paints, GradientUnits, PlacedGradientPath};
 ///
 /// `scale_px_per_unit` and every other coordinate this crate packs
 /// (`origin_px`, `viewport_px`) are in the caller's own pixel space, which in
-/// mikui-wgpu's real windowed renderer is *logical* pixels — the physical
+/// mikui-graphics's real windowed renderer is *logical* pixels — the physical
 /// surface can carry more device pixels per logical pixel on a HiDPI display
 /// (`device_pixel_ratio > 1.0`). Dilating by a flat `0.5` in that logical
 /// space would shrink to less than half a *physical* pixel at 1x and grow
@@ -460,10 +460,10 @@ impl GpuGlyph {
         // Forward-project each dilated corner through the same
         // rotate-then-place map `vs_slug` inverts: `screen = origin_px +
         // scale * R(rotation) * flip_y(local)`, `R` clockwise-positive in
-        // screen space (matching `mikui_wgpu::types::Affine2`'s own
+        // screen space (matching `mikui_graphics::types::Affine2`'s own
         // convention) — then take the resulting quad's own axis-aligned
         // bounding box, the same "GPU scissor/quad can't itself rotate, so
-        // use the tightest covering box" fallback `mikui-wgpu`'s
+        // use the tightest covering box" fallback `mikui-graphics`'s
         // `Affine2::transform_rect_bounds` already applies to clip rects.
         // `vs_slug`'s fragment coverage re-derives the exact (rotated,
         // unclamped) font-unit position per pixel from this same formula, so
@@ -533,15 +533,15 @@ pub struct SlugAdapter {
     geometry: Mutex<geometry::GeometryCache>,
     quadratic: OnceLock<quadratic_stroke::Pipeline>,
     quadratic_config: Option<quadratic_stroke::Config>,
-    /// The #511 (`mikui-wgpu`) rounded-clip-mask-aware pipeline, present
+    /// The #511 (`mikui-graphics`) rounded-clip-mask-aware pipeline, present
     /// only when this adapter was built via
     /// [`Self::with_fragment_entry_point_clip_masked`] — `None` for every
     /// adapter built via [`Self::new`]/[`Self::with_fragment_entry_point`]
-    /// (every standalone GPU acceptance test in `mikui-wgpu`, none of
+    /// (every standalone GPU acceptance test in `mikui-graphics`, none of
     /// which exercise `ScrollArea` clipping). [`Self::draw_clipped`]
     /// panics if called on one of those; real dispatch
-    /// (`mikui_wgpu::render::Renderer` /
-    /// `mikui_wgpu::render::embedded::EmbeddedRenderer`) always builds
+    /// (`mikui_graphics::render::Renderer` /
+    /// `mikui_graphics::render::embedded::EmbeddedRenderer`) always builds
     /// via the clip-masked constructor, so it never hits that panic.
     clip_masked_pipeline: Option<wgpu::RenderPipeline>,
 }
@@ -550,7 +550,7 @@ impl SlugAdapter {
     /// Build the Slug pipeline for `target_format` at `sample_count`. The
     /// device is borrowed — the adapter takes no ownership of GPU lifecycle.
     /// `sample_count` must match the render pass the pipeline is later bound
-    /// into (mikui-wgpu#156): a pipeline built at one sample count cannot draw
+    /// into (mikui-graphics#156): a pipeline built at one sample count cannot draw
     /// into an attachment multisampled at another. Draws through
     /// `slug.wgsl`'s pass-through `"fs_slug"` entry point; see
     /// [`Self::with_fragment_entry_point`] for the one caller that needs a
@@ -565,10 +565,10 @@ impl SlugAdapter {
 
     /// Build the Slug pipeline for `target_format` at `sample_count`, drawing
     /// through `fragment_entry_point` instead of the default pass-through
-    /// `"fs_slug"`. Exists for `mikui_wgpu::render::embedded::EmbeddedRenderer`
+    /// `"fs_slug"`. Exists for `mikui_graphics::render::embedded::EmbeddedRenderer`
     /// (#234), which must pick `"fs_slug_encode_srgb"` when the host's draw
     /// target has no automatic sRGB encode on write — see `slug.wgsl` for
-    /// both entry points and `mikui-wgpu`'s `EmbeddedColorSpace` for the
+    /// both entry points and `mikui-graphics`'s `EmbeddedColorSpace` for the
     /// color-space contract this mirrors (`ui_triangles.wgsl`'s
     /// `fs_ui_triangles` / `fs_ui_triangles_encode_srgb` pair). Every other
     /// caller keeps using [`Self::new`].
@@ -649,7 +649,7 @@ impl SlugAdapter {
         }
     }
 
-    /// The #511 (`mikui-wgpu`) clip-masked counterpart to
+    /// The #511 (`mikui-graphics`) clip-masked counterpart to
     /// [`Self::with_fragment_entry_point`] — builds the *same* base
     /// pipeline that function does, plus a second one through
     /// `clip_masked_fragment_entry_point` (`"fs_slug_clip_masked"` or
@@ -659,9 +659,9 @@ impl SlugAdapter {
     /// [`Self::draw`] keeps using the first, unaffected by this
     /// constructor's extra work. A separate function, not an added
     /// parameter on `with_fragment_entry_point` — see
-    /// `mikui_wgpu::render::build_ui_pipeline_clip_masked`'s own doc for
+    /// `mikui_graphics::render::build_ui_pipeline_clip_masked`'s own doc for
     /// why: every existing caller of `new`/`with_fragment_entry_point`
-    /// (every standalone GPU acceptance test in `mikui-wgpu`) keeps
+    /// (every standalone GPU acceptance test in `mikui-graphics`) keeps
     /// building the exact adapter it always has.
     pub fn with_fragment_entry_point_clip_masked(
         device: &wgpu::Device,
@@ -1062,7 +1062,7 @@ impl SlugAdapter {
             .track_draw(pass, prepared.arena.as_ref());
     }
 
-    /// The #511 (`mikui-wgpu`) clip-masked counterpart to [`Self::draw`]:
+    /// The #511 (`mikui-graphics`) clip-masked counterpart to [`Self::draw`]:
     /// binds `clip_mask_bind_group` at `@group(1)` in addition to
     /// `prepared`'s own curve data at `@group(0)`. Panics if this adapter
     /// was not built via [`Self::with_fragment_entry_point_clip_masked`]
@@ -1350,7 +1350,7 @@ mod tests {
     #[test]
     fn dilation_stays_half_a_physical_pixel_across_device_pixel_ratios() {
         // Codex R1 review of #161: dilating by a flat amount in the caller's
-        // *logical*-pixel space (mikui-wgpu's real windowed renderer projects
+        // *logical*-pixel space (mikui-graphics's real windowed renderer projects
         // Slug quads against the logical viewport, #97) would shrink to less
         // than half a physical pixel at 1x and grow past it at 2x/3x. The
         // dilation in *logical* px must shrink as `device_pixel_ratio` grows

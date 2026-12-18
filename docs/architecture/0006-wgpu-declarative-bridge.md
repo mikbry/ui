@@ -78,11 +78,11 @@ with the message above.
   [`mkui-web::WebRendererRegistry`](../../crates/web/src/render.rs)
   and matches the Codex round-7 Q1 ratification (renderer traits are
   backend-local; the substrate stays renderer-agnostic).
-- **Walker** (`crates/wgpu/src/walker.rs`) — consumes
+- **Walker** (`crates/graphics/src/walker.rs`) — consumes
   `mkui_runtime::AppTree` and emits scene primitives via the existing
   tessellation pipeline. No new GPU pipeline state is introduced; the
   pipeline boundary documented in ADR 0004 (`Scene` → HUD pass) holds.
-- **Input router** (`crates/wgpu/src/pointer.rs`) — cursor tracked
+- **Input router** (`crates/graphics/src/pointer.rs`) — cursor tracked
   from `WindowEvent::CursorMoved`, hit-test in reverse paint order
   against the per-frame `Vec<HitTestEntry>` collected during the walk,
   click semantics on release. Logical/physical DPI conversion uses the
@@ -688,7 +688,7 @@ re-architecting the walker.
   bridge layers **above** it — walker → `Scene` → tessellator → HUD
   pass — so any future tessellation work (Slug-style outline text per
   ADR 0002) drops in without disturbing the bridge.
-- `crates/wgpu/Cargo.toml` gains a `mkui-runtime` dependency (Sprint 4
+- `crates/graphics/Cargo.toml` gains a `mkui-runtime` dependency (Sprint 4
   deliberately deferred this edge — the wgpu backend was the only
   binding that hadn't taken the substrate).
 

@@ -1,8 +1,8 @@
 //! Foreground-only driver. All work goes through the interactive event loop.
 use mikui_core::error::MikuiError;
+use mikui_graphics::appkit::AppKitTextWindow;
 use mikui_native::appkit::{AppKitEvent, AppKitInput, AppKitWake, AppKitWindow};
 use mikui_runtime::NodeKind;
-use mikui_wgpu::appkit::AppKitTextWindow;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 

@@ -1,6 +1,6 @@
 # Calendar native recipe (#583)
 
-`mikui_wgpu::components::calendar` projects the shared headless `Calendar`
+`mikui_graphics::components::calendar` projects the shared headless `Calendar`
 through existing button and label recipes. The model stays host-owned. Its
 regions contain dates and normal `ButtonRegions`; disabled days have no hit
 rect. `CalendarControl::Day` follows the active date across month changes.

@@ -2,8 +2,8 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+use mikui_graphics::{Primitive, WgpuApp};
 use mikui_runtime::set_reduced_motion;
-use mikui_wgpu::{Primitive, WgpuApp};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 use crate::catalogue::{self, Catalogue};

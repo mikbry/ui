@@ -2,8 +2,8 @@
 //! changing the visible subset. Only Pagination's fixed targets change.
 use mikui_core::components::{LowerToTree, Mikui, Text};
 use mikui_core::headless::{DataTableRow, PageSelection};
+use mikui_graphics::WgpuApp;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
-use mikui_wgpu::WgpuApp;
 
 use showcase_common::data_table::{Action, Payment, Payments, Projection, PAYMENTS};
 
@@ -190,8 +190,8 @@ fn set_box(tree: &mut AppTree, node: NodeId, checked: bool, mixed: bool, disable
 mod tests {
     use super::*;
     use mikui_core::components::checkbox;
+    use mikui_graphics::pointer::KeyboardActivation;
     use mikui_runtime::{access_semantics, AccessRole};
-    use mikui_wgpu::pointer::KeyboardActivation;
     use std::rc::Rc;
 
     fn press(app: &WgpuApp, key: &str) {
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn catalogue_routes_hits_and_drops_the_preview_on_switch() {
         use crate::catalogue::{find, Catalogue};
-        use mikui_wgpu::{pointer::hit_test, Point};
+        use mikui_graphics::{pointer::hit_test, Point};
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();

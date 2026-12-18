@@ -52,7 +52,7 @@ pub struct NodeSnapshot {
     /// Computed post-layout border box (#577). `None` from [`TreeSnapshot::of`]
     /// itself — this crate has no layout engine (`mikui-layout` depends on
     /// *this* crate, not the other way around, so the dependency can't run
-    /// in reverse). A backend that owns a real layout pass (e.g. `mikui-wgpu`'s
+    /// in reverse). A backend that owns a real layout pass (e.g. `mikui-graphics`'s
     /// headless `compute_layout` + its own `WgpuLeafMeasure`) fills this in
     /// through [`TreeSnapshot::for_each_node_mut`] after building the base
     /// snapshot. `#[serde(skip_serializing_if)]` keeps a snapshot with no
@@ -93,7 +93,7 @@ pub struct LayoutBox {
 }
 
 /// An 8-bit-per-channel RGBA color, independent of any renderer's own color
-/// type (`mikui-wgpu`'s `Color` is `f32`-per-channel and lives in a crate
+/// type (`mikui-graphics`'s `Color` is `f32`-per-channel and lives in a crate
 /// this one cannot depend on). Byte-valued rather than `f32` so two
 /// snapshots compare for exact equality without a tolerance — the whole
 /// point of a deterministic parity diff (#577).
@@ -296,7 +296,7 @@ impl TreeSnapshot {
     /// data this crate has no way to compute itself (#577) — a computed
     /// [`NodeSnapshot::layout`] box or [`NodeSnapshot::theme`] colors,
     /// which need a real layout engine / theme that would have to depend on
-    /// this crate, not the reverse. `mikui_layout`/`mikui-wgpu`'s
+    /// this crate, not the reverse. `mikui_layout`/`mikui-graphics`'s
     /// conformance-snapshot builder calls [`TreeSnapshot::of`] first, then
     /// this, keyed by [`NodeSnapshot::id`].
     pub fn for_each_node_mut(&mut self, f: &mut impl FnMut(&mut NodeSnapshot)) {

@@ -60,7 +60,7 @@ not a change to `TextSystem` or renderer defaults. mikui retains registry
 identity, candidate order, whole-span fallback, source mapping, metric
 validation, outline validation and placement. No engine types escape the
 adapter. `layout_latin_span` and the explicitly forwarded
-`mikui-wgpu/opentype-shaping` gate permit a guarded measurement/retained-paint
+`mikui-graphics/opentype-shaping` gate permit a guarded measurement/retained-paint
 seam for that same selected-face span. It rejects wrapping, clipping and
 per-scalar paint repair, and does not install a global provider. See the
 [bridge boundary and evidence](../reports/302-latin-textsystem-bridge.md).
@@ -77,7 +77,7 @@ L4 mirroring decision from tables generated from the pinned Unicode 16.0.0 data 
 the repository) from a SHA-256-checked cache filled by
 `crates/text/tools/fetch_unicode_test_data.sh`. Planner output is pinned by a snapshot generated with the
 former resolver. HarfRust still owns shaping.
-The same gate permits `layout_bidi_line` and `mikui-wgpu::bidi_text` as a
+The same gate permits `layout_bidi_line` and `mikui-graphics::bidi_text` as a
 guarded single-paragraph measurement/retained-paint bridge. It reuses the
 Latin seam's spec, outline-extraction and ink/clipping guards, with the
 planner's unchanged repertoire, candidate fallback and source identity.

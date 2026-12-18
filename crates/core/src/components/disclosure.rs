@@ -208,7 +208,7 @@ pub fn is_disclosure_open(tree: &AppTree, id: NodeId) -> bool {
 }
 
 /// The exact label text a `"disclosure_trigger"` node paints/measures —
-/// shared across every backend's own renderer (`mikui-wgpu`'s
+/// shared across every backend's own renderer (`mikui-graphics`'s
 /// `WgpuLeafMeasure::measure_custom`/`DisclosureTriggerRenderer`,
 /// `mikui-web`'s `render_disclosure_trigger`/`sync_disclosure_group`) so
 /// the glyph prefix (derived from the *live* `open` prop, never baked

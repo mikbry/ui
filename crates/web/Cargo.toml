@@ -103,25 +103,25 @@ console_error_panic_hook = { version = "0.1", optional = true }
 wasm-bindgen-futures = { workspace = true }
 
 # Opt-in WebGPU canvas path (#277) — only pulled in by the `webgpu` feature.
-# `mikui-wgpu`'s own default (`slug`, the real-font/vector-glyph lane) stays
+# `mikui-graphics`'s own default (`slug`, the real-font/vector-glyph lane) stays
 # on here too (#374): `mikui-vector2d-wgpu` has no platform-specific
 # dependencies, and `crate::canvas` wires a `CompositeTextSystem` + a
 # registered SFNT face through `EmbeddedRenderer::set_slug_font` the same
 # way the native `WgpuApp`/`host-embed-wgpu` do — see
-# `crates/wgpu/Cargo.toml`'s own `slug` feature doc.
-mikui-wgpu = { path = "../wgpu", optional = true }
+# `crates/graphics/Cargo.toml`'s own `slug` feature doc.
+mikui-graphics = { path = "../graphics", optional = true }
 mikui-text = { path = "../text", optional = true }
 wgpu = { workspace = true, optional = true }
 
 [features]
 default = []
 console_error_panic_hook = ["dep:console_error_panic_hook"]
-# Opt-in WebGPU `<canvas>` render path (#277): reuses `mikui-wgpu`'s
+# Opt-in WebGPU `<canvas>` render path (#277): reuses `mikui-graphics`'s
 # `EmbeddedRenderer` pipeline on a browser-owned WebGPU device/surface.
 # The default DOM path (ADR 0013) never pulls this in — `web-showcase`,
 # `web-recipe-smoke`, and the DOM half of `shadcn-parity` stay wgpu-free.
 webgpu = [
-    "dep:mikui-wgpu",
+    "dep:mikui-graphics",
     "dep:mikui-text",
     "dep:wgpu",
 ]

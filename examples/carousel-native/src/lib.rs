@@ -8,12 +8,12 @@ use mikui_core::{
     error::MikuiError,
     headless::{Carousel, CarouselOrientation, Focusable},
 };
-use mikui_runtime::{AppTree, Node, NodeId, NodeKind};
-use mikui_wgpu::{
+use mikui_graphics::{
     components::{button, carousel, label, CarouselControl},
     rect_contains, ButtonSize, ButtonState, ButtonVariant, Point, Rect, Scene, Size, TextVariant,
     WgpuApp, WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry, WgpuTheme,
 };
+use mikui_runtime::{AppTree, Node, NodeId, NodeKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -425,8 +425,8 @@ impl WgpuRenderable for RecipeRenderer {
     fn type_name(&self) -> &str {
         "carousel-native-recipe"
     }
-    fn container_insets(&self, _: &Node, _: &serde_json::Value) -> Option<mikui_wgpu::Insets> {
-        Some(mikui_wgpu::Insets::all(0.0))
+    fn container_insets(&self, _: &Node, _: &serde_json::Value) -> Option<mikui_graphics::Insets> {
+        Some(mikui_graphics::Insets::all(0.0))
     }
     fn render(
         &self,

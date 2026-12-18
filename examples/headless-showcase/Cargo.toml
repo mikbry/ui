@@ -9,4 +9,4 @@ license.workspace = true
 mikui-core = { path = "../../crates/core" }
 mikui-console = { path = "../../crates/console" }
 mikui-web = { path = "../../crates/web" }
-mikui-wgpu = { path = "../../crates/wgpu" }
+mikui-graphics = { path = "../../crates/graphics" }

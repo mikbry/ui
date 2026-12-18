@@ -441,7 +441,7 @@ fn fs_slug(in: VsOut) -> @location(0) vec4<f32> {
     return color;
 }
 
-// linear -> sRGB OETF, matching `mikui-wgpu`'s `ui_triangles.wgsl` function of
+// linear -> sRGB OETF, matching `mikui-graphics`'s `ui_triangles.wgsl` function of
 // the same name and `present.wgsl`'s `linear_to_srgb`.
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let cutoff = c <= vec3<f32>(0.0031308);
@@ -450,14 +450,14 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
-// Host-embedded direct-draw entry point (#234), mirroring `mikui-wgpu`'s
+// Host-embedded direct-draw entry point (#234), mirroring `mikui-graphics`'s
 // `ui_triangles.wgsl` `fs_ui_triangles_encode_srgb`: `g.color` is already
 // linear (every Slug glyph / vector path color is linearized at the
-// `mikui-wgpu` render boundary before upload, same as the UI triangle lane),
+// `mikui-graphics` render boundary before upload, same as the UI triangle lane),
 // but this draw writes straight into the host's target with no present pass
 // to apply the OETF afterward. Used only when the host's target format has
 // no automatic sRGB encode on write — see
-// `mikui_wgpu::render::embedded::EmbeddedColorSpace::EncodedUnorm`.
+// `mikui_graphics::render::embedded::EmbeddedColorSpace::EncodedUnorm`.
 @fragment
 fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
     let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
@@ -467,7 +467,7 @@ fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(linear_to_srgb(color.rgb), color.a);
 }
 
-// #511 (mikui-wgpu): a `ScrollArea`'s rounded content clip, applied to
+// #511 (mikui-graphics): a `ScrollArea`'s rounded content clip, applied to
 // Slug glyphs and vector paths too — this pipeline's one other consumer
 // lane besides the bitmap-text/triangle lanes `ui_triangles.wgsl` already
 // covers. Same `ClipMask`/`ClipMaskEntry` shape (duplicated per-shader-
@@ -477,7 +477,7 @@ fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
 // points below read this binding — `fs_slug`/`fs_slug_encode_srgb`/
 // `fs_slug_debug_coverage` above are untouched, so a pipeline still
 // selecting one of those (every standalone GPU acceptance test in
-// `mikui-wgpu` that builds a `SlugAdapter` directly, none of which
+// `mikui-graphics` that builds a `SlugAdapter` directly, none of which
 // exercise `ScrollArea` clipping) keeps its original single-bind-group
 // layout, unchanged.
 struct ClipMaskEntry {
@@ -486,7 +486,7 @@ struct ClipMaskEntry {
     radii: vec4<f32>,
 };
 
-// #511 second review round: see `mikui-wgpu`'s `ui_triangles.wgsl` for
+// #511 second review round: see `mikui-graphics`'s `ui_triangles.wgsl` for
 // why this is a storage buffer with a `len`/`dpr_x`/`dpr_y` header ahead
 // of a runtime-sized `entries` tail (no fixed cap), rather than a
 // fixed-capacity uniform buffer.

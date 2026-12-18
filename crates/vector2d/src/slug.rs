@@ -207,7 +207,7 @@ impl SlugGlyphKey {
     /// from this function's point of view a composed ancestor scale and the
     /// frame's own DPR are the same kind of thing, a multiplier on the
     /// *physical* pixel grid this glyph is actually grid-fit against. See
-    /// `mikui_wgpu::slug_text::place_slug_run`'s own `node_scale` parameter
+    /// `mikui_graphics::slug_text::place_slug_run`'s own `node_scale` parameter
     /// for why.
     pub fn from_run(
         run: &LayoutRun,
@@ -351,7 +351,7 @@ impl SlugGlyph {
     /// this contract, not a GPU buffer format — and is a **frozen external
     /// format**: `docs/reference-harness`'s committed `.slug` fixtures are
     /// documented as this exact layout (see that directory's `README.md` /
-    /// `PROVENANCE.md`) and are parsed by `mikui-wgpu`'s
+    /// `PROVENANCE.md`) and are parsed by `mikui-graphics`'s
     /// `slug_reference_parity` test with a hand-written cursor reader, not
     /// this method. `fill_rule` (#304) is deliberately **not** part of this
     /// serialization — equality/hashing already distinguish it via
@@ -930,7 +930,7 @@ mod tests {
 
     #[test]
     fn cache_encode_with_units_per_em_overrides_the_cache_default_per_call() {
-        // Proves the exact plumbing `mikui-wgpu`'s `slug_text::place_slug_run`
+        // Proves the exact plumbing `mikui-graphics`'s `slug_text::place_slug_run`
         // relies on: a shared cache (one fixed `SlugConfig`, default
         // units_per_em = 1.0) still applies a *different*, real font's
         // units-per-em when the caller passes one per glyph. `SlugGlyphKey`'s

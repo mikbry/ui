@@ -191,21 +191,21 @@ pub enum NodeKind {
     Button(ButtonProps),
     /// A flex container with themed "card" chrome (bg/border/rounded
     /// corners), rendered by every backend through its own native
-    /// surface primitive rather than through `mikui-wgpu`'s `bg-card`
+    /// surface primitive rather than through `mikui-graphics`'s `bg-card`
     /// class-sniffing escape hatch (#270 — the first component promoted
     /// beyond `Button` per ADR 0015). Carries no intrinsic data of its
     /// own, same as [`ViewProps`] — the chrome itself comes from each
     /// backend's theme, not from a field here.
     Card(CardProps),
     /// A single-line editable text input (#312) — promoted from
-    /// `mikui-wgpu`'s wgpu-local `components::text_field`/`TextEditState`
+    /// `mikui-graphics`'s wgpu-local `components::text_field`/`TextEditState`
     /// (#185) into the shared contract, following the same promotion
     /// pattern `Card` proved (#270/#301, ADR 0015). `TextEditState` itself
     /// later made the same move, into `mikui-core::headless` (#449).
     /// Every backend renders this props type through its own native
-    /// text-entry primitive (`mikui-web`: a real `<input>`; `mikui-wgpu`:
+    /// text-entry primitive (`mikui-web`: a real `<input>`; `mikui-graphics`:
     /// the existing caret/selection chrome; `mikui-console`: a bracketed
-    /// row with its own caret, #449) rather than `mikui-wgpu` staying the
+    /// row with its own caret, #449) rather than `mikui-graphics` staying the
     /// sole owner of the component's existence.
     TextField(TextFieldProps),
     /// Source from either a GPU texture already in VRAM (host-supplied
@@ -215,7 +215,7 @@ pub enum NodeKind {
     /// own theme" story as [`Card`](NodeKind::Card)'s chrome, so it is not a
     /// field here either.
     Image(ImageProps),
-    /// A viewport-clipping container (#328) — promoted from `mikui-wgpu`'s
+    /// A viewport-clipping container (#328) — promoted from `mikui-graphics`'s
     /// wgpu-local `components::scroll_area`/`scrollbar` (#194) into the
     /// shared contract, following the same promotion pattern `Card`/
     /// `TextField`/`Image` proved (ADR 0015). Unlike a `View`/`Card`
@@ -226,7 +226,7 @@ pub enum NodeKind {
     /// something to compress. Carries no intrinsic data of its own, same
     /// as [`ViewProps`]/[`CardProps`] — scroll *offset* is deliberately
     /// not tree state: it's transient per-frame view state each backend
-    /// owns on its own side (`mikui-wgpu`'s existing `ScrollState`, a
+    /// owns on its own side (`mikui-graphics`'s existing `ScrollState`, a
     /// browser's native `overflow-y: auto`), not something every binding
     /// needs to round-trip. Interactive wheel/drag/keyboard/gamepad input
     /// on the *promoted* component (`ScrollState` itself already supports
@@ -234,7 +234,7 @@ pub enum NodeKind {
     /// tracking follow-up.
     ScrollArea(ScrollAreaProps),
     /// A table's root (#274) — promoted from nothing (this component had no
-    /// prior `mikui-wgpu`-local existence at all, unlike `Card`/`ScrollArea`/
+    /// prior `mikui-graphics`-local existence at all, unlike `Card`/`ScrollArea`/
     /// `TextField`) following the same checklist ADR 0015 lays out. A flex
     /// container, dispatched identically to `View`/`Card` in `mkui-layout`
     /// (block-stacking its [`NodeKind::TableSection`] children top to
@@ -386,7 +386,7 @@ impl TableCellProps {
 ///
 /// `caret`/`anchor` are byte offsets into `value`, always on a UTF-8 char
 /// boundary — the same representation `mikui_core::headless::
-/// TextEditState` (#185, promoted from `mikui-wgpu` in #449) already uses
+/// TextEditState` (#185, promoted from `mikui-graphics` in #449) already uses
 /// internally. Kept directional (an `anchor` rather than a
 /// normalized `(start, end)` selection) so an extend-selection gesture
 /// (Shift+Left/Right, or a native `<input>`'s `selectionDirection`) can
@@ -452,7 +452,7 @@ impl Default for TextFieldProps {
 
 /// Opaque handle to a GPU texture a host has already uploaded to VRAM
 /// (#196). `mikui-runtime`/`mikui-core` never touch a real GPU resource —
-/// this is just an id a renderer (e.g. `mikui-wgpu::Renderer::register_texture`)
+/// this is just an id a renderer (e.g. `mikui-graphics::Renderer::register_texture`)
 /// hands back and later resolves through its own registry. Two handles are
 /// equal iff a single registration produced both — the host, not this
 /// crate, owns uniqueness.
@@ -466,7 +466,7 @@ pub enum ImageSource {
     /// texture registry rather than decoding anything.
     Texture(TextureHandle),
     /// Still-encoded bytes in `format`, decoded by whichever backend needs
-    /// raw pixels (`mikui-wgpu`, via the `png`/`image-webp` crates it now
+    /// raw pixels (`mikui-graphics`, via the `png`/`image-webp` crates it now
     /// depends on for exactly this). Kept encoded rather than pre-decoded so
     /// a backend with its own decoder (a browser's native `<img>`) never
     /// pays for a redundant decode.
@@ -513,7 +513,7 @@ pub struct TextProps {
 /// [`ButtonVariant`], an optional `on_press` [`ActionId`] resolved against
 /// the [`ActionRegistry`] when the button fires, and whether it is
 /// `disabled` (#245 — folded into the shared `NodeKind` contract, not just
-/// the low-level `mikui-wgpu` `components::button` layer). A `focused` field
+/// the low-level `mikui-graphics` `components::button` layer). A `focused` field
 /// is deliberately not here yet: #245 scoped that half out until a real
 /// focus-traversal manager (#203) exists to drive it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -560,9 +560,9 @@ pub struct AppTree {
     /// singleton, same as a browser's own "one focused element" invariant,
     /// rather than a per-node `focused` flag every backend would have to
     /// remember to clear on every other node whenever one gains focus.
-    /// `mikui-wgpu`'s click-to-focus, `mikui-web`'s `onfocus`/`onblur`, and
+    /// `mikui-graphics`'s click-to-focus, `mikui-web`'s `onfocus`/`onblur`, and
     /// `mikui-console`'s Enter-to-edit all read/write this one slot so the
-    /// caret-visibility decision (should `mikui-wgpu` paint one this frame?)
+    /// caret-visibility decision (should `mikui-graphics` paint one this frame?)
     /// lives in the shared tree, not duplicated per backend.
     focused_text_field: Option<NodeId>,
 }
@@ -803,7 +803,7 @@ impl AppTree {
     /// subtree's rendered output tagged with a previous call's return value
     /// can treat an unchanged value as "nothing inside this subtree moved
     /// since" and reuse the cached output instead of re-walking — see
-    /// `mikui-wgpu`'s `walker::WalkCache`.
+    /// `mikui-graphics`'s `walker::WalkCache`.
     pub fn subtree_revision(&self, id: NodeId) -> Option<u64> {
         let slot = self.nodes.get(id.index() as usize)?;
         if slot.generation != id.generation {
@@ -1670,7 +1670,7 @@ impl AppTree {
     /// `value`/`caret`/`anchor` together, in one touch, the same
     /// no-op-on-equal contract as [`AppTree::set_text_props`]/
     /// [`AppTree::set_button_props`]. Every backend's live-edit path
-    /// (`mikui-wgpu`'s keyboard routing, `mikui-web`'s `oninput`/`onblur`,
+    /// (`mikui-graphics`'s keyboard routing, `mikui-web`'s `oninput`/`onblur`,
     /// `mikui-console`'s typed-input loop) calls this rather than reaching
     /// into `NodeKind::TextField` directly, so caret/anchor clamping lives
     /// in one place instead of three.
@@ -1681,7 +1681,7 @@ impl AppTree {
     /// boundary. A byte offset computed against the text a backend *had*,
     /// just before replacing it with `value`, must never panic whatever
     /// later slices `value` at that offset (e.g.
-    /// `mikui_wgpu::components::text_field`'s caret-placement math) —
+    /// `mikui_graphics::components::text_field`'s caret-placement math) —
     /// clamping here means every caller gets that safety for free instead
     /// of re-deriving it three times.
     pub fn set_text_field_value(
@@ -1919,7 +1919,7 @@ impl AppTree {
     /// Only `parent` is touched — not its children — so a child's own
     /// [`AppTree::subtree_revision`] is unaffected by its siblings moving
     /// around it, which lets a per-subtree render cache (keyed by
-    /// `NodeId` + the child's own layout rect, e.g. `mikui-wgpu`'s
+    /// `NodeId` + the child's own layout rect, e.g. `mikui-graphics`'s
     /// `WalkCache`) keep reusing that child's cached paint output after a
     /// reorder.
     pub fn reorder_children(&mut self, parent: NodeId, order: &[NodeId]) -> bool {
@@ -2351,7 +2351,7 @@ mod tests {
     #[test]
     fn push_button_carries_the_disabled_flag() {
         // #245: `disabled` is a first-class field on `ButtonProps`, not
-        // just a `mikui-wgpu`-local `components::button` parameter.
+        // just a `mikui-graphics`-local `components::button` parameter.
         let mut tree = AppTree::new();
         let root = tree.root();
         let idle = tree

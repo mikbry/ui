@@ -5,7 +5,7 @@ fixture — the *exact* Card/Button/Input/ScrollArea tree and Lato font
 registration `canvas_demo::canvas_start` mounts into the real WebGPU
 canvas pane (`webgpu.html`). Every other "ground truth" screenshot of that
 fixture goes through headless Chrome + WASM + swiftshader software Vulkan
-(`capture.mjs`/`webgpu-smoke.mjs`); this binary instead drives `mikui-wgpu`'s
+(`capture.mjs`/`webgpu-smoke.mjs`); this binary instead drives `mikui-graphics`'s
 `OffscreenRenderer`/`capture_scene_rgba_with_slug_weights` pipeline
 directly against a *real* native GPU adapter (Metal on macOS, Vulkan/
 Lavapipe in CI, DX12 on Windows) — no browser, no WASM — so a
@@ -32,7 +32,7 @@ has — `OffscreenRenderer::with_backends(wgpu::Backends::PRIMARY, …)` picks
 Metal on macOS, Vulkan/Lavapipe in CI, DX12 on Windows. This is a
 deliberate difference from the library's own `gpu-tests` acceptance suite,
 which pins Vulkan+CPU specifically for cross-machine determinism (see
-`crates/wgpu/src/render/offscreen.rs`'s module docs) — a screenshot tool
+`crates/graphics/src/render/offscreen.rs`'s module docs) — a screenshot tool
 should run wherever a developer is sitting, not only on the CI runner.
 
 `--no-default-features --features offscreen` is the bitmap-fallback
@@ -42,7 +42,7 @@ Writes `shadcn-parity-{light,dark}.png` plus a `manifest.json` into
 `screenshots/shadcn-parity/`. Width is 1280 CSS px —
 `examples/shadcn-parity/index.html`'s own default canvas-pane width (the
 "Desktop (1280px)" toggle); height is this tree's own natural content
-height (`mikui_wgpu::natural_content_height`), the same auto-height-to-
+height (`mikui_graphics::natural_content_height`), the same auto-height-to-
 content measurement the real wasm canvas path already uses
 (`crates/web/src/canvas.rs`'s `CanvasApp::rebuild_and_render`) — not a
 guessed fixed size. `manifest.json` records each PNG's adapter/backend/
@@ -89,7 +89,7 @@ unwanted golden.
 
 Writes a single `atoms-on-wgpu-slug.png` plus a `manifest.json` into
 `screenshots/atoms-on-wgpu/`, at `atoms-on-wgpu`'s own canonical 1280×720
-window size (`mikui_wgpu::Mikui::from_core`'s default viewport — the same
+window size (`mikui_graphics::Mikui::from_core`'s default viewport — the same
 one that example's own CPU-only tests walk against). There is no shadcn/ui
 DOM equivalent for these atoms to compare against (unlike
 `shadcn-parity-screenshot`), so — the same role #354 gave the `Image`

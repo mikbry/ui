@@ -168,7 +168,7 @@ in Chrome.
 ## Native WGPU projection
 
 Configure the physical edge and logical-pixel extent with
-`mikui_wgpu::drawer::WgpuDrawer`. Use `panel_rect` and `body_rect` to lay
+`mikui_graphics::drawer::WgpuDrawer`. Use `panel_rect` and `body_rect` to lay
 out the panel and build the current control hits. Open through
 `InputRouter::open_drawer` with a unique panel identity, the actual opener,
 and the ordered owned controls. Use the same router for Dialogs, Sheets and
@@ -183,7 +183,7 @@ callbacks or further input. For an explicit Close button or host unmount,
 capture `dialog_generation` and call `close_dialog`. A modal close uses the
 same typed reasons as Dialog.
 
-Paint the Drawer in stack order with `mikui_wgpu::drawer::paint_drawer`. Clip
+Paint the Drawer in stack order with `mikui_graphics::drawer::paint_drawer`. Clip
 descendant paint to the returned body bounds intersected with the viewport.
 Keep the hit regions at rest while the primary pointer owns the grip. Outward
 motion follows the physical edge and is bounded by the visible extent. The
@@ -198,9 +198,9 @@ Inside a Drawer, drag the grip outward, press Escape, click the backdrop, or
 activate Close.
 
 ```sh
-cargo run --locked -p mikui-wgpu --example generic_dialog -- --drawer
-cargo run --locked -p mikui-wgpu --example generic_dialog -- --drawer --window-smoke
-cargo run --locked -p mikui-wgpu --features offscreen --example generic_dialog -- --drawer --offscreen-smoke
+cargo run --locked -p mikui-graphics --example generic_dialog -- --drawer
+cargo run --locked -p mikui-graphics --example generic_dialog -- --drawer --window-smoke
+cargo run --locked -p mikui-graphics --features offscreen --example generic_dialog -- --drawer --offscreen-smoke
 ```
 
 Pass `--no-default-features --features winit` before the argument separator

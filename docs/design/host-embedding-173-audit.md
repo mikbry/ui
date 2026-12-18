@@ -29,9 +29,9 @@ not a prerequisite for desktop embedding.
 | Original scope | Evidence on main and disposition |
 | --- | --- |
 | E1 #174: shared wgpu types/version policy | [PR #221](https://github.com/mikbry/ui/pull/221), [ADR 0009](../architecture/0009-wgpu-version-skew-policy.md): workspace `wgpu ^30.0.1`, no cross-major compatibility shim. The ADR's historical statement that injection does not yet exist predates E2; it is not the current API. |
-| E2 #175: borrowed GPU/frame | [PR #237](https://github.com/mikbry/ui/pull/237), [ADR 0012](../architecture/0012-host-owned-gpu-embedding.md), [EmbeddedRenderer](../../crates/wgpu/src/render/embedded.rs): host device, queue, encoder and target; no renderer-owned instance/surface/window or submission. `LoadOp::Load` preserves host pixels. The standalone `Renderer`/`WgpuApp` remains separate. |
+| E2 #175: borrowed GPU/frame | [PR #237](https://github.com/mikbry/ui/pull/237), [ADR 0012](../architecture/0012-host-owned-gpu-embedding.md), [EmbeddedRenderer](../../crates/graphics/src/render/embedded.rs): host device, queue, encoder and target; no renderer-owned instance/surface/window or submission. `LoadOp::Load` preserves host pixels. The standalone `Renderer`/`WgpuApp` remains separate. |
 | E3 #176: input ownership | [PR #232](https://github.com/mikbry/ui/pull/232), [ADR 0011](../architecture/0011-input-routing-contract.md): consumed/ignored, overlay/focus/IME routing. This does not certify every screen with a physical controller. |
-| E4 #177: retained update and budget | Allocation-counted unchanged updates: [PR #231](https://github.com/mikbry/ui/pull/231), [test](../../crates/wgpu/tests/alloc_free_frame.rs). Subtree revisions/cache: [PR #254](https://github.com/mikbry/ui/pull/254). [Closure disposition](https://github.com/mikbry/ui/issues/177#issuecomment-7581596902) moves remaining hardware acceptance to open [#230](https://github.com/mikbry/ui/issues/230). |
+| E4 #177: retained update and budget | Allocation-counted unchanged updates: [PR #231](https://github.com/mikbry/ui/pull/231), [test](../../crates/graphics/tests/alloc_free_frame.rs). Subtree revisions/cache: [PR #254](https://github.com/mikbry/ui/pull/254). [Closure disposition](https://github.com/mikbry/ui/issues/177#issuecomment-7581596902) moves remaining hardware acceptance to open [#230](https://github.com/mikbry/ui/issues/230). |
 | E5 #178: projected world anchors | [PR #686](https://github.com/mikbry/ui/pull/686): placement, viewport clamping, behind-camera hiding, ordered de-overlap and subpixel preservation; host example projects labels alongside its cube. PR records a macOS window run and the revision limits of that evidence. |
 | E6 #179: resolution/scale/resize | [PR #252](https://github.com/mikbry/ui/pull/252), [ADR 0006](../architecture/0006-wgpu-declarative-bridge.md): physical/logical viewport and user scale. Bevy's event-order and initial-window geometry regressions are separately covered in PR #666. |
 | E7 #180: WASM/mobile | Still open. [PR #711](https://github.com/mikbry/ui/pull/711) supplies DOM trusted-touch/viewport prerequisites, explicitly leaving physical iPhone Safari/WebGPU, Android Chrome, multi-screen flow and virtual-keyboard acceptance pending. Desktop emulation cannot close this gate. |
@@ -152,7 +152,7 @@ No release-performance claim is made.
   actual half bits 13312 (0x3400, 0.25), expected 11993 (0x2ed9). Restoring
   `Linear` passed all nine cases again. No mutation remains in the source.
 - `cargo tree -p host-embed-bevy --features bevy --locked -i wgpu --depth 2`
-  showed one `wgpu v30.0.1`, shared by `bevy_render v0.20.1` and `mikui-wgpu`.
+  showed one `wgpu v30.0.1`, shared by `bevy_render v0.20.1` and `mikui-graphics`.
 - `cargo test -p host-embed-bevy --features bevy --locked`: 49 passed.
   Opt-in Bevy built via `cargo run` and passed strict all-target Clippy.
   `WGPU_BACKEND=metal MIKUI_BEVY_SCREENSHOT=target/audit-173-bevy.png cargo

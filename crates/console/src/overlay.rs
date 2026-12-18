@@ -13,7 +13,7 @@
 //! ([`crate::app`]/[`crate::renderer`]/[`crate::components`]/
 //! [`crate::high_level`]/[`crate::prelude`]) — those are the bridge
 //! crate's uniform dispatch surface; this is new, internal plumbing that
-//! surface has no reason to know about, same reason `mikui-wgpu` keeps
+//! surface has no reason to know about, same reason `mikui-graphics` keeps
 //! its own analog (`input_router`/`components::overlay_binding`) as
 //! dedicated modules rather than folding them into its own `components`.
 
@@ -22,7 +22,7 @@ use mikui_core::input::Key;
 
 /// Maps a `crossterm` key code into the shared [`Key`] vocabulary —
 /// `None` for a key this contract has no opinion on, the same selective
-/// mapping `mikui-wgpu::input_router` does from
+/// mapping `mikui-graphics::input_router` does from
 /// `winit::keyboard::PhysicalKey`.
 pub fn to_core_key(code: KeyCode) -> Option<Key> {
     match code {
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn tab_and_back_tab_reach_the_same_dismissal_path_across_five_scenarios() {
         // Table-driven coverage across every scenario this layer can
-        // express. Unlike `mikui-wgpu`'s own `InputRouter`, this
+        // express. Unlike `mikui-graphics`'s own `InputRouter`, this
         // simpler, caller-drives-everything binding has no
         // Tab-cycling-*direction* concept of its own — `Key` carries no
         // Shift modifier at all — so "Tab" and "Shift+Tab" here can only
@@ -335,7 +335,7 @@ mod tests {
         }
     }
 
-    /// Console's analog of `mikui-wgpu`'s `DropdownHarness` test — the
+    /// Console's analog of `mikui-graphics`'s `DropdownHarness` test — the
     /// real `OverlayStack` + `OverlayBinding` + a composed menu's wiring,
     /// driven through a `Key` -> `KeyCode` -> [`to_core_key`] round trip,
     /// satisfies the identical shared script, for every composed menu
@@ -347,7 +347,7 @@ mod tests {
     /// are a `NodeKind` the tree walker (here, `components::walk_tree`)
     /// can produce a `Selectable` for — so this proves the contract at
     /// the level that's actually buildable today, the same boundary
-    /// `mikui-wgpu`'s own conformance test states.
+    /// `mikui-graphics`'s own conformance test states.
     struct ConsoleMenuHarness<M> {
         stack: OverlayStack,
         binding: OverlayBinding,

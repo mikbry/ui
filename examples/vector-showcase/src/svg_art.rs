@@ -1,7 +1,7 @@
+use mikui_graphics::types::{ImageSource, PlacedImage};
+use mikui_graphics::{Color, CornerRadii, Mikui, Point, Rect, Size, WgpuApp};
 use mikui_vector2d_svg::{parse_svg, Document};
 use mikui_vector2d_wgpu::{svg_path_paints, SlugAdapter};
-use mikui_wgpu::types::{ImageSource, PlacedImage};
-use mikui_wgpu::{Color, CornerRadii, Mikui, Point, Rect, Size, WgpuApp};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -84,7 +84,7 @@ impl ApplicationHandler for Showcase {
             corner_radii: CornerRadii::all(0.0),
             source: ImageSource::Host(handle.0),
         });
-        mikui_wgpu::components::label(
+        mikui_graphics::components::label(
             &mut scene,
             Rect::new(Point::new(705.0, 572.0), Size::new(viewport[0], 24.0)),
             "SVG gradients",
@@ -190,9 +190,13 @@ mod tests {
         assert_eq!(paint.gradient.stops.len(), 3272);
 
         let render = |limits| {
-            let renderer =
-                mikui_wgpu::OffscreenRenderer::with_limits(wgpu::Backends::PRIMARY, 64, 64, limits)
-                    .expect("an offscreen WebGPU device");
+            let renderer = mikui_graphics::OffscreenRenderer::with_limits(
+                wgpu::Backends::PRIMARY,
+                64,
+                64,
+                limits,
+            )
+            .expect("an offscreen WebGPU device");
             draw_svg(
                 renderer.device(),
                 renderer.queue(),
@@ -245,7 +249,7 @@ mod tests {
         )
         .unwrap();
         let renderer =
-            mikui_wgpu::OffscreenRenderer::with_backends(wgpu::Backends::PRIMARY, 64, 64)
+            mikui_graphics::OffscreenRenderer::with_backends(wgpu::Backends::PRIMARY, 64, 64)
                 .expect("an offscreen WebGPU device");
         draw_svg(
             renderer.device(),

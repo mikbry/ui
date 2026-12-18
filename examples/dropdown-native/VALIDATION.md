@@ -9,20 +9,20 @@ All Cargo test/build/Clippy commands use `--locked`. The backend-pinned
 showcases run separately to respect the bridge's one-backend invariant.
 
 Strict Clippy retains `-D warnings`. With Rust 1.100, the untouched
-`crates/wgpu/src/render/capture.rs:375` triggers
+`crates/graphics/src/render/capture.rs:375` triggers
 `clippy::chunks_exact_to_as_chunks`: its suggested API requires Rust 1.88,
 while the workspace declares Rust 1.87. Validation sets `CLIPPY_CONF_DIR` to
 a private directory containing `clippy.toml` with `msrv = "1.87"`, matching
 that declared minimum. No lint allowance or shared-source edit is used.
 
-The additional `cargo clippy --locked -p mikui-wgpu --all-features
+The additional `cargo clippy --locked -p mikui-graphics --all-features
 --all-targets -- -D warnings` check fails on three existing `dead_code`
 errors: `build_ui_pipeline` (`render/mod.rs:3454`), `build_image_pipeline`
 (`render/image.rs:211`), and `build_shadow_pipeline`
 (`render/shadow.rs:286`). These helpers are used only by GPU tests; enabling
 `gpu-tests` removes their existing allowances in the ordinary library build.
 The affected renderer files are unchanged. The CI-style all-feature
-`cargo test --locked -p mikui-wgpu --all-features --no-run` check passed.
+`cargo test --locked -p mikui-graphics --all-features --no-run` check passed.
 No suppression was added for this failure.
 
 Direct UI automation was attempted against the interactive executable, but

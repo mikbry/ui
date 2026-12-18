@@ -85,7 +85,7 @@ pub struct Mikui {
     /// real mid-string caret through `mikui_core::headless::TextEditState`
     /// (#449) — the pre-#449 append/remove-at-the-end-only restriction
     /// (#312's own acceptance criteria allowed it for console specifically,
-    /// pending `TextEditState`'s promotion out of `mikui-wgpu`) is gone.
+    /// pending `TextEditState`'s promotion out of `mikui-graphics`) is gone.
     ///
     /// A struct field rather than a local in `run()` (#337 round 3) so
     /// `handle_resize` can clear it from outside the loop body too — see
@@ -1078,7 +1078,7 @@ impl Mikui {
     /// Apply `edit` to the currently-selected `TextField`'s live
     /// caret/text state — a `TextEditState` built fresh from the node's
     /// current value, caret and anchor via `TextEditState::from_parts`, the same
-    /// transient-state pattern `mikui-wgpu`/`mikui-web` already drive
+    /// transient-state pattern `mikui-graphics`/`mikui-web` already drive
     /// their own text-field key handling through (#449) — then write the
     /// result back into the tree via
     /// `mikui_runtime::AppTree::set_text_field_value` and re-walk. A no-op
@@ -1320,7 +1320,7 @@ impl Mikui {
 
     /// `Up`/`Down` on an open `AlertDialog` trigger (#672 round 2) —
     /// `ConsoleAlertDialogTrigger`'s own console-only equivalent of
-    /// `mikui-wgpu`'s real Tab-focus trap between Cancel/Action: moves
+    /// `mikui-graphics`'s real Tab-focus trap between Cancel/Action: moves
     /// the highlighted button (the console has no per-`NodeId` cursor
     /// of its own, see `AlertDialog`'s trigger-prop doc), wrapping
     /// between the two.
@@ -1399,7 +1399,7 @@ impl Mikui {
     /// write-back to `mikui_core::components::textarea::edit`, which
     /// already reads `value`/`caret`/`anchor`/`preferred_column` fresh
     /// from the node's current props and writes all four back — the
-    /// same helper `mikui-wgpu`'s own `apply_focused_textarea_key` and
+    /// same helper `mikui-graphics`'s own `apply_focused_textarea_key` and
     /// `mikui-web`'s `sync_textarea` drive, so there is no separate
     /// `TextareaEditState::from_parts`/write-back dance to duplicate
     /// here. A no-op if the selection isn't an enabled `Textarea` (same
@@ -2772,7 +2772,7 @@ fn badge_styled_content(label: &str, variant: ConsoleBadgeVariant) -> StyledCont
     let text = format!("({label})");
     match variant {
         // Filled chip, mirroring `BadgeVariant::Default`'s
-        // `primary`/`primary-foreground` fill+label pair in `mikui-wgpu`'s
+        // `primary`/`primary-foreground` fill+label pair in `mikui-graphics`'s
         // `badge_style`.
         ConsoleBadgeVariant::Default => text.black().on_white(),
         ConsoleBadgeVariant::Destructive => text.white().on_red(),
@@ -3128,7 +3128,7 @@ fn editor_text(text: &str, caret: Option<usize>, columns: Option<usize>) -> Stri
 /// terminals, piped output), the documented console-native convention
 /// for #312's `aria-invalid` equivalent, since this crate has no
 /// theme/color-role system to hang a border-color change on the way
-/// `mikui-web`/`mikui-wgpu` do. A field in typed-input edit mode shows a
+/// `mikui-web`/`mikui-graphics` do. A field in typed-input edit mode shows a
 /// block cursor at `field.caret`'s actual byte position (#449) — not
 /// always trailing, now that the edit loop supports mid-string movement —
 /// splitting `value` at the (already char-boundary-clamped, per
@@ -3262,7 +3262,7 @@ fn byte_at_column(line: &str, column: usize) -> usize {
 /// How many leading lines of `value` are scrolled out of view, so that
 /// `caret`'s own line stays inside the fixed `rows`-tall window
 /// [`textarea_styled_content`] paints — the console counterpart of
-/// `mikui-wgpu`'s own `components::textarea::scroll_offset_y` (#581
+/// `mikui-graphics`'s own `components::textarea::scroll_offset_y` (#581
 /// review round 4). Only while `is_editing`: an unselected/not-editing
 /// box always shows from the top, same contract `scroll_offset_y`'s own
 /// `caret: Option<usize>` (`None` never scrolls) gives on that backend.
@@ -3285,7 +3285,7 @@ fn textarea_visible_line_offset(value: &str, caret: usize, rows: u32, is_editing
 /// reserves `field.rows` rows before pagination. While editing,
 /// [`textarea_visible_line_offset`] scrolls within the visible rows,
 /// keeping the caret's own line inside the fixed-height window the same
-/// way `mikui-wgpu`'s own Textarea paint module does (review round 4;
+/// way `mikui-graphics`'s own Textarea paint module does (review round 4;
 /// round 3 already fixed that backend's equivalent horizontal/vertical
 /// scroll). The caret marker (the same block-cursor glyph
 /// `text_field_styled_content` uses) only ever appears on whichever
@@ -3427,7 +3427,7 @@ fn command_query_styled_content(
 /// Mirrors [`command_query_styled_content`]'s own bracketing/color
 /// shape, swapping its editing-cursor glyph for an open/closed disclosure
 /// marker (`▾`/`▸`, the same pair `mikui-web`'s chevron-rotation idiom
-/// and `mikui-wgpu`'s accordion caret both already use elsewhere in this
+/// and `mikui-graphics`'s accordion caret both already use elsewhere in this
 /// codebase for "this expands") — a trigger has no text content of its
 /// own to show a caret inside, only a label and a binary open state.
 fn context_menu_trigger_styled_content(
@@ -5032,7 +5032,7 @@ mod tests {
         );
 
         // Not editing: always shows from the top, same contract an
-        // unfocused `mikui-wgpu` Textarea already has (`caret: None`
+        // unfocused `mikui-graphics` Textarea already has (`caret: None`
         // never scrolls there).
         let row0_idle = textarea_styled_content(&field, 0, false, None, None);
         assert_eq!(

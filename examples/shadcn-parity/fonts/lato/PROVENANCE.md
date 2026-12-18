@@ -1,7 +1,7 @@
 # Lato font-file provenance (shadcn-parity fixture copy)
 
 Copied verbatim from `crates/text/tests/fixtures/lato/` — the exact same
-font files `mikui-wgpu`'s canvas pane already bundles via `include_bytes!`
+font files `mikui-graphics`'s canvas pane already bundles via `include_bytes!`
 (see `src/lib.rs`'s `canvas_demo` module). Copying rather than symlinking
 keeps this example's own asset tree self-contained for the static HTTP
 server this fixture is served from.

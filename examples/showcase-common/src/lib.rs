@@ -414,7 +414,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                 .with_slider()
                                 .child(
                                     // Text field showcase section (#312) — promoted from
-                                    // mikui-wgpu's wgpu-local chrome into the shared contract,
+                                    // mikui-graphics's wgpu-local chrome into the shared contract,
                                     // following the same `Card` promotion pattern (#270/#301,
                                     // ADR 0015). Exercised through every backend's canonical
                                     // showcase (that ADR's step 7), not only each crate's own

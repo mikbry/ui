@@ -10,14 +10,14 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-graphics = { path = "../../crates/graphics", default-features = false }
 mikui-text = { path = "../../crates/text" }
 wgpu = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
 default = ["slug"]
-slug = ["mikui-wgpu/slug"]
+slug = ["mikui-graphics/slug"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }

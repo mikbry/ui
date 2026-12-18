@@ -14,25 +14,25 @@ license.workspace = true
 default = ["slug"]
 # `atoms-on-wgpu/slug` (#604): `atoms-slug-screenshot`'s own Slug-lane
 # golden needs that crate's `slug_text_system()` helper to actually be
-# compiled in, not just `mikui-wgpu`'s own `slug` lane.
-slug = ["mikui-wgpu/slug", "atoms-on-wgpu/slug"]
+# compiled in, not just `mikui-graphics`'s own `slug` lane.
+slug = ["mikui-graphics/slug", "atoms-on-wgpu/slug"]
 # `OffscreenRenderer`/`capture_scene_rgba_with_slug_weights` (#106) —
 # deliberately **not** part of `default`: unlike `slug`, this needs a real
-# GPU adapter at *run* time (no silent skip — see `mikui-wgpu`'s own
+# GPU adapter at *run* time (no silent skip — see `mikui-graphics`'s own
 # `offscreen` feature doc), so a plain `cargo build`/`clippy --workspace`
 # must not require one. Pass this explicitly: `cargo run -p wgpu-screenshot
 # --release --features offscreen --bin shadcn-parity-screenshot`.
-offscreen = ["mikui-wgpu/offscreen"]
+offscreen = ["mikui-graphics/offscreen"]
 
 [dependencies]
 # This crate builds `mikui_core::components::Mikui` trees directly and
-# drives them through `mikui-wgpu`'s `WgpuApp`/`OffscreenRenderer`, the
+# drives them through `mikui-graphics`'s `WgpuApp`/`OffscreenRenderer`, the
 # same shape `host-embed-wgpu` uses — no `mikui` bridge-crate dependency.
 mikui-core = { path = "../../crates/core" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-graphics = { path = "../../crates/graphics", default-features = false }
 mikui-text = { path = "../../crates/text" }
 # `AppTree`, for `src/bin/shadcn-parity-screenshot.rs`'s own `capture_theme`
-# signature (`mikui_wgpu::walk_app_tree`'s first param).
+# signature (`mikui_graphics::walk_app_tree`'s first param).
 mikui-runtime = { path = "../../crates/runtime" }
 # #542: `shadcn-parity`'s `canvas_root()`/`light_theme()`/`dark_theme()`
 # fixture builders, `pub` for a native target behind this feature — see

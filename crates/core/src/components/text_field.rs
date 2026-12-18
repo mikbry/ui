@@ -3,7 +3,7 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
 use super::{Component, LowerToTree, LoweringRegistry};
 
 /// Cross-platform `TextField` component — a single-line editable text
-/// input, promoted from `mikui-wgpu`'s wgpu-local `text_field`/
+/// input, promoted from `mikui-graphics`'s wgpu-local `text_field`/
 /// `TextEditState` (#185) into the shared contract, following the same
 /// promotion process `Card` proved (#270/#301, ADR 0015).
 ///
@@ -60,7 +60,7 @@ impl TextField {
     }
 
     /// Mark this field disabled: backends suppress focus/edit (`mikui-web`
-    /// sets the native `disabled` attribute; `mikui-wgpu`/`mikui-console`
+    /// sets the native `disabled` attribute; `mikui-graphics`/`mikui-console`
     /// refuse to focus it and dim its chrome).
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -69,7 +69,7 @@ impl TextField {
 
     /// Mark this field invalid — the shadcn `aria-invalid` convention
     /// (#312): `mikui-web` sets the real `aria-invalid` attribute;
-    /// `mikui-wgpu`/`mikui-console` give it their own documented visual cue.
+    /// `mikui-graphics`/`mikui-console` give it their own documented visual cue.
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
         self

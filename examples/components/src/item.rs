@@ -1,8 +1,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use mikui_core::components::{LowerToTree, Mikui, Text};
+use mikui_graphics::WgpuApp;
 use mikui_runtime::{ClassParseError, NodeId};
-use mikui_wgpu::WgpuApp;
 use showcase_common::item::{items, READY};
 
 pub struct Preview {
@@ -37,11 +37,11 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use crate::catalogue::{find, Catalogue};
-    use mikui_runtime::{access_semantics, NodeKind};
-    use mikui_wgpu::{
+    use mikui_graphics::{
         pointer::{hit_test, KeyboardActivation},
         WgpuApp,
     };
+    use mikui_runtime::{access_semantics, NodeKind};
     use std::rc::Rc;
 
     #[test]
@@ -163,7 +163,7 @@ mod tests {
             .primitives
             .iter()
             .filter_map(|primitive| match primitive {
-                mikui_wgpu::Primitive::Text(text)
+                mikui_graphics::Primitive::Text(text)
                     if ["⌘", "⇧", "⌥", "⌃"].contains(&text.content.as_str()) =>
                 {
                     assert!(text.rect.origin.x >= 224. && text.rect.width_end() <= 640.);

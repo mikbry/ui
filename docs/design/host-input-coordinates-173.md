@@ -147,7 +147,7 @@ Locked validation passed, always with `CARGO_BUILD_JOBS=2`,
   passed tests, all-target builds and strict all-target Clippy, preserving
   the bridge's one-backend invariant. Web is native compilation/tests,
   not a browser run.
-- `mikui-wgpu --no-default-features` passed tests (1,292 passed, five
+- `mikui-graphics --no-default-features` passed tests (1,292 passed, five
   ignored), all-target build and strict all-target Clippy.
 - Host all-target tests/builds/strict Clippy passed with
   `--features input-coordinate-probe` (56 passed, one ignored),

@@ -4,7 +4,7 @@
 //! dark / system) and a [`ColorTheme`] catalog entry. Backends are
 //! responsible for translating these into platform-specific colors, CSS
 //! classes, or terminal styles — those translations live in `mikui-web`,
-//! `mikui-console`, `mikui-wgpu`, etc., never here.
+//! `mikui-console`, `mikui-graphics`, etc., never here.
 
 use std::fmt;
 use std::str::FromStr;
@@ -27,7 +27,7 @@ impl ThemeMode {
     /// guessing dark.
     ///
     /// Pure and platform-agnostic so each backend's own event wiring
-    /// (`mikui-web`'s `matchMedia`, `mikui-wgpu`'s winit
+    /// (`mikui-web`'s `matchMedia`, `mikui-graphics`'s winit
     /// `WindowEvent::ThemeChanged`) can funnel its platform signal
     /// through one shared, unit-tested decision instead of duplicating
     /// the `System` fallback logic per backend.

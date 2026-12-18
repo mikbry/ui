@@ -73,7 +73,7 @@ impl CommandItem {
 /// item `Button`/empty-state `Text` *siblings in place*, by toggling the
 /// shared `hidden` style class (`mikui_runtime::AppTree::set_class`) —
 /// the same utility `hidden sm:block` already uses, so `mikui-layout`/
-/// `mikui-wgpu`'s existing flow/paint/hit-test exclusion and `mikui-
+/// `mikui-graphics`'s existing flow/paint/hit-test exclusion and `mikui-
 /// console`'s own `walk_children` (#582 review: it didn't honor `hidden`
 /// at all before this) already make a filtered-out row invisible
 /// everywhere with no new per-backend visibility plumbing.
@@ -346,7 +346,7 @@ pub fn set_query(tree: &mut AppTree, id: NodeId, raw_query: &str) -> bool {
     true
 }
 
-/// Native keystroke entry point (`mikui-wgpu`/`mikui-console`): edits the
+/// Native keystroke entry point (`mikui-graphics`/`mikui-console`): edits the
 /// query text via [`crate::headless::TextEditState`] (the same caret/
 /// selection engine [`super::TextField`]'s own backend-side key-apply
 /// functions use) for every text-editing key, or moves the highlighted
@@ -452,7 +452,7 @@ pub fn confirm_highlighted(tree: &AppTree, id: NodeId) -> Option<Option<ActionId
 /// paint the highlight itself (rather than just act on it) without
 /// re-deriving any one component's own item-resolution logic on its own.
 /// One function dispatching on `type_name` rather than three near-
-/// identical copies, so `mikui-wgpu`'s tree walker,
+/// identical copies, so `mikui-graphics`'s tree walker,
 /// `mikui-console`'s `is_command_highlighted`-style
 /// check, and `mikui-web`'s highlight-class sync each have exactly one
 /// call site to make per backend, not one per component. `None` for

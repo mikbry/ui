@@ -1,11 +1,13 @@
 //! Measurement-only #452 fixture. No production recipe selects the candidate.
 use mikui_core::components::{Button, Mikui};
 use mikui_core::headless::ButtonVariant;
-use mikui_text::BitmapTextSystem;
-use mikui_wgpu::types::{linear_alpha_for_srgb_blend, CornerRadii, Point, Primitive, Quad, Rect};
-use mikui_wgpu::{
+use mikui_graphics::types::{
+    linear_alpha_for_srgb_blend, CornerRadii, Point, Primitive, Quad, Rect,
+};
+use mikui_graphics::{
     walk_app_tree, BlendSpace, Color, Scene, Size, WalkOptions, WgpuRendererRegistry,
 };
+use mikui_text::BitmapTextSystem;
 use std::collections::HashMap;
 
 pub const WIDTH: u32 = 128;
@@ -16,9 +18,9 @@ pub const HEIGHT: u32 = 64;
 pub fn scene(dark: bool, background: u8, state: u8, candidate: bool, space: BlendSpace) -> Scene {
     assert!(state <= 2);
     let theme = if dark {
-        mikui_wgpu::theme::WgpuTheme::dark()
+        mikui_graphics::theme::WgpuTheme::dark()
     } else {
-        mikui_wgpu::theme::WgpuTheme::light()
+        mikui_graphics::theme::WgpuTheme::light()
     };
     let bg = Color::from_srgb(
         background as f32 / 255.0,
@@ -89,7 +91,7 @@ pub fn scene(dark: bool, background: u8, state: u8, candidate: bool, space: Blen
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
-    use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer};
+    use mikui_graphics::{EmbeddedColorSpace, EmbeddedRenderer};
     use wasm_bindgen::prelude::*;
 
     /// Dedicated host surface; does not mount or modify mikui-web's canvas host.

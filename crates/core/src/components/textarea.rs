@@ -50,7 +50,7 @@ impl Textarea {
     }
 
     /// Visible row count — `mikui-web` sets the real `<textarea rows="…">`
-    /// attribute; `mikui-wgpu`/`mikui-console` use it to size the field's
+    /// attribute; `mikui-graphics`/`mikui-console` use it to size the field's
     /// painted/printed height. Default `3`, matching shadcn's own
     /// `Textarea` default.
     pub fn rows(mut self, rows: u32) -> Self {

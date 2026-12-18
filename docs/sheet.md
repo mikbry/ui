@@ -26,7 +26,7 @@ activation; programmatic opening and dismissal remain available.
 | Backend | Public entry | Host responsibilities |
 | --- | --- | --- |
 | Normal DOM | `mikui_web::sheet::WebSheet` | Supply document, accessible name, content Element and optional host trigger; retain the owner. |
-| Native / WebGPU scene | `mikui_wgpu::sheet::WgpuSheet` | Supply a unique node, shared InputRouter, visible viewport, optional return identity and mounted controls. Route primary input first; sync dismissal immediately after every route. |
+| Native / WebGPU scene | `mikui_graphics::sheet::WgpuSheet` | Supply a unique node, shared InputRouter, visible viewport, optional return identity and mounted controls. Route primary input first; sync dismissal immediately after every route. |
 | Console | `mikui_console::sheet::ConsoleSheet` | Supply cell dimensions and ordered enabled control IDs; route fresh key presses before background controls, dispatch returned activations and redraw the background on close. |
 
 These are public owned/manual projections, following the existing Carousel
@@ -152,10 +152,10 @@ no debug information. Set these before the commands below:
 ```sh
 export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
-cargo run -p mikui-wgpu --example sheet --locked
+cargo run -p mikui-graphics --example sheet --locked
 cargo run -p mikui-console --example sheet --locked -- right
-cargo run -p mikui-wgpu --example sheet --features offscreen --locked -- --capture
-cargo run -p mikui-wgpu --example sheet --no-default-features --features offscreen,winit --locked -- --capture
+cargo run -p mikui-graphics --example sheet --features offscreen --locked -- --capture
+cargo run -p mikui-graphics --example sheet --no-default-features --features offscreen,winit --locked -- --capture
 wasm-pack build examples/sheet-dom --target web --dev --out-dir ../../target/sheet-dom-pkg -- --locked
 node examples/sheet-dom/check.mjs
 ```

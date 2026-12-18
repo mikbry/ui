@@ -1,7 +1,7 @@
 //! Host adapter and optional real offscreen acceptance for the bounded journey.
 use super::*;
 use field_guide::{FieldGuide, ENTRIES, FOCUS_FILL};
-use mikui_wgpu::{types::Affine2, Primitive};
+use mikui_graphics::{types::Affine2, Primitive};
 
 #[cfg(feature = "game")]
 #[path = "gamepad_acceptance.rs"]

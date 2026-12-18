@@ -3,10 +3,10 @@ use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 
-/// Visual flavour of a [`Badge`] — mirrors `mikui_wgpu::theme::BadgeVariant`
+/// Visual flavour of a [`Badge`] — mirrors `mikui_graphics::theme::BadgeVariant`
 /// one-for-one. Kept as its own `mikui-core` type (rather than re-exporting
 /// the wgpu one, which this crate must not depend on) so a caller building a
-/// cross-platform `Badge` doesn't need a `mikui-wgpu` dependency just to name
+/// cross-platform `Badge` doesn't need a `mikui-graphics` dependency just to name
 /// a variant — the same "this crate owns the public builder API's types"
 /// shape [`mikui_runtime::ButtonVariant`] already establishes via
 /// `mikui-runtime`.
@@ -22,7 +22,7 @@ pub enum BadgeVariant {
 }
 
 impl BadgeVariant {
-    /// The exact lowercase token `mikui_wgpu::bridge::builtins::BadgeRenderer`
+    /// The exact lowercase token `mikui_graphics::bridge::builtins::BadgeRenderer`
     /// (and this crate's own `mikui-web`/`mikui-console` equivalents) parse
     /// out of a `"badge"` `NodeKind::Custom` node's `variant` prop. This is
     /// the wire format #192 already shipped — changing it would break
@@ -41,7 +41,7 @@ impl BadgeVariant {
     }
 }
 
-/// Size of a [`Badge`] — mirrors `mikui_wgpu::theme::BadgeSize`.
+/// Size of a [`Badge`] — mirrors `mikui_graphics::theme::BadgeSize`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum BadgeSize {
     #[default]
@@ -68,7 +68,7 @@ impl BadgeSize {
 /// break every backend's exhaustive match (see [`super::MenuList`]'s own
 /// doc for the full reasoning). Unlike `MenuList`, this `type_name` already
 /// has a live, documented wgpu-side renderer
-/// (`mikui_wgpu::bridge::builtins::BadgeRenderer`, #192) and consumer
+/// (`mikui_graphics::bridge::builtins::BadgeRenderer`, #192) and consumer
 /// (`examples/atoms-on-wgpu`) predating this builder — `Badge` is this
 /// crate's ergonomic front door onto that *same* `"badge"` schema (`label`/
 /// `variant`/`size`), not a second, parallel badge mechanism. This builder
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn every_variant_and_size_round_trips_through_the_documented_wire_strings() {
-        // Locks the exact tokens `mikui_wgpu::bridge::builtins::BadgeRenderer`
+        // Locks the exact tokens `mikui_graphics::bridge::builtins::BadgeRenderer`
         // (and this issue's new mikui-web/mikui-console equivalents) parse —
         // changing any of these would silently break `examples/atoms-on-wgpu`.
         for (variant, expected) in [

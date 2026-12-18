@@ -12,7 +12,7 @@ mikui's goal is the shadcn/ui component catalogue in Rust, on one shared
 contract (`mikui-core` + `mikui-runtime`), rendered by every back end.
 
 **A component is done when it exists in the shared contract and all three
-back ends — `mikui-wgpu`, `mikui-web`, and `mikui-console` — render it.**
+back ends — `mikui-graphics`, `mikui-web`, and `mikui-console` — render it.**
 
 Test for whether a feature belongs in mikui, in order:
 
@@ -25,7 +25,7 @@ Test for whether a feature belongs in mikui, in order:
 **Yes, yes, no** → it belongs in mikui.
 **Yes on question 3** → it belongs in the host, or in a separate,
 host-flavored crate (e.g. `mikui-hud`) built from mikui primitives — not in
-`mikui-core`, `mikui-wgpu`, `mikui-web`, or `mikui-console`.
+`mikui-core`, `mikui-graphics`, `mikui-web`, or `mikui-console`.
 
 See [ADR 0013](docs/architecture/0013-mkui-goal-and-three-backend-bar.md)
 for the full decision and its consequences.
@@ -182,13 +182,13 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 | `mikui-core`   | Shared contract: component model, headless logic, theme / layout / input / style / error. Zero backend deps.                    | Stable                                                        |
 | `mikui-style`  | Shared color-token catalog: shadcn-sourced oklch spec data + refinement-based overrides, sitting between `mikui-core`'s abstract `ThemeMode`/`ColorTheme` and each color-capable backend's own resolve step. Zero deps. | Experimental (#548) |
 | `mikui-text`   | Text-system trait + from-scratch bitmap prototype. No external text-stack deps (no cosmic-text / swash / freetype / fontdue).   | Experimental (bitmap prototype, trait stable)                 |
-| `mikui-wgpu`   | WGPU scene primitives + declarative builders + `winit` `ApplicationHandler` shell. Backs the HUD-style 2D pipeline.             | Experimental (shipping; declarative `AppTree` bridge per ADR 0006) |
+| `mikui-graphics`   | WGPU scene primitives + declarative builders + `winit` `ApplicationHandler` shell. Backs the HUD-style 2D pipeline.             | Experimental (shipping; declarative `AppTree` bridge per ADR 0006) |
 | `mikui-web`    | Web/WASM backend. Translates the shared component tree into DOM via `web-sys`.                                                  | Stable                                                        |
 | `mikui-console`| Terminal backend. Translates the shared component tree into `crossterm` output.                                                 | Stable                                                        |
 | `mikui`        | Bridge crate. Re-exports the backend chosen by Cargo features and presents a single `Mikui` entry point.                         | Stable                                                        |
 | `mikui-runtime`| Portable application-tree substrate (`AppTree`, `NodeId`, `ActionId`, class parser, JSON snapshots). Every binding builds into this same arena. | Stable (Sprint 4) |
 | `mikui-vector2d` | Backend-neutral 2D path model + deterministic Slug glyph curve/band encoder (font-units, y-up). No GPU deps. | Stable (Sprint 7) |
-| `mikui-vector2d-wgpu` | WGPU adapter for `mikui-vector2d`'s Slug encoder — packs blobs into GPU buffers + single-horizontal-ray WGSL coverage pipeline. Behind `slug` feature (default off in `mikui-wgpu`). | Stable (Sprint 7) |
+| `mikui-vector2d-wgpu` | WGPU adapter for `mikui-vector2d`'s Slug encoder — packs blobs into GPU buffers + single-horizontal-ray WGSL coverage pipeline. Behind `slug` feature (default off in `mikui-graphics`). | Stable (Sprint 7) |
 | `mikui-vector2d-svg` | Sanitized-subset SVG parser + `mikui-vector2d` lowering, for host-supplied vector art (icons, portraits). `roxmltree` for XML; hand-written value parsers (numbers, path data, transforms, color) — no `svgtypes`/`usvg`. | Experimental (#201) |
 | `mikui-c`      | C/C++ FFI bindings — handle-based nested API over `mikui-runtime`'s `AppTree`. CI builds + clippy gates active.                  | Stable (Sprint 4)                                             |
 | `mikui-native` | Native OS menu bar + tray icon, macOS first: hand-written Objective-C FFI (`objc_msgSend`, manual class/selector lookup, manual retain/release) — zero external dependencies, not `muda`/`tray-icon`/`objc2`. Documented no-ops off macOS. | Experimental (#555) |
@@ -211,7 +211,7 @@ and focus restoration for DOM, Console, and native WGPU hosts.
 
 - DOM construction, `web-sys` / `wasm-bindgen` types → `mikui-web`.
 - Terminal styles, crossterm types → `mikui-console`.
-- WGPU pipelines, scene transforms, winit shell → `mikui-wgpu`.
+- WGPU pipelines, scene transforms, winit shell → `mikui-graphics`.
 - Text layout / rasterization → `mikui-text`.
 
 ### Adding a new backend
@@ -237,9 +237,9 @@ are documented as ADRs (Architecture Decision Records) under
 - [ADR 0001 — `mikui-core` as the contract crate](docs/architecture/0001-mkui-core-as-contract-crate.md)
 - [ADR 0002 — mikui owns the text pipeline](docs/architecture/0002-mkui-text-own-the-stack.md)
 - [ADR 0003 — `mikui-web` registry-based extension](docs/architecture/0003-mkui-web-registry-based-extension.md)
-- [ADR 0004 — `mikui-wgpu` 2D HUD pipeline port](docs/architecture/0004-mkui-wgpu-2d-hud-pipeline-port.md)
+- [ADR 0004 — `mikui-graphics` 2D HUD pipeline port](docs/architecture/0004-mkui-wgpu-2d-hud-pipeline-port.md)
 - [ADR 0005 — `mikui-runtime` as the portable AppTree substrate](docs/architecture/0005-mkui-runtime-portable-substrate.md)
-- [ADR 0006 — `mikui-wgpu` declarative bridge over `mikui-runtime::AppTree`](docs/architecture/0006-wgpu-declarative-bridge.md)
+- [ADR 0006 — `mikui-graphics` declarative bridge over `mikui-runtime::AppTree`](docs/architecture/0006-wgpu-declarative-bridge.md)
 - [ADR 0007 — GPU resource ownership for wgpu text and `mikui-vector2d`](docs/architecture/0007-gpu-resource-ownership-text-vector2d.md)
 
 New contributors and reviewers should start with the
@@ -266,7 +266,7 @@ Where the boundary sits:
   threads for I/O, compute, or networking.
 - **mikui's tree must be driven from one thread.** All `AppTree` /
   `ActionRegistry` access — construction, mutation, event dispatch, and the
-  `mikui-wgpu` render walk — has to happen on that one owning thread (typically
+  `mikui-graphics` render walk — has to happen on that one owning thread (typically
   the main / UI thread). Marshal data from worker threads back to the UI
   thread before touching the tree.
 - **Errors stay local too.** `MikuiError` is `Send + Sync` on native targets so
@@ -290,7 +290,7 @@ real multithreaded runtime exists.
 * **Desktop**: Windows, macOS, Linux ✅
 * **Console**: Terminal UIs with crossterm ✅
 * **Web**: via WebAssembly ✅
-* **Native WGPU**: HUD-style 2D scene pipeline + `winit` `ApplicationHandler` shell shipped in `mikui-wgpu`. Bitmap-text fallback is the current default; richer text rendering is on the roadmap, tracked in project issues.
+* **Native WGPU**: HUD-style 2D scene pipeline + `winit` `ApplicationHandler` shell shipped in `mikui-graphics`. Bitmap-text fallback is the current default; richer text rendering is on the roadmap, tracked in project issues.
 * **Mobile**: iOS, iPadOS, Android 🚧 (planned)
 
 ### Language Support
@@ -521,7 +521,7 @@ make run
 
 ### Native Window Example
 
-**Native Window** — minimal `mikui-wgpu` smoke: opens a `winit` window via the
+**Native Window** — minimal `mikui-graphics` smoke: opens a `winit` window via the
 `ApplicationHandler` shell and paints a clear color + a single quad through
 the HUD `Scene` API. Any visual regression in the HUD pipeline shows up here.
 
@@ -537,8 +537,8 @@ An isolated owned-app font preference demo uses existing registered SFNT faces,
 with visible **Use plain font** and **Restore authored font** actions:
 
 ```bash
-cargo run -p mikui-wgpu --example plain_font --locked
-cargo run -p mikui-wgpu --example plain_font --locked -- --scale=2
+cargo run -p mikui-graphics --example plain_font --locked
+cargo run -p mikui-graphics --example plain_font --locked -- --scale=2
 ```
 
 This opt-in recipe preserves native/HUD defaults. See the
@@ -549,7 +549,7 @@ This opt-in recipe preserves native/HUD defaults. See the
 **Native Menu & Tray** — `mikui-native` (#555) end to end: a real macOS
 menu bar (an app menu, a "View > Appearance" submenu, and a "Window" menu
 macOS auto-populates) plus a tray/status item, wired to a plain `winit`
-window. Built directly on `winit`, not `mikui-wgpu` — a menu bar and a
+window. Built directly on `winit`, not `mikui-graphics` — a menu bar and a
 tray icon are an `NSApplication`-level concern, not a rendering one.
 Off macOS, `mikui-native`'s menu/tray calls are documented no-ops, so this
 still opens a plain window there with nothing else to see.
@@ -653,7 +653,7 @@ The bridge-crate `cargo test` runs cover the contract + dispatch surface only.
   `Button`), headless state/variant logic, theme / layout / input contracts.
 - **Console backend** — `mikui-console`, crossterm-driven terminal UI.
 - **Web backend** — `mikui-web`, DOM construction via `web-sys` / WebAssembly.
-- **Native WGPU pipeline** — `mikui-wgpu` ships a HUD-style 2D scene API
+- **Native WGPU pipeline** — `mikui-graphics` ships a HUD-style 2D scene API
   (quads, panels, hit regions, theme-aware variant resolvers) plus a
   `winit` `ApplicationHandler` shell so a native window is one call away.
 - **Text system** — `mikui-text` defines a `TextSystem` trait with a
@@ -663,14 +663,14 @@ The bridge-crate `cargo test` runs cover the contract + dispatch surface only.
 - **First shadcn-aligned atoms** — `Badge` (6 variants, plus an overlay
   mode that doesn't disturb layout), `Dot` (status variants + halo +
   animation modifiers), and `Tooltip` (hover- or focus-triggered, with
-  viewport-aware placement) in `mikui-wgpu`.
+  viewport-aware placement) in `mikui-graphics`.
 - **CI** — `fmt`, `clippy -D warnings`, `test`, and release build fully
   gated.
 
 ### 🚧 Active direction
 
 - **Component surface** — expand the shadcn-aligned atom set on top of
-  `mikui-wgpu`.
+  `mikui-graphics`.
 - **Layout engine** — flexbox-style layout integration for the shared
   contract.
 - **RSX macro** — JSX-like authoring is a target ([#76](https://github.com/mikbry/ui/issues/76)).

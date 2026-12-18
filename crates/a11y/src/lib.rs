@@ -43,7 +43,7 @@
 //! it is to layout. That is a named tolerance, not a silent gap — see
 //! `docs/architecture/0016-backend-neutral-accessibility-tree.md`'s
 //! Consequences section for the follow-up this implies for the real
-//! `mikui-wgpu`/`mikui-web` overlay adapters.
+//! `mikui-graphics`/`mikui-web` overlay adapters.
 
 use std::collections::HashMap;
 
@@ -1171,7 +1171,7 @@ mod tests {
     fn handlerless_button_is_omitted_from_focus_order_and_has_no_actions() {
         // Regression (#605 review): an enabled button with no `on_press`
         // has nothing a Press action could fire — `AppTree`'s own
-        // `interact::press` rejects it, and both `mikui-wgpu`'s and
+        // `interact::press` rejects it, and both `mikui-graphics`'s and
         // `mikui-web`'s canvas backend's `is_focusable` require
         // `!disabled && on_press.is_some()`. The accessibility tree must
         // agree: this button must consume no focus-order slot, and a
@@ -1411,7 +1411,7 @@ mod tests {
 
     #[test]
     fn non_empty_scroll_area_is_a_tab_stop_positioned_before_its_own_children() {
-        // Regression: both `mikui-wgpu` (#390) and `mikui-web` (#495)
+        // Regression: both `mikui-graphics` (#390) and `mikui-web` (#495)
         // already make a non-empty `ScrollArea` itself a Tab stop,
         // positioned *before* its own children in document order (the
         // `<div tabindex="0">`-style scroll-container convention) — the

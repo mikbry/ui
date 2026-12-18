@@ -9,7 +9,7 @@ use crate::headless::{HeadlessComponent, Slider as HeadlessSlider};
 ///
 /// Like [`super::Toggle`]/[`super::SegmentedSelect`], this lowers through
 /// the [`NodeKind::Custom`] extension slot (`type_name = "slider"`) — see
-/// [`super::MenuList`]'s doc for why. `mikui-wgpu`'s
+/// [`super::MenuList`]'s doc for why. `mikui-graphics`'s
 /// `components::slider`/`crate::headless::Slider` predate this issue but,
 /// before #580, had no `AppTree` wiring on *any* backend. This builder is
 /// `mikui-core`'s declarative front door onto that same headless logic.

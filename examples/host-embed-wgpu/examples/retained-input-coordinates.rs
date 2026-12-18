@@ -5,13 +5,13 @@
 mod support;
 
 use mikui_core::{components::Mikui, input::Routed};
-use mikui_runtime::{AppTree, ButtonVariant, NodeId, RuntimeCtx};
-use mikui_wgpu::{
+use mikui_graphics::{
     input_router::{InputRouter, RouteOutcome},
     walker::HitTestEntry,
     Color, CornerRadii, EmbeddedColorSpace, EmbeddedRenderer, Point, Primitive, Quad, Rect, Scene,
     Size, WgpuApp, WgpuRendererRegistry, WgpuTheme,
 };
+use mikui_runtime::{AppTree, ButtonVariant, NodeId, RuntimeCtx};
 #[cfg(feature = "slug")]
 use std::sync::Arc;
 use std::{cell::RefCell, path::Path, rc::Rc};

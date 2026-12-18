@@ -23,7 +23,7 @@ Host buttons demonstrate disabled navigation, empty/restored slides, host
 selection, and independent actions. Previous/next retain focus at boundaries
 and while disabled; their unavailable actions go through the headless guards.
 
-`mikui_wgpu::components::carousel` borrows the existing headless `Carousel`.
+`mikui_graphics::components::carousel` borrows the existing headless `Carousel`.
 It paints the current selection and returns logical navigation, previous/next
 and viewport regions. The callback runs for exactly one selected slide, or
 none when empty, with paint clipped to the content rect. No selection state or
@@ -77,7 +77,7 @@ Workspace tests/build/strict Clippy must separate `console-showcase`,
 `web-showcase`, and `native-showcase` because their bridge backend features
 conflict when unified. macOS aggregate checks also separate `mikui-py`, as in
 CI. Run each excluded package independently. Feature checks should separately
-cover `mikui-wgpu --no-default-features`, `carousel-native
+cover `mikui-graphics --no-default-features`, `carousel-native
 --no-default-features`, and `carousel-native --features acceptance`.
 
 Local macOS validation passed the full locked workspace tests, build and
@@ -86,7 +86,7 @@ aggregate commands and independently passing each check. WGPU and the recipe
 also passed no-default-feature tests/build/strict Clippy. The acceptance feature
 passed tests/build and strict all-target Clippy on Rust 1.97.1. On installed
 Rust 1.100.1, that feature's strict Clippy is blocked by the pre-existing
-`chunks_exact_to_as_chunks` lint at `crates/wgpu/src/render/capture.rs:375`;
+`chunks_exact_to_as_chunks` lint at `crates/graphics/src/render/capture.rs:375`;
 renderer internals remain untouched. Aggregate strict Clippy also passed on
 1.97.1. No lint allowances were added.
 

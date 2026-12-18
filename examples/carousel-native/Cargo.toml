@@ -7,14 +7,14 @@ default-run = "carousel-native"
 
 [features]
 default = ["slug"]
-slug = ["mikui-wgpu/slug"]
+slug = ["mikui-graphics/slug"]
 # Real adapter/readback acceptance is separate from ordinary workspace tests.
-acceptance = ["mikui-wgpu/offscreen", "dep:wgpu", "dep:png"]
+acceptance = ["mikui-graphics/offscreen", "dep:wgpu", "dep:png"]
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["winit"] }
 serde_json.workspace = true
 winit.workspace = true
 wgpu = { workspace = true, optional = true }

@@ -3,8 +3,8 @@ use super::super::native;
 use super::{
     children, frame, press, sel_registerName, send0, send1, text, Bool, Id, Retained, Surface,
 };
+use mikui_graphics::app::AppKitAccessibility;
 use mikui_native::appkit::AppKitWindow;
-use mikui_wgpu::app::AppKitAccessibility;
 
 pub(super) fn exercise(
     window: &AppKitWindow,
@@ -13,9 +13,9 @@ pub(super) fn exercise(
     button: Id,
 ) -> Retained {
     use mikui_core::components::{Label, LowerToTree, ScrollArea, TextField, View};
+    use mikui_graphics::input_router::appkit::AppKitInputRouter;
     use mikui_native::appkit::{AppKitTextCaret, AppKitTextEditKind};
     use mikui_runtime::NodeKind;
-    use mikui_wgpu::input_router::appkit::AppKitInputRouter;
 
     let view = window.content_view().as_raw().as_ptr();
     let result = owner.update(
@@ -95,7 +95,7 @@ pub(super) fn exercise(
     request(field.0);
     assert!(focused(button) && !focused(field.0));
     assert!(window.take_redraw_request());
-    let present = |app: &mikui_wgpu::WgpuApp,
+    let present = |app: &mikui_graphics::WgpuApp,
                    input: &mut AppKitInputRouter<'_>,
                    surface: &mut Surface<'_>| {
         let target = {
@@ -137,7 +137,7 @@ pub(super) fn exercise(
     assert!(result.action_applied && result.presented && result.published);
     assert!(focused(field.0) && !focused(button));
     let node = input.router().focused_text_node().unwrap();
-    let blur = |app: &mut mikui_wgpu::WgpuApp| {
+    let blur = |app: &mut mikui_graphics::WgpuApp| {
         assert!(app
             .core()
             .unwrap()
@@ -194,7 +194,7 @@ pub(super) fn exercise(
     let result = owner.update(
         |app| {
             app.set_ui_scale(2.0);
-            app.set_theme(mikui_wgpu::WgpuTheme::dark().with_high_contrast());
+            app.set_theme(mikui_graphics::WgpuTheme::dark().with_high_contrast());
         },
         |app| present(app, &mut input, surface),
     );

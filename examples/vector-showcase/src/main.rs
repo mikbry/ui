@@ -2,7 +2,7 @@
 //!
 //! Renders button / card / dot as a 3x2 grid: the left column is a
 //! showcase-local faceted-polygon approximation of the same rounded-rect
-//! shape every atom in `mikui-wgpu::components` draws via `Quad` +
+//! shape every atom in `mikui-graphics::components` draws via `Quad` +
 //! `CornerRadii::all(r)` (see the "Scope note" below for why it isn't the
 //! real `Quad` path); the right column emits the identical rounded-rect
 //! geometry through
@@ -29,10 +29,10 @@
 //!   approximation as the left — the zero-API-break contract #140-#142
 //!   commit to for the real atoms, mirrored here for this demo's own shapes.
 //! - `HEADLESS=1` (either build) exits after a single walk pass — see
-//!   `mikui_wgpu::Mikui::run`.
+//!   `mikui_graphics::Mikui::run`.
 //!
 //! Scope note (acceptance criterion "triangulated column shows visible
-//! polygons"): at the time this showcase was written, `mikui-wgpu`'s shared
+//! polygons"): at the time this showcase was written, `mikui-graphics`'s shared
 //! native tessellator (`tessellate_quad`/`push_rect`) did not consume
 //! `Quad::corner_radii` at all — a rounded `Quad` rendered as a plain
 //! square there, not a faceted polygon. That was the exact,
@@ -62,8 +62,8 @@
 //! contrast the issue asks for without touching code #142 depends on. The
 //! on-screen caption below names this explicitly.
 
-use mikui_wgpu::components::label;
-use mikui_wgpu::{
+use mikui_graphics::components::label;
+use mikui_graphics::{
     Color, CornerRadii, FontFaceId, FontWeight, Point, Quad, Rect, Scene, Size, Stroke, TextAlign,
     TextStyle,
 };
@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "vector-primitives showcase: {} scene primitive(s) — close the window to exit",
         scene.primitives.len()
     );
-    let app = mikui_wgpu::Mikui::with_scene(scene);
+    let app = mikui_graphics::Mikui::with_scene(scene);
     #[cfg(feature = "slug")]
     svg_art::run(app)?;
     #[cfg(not(feature = "slug"))]
@@ -157,7 +157,7 @@ fn row_label_style() -> TextStyle {
 }
 
 /// Facet count per 90° rounded corner for the showcase's own "triangulated"
-/// baseline (not `mikui-wgpu`'s shared tessellator — see the module docs). A
+/// baseline (not `mikui-graphics`'s shared tessellator — see the module docs). A
 /// full circle (4 corners) comes out a 12-gon: deliberately low enough to
 /// read as visibly polygonal next to the vector lane's true curve at the
 /// dot row's ~55px radius, with no zoom.
@@ -363,7 +363,7 @@ fn border_interior(rect: Rect, radius: f32, width: f32) -> (Rect, f32) {
 /// The showcase's local "triangulated" baseline: a faceted-polygon
 /// approximation of the same rounded-rect `vector_rounded_rect` draws
 /// smoothly, rasterized entirely from `Quad` rows (see the module docs for
-/// why this doesn't touch `mikui-wgpu`'s shared tessellator). A `stroke` is a
+/// why this doesn't touch `mikui-graphics`'s shared tessellator). A `stroke` is a
 /// true ring around the fill (see [`push_faceted_ring_and_fill`]) — not an
 /// underlay — so a translucent fill composites against the same background
 /// in both columns.
@@ -513,7 +513,7 @@ fn vector_rounded_rect(
     }
     let path = VectorPath::new(commands, FillRule::NonZero, bounds);
 
-    scene.vector_path(mikui_wgpu::PlacedVectorPath {
+    scene.vector_path(mikui_graphics::PlacedVectorPath {
         path: Arc::new(path),
         stroke: None,
         stroke_color: Color::rgba(0.0, 0.0, 0.0, 0.0),
@@ -620,7 +620,7 @@ fn build_scene() -> Scene {
     label(
         &mut scene,
         Rect::new(Point::new(COL_LEFT_X, 104.0), Size::new(COL_WIDTH, 36.0)),
-        "(not mikui-wgpu's shared Quad tessellator — a showcase-local polygon raster; see #212)",
+        "(not mikui-graphics's shared Quad tessellator — a showcase-local polygon raster; see #212)",
         caption_style(),
     );
 
@@ -664,7 +664,7 @@ fn build_scene() -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_wgpu::Primitive;
+    use mikui_graphics::Primitive;
 
     /// Lower/upper bound on the number of `Quad`s one row of
     /// `push_faceted_ring_and_fill`/`push_faceted_polygon_fill` can emit: at
@@ -873,7 +873,7 @@ mod tests {
     #[test]
     fn vector_path_screen_bbox_matches_its_row_position_and_size() {
         let scene = build_scene();
-        let paths: Vec<&mikui_wgpu::PlacedVectorPath> = scene
+        let paths: Vec<&mikui_graphics::PlacedVectorPath> = scene
             .primitives
             .iter()
             .filter_map(|p| match p {
@@ -1076,7 +1076,7 @@ mod tests {
     }
 
     /// The faceting proof Codex's round-2 review asked for, mirroring
-    /// `crates/wgpu/src/render/dot_vector_gpu.rs`'s own
+    /// `crates/graphics/src/render/dot_vector_gpu.rs`'s own
     /// `dot_vector_vs_triangulated_diagonal_corner` methodology: a point
     /// inside the dot's bounding square but outside a *true* circle (the
     /// corner a circle doesn't have) must be **excluded** by this showcase's

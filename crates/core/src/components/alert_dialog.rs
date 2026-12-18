@@ -9,7 +9,7 @@ use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
 ///
 /// ## Why a label-only trigger, same reasoning as `ContextMenu`/`HoverCard`
 ///
-/// Same argument as those two: `mikui-wgpu` hit-tests by walking a
+/// Same argument as those two: `mikui-graphics` hit-tests by walking a
 /// per-frame `Vec<HitTestEntry>`, which only `Button`/`TextField`/a few
 /// `Custom` leaves ever push one into — a plain `View`/`Text` wrapping
 /// arbitrary content pushes none. So, like them, the trigger is its own
@@ -166,12 +166,12 @@ impl LowerToTree for AlertDialog {
         let trigger_props = json!({
             "label": trigger_label,
             "open": false,
-            // `mikui-console`'s own equivalent of `mikui-wgpu`'s real
+            // `mikui-console`'s own equivalent of `mikui-graphics`'s real
             // Tab-focus trap between the two real `Button` nodes (#672
             // round 2) — the console's cursor model has no per-`NodeId`
             // Tab focus of its own (see `ContextMenu`'s own `highlighted`
             // prop for the established precedent this mirrors); `0` =
-            // Cancel, `1` = Action. Unused by `mikui-wgpu`/`mikui-web`.
+            // Cancel, `1` = Action. Unused by `mikui-graphics`/`mikui-web`.
             "highlighted": 0,
             "disabled": disabled,
         });

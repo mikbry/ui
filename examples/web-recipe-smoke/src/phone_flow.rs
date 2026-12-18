@@ -188,7 +188,7 @@ pub fn run() -> Result<(), JsValue> {
 struct ObservedSlider;
 
 #[cfg(all(target_arch = "wasm32", feature = "phone-webgpu"))]
-impl mikui_wgpu::WgpuRenderable for ObservedSlider {
+impl mikui_graphics::WgpuRenderable for ObservedSlider {
     fn type_name(&self) -> &str {
         "slider"
     }
@@ -196,10 +196,10 @@ impl mikui_wgpu::WgpuRenderable for ObservedSlider {
         &self,
         node: &mikui_runtime::Node,
         props: &serde_json::Value,
-        ctx: &mut mikui_wgpu::WgpuRenderCtx<'_>,
-    ) -> Result<mikui_wgpu::WgpuRenderOutcome, mikui_core::error::MikuiError> {
-        let outcome = mikui_wgpu::WgpuRenderable::render(
-            &mikui_wgpu::bridge::builtins::SliderRenderer,
+        ctx: &mut mikui_graphics::WgpuRenderCtx<'_>,
+    ) -> Result<mikui_graphics::WgpuRenderOutcome, mikui_core::error::MikuiError> {
+        let outcome = mikui_graphics::WgpuRenderable::render(
+            &mikui_graphics::bridge::builtins::SliderRenderer,
             node,
             props,
             ctx,
@@ -226,9 +226,9 @@ async fn mount_canvas() -> Result<(), JsValue> {
     // visibility:hidden preserves layout and avoids a zero-size surface.
     element("interaction").remove_attribute("hidden")?;
     element("interaction").set_attribute("style", "visibility:hidden")?;
-    let mut registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+    let mut registry = mikui_graphics::WgpuRendererRegistry::with_defaults();
     registry.register(ObservedSlider);
-    let mut theme = mikui_wgpu::WgpuTheme::default();
+    let mut theme = mikui_graphics::WgpuTheme::default();
     theme.tokens.spacing.slider_hit_padding = 20.0;
     mikui_web::canvas::mount(
         element("flight-canvas").unchecked_into(),

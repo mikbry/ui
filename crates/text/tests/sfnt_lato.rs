@@ -7,7 +7,7 @@
 //!
 //! That last point is the regression this test exists to catch: the
 //! decoder rejects composite glyphs ([`SfntError::CompositeGlyph`]), and
-//! `mikui-wgpu`'s Slug render path (`slug_text.rs`) swallows that error
+//! `mikui-graphics`'s Slug render path (`slug_text.rs`) swallows that error
 //! with `.ok()` rather than panicking — a composite glyph in the showcase
 //! set would silently render as a *blank*, not a build failure. Lato was
 //! chosen over the issue's example faces (Inter, Geist) specifically

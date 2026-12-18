@@ -3,16 +3,16 @@
 //!
 //! Issue #274's column-sizing acceptance criterion requires `Table`
 //! column widths to come from the shared layout engine (F1) on *every*
-//! backend, so `mikui-wgpu`, `mkui-web`, and `mkui-console` all agree —
+//! backend, so `mikui-graphics`, `mkui-web`, and `mkui-console` all agree —
 //! not from three independent, potentially-diverging algorithms. Unlike
-//! `mikui-wgpu` (which already gets this for free: `Table` is just
+//! `mikui-graphics` (which already gets this for free: `Table` is just
 //! another node in the tree `mikui_layout::compute_layout` walks), the
 //! console backend has no nested-box layout pass of its own at all — it
 //! flattens the whole tree into printable lines directly (see
 //! `components.rs`'s own module doc) — so there's no `TableCell` rect to
 //! read a width out of. `push_table_lines` instead calls
 //! `mikui_layout::table_column_widths` directly, with this measurer
-//! standing in for `mikui-wgpu`'s real glyph-shaping one.
+//! standing in for `mikui-graphics`'s real glyph-shaping one.
 //!
 //! A terminal has no pixels — every width `mikui-layout` deals in is in
 //! some abstract unit this crate gets to define. [`COLUMN_PX`] fixes
@@ -25,7 +25,7 @@
 //! place. Every `w-*`/`max-w-*`/`gap-*`/`p-*` Tailwind-scale class
 //! becomes real columns through this exact same conversion (`mikui-
 //! layout`'s own `TAILWIND_UNIT_PX = 4.0` times this scale), the same
-//! way it becomes real device pixels for `mikui-wgpu`/`mkui-web` — a
+//! way it becomes real device pixels for `mikui-graphics`/`mkui-web` — a
 //! `w-20` cell (80px = `20 * 4.0`) asks for `80.0 / 8.0 = 10` columns.
 
 use mikui_layout::{LeafMeasure, Measured};

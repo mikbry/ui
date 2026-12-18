@@ -7,13 +7,13 @@ default-run = "dropdown-native"
 
 [features]
 default = ["slug"]
-slug = ["mikui-wgpu/slug"]
-acceptance = ["mikui-wgpu/offscreen", "dep:wgpu", "dep:png"]
+slug = ["mikui-graphics/slug"]
+acceptance = ["mikui-graphics/offscreen", "dep:wgpu", "dep:png"]
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["winit"] }
 winit.workspace = true
 serde_json.workspace = true
 wgpu = { workspace = true, optional = true }

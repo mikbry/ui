@@ -15,39 +15,39 @@ mikui-console = { path = "../console", optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true }
 
-# `default-features = false`: `mikui-wgpu`'s own crate default pulls in
+# `default-features = false`: `mikui-graphics`'s own crate default pulls in
 # `slug` (#285). Pinning this here moves the single point of truth for
 # "does a consumer of this crate get Slug" up to *this* crate's own `slug`
-# feature (below) instead of leaving it to whatever `mikui-wgpu`'s crate
+# feature (below) instead of leaving it to whatever `mikui-graphics`'s crate
 # default happens to be — see the `slug` feature forward for why.
 #
 # The windowing host is chosen per target (#605): macOS opens the owned
 # AppKit host with no winit; every other native target keeps winit. The
 # `macos-winit` feature adds the winit compatibility route on macOS.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-mikui-wgpu = { path = "../wgpu", optional = true, default-features = false, features = ["winit"] }
+mikui-graphics = { path = "../graphics", optional = true, default-features = false, features = ["winit"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-mikui-wgpu = { path = "../wgpu", optional = true, default-features = false, features = ["appkit-host"] }
+mikui-graphics = { path = "../graphics", optional = true, default-features = false, features = ["appkit-host"] }
 
 [features]
-# `slug` default-on (#311), mirroring `mikui-wgpu`'s own default (#285) one
+# `slug` default-on (#311), mirroring `mikui-graphics`'s own default (#285) one
 # layer up: "every consumer that doesn't explicitly opt out inherits Slug
 # rendering." A consumer gets this for free whenever it depends on this
 # crate with its own default features on (the common case); pinning
 # `default-features = false` on *its* dependency on `mikui` is the real
-# opt-out, same shape as `mikui-wgpu`'s own `--no-default-features`.
+# opt-out, same shape as `mikui-graphics`'s own `--no-default-features`.
 default = ["slug"]
 web = ["mikui-web", "wasm-bindgen", "web-sys"]
 console = ["mikui-console"]
-wgpu = ["mikui-wgpu"]
+wgpu = ["mikui-graphics"]
 # macOS only: also compile the winit compatibility loop (`MIKUI_APPKIT=winit`).
-macos-winit = ["mikui-wgpu?/winit"]
+macos-winit = ["mikui-graphics?/winit"]
 # Forward the Slug vector-glyph lane (#66) down to the wgpu backend. The `?`
-# (a *weak* dependency feature) means this only ever turns on `mikui-wgpu`'s
-# `slug` feature if `mikui-wgpu` is already enabled via `wgpu` above — it
-# never pulls `mikui-wgpu` in by itself, so `slug` being part of `default`
+# (a *weak* dependency feature) means this only ever turns on `mikui-graphics`'s
+# `slug` feature if `mikui-graphics` is already enabled via `wgpu` above — it
+# never pulls `mikui-graphics` in by itself, so `slug` being part of `default`
 # above stays a no-op for `web`/`console` consumers (no `wgpu` dependency to
 # turn a sub-feature on). wgpu-only — Slug has no web/console lane.
-slug = ["mikui-wgpu?/slug"]
+slug = ["mikui-graphics?/slug"]
 console_error_panic_hook = ["mikui-web/console_error_panic_hook"]

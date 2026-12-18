@@ -1,5 +1,5 @@
 //! Native showcase — drives `examples/shadcn-parity::canvas_root()` through
-//! the mikui-wgpu declarative bridge (issue #56 §7, AC #1 + #4).
+//! the mikui-graphics declarative bridge (issue #56 §7, AC #1 + #4).
 //!
 //! #570: this binary used to render `examples/showcase-common::
 //! create_showcase_ui`'s own marketing-style landing page — a component
@@ -117,7 +117,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
 /// `examples/host-embed-wgpu`'s own per-example embed (#259) also uses —
 /// Abel never matched shadcn/ui's sans-serif shape, a divergence `canvas_
 /// demo` already fixed on the web side in #381 but this native binary had
-/// not picked up. Never bundled into the `mikui-wgpu` library itself (font
+/// not picked up. Never bundled into the `mikui-graphics` library itself (font
 /// choice is a host/app decision, not a library one). Only referenced
 /// under `slug`; an off-feature (`--no-default-features --features wgpu`)
 /// build never decodes it and stays on the original bitmap lane.
@@ -347,8 +347,8 @@ mod tests {
         assert!(triggers.eq(["Open popover", "More options"]));
     }
 
-    fn sidebar_app() -> mikui_wgpu::WgpuApp {
-        let showcase = mikui_wgpu::Mikui::new().unwrap();
+    fn sidebar_app() -> mikui_graphics::WgpuApp {
+        let showcase = mikui_graphics::Mikui::new().unwrap();
         let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag(), showcase_root());
         let showcase = showcase.with_sidebar(sidebar);
         #[cfg(feature = "slug")]
@@ -424,7 +424,7 @@ mod tests {
                 .primitives
                 .iter()
                 .filter_map(|p| {
-                    let mikui_wgpu::Primitive::Quad(q) = p else {
+                    let mikui_graphics::Primitive::Quad(q) = p else {
                         return None;
                     };
                     (q.stroke.as_ref()?.width == 3.0).then_some(q.rect)
@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn retained_showcase_reaches_the_shared_menus_popover_and_conversation() {
-        let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
+        let showcase = mikui_graphics::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
             let mut text = mikui::CompositeTextSystem::new();

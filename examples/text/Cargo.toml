@@ -11,10 +11,10 @@ mikui-text = { path = "../../crates/text" }
 # Both are optional so a feature-off build contains NO Slug execution path and
 # never pulls in wgpu — it stays the Phase 1 CPU smoke.
 mikui-vector2d = { path = "../../crates/vector2d", optional = true }
-mikui-wgpu = { path = "../../crates/wgpu", optional = true }
+mikui-graphics = { path = "../../crates/graphics", optional = true }
 
 [features]
 # Turns the example into the GPU smoke: decodes Abel, encodes the outline
 # through #65, and renders it through #66's Slug lane in a window beside a
 # bitmap label. Forwards `slug` down to the wgpu backend.
-slug = ["dep:mikui-vector2d", "dep:mikui-wgpu", "mikui-wgpu/slug"]
+slug = ["dep:mikui-vector2d", "dep:mikui-graphics", "mikui-graphics/slug"]

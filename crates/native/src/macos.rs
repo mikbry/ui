@@ -966,7 +966,7 @@ struct NSRect {
 /// On arm64, a 4-`f64` struct is a Homogeneous Floating-point
 /// Aggregate under AAPCS64 and passes/returns entirely in `V0`-`V3`, so
 /// plain `objc_msgSend` (via [`send0`]) is correct — same reasoning
-/// `crates/wgpu/tests/macos_embedded_titlebar.rs` (#557) documents for
+/// `crates/graphics/tests/macos_embedded_titlebar.rs` (#557) documents for
 /// its own `NSRect` use, there deliberately scoped to arm64-only for
 /// exactly this reason. On every other architecture (x86_64 macOS — no
 /// macOS target mikui ships for today is one, but this module's own
@@ -1375,7 +1375,7 @@ mod tests {
 
     // #558 vibrancy review round 14, Finding 3 self-review: the
     // integration tests (`crates/native/tests/macos_vibrancy.rs`,
-    // `crates/wgpu/tests/macos_vibrancy.rs`) now derive their own
+    // `crates/graphics/tests/macos_vibrancy.rs`) now derive their own
     // expected raw value from `material_raw_value(effective_material(
     // ..))` — the exact pipeline under test — so neither can catch
     // `material_raw_value` itself mapping a variant to the wrong

@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
+use mikui_graphics::{components::label, CornerRadii, Insets, Quad, WgpuApp};
 use mikui_runtime::NodeId;
-use mikui_wgpu::{components::label, CornerRadii, Insets, Quad, WgpuApp};
 
 pub fn mount(app: &mut WgpuApp, parent: NodeId) -> Result<(), Box<dyn Error>> {
     let limits = PanelLimits {

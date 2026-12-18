@@ -412,7 +412,7 @@ fn slug_lane_caps_at_max_lines_and_ellipsizes_the_tail() {
 /// swapped a not-actually-needed panic guard for silent misrendering: a
 /// renderer reconstructing bitmap-fallback text from `chars[cluster]` would
 /// draw whatever real character sat at the borrowed cluster instead of a
-/// dot/ellipsis. See `crates/wgpu/src/slug_text.rs`'s
+/// dot/ellipsis. See `crates/graphics/src/slug_text.rs`'s
 /// `expand_text_primitive`, which now reconstructs bitmap-fallback text from
 /// each glyph's own `glyph_id` instead, precisely because this cluster can
 /// no longer be trusted to index real content.

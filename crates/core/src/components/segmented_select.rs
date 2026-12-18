@@ -12,7 +12,7 @@ use crate::headless::SegmentedSelect as HeadlessSegmentedSelect;
 ///
 /// Like [`super::Toggle`], this lowers through the
 /// [`NodeKind::Custom`] extension slot (`type_name = "segmented_select"`)
-/// — see [`super::MenuList`]'s doc for why. `mikui-wgpu`'s
+/// — see [`super::MenuList`]'s doc for why. `mikui-graphics`'s
 /// `components::segmented_select`/`crate::headless::SegmentedSelect`
 /// predate this issue but, before #580, had no `AppTree` wiring on *any*
 /// backend. This builder is `mikui-core`'s declarative front door onto
@@ -199,7 +199,7 @@ fn activate_with(
     // Clone the whole props bag and overwrite only `selected` — not
     // rebuilt from a fixed key list — mirroring `toggle::activate`'s own
     // fix so a node carrying backend-specific overrides (e.g. a future
-    // `mikui-wgpu` `x`/`y`/`width`/`height`) doesn't lose them on its
+    // `mikui-graphics` `x`/`y`/`width`/`height`) doesn't lose them on its
     // first click.
     let mut new_props = props.clone();
     new_props["selected"] = json!(new_selected);

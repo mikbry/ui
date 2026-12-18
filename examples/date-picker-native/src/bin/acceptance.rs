@@ -2,7 +2,7 @@
 //! content sizes. No hardware input, global posting, or accessibility claim.
 use date_picker_native::{Change, Recipe, VIEWPORT};
 use mikui_core::headless::{CalendarDate, CalendarRange};
-use mikui_wgpu::{
+use mikui_graphics::{
     capture_scene_rgba, input_router::RouterKey, OffscreenRenderer, Point, Rect, Size, WgpuApp,
 };
 use std::{fs, path::Path};

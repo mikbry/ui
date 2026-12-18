@@ -1181,7 +1181,7 @@ try {
   // own Tab-focus traversal -- proof this wiring isn't dead code, not
   // just that it compiles. See `webgpu.html`'s own comment for why
   // backdrop-click/pointer-click-on-OK aren't re-driven here (covered
-  // instead by `mikui-wgpu`'s native `confirm_dialog` test suite).
+  // instead by `mikui-graphics`'s native `confirm_dialog` test suite).
   {
     const dom = await dumpDom(chrome, `${base}?testConfirmDialog=1`);
     if (smokeState(dom) !== 'pass') {

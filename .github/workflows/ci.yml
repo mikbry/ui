@@ -228,7 +228,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-          # wasm32 (#277): `mikui-wgpu` (both with and without its own
+          # wasm32 (#277): `mikui-graphics` (both with and without its own
           # `slug` default) and `mikui-web --features webgpu` (which, as of
           # #374, always carries `slug` — see that crate's Cargo.toml doc)
           # both build for this target below — the opt-in WebGPU `<canvas>`
@@ -287,15 +287,15 @@ jobs:
           cargo build -p host-embed-bevy --features bevy --locked
           cargo test -p host-embed-bevy --features bevy --locked
           cargo doc -p host-embed-bevy --features bevy --no-deps --locked
-      # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
+      # `mikui-graphics`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
-      # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
+      # longer lints `mikui-graphics`'s `cfg(not(feature = "slug"))` path at all
       # (every leg that touches it, including host-embed-wgpu's own
       # default-on from #259, now agrees). Pin a `--no-default-features` leg
       # here so that path keeps getting linted somewhere.
-      - run: cargo clippy -p mikui-wgpu --no-default-features --features winit --all-targets --locked -- -D warnings
+      - run: cargo clippy -p mikui-graphics --no-default-features --features winit --all-targets --locked -- -D warnings
       # Build this package alone. Other workspace members enable winit on
-      # mikui-wgpu, masking missing gates and changing the resolved graph.
+      # mikui-graphics, masking missing gates and changing the resolved graph.
       - name: Check the retained AppKit entry without winit (#676)
         if: matrix.os == 'macos-latest'
         run: |
@@ -307,28 +307,28 @@ jobs:
               exit 1
             fi
           done
-          cargo clippy --locked -p mikui-wgpu --no-default-features --all-targets -- -D warnings
-          cargo test --locked -p mikui-wgpu --no-default-features --lib
+          cargo clippy --locked -p mikui-graphics --no-default-features --all-targets -- -D warnings
+          cargo test --locked -p mikui-graphics --no-default-features --lib
           cargo test --locked -p native-window --no-default-features
       # #302: the shaping adapter stays feature isolated; check its own
       # targets explicitly rather than enabling it in renderer defaults.
       - run: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings
       # wasm32 (#277): the opt-in WebGPU canvas path's real compile target.
-      # `--lib` only, not `--all-targets` — this crate's (and mikui-wgpu's)
+      # `--lib` only, not `--all-targets` — this crate's (and mikui-graphics's)
       # existing `#[cfg(test)]` suites assume a native host (winit, GPU
       # acceptance harnesses, `wasm-bindgen-test`'s own native/wasm32 split)
       # and were never meant to compile for wasm32 as *test* targets; the
       # library target is what `wasm-pack`/`trunk` actually build for a
-      # browser. The `mikui-wgpu --no-default-features` leg pins the
+      # browser. The `mikui-graphics --no-default-features` leg pins the
       # bitmap-only consumer path on this target (`slug`'s own
       # `mikui-vector2d-wgpu` adapter has no platform-specific dependencies
-      # and builds for wasm32 too as of #374 — see `crates/wgpu/Cargo.toml`'s
+      # and builds for wasm32 too as of #374 — see `crates/graphics/Cargo.toml`'s
       # `slug` feature doc — so this is no longer the *only* wasm32 leg,
       # just the still-useful no-GPU-vector-pipeline one). `mikui-web
-      # --features webgpu` carries `mikui-wgpu`'s real default (`slug` ON)
+      # --features webgpu` carries `mikui-graphics`'s real default (`slug` ON)
       # below, same as any other consumer — `crates/web/src/canvas.rs`
       # registers a real SFNT face through it (#374).
-      - run: cargo clippy -p mikui-wgpu --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
+      - run: cargo clippy -p mikui-graphics --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
       - run: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
       - run: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
 
@@ -350,7 +350,7 @@ jobs:
     #   * `mikui-c` — its `web` + `console` features each forward a *different*
     #     primary backend to `mikui`, so `--all-features` enables two backends
     #     and hits the #102 guard. Tested per-backend instead.
-    #   * `mikui-wgpu` — `--all-features` pulls `gpu-tests`, which asserts a real
+    #   * `mikui-graphics` — `--all-features` pulls `gpu-tests`, which asserts a real
     #     Vulkan/Lavapipe adapter and fails (no silent skip) on the displayless
     #     runner. Compiled with `--no-run` here; the `gpu-offscreen` job owns the
     #     actual GPU execution of `gpu-tests` (+ `slug`).
@@ -421,24 +421,24 @@ jobs:
             args: -p mikui-vector2d --all-features
           - name: mikui-vector2d-wgpu
             args: -p mikui-vector2d-wgpu --all-features
-          # mikui-wgpu: compile-only `--all-features` (gpu-tests can't run here).
-          - name: mikui-wgpu-compile
-            args: -p mikui-wgpu --all-features --no-run
-          # mikui-wgpu, actual crate default (slug ON as of the 2026-11-17
+          # mikui-graphics: compile-only `--all-features` (gpu-tests can't run here).
+          - name: mikui-graphics-compile
+            args: -p mikui-graphics --all-features --no-run
+          # mikui-graphics, actual crate default (slug ON as of the 2026-11-17
           # promotion) — sanity check that the real default a consumer gets
           # actually builds and passes with no flags at all.
-          - name: mikui-wgpu-default
-            args: -p mikui-wgpu
-          # mikui-wgpu, `--no-default-features`: every other leg (workspace-
+          - name: mikui-graphics-default
+            args: -p mikui-graphics
+          # mikui-graphics, `--no-default-features`: every other leg (workspace-
           # default, host-embed-wgpu's own default-on from #259, and
-          # mikui-wgpu-default above) now agrees on slug ON, so nothing
-          # exercises `mikui-wgpu`'s `cfg(not(feature = "slug"))` path (e.g.
+          # mikui-graphics-default above) now agrees on slug ON, so nothing
+          # exercises `mikui-graphics`'s `cfg(not(feature = "slug"))` path (e.g.
           # `dot::tests::off_slug_dot_is_byte_identical_to_v0_10_0`) unless
           # pinned explicitly here. Bitmap/triangulated-`Quad` stays the
           # permanent debug-fallback and visual-regression oracle per ADR
           # 0002 — this leg is what keeps it from silently rotting.
-          - name: mikui-wgpu-no-slug
-            args: -p mikui-wgpu --no-default-features --features winit
+          - name: mikui-graphics-no-slug
+            args: -p mikui-graphics --no-default-features --features winit
           # mikui-c: per-backend (web+console can't coexist — #102).
           - name: mikui-c-console
             args: -p mikui-c --no-default-features --features console
@@ -458,7 +458,7 @@ jobs:
           # `--no-default-features --features wgpu` opt-out path relies on.
           - name: mikui-bridge-wgpu
             args: -p mikui --no-default-features --features wgpu
-          # The explicit `slug` forward (#311, `slug = ["mikui-wgpu?/slug"]`,
+          # The explicit `slug` forward (#311, `slug = ["mikui-graphics?/slug"]`,
           # a *weak* dependency feature) — what `native-showcase`'s own
           # default now exercises through the declarative bridge.
           - name: mikui-bridge-wgpu-slug
@@ -483,7 +483,7 @@ jobs:
             ${{ runner.os }}-cargo-test-${{ matrix.leg.name }}-
             ${{ runner.os }}-cargo-test-
       - name: Install system headers for the opt-in AT-SPI bridge
-        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-wgpu-compile'
+        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev dbus-daemon
@@ -496,21 +496,21 @@ jobs:
           fi
           cargo test $args --locked
       - name: Run retained accessibility tests without a display
-        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-wgpu-compile'
+        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
         run: |
           # The production translation unit alone, with build.rs flags: the tests
           # define _GNU_SOURCE and would mask a missing feature macro.
           cc -std=c11 -Wall -Wextra -Wno-unused-parameter -Werror -fPIC \
-            -fvisibility=hidden -c crates/wgpu/src/app/linux_accessibility/bridge.c \
+            -fvisibility=hidden -c crates/graphics/src/app/linux_accessibility/bridge.c \
             $(pkg-config --cflags gio-2.0 atspi-2) -o "$RUNNER_TEMP/bridge.o"
           cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter \
-            crates/wgpu/src/app/linux_accessibility/bridge_tests.c \
+            crates/graphics/src/app/linux_accessibility/bridge_tests.c \
             $(pkg-config --cflags gio-2.0 atspi-2) $(pkg-config --libs gio-2.0) \
             -o "$RUNNER_TEMP/bridge-tests"
           timeout 30 dbus-run-session -- "$RUNNER_TEMP/bridge-tests"
-          cargo test --locked -p mikui-wgpu --all-features --lib accessibility
+          cargo test --locked -p mikui-graphics --all-features --lib accessibility
           # The adapter must supply its own winit shell with Slug disabled.
-          cargo build --locked -p mikui-wgpu --no-default-features --features linux-accessibility --example linux_atspi
+          cargo build --locked -p mikui-graphics --no-default-features --features linux-accessibility --example linux_atspi
 
   windows-uia:
     # #605: these tests own hidden HWNDs and call the COM providers directly.
@@ -540,10 +540,10 @@ jobs:
         run: |
           set -euo pipefail
           # The UIA fixture needs WgpuApp even when Slug and defaults are off.
-          cargo check --locked -p mikui-wgpu --no-default-features --features windows-accessibility --example windows_uia
+          cargo check --locked -p mikui-graphics --no-default-features --features windows-accessibility --example windows_uia
           # A missing libtest filter succeeds, and portable owner tests run
           # even without the feature. Require all seven native cases to pass.
-          cargo test --locked -p mikui-wgpu --features windows-accessibility --lib -- \
+          cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- \
             --exact --test-threads=1 --color never \
             app::windows_accessibility::subclass::tests::heading_reports_text_control_type_and_outline_level \
             app::windows_accessibility::subclass::tests::retained_fragments_reject_queries_during_and_after_native_destruction \
@@ -707,20 +707,20 @@ jobs:
       - name: Run gpu-tests (#106) with wgpu-hal instance-layer logging
         env:
           RUST_LOG: wgpu_hal=debug,wgpu_core=info
-        # `--no-default-features` (2026-11-17): `slug` is now mikui-wgpu's own
+        # `--no-default-features` (2026-11-17): `slug` is now mikui-graphics's own
         # crate default, so without this flag `--features gpu-tests` would
         # additively enable it too, collapsing this step into a duplicate of
         # the explicit gpu-tests,slug step below instead of covering the
         # bitmap-only path. Keep winit explicit so the retained Sidebar,
         # Navigation Menu and Menubar readbacks run in this lane too.
-        run: cargo test -p mikui-wgpu --no-default-features --features gpu-tests,winit --locked -- --nocapture
+        run: cargo test -p mikui-graphics --no-default-features --features gpu-tests,winit --locked -- --nocapture
       # Slug lane GPU acceptance tests (#66) — hand-authored curve/band records
       # rendered through the same Vulkan/Lavapipe contract. Needs both the #106
       # harness (`gpu-tests`) and the adapter (`slug`).
       - name: Run gpu-tests,slug (#66) with wgpu-hal instance-layer logging
         env:
           RUST_LOG: wgpu_hal=debug,wgpu_core=info
-        run: cargo test -p mikui-wgpu --features "gpu-tests,slug" --locked -- --nocapture
+        run: cargo test -p mikui-graphics --features "gpu-tests,slug" --locked -- --nocapture
       - name: Host MSAA resolve and embedded output compatibility (#173)
         env:
           WGPU_BACKEND: vulkan
@@ -730,7 +730,7 @@ jobs:
 
   feature-slug:
     # Package-aware rows for the #66 Slug lane (extends the #105 matrix).
-    # `slug` is now mikui-wgpu's own crate default (2026-11-17 promotion), so
+    # `slug` is now mikui-graphics's own crate default (2026-11-17 promotion), so
     # the `--features slug` lines below are redundant with `--workspace`
     # (kept explicit anyway — cheap, and resilient if the default ever
     # reverts). The lines that actually earn their keep now are the
@@ -763,12 +763,12 @@ jobs:
       - run: cargo test -p mikui-vector2d-wgpu --locked
       # The wgpu backend with the Slug lane on (now redundant with its own
       # default — kept explicit for resilience).
-      - run: cargo clippy -p mikui-wgpu --features slug --all-targets --locked -- -D warnings
-      - run: cargo test -p mikui-wgpu --features slug --locked
+      - run: cargo clippy -p mikui-graphics --features slug --all-targets --locked -- -D warnings
+      - run: cargo test -p mikui-graphics --features slug --locked
       # The example forwarding `slug` down to the backend. #323 pinned
-      # `default-features = false` on atoms-on-wgpu's own `mikui-wgpu`
+      # `default-features = false` on atoms-on-wgpu's own `mikui-graphics`
       # dependency entry, so — unlike before #323, when this line was
-      # redundant with `--workspace` picking up `mikui-wgpu`'s crate default —
+      # redundant with `--workspace` picking up `mikui-graphics`'s crate default —
       # this is now the ONLY thing outside `--workspace` unification that
       # exercises atoms-on-wgpu's Slug-on path at all.
       - run: cargo clippy -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
@@ -807,9 +807,9 @@ jobs:
       - run: cargo test -p vector-showcase --no-default-features --locked
       # host-embed-wgpu: its own `slug` feature is default-on (#259, `default
       # = ["slug"]`). #323 pinned `default-features = false` on its
-      # `mikui-wgpu` dependency entry (mirroring `crates/mikui`'s #311 fix one
+      # `mikui-graphics` dependency entry (mirroring `crates/mikui`'s #311 fix one
       # layer down), so `--no-default-features` is now the real opt-out
-      # instead of silently inheriting `mikui-wgpu`'s own crate default
+      # instead of silently inheriting `mikui-graphics`'s own crate default
       # regardless. Nothing else builds this with `--no-default-features` —
       # new coverage, same shape as the `atoms-on-wgpu`/`text`/
       # `vector-showcase` lines above.
@@ -821,7 +821,7 @@ jobs:
       # built successfully both before and after the fix, with `slug`
       # silently still resolved ON the whole time — only `cargo tree`'s
       # resolved dependency graph (whether `mikui-vector2d-wgpu`, the Slug
-      # GPU-resource crate `mikui-wgpu` only pulls in when its `slug` feature
+      # GPU-resource crate `mikui-graphics` only pulls in when its `slug` feature
       # is active, is present) catches that. Pure manifest/lockfile
       # resolution, no compilation involved, immune to build-cache warmth —
       # mirrors the `mikui-examples` job's `native-showcase` assertions
@@ -830,14 +830,14 @@ jobs:
         run: |
           set -euo pipefail
           if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph"
+            echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph"
             exit 1
           fi
       - name: Assert atoms-on-wgpu default build resolves the Slug lane OFF (#323)
         run: |
           set -euo pipefail
           if cargo tree -p atoms-on-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::slug leaked into atoms-on-wgpu's own default build via mikui-wgpu's crate default (#323 regressed)"
+            echo "::error::slug leaked into atoms-on-wgpu's own default build via mikui-graphics's crate default (#323 regressed)"
             exit 1
           fi
       - name: Assert atoms-on-wgpu --no-default-features resolves the Slug lane OFF (#323)
@@ -851,7 +851,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::host-embed-wgpu's default build no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph (#259 regressed)"
+            echo "::error::host-embed-wgpu's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#259 regressed)"
             exit 1
           fi
       - name: Assert host-embed-wgpu --no-default-features resolves the Slug lane OFF (#323)
@@ -963,8 +963,8 @@ jobs:
         run: cargo build -p native-showcase --locked
       # Slug promoted to native-showcase's own default (#311): keeps the
       # explicit bitmap-fallback opt-out path from silently rotting now
-      # that nothing hits it by accident. Mirrors `mikui-wgpu`'s own
-      # `mikui-wgpu-no-slug` test leg one layer up the declarative bridge.
+      # that nothing hits it by accident. Mirrors `mikui-graphics`'s own
+      # `mikui-graphics-no-slug` test leg one layer up the declarative bridge.
       - name: Build native-showcase (wgpu backend, --no-default-features)
         run: cargo build -p native-showcase --no-default-features --features wgpu --locked
       # #570: native-showcase's own `mod tests` (pinning that `main` renders
@@ -981,23 +981,23 @@ jobs:
       # Slug lane (or didn't), so each step below also asserts against
       # ground truth via `cargo tree`'s resolved dependency graph: whether
       # `mikui-vector2d-wgpu` — the Slug GPU-resource crate, pulled in by
-      # `mikui-wgpu` *only* when its `slug` feature is active — is present.
+      # `mikui-graphics` *only* when its `slug` feature is active — is present.
       # This is pure manifest/lockfile resolution with no compilation
       # involved, unlike an earlier version of this check that parsed a
-      # verbose build log for `mikui-wgpu`'s rustc invocation: that approach
+      # verbose build log for `mikui-graphics`'s rustc invocation: that approach
       # went stale as soon as a cache-warm runner let cargo skip
-      # recompiling `mikui-wgpu` entirely (it was already built with the
+      # recompiling `mikui-graphics` entirely (it was already built with the
       # exact same resolved features by an earlier wgpu-backend step in the
       # same job), so no `Running \`rustc\`` line for it ever appeared to
       # grep for, regardless of what was actually resolved. `cargo tree -e
       # features` was tried first but doesn't reliably surface a
-      # weak-dependency feature activation (`mikui-wgpu?/slug`) as an edge
+      # weak-dependency feature activation (`mikui-graphics?/slug`) as an edge
       # either, so it can't be used for this check.
       - name: Assert native-showcase default resolves the Slug lane ON
         run: |
           set -euo pipefail
           if ! cargo tree -p native-showcase --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::native-showcase's default build no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph (#311 regressed)"
+            echo "::error::native-showcase's default build no longer resolves mikui-graphics's slug feature — mikui-vector2d-wgpu missing from the graph (#311 regressed)"
             exit 1
           fi
       - name: Assert native-showcase --no-default-features resolves the Slug lane OFF
@@ -1066,18 +1066,18 @@ jobs:
         run: cargo build -p mikui --no-default-features --features web --target wasm32-unknown-unknown --locked
       - name: Build web-showcase (wasm32-unknown-unknown)
         run: cargo build -p web-showcase --target wasm32-unknown-unknown --locked
-      # #277: the opt-in WebGPU `<canvas>` path. `mikui-wgpu --no-default-
+      # #277: the opt-in WebGPU `<canvas>` path. `mikui-graphics --no-default-
       # features` pins the bitmap-only consumer path on this target (the
       # `clippy` job lints this same leg, this job proves it builds); the
       # step below it builds `mikui-web --features webgpu`, which as of
-      # #374 carries `mikui-wgpu`'s own real default (`slug` ON — see that
+      # #374 carries `mikui-graphics`'s own real default (`slug` ON — see that
       # feature's Cargo.toml doc, `mikui-vector2d-wgpu` has no
       # platform-specific dependencies) so this also proves the Slug GPU
       # pipeline + `#[wasm_bindgen]` canvas glue (`crates/web/src/canvas.rs`,
       # which registers a real SFNT face through it) links clean for a
       # browser target.
-      - name: Build mikui-wgpu (--no-default-features, wasm32-unknown-unknown)
-        run: cargo build -p mikui-wgpu --no-default-features --target wasm32-unknown-unknown --locked
+      - name: Build mikui-graphics (--no-default-features, wasm32-unknown-unknown)
+        run: cargo build -p mikui-graphics --no-default-features --target wasm32-unknown-unknown --locked
       - name: Build mikui-web (webgpu feature, wasm32-unknown-unknown)
         run: cargo build -p mikui-web --features webgpu --target wasm32-unknown-unknown --locked
       - name: Build shadcn-parity canvas pane (webgpu-canvas feature, wasm32-unknown-unknown)
@@ -1410,12 +1410,12 @@ jobs:
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo doc --workspace --no-deps --locked --exclude console-showcase --exclude web-showcase --exclude native-showcase
       # `examples/host-embed-wgpu` defaults its own `slug` feature on (#259),
-      # which unifies `mikui-wgpu`'s `slug` feature ON across the whole
+      # which unifies `mikui-graphics`'s `slug` feature ON across the whole
       # `--workspace` build above — so that invocation no longer builds
-      # `mikui-wgpu`'s docs with `slug` off. Pin that leg here too (same
-      # rationale as the `test`/`clippy` jobs' `mikui-wgpu-default` leg); the
+      # `mikui-graphics`'s docs with `slug` off. Pin that leg here too (same
+      # rationale as the `test`/`clippy` jobs' `mikui-graphics-default` leg); the
       # job-level `RUSTDOCFLAGS` above already applies.
-      - run: cargo doc -p mikui-wgpu --no-deps --locked
+      - run: cargo doc -p mikui-graphics --no-deps --locked
 
   build-release:
     # macOS matrix (#23): excludes `mikui-py` on macOS — see the `clippy`

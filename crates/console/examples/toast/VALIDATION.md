@@ -22,7 +22,7 @@ semantics, prior host stops, original-survivor cursor recovery, terminal blur,
 viewport suspension, observation silence, independent owners and sanitized,
 grapheme/cell-bounded output through zero/tiny/maximum sizes and output errors.
 
-The additional `mikui-wgpu --all-features --all-targets` strict Clippy check
+The additional `mikui-graphics --all-features --all-targets` strict Clippy check
 fails on three existing `dead_code` errors: `build_ui_pipeline`
 (`render/mod.rs:3458`), `build_image_pipeline` (`render/image.rs:211`) and
 `build_shadow_pipeline` (`render/shadow.rs:286`). The same failures were

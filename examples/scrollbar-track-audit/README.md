@@ -134,14 +134,14 @@ Rust **1.100.1**, Clippy **0.1.100**, Python **3.13**. Completed checks:
   `web-showcase` and `native-showcase` are excluded from aggregate commands
   because their bridge backend features are mutually exclusive. Each
   separately passes tests, all-target build and strict Clippy.
-- Default `mikui-wgpu` library: **1,307 passed, 1 ignored**. Bitmap-only:
+- Default `mikui-graphics` library: **1,307 passed, 1 ignored**. Bitmap-only:
   **1,239 passed, 1 ignored**, plus integrations, doctests, all-target build
   and strict Clippy.
 - Both default and bitmap-only audit configurations execute all **24 Metal
   readbacks** and verify the recording: **48 readbacks** across those runs.
   Both configurations pass all-target strict Clippy.
 - Wasm strict library Clippy passes for the audit in both configurations,
-  bitmap-only `mikui-wgpu`, `mikui-web --features webgpu` and
+  bitmap-only `mikui-graphics`, `mikui-web --features webgpu` and
   `shadcn-parity --features webgpu-canvas`. The canvas fixture builds. The
   final isolated Wasm fixture is built and actually executed for the **12
   Chrome screenshots**, with exact CSS/backdrop, canvas/control and encoded

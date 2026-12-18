@@ -1,7 +1,7 @@
 use mikui_core::components::{Button, Combobox, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
+use mikui_graphics::WgpuApp;
 use mikui_runtime::{ClassParseError, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX};
-use mikui_wgpu::WgpuApp;
 use std::error::Error;
 use std::rc::Rc;
 
@@ -436,7 +436,7 @@ impl Catalogue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_wgpu::{pointer::hit_test, Point};
+    use mikui_graphics::{pointer::hit_test, Point};
     use std::cell::Cell;
     use std::collections::HashSet;
     use std::rc::Rc;
@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn empty_focus_ring_follows_tab_after_switching_previews() {
-        use mikui_wgpu::Primitive;
+        use mikui_graphics::Primitive;
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
@@ -767,7 +767,7 @@ mod tests {
         };
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         let core = Rc::clone(app.core().unwrap());
         let initial_slots = core.borrow().tree().actions().len();
         for _ in 0..5 {
@@ -848,7 +848,7 @@ mod tests {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         let core = Rc::clone(app.core().unwrap());
         let mut select = |app: &mut WgpuApp, label, id| {
             press(core.borrow().tree(), Selector::Label(label)).unwrap();
@@ -922,7 +922,7 @@ mod tests {
 
     #[test]
     fn avatar_preview_paints_one_image_and_one_passive_fallback() {
-        use mikui_wgpu::Primitive;
+        use mikui_graphics::Primitive;
 
         check_scrolled_selection("table", "avatar");
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
@@ -981,7 +981,7 @@ mod tests {
 
     #[test]
     fn kbd_preview_keeps_all_legends_in_view_and_out_of_focus_order() {
-        use mikui_wgpu::{Primitive, TextAlign};
+        use mikui_graphics::{Primitive, TextAlign};
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
         catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
@@ -1064,7 +1064,7 @@ mod tests {
     #[test]
     fn native_select_is_a_separate_inputs_preview_with_two_enabled_triggers() {
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         let entry = find("native-select").unwrap();
         assert!(listing().contains("  select\n  native-select\n"));
         assert!(catalogue.select(&mut app, entry).unwrap());
@@ -1084,8 +1084,8 @@ mod tests {
             compute_accessibility_tree,
             native::{HostActions, NativeProjection},
         };
+        use mikui_graphics::{FontWeight, Primitive};
         use mikui_runtime::AccessRole;
-        use mikui_wgpu::{FontWeight, Primitive};
         use std::cell::RefCell;
 
         let selection = Rc::new(Cell::new(None));
@@ -1234,7 +1234,7 @@ mod tests {
     #[test]
     fn direction_preview_mirrors_hits_without_changing_focus_or_callbacks() {
         use mikui_core::layout::Direction;
-        use mikui_wgpu::{Primitive, TextAlign};
+        use mikui_graphics::{Primitive, TextAlign};
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
         app.set_surface_size(1000, 800, 1.0);
@@ -1308,7 +1308,7 @@ mod tests {
             selected_by_button.set(Some(entry));
         })
         .unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         catalogue.select(&mut app, find("button").unwrap()).unwrap();
         assert!(app.update_frame());
 
@@ -1446,7 +1446,7 @@ mod tests {
     #[test]
     fn input_group_controls_fit_the_visible_preview() {
         use mikui_core::components::input_group::slot_parent;
-        use mikui_wgpu::Rect;
+        use mikui_graphics::Rect;
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
@@ -1511,7 +1511,7 @@ mod tests {
 
     #[test]
     fn narrow_input_group_keeps_the_caret_in_view_until_progress_replaces_it() {
-        use mikui_wgpu::Primitive;
+        use mikui_graphics::Primitive;
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
@@ -1801,7 +1801,7 @@ mod tests {
                 .primitives
                 .iter()
                 .filter_map(|p| {
-                    let mikui_wgpu::Primitive::Quad(q) = p else {
+                    let mikui_graphics::Primitive::Quad(q) = p else {
                         return None;
                     };
                     (q.stroke.as_ref()?.width == 3.0).then_some(q.rect)
@@ -1834,7 +1834,7 @@ mod tests {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         app.set_surface_size(900, 240, 1.0);
         catalogue
             .select(&mut app, find("progress").unwrap())
@@ -1986,8 +1986,8 @@ mod tests {
 
     #[test]
     fn button_group_focus_and_hits_follow_the_active_preview() {
+        use mikui_graphics::{Point, Rect};
         use mikui_runtime::NodeKind;
-        use mikui_wgpu::{Point, Rect};
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
@@ -2098,7 +2098,7 @@ mod tests {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |e| sent.set(Some(e))).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         catalogue
             .select(&mut app, find("data-table").unwrap())
             .unwrap();
@@ -2152,7 +2152,7 @@ mod tests {
         let event = Rc::new(Cell::new(None));
         let sent = Rc::clone(&event);
         let (core, mut catalogue) = Catalogue::build(move |e| sent.set(Some(e))).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         let entry = find("toast").unwrap();
         catalogue.select(&mut app, entry).unwrap();
         assert!(app.update_frame());
@@ -2302,7 +2302,7 @@ mod tests {
     fn ids_are_unique_and_each_recipe_mounts_as_the_only_preview() {
         let mut ids = HashSet::new();
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         let core = Rc::clone(app.core().unwrap());
         let nav_ids: Vec<_> = catalogue.navigation.iter().map(|(_, node)| *node).collect();
         for entry in GROUPS.iter().flat_map(|group| group.entries) {

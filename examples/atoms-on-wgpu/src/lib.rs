@@ -22,7 +22,7 @@ pub mod worker;
 /// variants, and Lato's sans-serif shape matches those better than Abel's
 /// condensed-display one (the face `examples/host-embed-wgpu`/`examples/text`
 /// use for their own, visually unrelated HUD/smoke content). Never bundled
-/// into `mikui-wgpu` itself (font choice is a host/app decision, not a
+/// into `mikui-graphics` itself (font choice is a host/app decision, not a
 /// library one). Only referenced under `slug`; an off-feature (default, or
 /// `--no-default-features`) build never decodes it and stays on the
 /// bitmap-only lane #323 pinned as this example's own default.
@@ -167,12 +167,12 @@ pub fn build_tree() -> AppTree {
 mod tests {
     use super::*;
     use mikui_core::components::Mikui as CoreMikui;
-    use mikui_runtime::NodeKind;
-    use mikui_text::BitmapTextSystem;
-    use mikui_wgpu::{
+    use mikui_graphics::{
         tessellate_scene, walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry,
         WgpuTheme,
     };
+    use mikui_runtime::NodeKind;
+    use mikui_text::BitmapTextSystem;
 
     #[test]
     fn build_tree_emits_title_and_twelve_badges_and_dots() {
@@ -235,13 +235,13 @@ mod tests {
 
     /// #165: `main`'s own `with_slug_font` call must actually accept the
     /// `FontId` `slug_text_system` registers — a CPU-only proof this crate
-    /// can run with no GPU, mirroring `mikui-wgpu`'s own
-    /// `with_scene_applies_with_slug_font_through_into_app` (`crates/wgpu/
+    /// can run with no GPU, mirroring `mikui-graphics`'s own
+    /// `with_scene_applies_with_slug_font_through_into_app` (`crates/graphics/
     /// src/high_level.rs`).
     #[cfg(feature = "slug")]
     #[test]
     fn main_apps_with_slug_font_pairing_is_accepted() {
-        use mikui_wgpu::Mikui;
+        use mikui_graphics::Mikui;
 
         let core = CoreMikui::with_tree(build_tree());
         let app = Mikui::from_core(core).expect("from_core");
@@ -268,9 +268,9 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn title_text_routes_through_the_slug_lane_once_a_slug_font_is_selected() {
+        use mikui_graphics::slug_text::expand_slug_text;
+        use mikui_graphics::Primitive;
         use mikui_vector2d::{SlugBlobCache, SlugConfig};
-        use mikui_wgpu::slug_text::expand_slug_text;
-        use mikui_wgpu::Primitive;
 
         let (text_system, font_id) = slug_text_system();
         let core = CoreMikui::with_tree(build_tree());

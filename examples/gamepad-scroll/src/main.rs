@@ -1,11 +1,11 @@
-//! Gamepad-driven `ScrollArea` (#347) — built on `mikui-wgpu`'s public API
+//! Gamepad-driven `ScrollArea` (#347) — built on `mikui-graphics`'s public API
 //! only.
 //!
 //! Gamepad input is deliberately **not** part of mikui: no `mikui-*`
 //! library crate reads a controller or depends on `gilrs`. This example
 //! shows the host-side recipe instead:
 //!
-//! 1. Build the declarative app as usual (`mikui_wgpu::Mikui`), then take
+//! 1. Build the declarative app as usual (`mikui_graphics::Mikui`), then take
 //!    the configured [`WgpuApp`] with [`Mikui::into_app`] instead of
 //!    calling `.run()`.
 //! 2. Own the winit event loop with a thin [`ApplicationHandler`] that
@@ -37,7 +37,7 @@
 //! pass (no display server needed).
 
 use mikui_core::components::{ScrollArea, Text, View};
-use mikui_wgpu::{Mikui, WgpuApp};
+use mikui_graphics::{Mikui, WgpuApp};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -66,7 +66,7 @@ mod game {
 
     use gilrs::ev::filter::{Filter, Repeat};
     use gilrs::{Axis, Button, EventType, Gilrs};
-    use mikui_wgpu::WgpuApp;
+    use mikui_graphics::WgpuApp;
 
     /// Stick values at or below this magnitude are ignored (drift).
     pub const DEADZONE: f32 = 0.2;
@@ -320,7 +320,7 @@ mod tests {
             );
             let mut app = WgpuApp::with_app_tree(
                 core,
-                mikui_wgpu::bridge::WgpuRendererRegistry::with_defaults(),
+                mikui_graphics::bridge::WgpuRendererRegistry::with_defaults(),
             );
             app.rebuild_scene_from_tree();
             let id = *app.scroll_area_ids().first().expect("one ScrollArea");

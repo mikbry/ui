@@ -1,7 +1,7 @@
 //! Backend-agnostic smoke tests for the `mikui-core` component contract.
 //!
 //! These tests exist so the shared component model — used by every backend
-//! crate (`mikui-web`, `mikui-console`, `mikui-wgpu`, …) — catches basic
+//! crate (`mikui-web`, `mikui-console`, `mikui-graphics`, …) — catches basic
 //! regressions in construction and traversal before they leak into a
 //! downstream backend or example.
 //!

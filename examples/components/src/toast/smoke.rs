@@ -1,8 +1,8 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+use mikui_graphics::{ToastTarget, WgpuApp};
 use mikui_runtime::NodeId;
-use mikui_wgpu::{ToastTarget, WgpuApp};
 use winit::event_loop::ControlFlow;
 
 use crate::catalogue::{self, Catalogue};
@@ -130,7 +130,7 @@ mod tests {
 
     fn fixture() -> (WgpuApp, Catalogue, WindowSmoke) {
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = mikui_graphics::Mikui::from_core(core).unwrap().into_app();
         catalogue
             .select(&mut app, catalogue::find("toast").unwrap())
             .unwrap();

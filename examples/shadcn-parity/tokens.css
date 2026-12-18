@@ -37,7 +37,7 @@
   --ring: oklch(0.708 0 0);
 
   /* All three panes (DOM, WebGPU canvas, and this shadcn.html reference)
-     now render the identical Lato files `mikui-wgpu`'s canvas pane already
+     now render the identical Lato files `mikui-graphics`'s canvas pane already
      bundles (see fonts/lato/PROVENANCE.md) — self-hosted, not a CDN/network
      font, so this keeps the same determinism the old system-font-stack
      choice was for. Pinning all three to one typeface removes font shape

@@ -3,14 +3,14 @@
 //!
 //! Issue #274's column-sizing acceptance criterion requires `Table`
 //! column widths to come from the shared layout engine (F1) on every
-//! backend, so `mikui-wgpu`, `mikui-web`, and `mikui-console` all agree.
+//! backend, so `mikui-graphics`, `mikui-web`, and `mikui-console` all agree.
 //! The plain DOM path (`render.rs`'s `render_tree`, not the opt-in
 //! `webgpu` `<canvas>` feature, which already gets F1 for free via
-//! `mikui-wgpu`'s own `EmbeddedRenderer`) emits a real `<table>` and
+//! `mikui-graphics`'s own `EmbeddedRenderer`) emits a real `<table>` and
 //! otherwise leans on the browser's own native table-layout algorithm —
 //! this measurer exists only to feed F1 a *consistent* basis for each
 //! column before that algorithm sees it, by computing an estimated pixel
-//! width the same way `mikui-wgpu`'s real glyph-shaping measurer would,
+//! width the same way `mikui-graphics`'s real glyph-shaping measurer would,
 //! just heuristically (no font ever actually loads or shapes on this
 //! path — `render.rs` emits text nodes straight into the DOM, and the
 //! browser's own font stack paints them).
@@ -34,9 +34,9 @@ use mikui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
 pub(crate) const DEFAULT_ROOT_FONT_SIZE_PX: f32 = 16.0;
 
 /// Font size (CSS px) this measurer assumes for a given `Text`/`Button`
-/// variant, mirroring (not sharing — `mikui-wgpu`'s own `text_font_size_
+/// variant, mirroring (not sharing — `mikui-graphics`'s own `text_font_size_
 /// px` is `pub(crate)` to that crate) the same class-driven size table
-/// `mikui-wgpu`'s real measurer uses, so the two backends' column widths
+/// `mikui-graphics`'s real measurer uses, so the two backends' column widths
 /// stay in the same ballpark even though this one never shapes a real
 /// glyph.
 fn font_size_px(style: &ResolvedStyle) -> f32 {
@@ -263,9 +263,9 @@ const UNCONSTRAINED_HEIGHT_PX: f32 = 10_000.0;
 /// separate from `viewport_width` rather than substituted for it —
 /// review round 10).
 ///
-/// Mirrors `mikui-wgpu`'s own entry point exactly: runs the *whole* tree
+/// Mirrors `mikui-graphics`'s own entry point exactly: runs the *whole* tree
 /// through `compute_layout` (picking up every ancestor's padding and
-/// `w-*`/`max-w-*` class the same way `mikui-wgpu`'s real layout pass
+/// `w-*`/`max-w-*` class the same way `mikui-graphics`'s real layout pass
 /// does, rather than assuming the table owns the full viewport width
 /// itself) with `WebMeasure` standing in for a real glyph-shaping
 /// measurer, reads the `Table` node's own settled rect width back out,

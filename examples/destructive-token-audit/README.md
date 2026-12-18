@@ -170,10 +170,10 @@ Python **3.13**. All of these completed successfully:
   each excluding only `console-showcase`, `web-showcase`, `native-showcase`
   to avoid unifying their mutually exclusive bridge features. Python was
   included. Tests include integration tests, doctests and native AppKit
-  checks; default `mikui-wgpu` library: **1,288 passed**.
+  checks; default `mikui-graphics` library: **1,288 passed**.
 - Each of those three showcases separately passed tests, build and strict
   all-target Clippy (`cargo <command> --locked -p <showcase>`).
-- Bitmap-only `mikui-wgpu`: library **1,220 passed**, integrations and
+- Bitmap-only `mikui-graphics`: library **1,220 passed**, integrations and
   doctests passed, strict all-target Clippy passed. Bitmap-only audit fixture
   strict all-target Clippy also passed.
 - `wasm32-unknown-unknown`: strict library Clippy passed for this fixture,

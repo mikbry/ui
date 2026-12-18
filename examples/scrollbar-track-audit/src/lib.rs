@@ -1,6 +1,6 @@
 //! Measurement-only #452 audit of the existing scrollbar track.
-use mikui_wgpu::types::{CornerRadii, Point, Primitive, Quad, Rect};
-use mikui_wgpu::{Color, Scene, Size};
+use mikui_graphics::types::{CornerRadii, Point, Primitive, Quad, Rect};
+use mikui_graphics::{Color, Scene, Size};
 
 pub const WIDTH: u32 = 128;
 pub const HEIGHT: u32 = 64;
@@ -9,9 +9,9 @@ pub const HEIGHT: u32 = 64;
 /// Keep the thumb in both scenes, outside the sampled track interior.
 pub fn scene(dark: bool, background: u8, include_track: bool) -> Scene {
     let theme = if dark {
-        mikui_wgpu::theme::WgpuTheme::dark()
+        mikui_graphics::theme::WgpuTheme::dark()
     } else {
-        mikui_wgpu::theme::WgpuTheme::light()
+        mikui_graphics::theme::WgpuTheme::light()
     };
     let style = theme.scrollbar();
     let bg = Color::from_srgb(
@@ -27,7 +27,7 @@ pub fn scene(dark: bool, background: u8, include_track: bool) -> Scene {
         corner_radii: CornerRadii::all(0.0),
         stroke: None,
     }));
-    mikui_wgpu::components::scrollbar(
+    mikui_graphics::components::scrollbar(
         &mut scene,
         Rect::new(Point::new(24.0, 8.0), Size::new(10.0, 48.0)),
         Rect::new(Point::new(26.0, 9.0), Size::new(7.0, 24.0)),
@@ -42,8 +42,8 @@ pub fn scene(dark: bool, background: u8, include_track: bool) -> Scene {
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
+    use mikui_graphics::{EmbeddedColorSpace, EmbeddedRenderer};
     use mikui_text::BitmapTextSystem;
-    use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer};
     use wasm_bindgen::prelude::*;
 
     /// Dedicated host surface; does not mount or modify mikui-web's canvas host.

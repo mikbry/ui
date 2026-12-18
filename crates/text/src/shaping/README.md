@@ -95,7 +95,7 @@ Anchor alignment follows the public
 
 ## Opt-in measurement and renderer fixture after #751
 
-`crates/wgpu/tests/shaped_run_placement.rs` connects the supplied mark geometry
+`crates/graphics/tests/shaped_run_placement.rs` connects the supplied mark geometry
 to the existing consumers through a **test-only** `TextSystem` implementation.
 It uses the same four checked-in Lato faces and independently verified pinned
 anchors as `shaping_marks`, at 40px, 56px line height, DPR 1 and no hinting on
@@ -142,7 +142,7 @@ CPU adapter (Lavapipe) elsewhere, and fails if the adapter is unavailable. It
 compares byte-exact frames with a separate reference whose zero-offset glyph
 origins come directly from font advances and anchor equations. All run caps
 must paint the same frame. The test compares automatic PositionedText
-expansion with explicit SlugGlyph placement. The [independent oracle](../../../wgpu/tests/shaped_run_placement_oracle.md)
+expansion with explicit SlugGlyph placement. The [independent oracle](../../../graphics/tests/shaped_run_placement_oracle.md)
 checks width and cluster geometry against audited font-table values. Adding
 one pixel to the trailing space fails the width check while preserving the
 RGBA frame. Visible ink, differences from scalar layout, and negative controls
@@ -151,8 +151,8 @@ proof covers the fixed Lato fixture.
 
 ```sh
 cargo test --locked -p mikui-text --test shaping_marks
-cargo test --locked -p mikui-wgpu --test shaped_run_placement
-cargo test --locked -p mikui-wgpu --features gpu-tests --test shaped_run_placement shaped_marks_renderer_readback_matches_explicit_glyph_placement -- --exact --nocapture
+cargo test --locked -p mikui-graphics --test shaped_run_placement
+cargo test --locked -p mikui-graphics --features gpu-tests --test shaped_run_placement shaped_marks_renderer_readback_matches_explicit_glyph_placement -- --exact --nocapture
 ```
 
 ### Placement-fixture validation, 2026-12-12
@@ -168,11 +168,11 @@ compilation disabled:
   `web-showcase`, `native-showcase` and `mikui-py`; Python's interpreter-linked
   `--no-default-features --features parity-test,console` tests also pass.
 - Separate tests, builds and strict all-target Clippy with
-  `--no-default-features` for `mikui-wgpu`, `text`, `atoms-on-wgpu`,
+  `--no-default-features` for `mikui-graphics`, `text`, `atoms-on-wgpu`,
   `vector-showcase` and `host-embed-wgpu`, plus the C binding's separate
   `--no-default-features --features web` configuration.
 - Wasm library builds and strict Clippy for `mikui-text`, bitmap-only
-  `mikui-wgpu`, `mikui-web --features webgpu` and `mikui --features web` with
+  `mikui-graphics`, `mikui-web --features webgpu` and `mikui --features web` with
   default features disabled. All text test binaries compile with `--no-run`;
   the new renderer fixture also checks for Wasm. These are compilation gates,
   not browser execution.
@@ -236,11 +236,11 @@ host validation gate:
   `web-showcase`, `native-showcase` and `mikui-py`; Python's separate
   `--no-default-features --features parity-test,console` suite also passes.
 - Tests, builds and strict all-target Clippy with `--no-default-features` for
-  `mikui-wgpu`, `text`, `atoms-on-wgpu`, `vector-showcase` and `host-embed-wgpu`.
+  `mikui-graphics`, `text`, `atoms-on-wgpu`, `vector-showcase` and `host-embed-wgpu`.
 - C binding tests, build and strict all-target Clippy with
   `--no-default-features --features web`.
 - `wasm32-unknown-unknown` library builds and strict Clippy for `mikui-text`,
-  bitmap-only `mikui-wgpu`, `mikui-web --features webgpu` and the
+  bitmap-only `mikui-graphics`, `mikui-web --features webgpu` and the
   `mikui --no-default-features --features web` bridge. All text test binaries,
   including the new fixture, additionally compile for Wasm with `--no-run`.
 

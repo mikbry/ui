@@ -4,8 +4,8 @@
 //! Per [ADR 0013](../../../docs/architecture/0013-mkui-goal-and-three-backend-bar.md)
 //! and its appended HUD-boundary section, `mikui-hud` holds HUD-adjacent code
 //! that is reusable *across any embedding host* building a game-style HUD on
-//! top of `mikui-wgpu`'s host-embedding mode (#173/#175) — but is not a true
-//! cross-backend primitive (that belongs in `mikui-core`/`mikui-wgpu`) and does
+//! top of `mikui-graphics`'s host-embedding mode (#173/#175) — but is not a true
+//! cross-backend primitive (that belongs in `mikui-core`/`mikui-graphics`) and does
 //! not carry a specific host's own look or meaning (that belongs in the
 //! host's own repository, not even here).
 //!

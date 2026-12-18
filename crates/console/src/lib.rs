@@ -7,7 +7,7 @@
 //! consumes the shared component contract defined in [`mikui_core`] and
 //! turns it into terminal output via `crossterm`.
 //!
-//! ## Module layout (aligned with [`mikui_web`] / [`mikui_wgpu`])
+//! ## Module layout (aligned with [`mikui_web`] / [`mikui_graphics`])
 //!
 //! Every backend exposes the same five-module shape so the bridge crate
 //! ([`mikui`]) can dispatch against a uniform surface and follow-up backends
@@ -32,7 +32,7 @@
 //!
 //! [`mikui`]: https://docs.rs/mikui
 //! [`mikui_web`]: https://docs.rs/mikui-web
-//! [`mikui_wgpu`]: https://docs.rs/mikui-wgpu
+//! [`mikui_graphics`]: https://docs.rs/mikui-graphics
 
 pub mod app;
 pub mod calendar;

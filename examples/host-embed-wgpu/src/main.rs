@@ -3,10 +3,10 @@
 //! This binary plays the role of a third-party `wgpu`-based game/engine host
 //! embedding mikui as its UI layer — the scenario ADR 0012
 //! (`docs/architecture/0012-host-owned-gpu-embedding.md`) and
-//! [`mikui_wgpu::EmbeddedRenderer`] exist for. The host (this file) owns
+//! [`mikui_graphics::EmbeddedRenderer`] exist for. The host (this file) owns
 //! everything a real engine would: the `wgpu::Instance`, the adapter, the
 //! device, the queue, the window's `Surface`, and a lit 3D pass (a rotating,
-//! per-face Lambertian-shaded cube). `mikui-wgpu` owns none of that — it only
+//! per-face Lambertian-shaded cube). `mikui-graphics` owns none of that — it only
 //! borrows the host's device and the host's surface format once, at startup
 //! (`EmbeddedRenderer::new`), and records its one UI pass into the host's
 //! own command encoder and the host's own swapchain view every frame
@@ -210,18 +210,18 @@ use mikui_core::headless::{Combobox, Dropdown, MenuList, Select};
 use mikui_core::input::{Key, NavigationDelegate, NavigationIntent, Routed};
 use mikui_core::overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side};
 use mikui_core::world_anchor::WorldAnchorLayout;
-use mikui_runtime::NodeId;
-use mikui_text::CompositeTextSystem;
-use mikui_wgpu::components::{
+use mikui_graphics::components::{
     badge, counter_chip, dot, glass_panel, label, menu_rows, progress_bar, segmented_select,
     slider, titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, MenuRow, TOOLTIP_GAP_PX,
 };
-use mikui_wgpu::{
+use mikui_graphics::{
     BadgeSize, BadgeVariant, Color, CornerRadii, DotAnimation, DotSize, DotVariant,
     EmbeddedColorSpace, EmbeddedFrameMemory, EmbeddedRenderer, GlassMode, IconId, PanelLayout,
     Point, Quad, Rect, Scene, Size, TextVariant, ToastStack, ToastVariant, TooltipPlacement,
     TooltipState, WgpuTheme,
 };
+use mikui_runtime::NodeId;
+use mikui_text::CompositeTextSystem;
 
 /// Lato Medium (SIL Open Font License 1.1), embedded in this example's
 /// `slug` builds. See `fonts/lato/PROVENANCE.md`.
@@ -388,7 +388,7 @@ fn depth_texture_bytes(width: u32, height: u32) -> u64 {
 }
 
 /// Convert a physical-pixel window size into the logical-pixel viewport the
-/// HUD `Scene` carries — mirrors `mikui_wgpu::app`'s own
+/// HUD `Scene` carries — mirrors `mikui_graphics::app`'s own
 /// `logical_viewport_from_physical_size` (the host, not mikui, owns resize
 /// here, but the unit convention is the same).
 fn logical_viewport(size: winit::dpi::PhysicalSize<u32>, scale_factor: f64) -> Size {
@@ -1132,7 +1132,7 @@ fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats, width: u32, height: u
 /// the field guide, requesting Call sign text, or
 /// showing its nested "quit to desktop?" confirmation. `QuitConfirm` stacks a second
 /// [`titled_dialog`] *on top of* the already-drawn overlay — stacking falls
-/// out of call order, same as [`mikui_wgpu::components::dialog`]'s own doc
+/// out of call order, same as [`mikui_graphics::components::dialog`]'s own doc
 /// comment describes — rather than replacing it, so Escape from
 /// `QuitConfirm` can cleanly fall back to `Open`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1250,7 +1250,7 @@ impl ComposedMenuState {
     }
 
     /// Builds this menu's current rows and paints them via
-    /// [`mikui_wgpu::components::menu_rows`] — the shared paint atom
+    /// [`mikui_graphics::components::menu_rows`] — the shared paint atom
     /// (#271), not bespoke per-menu drawing the way the pause menu's own
     /// [`render_menu`] still is. Only `Combobox` filters down to its
     /// visible rows and shows a query line; `Dropdown` never reports a
@@ -1455,7 +1455,7 @@ impl ComposedDemo {
     }
 
     /// Pops and closes this demo's one entry on the whole window losing
-    /// focus — the same `focus_loss` dismissal leg `mikui-wgpu`'s
+    /// focus — the same `focus_loss` dismissal leg `mikui-graphics`'s
     /// `InputRouter::route_focus_lost` wires for its own backend, called
     /// directly for the same ADR-0012 reason
     /// [`Self::dismiss_on_outside_press`] is. `None`: the
@@ -1711,7 +1711,7 @@ fn draw_base_hud(
 /// The composed-menu panel's own real bounds — anchored above the base
 /// HUD's own hint label via [`place_anchored`] — a host-supplied screen
 /// point, the other of `place_anchored`'s two anchor kinds from the
-/// trigger-element rect `mikui-wgpu`'s own popover/tooltip callers use
+/// trigger-element rect `mikui-graphics`'s own popover/tooltip callers use
 /// (ported from `tooltip_rect`, see the `overlay` module doc). Content
 /// size is estimated from `menu_rows`' own row-height formula so the
 /// placement decision (which side actually fits) matches what gets
@@ -1777,9 +1777,9 @@ fn render_composed_menu_demo(scene: &mut Scene, viewport: Size, hud: &HudState, 
     hud.composed.menu.paint_rows(scene, rect, theme);
 }
 
-// `mikui_wgpu::{Point, Size, Rect}` and `mikui_core::geometry::{..}` are
+// `mikui_graphics::{Point, Size, Rect}` and `mikui_core::geometry::{..}` are
 // distinct types (the crate-boundary split predates #271) — every
-// internal `mikui-wgpu` caller of `overlay::place_anchored`
+// internal `mikui-graphics` caller of `overlay::place_anchored`
 // (`tooltip.rs`, `popover.rs`, `input_router.rs`) carries its own private
 // copy of these converters rather than one shared exported helper; this
 // example, consuming `place_anchored` from outside the crate, needs its
@@ -1979,7 +1979,7 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
     if hud.overlay == OverlayState::Settings {
         label(
             scene,
-            settings_focus_rect(rect, BACK_SETTING).inset(mikui_wgpu::Insets::all(8.0)),
+            settings_focus_rect(rect, BACK_SETTING).inset(mikui_graphics::Insets::all(8.0)),
             "Back",
             theme.body_style(),
         );
@@ -2069,7 +2069,7 @@ fn draw_pause_overlay(
     }
     let scale = pause_overlay_scale(viewport);
     if scale < 1.0 {
-        scene.push_transform(mikui_wgpu::types::NodeTransform {
+        scene.push_transform(mikui_graphics::types::NodeTransform {
             pivot: Point::new(0.0, 0.0),
             rotation: 0.0,
             scale,
@@ -2403,7 +2403,7 @@ impl HostApp {
                 let content =
                     pause_panel_rect(viewport).inset(self.theme.glass_panel_style().padding);
                 let menu = pause_menu_rect(content, self.theme.title_style().line_height_px);
-                mikui_wgpu::rect_contains(pause_menu_row_rect(menu, QUIT_ROW), point)
+                mikui_graphics::rect_contains(pause_menu_row_rect(menu, QUIT_ROW), point)
             });
         self.hud.update_pause_tooltip(elapsed, active, hovered);
     }
@@ -2771,7 +2771,7 @@ mod profile;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_wgpu::Primitive;
+    use mikui_graphics::Primitive;
 
     fn host_key(app: &mut HostApp, key: NamedKey) {
         assert!(!app.handle_host_key(
@@ -4105,9 +4105,9 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn hud_text_routes_through_the_slug_lane_with_lato_medium() {
+        use mikui_graphics::slug_text::expand_slug_text;
         use mikui_text::{LayoutSpec, TextSystem};
         use mikui_vector2d::{SlugBlobCache, SlugConfig};
-        use mikui_wgpu::slug_text::expand_slug_text;
 
         let app = HostApp::new();
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));

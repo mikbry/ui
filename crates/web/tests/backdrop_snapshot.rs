@@ -2,7 +2,7 @@
 //! Requires an adapter; unavailable WebGPU is a failed gate, not a skip.
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 
-use mikui_wgpu::{
+use mikui_graphics::{
     Backdrop, Color, CornerRadii, EmbeddedBackdropTarget, EmbeddedColorSpace, EmbeddedRenderer,
     Point, Quad, Rect, Scene, Size,
 };

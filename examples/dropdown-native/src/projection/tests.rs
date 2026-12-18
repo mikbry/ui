@@ -677,7 +677,7 @@ fn switching_branches_then_dispatching_a_child_action_allows_host_reentry() {
 
 #[test]
 fn nested_scene_paints_branch_and_child_labels_only_while_visible() {
-    use mikui_wgpu::Primitive;
+    use mikui_graphics::Primitive;
 
     fn has_label(scene: &Scene, label: &str) -> bool {
         scene

@@ -88,12 +88,12 @@ every P0 screen can already be navigated by assistive technology.
   only [the #605 adapter scope](native-accessibility-605.md). It documents
   activation, IDs, focus, bounds, action dispatch and teardown requirements;
   it does not add AccessKit integration. AccessKit's presence in the lockfile
-  through the optional Bevy example does not make `mikui-wgpu` accessible.
+  through the optional Bevy example does not make `mikui-graphics` accessible.
   Keep adapter implementation and physical native validation in
   [#605](https://github.com/mikbry/ui/issues/605), with results linked back
   to #204's broader screen acceptance.
 - [UI-scale contract](../architecture/0006-wgpu-declarative-bridge.md#ui-scale-setting-179)
-  and [WGPU app](../../crates/wgpu/src/app.rs) already implement
+  and [WGPU app](../../crates/graphics/src/app.rs) already implement
   `physical / (os_scale * ui_scale)`, clamp UI scale to 0.5–3.0 and ignore
   nonfinite requests. Existing tests exercise redraw and scaled hit testing.
   A native accessibility consumer still needs the actual post-scroll,
@@ -102,7 +102,7 @@ every P0 screen can already be navigated by assistive technology.
   `refine` and `refined`; [StyleSpec](../../crates/style/src/lib.rs) has
   light/dark constructors. Neither exposes a named high-contrast preset.
   [Core theme choices](../../crates/core/src/theme.rs) contain no contrast
-  mode. [WGPU themes](../../crates/wgpu/src/theme.rs) resolve light/dark
+  mode. [WGPU themes](../../crates/graphics/src/theme.rs) resolve light/dark
   catalogs into backend tokens, preserving backend alpha and derived fills;
   an arbitrary shared refinement is not automatically applied to that map.
   [WebApp](../../crates/web/src/app.rs) applies theme classes and saves
@@ -142,8 +142,8 @@ Public open PR listing and complete changed-filename lists rechecked on
 
 | Active PR | Relevant changed files | Scope implication |
 | --- | --- | --- |
-| [#690: windowed scroll collections](https://github.com/mikbry/ui/pull/690) | `crates/wgpu/src/{app,lib,walker}.rs`, `crates/console/src/{components,high_level}.rs`, shared runtime/tree/actions/layout and DOM/canvas rendering | Defer snapshot/focus/scroll integration, app settings/font invalidation and console behavior edits. Collection semantics must reflect the eventual windowing contract. |
-| [#704: shared Tooltip state](https://github.com/mikbry/ui/pull/704) | `crates/console/src/components.rs`, `crates/web/src/{lib,render,tooltip}.rs`, `crates/wgpu/src/tooltip.rs`, core Tooltip/headless state and backend tests | Defer tooltip/overlay semantics and console/DOM integration edits until state ownership settles. |
+| [#690: windowed scroll collections](https://github.com/mikbry/ui/pull/690) | `crates/graphics/src/{app,lib,walker}.rs`, `crates/console/src/{components,high_level}.rs`, shared runtime/tree/actions/layout and DOM/canvas rendering | Defer snapshot/focus/scroll integration, app settings/font invalidation and console behavior edits. Collection semantics must reflect the eventual windowing contract. |
+| [#704: shared Tooltip state](https://github.com/mikbry/ui/pull/704) | `crates/console/src/components.rs`, `crates/web/src/{lib,render,tooltip}.rs`, `crates/graphics/src/tooltip.rs`, core Tooltip/headless state and backend tests | Defer tooltip/overlay semantics and console/DOM integration edits until state ownership settles. |
 | [#705: host gamepad navigation](https://github.com/mikbry/ui/pull/705) | `crates/core/src/{input,headless/menu_list}.rs`, host-embed-wgpu controller/main and navigation documentation | Avoid preempting menu navigation/action ownership when designing assistive-tech routing. |
 | [#706: focus-ring timing evidence](https://github.com/mikbry/ui/pull/706) | `examples/shadcn-parity/src/lib.rs`, parity measurement scripts/README and focus-ring report/captures | Avoid overlapping the active parity fixture and evidence work for contrast/focus demonstrations. |
 
@@ -196,7 +196,7 @@ The editing checkout at `e1b12fcf` passed the full local preflight and
 supplemental package checks, all with locked dependencies:
 
 - Formatting; strict all-target workspace Clippy; strict all-target
-  `mikui-wgpu --no-default-features` Clippy; strict rustdoc with no dependencies.
+  `mikui-graphics --no-default-features` Clippy; strict rustdoc with no dependencies.
 - Workspace tests (including doctests) and workspace build.
 - Separate tests/builds and strict all-target Clippy for `console-showcase`,
   `web-showcase` and `native-showcase`.

@@ -167,7 +167,7 @@ async fn escape_closes_it_immediately_and_suppresses_a_reopen_while_still_hoveri
         trigger_id
     ));
 
-    // Review (#672 — the same bug this fixes on `mikui-wgpu`): still
+    // Review (#672 — the same bug this fixes on `mikui-graphics`): still
     // hovering, Escape must suppress a reopen rather than merely having
     // restarted the open-delay timer.
     sleep_ms(60).await;

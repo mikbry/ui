@@ -40,8 +40,8 @@ const report = {
   buildSourceSha256: await buildSources(),
   sourceSha256: Object.fromEntries(await Promise.all([
     'crates/web/styles.css', 'crates/web/tests/reduced_motion.rs',
-    'crates/wgpu/src/components/checkbox.rs', 'crates/wgpu/src/bridge.rs',
-    'crates/wgpu/src/theme.rs', 'crates/wgpu/src/walker.rs',
+    'crates/graphics/src/components/checkbox.rs', 'crates/graphics/src/bridge.rs',
+    'crates/graphics/src/theme.rs', 'crates/graphics/src/walker.rs',
     'examples/shadcn-parity/shadcn.html', 'examples/shadcn-parity/mikui.html',
     'examples/shadcn-parity/webgpu.html', 'examples/shadcn-parity/src/lib.rs',
     'examples/shadcn-parity/mikui.css', 'examples/shadcn-parity/tokens.css',

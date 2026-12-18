@@ -21,7 +21,7 @@ use `accepts` when delivering a queued snapshot. Notify the attachment when
 the host's input target loses or gains focus. On focus loss or attachment
 replacement, queued snapshots from the previous session become stale.
 
-WGPU hosts can use `mikui_wgpu::input_router::appkit::AppKitInputRouter`
+WGPU hosts can use `mikui_graphics::input_router::appkit::AppKitInputRouter`
 to check the session and route into the existing pointer/key handling in
 one call. Pass the current hit entries and the host UI scale used for their
 layout (1.0 at default zoom). The router combines it with the backing scale
@@ -53,7 +53,7 @@ if let Some(snapshot) = unsafe { bridge.session().snapshot(event) } {
 ```
 
 Keep the hit entries current as the host applies dismissals. The
-[WGPU input probe](../../crates/wgpu/examples/appkit_input_probe/README.md)
+[WGPU input probe](../../crates/graphics/examples/appkit_input_probe/README.md)
 exercises this delivery order with native Tab and Escape snapshots.
 
 ## Host-owned view attachment proof
@@ -454,7 +454,7 @@ during a batch of value posts without requiring Accessibility permission.
 cargo test --locked -p mikui-native --test macos_window_owner
 ```
 
-The reusable API is `mikui_wgpu::app::AppKitAccessibility` with the
+The reusable API is `mikui_graphics::app::AppKitAccessibility` with the
 `appkit-accessibility` feature. Construct it from an owned `AppKitWindow` and
 host-rendered `WgpuApp`, then enable it explicitly. Use `update` for host
 mutations and `redraw` for redraw requests, including native actions. Return

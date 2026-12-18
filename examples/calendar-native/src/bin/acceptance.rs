@@ -1,7 +1,7 @@
 //! Explicit adapter/readback proof of the registered native recipe. Input is
 //! driven through the same host methods as winit, not injected OS events.
 use mikui_core::headless::{CalendarDate, CalendarRange, HeadlessComponent};
-use mikui_wgpu::{capture_scene_rgba, components::CalendarControl, OffscreenRenderer};
+use mikui_graphics::{capture_scene_rgba, components::CalendarControl, OffscreenRenderer};
 use std::{fs, path::Path};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (mut app, r) = calendar_native::app();
     let mut evidence = Vec::new();
-    let mut snapshot = |app: &mut mikui_wgpu::WgpuApp,
+    let mut snapshot = |app: &mut mikui_graphics::WgpuApp,
                         name: &str|
      -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         app.rebuild_scene_from_tree();

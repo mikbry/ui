@@ -12,7 +12,7 @@ placement (top), gap (6), and content retain the WGPU meanings.
 `mikui_core::headless::TooltipState` is the original WGPU state machine,
 including its zero-delay default, configurable pointer show/hide delays,
 immediate focus/blur, focus holding the tooltip after pointer leave, and
-disabled suppression. `mikui_wgpu::tooltip::TooltipState` re-exports it, so
+disabled suppression. `mikui_graphics::tooltip::TooltipState` re-exports it, so
 the host HUD example keeps its existing API and frame scheduling.
 `advance` takes elapsed time; call it before delivering a new input change.
 `pending_delay` exposes the next wakeup. `dismiss` cancels a pending show or

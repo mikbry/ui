@@ -3,7 +3,7 @@
 //! [`ConsoleApp`] owns the long-lived terminal state — last observed
 //! terminal size, selected control index — that survives between frames.
 //! It is the console counterpart of `mikui_web::app::WebApp` and
-//! `mikui_wgpu::app::WgpuApp`.
+//! `mikui_graphics::app::WgpuApp`.
 //!
 //! The high-level [`crate::high_level::Mikui`] composes [`ConsoleApp`] with a
 //! [`crate::renderer::ConsoleRenderer`] and the [`crate::components`]
@@ -192,7 +192,7 @@ impl ConsoleApp {
     /// needed because `scroll_page_down` counts up unconditionally (it has
     /// no way to know the area's real content length) and because content
     /// can shrink out from under an already-advanced page. Mirrors
-    /// `mikui-wgpu`'s own post-layout scroll-offset clamp. Only touches the
+    /// `mikui-graphics`'s own post-layout scroll-offset clamp. Only touches the
     /// *focused* area; see `clamp_all_scroll_pages` for clamping every
     /// tracked area at once (what `Mikui::build_layout` actually calls,
     /// since a non-focused area's page must not be able to run away either

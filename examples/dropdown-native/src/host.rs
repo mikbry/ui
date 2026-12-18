@@ -1,6 +1,6 @@
 use crate::{Action, Recipe};
 use mikui_core::input::Key;
-use mikui_wgpu::{input_router::router_key_from_winit, Point, Scene, Size, WgpuApp};
+use mikui_graphics::{input_router::router_key_from_winit, Point, Scene, Size, WgpuApp};
 use std::{
     io,
     time::{Duration, Instant},
@@ -177,7 +177,7 @@ pub fn create_app(scene: Scene) -> WgpuApp {
     #[cfg(feature = "slug")]
     {
         let font = include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
-        let mut text = mikui_wgpu::CompositeTextSystem::new();
+        let mut text = mikui_graphics::CompositeTextSystem::new();
         let font_id = text
             .register_sfnt_face(std::sync::Arc::from(font.as_slice()), 0)
             .expect("bundled Lato font registers");

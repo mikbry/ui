@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use mikui_wgpu::Size;
+use mikui_graphics::Size;
 
 use crate::hud::HudLayout;
 

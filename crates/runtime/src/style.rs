@@ -2,7 +2,7 @@
 //!
 //! mikui uses Tailwind-shaped utility class strings (`"flex items-center px-4"`).
 //! Until Sprint 4 the parser lived nowhere — `mikui-web` passed strings straight
-//! to the DOM, the console backend ignored them, and `mikui-wgpu` was about to
+//! to the DOM, the console backend ignored them, and `mikui-graphics` was about to
 //! grow a third parallel implementation. The runtime now owns the parse so
 //! every binding sees the same `ResolvedStyle`, and parity tests can compare
 //! the resolved structure across Rust / C / Python construction.
@@ -47,7 +47,7 @@
 //!   the current keyboard selection — a terminal's closest equivalent to
 //!   mouse hover — and (#294) `disabled_colors()` while a `Button` is
 //!   disabled.
-//! - **`mikui-wgpu`** (#294) feeds its real pointer-hover `NodeId`
+//! - **`mikui-graphics`** (#294) feeds its real pointer-hover `NodeId`
 //!   (`crate::pointer::PointerState::hovered` in that crate) into the paint
 //!   walker as host-side view state — see `crate::walker::WalkOptions::hovered_node`
 //!   there, the same "not tree data" treatment #328 gave `ScrollArea`
@@ -71,17 +71,17 @@
 //!
 //! #294 shipped `hover:`/`disabled:` as the load-bearing minimum and left
 //! `active:`/`focus:` undriven everywhere. #366 landed in between and gave
-//! `mikui-wgpu` a real "currently pressed" signal
+//! `mikui-graphics` a real "currently pressed" signal
 //! (`crate::walker::WalkOptions::armed_node`) for an unrelated reason (the
 //! built-in pressed look), which incidentally unblocked `active:` as a
 //! mechanical copy of the `hover:` pattern rather than the "new design
 //! model" #359 originally assumed it would need:
 //!
-//! - **`mikui-wgpu`** applies `active_colors()` in `render_button` while
+//! - **`mikui-graphics`** applies `active_colors()` in `render_button` while
 //!   `armed_node` names the button — taking precedence over the `hover:`
 //!   override per #366's existing rule that a button can only be armed
 //!   while the cursor is already over it.
-//! - **`mikui-wgpu`** applies `focus_colors()` in `render_text_field` while
+//! - **`mikui-graphics`** applies `focus_colors()` in `render_text_field` while
 //!   `AppTree::focused_text_field` (#312) names the field — the same
 //!   "existing real state, just not yet read through `ResolvedStyle`" gap
 //!   `hover:`/`disabled:` closed for `Button` in #294.
@@ -92,10 +92,10 @@
 //! - **`focus:` on a `Button`** needs an actual keyboard/gamepad
 //!   focus-traversal model (Tab lands on a `Button`, not just a
 //!   `TextField`) — tracked separately per #203; no such model exists in
-//!   `mikui-wgpu`'s live event loop today (confirmed: zero `KeyCode::Tab`
-//!   handling in `crates/wgpu/src/app.rs`, and `crate::input_router::InputRouter`'s
+//!   `mikui-graphics`'s live event loop today (confirmed: zero `KeyCode::Tab`
+//!   handling in `crates/graphics/src/app.rs`, and `crate::input_router::InputRouter`'s
 //!   own Tab-trap has zero live call sites outside its own tests).
-//! - **`mikui-wgpu` hover on a non-`Button` leaf** stays deferred because
+//! - **`mikui-graphics` hover on a non-`Button` leaf** stays deferred because
 //!   no non-`Button` node is hit-tested at all today — only `Button` and
 //!   `TextField` push a `HitTestEntry` in `crate::walker`, so there is no
 //!   `NodeId` a non-`Button` hover could ever observe. Widening hit-testing
@@ -104,7 +104,7 @@
 //!
 //! ## `sm:`/`md:` responsive variants (#473)
 //!
-//! #437 threaded a real viewport width into `mikui-wgpu`'s `WgpuTheme`, but
+//! #437 threaded a real viewport width into `mikui-graphics`'s `WgpuTheme`, but
 //! scoped it to `Input`'s font-size resolution only
 //! (`WgpuTheme::input_for_viewport`) — it left this parser's own `sm:*`
 //! documented no-op exactly as it was pre-#437, even though that no-op
@@ -137,7 +137,7 @@
 //! — `is_visible` and `direction` — so hidden/visible and row/column
 //! decisions agree with whatever width the box was actually laid out
 //! against, mirroring #437's "layout and paint must agree" discipline for
-//! `Input`'s font size. `mikui-wgpu`'s own paint-time `node.resolved.hidden`
+//! `Input`'s font size. `mikui-graphics`'s own paint-time `node.resolved.hidden`
 //! check in `walker.rs` resolves against the same `ctx.viewport_width`
 //! #437 already threaded through for `Input`.
 //!
@@ -268,7 +268,7 @@ pub const BREAKPOINT_MD_PX: f32 = 768.0;
 pub struct ResponsiveOverride {
     /// `sm:hidden` (`Some(true)`) or a visible display utility like
     /// `sm:block` (`Some(false)`) — read by `mikui_layout::flex::is_visible`
-    /// and `mikui-wgpu`'s own paint-time hidden check.
+    /// and `mikui-graphics`'s own paint-time hidden check.
     pub hidden: Option<bool>,
     /// `sm:flex-row` (`Some(false)`) or `sm:flex-col` (`Some(true)`) — main-
     /// axis direction override, read by `mikui_layout::flex::direction`.
@@ -438,7 +438,7 @@ impl ResolvedStyle {
     /// `disabled:` token was present — see [`Self::hover_colors`], which
     /// this mirrors. A backend only consults this while its own `disabled`
     /// flag is already `true`; this method itself does not know whether
-    /// the node is disabled (#294 — `mikui-wgpu`'s `render_button` and
+    /// the node is disabled (#294 — `mikui-graphics`'s `render_button` and
     /// `mikui-console`'s `button_styled_content` are its first consumers).
     pub fn disabled_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
         self.disabled.as_ref().map(|d| (d.background, d.foreground))
@@ -449,7 +449,7 @@ impl ResolvedStyle {
     /// token was present — see [`Self::hover_colors`], which this mirrors.
     /// A backend only consults this while its own "currently pressed"
     /// signal already holds; this method itself does not know whether the
-    /// node is pressed (#359 — `mikui-wgpu`'s `render_button`, reading
+    /// node is pressed (#359 — `mikui-graphics`'s `render_button`, reading
     /// `crate::walker::WalkOptions::armed_node` from #366, is its first
     /// consumer).
     pub fn active_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
@@ -461,7 +461,7 @@ impl ResolvedStyle {
     /// token was present — see [`Self::hover_colors`], which this mirrors.
     /// A backend only consults this while its own "currently focused"
     /// signal already holds; this method itself does not know whether the
-    /// node is focused (#359 — `mikui-wgpu`'s `render_text_field`, reading
+    /// node is focused (#359 — `mikui-graphics`'s `render_text_field`, reading
     /// `AppTree::focused_text_field` from #312, is its first consumer).
     pub fn focus_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
         self.focus.as_ref().map(|f| (f.background, f.foreground))

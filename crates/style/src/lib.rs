@@ -6,10 +6,10 @@
 //! abstract values (`ThemeMode`, `ColorTheme`), leaving the translation into
 //! platform-specific colors to each backend. Today that leaves no shared
 //! layer between that abstract enum and each color-capable renderer's own
-//! from-scratch palette — `mikui-wgpu` has its own `WgpuTheme` token table,
+//! from-scratch palette — `mikui-graphics` has its own `WgpuTheme` token table,
 //! `mikui-web` has its own CSS variables, and a future `mikui-metal` (or any
 //! other GPU backend) would have to invent a third copy, or wrongly depend
-//! on `mikui-wgpu` just to reuse its numbers.
+//! on `mikui-graphics` just to reuse its numbers.
 //!
 //! `mikui-style` is that shared layer, sitting conceptually between
 //! `mikui-core`'s abstract enums and each color-capable renderer — not a

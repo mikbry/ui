@@ -63,7 +63,7 @@ fn console_backend_accepts_a_component_tree() {
 /// wgpu backend's own rejection logic, not swallow or bypass it — a
 /// `FontId` that isn't a `TextRenderClass::Slug` face on the supplied text
 /// system must fail here exactly as it does calling
-/// `mikui_wgpu::Mikui::with_slug_font` directly. No font fixture needed: the
+/// `mikui_graphics::Mikui::with_slug_font` directly. No font fixture needed: the
 /// rejection fires before any SFNT bytes would be touched.
 #[cfg(all(feature = "wgpu", feature = "slug"))]
 #[test]

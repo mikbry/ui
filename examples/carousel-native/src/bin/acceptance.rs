@@ -3,7 +3,7 @@
 use std::{cell::RefCell, fs, path::Path, rc::Rc};
 
 use carousel_native::{Recipe, Target};
-use mikui_wgpu::{
+use mikui_graphics::{
     capture_scene_rgba, components::CarouselControl, OffscreenRenderer, Point, WgpuApp,
 };
 

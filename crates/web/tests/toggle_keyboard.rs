@@ -1,9 +1,9 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 
 use mikui_core::components::{Button, Mikui, ScrollArea, Toggle, View};
+use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_web::canvas::{mount, CanvasHandle};
 use mikui_web::utils::document;
-use mikui_wgpu::{WgpuRendererRegistry, WgpuTheme};
 use std::cell::RefCell;
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_test::*;

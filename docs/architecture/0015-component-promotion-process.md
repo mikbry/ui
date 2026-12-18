@@ -360,7 +360,7 @@ a real per-area paginated window.
 
 **`mkui-wgpu` has no clip/scissor on scrolled content.** `Scene` carries
 no generic clip-rect primitive today (confirmed:
-`grep -rn "clip\|scissor" crates/wgpu/src` turns up only one narrow
+`grep -rn "clip\|scissor" crates/graphics/src` turns up only one narrow
 `pass.set_scissor_rect` use in the Slug text-rendering fallback lane),
 so an overflowing child simply draws past the box's own edge with no
 clipping, scrolled or not. This is invisible for the shipped usage — the

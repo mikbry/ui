@@ -2,7 +2,7 @@ use std::error::Error;
 
 use mikui_core::components::Mikui as Core;
 use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu, TextVariant};
-use mikui_wgpu::{components::WgpuNavigationMenu, Mikui, WgpuApp};
+use mikui_graphics::{components::WgpuNavigationMenu, Mikui, WgpuApp};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -53,7 +53,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let app = Mikui::from_core(core)?;
     #[cfg(feature = "slug")]
     let app = {
-        let mut fonts = mikui_wgpu::CompositeTextSystem::new();
+        let mut fonts = mikui_graphics::CompositeTextSystem::new();
         let font = fonts.register_sfnt_face(std::sync::Arc::from(super::LATO_TTF), 0)?;
         app.with_slug_font(fonts, font)?
     };

@@ -13,20 +13,20 @@ license.workspace = true
 # identical feature line: only `mod tests`' own `#[cfg(feature = "slug")]`
 # Slug-lane regression test needs `SlugBlobCache`/`SlugConfig` directly, so
 # it rides the same forward rather than becoming its own feature.
-slug = ["mikui-wgpu/slug", "dep:mikui-vector2d"]
+slug = ["mikui-graphics/slug", "dep:mikui-vector2d"]
 # A real window/adapter is required; ordinary workspace tests stay displayless.
 worker-wake-test = []
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
-# `default-features = false`: `mikui-wgpu`'s own crate default pulls in
+# `default-features = false`: `mikui-graphics`'s own crate default pulls in
 # `slug` (#285). Without this, this crate has no `default` feature of its
 # own to suppress it with, so even a plain `cargo build` (let alone
-# `--no-default-features`) would still silently get Slug via `mikui-wgpu`'s
+# `--no-default-features`) would still silently get Slug via `mikui-graphics`'s
 # default (#323). This crate's own `slug` feature forward above is the only
 # path to turning it on.
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["winit"] }
 serde_json = { workspace = true }
 # #165: `main`'s own `#[cfg(feature = "slug")]` block registers an embedded
 # Slug face via `CompositeTextSystem::register_sfnt_face` and pairs it with

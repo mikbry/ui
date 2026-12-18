@@ -5,12 +5,12 @@
 //! exercises the whole input -> state -> scene path in a default build, with
 //! no GPU and without compiling the engine. The Bevy half (`app.rs`, behind
 //! the `bevy` feature) only feeds this module pointer/keyboard facts and
-//! hands the resulting [`Scene`] to [`mikui_wgpu::EmbeddedRenderer`].
+//! hands the resulting [`Scene`] to [`mikui_graphics::EmbeddedRenderer`].
 
-use mikui_wgpu::components::{
+use mikui_graphics::components::{
     badge, counter_chip, glass_panel, label, progress_bar, toggle, ToggleRegions,
 };
-use mikui_wgpu::{
+use mikui_graphics::{
     BadgeSize, BadgeVariant, Color, CornerRadii, GlassMode, IconId, Point, Quad, Rect, Scene, Size,
     TextVariant, WgpuTheme,
 };

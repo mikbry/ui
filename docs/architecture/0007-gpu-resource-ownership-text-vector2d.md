@@ -143,9 +143,9 @@ to the GPU backend choice.
   non-text vector lanes already gated purely on the Cargo feature (e.g.
   `button`/`card`'s `VectorPath` chrome, #279) — the false claim was
   specifically about text. No code anywhere in the declarative bridge
-  (`crates/mkui`, `crates/wgpu/src/walker.rs`, `crates/wgpu/src/builder.rs`,
-  or `crates/wgpu/src/app.rs`) ever called
-  [`Renderer::set_slug_font`](../../crates/wgpu/src/render/mod.rs) — the one
+  (`crates/mkui`, `crates/graphics/src/walker.rs`, `crates/graphics/src/builder.rs`,
+  or `crates/graphics/src/app.rs`) ever called
+  [`Renderer::set_slug_font`](../../crates/graphics/src/render/mod.rs) — the one
   call that actually selects which registered `FontId` component text routes
   through. `Renderer::slug_font_id` therefore stayed `None` (its byte-
   identical-to-bitmap default) regardless of which Cargo features were on, so

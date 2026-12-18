@@ -40,7 +40,7 @@ use mikui_core::prelude::*;
 
 /// #590: this directory's shadcn/ui browser oracle (`compare-computed-
 /// styles.mjs`'s `--export`, committed at `oracle/web-report.json`) and
-/// `mikui-wgpu`'s `conformance_snapshot` (#577) extraction primitive,
+/// `mikui-graphics`'s `conformance_snapshot` (#577) extraction primitive,
 /// diffed and checked through the shared `mikui_conformance` harness
 /// (#591) — see that module's own doc comment for what it covers.
 #[cfg(test)]
@@ -51,7 +51,7 @@ mod conformance;
 /// fixture-only comparison hooks `shadcn.html`'s own CSS pairs against
 /// (see `canvas_root()`'s own doc comment for which consumers need
 /// `harness: true`). The non-`parity-*` tokens in `classes` (the real
-/// `mikui-layout` utility classes `mikui-wgpu`'s canvas-pane walker lays
+/// `mikui-layout` utility classes `mikui-graphics`'s canvas-pane walker lays
 /// out against) survive either way — only the marker-only tokens are
 /// conditional.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
@@ -78,11 +78,11 @@ fn harness_class(classes: &str, harness: bool) -> String {
 // `node.class.raw()` straight into `set_class_name` (`crates/web/src/
 // render.rs`) and `mikui.css`/`mikui_web::DEFAULT_COMPONENT_CSS` have no
 // `.flex`/`.gap-*`/`.h-*` selectors of their own, so the extra tokens are
-// inert there — only `mikui-wgpu`'s canvas-pane walker (`crates/wgpu/src/
+// inert there — only `mikui-graphics`'s canvas-pane walker (`crates/graphics/src/
 // walker.rs`, driven by `mikui_runtime::style::StyleClass::parse`) actually
 // lays out against them. Without these, the canvas pane block-stacks every
 // node top to bottom in raw tree order regardless of what the semantic
-// class *means* on the DOM/CSS side — mikui-wgpu has no stylesheet concept.
+// class *means* on the DOM/CSS side — mikui-graphics has no stylesheet concept.
 pub fn card(harness: bool) -> Card {
     Card::new()
         // `py-6` = `mikui.css`'s `padding-block: 1.5rem` (top/bottom only —
@@ -378,7 +378,7 @@ pub fn scroll_area(harness: bool) -> ScrollArea {
 /// under-sized a short label's pill and overran a long one ("Destructive",
 /// "Secondary") into the renderer's ellipsis-truncation fallback. #654
 /// fixed that — `measure_custom`'s `"badge"` arm
-/// (`crates/wgpu/src/walker.rs`) now reserves each badge's own real-glyph-
+/// (`crates/graphics/src/walker.rs`) now reserves each badge's own real-glyph-
 /// measured content box, same shape as `"toggle"`'s own label sizing — see
 /// `measure_custom_sizes_a_badge_to_its_own_real_label_width` there, and
 /// this crate's own `badges_row_fits_on_one_line_narrower_than_the_old_
@@ -476,10 +476,10 @@ pub fn toggles(harness: bool) -> View {
 /// own `min = 0, max = 100` defaults explicitly, rather than relying on
 /// `mikui-web`'s `render_slider`/the headless `Slider`'s own defaults
 /// (`max: 1.0, step: 0.1`, tuned for a 0-1 fraction, not shadcn's 0-100
-/// scale) — see README.md's comparison table for `mikui-wgpu`'s fixed
+/// scale) — see README.md's comparison table for `mikui-graphics`'s fixed
 /// 200px track width, the one layout divergence this row can't close
 /// (`mikui_core::components::Slider` has no `width` builder method yet;
-/// `crates/wgpu/src/components/slider.rs`'s `DEFAULT_WIDTH_PX` is the only
+/// `crates/graphics/src/components/slider.rs`'s `DEFAULT_WIDTH_PX` is the only
 /// width a `"slider"` node without an explicit `width` prop gets).
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn sliders(harness: bool) -> View {
@@ -1042,7 +1042,7 @@ pub fn selects(harness: bool) -> View {
 /// CSS pairs against (same `harness_class` convention every other row
 /// above uses).
 ///
-/// Review round 2: `mikui-wgpu`/`mikui-console` have no such native table
+/// Review round 2: `mikui-graphics`/`mikui-console` have no such native table
 /// layout, so the matching cell in every row still needs the same width
 /// class for its column to mean anything (`Table`'s own doc comment). An
 /// earlier cut of this fixture skipped that discipline entirely, so every
@@ -1054,7 +1054,7 @@ pub fn selects(harness: bool) -> View {
 /// just `mikui-web`.
 ///
 /// Review round 3: this discipline alone turned out not to be enough —
-/// even with matching classes, `mikui-wgpu`/`mikui-console` still
+/// even with matching classes, `mikui-graphics`/`mikui-console` still
 /// diverged across rows once a column had to grow or shrink, because each
 /// row resolved its own cells independently of every other row's. Fixed
 /// at the `mikui-layout` level (`flex::layout_table` now negotiates every
@@ -1130,7 +1130,7 @@ pub fn menu_triggers(harness: bool) -> View {
 /// it applies identically to the Card and to every sibling below it since
 /// they're all direct children of the same padded `<body>`. The canvas
 /// pane has no DOM box of its own to inherit that rule from: without this
-/// wrapper, `mikui-wgpu`'s walker lays every root sibling out flush
+/// wrapper, `mikui-graphics`'s walker lays every root sibling out flush
 /// against the canvas's own (0, 0) origin, which happens to *look*
 /// consistent in isolation but gives the whole pane none of the reference
 /// page's margin, not just the Card. `p-6` = 1.5rem = 24px on every edge,
@@ -1299,22 +1299,22 @@ mod web {
     }
 }
 
-// `mikui-wgpu`'s own types, needed by `light_theme()`/`dark_theme()`/
+// `mikui-graphics`'s own types, needed by `light_theme()`/`dark_theme()`/
 // `theme_for()` below — also compiled under `cfg(test)` (not just the real
 // `webgpu-canvas` wasm pane) so `mod tests` further down can pin these
 // functions' exact resolved colors on the host, without a browser/WebGPU.
-// `[dev-dependencies]`'s own unconditional `mikui-wgpu` (Cargo.toml) is what
+// `[dev-dependencies]`'s own unconditional `mikui-graphics` (Cargo.toml) is what
 // makes this crate available in test builds even when `webgpu-canvas` (the
 // *real*, optional, feature-gated dependency these same functions ship
 // behind) is off. #542: `native-screenshot` is a third way to pull in that
-// same optional `dep:mikui-wgpu` (Cargo.toml), for a native (non-wasm32)
+// same optional `dep:mikui-graphics` (Cargo.toml), for a native (non-wasm32)
 // target this time.
 #[cfg(any(
     test,
     all(target_arch = "wasm32", feature = "webgpu-canvas"),
     feature = "native-screenshot"
 ))]
-use mikui_wgpu::WgpuTheme;
+use mikui_graphics::WgpuTheme;
 
 /// shadcn/ui's real light-mode palette — `WgpuTheme::light()` itself as of
 /// #549 (the library default), which folded this function's own pre-#549
@@ -1366,17 +1366,17 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
 /// WebGPU canvas pane (#277, third pane alongside `mikui.html`/`shadcn.html`
 /// in `index.html`). Separate `#[wasm_bindgen]` entry point from `web::start`
 /// above, built into its own `pkg-canvas/` artifact (`build.sh`) so the DOM
-/// pane's own `pkg/` stays free of `mikui-wgpu`/`wgpu`. Renders the *same*
+/// pane's own `pkg/` stays free of `mikui-graphics`/`wgpu`. Renders the *same*
 /// `card()`/`buttons()`/`inputs()`/`scroll_area()` fixture the DOM and
 /// shadcn/ui reference panes show (wrapped in `canvas_root()`'s #483 page
-/// margin — see that function's doc comment), through `mikui-wgpu`'s
+/// margin — see that function's doc comment), through `mikui-graphics`'s
 /// pipeline via `mikui_web::canvas::mount_with_render_mode`.
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 mod canvas_demo {
     use super::canvas_theme;
+    use mikui_graphics::WgpuRendererRegistry;
     use mikui_text::CompositeTextSystem;
     use mikui_web::canvas::{mount_with_render_mode, CanvasRenderMode};
-    use mikui_wgpu::WgpuRendererRegistry;
     use std::cell::RefCell;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
@@ -1403,7 +1403,7 @@ mod canvas_demo {
     const LATO_TTF: &[u8] =
         include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
     /// Bold weight of the same family (#434): registered as its own
-    /// `FontId` so `mikui-wgpu`'s walker can route a `font-semibold`/
+    /// `FontId` so `mikui-graphics`'s walker can route a `font-semibold`/
     /// `font-bold` class (e.g. the Card title's `.parity-card-title`) to
     /// it instead of `LATO_TTF`'s regular face — see
     /// `fixtures/lato/PROVENANCE.md` for why this build decodes cleanly
@@ -1865,8 +1865,8 @@ mod tests {
     }
 
     use super::*;
+    use mikui_graphics::{Color, WgpuTheme};
     use mikui_runtime::{NodeId, NodeKind};
-    use mikui_wgpu::{Color, WgpuTheme};
 
     #[test]
     fn canvas_theme_changes_only_page_opacity() {
@@ -1881,8 +1881,8 @@ mod tests {
 
     #[test]
     fn browser_checkbox_geometry_changes_only_box_size_and_retains_native_defaults() {
+        use mikui_graphics::{walk_app_tree, Primitive, Size, WalkOptions, WgpuRendererRegistry};
         use mikui_text::BitmapTextSystem;
-        use mikui_wgpu::{walk_app_tree, Primitive, Size, WalkOptions, WgpuRendererRegistry};
         use std::collections::HashMap;
 
         for measured in [false, true] {
@@ -1902,7 +1902,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
-                blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
+                blend_space: mikui_graphics::BlendSpace::SrgbDirect,
             };
             let out = walk_app_tree(app.tree(), &WgpuRendererRegistry::with_defaults(), &options)
                 .expect("Checkbox row walks");
@@ -1963,7 +1963,7 @@ mod tests {
         // shadcn's light-mode pair is the *inverse* of dark mode's: a
         // near-black `primary` or`primary-foreground` reads `r < 0.15`,
         // same bound #366's own `default_theme_primary_matches_shadcn_
-        // near_white` test (in `mikui_wgpu::theme`) uses for the dark
+        // near_white` test (in `mikui_graphics::theme`) uses for the dark
         // pair's near-white half.
         assert!(
             light_tokens.primary.r < 0.15,
@@ -1983,7 +1983,7 @@ mod tests {
     /// must set its own `accent`/`accent_foreground` too, not silently
     /// inherit `WgpuTheme::default()`'s dark pair — the real-shadcn
     /// hover fill/label `ButtonVariant::Outline` resolves to
-    /// (`mikui_wgpu::theme::WgpuTheme::button_style`), same shape as
+    /// (`mikui_graphics::theme::WgpuTheme::button_style`), same shape as
     /// the `primary` test just above.
     #[test]
     fn light_theme_overrides_accent_pair_away_from_dark_default() {
@@ -2030,7 +2030,7 @@ mod tests {
     /// token values in isolation.
     #[test]
     fn light_theme_secondary_button_hover_tracks_its_own_idle_fill_not_the_raw_secondary_token() {
-        use mikui_wgpu::theme::{ButtonSize, ButtonVariant};
+        use mikui_graphics::theme::{ButtonSize, ButtonVariant};
 
         let theme = light_theme();
         assert_ne!(
@@ -2122,7 +2122,7 @@ mod tests {
     /// dark-mode values this issue found leaking into the light palette
     /// (salmon/light-red invalid borders, a too-dark focus ring — see that
     /// function's own `#517` doc comments for the full conversion math).
-    /// `crates/wgpu/src/walker.rs`'s own tests (e.g.
+    /// `crates/graphics/src/walker.rs`'s own tests (e.g.
     /// `text_field_focus_ring_tints_destructive_when_invalid`,
     /// `invalid_text_field_uses_the_destructive_stroke_color`) already
     /// cover that `primary_ring`/`destructive` correctly *propagate* to the
@@ -2230,7 +2230,7 @@ mod tests {
     /// `BlendSpace::SrgbDirect` — CSS/browser alpha compositing never
     /// linearizes, the one half of round 7's claim round 8 did NOT
     /// retract; see `BlendSpace`'s own doc for the native half that was
-    /// wrong) — not `crates/wgpu`'s own unit tests, which exercise
+    /// wrong) — not `crates/graphics`'s own unit tests, which exercise
     /// `WgpuApp`'s native `BlendSpace::Linear` path instead.
     ///
     /// These numbers are only reachable with shadcn's real, opaque
@@ -2245,16 +2245,16 @@ mod tests {
     /// pair, since that stays correct regardless of what either PR's
     /// tokens end up being. Because these inputs are fully opaque, this
     /// test cannot by itself prove `composite_over` picks the right
-    /// `BlendSpace` for a genuinely translucent input — see `mikui_wgpu`'s
+    /// `BlendSpace` for a genuinely translucent input — see `mikui_graphics`'s
     /// own `composite_over_respects_the_requested_blend_space` for a
     /// dedicated discriminator.
     #[test]
     fn disabled_default_button_on_the_page_surface_matches_shadcns_measured_pixels_in_light_theme()
     {
-        use mikui_text::BitmapTextSystem;
-        use mikui_wgpu::{
+        use mikui_graphics::{
             walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
         };
+        use mikui_text::BitmapTextSystem;
         use std::collections::HashMap;
 
         let text_system = BitmapTextSystem::new();
@@ -2339,10 +2339,10 @@ mod tests {
     #[test]
     fn disabled_default_button_bakes_byte_identical_on_native_and_browser_when_everything_is_opaque(
     ) {
-        use mikui_text::BitmapTextSystem;
-        use mikui_wgpu::{
+        use mikui_graphics::{
             walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
         };
+        use mikui_text::BitmapTextSystem;
         use std::collections::HashMap;
 
         let text_system = BitmapTextSystem::new();
@@ -2443,10 +2443,10 @@ mod tests {
     /// the browser path was already direct sRGB at every step).
     #[test]
     fn disabled_default_button_dimming_matches_the_group_opacity_formula_in_dark_theme() {
-        use mikui_text::BitmapTextSystem;
-        use mikui_wgpu::{
+        use mikui_graphics::{
             walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
         };
+        use mikui_text::BitmapTextSystem;
         use std::collections::HashMap;
 
         let text_system = BitmapTextSystem::new();
@@ -2461,7 +2461,7 @@ mod tests {
         let k = 0.5_f32;
 
         // Direct sRGB-space blend: fg_c * fg_a + bg_c * (1 - fg_a) — the
-        // same primitive `mikui_wgpu::components::blend_channel` applies
+        // same primitive `mikui_graphics::components::blend_channel` applies
         // internally, independently re-derived here since that helper
         // isn't exported.
         let blend = |fg_c: f32, fg_a: f32, bg_c: f32| -> f32 { fg_c * fg_a + bg_c * (1.0 - fg_a) };
@@ -2689,7 +2689,7 @@ mod tests {
     }
 
     /// #528 regression: the title/content rows had no explicit `text-sm`,
-    /// so `mikui-wgpu::walker::text_font_size_px` fell back to
+    /// so `mikui-graphics::walker::text_font_size_px` fell back to
     /// `TextVariant::Body`'s 16px default instead of the 14px shadcn's real
     /// `CardTitle`/`CardContent` actually render (inherited from the page's
     /// `body { font-size: 14px }`, which the canvas has no equivalent of).
@@ -2826,7 +2826,7 @@ mod tests {
     /// #374 host-side (no browser/WebGPU needed) regression coverage for
     /// the canvas-pane layout fix, the real-font fix, and the `shrink-0`
     /// fix (review round 2): walks the exact same `fixture()` shape
-    /// `canvas_demo::canvas_start` mounts through `mikui-wgpu`'s real
+    /// `canvas_demo::canvas_start` mounts through `mikui-graphics`'s real
     /// walker, with a `CompositeTextSystem` + registered face standing in
     /// for what that module builds in the browser — Lato as of #381, so
     /// this harness measures against the same font metrics the real pane
@@ -2841,12 +2841,12 @@ mod tests {
     /// one" from there.
     #[test]
     fn canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area() {
-        use mikui_text::{CompositeTextSystem, FontId};
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
-        use mikui_wgpu::{
+        use mikui_graphics::{
             rect_contains, walk_app_tree, NodeLayout, Point, Primitive, Rect, Size, WalkOptions,
             WalkOutput, WgpuRendererRegistry, WgpuTheme,
         };
+        use mikui_text::{CompositeTextSystem, FontId};
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
         use std::collections::HashMap;
 
         // Lato (Google Fonts, SIL Open Font License 1.1) — the same
@@ -2905,7 +2905,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
-                blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
+                blend_space: mikui_graphics::BlendSpace::SrgbDirect,
             };
             let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (walk_at)");
             (app, output)
@@ -2951,7 +2951,7 @@ mod tests {
         // state `CanvasApp::rebuild_and_render` (#374 review round 5) sees
         // on the very first layout pass, before it grows the `<canvas>`
         // element to this fixture's natural content height, via
-        // `mikui_wgpu::natural_content_height` (shared between that method
+        // `mikui_graphics::natural_content_height` (shared between that method
         // and this test, so this coverage guards the real code path, not
         // a copy of it) — the sanity assertion below confirms that growth
         // is actually necessary here (the natural content height really
@@ -2974,7 +2974,8 @@ mod tests {
                  degenerate height here is the #374 review round 2 \
                  regression)"
             );
-            let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
+            let natural_height =
+                mikui_graphics::natural_content_height(app.tree(), &output.layouts);
             assert!(
                 natural_height > 413.0 + 0.5,
                 "sanity: this fixture's natural content height ({natural_height}) \
@@ -3218,7 +3219,7 @@ mod tests {
 
         // Font (#374 root cause #2): every button label must survive as a
         // real Slug glyph once a font is registered, mirroring
-        // `crates/wgpu/src/walker.rs`'s own #311 guard — a fallback to
+        // `crates/graphics/src/walker.rs`'s own #311 guard — a fallback to
         // bitmap here would mean `slug_font_id` is being ignored somewhere
         // in the canvas path, exactly the bug this issue reports.
         // #434: the Card title (`font-semibold` added to `card()`'s class
@@ -3238,7 +3239,7 @@ mod tests {
             .expect("the Card title's Text primitive must be present");
         assert_eq!(
             card_title_weight,
-            mikui_wgpu::FontWeight::Bold,
+            mikui_graphics::FontWeight::Bold,
             "the Card title's `font-semibold` class must resolve to \
              FontWeight::Bold on its Text primitive"
         );
@@ -3258,12 +3259,12 @@ mod tests {
             .expect("the Cancel button's Text primitive must be present");
         assert_eq!(
             cancel_button_weight,
-            mikui_wgpu::FontWeight::Medium,
+            mikui_graphics::FontWeight::Medium,
             "a themed Button's label must resolve to FontWeight::Medium"
         );
 
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-        let expanded = mikui_wgpu::slug_text::expand_slug_text(
+        let expanded = mikui_graphics::slug_text::expand_slug_text(
             &output.scene.primitives,
             Some(font_id),
             Some(bold_font_id),
@@ -3311,7 +3312,7 @@ mod tests {
     /// different from it once `measure_custom`'s `"badge"` arm reserves
     /// each badge's own real-glyph-measured content box instead (same
     /// fix `measure_custom_sizes_a_badge_to_its_own_real_label_width`,
-    /// `crates/wgpu/src/walker.rs`, covers at the `measure_custom` layer
+    /// `crates/graphics/src/walker.rs`, covers at the `measure_custom` layer
     /// directly). Walks the real `badges(false)` fixture at the same
     /// 1265px canvas viewport width
     /// `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
@@ -3323,10 +3324,10 @@ mod tests {
     /// vacuously at a wide-enough viewport even with the pre-#654 boxes.
     #[test]
     fn badges_row_fits_on_one_line_narrower_than_the_old_fixed_width_total() {
-        use mikui_text::BitmapTextSystem;
-        use mikui_wgpu::{
+        use mikui_graphics::{
             walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
         };
+        use mikui_text::BitmapTextSystem;
         use std::collections::HashMap;
 
         let text_system = BitmapTextSystem::new();
@@ -3356,8 +3357,8 @@ mod tests {
         let padding = options
             .theme
             .badge_style(
-                mikui_wgpu::theme::BadgeVariant::Default,
-                mikui_wgpu::theme::BadgeSize::Default,
+                mikui_graphics::theme::BadgeVariant::Default,
+                mikui_graphics::theme::BadgeSize::Default,
             )
             .padding;
         let badge_labels: Vec<_> = out
@@ -3508,14 +3509,14 @@ mod tests {
     /// above there is a principled DOM-sourced target height to match.
     /// `crate::components::SEGMENTED_SELECT_HEIGHT_PX`'s pre-fix `32.0` had
     /// no CSS source at all; this issue's fix corrects it to `36.0`
-    /// (`2.25rem`) — see `crates/wgpu/src/components/segmented_select.rs`'s
+    /// (`2.25rem`) — see `crates/graphics/src/components/segmented_select.rs`'s
     /// `DEFAULT_HEIGHT_PX` doc comment for the same derivation.
     #[test]
     fn canvas_walker_row_heights_match_the_dom_panes_css_recipe_or_a_documented_gap() {
-        use mikui_text::CompositeTextSystem;
-        use mikui_wgpu::{
+        use mikui_graphics::{
             walk_app_tree, NodeLayout, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
         };
+        use mikui_text::CompositeTextSystem;
         use std::collections::HashMap;
 
         const LATO: &[u8] =
@@ -3562,7 +3563,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
-            blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
+            blend_space: mikui_graphics::BlendSpace::SrgbDirect,
         };
         let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (#525 diag)");
 
@@ -3700,7 +3701,7 @@ mod tests {
         // 212 = 1699. The #271 menu-triggers row adds 36px plus its
         // 24px top margin. The #274 Table adds its own 100px height and
         // 24px top margin, and the #582 rows add 968px including their margins.
-        let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
+        let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
             (natural_height - 2851.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
@@ -3723,11 +3724,11 @@ mod tests {
     /// `screenshots/webgpu-scroll-area-414-{before,after}.png`.
     #[test]
     fn scroll_area_box_and_scrollbar_track_are_320px_wide_not_full_canvas_width() {
-        use mikui_text::CompositeTextSystem;
-        use mikui_wgpu::{
+        use mikui_graphics::{
             walk_app_tree, BlendSpace, NodeLayout, Primitive, Size, WalkOptions,
             WgpuRendererRegistry, WgpuTheme,
         };
+        use mikui_text::CompositeTextSystem;
         use std::collections::HashMap;
 
         const ABEL: &[u8] =
