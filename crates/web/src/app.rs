@@ -123,7 +123,7 @@ impl WebApp {
             renderer: WebRenderer::new(root_id)?,
             // #550: the actual default (when nothing's been saved to
             // `localStorage` yet) must be `Light`, matching shadcn's own
-            // `:root`-first convention and `mikui-wgpu`'s own default flip
+            // `:root`-first convention and `mikui-graphics`'s own default flip
             // (#549) — `System` here meant a brand-new app on a dark-OS
             // machine added the `.dark` body class unconditionally,
             // making styles.css's light-palette fallback literals (this

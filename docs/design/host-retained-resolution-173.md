@@ -108,7 +108,7 @@ Locked local validation:
 - Python separately passed tests (27), build and strict all-target Clippy
   with `--no-default-features --features parity-test,console`, Python
   3.14.3. Extension-module packaging was not tested.
-- `mikui-wgpu --no-default-features` passed tests (1,273 passed, four
+- `mikui-graphics --no-default-features` passed tests (1,273 passed, four
   ignored), build and strict all-target Clippy.
 - Host tests, all-target builds and strict all-target Clippy passed with
   `--features resolution-probe`, with `--no-default-features --features

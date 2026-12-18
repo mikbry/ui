@@ -894,8 +894,8 @@
         // are *not* re-driven here — they need exact on-screen button
         // coordinates (device-pixel-ratio-scaled, same conversion
         // `wire_listeners` itself applies) this fixture has no simple way
-        // to recompute; `mikui-wgpu`'s own native test suite
-        // (`crates/wgpu/src/confirm_dialog.rs`) already covers that
+        // to recompute; `mikui-graphics`'s own native test suite
+        // (`crates/graphics/src/confirm_dialog.rs`) already covers that
         // pointer-geometry math (and the equivalent press/Escape/release
         // straddle for a pointer gesture) directly against the same
         // `ConfirmDialogController` this canvas path owns, and this check

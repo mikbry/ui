@@ -1,11 +1,11 @@
 //! Shared animation timing, easing curves, and reduced-motion preference.
 //!
 //! Before this module, the only animation-capable primitive in the whole
-//! workspace was `mikui-wgpu`'s `DotAnimation` — a closed enum of named,
+//! workspace was `mikui-graphics`'s `DotAnimation` — a closed enum of named,
 //! GPU-shader-driven *looping* patterns, unrelated to "animate from A to B
 //! over N ms". The caret-blink timer (#351) *was* exactly this kind of
 //! primitive in miniature (an anchor instant + pure phase functions), but
-//! it lived bespoke inside `mikui-wgpu::app` only, which is why
+//! it lived bespoke inside `mikui-graphics::app` only, which is why
 //! `mikui-web`'s wasm canvas never got a blink timer at all (#444) — there
 //! was nothing backend-neutral to port it onto.
 //!
@@ -37,7 +37,7 @@
 //! panics on `wasm32-unknown-unknown`, and `mikui-runtime` has no wasm-safe
 //! clock of its own (nor should it gain one — that's backend-specific
 //! glue, not a portable contract). Every backend already owns a working
-//! clock (`mikui-wgpu`: `std::time::Instant`; `mikui-web`: `Performance::
+//! clock (`mikui-graphics`: `std::time::Instant`; `mikui-web`: `Performance::
 //! now()`), so [`advance`] takes the one thing both clocks can produce —
 //! `elapsed: Duration` since the animation's own anchor — and does the
 //! pure phase math. Each backend keeps its own anchor (an `Instant` or an
@@ -247,7 +247,7 @@ fn advance_unrestricted(elapsed: Duration, animation: &Animation) -> (f32, bool)
 }
 
 /// Caret blink half-period in milliseconds (#425, generalizing #351's own
-/// `mikui_wgpu::app::CARET_BLINK_HALF_PERIOD_MS`) — the ~500ms a desktop
+/// `mikui_graphics::app::CARET_BLINK_HALF_PERIOD_MS`) — the ~500ms a desktop
 /// text caret sits in each phase (the common Windows/macOS/GTK default
 /// range). Shared here so [`caret_blink`] and every backend's own wake-
 /// scheduling math agree by construction, rather than by two independently

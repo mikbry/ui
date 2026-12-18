@@ -100,9 +100,9 @@ use std::sync::mpsc;
 
 use mikui_core::components::{Button, Mikui, Text};
 use mikui_runtime::{AppTree, NodeKind, RuntimeCtx, RuntimeSignal};
-use mikui_wgpu::app::WgpuApp;
-use mikui_wgpu::bridge::WgpuRendererRegistry;
-use mikui_wgpu::types::Primitive;
+use mikui_graphics::app::WgpuApp;
+use mikui_graphics::bridge::WgpuRendererRegistry;
+use mikui_graphics::types::Primitive;
 
 fn scene_has_text(app: &WgpuApp, expected: &str) -> bool {
     app.scene().primitives.iter().any(|primitive| {
@@ -197,8 +197,8 @@ Use the local preflight environment (stable toolchain, writable temporary and
 target directories, bounded build jobs). Representative focused commands:
 
 ```bash
-cargo test --locked -p mikui-wgpu update_frame_
-cargo test --locked -p mikui-wgpu cached_walk_after_a_partial_reorder_reuses_the_rows_that_did_not_move
+cargo test --locked -p mikui-graphics update_frame_
+cargo test --locked -p mikui-graphics cached_walk_after_a_partial_reorder_reuses_the_rows_that_did_not_move
 cargo test --locked -p mikui-console reordering_sibling_scroll_areas_preserves_each_areas_own_page_and_focus
 cargo test --locked -p mikui-console activate_selected_routes_a_remote_action_through_the_installed_hook
 ```

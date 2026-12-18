@@ -49,7 +49,7 @@ def matrix():
         suite(package + "-features", ["-p", package, "--all-features"])
     for package in ["atoms-on-wgpu", "text", "vector-showcase", "host-embed-wgpu"]:
         suite(package + "-bitmap", ["-p", package, "--no-default-features"])
-    suite("mikui-wgpu-bitmap", ["-p", "mikui-wgpu", "--no-default-features", "--features", "winit"])
+    suite("mikui-graphics-bitmap", ["-p", "mikui-graphics", "--no-default-features", "--features", "winit"])
     suite("appkit-text-only", ["-p", "appkit-surface-probe", "--no-default-features"])
     suite("native-bitmap", ["-p", "native-showcase", "--no-default-features", "--features", "wgpu"])
     for package in ["atoms-on-wgpu", "text", "vector-showcase"]:
@@ -64,8 +64,8 @@ def matrix():
         suite(package + "-" + str(selection).replace(",", "-"), args)
     # Vulkan-only GPU tests need their dedicated runner; compile them on this host.
     steps += [
-        ("wgpu-all-compile", ["cargo", "test", "-p", "mikui-wgpu", "--all-features", "--no-run", "--locked"]),
-        ("wgpu-all-clippy", ["cargo", "clippy", "-p", "mikui-wgpu", "--all-features", "--all-targets", "--locked", "--", "-D", "warnings"]),
+        ("wgpu-all-compile", ["cargo", "test", "-p", "mikui-graphics", "--all-features", "--no-run", "--locked"]),
+        ("wgpu-all-clippy", ["cargo", "clippy", "-p", "mikui-graphics", "--all-features", "--all-targets", "--locked", "--", "-D", "warnings"]),
         ("python-parity", ["cargo", "test", "-p", "mikui-py", "--no-default-features", "--features", "parity-test,console", "--locked"]),
         ("diff", ["git", "diff", "--check"]),
     ]

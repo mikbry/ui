@@ -65,7 +65,7 @@ pub struct ConsoleButton {
     pub variant: ButtonVariant,
     pub on_press: Option<ActionId>,
     pub style: ResolvedStyle,
-    /// #245: folded in alongside `mikui-wgpu`/`mikui-web` — a disabled
+    /// #245: folded in alongside `mikui-graphics`/`mikui-web` — a disabled
     /// button's row still renders (dimmed, see `high_level::button_styled_
     /// content`) but [`Selectable::on_activate`] refuses to hand back its
     /// action, the terminal's equivalent of "no hit rect"/"no onclick".
@@ -341,7 +341,7 @@ pub fn select_hover_card(tree: &mut AppTree, selected: Option<NodeId>) -> bool {
 /// here, same reason that struct's own doc gives. `highlighted`
 /// identifies Cancel (`0`) or Action (`1`) — see `AlertDialog`'s own
 /// trigger-prop doc for why the console needs this at all when
-/// `mikui-wgpu` doesn't (no real per-`NodeId` Tab focus here).
+/// `mikui-graphics` doesn't (no real per-`NodeId` Tab focus here).
 #[derive(Clone, Debug)]
 pub struct ConsoleAlertDialogTrigger {
     pub node: NodeId,
@@ -869,7 +869,7 @@ pub enum Line {
     /// A `Select` row (#581), referencing its [`Selectable::Select`] in
     /// the same unified cursor space — see [`ConsoleSelect`]'s own doc
     /// for why this backend's `Select` never actually opens a disclosure
-    /// list, unlike `mikui-wgpu`/`mikui-web`'s own renderers for it.
+    /// list, unlike `mikui-graphics`/`mikui-web`'s own renderers for it.
     Select(usize),
     /// One focusable field. Its result window overlays adjacent rows.
     Combobox(usize),
@@ -894,7 +894,7 @@ pub enum Line {
     /// as a filled/stroked rect. Everything between a `CardTop` and its
     /// matching `CardBottom` is the card's flattened children, unindented
     /// — the terminal has no nested-box model, so the border is the only
-    /// visual cue, same spirit as `mikui-wgpu`'s pre-#270 `bg-card`
+    /// visual cue, same spirit as `mikui-graphics`'s pre-#270 `bg-card`
     /// class-driven tint being the only cue there before a real `Card`
     /// node existed.
     CardTop,
@@ -936,7 +936,7 @@ pub enum Line {
     },
     /// Console-native rendering of a `"badge"` `NodeKind::Custom` node
     /// (#580) — `mikui_core::components::Badge` lowers to the exact same
-    /// schema `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+    /// schema `mikui_graphics::bridge::builtins::BadgeRenderer` already parses
     /// (#192); this is `mikui-console`'s half of finishing it to 3/3
     /// backends. Non-interactive (no `Selectable` entry, same as
     /// `Line::Image`) — a badge carries no focus/activation state. `size`
@@ -1010,13 +1010,13 @@ pub enum Line {
     TableFooterRow(String),
     /// A full-width horizontal rule separating a `Table`'s header from its
     /// body (#274) — the console's own native primitive for the border
-    /// `mikui-wgpu`'s `render_table_row` paints and `mikui-web`'s
+    /// `mikui-graphics`'s `render_table_row` paints and `mikui-web`'s
     /// `<thead>`'s `[&_tr]:border-b` CSS rule draws.
     TableRule(String),
 }
 
 /// Visual flavour of a [`Line::Badge`] row — mirrors
-/// `mikui_wgpu::theme::BadgeVariant` one-for-one (see
+/// `mikui_graphics::theme::BadgeVariant` one-for-one (see
 /// `mikui_core::components::BadgeVariant`'s own doc for why every backend
 /// gets its own copy of this enum rather than a shared one).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1032,7 +1032,7 @@ pub enum ConsoleBadgeVariant {
 /// Parse a `"badge"` node's `variant` prop string into a
 /// [`ConsoleBadgeVariant`], falling back to `Default` for an absent or
 /// unrecognized value — mirrors
-/// `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback exactly.
+/// `mikui_graphics::bridge::builtins::badge_variant`'s own fallback exactly.
 fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
     match s.unwrap_or("default") {
         "destructive" => ConsoleBadgeVariant::Destructive,
@@ -1045,7 +1045,7 @@ fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
 }
 
 /// The console's view of a `ScrollArea`'s live scroll state (#337, extended
-/// per-area by #345) — host-side, never tree data, same as `mikui-wgpu`'s
+/// per-area by #345) — host-side, never tree data, same as `mikui-graphics`'s
 /// own `HashMap<NodeId, f32>` scroll offsets (see `NodeKind::ScrollArea`'s
 /// doc comment).
 ///
@@ -1110,7 +1110,7 @@ impl ScrollWindow<'_> {
 pub struct ScrollStats {
     /// The largest `total_pages` any one top-level `ScrollArea` reported,
     /// `1` if the tree had none — what a single-area caller clamps its
-    /// stored [`ScrollWindow::page`] against, mirroring `mikui-wgpu`'s own
+    /// stored [`ScrollWindow::page`] against, mirroring `mikui-graphics`'s own
     /// post-layout scroll-offset clamp. See `total_pages_per_area` for the
     /// per-area equivalent a multi-area caller (#345) needs instead.
     pub max_total_pages: usize,
@@ -1516,8 +1516,8 @@ fn required_field_label(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
 /// `Text`/`Image` descendants too, not just a child that happens to carry
 /// its own `set_opacity` call. Multiplying (not just comparing) composes
 /// correctly across nested transformed ancestors, mirroring
-/// `ActiveTransform::compose_local`'s own opacity multiply in `mikui-wgpu`.
-#[allow(clippy::too_many_arguments)] // #345 added `area_id`; every argument is load-bearing walk state, same escape hatch as `mikui_wgpu::walker::render_view`/`components::button`.
+/// `ActiveTransform::compose_local`'s own opacity multiply in `mikui-graphics`.
+#[allow(clippy::too_many_arguments)] // #345 added `area_id`; every argument is load-bearing walk state, same escape hatch as `mikui_graphics::walker::render_view`/`components::button`.
 fn walk_children(
     tree: &AppTree,
     children: &[mikui_runtime::NodeId],
@@ -2496,7 +2496,7 @@ fn walk_children(
 /// no-nested-box-model view, so "doesn't additionally paginate" is a
 /// natural reading of that for a `ScrollArea` inside another one's window,
 /// not a workaround.
-#[allow(clippy::too_many_arguments)] // #345 review follow-up added `area_id`; every argument is load-bearing walk state, same escape hatch as `walk_children`/`mikui_wgpu::walker::render_view`.
+#[allow(clippy::too_many_arguments)] // #345 review follow-up added `area_id`; every argument is load-bearing walk state, same escape hatch as `walk_children`/`mikui_graphics::walker::render_view`.
 fn push_scroll_area_lines(
     tree: &AppTree,
     children: &[mikui_runtime::NodeId],
@@ -2935,7 +2935,7 @@ fn push_breadcrumb_line(
 
 /// Separates adjacent column cells in a formatted `Table` row — a plain
 /// 3-column-wide box-drawing gap, the console's own native primitive for
-/// the border `mikui-wgpu`/`mikui-web` paint between cells.
+/// the border `mikui-graphics`/`mikui-web` paint between cells.
 const TABLE_COLUMN_SEPARATOR: &str = " │ ";
 
 /// Flatten a `Table` node (#274) into width-fitted `Line::Table*Row`/
@@ -2945,7 +2945,7 @@ const TABLE_COLUMN_SEPARATOR: &str = " │ ";
 /// at all (it has no nested-box model to lay out in the first place — see
 /// this module's own doc), so column widths here are computed entirely
 /// from scratch, against the real terminal character width, rather than
-/// reusing any `mikui-layout` result — unlike `mikui-wgpu`/`mikui-web`,
+/// reusing any `mikui-layout` result — unlike `mikui-graphics`/`mikui-web`,
 /// which both read a `Table`'s already-negotiated column widths straight
 /// out of `mikui_layout::flex::layout_table` (#274 review round 3; see
 /// `mikui-core`'s `Table` doc comment). Column *alignment* across header/
@@ -3066,7 +3066,7 @@ fn push_table_lines(
     // negotiation (widest-content-per-column, then shrink the widest
     // column one unit at a time); it now starts from `mikui_layout::
     // table_column_widths`, the exact same column-width algorithm
-    // `mikui-wgpu` gets for free out of `compute_layout`'s own `layout_
+    // `mikui-graphics` gets for free out of `compute_layout`'s own `layout_
     // table` arm, with `ConsoleMeasure` standing in for a real
     // glyph-shaping measurer and `COLUMN_PX` as the pixels-per-terminal-
     // column unit (see `crate::measure`'s own doc for why both exist and
@@ -4098,7 +4098,7 @@ mod tests {
     fn walk_tree_cascades_a_views_opacity_to_its_text_and_image_descendants() {
         // Review follow-up: opacity set on an ancestor `View` must dim its
         // descendant `Text`/`Image` rows too, not just a node that calls
-        // `set_opacity` on itself directly — matching the way `mikui-wgpu`/
+        // `set_opacity` on itself directly — matching the way `mikui-graphics`/
         // `mikui-web` composite a transformed subtree's opacity across its
         // whole descendant chain, not just the node that set it.
         let mut app = Mikui::new().child(View::new().child(Text::new("hp: 10")).child(
@@ -4315,7 +4315,7 @@ mod tests {
         // #582: `mikui_core::components::command::set_query`'s own
         // `AppTree::set_class` writes must actually make a filtered-out
         // item disappear from this backend's selectable list too, not
-        // just `mikui-wgpu`'s/`mikui-layout`'s — this is the regression
+        // just `mikui-graphics`'s/`mikui-layout`'s — this is the regression
         // `walk_tree_skips_a_node_classed_hidden` above exists for,
         // exercised through `Command`'s own real filter path instead of
         // a bare `set_class` call.
@@ -4352,7 +4352,7 @@ mod tests {
         // #582: `Command`'s own live-filter mechanism (and any future
         // show/hide-in-place component) works by calling `AppTree::
         // set_class(id, "hidden")` on a built-in node after construction
-        // — `mikui-layout`/`mikui-wgpu` already drop such a node from
+        // — `mikui-layout`/`mikui-graphics` already drop such a node from
         // flow/paint/hit-testing (`walker.rs`'s own `node.resolved.
         // at_viewport(...).hidden` check); this is the console-side half
         // of that same contract.
@@ -4708,7 +4708,7 @@ mod tests {
 
     #[test]
     fn badge_with_an_unrecognized_variant_falls_back_to_default() {
-        // Mirrors `mikui_wgpu::bridge::builtins::badge_variant`'s own
+        // Mirrors `mikui_graphics::bridge::builtins::badge_variant`'s own
         // fallback for a malformed/legacy prop value.
         let mut layout = Vec::new();
         push_badge_line(
@@ -6567,7 +6567,7 @@ mod tests {
         // from cell *content*, with no concept of `flex-1`/`w-*`/
         // `shrink-0` at all, so a `flex-1` column never grew past its own
         // tiny content width the way the exact same tree already does on
-        // `mikui-wgpu` (and now, via `mikui_layout::table_column_widths`,
+        // `mikui-graphics` (and now, via `mikui_layout::table_column_widths`,
         // here too). Two columns: a one-character `flex-1` cell and a
         // fixed `w-10` (40px = 5 columns at this crate's 8px/column
         // scale) cell, in a terminal wide enough that the `flex-1`

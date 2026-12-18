@@ -2,7 +2,7 @@
 use super::super::ax::Document;
 use super::{children, Id, Retained, Surface};
 use mikui_core::components::LowerToTree;
-use mikui_wgpu::app::AppKitAccessibility;
+use mikui_graphics::app::AppKitAccessibility;
 
 pub(super) fn exercise(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &mut Surface<'_>) {
     let mut route = None;

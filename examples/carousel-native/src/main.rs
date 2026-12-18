@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use carousel_native::Recipe;
-use mikui_wgpu::{Point, WgpuApp};
+use mikui_graphics::{Point, WgpuApp};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, WindowEvent},

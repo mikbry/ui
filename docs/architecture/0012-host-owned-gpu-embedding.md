@@ -15,7 +15,7 @@ itself: a host-owned GPU and frame mode distinct from the existing
 winit-`ApplicationHandler`-owned "standalone" shell ([ADR 0004](0004-mkui-wgpu-2d-hud-pipeline-port.md),
 [ADR 0006](0006-wgpu-declarative-bridge.md)).
 
-[`Renderer`](../../crates/wgpu/src/render/mod.rs) creates its own
+[`Renderer`](../../crates/graphics/src/render/mod.rs) creates its own
 `wgpu::Instance`, requests its own adapter / device / queue, negotiates its
 own `Surface` from an `Arc<winit::window::Window>`, and owns the per-frame
 command encoder, submission, and present call end-to-end. A host engine
@@ -37,7 +37,7 @@ discipline to the top of the stack — `mkui-wgpu` itself, when a host (not
 
 ## Decision
 
-Add [`EmbeddedRenderer`](../../crates/wgpu/src/render/embedded.rs) as a
+Add [`EmbeddedRenderer`](../../crates/graphics/src/render/embedded.rs) as a
 second, parallel entry point alongside [`Renderer`] + [`WgpuApp`]'s
 `ApplicationHandler` shell. The existing winit-owned path is unchanged and
 stays the documented path for apps that don't embed in a host.
@@ -113,7 +113,7 @@ stays the documented path for apps that don't embed in a host.
   harness — satisfying the #173 tracker's cross-cutting "Linux/Vulkan stays
   viable" constraint for this issue.
 - A disabled `Button` dims toward its real backdrop (#506) by resolving
-  `mikui_wgpu::walker::WalkOptions::root_backdrop` — but this renderer never
+  `mikui_graphics::walker::WalkOptions::root_backdrop` — but this renderer never
   clears the host's frame (`wgpu::LoadOp::Load`, never `Clear`; see
   `crates/web/src/canvas.rs`'s own `WalkOptions` construction), so for a
   `Button` sitting directly on the host's own page content (no ancestor
@@ -165,5 +165,5 @@ stays the documented path for apps that don't embed in a host.
   is separable, deferrable scope, not a prerequisite for the contract to be
   correct.
 
-[`Renderer`]: ../../crates/wgpu/src/render/mod.rs
-[`WgpuApp`]: ../../crates/wgpu/src/app.rs
+[`Renderer`]: ../../crates/graphics/src/render/mod.rs
+[`WgpuApp`]: ../../crates/graphics/src/app.rs

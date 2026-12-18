@@ -10,8 +10,8 @@ fn main() {
 #[cfg(feature = "offscreen")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use mikui_core::components::{AspectRatio, Mikui, Text, View};
+    use mikui_graphics::{BlendSpace, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme};
     use mikui_text::BitmapTextSystem;
-    use mikui_wgpu::{BlendSpace, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme};
 
     let mut column = View::new().class("flex flex-col gap-4");
     for constraint in ["w-40", "w-20"] {
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let app = Mikui::new().child(column);
     let text = BitmapTextSystem::new();
-    let out = mikui_wgpu::walk_app_tree(
+    let out = mikui_graphics::walk_app_tree(
         app.tree(),
         &WgpuRendererRegistry::with_defaults(),
         &WalkOptions {
@@ -49,9 +49,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
     let offscreen =
-        mikui_wgpu::OffscreenRenderer::with_backends(wgpu::Backends::PRIMARY, 320, 1000)?;
+        mikui_graphics::OffscreenRenderer::with_backends(wgpu::Backends::PRIMARY, 320, 1000)?;
     eprintln!("Aspect Ratio adapter: {:?}", offscreen.adapter_info());
-    let pixels = mikui_wgpu::capture_scene_rgba(&offscreen, &out.scene, &text, None)?;
+    let pixels = mikui_graphics::capture_scene_rgba(&offscreen, &out.scene, &text, None)?;
     let sample = |x: usize, y: usize| &pixels[(y * 320 + x) * 4..(y * 320 + x + 1) * 4];
     let mut frames = 0;
     for layout in &out.layouts {

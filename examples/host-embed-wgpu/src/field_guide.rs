@@ -3,11 +3,11 @@ use std::num::NonZeroU32;
 
 use mikui_core::headless::MenuList;
 use mikui_core::input::{NavigationDelegate, NavigationIntent, Routed};
-use mikui_runtime::WindowedRows;
-use mikui_wgpu::components::{label, scroll_area};
-use mikui_wgpu::{
+use mikui_graphics::components::{label, scroll_area};
+use mikui_graphics::{
     Color, CornerRadii, Point, Quad, Rect, Scene, ScrollState, Size, TextVariant, WgpuTheme,
 };
+use mikui_runtime::WindowedRows;
 
 pub const ENTRIES: [(&str, &str); 16] = [
     (
@@ -213,7 +213,7 @@ impl FieldGuide {
             }
             label(
                 scene,
-                focus.inset(mikui_wgpu::Insets::all(8.0)),
+                focus.inset(mikui_graphics::Insets::all(8.0)),
                 self.detail_menu.items()[0].label(),
                 theme.body_style(),
             );

@@ -6,7 +6,7 @@
 //! [`mikui_core::headless`] with DOM construction and event wiring.
 //!
 //! This module is the web counterpart of `mikui_console::components` and
-//! `mikui_wgpu::components` — backend-specific component scaffolding that
+//! `mikui_graphics::components` — backend-specific component scaffolding that
 //! sits above [`mikui_core`] and below the high-level [`crate::Mikui`]
 //! orchestrator.
 

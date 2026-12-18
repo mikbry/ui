@@ -7,7 +7,7 @@ license.workspace = true
 
 [features]
 # Slug promoted to the default text-rendering lane (#311, making #285's
-# `mikui-wgpu`-level default an explicit, designed default through the
+# `mikui-graphics`-level default an explicit, designed default through the
 # declarative bridge instead of an accidental one — this crate previously
 # had no `[features]` table at all): a plain `cargo run -p native-showcase
 # --release` renders Button/Card text through the Slug lane with no extra
@@ -23,7 +23,7 @@ macos-winit = [
     "mikui/macos-winit",
     "dep:dropdown-native",
     "dep:winit",
-    "mikui-wgpu/winit",
+    "mikui-graphics/winit",
 ]
 
 [dependencies]
@@ -53,7 +53,7 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 # re-exports everything in `mikui_core::prelude` *except* `platform`
 # (deliberately: implementing it is a host/app decision, not something a
 # showcase needs by default), so this example depends on `mikui-core`
-# directly, same as `mikui-wgpu`/`mikui-web` already do.
+# directly, same as `mikui-graphics`/`mikui-web` already do.
 mikui-core = { path = "../../crates/core" }
 showcase-common = { path = "../showcase-common", default-features = false }
 # Real OS clipboard for the `TextField`s in this showcase's Ctrl/Cmd+C/X/V
@@ -63,7 +63,7 @@ showcase-common = { path = "../showcase-common", default-features = false }
 # `default-features = false` drops arboard's optional image-clipboard
 # support (and the `image` crate it would pull in) — this showcase only
 # ever copies/pastes `TextField` text, never image data. Scoped to this
-# example, not `mikui-wgpu` itself — a real clipboard is a host/app
+# example, not `mikui-graphics` itself — a real clipboard is a host/app
 # decision (see `mikui_core::platform::PlatformHost`'s own module doc).
 arboard = { version = "3.7", default-features = false }
 
@@ -71,12 +71,12 @@ arboard = { version = "3.7", default-features = false }
 # owned AppKit host is the default and winit is the `macos-winit` opt-in.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 dropdown-native = { path = "../dropdown-native", default-features = false }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["winit"] }
 winit = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dropdown-native = { path = "../dropdown-native", default-features = false, optional = true }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["appkit-host"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["appkit-host"] }
 winit = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -333,7 +333,7 @@ mod tests {
     // compare pattern (the two tests above) is also exercised through the
     // shared harness — proving its `Oracle`/`Report`/`KnownGaps` types fit a
     // real pinned external oracle (`tokens.css`), not only
-    // `mikui-wgpu::conformance`'s own extraction coverage (see that crate's
+    // `mikui-graphics::conformance`'s own extraction coverage (see that crate's
     // `tests/conformance_known_gaps.rs`).
 
     #[test]

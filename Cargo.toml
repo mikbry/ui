@@ -10,7 +10,7 @@ members = [
     "crates/vector2d",         # Backend-neutral 2D paths/curves + Slug glyph encoder (Sprint 7)
     "crates/vector2d-wgpu",      # Native WGPU adapter for Slug glyph blobs (Sprint 7, #66)
     "crates/vector2d-svg",      # Sanitized-subset SVG parser + mikui-vector2d lowering (#201)
-    "crates/wgpu",             # WGPU-facing scene primitives and declarative builders
+    "crates/graphics",             # WGPU-facing scene primitives and declarative builders
     "crates/conformance",      # Shared pin-oracle/extract/gen-tests/track-gaps harness (#591)
     "crates/hud",              # Second-class, host-reusable HUD plumbing (ADR 0013, #290)
     "crates/native",           # Native OS menu bar + tray icon, macOS first (#555)
@@ -76,7 +76,7 @@ default-members = [
     "crates/a11y",
     "crates/vector2d",
     "crates/vector2d-svg",
-    "crates/wgpu",
+    "crates/graphics",
     "crates/conformance",
     "crates/hud",
     "crates/native",
@@ -130,7 +130,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 # Image decode (mikui-core's `Image` component, #196). `png` was previously
-# only an `mikui-wgpu` dev-dependency (golden-image comparison in tests);
+# only an `mikui-graphics` dev-dependency (golden-image comparison in tests);
 # it is pinned to the same version here. `image-webp` is the image-rs
 # project's own pure-Rust WebP decoder — no `unsafe`, same vetted lineage as
 # `png`. Deliberately narrow: no general multi-format decoder (`image`), no
@@ -138,7 +138,7 @@ serde_json = "1.0"
 png = "0.17.16"
 image-webp = "0.2"
 
-# Native rendering (mikui-wgpu)
+# Native rendering (mikui-graphics)
 wgpu = "30.0.1"
 winit = "0.30.12"
 bytemuck = { version = "1.25.0", features = ["derive"] }

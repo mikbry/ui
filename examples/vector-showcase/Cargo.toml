@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-mikui-wgpu = { path = "../../crates/wgpu" }
+mikui-graphics = { path = "../../crates/graphics" }
 # Path-construction types for the vector column (`VectorPath`/`Stroke`/
 # `PathCommand`). Optional: a feature-off build never names a vector type,
 # matching the `slug`-off fallback's zero-API-break contract.
@@ -19,15 +19,15 @@ winit = { workspace = true, optional = true }
 [features]
 # Sprint 8 Wave 2 (#143): draws the right-hand column through
 # `Primitive::VectorPath` (#139) instead of falling back to the left
-# column's triangulated `Quad`. Forwards to `mikui-wgpu`'s own `slug`
+# column's triangulated `Quad`. Forwards to `mikui-graphics`'s own `slug`
 # feature (#66), which is what actually gates `PlacedVectorPath` + the Slug
 # coverage pipeline this example draws through.
 slug = [
-    "mikui-wgpu/slug",
+    "mikui-graphics/slug",
     "dep:mikui-vector2d",
     "dep:mikui-vector2d-svg",
     "dep:mikui-vector2d-wgpu",
     "dep:wgpu",
     "dep:winit",
 ]
-gpu-tests = ["slug", "mikui-wgpu/offscreen"]
+gpu-tests = ["slug", "mikui-graphics/offscreen"]

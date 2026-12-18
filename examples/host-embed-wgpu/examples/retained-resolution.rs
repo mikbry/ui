@@ -4,11 +4,11 @@
 //! No window, surface, input simulation, private renderer API or GPU-test harness.
 
 use mikui_core::components::Mikui;
-use mikui_runtime::{AppTree, TextVariant};
-use mikui_wgpu::{
+use mikui_graphics::{
     Color, EmbeddedColorSpace, EmbeddedRenderer, Point, Primitive, Rect, Size, WgpuApp,
     WgpuRendererRegistry, WgpuTheme,
 };
+use mikui_runtime::{AppTree, TextVariant};
 mod support;
 
 use std::path::Path;

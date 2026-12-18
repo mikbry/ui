@@ -35,7 +35,7 @@ pub(super) struct Proof {
 }
 
 impl Proof {
-    pub(super) fn new(entry: &Entry, app: &mikui_wgpu::WgpuApp) -> Self {
+    pub(super) fn new(entry: &Entry, app: &mikui_graphics::WgpuApp) -> Self {
         assert!(matches!(
             entry.id,
             "button" | "typography" | "combobox" | "popover" | "slider"

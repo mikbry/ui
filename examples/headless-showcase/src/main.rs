@@ -1,8 +1,8 @@
 use mikui_core::headless::{
     KeyboardInteractable, SegmentedSelectBuilder, SliderBuilder, ToggleBuilder,
 };
-use mikui_wgpu::components::{badge, dot, segmented_select, slider_with_label, toggle};
-use mikui_wgpu::prelude::*;
+use mikui_graphics::components::{badge, dot, segmented_select, slider_with_label, toggle};
+use mikui_graphics::prelude::*;
 
 fn main() {
     // ---- Headless toggle (existing demo) ------------------------------
@@ -141,12 +141,12 @@ fn main() {
     let quad_count = scene
         .primitives
         .iter()
-        .filter(|p| matches!(p, mikui_wgpu::Primitive::Quad(_)))
+        .filter(|p| matches!(p, mikui_graphics::Primitive::Quad(_)))
         .count();
     let text_count = scene
         .primitives
         .iter()
-        .filter(|p| matches!(p, mikui_wgpu::Primitive::Text(_)))
+        .filter(|p| matches!(p, mikui_graphics::Primitive::Text(_)))
         .count();
     println!("Scene primitives: {} total", scene.primitives.len());
     println!("  Quads:      {quad_count}");

@@ -1194,6 +1194,7 @@ breaking changes can land on minor bumps).
   property today, not just this one).
 
 ### Changed
+- The crate `mikui-wgpu` is renamed `mikui-graphics` (folder `crates/graphics`, library `mikui_graphics`). The `wgpu` feature of `mikui` keeps its name. (#1179)
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
   and now backs `Component::id()` directly (#564).** `Component::id()`
   was dead code — its default returns `None` and nothing overrode it — so

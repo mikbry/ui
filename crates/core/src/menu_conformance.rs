@@ -28,7 +28,7 @@
 //! This is deliberately *not* `#[cfg(test)]`: a `cfg(test)` item is
 //! invisible outside the crate that declares it, and each backend's own
 //! `MenuHarness` adapter + the call to `run_menu_conformance` live in
-//! `mikui-wgpu`/`mikui-web`/`mikui-console`, not here.
+//! `mikui-graphics`/`mikui-web`/`mikui-console`, not here.
 
 use crate::input::Key;
 

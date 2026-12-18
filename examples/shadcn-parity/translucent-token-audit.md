@@ -109,7 +109,7 @@ node examples/shadcn-parity/audit-translucent.mjs > /tmp/translucent-dom.json
 
 # Linux with Vulkan/Lavapipe; unavailable adapters fail rather than skip.
 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
-cargo test -p mikui-wgpu --locked --features gpu-tests --lib \
+cargo test -p mikui-graphics --locked --features gpu-tests --lib \
   css_neutral_translucent_button_pixels -- --nocapture
 ```
 
@@ -151,7 +151,7 @@ passed 86 tests and focus checks passed 145. Bitmap-only tests and strict
 all-target Clippy also passed.
 
 For `wasm32-unknown-unknown`, strict library Clippy passed for bitmap-only
-`mikui-wgpu`, `mikui-web --features webgpu`, and
+`mikui-graphics`, `mikui-web --features webgpu`, and
 `shadcn-parity --features webgpu-canvas`; the canvas fixture built, and core/web
 Wasm tests compiled with `--no-run`. Strict Clippy uses `-- -D warnings`.
 Formatting and staged/unstaged whitespace checks passed. Existing DOM captures
@@ -243,21 +243,21 @@ incremental compilation off, and dev/test debug info off:
   all-target Clippy passed with `console-showcase`, `web-showcase`, and
   `native-showcase` excluded from aggregate commands. Each excluded showcase
   separately passed tests, build, and strict all-target Clippy.
-- Bitmap-only `mikui-wgpu`: 1,206 library tests and strict all-target Clippy
+- Bitmap-only `mikui-graphics`: 1,206 library tests and strict all-target Clippy
   passed.
 - `wasm32-unknown-unknown`: strict library Clippy passed for bitmap-only
-  `mikui-wgpu`, `mikui-web --features webgpu`, and
+  `mikui-graphics`, `mikui-web --features webgpu`, and
   `shadcn-parity --features webgpu-canvas`; the canvas fixture built.
 - Formatting, JavaScript syntax, and whitespace checks passed. The theme,
   walker, and fixture entry-point source files match the baseline exactly.
 
 All Clippy checks above used `-- -D warnings`. The additional command
-`cargo clippy -p mikui-wgpu --locked --all-targets --features gpu-tests -- -D warnings`
+`cargo clippy -p mikui-graphics --locked --all-targets --features gpu-tests -- -D warnings`
 was rerun on both this revision and a clean source archive of `8453db61`.
 Both fail with the same four unchanged diagnostics: `dead_code` for
 `build_ui_pipeline`, `build_image_pipeline`, and `build_shadow_pipeline`,
 plus `clippy::chunks_exact_to_as_chunks` at
-`crates/wgpu/src/render/capture.rs:375`. No suppressions or unrelated
+`crates/graphics/src/render/capture.rs:375`. No suppressions or unrelated
 renderer edits were added. This feature-specific lint failure is separate
 from the passing workspace/showcase strict Clippy and actual GPU execution.
 

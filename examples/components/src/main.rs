@@ -18,7 +18,7 @@ mod desktop {
     use std::error::Error;
     use std::process::ExitCode;
 
-    use mikui_wgpu::{Mikui, WgpuApp};
+    use mikui_graphics::{Mikui, WgpuApp};
     use winit::{
         application::ApplicationHandler,
         event::WindowEvent,
@@ -167,7 +167,7 @@ mod desktop {
         let app = Mikui::from_core(core)?.with_theme_toggle(true);
         #[cfg(feature = "slug")]
         let app = {
-            use mikui_wgpu::CompositeTextSystem;
+            use mikui_graphics::CompositeTextSystem;
             use std::sync::Arc;
 
             let mut fonts = CompositeTextSystem::new();
@@ -206,8 +206,8 @@ mod desktop {
 
     #[test]
     fn empty_preview_has_two_distinct_reachable_actions() {
+        use mikui_graphics::{pointer::hit_test, rect_contains, Point, Rect, Size};
         use mikui_runtime::NodeKind;
-        use mikui_wgpu::{pointer::hit_test, rect_contains, Point, Rect, Size};
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = renderer(core).unwrap();

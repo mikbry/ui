@@ -8,7 +8,7 @@
    `oklch(...)` value `mikui_style::ColorTokens::light()` carries for that
    token (mirroring shadcn's own pinned `tokens.css` `:root` block) — not a
    hand-picked hex approximation. This keeps the DOM backend's unstyled
-   appearance in lockstep with `mikui-wgpu`'s `mikui-style`-sourced default
+   appearance in lockstep with `mikui-graphics`'s `mikui-style`-sourced default
    instead of drifting from it independently; `crates/web/src/lib.rs`'s
    `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
 @layer mikui-defaults {
@@ -489,7 +489,7 @@
      `input.tsx` keys an `aria-invalid:*` style override off this same
      attribute (see #394's `:focus-visible[aria-invalid]` rule below) —
      and mikui-web's visible treatment for it also matches
-     mikui-wgpu's destructive-stroke chrome and mikui-console's marker. */
+     mikui-graphics's destructive-stroke chrome and mikui-console's marker. */
   :where(.text-field) {
     /* input.tsx's own recipe is `bg-transparent dark:bg-input/30` — light
        mode takes no fill of its own, only the dark-mode rule below adds
@@ -590,7 +590,7 @@
      primitive over reimplementing one" choice `.scroll-area`/`.text-field`
      already make. `accent-color` is the browser's own built-in theming
      hook for a native checkbox's check/track color — no custom thumb/
-     track markup to paint by hand, unlike `mikui-wgpu`'s own
+     track markup to paint by hand, unlike `mikui-graphics`'s own
      `components::toggle` scene primitive. */
   :where(.toggle-input) {
     accent-color: var(--primary, oklch(0.205 0 0));
@@ -1195,7 +1195,7 @@
 
   /* `Tabs`' panels are plain `View`s the bare `hidden` class on
      their own `class` toggles (`mikui_core::components::tabs::
-     activate_with`'s write path) — `mikui-wgpu`/`mikui-console` both
+     activate_with`'s write path) — `mikui-graphics`/`mikui-console` both
      already read `hidden` through `mikui_runtime::style`'s shared
      `ResolvedStyle.hidden` (`mikui-layout`'s own flex pass excludes a
      hidden node from measurement there too). This plain-DOM path reads

@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text_system: std::sync::Arc<dyn mikui_text::TextSystem> = std::sync::Arc::new(text_system);
     let slug_font_id = Some(font_id);
 
-    // `atoms-on-wgpu`'s own canonical window size — `mikui_wgpu::Mikui::
+    // `atoms-on-wgpu`'s own canonical window size — `mikui_graphics::Mikui::
     // from_core`'s `WgpuApp::new(Scene::new(Size::new(1280.0, 720.0)))`
     // default, the same viewport `atoms_on_wgpu`'s own `mod tests` walk
     // against. There's no HTML fixture here to take a canonical width from
@@ -72,12 +72,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let tree = atoms_on_wgpu::build_tree();
     let core = mikui_core::components::Mikui::with_tree(tree);
-    let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+    let registry = mikui_graphics::WgpuRendererRegistry::with_defaults();
 
     let empty_scroll_offsets = std::collections::HashMap::new();
-    let options = mikui_wgpu::WalkOptions {
-        viewport: mikui_wgpu::Size::new(width, height),
-        theme: mikui_wgpu::WgpuTheme::default(),
+    let options = mikui_graphics::WalkOptions {
+        viewport: mikui_graphics::Size::new(width, height),
+        theme: mikui_graphics::WgpuTheme::default(),
         text_system: text_system.as_ref(),
         slug_font_id,
         slug_font_id_bold: None,
@@ -89,11 +89,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         armed_node: None,
         focused_node: None,
         root_backdrop: None,
-        blend_space: mikui_wgpu::BlendSpace::Linear,
+        blend_space: mikui_graphics::BlendSpace::Linear,
     };
-    let output = mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)?;
+    let output = mikui_graphics::walk_app_tree(core.tree(), &registry, &options)?;
 
-    let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
+    let offscreen = mikui_graphics::OffscreenRenderer::with_backends(
         wgpu::Backends::PRIMARY,
         width as u32,
         height as u32,
@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         info.name, info.backend, info.device_type
     );
 
-    let pixels = mikui_wgpu::capture_scene_rgba(
+    let pixels = mikui_graphics::capture_scene_rgba(
         &offscreen,
         &output.scene,
         text_system.as_ref(),

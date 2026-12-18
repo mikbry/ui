@@ -18,7 +18,7 @@ wasm-pack build "$here" --target web --dev --no-opt --out-dir pkg
 # #277: the opt-in WebGPU canvas pane. A *separate* wasm-pack build (its own
 # `#[wasm_bindgen]` entry point, `canvas_start` — see src/lib.rs's
 # `canvas_demo` module) so the DOM pane's own pkg/ above stays free of
-# mikui-wgpu/wgpu.
+# mikui-graphics/wgpu.
 echo "Building the WebGPU canvas pane (wasm)..."
 wasm-pack build "$here" --target web --dev --no-opt --out-dir pkg-canvas --features webgpu-canvas
 

@@ -2,10 +2,10 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 
 use mikui_core::components::{Mikui, Slider, View};
-use mikui_runtime::Node;
-use mikui_wgpu::{
+use mikui_graphics::{
     WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry, WgpuTheme,
 };
+use mikui_runtime::Node;
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 
@@ -50,7 +50,7 @@ impl WgpuRenderable for ObservedSlider {
         props: &serde_json::Value,
         ctx: &mut WgpuRenderCtx<'_>,
     ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
-        let outcome = mikui_wgpu::bridge::builtins::SliderRenderer.render(node, props, ctx)?;
+        let outcome = mikui_graphics::bridge::builtins::SliderRenderer.render(node, props, ctx)?;
         let document = web_sys::window().unwrap().document().unwrap();
         let output = document.get_element_by_id("state").unwrap();
         output.set_text_content(Some(&props["value"].to_string()));

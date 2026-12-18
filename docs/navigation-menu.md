@@ -18,7 +18,7 @@ node examples/dialog-dom/check.mjs --navigation-menu
 
 ## Native WGPU
 
-Mount a `mikui_wgpu::components::WgpuNavigationMenu` with `WgpuApp::mount_navigation_menu` under a retained AppTree node. Give it an accessible label and handle navigation in the callback, which receives the original `NavigationTarget` and `NavigationLink`. The app routes pointer, keyboard, and Tab focus alongside surrounding controls. Wide bounds use a row, and compact bounds stack controls. A height class can bound the number of visible rows, which then follow focus.
+Mount a `mikui_graphics::components::WgpuNavigationMenu` with `WgpuApp::mount_navigation_menu` under a retained AppTree node. Give it an accessible label and handle navigation in the callback, which receives the original `NavigationTarget` and `NavigationLink`. The app routes pointer, keyboard, and Tab focus alongside surrounding controls. Wide bounds use a row, and compact bounds stack controls. A height class can bound the number of visible rows, which then follow focus.
 
 Each trigger and link has a stable AppTree node across disclosure and layout changes. Removing the returned menu node removes the whole subtree. The opt-in macOS `AppKitAccessibility` owner exposes the navigation landmark, disclosure buttons, and links, with Focus and Press on visible enabled controls.
 

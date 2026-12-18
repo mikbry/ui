@@ -49,7 +49,7 @@ impl Image {
     }
 
     /// Build from a GPU texture a host already registered with its own
-    /// renderer (e.g. `mikui_wgpu::Renderer::register_texture`). `width`/
+    /// renderer (e.g. `mikui_graphics::Renderer::register_texture`). `width`/
     /// `height` are the host's own — this crate never touches a real GPU
     /// resource to ask a texture its size.
     pub fn from_texture(handle: TextureHandle, width: u32, height: u32) -> Self {

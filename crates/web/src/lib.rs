@@ -5,7 +5,7 @@
 //! consumes the shared component contract defined in [`mikui_core`] and
 //! turns it into a live DOM tree via `wasm-bindgen` and `web-sys`.
 //!
-//! ## Module layout (aligned with [`mikui_console`] / [`mikui_wgpu`])
+//! ## Module layout (aligned with [`mikui_console`] / [`mikui_graphics`])
 //!
 //! Every backend exposes the same five-module shape so the bridge crate
 //! ([`mikui`]) can dispatch against a uniform surface and follow-up backends
@@ -45,7 +45,7 @@
 //!
 //! [`mikui`]: https://docs.rs/mikui
 //! [`mikui_console`]: https://docs.rs/mikui-console
-//! [`mikui_wgpu`]: https://docs.rs/mikui-wgpu
+//! [`mikui_graphics`]: https://docs.rs/mikui-graphics
 
 /// Opt-in default Card chrome and disabled Button styling, without a global
 /// reset or theme mutation. Order `mikui-defaults` after reset/base layers and
@@ -391,7 +391,7 @@ mod tests {
     // as shadcn's actual neutral-gray `--ring`). They're now the literal
     // `oklch(...)` values `mikui_style::ColorTokens::light()` carries for
     // the same tokens, so this DOM backend's unstyled appearance can't
-    // drift from `mikui-wgpu`'s `mikui-style`-sourced default (or from
+    // drift from `mikui-graphics`'s `mikui-style`-sourced default (or from
     // shadcn's own pinned `tokens.css`) independently again. Mirrors
     // `mikui-style`'s own drift test (`crates/style/src/tokens.rs`): parse
     // the real fallback text out of `DEFAULT_COMPONENT_CSS` and compare the
@@ -610,7 +610,7 @@ mod tests {
             }
         }
 
-        // Default flips to light (#550, mirroring #549's `mikui-wgpu`
+        // Default flips to light (#550, mirroring #549's `mikui-graphics`
         // flip): every fallback must be the *light* palette's own value,
         // never `dark()`'s — distinct on every token `styles.css` falls
         // back for, so this can't pass by coincidence.

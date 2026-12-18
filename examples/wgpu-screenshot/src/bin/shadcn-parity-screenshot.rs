@@ -16,7 +16,7 @@
 //!
 //! The point (see issue #542's own motivation): every other "ground truth"
 //! screenshot of that fixture goes through headless Chrome + WASM +
-//! swiftshader software Vulkan — this binary instead drives `mikui-wgpu`'s
+//! swiftshader software Vulkan — this binary instead drives `mikui-graphics`'s
 //! `OffscreenRenderer` directly against a *real* native GPU adapter (Metal
 //! on macOS, Vulkan elsewhere), so a native-GPU-vs-browser/WASM rendering
 //! divergence (the #512 disabled-opacity saga's own category of bug) is
@@ -68,12 +68,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `shadcn.html`, so it keeps the fixture-only `parity-*` marker
     // classes `canvas_root()`'s own doc comment describes.
     let core = mikui_core::components::Mikui::new().child(shadcn_parity::canvas_root(true));
-    let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+    let registry = mikui_graphics::WgpuRendererRegistry::with_defaults();
 
     // First pass: layout only, to measure this tree's natural content
     // height the same way `mikui_web::canvas::CanvasApp::rebuild_and_render`
     // does for the real wasm canvas pane (`crates/web/src/canvas.rs:818`) —
-    // `mikui_wgpu::natural_content_height`'s own doc comment explains why a
+    // `mikui_graphics::natural_content_height`'s own doc comment explains why a
     // single walk at any viewport height already reports every node's true,
     // unclamped rect (nothing in this fixture clips against viewport
     // height; `ScrollArea` has its own fixed `h-48`), so the height handed
@@ -92,10 +92,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lato_medium,
         &empty_scroll_offsets,
     );
-    let measured = mikui_wgpu::walk_app_tree(core.tree(), &registry, &measure_options)?;
-    let height = mikui_wgpu::natural_content_height(core.tree(), &measured.layouts);
+    let measured = mikui_graphics::walk_app_tree(core.tree(), &registry, &measure_options)?;
+    let height = mikui_graphics::natural_content_height(core.tree(), &measured.layouts);
 
-    let themes: [(&str, mikui_wgpu::WgpuTheme); 2] = [
+    let themes: [(&str, mikui_graphics::WgpuTheme); 2] = [
         ("light", shadcn_parity::light_theme()),
         ("dark", shadcn_parity::dark_theme()),
     ];
@@ -401,8 +401,8 @@ mod component {
     /// the real lowered tree's classes and kinds — never from fixture markers.
     fn layout_fields(
         tree: &mikui_runtime::AppTree,
-        layouts: &[mikui_wgpu::NodeLayout],
-    ) -> Vec<(String, mikui_wgpu::Rect)> {
+        layouts: &[mikui_graphics::NodeLayout],
+    ) -> Vec<(String, mikui_graphics::Rect)> {
         use mikui_runtime::NodeKind;
         let mut out = Vec::new();
         for l in layouts {
@@ -488,7 +488,7 @@ mod component {
 
         let (text_system, lato, lato_bold, lato_medium) = build_text_system();
         let text_system = text_system.as_ref();
-        let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+        let registry = mikui_graphics::WgpuRendererRegistry::with_defaults();
         let empty = std::collections::HashMap::new();
 
         let mut captures = Vec::new();
@@ -519,7 +519,7 @@ mod component {
                     lato_medium,
                     &empty,
                 );
-                let measured = mikui_wgpu::walk_app_tree(core.tree(), &registry, &measure)?;
+                let measured = mikui_graphics::walk_app_tree(core.tree(), &registry, &measure)?;
                 let height = natural_height(core.tree(), &measured.layouts);
                 for theme_name in &args.themes {
                     let theme = shadcn_parity::theme_for(Some(theme_name));
@@ -535,14 +535,14 @@ mod component {
                         lato_medium,
                         &empty,
                     );
-                    let output = mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)?;
-                    let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
+                    let output = mikui_graphics::walk_app_tree(core.tree(), &registry, &options)?;
+                    let offscreen = mikui_graphics::OffscreenRenderer::with_backends(
                         wgpu::Backends::PRIMARY,
                         width as u32,
                         height as u32,
                     )?;
                     let info = offscreen.adapter_info();
-                    let pixels = mikui_wgpu::capture_scene_rgba_with_slug_weights(
+                    let pixels = mikui_graphics::capture_scene_rgba_with_slug_weights(
                         &offscreen,
                         &output.scene,
                         text_system,
@@ -639,8 +639,8 @@ struct Shot {
 
 /// Natural content height of a laid-out tree (see `main`'s measuring pass).
 #[cfg(feature = "offscreen")]
-fn natural_height(tree: &mikui_runtime::AppTree, layouts: &[mikui_wgpu::NodeLayout]) -> f32 {
-    mikui_wgpu::natural_content_height(tree, layouts)
+fn natural_height(tree: &mikui_runtime::AppTree, layouts: &[mikui_graphics::NodeLayout]) -> f32 {
+    mikui_graphics::natural_content_height(tree, layouts)
 }
 
 /// The real page background behind this fixture's canvas in a browser
@@ -659,8 +659,8 @@ fn natural_height(tree: &mikui_runtime::AppTree, layouts: &[mikui_wgpu::NodeLayo
 /// (`native_clear_color`) — nothing here has a native window, so that
 /// color was never the right backdrop to guess against in the first place.
 #[cfg(feature = "offscreen")]
-fn page_background(theme: &mikui_wgpu::WgpuTheme) -> mikui_wgpu::Color {
-    mikui_wgpu::Color {
+fn page_background(theme: &mikui_graphics::WgpuTheme) -> mikui_graphics::Color {
+    mikui_graphics::Color {
         a: 1.0,
         ..theme.tokens.surface
     }
@@ -671,7 +671,7 @@ fn page_background(theme: &mikui_wgpu::WgpuTheme) -> mikui_wgpu::Color {
 /// idle/no-interaction default every other headless `walk_app_tree` caller
 /// in this repo already uses (no hover/armed/focus, caret off, no in-flight
 /// focus-ring fade, no scroll offset). `blend_space: Linear` matches
-/// `WgpuApp`'s own native rebuild path (`crates/wgpu/src/app.rs`), not the
+/// `WgpuApp`'s own native rebuild path (`crates/graphics/src/app.rs`), not the
 /// browser/embedded `SrgbDirect` path — this binary captures the *native*
 /// GPU rendering, so it must blend the same way `WgpuApp` itself does.
 #[cfg(feature = "offscreen")]
@@ -679,8 +679,8 @@ fn page_background(theme: &mikui_wgpu::WgpuTheme) -> mikui_wgpu::Color {
 fn walk_options<'a>(
     width: f32,
     height: f32,
-    theme: mikui_wgpu::WgpuTheme,
-    root_backdrop: Option<mikui_wgpu::Color>,
+    theme: mikui_graphics::WgpuTheme,
+    root_backdrop: Option<mikui_graphics::Color>,
     text_system: &'a dyn mikui_text::TextSystem,
     // `None` under `--no-default-features` (no `slug`) — see
     // `build_text_system`'s own doc comment for why this must track the
@@ -693,9 +693,9 @@ fn walk_options<'a>(
     // outlive this function, rather than referencing a `HashMap::new()`
     // temporary dropped at the end of this call.
     empty_scroll_offsets: &'a std::collections::HashMap<mikui_runtime::NodeId, f32>,
-) -> mikui_wgpu::WalkOptions<'a> {
-    mikui_wgpu::WalkOptions {
-        viewport: mikui_wgpu::Size::new(width, height),
+) -> mikui_graphics::WalkOptions<'a> {
+    mikui_graphics::WalkOptions {
+        viewport: mikui_graphics::Size::new(width, height),
         theme,
         text_system,
         slug_font_id: lato,
@@ -708,14 +708,14 @@ fn walk_options<'a>(
         armed_node: None,
         focused_node: None,
         root_backdrop,
-        blend_space: mikui_wgpu::BlendSpace::Linear,
+        blend_space: mikui_graphics::BlendSpace::Linear,
     }
 }
 
 /// Walk `tree` fresh under `theme` at `width`×`height`, capture it through
 /// #106's offscreen harness (`OffscreenRenderer::with_backends`/
 /// `capture_scene_rgba_with_slug_weights` — the bold/medium-aware sibling
-/// #542 added to `mikui-wgpu`, since the Card title's `font-semibold` and
+/// #542 added to `mikui-graphics`, since the Card title's `font-semibold` and
 /// every Button label need their own registered Lato weight, not just the
 /// regular face `capture_scene_rgba` alone selects), and write it to
 /// `<out_dir>/shadcn-parity-<name>.png`.
@@ -723,13 +723,13 @@ fn walk_options<'a>(
 #[allow(clippy::too_many_arguments)]
 fn capture_theme(
     name: &str,
-    theme: mikui_wgpu::WgpuTheme,
+    theme: mikui_graphics::WgpuTheme,
     text_system: &dyn mikui_text::TextSystem,
     lato: Option<mikui_text::FontId>,
     lato_bold: Option<mikui_text::FontId>,
     lato_medium: Option<mikui_text::FontId>,
     tree: &mikui_runtime::AppTree,
-    registry: &mikui_wgpu::WgpuRendererRegistry,
+    registry: &mikui_graphics::WgpuRendererRegistry,
     width: f32,
     height: f32,
     out_dir: &std::path::Path,
@@ -747,9 +747,9 @@ fn capture_theme(
         lato_medium,
         &empty_scroll_offsets,
     );
-    let output = mikui_wgpu::walk_app_tree(tree, registry, &options)?;
+    let output = mikui_graphics::walk_app_tree(tree, registry, &options)?;
 
-    let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
+    let offscreen = mikui_graphics::OffscreenRenderer::with_backends(
         wgpu::Backends::PRIMARY,
         width as u32,
         height as u32,
@@ -769,7 +769,7 @@ fn capture_theme(
         device_type: format!("{:?}", info.device_type),
     };
 
-    let pixels = mikui_wgpu::capture_scene_rgba_with_slug_weights(
+    let pixels = mikui_graphics::capture_scene_rgba_with_slug_weights(
         &offscreen,
         &output.scene,
         text_system,
@@ -838,7 +838,7 @@ const LATO_MEDIUM_TTF: &[u8] =
 /// function's `not(feature = "slug")` twin below): the bare
 /// `BitmapTextSystem`, every font id `None`. This must track the `slug`
 /// feature exactly, not just skip *drawing* through the registered faces —
-/// `mikui_wgpu::WalkOptions::slug_font_id{,_bold,_medium}` also drives
+/// `mikui_graphics::WalkOptions::slug_font_id{,_bold,_medium}` also drives
 /// *measurement* (`mikui-layout`'s text metrics), so a `Some(_)` id handed
 /// to the walker makes it measure every run against Lato's metrics even
 /// when the `slug` feature is off and `capture_scene_rgba_with_slug_weights`

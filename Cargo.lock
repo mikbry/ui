@@ -233,9 +233,9 @@ name = "appkit-surface-probe"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-native",
  "mikui-runtime",
- "mikui-wgpu",
  "pollster",
  "raw-window-handle",
  "showcase-common",
@@ -417,10 +417,10 @@ name = "atoms-on-wgpu"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",
- "mikui-wgpu",
  "serde_json",
  "winit",
 ]
@@ -1555,8 +1555,8 @@ name = "calendar-native"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
- "mikui-wgpu",
  "png 0.17.16",
  "serde_json",
  "wgpu",
@@ -1604,8 +1604,8 @@ name = "carousel-native"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
- "mikui-wgpu",
  "png 0.17.16",
  "serde_json",
  "wgpu",
@@ -1730,9 +1730,9 @@ version = "0.10.0"
 dependencies = [
  "mikui-a11y",
  "mikui-core",
+ "mikui-graphics",
  "mikui-native",
  "mikui-runtime",
- "mikui-wgpu",
  "shadcn-parity",
  "showcase-common",
  "winit",
@@ -1969,9 +1969,9 @@ name = "date-picker-native"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
  "mikui-text",
- "mikui-wgpu",
  "png 0.17.16",
  "serde_json",
  "wgpu",
@@ -2006,8 +2006,8 @@ name = "destructive-token-audit"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-text",
- "mikui-wgpu",
  "pollster",
  "serde_json",
  "wasm-bindgen",
@@ -2102,8 +2102,8 @@ name = "dropdown-native"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
- "mikui-wgpu",
  "png 0.17.16",
  "serde_json",
  "wgpu",
@@ -2364,8 +2364,8 @@ version = "0.10.0"
 dependencies = [
  "gilrs",
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
- "mikui-wgpu",
  "winit",
 ]
 
@@ -2574,8 +2574,8 @@ version = "0.10.0"
 dependencies = [
  "mikui-console",
  "mikui-core",
+ "mikui-graphics",
  "mikui-web",
- "mikui-wgpu",
 ]
 
 [[package]]
@@ -2618,8 +2618,8 @@ version = "0.10.0"
 dependencies = [
  "bevy",
  "mikui-core",
+ "mikui-graphics",
  "mikui-text",
- "mikui-wgpu",
 ]
 
 [[package]]
@@ -2629,11 +2629,11 @@ dependencies = [
  "bytemuck",
  "gilrs",
  "mikui-core",
+ "mikui-graphics",
  "mikui-native",
  "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",
- "mikui-wgpu",
  "png 0.17.16",
  "pollster",
  "wgpu",
@@ -3060,8 +3060,8 @@ version = "0.10.0"
 dependencies = [
  "mikui-console",
  "mikui-core",
+ "mikui-graphics",
  "mikui-web",
- "mikui-wgpu",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3115,6 +3115,33 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "mikui-graphics"
+version = "0.10.0"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "bytemuck",
+ "mikui-a11y",
+ "mikui-conformance",
+ "mikui-core",
+ "mikui-layout",
+ "mikui-native",
+ "mikui-runtime",
+ "mikui-style",
+ "mikui-text",
+ "mikui-vector2d",
+ "mikui-vector2d-wgpu",
+ "objc2-quartz-core 0.3.2",
+ "png 0.17.16",
+ "pollster",
+ "serde_json",
+ "wgpu",
+ "windows",
+ "windows-core",
+ "winit",
 ]
 
 [[package]]
@@ -3207,11 +3234,11 @@ dependencies = [
  "js-sys",
  "mikui-a11y",
  "mikui-core",
+ "mikui-graphics",
  "mikui-layout",
  "mikui-runtime",
  "mikui-style",
  "mikui-text",
- "mikui-wgpu",
  "serde_json",
  "thiserror 1.0.69",
  "wasm-bindgen",
@@ -3219,33 +3246,6 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "wgpu",
-]
-
-[[package]]
-name = "mikui-wgpu"
-version = "0.10.0"
-dependencies = [
- "accesskit",
- "accesskit_consumer",
- "bytemuck",
- "mikui-a11y",
- "mikui-conformance",
- "mikui-core",
- "mikui-layout",
- "mikui-native",
- "mikui-runtime",
- "mikui-style",
- "mikui-text",
- "mikui-vector2d",
- "mikui-vector2d-wgpu",
- "objc2-quartz-core 0.3.2",
- "png 0.17.16",
- "pollster",
- "serde_json",
- "wgpu",
- "windows",
- "windows-core",
- "winit",
 ]
 
 [[package]]
@@ -3351,8 +3351,8 @@ dependencies = [
  "dropdown-native",
  "mikui",
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
- "mikui-wgpu",
  "shadcn-parity",
  "showcase-common",
  "winit",
@@ -3363,9 +3363,9 @@ name = "native-window"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-native",
  "mikui-runtime",
- "mikui-wgpu",
 ]
 
 [[package]]
@@ -3970,10 +3970,10 @@ name = "precision-canvas"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
  "mikui-text",
  "mikui-web",
- "mikui-wgpu",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -4338,8 +4338,8 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 name = "scrollbar-track-audit"
 version = "0.10.0"
 dependencies = [
+ "mikui-graphics",
  "mikui-text",
- "mikui-wgpu",
  "pollster",
  "serde_json",
  "wasm-bindgen",
@@ -4432,12 +4432,12 @@ dependencies = [
  "js-sys",
  "mikui-conformance",
  "mikui-core",
+ "mikui-graphics",
  "mikui-layout",
  "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",
  "mikui-web",
- "mikui-wgpu",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -4704,9 +4704,9 @@ dependencies = [
 name = "text"
 version = "0.10.0"
 dependencies = [
+ "mikui-graphics",
  "mikui-text",
  "mikui-vector2d",
- "mikui-wgpu",
 ]
 
 [[package]]
@@ -5077,10 +5077,10 @@ checksum = "f1bddf1187be692e79c5ffeab891132dfb0f236ed36a43c7ed39f1165ee20191"
 name = "vector-showcase"
 version = "0.10.0"
 dependencies = [
+ "mikui-graphics",
  "mikui-vector2d",
  "mikui-vector2d-svg",
  "mikui-vector2d-wgpu",
- "mikui-wgpu",
  "wgpu",
  "winit",
 ]
@@ -5357,10 +5357,10 @@ name = "web-recipe-smoke"
 version = "0.10.0"
 dependencies = [
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
  "mikui-text",
  "mikui-web",
- "mikui-wgpu",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -5615,9 +5615,9 @@ version = "0.10.0"
 dependencies = [
  "atoms-on-wgpu",
  "mikui-core",
+ "mikui-graphics",
  "mikui-runtime",
  "mikui-text",
- "mikui-wgpu",
  "png 0.17.16",
  "shadcn-parity",
  "wgpu",

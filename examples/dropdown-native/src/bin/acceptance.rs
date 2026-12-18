@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 
 use dropdown_native::{create_app, Action, Recipe};
 use mikui_core::input::Key;
-use mikui_wgpu::{
+use mikui_graphics::{
     capture_scene_rgba, input_router::RouterKey, OffscreenRenderer, Point, Primitive, Rect, Scene,
     Size, WgpuApp,
 };
@@ -190,7 +190,7 @@ fn render(
     gpu: &OffscreenRenderer,
     app: &WgpuApp,
     scene: &Scene,
-) -> Result<Vec<u8>, mikui_wgpu::OffscreenError> {
+) -> Result<Vec<u8>, mikui_graphics::OffscreenError> {
     #[cfg(feature = "slug")]
     let font = app.slug_font_id();
     #[cfg(not(feature = "slug"))]

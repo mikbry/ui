@@ -1,7 +1,7 @@
 //! Terminal renderer used by the console backend.
 //!
 //! [`ConsoleRenderer`] is the console counterpart of `mikui_web::renderer::WebRenderer`
-//! and `mikui_wgpu::renderer::WgpuRenderer`: it owns the output surface
+//! and `mikui_graphics::renderer::WgpuRenderer`: it owns the output surface
 //! (`stdout` here) and exposes a small set of operations the higher-level
 //! [`crate::high_level::Mikui`] composes against.
 //!

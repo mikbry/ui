@@ -4,11 +4,11 @@
 //! No display or mikui-owned GPU harness is used. Adapter/device failures,
 //! unsupported formats and incorrect pixels fail the process, never skip.
 
-use mikui_text::BitmapTextSystem;
-use mikui_wgpu::{
+use mikui_graphics::{
     Color, CornerRadii, EmbeddedColorSpace, EmbeddedRenderer, Point, Primitive, Quad, Rect, Scene,
     Size,
 };
+use mikui_text::BitmapTextSystem;
 
 fn main() {
     pollster::block_on(run());

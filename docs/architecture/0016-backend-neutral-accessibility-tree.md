@@ -72,7 +72,7 @@ inventing a new one for semantics:
   focusable. The handler check matters as much as the disabled check: a
   button with no `on_press` has nothing a Press action could fire —
   `mikui_runtime::interact::press` itself rejects it
-  (`InteractError::NoAction`), and both `mikui-wgpu`'s and `mikui-web`'s
+  (`InteractError::NoAction`), and both `mikui-graphics`'s and `mikui-web`'s
   canvas backend's own `is_focusable` already require
   `!disabled && on_press.is_some()` before giving a button keyboard focus
   (same precedent the `ScrollArea` rule below copies). Checking only
@@ -83,7 +83,7 @@ inventing a new one for semantics:
   matching real `<button disabled>`/`AXButton` semantics, not merely
   omitted.
 - **A non-empty `ScrollArea` is focusable too**, matching an existing
-  rule rather than inventing one: both `mikui-wgpu` (#390) and
+  rule rather than inventing one: both `mikui-graphics` (#390) and
   `mikui-web` (#495) already make a non-empty `ScrollArea` itself a Tab
   stop — `WgpuApp::focus_order`'s own `is_focusable` arm is exactly
   `!node.children.is_empty()`. `access_semantics` copies that rule
@@ -104,7 +104,7 @@ inventing a new one for semantics:
   already hand a `Custom` node's `props` across the FFI boundary as a
   JSON string.
 - **The `mikui-web` DOM adapter ships in this PR too (#605's web half);
-  `mikui-wgpu`/native and console stay follow-ups.** The issue's
+  `mikui-graphics`/native and console stay follow-ups.** The issue's
   Out-of-Scope line draws the line at "platform-specific accessibility
   backend implementation beyond the first adapter proof" — read plainly,
   exactly one *data* mapping is the strict minimum. `mikui-a11y`'s
@@ -120,7 +120,7 @@ inventing a new one for semantics:
   runs `mikui_layout::compute_layout`, so it has no `LayoutResult`/
   `AccessTree` to build an `AccessNode` from) is wired straight into
   `render_node`, setting the real HTML attributes on every element it
-  creates. An `AccessKit`-shaped tree for `mikui-wgpu`/native (#605,
+  creates. An `AccessKit`-shaped tree for `mikui-graphics`/native (#605,
   blocked on #56 — real `accesskit` dependency vetting) and a console
   textual-affordance adapter remain follow-ups (see Consequences) — each
   is a real per-backend integration, not a design-doc-sized addition, and
@@ -177,7 +177,7 @@ The original follow-up scope below is retained as historical context.
 
 - **Two concrete follow-up issues remain** (the `mikui-web` DOM wiring
   that used to be a third is done in this PR):
-  1. A real `AccessKit`-style tree/adapter for `mikui-wgpu`/native,
+  1. A real `AccessKit`-style tree/adapter for `mikui-graphics`/native,
      consuming `mikui-a11y::AccessTree` — this is the "wgpu bridge for
      custom-rendered backend path" the issue's own Dependencies section
      names as blocking real native accessibility (#56). Tracked as #605,
@@ -231,7 +231,7 @@ The original follow-up scope below is retained as historical context.
   `grep -n "mikui_a11y" crates/web/src` finds exactly one consumer
   (`render.rs`'s `apply_aria_attributes`), calling
   `aria_attributes_for_semantics` — the DOM half is wired up.
-  `grep -n "mikui_a11y" crates/wgpu/src crates/console/src` still returns
+  `grep -n "mikui_a11y" crates/graphics/src crates/console/src` still returns
   nothing; re-run after the two remaining follow-up issues above land.
 
 ## Alternatives considered

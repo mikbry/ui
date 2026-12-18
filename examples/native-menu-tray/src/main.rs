@@ -3,10 +3,10 @@
 //! macOS auto-populates) plus a tray/status item, both wired to a plain
 //! `winit` window.
 //!
-//! Deliberately built directly on `winit`, not on `mikui-wgpu`'s
+//! Deliberately built directly on `winit`, not on `mikui-graphics`'s
 //! `Mikui`/`WgpuApp` shell: a menu bar and a tray icon are an
 //! `NSApplication`-level concern, not a rendering concern, and
-//! `mikui-native` itself has no `mikui-wgpu` (or even `winit`) dependency
+//! `mikui-native` itself has no `mikui-graphics` (or even `winit`) dependency
 //! at all — this example's own choice to use `winit` for its window is
 //! exactly that, a choice, not something `mikui-native` requires.
 //!

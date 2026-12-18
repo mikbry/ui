@@ -266,9 +266,9 @@ pub(super) fn render(scene: &mut Scene, content: Rect, hud: &HudState, theme: &W
     }
     // Editing lives in the host service; the embedded field displays its draft.
     // The existing text-field chrome and label use the normal Slug/bitmap lane.
-    mikui_wgpu::components::text_field(
+    mikui_graphics::components::text_field(
         scene,
-        rect.inset(mikui_wgpu::Insets::all(6.0)),
+        rect.inset(mikui_graphics::Insets::all(6.0)),
         hud.call_sign.display().text(),
         theme.input(active),
     );

@@ -21,7 +21,7 @@
 //! `examples/native-showcase`/`examples/component-gallery`.
 
 use mikui_core::components::Mikui as CoreMikui;
-use mikui_wgpu::Mikui;
+use mikui_graphics::Mikui;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tree = atoms_on_wgpu::build_tree();

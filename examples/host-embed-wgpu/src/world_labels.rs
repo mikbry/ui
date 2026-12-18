@@ -1,7 +1,7 @@
 use mikui_core::overlay::Side;
 use mikui_core::world_anchor::{ProjectedAnchor, WorldAnchor, WorldAnchorLayout};
-use mikui_wgpu::components::badge;
-use mikui_wgpu::{BadgeSize, BadgeVariant, Point, Scene, Size, WgpuTheme};
+use mikui_graphics::components::badge;
+use mikui_graphics::{BadgeSize, BadgeVariant, Point, Scene, Size, WgpuTheme};
 
 use super::{from_core_rect, mat4, to_core_point, to_core_size};
 

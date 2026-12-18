@@ -5,10 +5,10 @@ mod native;
 #[path = "smoke.rs"]
 mod smoke;
 
+use mikui_graphics::app::AppKitAccessibility;
+use mikui_graphics::{EmbeddedColorSpace, EmbeddedRenderer, WgpuApp, WgpuRendererRegistry};
 use mikui_native::appkit::AppKitWindow;
 use mikui_runtime::{AppTree, ButtonVariant, NodeId, TextVariant};
-use mikui_wgpu::app::AppKitAccessibility;
-use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, WgpuApp, WgpuRendererRegistry};
 use raw_window_handle::{
     AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -70,7 +70,7 @@ impl<'a> Surface<'a> {
             use std::sync::Arc;
             let data =
                 include_bytes!("../../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
-            let mut fonts = mikui_wgpu::CompositeTextSystem::new();
+            let mut fonts = mikui_graphics::CompositeTextSystem::new();
             let font = fonts
                 .register_sfnt_face(Arc::from(data.as_slice()), 0)
                 .expect("Lato Regular");

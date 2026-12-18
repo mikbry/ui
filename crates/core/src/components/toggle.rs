@@ -194,7 +194,7 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
 
     // Clone the whole props bag and overwrite only `checked` — not
     // rebuilt from a fixed key list — so a node constructed with
-    // `mikui-wgpu`'s `ToggleRenderer`-documented `x`/`y`/`width`/`height`
+    // `mikui-graphics`'s `ToggleRenderer`-documented `x`/`y`/`width`/`height`
     // overrides (the same escape hatch `Badge`'s schema has) doesn't lose
     // them on its very first click.
     let mut new_props = props.clone();
@@ -262,7 +262,7 @@ mod tests {
     fn activate_preserves_props_it_does_not_own() {
         // #580 (advisor round): a node built directly via
         // `tree.push_custom` (bypassing the `Toggle` builder) can carry
-        // `mikui-wgpu`'s `ToggleRenderer`-documented `x`/`y`/`width`/
+        // `mikui-graphics`'s `ToggleRenderer`-documented `x`/`y`/`width`/
         // `height` overrides, the same escape hatch `Badge`'s schema has.
         // `activate` must not silently drop them on the first click by
         // rebuilding `new_props` from a fixed key list.

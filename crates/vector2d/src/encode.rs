@@ -680,7 +680,7 @@ mod tests {
     /// the GPU — this encoder only carries `fill_rule` through to the blob
     /// (see the test above) and leaves the curve/band records themselves
     /// rule-agnostic. The pixel-level regression test for nested contours
-    /// lives in `mikui-wgpu`'s `gpu-tests,slug`-gated Lavapipe suite
+    /// lives in `mikui-graphics`'s `gpu-tests,slug`-gated Lavapipe suite
     /// (`render::vector_path_fill_rule_gpu`), which this test cross-references
     /// so the two don't drift apart.
     #[test]

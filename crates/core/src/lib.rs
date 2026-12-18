@@ -41,7 +41,7 @@
 //! `mikui-core` deliberately avoids depending on `wasm-bindgen`, `web-sys`,
 //! `crossterm`, `wgpu`, or any other backend-facing crate. The
 //! whole point of the contract crate is that each backend
-//! (`mikui-web`, `mikui-console`, `mikui-wgpu`, ...) can compile against the
+//! (`mikui-web`, `mikui-console`, `mikui-graphics`, ...) can compile against the
 //! same model without pulling the others in.
 //!
 //! Rendering logic, terminal styles, DOM construction, and GPU scene

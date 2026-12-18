@@ -1,6 +1,6 @@
 //! Convenience prelude for console-backed apps.
 //!
-//! Mirrors the shape of `mikui_web::prelude` and `mikui_wgpu::prelude`:
+//! Mirrors the shape of `mikui_web::prelude` and `mikui_graphics::prelude`:
 //! one glob import brings in the cross-platform component tree from
 //! [`mikui_core::prelude`] plus the console-side [`Mikui`] entry point.
 

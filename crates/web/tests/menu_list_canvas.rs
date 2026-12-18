@@ -1,8 +1,8 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 
 use mikui_core::components::{MenuList, Mikui};
+use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_web::canvas::mount;
-use mikui_wgpu::{WgpuRendererRegistry, WgpuTheme};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_test::*;

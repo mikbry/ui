@@ -62,7 +62,7 @@ Passing checks:
 - Final formatting, Python syntax, and tracked/new-file whitespace checks.
 
 The initial formatting check was corrected and the final check passed.
-The additional `cargo clippy --locked -p mikui-wgpu --all-features
+The additional `cargo clippy --locked -p mikui-graphics --all-features
 --all-targets -- -D warnings` check fails on the same three existing
 `dead_code` errors recorded by #789: `build_ui_pipeline`
 (`render/mod.rs:3454`), `build_image_pipeline` (`render/image.rs:211`), and

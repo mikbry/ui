@@ -134,7 +134,7 @@ The authoritative code is `crates/runtime/src/semantics.rs` and
   describes intent; it does not install an executable runtime handler.
 
 Bounds are whatever coordinates the supplied layout contains. In
-`crates/wgpu/src/walker.rs`, `walk_with_options` computes layout, then
+`crates/graphics/src/walker.rs`, `walk_with_options` computes layout, then
 `apply_scroll_offsets` mutates its rectangles before rendering. Transforms
 are handled separately by the render walk. A fresh standalone layout pass
 would miss that scroll adjustment; even the adjusted rectangles do not by
@@ -278,7 +278,7 @@ Wasm rows below are retained earlier evidence; no browser work was done.
 
 | Selected package/features and target | Observation |
 | --- | --- |
-| `mikui-wgpu`, aarch64 and x86_64 Apple Darwin | No `accesskit` package in selected graph |
+| `mikui-graphics`, aarch64 and x86_64 Apple Darwin | No `accesskit` package in selected graph |
 | `mikui-web`, wasm32 unknown unknown | No `accesskit` package in selected graph |
 | `host-embed-bevy --features bevy`, both Darwin targets | `bevy_winit → accesskit_winit → accesskit_macos → accesskit_consumer → accesskit` |
 | Same Bevy selection, Windows MSVC x86_64 | Reaches `accesskit_windows 0.34.0` |
@@ -294,7 +294,7 @@ Reproduce the useful distinctions with:
 
 ```sh
 cargo metadata --offline --locked --format-version 1 --all-features
-cargo tree --offline --locked -p mikui-wgpu --target aarch64-apple-darwin -i accesskit
+cargo tree --offline --locked -p mikui-graphics --target aarch64-apple-darwin -i accesskit
 cargo tree --offline --locked -p host-embed-bevy --features bevy --target aarch64-apple-darwin -i accesskit
 cargo tree --offline --locked -p host-embed-bevy --features bevy --target x86_64-unknown-linux-gnu -i accesskit_unix
 ```
@@ -487,7 +487,7 @@ mutually exclusive primary backends.
 | Workspace `clippy --all-targets -- -D warnings` | Pass |
 | Workspace `doc --no-deps`, `RUSTDOCFLAGS="-D warnings"` | Pass |
 | Each of console/web/native showcases and default-feature Python, separately | Tests, debug/release builds and strict all-target Clippy pass |
-| `mikui-wgpu --no-default-features` and `native-showcase --no-default-features --features wgpu`, separately | Tests, debug builds and strict all-target Clippy pass |
+| `mikui-graphics --no-default-features` and `native-showcase --no-default-features --features wgpu`, separately | Tests, debug builds and strict all-target Clippy pass |
 | All 25 accessibility tests | Pass on stable debug, stable release and Rust **1.87.0**; final focused strict Clippy passes |
 | Existing release Metal HUD profiling test | One explicitly selected ignored test executed and passed; 122 frame rows, ordered advancing timestamps and no warm Slug geometry uploads |
 

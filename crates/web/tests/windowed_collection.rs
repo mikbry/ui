@@ -241,10 +241,10 @@ pub async fn issue_275_mount_canvas(
     canvas: web_sys::HtmlCanvasElement,
 ) -> Result<(), wasm_bindgen::JsValue> {
     use mikui_core::components::{Checkbox, LowerToTree, LoweringRegistry};
-    use mikui_runtime::{Node, WindowedRows};
-    use mikui_wgpu::{
+    use mikui_graphics::{
         WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry, WgpuTheme,
     };
+    use mikui_runtime::{Node, WindowedRows};
 
     std::panic::set_hook(Box::new(|info| {
         web_sys::console::error_1(&info.to_string().into());
