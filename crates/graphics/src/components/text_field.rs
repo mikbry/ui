@@ -9,9 +9,7 @@
 //!
 //! [`text_field_editable`] (#185) extends this with caret, selection, and
 //! IME-composition rendering, driven by a caller-owned [`TextEditState`].
-//! [`text_field`] itself is unchanged and stays display-only — the one
-//! existing call site ([`crate::builder::UiBuilder::number_row`]) shows a
-//! read-only numeric value, not an editable field.
+//! [`text_field`] itself is unchanged and stays display-only.
 //!
 //! Caret/selection/composing-underline x-positions come from real glyph
 //! measurement (#351, via [`glyph_offsets`]) against the same `&dyn

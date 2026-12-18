@@ -7,6 +7,9 @@ breaking changes can land on minor bumps).
 
 ## [Unreleased]
 
+### Breaking changes
+- `mikui-graphics` no longer has the legacy immediate-mode scene builder: `UiBuilder`, `NumberRow` and `ListRow` are removed from the crate root and the prelude, with the `builder` module. Nothing in the repository used them; paint with the `components` functions instead. (#1219)
+
 ### Added
 - `plan_wrapped_bidi_text` (opt-in `opentype-shaping`): width-driven wrapping that resolves the whole paragraph once, applies L1/L2 per line and keeps global logical cluster ranges, plus `bidi::CaretLine` for split carets, visual movement and discontiguous selection over the shaper's clusters. Not yet wired into native retained labels or text fields. (#276)
 - `mikui_text::bidi`: owned UAX #9 resolver with tables generated from pinned Unicode 16.0.0 data, validated against the official `BidiTest.txt` and `BidiCharacterTest.txt` (small unmodified samples are checked in and always run; the full pinned files are fetched by `crates/text/tools/fetch_unicode_test_data.sh` into a cache outside the repository and run when present), and replaces `unicode-bidi` in the opt-in OpenType bidi planner (HarfRust shaping unchanged; planner output pinned by a snapshot). (#276)
