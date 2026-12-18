@@ -103,8 +103,8 @@ and the records below.
   — mikui writes its stack; a new external dependency in a library crate
   needs either an exception with a reason and an exit, or a place in one of
   the dependency groups the ADR classifies (proposed, awaiting the
-  maintainer). Four exceptions are recorded: HarfRust, AccessKit,
-  `crossterm`, future locale data.
+  maintainer). HarfRust and AccessKit are to be removed; `crossterm` is a
+  temporary exception and locale data an exception.
 - [ADR 0022 — Application core: application, window, platform](0022-application-core.md)
   — One application per process (per mount on a browser page) owns the
   event loop and the renderer state shared by its windows; each window owns
