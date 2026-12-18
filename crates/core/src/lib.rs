@@ -39,7 +39,7 @@
 //! ## What does *not* belong here
 //!
 //! `mikui-core` deliberately avoids depending on `wasm-bindgen`, `web-sys`,
-//! `crossterm`, `ratatui`, `wgpu`, or any other backend-facing crate. The
+//! `crossterm`, `wgpu`, or any other backend-facing crate. The
 //! whole point of the contract crate is that each backend
 //! (`mikui-web`, `mikui-console`, `mikui-wgpu`, ...) can compile against the
 //! same model without pulling the others in.

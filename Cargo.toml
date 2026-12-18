@@ -124,7 +124,6 @@ wasm-bindgen-futures = "0.4"
 
 # Console/TUI
 crossterm = "0.28"
-ratatui = "0.28"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
