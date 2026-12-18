@@ -147,7 +147,7 @@ impl FromStr for ColorTheme {
 /// Bundled theme value passed across the contract.
 ///
 /// Backends consume this and produce backend-specific styling (CSS classes
-/// on web, `crossterm`/`ratatui` colors on console, sampled colors on WGPU).
+/// on web, `crossterm` colors on console, sampled colors on WGPU).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub mode: ThemeMode,

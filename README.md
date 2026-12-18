@@ -210,7 +210,7 @@ and focus restoration for DOM, Console, and native WGPU hosts.
 ### What does **not** live in `mikui-core`
 
 - DOM construction, `web-sys` / `wasm-bindgen` types → `mikui-web`.
-- Terminal styles, crossterm/ratatui types → `mikui-console`.
+- Terminal styles, crossterm types → `mikui-console`.
 - WGPU pipelines, scene transforms, winit shell → `mikui-wgpu`.
 - Text layout / rasterization → `mikui-text`.
 
