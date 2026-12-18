@@ -2,6 +2,7 @@
 //! Native table and buttons, roving day tabindex, ISO date labels. This module
 //! makes no screen-reader interoperability claim. Keep the owner alive while
 //! mounted; Drop detaches the region and unregisters every listener.
+use crate::deferred::Deferred;
 use mikui_core::headless::{Calendar, CalendarDate, CalendarRange, Focusable, HeadlessComponent};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -89,6 +90,9 @@ type Listener = (EventTarget, &'static str, Closure<dyn Fn(Event)>);
 pub struct WebCalendar {
     projection: Rc<RefCell<Projection>>,
     listeners: Vec<Listener>,
+    // The model's change callback is queued here and delivered only after the
+    // projection borrow is released, so it can read this owner back (#1181).
+    notify: Rc<Deferred<Option<CalendarDate>>>,
 }
 impl WebCalendar {
     /// `label` names the group. Week headings are English, Monday-first; date
@@ -96,6 +100,11 @@ impl WebCalendar {
     /// Boundary controls retain focus with aria-disabled; the model gates them.
     pub fn new(document: &Document, label: &str, mut model: Calendar) -> Result<Self, JsValue> {
         model.blur();
+        let user = model
+            .replace_on_change(None)
+            .map(Rc::<dyn Fn(Option<CalendarDate>)>::from);
+        let (notify, push) = Deferred::new(user);
+        model.replace_on_change(Some(Box::new(push)));
         let element = |tag: &str| document.create_element(tag)?.dyn_into::<HtmlElement>();
         let root = element("section")?;
         root.set_class_name("mikui-calendar");
@@ -163,6 +172,7 @@ impl WebCalendar {
         let mut owner = Self {
             projection,
             listeners: Vec::new(),
+            notify,
         };
         for event_name in ["focusin", "focusout", "keydown", "click"] {
             let target = owner.element().into();
@@ -215,6 +225,7 @@ impl WebCalendar {
         action: impl Fn(&mut Projection, &Event) + 'static,
     ) -> Result<(), JsValue> {
         let weak = Rc::downgrade(&self.projection);
+        let notify = self.notify.clone();
         let callback = Closure::wrap(Box::new(move |event: Event| {
             if let Some(p) = weak.upgrade() {
                 // focus() can synchronously re-enter through focusin/out.
@@ -232,9 +243,12 @@ impl WebCalendar {
                     }
                     let callback = p.on_select.clone();
                     drop(p);
+                    // A composing owner (Date Picker) finishes selection and
+                    // dismissal in `on_select` before change callbacks run.
                     if let (Some(date), Some(callback)) = (selected, callback) {
                         callback(date);
                     }
+                    notify.flush();
                 }
             }
         }) as Box<dyn Fn(Event)>);
@@ -248,11 +262,22 @@ impl WebCalendar {
     pub(crate) fn on_select(&mut self, callback: impl Fn(CalendarDate) + 'static) {
         self.projection.borrow_mut().on_select = Some(Rc::new(callback));
     }
+    /// Change callbacks queued by `update`/`set_range_deferred` are not
+    /// delivered: the composing owner flushes them via `notifier` once its own
+    /// borrow is released.
     pub(crate) fn update<R>(&self, action: impl FnOnce(&mut Calendar) -> R) -> Result<R, JsValue> {
         let mut p = self.projection.borrow_mut();
         let result = action(&mut p.model);
         p.sync()?;
         Ok(result)
+    }
+    pub(crate) fn notifier(&self) -> Rc<Deferred<Option<CalendarDate>>> {
+        self.notify.clone()
+    }
+    pub(crate) fn set_range_deferred(&self, range: CalendarRange) -> Result<(), JsValue> {
+        let mut p = self.projection.borrow_mut();
+        p.model.set_range(range);
+        p.sync()
     }
     pub(crate) fn focus_active(&self) -> Result<(), JsValue> {
         let p = self.projection.borrow();
@@ -275,13 +300,15 @@ impl WebCalendar {
     pub fn select(&self, date: CalendarDate) -> Result<bool, JsValue> {
         let mut p = self.projection.borrow_mut();
         let accepted = p.model.select(date);
-        p.sync()?;
-        Ok(accepted)
+        let synced = p.sync();
+        drop(p);
+        self.notify.flush();
+        synced.map(|()| accepted)
     }
     pub fn set_range(&self, range: CalendarRange) -> Result<(), JsValue> {
-        let mut p = self.projection.borrow_mut();
-        p.model.set_range(range);
-        p.sync()
+        let result = self.set_range_deferred(range);
+        self.notify.flush();
+        result
     }
     pub fn set_disabled(&self, disabled: bool) -> Result<(), JsValue> {
         let mut p = self.projection.borrow_mut();

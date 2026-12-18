@@ -5,6 +5,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
+    sync::Arc,
 };
 
 use mikui_core::{
@@ -24,7 +25,10 @@ fn node() -> NodeId {
     NodeId::from_raw(0, 0)
 }
 
-use crate::modal_focus::{focusable, tabbable};
+use crate::{
+    deferred::Deferred,
+    modal_focus::{focusable, tabbable},
+};
 
 struct Projection {
     document: Document,
@@ -165,6 +169,9 @@ pub struct WebSheet {
     listeners: Vec<Listener>,
     style: Element,
     trigger_attributes: Vec<(&'static str, Option<String>)>,
+    // The open-change callback is delivered only after the projection borrow is
+    // released, so it can read this owner back (#1181).
+    notify: Rc<Deferred<bool>>,
 }
 
 impl WebSheet {
@@ -176,6 +183,11 @@ impl WebSheet {
         trigger: Option<HtmlElement>,
     ) -> Result<Self, JsValue> {
         model.close();
+        let user = model
+            .replace_on_open_change(None)
+            .map(|callback| Rc::new(move |open| callback(open)) as Rc<dyn Fn(bool)>);
+        let (notify, push) = Deferred::new(user);
+        model.replace_on_open_change(Some(Arc::new(push)));
         let dialog: HtmlDialogElement = document.create_element("dialog")?.dyn_into()?;
         thread_local! { static NEXT: Cell<u64> = const { Cell::new(0) }; }
         let id = NEXT.with(|n| {
@@ -208,6 +220,7 @@ impl WebSheet {
             listeners: Vec::new(),
             style,
             trigger_attributes: Vec::new(),
+            notify,
         };
         if let Some(trigger) = &trigger {
             owner
@@ -337,6 +350,7 @@ impl WebSheet {
         mut handler: impl FnMut(&mut Projection, Event) -> Result<(), JsValue> + 'static,
     ) -> Result<(), JsValue> {
         let weak: Weak<RefCell<Projection>> = Rc::downgrade(&self.projection);
+        let notify = self.notify.clone();
         let closure = Closure::wrap(Box::new(move |event: Event| {
             if let Some(p) = weak.upgrade() {
                 // Native dialog close/focus events can run synchronously.
@@ -344,6 +358,8 @@ impl WebSheet {
                     if let Err(error) = handler(&mut p, event) {
                         web_sys::console::error_1(&error);
                     }
+                    drop(p);
+                    notify.flush();
                 }
             }
         }) as Box<dyn FnMut(Event)>);
@@ -359,10 +375,13 @@ impl WebSheet {
         self.projection.borrow().model.is_open()
     }
     pub fn open(&self) -> Result<(), JsValue> {
-        self.projection.borrow_mut().open(false)
+        let result = self.projection.borrow_mut().open(false);
+        self.notify.flush();
+        result
     }
     pub fn close(&self) {
         self.projection.borrow_mut().close();
+        self.notify.flush();
     }
     /// Update the requested panel thickness using [`Sheet::extent`]'s
     /// validation and viewport clamping. Hosts can implement responsive
@@ -390,6 +409,7 @@ impl Drop for WebSheet {
         }
         let mut p = self.projection.borrow_mut();
         p.close();
+        let notify = self.notify.clone();
         p.dialog.remove();
         self.style.remove();
         if let Some(trigger) = &p.trigger {
@@ -401,5 +421,7 @@ impl Drop for WebSheet {
                 }
             }
         }
+        drop(p);
+        notify.flush();
     }
 }

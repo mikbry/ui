@@ -1,7 +1,7 @@
 //! Owned nonmodal Date Picker, composed with [`crate::calendar::WebCalendar`].
 //! One layer per document; share its OverlayStack with surrounding overlays.
 //! Keep owners alive while mounted. No shared walker/reconciliation hooks.
-use crate::calendar::WebCalendar;
+use crate::{calendar::WebCalendar, deferred::Deferred};
 use mikui_core::{
     geometry::{Point, Rect, Size},
     headless::{Calendar, CalendarDate, CalendarRange, DatePicker},
@@ -388,6 +388,9 @@ impl Projection {
 pub struct WebDatePicker {
     projection: Rc<RefCell<Projection>>,
     listeners: Vec<Listener>,
+    // The Calendar's change callback is delivered only after this owner's
+    // projection borrow is released, so it can read the picker back (#1181).
+    notify: Rc<Deferred<Option<CalendarDate>>>,
 }
 impl WebDatePicker {
     pub fn new(
@@ -443,13 +446,18 @@ impl WebDatePicker {
             name: name.into(),
         }));
         let weak = Rc::downgrade(&projection);
+        let notify = projection.borrow().calendar.notifier();
+        let flush = notify.clone();
         projection.borrow_mut().calendar.on_select(move |date| {
             if let Some(p) = weak.upgrade() {
+                let hold = flush.hold();
                 if let Ok(mut p) = p.try_borrow_mut() {
                     if let Err(error) = p.select(date) {
                         web_sys::console::error_1(&error);
                     }
                 }
+                drop(hold);
+                flush.flush();
             }
         });
         layer
@@ -460,13 +468,16 @@ impl WebDatePicker {
         let mut owner = Self {
             projection,
             listeners: Vec::new(),
+            notify,
         };
         owner.set_disabled(disabled)?;
         for name in ["click", "keydown"] {
             let target = owner.element().into();
             let weak = Rc::downgrade(&owner.projection);
+            let notify = owner.notify.clone();
             let callback = Closure::wrap(Box::new(move |event: Event| {
                 let Some(p) = weak.upgrade() else { return };
+                let hold = notify.hold();
                 let Ok(mut p) = p.try_borrow_mut() else {
                     return;
                 };
@@ -498,6 +509,9 @@ impl WebDatePicker {
                     }
                     Ok(())
                 })();
+                drop(p);
+                drop(hold);
+                notify.flush();
                 if let Err(error) = result {
                     web_sys::console::error_1(&error);
                 }
@@ -524,19 +538,34 @@ impl WebDatePicker {
         self.projection.borrow_mut().close(true)
     }
     pub fn select(&self, date: CalendarDate) -> Result<bool, JsValue> {
-        self.projection.borrow_mut().select(date)
+        let hold = self.notify.hold();
+        let result = self.projection.borrow_mut().select(date);
+        drop(hold);
+        self.notify.flush();
+        result
     }
     pub fn clear(&self) -> Result<bool, JsValue> {
-        self.projection.borrow_mut().clear()
+        let hold = self.notify.hold();
+        let result = self.projection.borrow_mut().clear();
+        drop(hold);
+        self.notify.flush();
+        result
     }
     pub fn set_range(&self, range: CalendarRange) -> Result<(), JsValue> {
+        let hold = self.notify.hold();
         let mut p = self.projection.borrow_mut();
-        p.calendar.set_range(range)?;
-        if p.model.is_open() && !p.live() {
-            p.close(false)?;
-        }
-        p.sync()?;
-        p.place()
+        let result = (|| {
+            p.calendar.set_range_deferred(range)?;
+            if p.model.is_open() && !p.live() {
+                p.close(false)?;
+            }
+            p.sync()?;
+            p.place()
+        })();
+        drop(p);
+        drop(hold);
+        self.notify.flush();
+        result
     }
     pub fn set_disabled(&self, disabled: bool) -> Result<(), JsValue> {
         let mut p = self.projection.borrow_mut();
