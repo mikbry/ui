@@ -6,7 +6,7 @@ Oracle: shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (example
 the exact combo/property a FAIL or GAP came from); `wgpu-light`/`wgpu-dark`
 are `conformance_snapshot`'s own per-theme checks (idle, disabled, invalid,
 and focused colors, plus font size — this fixture exercises no hover:/active:
-classes; see mikui-wgpu's own conformance_known_gaps.rs for those).
+classes; see mikui-graphics's own conformance_known_gaps.rs for those).
 
 | component / state | web | wgpu-light | wgpu-dark | console |
 |---|---|---|---|---|
@@ -4531,7 +4531,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  toggle-group-item-disabled/color
 ```
 
-## per-case detail: wgpu backend (mikui-wgpu)
+## per-case detail: wgpu backend (mikui-graphics)
 
 ```
 shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn-parity/oracle/web-report.json (captured by compare-computed-styles.mjs --export))

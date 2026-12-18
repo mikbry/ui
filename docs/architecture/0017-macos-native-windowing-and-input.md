@@ -19,7 +19,7 @@ of accessibility projection and the existing winit adapter.
 Mikui needs explicit application/window ownership, host-loop embedding,
 native chrome/materials, stable live resize, and focus-owned text input.
 The existing dependency-free `mikui-native` bridge implements menus/tray;
-`mikui-wgpu` owns the current winit window and renderer shell. These are
+`mikui-graphics` owns the current winit window and renderer shell. These are
 useful seams, not an existing AppKit window/input backend.
 
 The workspace requirement `winit = "0.30.12"` resolves to **0.30.13** in
@@ -54,7 +54,7 @@ paths until the [design and gates](../design/native-windowing-676.md) pass.
 
 Put portable input/session vocabulary in `mikui-core`, native lifecycle
 and platform implementations in `mikui-native`, and surface/device/frame
-management in `mikui-wgpu`. The native contract exposes neither winit nor
+management in `mikui-graphics`. The native contract exposes neither winit nor
 WGPU types. Raw handles are a separate lifetime-bound interoperability seam.
 AppKit owns its view hierarchy; the renderer owns its presentation layer.
 Do not require replacing the Metal renderer to land windowing.

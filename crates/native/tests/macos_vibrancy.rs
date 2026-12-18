@@ -12,7 +12,7 @@
 //! `sel_registerName` approach `mikui-native` itself uses, duplicated
 //! here in miniature rather than depended on, since the crate's own FFI
 //! helpers are private — same reasoning
-//! `crates/wgpu/tests/macos_embedded_titlebar.rs` documents for its own
+//! `crates/graphics/tests/macos_embedded_titlebar.rs` documents for its own
 //! copy), then calls the real public `mikui_native::install_vibrancy`
 //! and inspects the window's resulting real AppKit state — never just
 //! "the call didn't crash":
@@ -35,7 +35,7 @@
 //!   put at risk.
 //!
 //! No `#[cfg(target_arch = "aarch64")]` restriction here: unlike
-//! `crates/wgpu/tests/macos_embedded_titlebar.rs`, nothing in this file
+//! `crates/graphics/tests/macos_embedded_titlebar.rs`, nothing in this file
 //! reads an `NSRect` *return value* (the one case needing architecture-
 //! aware `objc_msgSend`/`objc_msgSend_stret` dispatch — see
 //! `mikui_native::macos`'s own `send0_rect` doc) — `NSRect` only ever

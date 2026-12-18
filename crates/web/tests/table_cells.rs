@@ -193,13 +193,13 @@ fn column_header_row_header_and_data_cells_get_distinct_tags_scopes_and_roles() 
 }
 
 /// Cross-row column alignment on `mikui-web` (review round 2's explicit
-/// ask): unlike `mikui-wgpu`/`mikui-console`, `mikui-web` renders a real
+/// ask): unlike `mikui-graphics`/`mikui-console`, `mikui-web` renders a real
 /// `<table>`/`<thead>`/`<tbody>`/`<tr>`/`<th>`/`<td>` tree. As of #274
 /// review round 8, column widths are no longer left entirely to the
 /// browser's own native table-layout algorithm — `render.rs`'s
 /// `NodeKind::Table` arm emits an explicit `<colgroup>` of F1-negotiated
 /// pixel widths and sets `table-layout: fixed`, the same shared layout
-/// engine `mikui-wgpu`/`mikui-console` both route through (see
+/// engine `mikui-graphics`/`mikui-console` both route through (see
 /// `table_column_pixel_widths_matches_the_rendered_colgroup` below for
 /// the value-level check) — but the *alignment* guarantee this test
 /// checks is unchanged either way: a much shorter header cell ("Name")

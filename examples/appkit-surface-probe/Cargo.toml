@@ -8,9 +8,9 @@ publish = false
 
 [features]
 default = ["surface", "slug"]
-slug = ["mikui-wgpu?/slug"]
+slug = ["mikui-graphics?/slug"]
 surface = ["dep:wgpu", "dep:pollster", "dep:raw-window-handle"]
-accessibility = ["surface", "dep:mikui-core", "dep:mikui-runtime", "dep:mikui-wgpu", "dep:showcase-common"]
+accessibility = ["surface", "dep:mikui-core", "dep:mikui-runtime", "dep:mikui-graphics", "dep:showcase-common"]
 
 [[example]]
 name = "accessibility"
@@ -21,7 +21,7 @@ showcase-common = { path = "../showcase-common", default-features = false, optio
 mikui-native = { path = "../../crates/native" }
 mikui-core = { path = "../../crates/core", optional = true }
 mikui-runtime = { path = "../../crates/runtime", optional = true }
-mikui-wgpu = { path = "../../crates/wgpu", optional = true, default-features = false, features = ["appkit-accessibility"] }
+mikui-graphics = { path = "../../crates/graphics", optional = true, default-features = false, features = ["appkit-accessibility"] }
 wgpu = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 raw-window-handle = { version = "0.6.2", optional = true }

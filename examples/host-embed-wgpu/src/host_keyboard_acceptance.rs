@@ -1,7 +1,7 @@
 //! Software adapter evidence only: no physical controller or OS keyboard.
 use super::*;
 use host_keyboard::Reply;
-use mikui_wgpu::Primitive;
+use mikui_graphics::Primitive;
 
 fn intent(app: &mut HostApp, action: NavigationIntent) {
     assert!(!app.handle_intent(action, app.tooltip_updated_at));

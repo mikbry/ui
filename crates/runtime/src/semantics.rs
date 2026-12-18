@@ -236,7 +236,7 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
         },
         NodeKind::ScrollArea(_) => AccessSemantics {
             role: AccessRole::ScrollView,
-            // #390/#495: both the `mikui-wgpu` and `mikui-web` backends
+            // #390/#495: both the `mikui-graphics` and `mikui-web` backends
             // already make a non-empty `ScrollArea` itself a Tab stop,
             // positioned *before* its own children (the `<div
             // tabindex="0">`-style scroll-container convention) —
@@ -260,7 +260,7 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
         NodeKind::Button(button) => {
             // A button with no `on_press` handler has nothing a Press
             // action could fire: `AppTree`'s own `press()` already
-            // rejects it (no handler to invoke), and both `mikui-wgpu`
+            // rejects it (no handler to invoke), and both `mikui-graphics`
             // and `mikui-web`'s canvas backend require
             // `!disabled && on_press.is_some()` before giving it keyboard
             // focus. Matching that here, not just `!disabled`, keeps this
@@ -525,7 +525,7 @@ mod tests {
     fn enabled_button_with_no_handler_is_not_focusable_and_has_no_press_action() {
         // Regression: a button with no `on_press` has nothing a Press
         // action could fire — `AppTree`'s own `interact::press` rejects it
-        // (`InteractError::NoAction`), and both `mikui-wgpu`'s and
+        // (`InteractError::NoAction`), and both `mikui-graphics`'s and
         // `mikui-web`'s canvas backend's `is_focusable` require
         // `!disabled && on_press.is_some()` before giving it keyboard
         // focus. `access_semantics` must agree, or the accessibility tree
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn non_empty_scroll_area_is_focusable_but_an_empty_one_is_not() {
-        // Regression: both `mikui-wgpu` (#390) and `mikui-web` (#495)
+        // Regression: both `mikui-graphics` (#390) and `mikui-web` (#495)
         // already make a non-empty `ScrollArea` itself a Tab stop —
         // `access_semantics` must agree, or the accessibility tree's
         // derived focus order omits an existing keyboard target.

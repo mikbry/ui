@@ -212,10 +212,10 @@ and verifies reset on an empty scene. It uses plain
 shadows, independently of the HUD/parity fixtures.
 
 ```sh
-cargo test --locked -p mikui-wgpu shadow_vertex_payload -- --nocapture
-cargo test --locked -p mikui-wgpu --features gpu-tests \
+cargo test --locked -p mikui-graphics shadow_vertex_payload -- --nocapture
+cargo test --locked -p mikui-graphics --features gpu-tests \
   shadow_vertex_accounting -- --nocapture --test-threads=1
-cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests \
+cargo test --locked -p mikui-graphics --no-default-features --features gpu-tests \
   shadow_vertex_accounting -- --nocapture --test-threads=1
 ```
 
@@ -240,9 +240,9 @@ Run the focused offscreen tests in both configurations on Metal or Vulkan.
 
 ```sh
 export CARGO_BUILD_JOBS=2
-cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests \
+cargo test --locked -p mikui-graphics --no-default-features --features gpu-tests \
   --lib render::embedded::budget_tests -- --test-threads=1
-cargo test --locked -p mikui-wgpu --features gpu-tests,slug \
+cargo test --locked -p mikui-graphics --features gpu-tests,slug \
   --lib render::embedded::budget_tests -- --test-threads=1
 ```
 

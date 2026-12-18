@@ -12,7 +12,7 @@
 //! [`TextareaEditState::move_up`]/[`TextareaEditState::move_down`] navigate
 //! between **explicit newline-delimited lines** — not visual word-wrap,
 //! which is a rendering-layer concern each backend handles differently
-//! (web's native `<textarea>` wraps for free; `mikui-wgpu`/`mikui-console`
+//! (web's native `<textarea>` wraps for free; `mikui-graphics`/`mikui-console`
 //! render literal lines with no visual wrap for v1).
 //!
 //! Lowers to its own `NodeKind::Custom("textarea", …)` node (see

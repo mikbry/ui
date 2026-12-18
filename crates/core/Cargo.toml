@@ -16,10 +16,10 @@ serde = { workspace = true, optional = true }
 # `serde_json::Value` (#189).
 serde_json = { workspace = true }
 # Decode support for `components::Image`'s encoded-bytes source (#196):
-# PNG via `png` (promoted here from its previous `mikui-wgpu` dev-dependency
+# PNG via `png` (promoted here from its previous `mikui-graphics` dev-dependency
 # role — see that crate's `Cargo.toml`), WebP via `image-webp`. Decoding
 # lives here, once, so every backend consumes the same validated
-# `width`/`height` + (on demand) the same decoded RGBA8 — `mikui-wgpu`'s
+# `width`/`height` + (on demand) the same decoded RGBA8 — `mikui-graphics`'s
 # texture upload calls back into `mikui_core::image::decode_rgba8` rather
 # than depending on either crate itself.
 png = { workspace = true }

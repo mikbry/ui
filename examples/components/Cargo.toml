@@ -9,19 +9,19 @@ publish = false
 
 [features]
 default = ["slug"]
-slug = ["mikui-wgpu/slug"]
+slug = ["mikui-graphics/slug"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["winit"] }
 shadcn-parity = { path = "../shadcn-parity", default-features = false, features = ["native-screenshot"] }
 showcase-common = { path = "../showcase-common", default-features = false }
 winit = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-native = { path = "../../crates/native" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["appkit-accessibility"] }
+mikui-graphics = { path = "../../crates/graphics", default-features = false, features = ["appkit-accessibility"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 mikui-a11y = { path = "../../crates/a11y" }

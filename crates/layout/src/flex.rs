@@ -24,7 +24,7 @@
 //!
 //! A container's own box width is always exactly what its parent hands it
 //! (ordinary block "fill the available width" behaviour, same as the
-//! `mikui-wgpu` walker's current model) — **except** when sizing a Row
+//! `mikui-graphics` walker's current model) — **except** when sizing a Row
 //! container's children, where each child's *main-axis* (width) flex basis
 //! must default to its own max-content (shrink-to-fit) size, not the full
 //! available width (otherwise `justify-between`'s two flex groups would
@@ -124,7 +124,7 @@ use crate::measure::LeafMeasure;
 /// root font size. Every numeric `ResolvedStyle` field (padding, margin,
 /// gap, height, width, max-width — #380) is a raw Tailwind tick and
 /// multiplies by this to land in logical pixels — same scale the
-/// `mikui-wgpu` walker uses today (`TAILWIND_UNIT_PX` in `walker.rs`), kept
+/// `mikui-graphics` walker uses today (`TAILWIND_UNIT_PX` in `walker.rs`), kept
 /// here as its own constant so this crate has zero dependency on that one.
 const TAILWIND_UNIT_PX: f32 = 4.0;
 
@@ -145,7 +145,7 @@ const MAX_W_4XL_PX: f32 = 896.0;
 /// error at UI magnitudes and far below anything a layout would ever need
 /// to render differently.
 ///
-/// `pub` (#439 review round 3): `mikui-wgpu`'s `render_text` needs this
+/// `pub` (#439 review round 3): `mikui-graphics`'s `render_text` needs this
 /// exact value to *replay* the `Text` arm's own formula against the leaf's
 /// stored `avail_width` (see that arm's doc comment), rather than
 /// independently reconstructing something close to it and hoping the two
@@ -163,7 +163,7 @@ pub const WIDTH_RECOVERY_EPSILON_PX: f32 = 0.05;
 /// max-content size — that would make a `TextField` refuse to shrink at
 /// all, pushing siblings out of a Row that would otherwise fit. A small
 /// fixed floor (enough for a handful of characters, matching
-/// `mikui-wgpu/src/walker.rs`'s `BUTTON_MIN_WIDTH_PX`'s role for buttons)
+/// `mikui-graphics/src/walker.rs`'s `BUTTON_MIN_WIDTH_PX`'s role for buttons)
 /// keeps the field visible and usable without holding a Row hostage to
 /// one field's content length.
 const TEXT_FIELD_MIN_WIDTH_PX: f32 = 64.0;
@@ -205,7 +205,7 @@ impl LayoutResult {
     /// value, not a reconstruction: the leaf's own box width is whatever
     /// the measurer reported for that input (see the `Text` arm's own doc
     /// comment — a measurer that echoes its width argument, like
-    /// `mikui-wgpu`'s production one, still reports `avail_width` back
+    /// `mikui-graphics`'s production one, still reports `avail_width` back
     /// out), so it is no longer always recoverable by subtracting padding
     /// back out of `get(id)`'s width the way it was before that fix.
     /// `None` for anything that isn't a `Text` leaf, or one hidden/dropped
@@ -422,7 +422,7 @@ fn layout_tree(
     }
     let mut result = LayoutResult::default();
     // The synthetic Root never gets a rect of its own — same precedent as
-    // the `mikui-wgpu` walker, which starts painting from `root.children`.
+    // the `mikui-graphics` walker, which starts painting from `root.children`.
     for (child_id, origin, child) in &computed.children {
         flatten(source.tree(), *child_id, child, *origin, false, &mut result);
     }
@@ -687,7 +687,7 @@ fn padding_y_px(style: &ResolvedStyle) -> f32 {
 
 /// `(padding_x_px, padding_y_px)` for a leaf that resolves its own padding
 /// directly rather than through `layout_container` (#432) — `Text` today.
-/// `pub` so a backend's own leaf renderer (e.g. `mikui-wgpu`'s `render_text`)
+/// `pub` so a backend's own leaf renderer (e.g. `mikui-graphics`'s `render_text`)
 /// can inset the same amount this crate already baked into the leaf's
 /// computed box size, rather than re-deriving the Tailwind-unit conversion
 /// from scratch and risking the two drifting apart.
@@ -746,7 +746,7 @@ fn margin_bottom_px(style: &ResolvedStyle) -> f32 {
 /// that it additionally opts out of an *inherited* definite height from an
 /// ancestor's `flex-grow`, handled in `layout_container`). `pub` for the
 /// same reason [`leaf_padding_px`] is (#580/#598 review follow-up) — a
-/// `LeafMeasure::measure_custom` implementor (e.g. `mikui-wgpu`'s
+/// `LeafMeasure::measure_custom` implementor (e.g. `mikui-graphics`'s
 /// `"slider"` arm) that wants a class-driven override to win over its own
 /// intrinsic/prop default, the same way every built-in container already
 /// does via `layout_container`, needs this exact conversion rather than
@@ -818,7 +818,7 @@ fn is_scroll_area(tree: &AppTree, id: NodeId) -> bool {
 /// `sm:`/`md:` override (see [`ResolvedStyle::at_viewport`]) — a node
 /// hidden by default but shown again at/above a breakpoint
 /// (`hidden sm:block`) gets a rect once the viewport is wide enough, the
-/// same way `mikui-wgpu`'s `WgpuTheme::input_for_viewport` (#437) already
+/// same way `mikui-graphics`'s `WgpuTheme::input_for_viewport` (#437) already
 /// makes `Input`'s font size agree with the real viewport.
 fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id: NodeId) -> bool {
     let Some(node) = tree.get(id) else {
@@ -1372,7 +1372,7 @@ fn layout_subtree_forced_width(
     )
 }
 
-#[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; every argument is load-bearing layout state, same escape hatch `mikui-wgpu`'s `pointer::text_field_caret_hit` (#437) already uses for the same reason.
+#[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; every argument is load-bearing layout state, same escape hatch `mikui-graphics`'s `pointer::text_field_caret_hit` (#437) already uses for the same reason.
 fn layout_subtree_inner(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
@@ -1454,7 +1454,7 @@ fn layout_subtree_inner(
         // axis of padding. The content is measured against the padding-
         // shrunk width (mirroring `layout_container`'s own `inner_width`),
         // then both axes grow the leaf's own box back out by the padding —
-        // a render-side render_text (`mikui-wgpu`) insets by the same
+        // a render-side render_text (`mikui-graphics`) insets by the same
         // `leaf_padding_px` amount to recover the content's own rect.
         //
         // #439 review round 4: this leaf's own reported box *width* must
@@ -1471,7 +1471,7 @@ fn layout_subtree_inner(
         // whole column instead of its own ~16px content width (confirmed
         // against `FakeMeasure`; see `text_without_flex_grow_keeps_its_
         // content_width_under_a_stretch_aligned_column` in `lib.rs`'s
-        // tests). `mikui-wgpu`'s own production measurer (`WgpuLeafMeasure`)
+        // tests). `mikui-graphics`'s own production measurer (`WgpuLeafMeasure`)
         // instead *echoes* `max_width_px` back whenever given one — by
         // design, documented on `measure_text_inner`, since `text-center`
         // depends on a Text leaf's box spanning the width it's offered —
@@ -1776,7 +1776,7 @@ fn layout_container(
 /// second column at x=292; `Ada Lovelace`/`Active` body row left it at
 /// x=324) and confirmed as the review's own P1 finding.
 ///
-/// This is not a per-backend concern to patch around (`mikui-wgpu`'s
+/// This is not a per-backend concern to patch around (`mikui-graphics`'s
 /// walker and `mikui-web`'s DOM renderer both just read whatever rect this
 /// crate hands back) and not a new bespoke table-layout algorithm either
 /// (issue #274's AC #2) — it reuses this module's own `natural_width`,
@@ -2063,7 +2063,7 @@ fn table_box_and_budget(
 /// own already-resolved outer box width (#274 review round 8's "route
 /// column width distribution for ALL backends through the shared layout
 /// engine" decision — see the "Column sizing across backends" heading in
-/// PR #667 for the full design). `mikui-wgpu` never calls this directly —
+/// PR #667 for the full design). `mikui-graphics` never calls this directly —
 /// it gets the same numbers for free out of [`crate::compute_layout`]'s
 /// own `layout_table` arm, which now calls `table_box_and_budget`
 /// internally too, so the two can't disagree by construction. `mkui-web`/

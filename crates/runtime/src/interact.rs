@@ -194,7 +194,7 @@ pub struct PressOutcome {
 /// Resolve `selector` to an enabled `Button` with a registered `on_press`,
 /// and fire it — the same [`ActionRegistry::fire`][crate::actions::ActionRegistry::fire]
 /// call site a real pointer-click hit-test already uses (see
-/// `mikui-wgpu`/`mikui-console`'s own click-handling, which calls
+/// `mikui-graphics`/`mikui-console`'s own click-handling, which calls
 /// `tree.actions().fire(action_id)` the identical way), so this drives the
 /// exact same closure a real click would, through a text-only selector
 /// instead of OS-level input simulation.

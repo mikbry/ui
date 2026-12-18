@@ -30,7 +30,7 @@ menu, custom content view or callback classes.
 
 The probe deliberately reports native key codes and window-base pointer
 coordinates, now including primary motion/drag and aggregate modifier snapshots.
-The separate [owned input integration proof](../../../wgpu/examples/appkit_input_probe/README.md)
+The separate [owned input integration proof](../../../graphics/examples/appkit_input_probe/README.md)
 reuses this decoder and window fixture to validate the existing host router,
 including content-view coordinate conversion and synthetic focus/disposal.
 Neither probe interprets text, implements text sessions or establishes general

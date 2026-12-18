@@ -17,7 +17,7 @@
 //!   loaded from the export, since [`mikui_conformance::KnownGaps::new`]
 //!   needs `&'static str`, which a JSON-parsed `String` can't provide
 //!   without leaking; the two existing #591 consumers — `crates/style/src/
-//!   tokens.rs`, `crates/wgpu/tests/conformance_known_gaps.rs` — hardcode
+//!   tokens.rs`, `crates/graphics/tests/conformance_known_gaps.rs` — hardcode
 //!   their own manifests as Rust literals for the same reason).
 //! - **wgpu backend**: `conformance_snapshot` (#577, extended #589) gives
 //!   this fixture's real `WgpuTheme`-resolved Button (idle and disabled)/
@@ -28,7 +28,7 @@
 //!   the web backend reads — already committed). [`parse_oklch_to_rgba`]/
 //!   [`parse_oklab_to_rgba`] independently re-derive sRGB bytes from the
 //!   oracle's own `oklch(...)`/`oklab(...)` strings via the standard
-//!   OKLab→linear-sRGB matrix, rather than calling `mikui-wgpu`'s own
+//!   OKLab→linear-sRGB matrix, rather than calling `mikui-graphics`'s own
 //!   `oklch_to_color` (private to that crate). **What
 //!   this does and doesn't prove**: `getComputedStyle` never exposes
 //!   Chrome's own *converted* display bytes for a plain `var(--token)`
@@ -37,9 +37,9 @@
 //!   that (a) `WgpuTheme::button_style`/`card`'s variant→token mapping
 //!   selects the token shadcn's own pinned recipe actually uses, and (b)
 //!   this module's from-scratch oklch→sRGB conversion agrees with
-//!   whatever `mikui-wgpu`'s own (independently-written, private)
+//!   whatever `mikui-graphics`'s own (independently-written, private)
 //!   conversion produces, anchored to the oracle's resolved token values —
-//!   not that Chrome's internal rasterizer and `mikui-wgpu`'s renderer
+//!   not that Chrome's internal rasterizer and `mikui-graphics`'s renderer
 //!   agree pixel-for-pixel, which neither this test nor `getComputedStyle`
 //!   can observe. Most of this fixture's colors are also achromatic
 //!   (`C = 0` in every `oklch(L C H)` triplet shadcn's neutral theme
@@ -85,12 +85,12 @@
 
 use mikui_conformance::{CaseResult, KnownGaps, Oracle, Outcome, Report};
 use mikui_core::components::Mikui;
+use mikui_graphics::conformance::{conformance_snapshot, ConformanceInteractionState};
+use mikui_graphics::theme::{BadgeSize, BadgeVariant, WgpuTheme};
+use mikui_graphics::walker::WgpuLeafMeasure;
 use mikui_layout::Size as LayoutSize;
 use mikui_runtime::snapshot::{KindSnapshot, Rgba};
 use mikui_text::BitmapTextSystem;
-use mikui_wgpu::conformance::{conformance_snapshot, ConformanceInteractionState};
-use mikui_wgpu::theme::{BadgeSize, BadgeVariant, WgpuTheme};
-use mikui_wgpu::walker::WgpuLeafMeasure;
 
 use crate::{buttons, card, dark_theme, inputs, light_theme};
 
@@ -220,7 +220,7 @@ fn web_backend_matches_its_known_gaps_manifest_exactly() {
 /// the same byte-rounded [`Rgba`] shape [`conformance_snapshot`] reports.
 /// Implements the standard OKLab→linear-sRGB matrix (Björn Ottosson's
 /// reference conversion, the one CSS Color 4 itself cites) directly, rather
-/// than calling `mikui-wgpu`'s own `oklch_to_color` (private to that
+/// than calling `mikui-graphics`'s own `oklch_to_color` (private to that
 /// crate) — see this module's own doc comment for exactly what a match
 /// below does and doesn't prove.
 fn parse_oklch_to_rgba(raw: &str) -> Option<Rgba> {
@@ -903,7 +903,7 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     // `WgpuTheme::badge_style` — the same resolver `components::badge`
     // paints from — against the fixture's already-captured badge
     // backgrounds (previously only the web backend compared them).
-    let to_rgba = |c: mikui_wgpu::Color| Rgba {
+    let to_rgba = |c: mikui_graphics::Color| Rgba {
         r: (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
         g: (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
         b: (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -949,7 +949,7 @@ fn wgpu_report() -> Report {
 }
 
 /// `card_fill`/`card_border` deliberately diverge from a byte-for-byte
-/// `--card`/`--border` token match — `crates/wgpu/src/theme.rs`'s own doc
+/// `--card`/`--border` token match — `crates/graphics/src/theme.rs`'s own doc
 /// comments on `WgpuTheme::light`/`dark` name this directly: a HUD-style
 /// floating-panel translucency choice (`card_fill`'s dark-mode alpha 0.92,
 /// not shadcn's opaque 1.0) and a hand-picked black/white-alpha-overlay
@@ -1197,7 +1197,7 @@ fn coverage_table() -> String {
          the exact combo/property a FAIL or GAP came from); `wgpu-light`/`wgpu-dark`\n\
          are `conformance_snapshot`'s own per-theme checks (idle, disabled, invalid,\n\
          and focused colors, plus font size — this fixture exercises no hover:/active:\n\
-         classes; see mikui-wgpu's own conformance_known_gaps.rs for those).\n\n",
+         classes; see mikui-graphics's own conformance_known_gaps.rs for those).\n\n",
     );
     out.push_str("| component / state | web | wgpu-light | wgpu-dark | console |\n");
     out.push_str("|---|---|---|---|---|\n");
@@ -1217,7 +1217,7 @@ fn coverage_table() -> String {
 
     out.push_str("\n## per-case detail: web backend (mikui-web DOM)\n\n");
     out.push_str(&per_case_detail(&web));
-    out.push_str("\n## per-case detail: wgpu backend (mikui-wgpu)\n\n");
+    out.push_str("\n## per-case detail: wgpu backend (mikui-graphics)\n\n");
     out.push_str(&per_case_detail(&wgpu));
     out
 }

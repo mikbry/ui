@@ -10,7 +10,7 @@
 //! `mikui-core` now, shared with `mikui-console`'s own analog module
 //! rather than duplicated per backend; nothing on the web side makes a
 //! dismissal decision on its own between events the way
-//! `mikui-wgpu::InputRouter` does, so the shared, caller-drives-
+//! `mikui-graphics::InputRouter` does, so the shared, caller-drives-
 //! everything shape fits it directly.
 //!
 //! Deliberately **not** gated on `target_arch = "wasm32"` or
@@ -122,7 +122,7 @@ mod tests {
         }
     }
 
-    /// Web's analog of `mikui-wgpu`'s `DropdownHarness` /
+    /// Web's analog of `mikui-graphics`'s `DropdownHarness` /
     /// `mikui-console`'s `ConsoleMenuHarness` test — the real
     /// `OverlayStack` + `OverlayBinding` + a composed menu's wiring,
     /// driven through a `Key` -> DOM string -> [`from_dom_key_str`]

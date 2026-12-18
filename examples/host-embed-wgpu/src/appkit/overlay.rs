@@ -351,7 +351,7 @@ impl Projection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_wgpu::Primitive;
+    use mikui_graphics::Primitive;
 
     fn draw(app: &mut HostApp, mount: &mut Mount) -> Projection {
         let (_, _, layout, _) = app.frame();

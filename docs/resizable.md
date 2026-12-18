@@ -74,13 +74,13 @@ The retained app has a real-adapter rendering regression test. On macOS
 both the default and bitmap lanes require Metal.
 
 ```sh
-cargo test --locked -p mikui-wgpu --features offscreen --lib resizable_retained_real_adapter_readback -- --ignored
-cargo test --locked -p mikui-wgpu --no-default-features --features offscreen,winit --lib resizable_retained_real_adapter_readback -- --ignored
+cargo test --locked -p mikui-graphics --features offscreen --lib resizable_retained_real_adapter_readback -- --ignored
+cargo test --locked -p mikui-graphics --no-default-features --features offscreen,winit --lib resizable_retained_real_adapter_readback -- --ignored
 ```
 
 ### Custom scene hosts
 
-Retain a `mikui_wgpu::components::WgpuResizable<P>` alongside the two
+Retain a `mikui_graphics::components::WgpuResizable<P>` alongside the two
 panel contents. `P` identifies the pointer for the lifetime of its gesture.
 Set logical bounds and the effective ancestor clip before painting or
 routing input. Use `regions().panel_clips` to clip descendant hits to

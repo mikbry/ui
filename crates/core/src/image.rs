@@ -8,7 +8,7 @@
 //!
 //! Decoding lives here, once, so every backend agrees on the same
 //! `width`/`height` a construction-time decode validated. [`decode_rgba8`]
-//! is `pub` (not `pub(crate)`) so `mikui-wgpu`'s texture-upload path can call
+//! is `pub` (not `pub(crate)`) so `mikui-graphics`'s texture-upload path can call
 //! back into it when it needs real pixels, rather than depending on `png`/
 //! `image-webp` itself — see that crate's `Cargo.toml`.
 

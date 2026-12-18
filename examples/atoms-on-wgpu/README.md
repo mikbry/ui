@@ -40,7 +40,7 @@ Displayless regression checks:
 
 ```sh
 cargo test --locked -p atoms-on-wgpu --lib worker::tests
-cargo test --locked -p mikui-wgpu about_to_wait_consumes_the_redraw_requested_flag
+cargo test --locked -p mikui-graphics about_to_wait_consumes_the_redraw_requested_flag
 ```
 
 A separate main-thread test requires a real native display and GPU adapter:

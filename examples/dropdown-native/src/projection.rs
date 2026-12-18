@@ -5,13 +5,13 @@ use mikui_core::{
     input::Key,
     overlay::{DismissOn, Side},
 };
-use mikui_runtime::{AppTree, NodeId};
-use mikui_wgpu::{
+use mikui_graphics::{
     components::{button, label, menu_rows, popover_rect, MenuRow, OverlayBinding},
     input_router::{InputRouter, RouteOutcome, RouterKey},
     walker::HitTestEntry,
     ButtonSize, ButtonState, ButtonVariant, CornerRadii, Point, Quad, Rect, Scene, Size, WgpuTheme,
 };
+use mikui_runtime::{AppTree, NodeId};
 
 /// Dispatch only after dropping the recipe's mutable borrow. No user callback
 /// runs while a Dropdown or the shared router is mutably borrowed.
@@ -377,7 +377,7 @@ impl Recipe {
         {
             // Resolve hits in paint order, including disabled rows and the
             // child panel's padding. Hover only within the active level.
-            if let Some(row) = mikui_wgpu::pointer::hit_test(&self.hits, point)
+            if let Some(row) = mikui_graphics::pointer::hit_test(&self.hits, point)
                 .and_then(|hit| m.row_at(hit.node))
                 .filter(|row| row.owner == m.menu.active_submenu())
             {

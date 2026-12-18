@@ -19,7 +19,7 @@
 //!                +-------------+-------------+
 //!                |             |             |
 //!         +------v-----+ +-----v------+ +----v-------+
-//!         |  mikui-web  | |mikui-console| |  mikui-wgpu |
+//!         |  mikui-web  | |mikui-console| |  mikui-graphics |
 //!         |  (DOM)     | | (crossterm)| | (scene)    |
 //!         +------+-----+ +-----+------+ +-----+------+
 //!                |             |             |
@@ -34,7 +34,7 @@
 //! - **Contract crate** ([`mikui_core`]) — defines `View` / `Text` / `Button`,
 //!   headless logic, theme primitives, layout, input events. Depends on no
 //!   backend.
-//! - **Backend crates** (`mikui-web`, `mikui-console`, `mikui-wgpu`) — each
+//! - **Backend crates** (`mikui-web`, `mikui-console`, `mikui-graphics`) — each
 //!   exposes the same five-module shape:
 //!   `app` (backend state), `renderer` (output surface), `components`
 //!   (backend-specific projections of the contract), `high_level` (the
@@ -66,7 +66,7 @@
 //! With `--features web`, [`Mikui`] resolves to `mikui_web::Mikui` (DOM
 //! rendering via `wasm-bindgen`). With `--features console`, it resolves to
 //! `mikui_console::Mikui` (terminal rendering via `crossterm`). With
-//! `--features wgpu`, it resolves to `mikui_wgpu::Mikui` (GPU scene rendering).
+//! `--features wgpu`, it resolves to `mikui_graphics::Mikui` (GPU scene rendering).
 //! Enabling more than one of these is a compile-time error. Without any
 //! backend feature, [`Mikui::new`] returns an [`MikuiError`] explaining what
 //! to enable — library consumers get a clear runtime message instead of an
@@ -81,10 +81,10 @@
 // pair — e.g. `examples/native-showcase` — names only `mikui`, the same single
 // dependency it already has.
 #[cfg(all(feature = "wgpu", feature = "slug"))]
-pub use mikui_wgpu::{CompositeTextSystem, FontId};
+pub use mikui_graphics::{CompositeTextSystem, FontId};
 
 #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
-pub use mikui_wgpu::sidebar::WgpuSidebar;
+pub use mikui_graphics::sidebar::WgpuSidebar;
 
 // Mirrors `prelude::*` at the crate root (#565) so `use mikui::*;` and
 // `use mikui::prelude::*;` resolve to the same set of names. The explicit
@@ -131,7 +131,7 @@ pub struct Mikui {
     #[cfg(feature = "web")]
     inner: mikui_web::prelude::Mikui,
     #[cfg(feature = "wgpu")]
-    inner: mikui_wgpu::prelude::Mikui,
+    inner: mikui_graphics::prelude::Mikui,
     #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
     _marker: std::marker::PhantomData<()>,
 }
@@ -203,7 +203,7 @@ impl Mikui {
 
         #[cfg(feature = "wgpu")]
         {
-            let inner = mikui_wgpu::prelude::Mikui::new()?;
+            let inner = mikui_graphics::prelude::Mikui::new()?;
             Ok(Self { inner })
         }
 
@@ -337,7 +337,7 @@ impl Mikui {
     /// forwards to the wgpu backend's own `Mikui::with_slug_font`.
     ///
     /// wgpu-only: Slug has no web/console render lane (ADR 0007), and this
-    /// crate's own `slug` feature sits behind a *weak* `mikui-wgpu?/slug`
+    /// crate's own `slug` feature sits behind a *weak* `mikui-graphics?/slug`
     /// dependency edge that is a no-op unless `wgpu` is already enabled —
     /// so this method only exists to call when both features are active
     /// together, matching the shape `slug`'s own forwarding already assumes.
@@ -386,7 +386,7 @@ impl Mikui {
     ///
     /// wgpu-only, like [`Mikui::with_slug_font`]: the native winit
     /// keyboard-shortcut interception this seam feeds lives in
-    /// `mikui-wgpu`'s `WgpuApp` — `mikui-web`'s canvas path wires its own
+    /// `mikui-graphics`'s `WgpuApp` — `mikui-web`'s canvas path wires its own
     /// `PlatformHost` directly (`WebClipboardHost`), not through this
     /// facade.
     #[cfg(feature = "wgpu")]
@@ -408,7 +408,7 @@ impl Mikui {
     ///
     /// wgpu-only, like [`Mikui::with_platform_host`]: the native winit
     /// keyboard-shortcut interception this seam feeds lives in
-    /// `mikui-wgpu`'s `WgpuApp` — there is no console/web equivalent to
+    /// `mikui-graphics`'s `WgpuApp` — there is no console/web equivalent to
     /// forward to.
     #[cfg(feature = "wgpu")]
     pub fn with_theme_toggle(self, enabled: bool) -> Self {

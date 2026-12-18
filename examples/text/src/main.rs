@@ -49,19 +49,19 @@ fn gpu_demo() -> Result<(), Box<dyn std::error::Error>> {
         "rendering {} scene primitive(s) (Abel Slug + bitmap) — close the window to exit",
         scene.primitives.len()
     );
-    mikui_wgpu::Mikui::with_scene(scene).run()?;
+    mikui_graphics::Mikui::with_scene(scene).run()?;
     Ok(())
 }
 
 /// Compose one Abel "Mag" line on the Slug lane plus a bitmap label, in a
 /// `Scene` the renderer draws in `Scene::primitives` paint order.
 #[cfg(feature = "slug")]
-fn build_scene() -> mikui_wgpu::Scene {
-    use mikui_vector2d::{SlugBlobCache, SlugConfig};
-    use mikui_wgpu::{
+fn build_scene() -> mikui_graphics::Scene {
+    use mikui_graphics::{
         place_slug_run, Color, FontFaceId, FontWeight, Point, Rect, Scene, Size, Text, TextAlign,
         TextStyle,
     };
+    use mikui_vector2d::{SlugBlobCache, SlugConfig};
 
     let mut sys = CompositeTextSystem::new();
     let id = sys

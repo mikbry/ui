@@ -10,7 +10,7 @@ use crate::headless::InputOtp as HeadlessInputOtp;
 /// "dynamically activated Custom node" shape `toggle::activate`/
 /// `segmented_select::select` use, except keyed by keystroke rather than
 /// click: no `HitTestEntry`/click position can carry "the user typed
-/// '7'", so each backend's own keyboard-input path (`mikui-wgpu`'s
+/// '7'", so each backend's own keyboard-input path (`mikui-graphics`'s
 /// `apply_focused_input_otp_key`, `mikui-console`'s `edit_selected`, a
 /// `<input>`'s native `oninput` on `mikui-web`) resolves this itself and
 /// calls through here, the one place the actual mutation happens.
@@ -107,7 +107,7 @@ impl LowerToTree for InputOtp {
     }
 }
 
-/// Apply `key` to the `"input_otp"` node at `id`. Mirrors `mikui_wgpu`'s
+/// Apply `key` to the `"input_otp"` node at `id`. Mirrors `mikui_graphics`'s
 /// own `pointer`-module-style dispatch functions' shape (not literally
 /// shared code, since this crate has no `pointer` module of its own):
 /// `None` means `id` isn't (or is no longer) an `"input_otp"` node at
@@ -171,7 +171,7 @@ pub fn apply_key(tree: &mut AppTree, id: NodeId, key: InputOtpKey) -> Option<Opt
 /// filtered down to accepted characters and truncated to `length` —
 /// `mikui-web`'s own write-back path, called from a real `<input>`'s
 /// `oninput` the same way [`apply_key`] is called from a keystroke-by-
-/// keystroke backend (`mikui-wgpu`, `mikui-console`). A native `<input>`
+/// keystroke backend (`mikui-graphics`, `mikui-console`). A native `<input>`
 /// already resolved typing, backspacing, selection-replace and paste
 /// into one final string before `oninput` ever fires — there is no
 /// keystroke left to replay through [`apply_key`], only the resulting

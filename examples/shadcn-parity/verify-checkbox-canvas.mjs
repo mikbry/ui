@@ -16,14 +16,14 @@ const load = async name => JSON.parse(await readFile(new URL(`main-71fd/${name}/
 const original = JSON.parse(await readFile(new URL('before-slug/measurements.json', root), 'utf8'));
 const reconciliation = JSON.parse(await readFile(new URL('source-reconciliation.json', root), 'utf8'));
 const summary = { status: 'incomplete', crop: '40x40, DPR 1; channel tolerance 8', rows: [] };
-const shared = ['crates/web/styles.css', 'crates/wgpu/src/components/checkbox.rs',
-  'crates/wgpu/src/bridge.rs', 'crates/wgpu/src/theme.rs'];
+const shared = ['crates/web/styles.css', 'crates/graphics/src/components/checkbox.rs',
+  'crates/graphics/src/bridge.rs', 'crates/graphics/src/theme.rs'];
 const sha = data => createHash('sha256').update(data).digest('hex');
 const currentBuildSources = retainedOnly ? null : await buildSources();
 let geometryControls = 0;
 // The walker changed upstream only in cfg(test) probes and Badge assertions.
 // Pin both audited versions; never relabel the historical capture's sources.
-const walker = 'crates/wgpu/src/walker.rs';
+const walker = 'crates/graphics/src/walker.rs';
 assert.equal(original.sourceSha256[walker], reconciliation.historicalWalkerSha256);
 const verifier = 'examples/shadcn-parity/verify-checkbox-canvas.mjs';
 const assertDigest = (hash, label) => assert.match(hash, /^[a-f0-9]{64}$/, label);

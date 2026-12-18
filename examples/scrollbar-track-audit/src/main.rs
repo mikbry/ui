@@ -8,8 +8,8 @@ fn main() {
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn measure() {
+    use mikui_graphics::{EmbeddedColorSpace, EmbeddedRenderer};
     use mikui_text::BitmapTextSystem;
-    use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer};
     use scrollbar_track_audit::{scene, HEIGHT, WIDTH};
     // Platform adapter, separate from the Vulkan-only CI offscreen harness.
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -63,9 +63,9 @@ async fn measure() {
         let mut renderer = EmbeddedRenderer::new(&device, format, color_space);
         for (dark, background) in [(false, 255), (false, 245), (true, 10), (true, 23)] {
             let theme = if dark {
-                mikui_wgpu::theme::WgpuTheme::dark()
+                mikui_graphics::theme::WgpuTheme::dark()
             } else {
-                mikui_wgpu::theme::WgpuTheme::light()
+                mikui_graphics::theme::WgpuTheme::light()
             };
             let track_fill = theme.scrollbar().track_fill;
             let mut control = None;
@@ -114,7 +114,7 @@ async fn measure() {
                     let mut pixel: [u8; 4] = bytes[offset..offset + 4].try_into().unwrap();
                     if mode == "native-linear8" {
                         for c in &mut pixel[..3] {
-                            *c = (mikui_wgpu::types::linear_to_srgb(*c as f32 / 255.0) * 255.0)
+                            *c = (mikui_graphics::types::linear_to_srgb(*c as f32 / 255.0) * 255.0)
                                 .round() as u8;
                         }
                     }

@@ -8,9 +8,9 @@ mod typography;
 use super::ax::{children, frame, press, sel_registerName, send0, send1, text, Bool, Id, Retained};
 use super::native::{Application, Pool};
 use super::{tree, Surface};
+use mikui_graphics::app::AppKitAccessibility;
 use mikui_native::appkit::{AccessibilityAttachment, AppKitWindow};
 use mikui_runtime::NodeId;
-use mikui_wgpu::app::AppKitAccessibility;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -106,7 +106,7 @@ pub(super) fn exercise(
         |app| {
             *app.core().unwrap().borrow_mut().tree_mut() = replacement;
             app.set_ui_scale(1.0);
-            app.set_theme(mikui_wgpu::WgpuTheme::light());
+            app.set_theme(mikui_graphics::WgpuTheme::light());
         },
         |app| surface.present(app),
     );
@@ -197,7 +197,7 @@ fn toggles(application: &Application) {
     use mikui_core::components::{
         Mikui, Progress, ScrollArea, Spinner, Toggle, ToggleGroup, ToggleGroupItem,
     };
-    use mikui_wgpu::{WgpuApp, WgpuRendererRegistry};
+    use mikui_graphics::{WgpuApp, WgpuRendererRegistry};
 
     let window = AppKitWindow::new("Toggle accessibility", [120.0, 120.0], [480.0, 300.0]);
     let mut surface = Surface::new(&window);
@@ -264,7 +264,7 @@ fn sidebar(application: &Application) {
     use mikui_core::components::{
         Button, Checkbox, Label, Menubar, MenubarMenu, Progress, ScrollArea, TextField, View,
     };
-    use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
+    use mikui_graphics::{sidebar::WgpuSidebar, Mikui};
     use std::rc::Rc;
 
     fn elements(view: Id, role: &str) -> Vec<Id> {
@@ -564,7 +564,7 @@ fn checkboxes(
     let result = owner.update(
         |app| {
             app.set_ui_scale(2.0);
-            app.set_theme(mikui_wgpu::WgpuTheme::dark().with_high_contrast());
+            app.set_theme(mikui_graphics::WgpuTheme::dark().with_high_contrast());
             let mut core = app.core().unwrap().borrow_mut();
             let label = core.tree().get(row_id).unwrap().children[1];
             assert!(core.tree_mut().set_text(label, "Email alerts"));
@@ -681,7 +681,7 @@ fn scrolled_navigation(
     surface: &mut Surface<'_>,
 ) -> Retained {
     use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu, NavigationTarget};
-    use mikui_wgpu::components::WgpuNavigationMenu;
+    use mikui_graphics::components::WgpuNavigationMenu;
     use std::rc::Rc;
 
     let followed = Rc::new(Cell::new(None));

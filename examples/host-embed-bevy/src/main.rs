@@ -2,7 +2,7 @@
 //!
 //! Bevy owns the window, the wgpu device and the frame; mikui owns none of
 //! them. This example shows the host-embedding path
-//! ([`mikui_wgpu::EmbeddedRenderer::render_into`], same as
+//! ([`mikui_graphics::EmbeddedRenderer::render_into`], same as
 //! `examples/host-embed-wgpu`) on top of a real game engine:
 //!
 //! - **wgpu compatibility** (checked first, per #665): Bevy 0.20.1's

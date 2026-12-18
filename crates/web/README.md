@@ -357,7 +357,7 @@ must remain blocked. Scope custom hover effects to `:enabled:hover`.
 `mikui-runtime`'s class parser (#269) resolves these state-variant prefixes
 into `ResolvedStyle::hover`/`::focus`/`::disabled`/`::active` for backends
 that have no native state-pseudo-class equivalent (`mikui-console`'s
-keyboard-selection treatment, `mikui-wgpu`'s pointer-hover-driven paint
+keyboard-selection treatment, `mikui-graphics`'s pointer-hover-driven paint
 walker). `mikui-web` is not one of those backends: `render.rs` forwards
 `node.class.raw()` straight into `set_class_name` and never consumes
 `ResolvedStyle`, so a `hover:bg-card`-shaped class already gets the

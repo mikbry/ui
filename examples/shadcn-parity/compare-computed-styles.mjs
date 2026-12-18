@@ -37,19 +37,19 @@ const OPTIONAL_HERE = new Set(
 // #590: the pinned shadcn/ui reference this whole fixture compares
 // against — see README.md's "Pinned reference" section. Shared by every
 // `mikui_conformance::Oracle` this directory's tooling builds (the
-// `--export` JSON below, and `crates/wgpu`'s own conformance consumer).
+// `--export` JSON below, and `crates/graphics`'s own conformance consumer).
 const SHADCN_PIN = 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4';
 
 // `--export <path>`: in addition to this script's normal printed report
 // (unchanged either way), write a `mikui_conformance::Report`-shaped JSON
 // file — `{ oracle, known_gaps, cases, shadcn_raw }` — to `path`. Consumed
-// by `crates/wgpu/tests/shadcn_conformance.rs` (no browser needed there:
+// by `crates/graphics/tests/shadcn_conformance.rs` (no browser needed there:
 // that test reads this committed export, it doesn't regenerate it) and by
 // this directory's own coverage-table generator. `shadcn_raw` is every
 // captured shadcn-side value (`{ [combo]: { [target]: { [prop]: value } }
 // }`), needed by the wgpu-backend consumer for properties (font-size)
 // `diffReports`/`buildCases`'s own mikui-vs-shadcn comparison doesn't
-// cover (mikui-web's own DOM values, not mikui-wgpu's).
+// cover (mikui-web's own DOM values, not mikui-graphics's).
 // #276: `--verify <captures.json> [--report <path>]` re-checks a capture
 // manifest without Chrome or a build: it hashes the PNGs on disk and
 // recomputes the expected source and bundle identity now, then writes a

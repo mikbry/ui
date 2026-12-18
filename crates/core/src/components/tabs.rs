@@ -20,7 +20,7 @@ use crate::headless::Tabs as HeadlessTabs;
 /// prop schema, so it cannot be squeezed into `props` the way a label
 /// string or a `checked` bool can. The natural shape would be a `Custom`
 /// node that *also* has real children — but `mikui_layout` always treats
-/// `Custom` as a measured leaf (`crates/wgpu/src/walker.rs`'s own module
+/// `Custom` as a measured leaf (`crates/graphics/src/walker.rs`'s own module
 /// doc, "one gap this leaves"): a renderer that returns `RecurseChildren`
 /// gets children with no entry in the `LayoutResult` at all, falling back
 /// to a zero-size rect at the renderer's own cursor position — every panel

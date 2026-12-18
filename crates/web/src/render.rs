@@ -778,7 +778,7 @@ fn render_node(
         // public signature does not carry. It is still a plain
         // `NodeKind::Custom` node on the wire — `mikui_core::components::
         // Badge` lowers to the exact same `"badge"` schema
-        // `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+        // `mikui_graphics::bridge::builtins::BadgeRenderer` already parses
         // (#192), so this is `mikui-web`'s half of #580, not a new schema.
         NodeKind::Custom { type_name, props } if type_name == "badge" => {
             render_badge(node, props, document)?
@@ -1565,7 +1565,7 @@ fn observe_table_resize(
 
 /// Set the ARIA attributes [`mikui_a11y::aria_attributes_for_semantics`]
 /// derives for `node` onto the element just rendered for it — #605's
-/// `mikui-web` half of issue #68's web adapter (the `mikui-wgpu`/native
+/// `mikui-web` half of issue #68's web adapter (the `mikui-graphics`/native
 /// `AccessKit` half stays separately tracked, blocked on #56).
 ///
 /// It never reads or clears an attribute a node's own render path set
@@ -2173,7 +2173,7 @@ fn render_kbd(
 /// `.btn-primary` etc.) rather than something `DEFAULT_COMPONENT_CSS`
 /// ships — `crates/web/styles.css` only carries *structural* opt-in
 /// defaults (`.card`, `.text-field`, …), never per-variant color recipes.
-/// A badge has no children (same leaf shape as `mikui_wgpu::components::
+/// A badge has no children (same leaf shape as `mikui_graphics::components::
 /// badge`), so this never recurses.
 fn render_badge(
     node: &mikui_runtime::Node,
@@ -2200,7 +2200,7 @@ fn render_badge(
         "ghost" => "badge-ghost",
         "link" => "badge-link",
         // Unknown variant strings fall back to "default", mirroring
-        // `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback.
+        // `mikui_graphics::bridge::builtins::badge_variant`'s own fallback.
         _ => "badge-default",
     };
 
@@ -2464,7 +2464,7 @@ fn render_separator(
 /// `<input type="checkbox" role="switch">`, labeled `<label>` wrapper.
 ///
 /// Unlike every other backend's activation path (console Space/Enter,
-/// `mikui-wgpu`'s click dispatch), this one leans on the *browser's own*
+/// `mikui-graphics`'s click dispatch), this one leans on the *browser's own*
 /// native checkbox click-to-flip semantics — the same choice this crate
 /// already makes for `TextField`'s typing and `ScrollArea`'s scrolling —
 /// rather than replaying the click through `mikui_core::headless::Toggle`
@@ -3928,14 +3928,14 @@ fn apply_tabs_selection(
 /// case for it of any #581 component: the browser's own `<select>`
 /// already *is* the W3C APG "Listbox" combo-box this component's headless
 /// state machine (`mikui_core::headless::Select`) models by hand for
-/// `mikui-wgpu`/`mikui-console` — open/close, highlight navigation,
+/// `mikui-graphics`/`mikui-console` — open/close, highlight navigation,
 /// type-ahead, and outside-dismissal all come free, so this function
 /// never reads or writes the tree's `open`/`highlighted` props at all
 /// (unlike every other backend's `"select"` renderer). `onchange` only
 /// ever fires with the browser's own already-committed value, so this
 /// drives `mikui_core::components::select::select` directly — the same
 /// single-step "commit an index" entry point `render_radio_group`'s own
-/// `onchange` uses, not the open/highlight/confirm dance `mikui-wgpu`/
+/// `onchange` uses, not the open/highlight/confirm dance `mikui-graphics`/
 /// `mikui-console`'s keyboard paths replay.
 ///
 /// The browser handles the popup's placement and dismissal.
@@ -4136,7 +4136,7 @@ fn listen_for_select_reset(
 /// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real
 /// `<textarea>`.
 ///
-/// Unlike `mikui-wgpu`/`mikui-console`, which drive every keystroke
+/// Unlike `mikui-graphics`/`mikui-console`, which drive every keystroke
 /// through [`mikui_core::headless::TextareaEditState`] by hand (no native
 /// multi-line widget to lean on), this leans on the *browser's own*
 /// native `<textarea>` — typing, caret movement, visual word-wrap, and
@@ -4151,7 +4151,7 @@ fn listen_for_select_reset(
 /// `render_text_field` does — that method deliberately does not check the
 /// focused node's actual kind (see its own doc), so one slot already
 /// tracks "whichever field currently owns the caret," textarea included;
-/// `mikui-wgpu`/`mikui-console`'s own keyboard-dispatch loop reads the
+/// `mikui-graphics`/`mikui-console`'s own keyboard-dispatch loop reads the
 /// node's `NodeKind` back out of the tree to decide which editing path to
 /// drive, rather than this crate needing a second singleton.
 fn render_textarea(
@@ -4303,7 +4303,7 @@ fn render_textarea(
 /// anchor wholesale — there is no headless operation to replay. This also
 /// means a browser-driven change always resets `preferred_column`
 /// (`from_parts` never sets it): correct, since the sticky column only
-/// matters to `mikui-wgpu`/`mikui-console`'s own hand-rolled vertical
+/// matters to `mikui-graphics`/`mikui-console`'s own hand-rolled vertical
 /// navigation, which this value never came from.
 fn sync_textarea(
     owner: &Rc<RefCell<AppTree>>,
@@ -4405,7 +4405,7 @@ fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Eleme
         return;
     };
     // #582: Up/Down move a keyboard-only `highlighted` index that nothing
-    // else here paints — `mikui-wgpu`/`mikui-console` get it for free
+    // else here paints — `mikui-graphics`/`mikui-console` get it for free
     // from `ButtonColorInput::highlighted`/`is_command_highlighted`, but
     // DOM mode has no pointer-hover-equivalent mechanism of its own to
     // piggyback on, so this toggles a plain `.command-item-highlighted`
@@ -4739,7 +4739,7 @@ fn render_context_menu_trigger(
     button.set_type("button");
     button.set_text_content(Some(label));
     button.set_disabled(disabled);
-    // `btn btn-ghost` — same look `mikui-wgpu`'s own
+    // `btn btn-ghost` — same look `mikui-graphics`'s own
     // `ContextMenuTriggerRenderer` paints it with (see that renderer's
     // own doc), merged with the author's class the same way
     // `render_button` merges its own variant class above.
@@ -5002,7 +5002,7 @@ fn is_outside_alert_dialog_subtree(
 ///   any click whose target lands outside the trigger-plus-content
 ///   subtree is `stop_propagation`/`prevent_default`'d before it ever
 ///   reaches that outside target's own listener — true swallowing, the
-///   DOM equivalent of `mikui-wgpu`'s own
+///   DOM equivalent of `mikui-graphics`'s own
 ///   `WgpuApp::mouse_input_allowed_given_open_alert_dialog`. Unlike
 ///   `ContextMenu` (a dismissible popup, correctly closed by any
 ///   outside click), an alert dialog is *interruptive*: the user must
@@ -5033,7 +5033,7 @@ fn is_outside_alert_dialog_subtree(
 ///   trigger — same shape the Context Menu/Hover Card review round 2
 ///   fixes already use.
 /// - `keydown` `Tab`/`Shift+Tab`: traps focus between Cancel and
-///   Action, `mikui-wgpu`'s own real per-`NodeId` Tab-focus trap's DOM
+///   Action, `mikui-graphics`'s own real per-`NodeId` Tab-focus trap's DOM
 ///   equivalent (console instead drives this through the shared
 ///   `highlighted` prop — see `AlertDialog`'s own doc on why the two
 ///   backends diverge here). With only two stops, both directions are

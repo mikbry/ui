@@ -4,15 +4,15 @@ mod ax;
 mod smoke;
 
 use crate::catalogue::{Catalogue, Entry, Event};
+use mikui_graphics::app::{AppKitAccessibility, AppKitRetainedInput};
+use mikui_graphics::render::AppKitRenderer;
+use mikui_graphics::{RenderOutcome, WgpuApp};
 use mikui_native::appkit::{
     AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSnapshot, AppKitWindow,
 };
 use mikui_native::{
     install_menu_bar, poll_actions, KeyEquivalent, Menu, MenuBar, MenuItem, Modifiers,
 };
-use mikui_wgpu::app::{AppKitAccessibility, AppKitRetainedInput};
-use mikui_wgpu::render::AppKitRenderer;
-use mikui_wgpu::{RenderOutcome, WgpuApp};
 use std::cell::RefCell;
 use std::error::Error;
 use std::rc::Rc;

@@ -55,12 +55,12 @@
 //! AppKit provides the standard traffic-light buttons on titled windows.
 //! The "embedded" look (no separate
 //! opaque titlebar bar, buttons sitting directly in the content view,
-//! #557) is covered by `mikui-wgpu`'s own `Mikui::with_embedded_titlebar`
+//! #557) is covered by `mikui-graphics`'s own `Mikui::with_embedded_titlebar`
 //! instead, since winit's own `WindowAttributesExtMacOS` flags
 //! (`with_fullsize_content_view` + `with_titlebar_transparent` +
 //! `with_title_hidden`) turned out sufficient — no FFI needed here.
 //! Verified against a real `NSWindow`, not just "the flags compile", by
-//! `crates/wgpu/tests/macos_embedded_titlebar.rs`. Custom traffic-light
+//! `crates/graphics/tests/macos_embedded_titlebar.rs`. Custom traffic-light
 //! *repositioning*/inset (moving the buttons off
 //! their default spot) is a separate, still-unimplemented concern,
 //! explicitly out of #557's own scope too.

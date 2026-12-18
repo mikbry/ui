@@ -24,12 +24,12 @@ arbitrary external host-loop and production adoption gates remain open.
 | --- | --- |
 | [`native/src/macos.rs`](../../crates/native/src/macos.rs): typed message sends, architecture-specific `BOOL`, autorelease scopes, main-thread assertions, shared menu target and action queue | Reuse conventions after audit; generic send helpers alone do not prove struct-return ABI correctness |
 | [`native/src/lib.rs`](../../crates/native/src/lib.rs): host menu installation timing, tray handle cleanup, non-macOS no-ops | Preserve #555 integration; host controls process-wide menus; window creation must report unsupported operation rather than succeed as a no-op |
-| [`wgpu/src/app.rs`](../../crates/wgpu/src/app.rs): `ApplicationHandler`, logical viewport conversion, current-size sync before draw, resize pump, embedded-titlebar attributes, Command modifier suppression | Keep existing shell intact during prototype; replay #93/#97/#99/#101/#329 behavior before migration |
-| [`wgpu/src/render/mod.rs`](../../crates/wgpu/src/render/mod.rs): `Arc<Window>`, `Surface<'static>`, Metal `presentsWithTransaction` hook | Current renderer is coupled to winit; split surface hosting only after lifetime/presentation prototype proves the replacement |
-| [`wgpu/src/render/embedded.rs`](../../crates/wgpu/src/render/embedded.rs), [ADR 0012](../architecture/0012-host-owned-gpu-embedding.md) | Reuse borrowed-device/encoder rendering in a prototype, with surface management outside it |
-| [`wgpu/src/input_router.rs`](../../crates/wgpu/src/input_router.rs), [ADR 0011](../architecture/0011-input-routing-contract.md) | Preserve `Routed`, press/repeat/release ownership, gesture capture, modal priority and focus-loss cancellation when adapting native events |
+| [`wgpu/src/app.rs`](../../crates/graphics/src/app.rs): `ApplicationHandler`, logical viewport conversion, current-size sync before draw, resize pump, embedded-titlebar attributes, Command modifier suppression | Keep existing shell intact during prototype; replay #93/#97/#99/#101/#329 behavior before migration |
+| [`wgpu/src/render/mod.rs`](../../crates/graphics/src/render/mod.rs): `Arc<Window>`, `Surface<'static>`, Metal `presentsWithTransaction` hook | Current renderer is coupled to winit; split surface hosting only after lifetime/presentation prototype proves the replacement |
+| [`wgpu/src/render/embedded.rs`](../../crates/graphics/src/render/embedded.rs), [ADR 0012](../architecture/0012-host-owned-gpu-embedding.md) | Reuse borrowed-device/encoder rendering in a prototype, with surface management outside it |
+| [`wgpu/src/input_router.rs`](../../crates/graphics/src/input_router.rs), [ADR 0011](../architecture/0011-input-routing-contract.md) | Preserve `Routed`, press/repeat/release ownership, gesture capture, modal priority and focus-loss cancellation when adapting native events |
 | [`core/src/headless/text_edit.rs`](../../crates/core/src/headless/text_edit.rs), [`textarea.rs`](../../crates/core/src/headless/textarea.rs) | Existing UTF-8 edit/preedit models are reusable; they do not establish native session provenance |
-| [`macos_embedded_titlebar.rs`](../../crates/wgpu/tests/macos_embedded_titlebar.rs) | Existing structural test verifies native buttons/content layout on arm64; Intel takes a no-op path, so its successful exit is not Intel evidence |
+| [`macos_embedded_titlebar.rs`](../../crates/graphics/tests/macos_embedded_titlebar.rs) | Existing structural test verifies native buttons/content layout on arm64; Intel takes a no-op path, so its successful exit is not Intel evidence |
 | [`appkit-surface-probe --text-smoke`](../../examples/appkit-surface-probe/README.md) | Bounded handwritten NSTextInputClient callbacks, immutable native session receivers, UTF-16/UTF-8 conversion, synthetic responder/commit/cancel/teardown and single-caret screen geometry; does not establish physical IME or production integration |
 
 At this revision the standalone shell has no `WindowEvent::Ime` dispatch;
@@ -65,7 +65,7 @@ SurfaceLease::with_raw_handles(...)  // separate raw-window-handle adapter
 
 These are platform facilities, not a component API: put implementations
 and configuration in `mikui-native`, without WGPU dependencies. Keep a
-small raw-window-handle adapter for GPU consumers. `mikui-wgpu` consumes
+small raw-window-handle adapter for GPU consumers. `mikui-graphics` consumes
 metrics/redraw and leases, and owns GPU configuration and present work.
 
 Use a non-`Send`, non-`Sync` main-thread capability for application,
@@ -271,7 +271,7 @@ budget before implementation.
 
 This pass performed read-only source/release inspection and successful
 `cargo tree --locked --offline` queries for `mikui-native` and inverse
-`objc2@0.5.2`/`objc2@0.6.4` paths from `mikui-wgpu` on both
+`objc2@0.5.2`/`objc2@0.6.4` paths from `mikui-graphics` on both
 `aarch64-apple-darwin` and `x86_64-apple-darwin`. These resolve graphs;
 they do not compile, exercise ABI or prove Intel support. No GUI, GPU,
 compile, IME or compositor acceptance tests ran in this docs-only pass.
@@ -543,7 +543,7 @@ regression checks and compilation do not substitute for that runtime proof.
 
 ## Contained owned input integration after #755
 
-The [input integration example and main-thread test](../../crates/wgpu/examples/appkit_input_probe/README.md)
+The [input integration example and main-thread test](../../crates/graphics/examples/appkit_input_probe/README.md)
 reuse the existing owned window probe's native snapshot decoder. Native
 primary-button/motion, physical key down/repeat/up and modifier objects feed
 the existing typed `InputRouter` methods. Content-view conversion establishes

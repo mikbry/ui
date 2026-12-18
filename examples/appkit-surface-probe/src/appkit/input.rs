@@ -28,7 +28,7 @@ pub(crate) fn run() {
 
             // This host logs synchronously, then the pump dispatches the
             // original event. Hosts that queue snapshots call accepts at
-            // delivery or use mikui_wgpu's AppKitInputRouter.
+            // delivery or use mikui_graphics's AppKitInputRouter.
             if let Some(snapshot) = unsafe { input.snapshot(event) } {
                 println!("{snapshot:?}");
             }

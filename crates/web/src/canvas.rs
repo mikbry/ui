@@ -3,12 +3,12 @@
 //! The production entry point stays [`crate::high_level::Mikui`]'s DOM
 //! renderer — this module is the explicitly-selected alternative for
 //! embedded HUDs, editors, and graphics-heavy surfaces that want
-//! `mikui-wgpu`'s pipeline inside a browser `<canvas>` instead. It shares
+//! `mikui-graphics`'s pipeline inside a browser `<canvas>` instead. It shares
 //! the exact same `mikui-core` component contract as the DOM path: the
 //! caller builds a [`mikui_core::components::Mikui`] tree the same way it
 //! would for [`crate::high_level::Mikui`], and [`mount`] walks it through
-//! `mikui-wgpu`'s [`mikui_wgpu::walk_app_tree`] + draws it with
-//! [`mikui_wgpu::EmbeddedRenderer`] — the same host-owned-GPU pipeline
+//! `mikui-graphics`'s [`mikui_graphics::walk_app_tree`] + draws it with
+//! [`mikui_graphics::EmbeddedRenderer`] — the same host-owned-GPU pipeline
 //! `examples/host-embed-wgpu` drives natively (ADR 0012).
 //!
 //! ## What this module owns vs. what the caller owns
@@ -23,7 +23,7 @@
 //!   the native `WgpuApp` routes through, rather than either backend
 //!   calling an OS/browser clipboard API inline) — routed through the
 //!   same backend-neutral state machines
-//!   ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
+//!   ([`mikui_graphics::PointerState`], [`mikui_graphics::ScrollState`],
 //!   [`mikui_core::headless::TextEditState`]) the native `InputRouter`
 //!   (#176) is itself built from — and, as of #374 review round 5, the
 //!   `<canvas>` element's own inline CSS `height`: [`CanvasApp::
@@ -31,7 +31,7 @@
 //!   natural content height exceeds it, so the element grows to fit its
 //!   content the same way ordinary page-flow content does, needing no
 //!   scroll chrome of its own. Its own main-tree Tab-focus traversal
-//!   (#391) still ports `mikui_wgpu::app::WgpuApp`'s own hand-rolled
+//!   (#391) still ports `mikui_graphics::app::WgpuApp`'s own hand-rolled
 //!   `focus_order`/`apply_tab_press` approach (#388) directly onto
 //!   [`CanvasApp`]'s `layouts`/`focused_node` state, rather than through
 //!   `InputRouter` — see [`focus_order`]/[`next_tab_focus`]/
@@ -40,8 +40,8 @@
 //!   `InputRouter` itself was unusable here.
 //!
 //!   As of #385, `CanvasApp::confirm_dialog` *is* a real
-//!   `mikui_wgpu::input_router::InputRouter` caller: a
-//!   `mikui_wgpu::confirm_dialog::ConfirmDialogController` this module
+//!   `mikui_graphics::input_router::InputRouter` caller: a
+//!   `mikui_graphics::confirm_dialog::ConfirmDialogController` this module
 //!   feeds every DOM pointer/keyboard press *and* release (from the top of
 //!   [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]/
 //!   [`CanvasApp::on_pointer_move`]/[`CanvasApp::on_key_down`]/
@@ -62,10 +62,10 @@
 //!   key's trailing repeat/release after any of those stays swallowed.
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
 //!   component tree's content, the `<canvas>` element's existence and its
-//!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
-//!   values its own UI toggles select — `mikui-wgpu` ships no built-in
+//!   own CSS otherwise, and whatever light/dark [`mikui_graphics::WgpuTheme`]
+//!   values its own UI toggles select — `mikui-graphics` ships no built-in
 //!   light theme, so a caller that wants one builds its own
-//!   [`mikui_wgpu::theme::ThemeTokens`]. The caller's CSS must still give
+//!   [`mikui_graphics::theme::ThemeTokens`]. The caller's CSS must still give
 //!   `canvas` some *definite* height (`height: 100vh`, a fixed pixel
 //!   value, anything that resolves to a number, never `auto` or
 //!   `min-height` alone) — see [`CanvasApp::rebuild_and_render`]'s own
@@ -73,7 +73,7 @@
 //!   (never growing to content) is not supported today — not something
 //!   this module builds unasked, but worth raising if it comes up.
 //!
-//! ## Known gaps (Phase 1, mirrors [`mikui_wgpu::EmbeddedRenderer`]'s own)
+//! ## Known gaps (Phase 1, mirrors [`mikui_graphics::EmbeddedRenderer`]'s own)
 //!
 //! The embedded renderer draws images (#321). This canvas does not supply
 //! a host backdrop snapshot for blur (#250). Tab-focus
@@ -132,8 +132,8 @@
 //!
 //! [`mount`] takes the [`TextSystem`] and (optionally) a registered
 //! [`FontId`] to route component text through the Slug vector-glyph lane,
-//! same contract as the native [`mikui_wgpu::WgpuApp::with_app_tree_and_text_system`]
-//! / [`mikui_wgpu::WgpuApp::set_slug_font_id`] pair — a caller that only
+//! same contract as the native [`mikui_graphics::WgpuApp::with_app_tree_and_text_system`]
+//! / [`mikui_graphics::WgpuApp::set_slug_font_id`] pair — a caller that only
 //! wants the pre-#374 bitmap-only behavior passes
 //! [`mikui_text::BitmapTextSystem::new()`] and `None`. The Slug lane itself
 //! has no browser-specific restriction (`mikui-vector2d-wgpu` has no
@@ -148,18 +148,18 @@ use std::rc::{Rc, Weak};
 
 use mikui_core::headless::{TextEditState, TextareaEditState};
 use mikui_core::input::Key;
-use mikui_runtime::{tree::Retired, ActionId, AppTree, NodeId, NodeKind};
-use mikui_text::{FontId, TextSystem};
-use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
-use mikui_wgpu::confirm_dialog::ConfirmDialogController;
-use mikui_wgpu::render::browser_present::OpaqueSrgbPresent;
-use mikui_wgpu::{
+use mikui_graphics::components::{word_range_at, ScrollAreaViewport};
+use mikui_graphics::confirm_dialog::ConfirmDialogController;
+use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
+use mikui_graphics::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport,
     walk_app_tree_windowed, ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry,
     NodeLayout, Point, PointerCursor, PointerState, Primitive, Rect, Scene, ScrollState, Size,
     WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
+use mikui_runtime::{tree::Retired, ActionId, AppTree, NodeId, NodeKind};
+use mikui_text::{FontId, TextSystem};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
@@ -251,18 +251,18 @@ struct CanvasApp {
     text_system: Box<dyn TextSystem>,
     /// The `FontId` component text routes through the Slug lane against, or
     /// `None` for the bitmap default (#374, mirrors
-    /// [`mikui_wgpu::WgpuApp::slug_font_id`]). Must already be registered
+    /// [`mikui_graphics::WgpuApp::slug_font_id`]). Must already be registered
     /// on `text_system` — [`mount`]'s caller is responsible for that, same
     /// contract as the native bridge.
     slug_font_id: Option<FontId>,
     /// #434: the bold counterpart of `slug_font_id` — mirrors
-    /// [`mikui_wgpu::EmbeddedRenderer::set_slug_font_bold`]'s doc. `None`
+    /// [`mikui_graphics::EmbeddedRenderer::set_slug_font_bold`]'s doc. `None`
     /// means no bold face is registered; `font-semibold`/`font-bold` text
     /// then falls back to `slug_font_id`'s own (regular) face, same
     /// no-op-when-absent contract `slug_font_id` itself has.
     slug_font_id_bold: Option<FontId>,
     /// #434: the medium counterpart of `slug_font_id` — mirrors
-    /// [`mikui_wgpu::EmbeddedRenderer::set_slug_font_medium`]'s doc. `None`
+    /// [`mikui_graphics::EmbeddedRenderer::set_slug_font_medium`]'s doc. `None`
     /// means no medium face is registered; a themed `Button` label (always
     /// `FontWeight::Medium`) then falls back to `slug_font_id`'s own
     /// (regular) face, same no-op-when-absent contract `slug_font_id`
@@ -296,7 +296,7 @@ struct CanvasApp {
     scroll_content_lens: HashMap<NodeId, f32>,
     /// Each live `ScrollArea`'s unified border-inset geometry as of the
     /// last rebuild (#513 review round 9), from
-    /// `mikui_wgpu::walker::WalkOutput::scroll_viewports` — mirrors
+    /// `mikui_graphics::walker::WalkOutput::scroll_viewports` — mirrors
     /// `WgpuApp::scroll_viewports`'s own role natively: read by
     /// [`CanvasApp::apply_key_to_scroll_area`] and [`CanvasApp::
     /// scroll_into_view`] instead of either re-deriving it from
@@ -319,7 +319,7 @@ struct CanvasApp {
     /// every rebuild so `render_button` can paint the focus ring.
     focused_node: Option<NodeId>,
     /// The focused Button/Toggle and physical key awaiting a matching release.
-    key_pressed_button: Option<(NodeId, String, mikui_wgpu::pointer::KeyboardActivation)>,
+    key_pressed_button: Option<(NodeId, String, mikui_graphics::pointer::KeyboardActivation)>,
     /// `true` from [`CanvasApp::on_pointer_down`] until the matching
     /// [`CanvasApp::on_pointer_up`]/[`CanvasApp::on_pointer_leave`] (#423
     /// review round 2): a mousedown on a focusable element — this canvas,
@@ -526,7 +526,7 @@ struct CanvasApp {
     /// through all three would touch far more of this module than owning
     /// a weak self-reference does.
     self_weak: Weak<RefCell<CanvasApp>>,
-    /// A real `mikui_wgpu::input_router::InputRouter` caller (#385 PR
+    /// A real `mikui_graphics::input_router::InputRouter` caller (#385 PR
     /// review: expanding this PR's scope to a genuine wiring rather than
     /// deferring it — see the module doc's "#385" section). Every DOM
     /// pointer/keyboard press *and* release this type's own
@@ -845,7 +845,7 @@ impl CanvasApp {
         }
     }
 
-    /// Walks `core` through `mikui-wgpu`'s pipeline and draws it, and (as
+    /// Walks `core` through `mikui-graphics`'s pipeline and draws it, and (as
     /// of #374 review round 5) grows the `<canvas>` element's own inline
     /// CSS `height` to fit the mounted tree's real content whenever it's
     /// taller than the element's current layout box — see the module
@@ -946,7 +946,7 @@ impl CanvasApp {
             .or_else(|| self.key_pressed_button.as_ref().map(|(node, _, _)| *node))
             .filter(|&id| {
                 matches!(self.core.tree().get(id).map(|node| &node.kind), Some(NodeKind::Button(b)) if !b.disabled)
-                    || mikui_wgpu::pointer::KeyboardActivation::is_actionable(
+                    || mikui_graphics::pointer::KeyboardActivation::is_actionable(
                     self.core.tree(),
                     id,
                     viewport.width,
@@ -1092,7 +1092,7 @@ impl CanvasApp {
         // short viewport; sizing the canvas to its content means nothing
         // inside it ever needs to overflow in the first place. The actual
         // measurement (and why a `ScrollArea`'s own descendants must be
-        // excluded from it) lives in `mikui_wgpu::natural_content_height`'s
+        // excluded from it) lives in `mikui_graphics::natural_content_height`'s
         // own doc comment, shared with this crate's test suite so the
         // same logic that decides whether to grow the real `<canvas>` is
         // what any regression coverage for this exercises.
@@ -1104,7 +1104,8 @@ impl CanvasApp {
         // future work once pages get tall enough for either to matter,
         // but not needed for this crate's own parity fixture's content
         // size today.
-        let natural_height = mikui_wgpu::natural_content_height(self.core.tree(), &output.layouts);
+        let natural_height =
+            mikui_graphics::natural_content_height(self.core.tree(), &output.layouts);
         // #518: expose the mounted tree's own natural (unclamped) content
         // height to JS, in CSS px — `natural_height` is already in that
         // unit (it's measured against `viewport` above, built straight
@@ -1129,7 +1130,7 @@ impl CanvasApp {
         // max_texture_dimension_2d` (commonly 8192 physical px, ~4096 CSS
         // px at `devicePixelRatio: 2`; a realistic 300-text-row page
         // comfortably exceeds that). `growth_target` (shared with
-        // `mikui-wgpu`'s own, actually-CI-executed test suite — see its
+        // `mikui-graphics`'s own, actually-CI-executed test suite — see its
         // own doc comment) is what keeps the DOM's own CSS box height and
         // the GPU surface's physical height in lockstep at the same
         // density, grow-only (never writes a smaller height — the
@@ -1159,7 +1160,7 @@ impl CanvasApp {
 
         // #385: drawn after the main tree's own scene content (never
         // before it), so a dialog's backdrop/panel composite on top — the
-        // same stacking contract `mikui_wgpu::components::titled_dialog`'s
+        // same stacking contract `mikui_graphics::components::titled_dialog`'s
         // own doc documents. A no-op when `confirm_dialog` is closed,
         // which — absent any real caller of `ConfirmDialogController::
         // open` other than `CanvasHandle::debug_open_confirm_dialog` and
@@ -1170,7 +1171,7 @@ impl CanvasApp {
         Some((scene, mode))
     }
 
-    /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
+    /// Writes the CSS `cursor` [`mikui_graphics::PointerState::cursor_icon`]
     /// resolves for the current hover onto the `<canvas>` element itself
     /// (#445) — `"text"` over an enabled `TextField`, `"pointer"` over a
     /// clickable control, `"default"` elsewhere — mirroring the native
@@ -1322,7 +1323,7 @@ impl CanvasApp {
     /// content-driven growth, review round 5's own doc, is exactly how:
     /// an 800x3000 canvas on a 600px-tall window). `confirm_dialog`
     /// centers itself within whatever `Rect` it's given
-    /// ([`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`]/
+    /// ([`mikui_graphics::confirm_dialog::ConfirmDialogController::open`]/
     /// `resize`'s own doc) — against the full `logical_size` that can
     /// land it below the fold, and since the open modal itself blocks
     /// wheel/keyboard scrolling (review round 5's own `on_wheel` gate;
@@ -1652,7 +1653,7 @@ impl CanvasApp {
         if self.pointer_press_active {
             return false;
         }
-        let Some(hit) = mikui_wgpu::pointer::hit_test(&self.hit_tests, cursor) else {
+        let Some(hit) = mikui_graphics::pointer::hit_test(&self.hit_tests, cursor) else {
             return false;
         };
         let tree = self.core.tree_mut();
@@ -1963,7 +1964,7 @@ impl CanvasApp {
             let app = owner.borrow();
             let order = focus_order(app.core.tree(), &app.layouts);
             let gaps =
-                mikui_wgpu::windowed_tab_gaps(app.core.tree(), &order, current, reverse, false);
+                mikui_graphics::windowed_tab_gaps(app.core.tree(), &order, current, reverse, false);
             (order, app.logical_size.0, gaps)
         };
         for mut gap in gaps {
@@ -2695,7 +2696,7 @@ impl CanvasApp {
         if let Some((code, id)) = button_key.zip(self.focused_activation_target()) {
             event.prevent_default();
             if !event.repeat() && self.key_pressed_button.is_none() {
-                if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
+                if let Some(press) = mikui_graphics::pointer::KeyboardActivation::new(
                     self.core.tree(),
                     id,
                     self.logical_size.0,
@@ -2922,7 +2923,7 @@ impl CanvasApp {
 
     fn focused_activation_target(&self) -> Option<NodeId> {
         let id = self.focused_node?;
-        mikui_wgpu::pointer::KeyboardActivation::is_actionable(
+        mikui_graphics::pointer::KeyboardActivation::is_actionable(
             self.core.tree(),
             id,
             self.logical_size.0,
@@ -3540,9 +3541,9 @@ impl CanvasApp {
 /// Whether a `Custom` node is a MenuList or one of the interactive controls —
 /// `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/`"textarea"` — with
 /// real keyboard operability, the canvas counterpart of the native
-/// `mikui_wgpu::app::is_keyboard_focusable_custom` (not reusable directly:
+/// `mikui_graphics::app::is_keyboard_focusable_custom` (not reusable directly:
 /// that function is `#[cfg(not(target_arch = "wasm32"))]`-gated and not
-/// `pub`, since `crates/wgpu/src/app.rs` is entirely native-only — see
+/// `pub`, since `crates/graphics/src/app.rs` is entirely native-only — see
 /// this module's own doc for why canvas ports its own, independently
 /// written equivalents rather than sharing code with `WgpuApp`). Shared
 /// by [`focus_order`]'s own `is_focusable`, [`clicked_keyboard_focus`]'s
@@ -3636,7 +3637,7 @@ fn keyboard_focus_rect(
 /// keep a hit-test entry) still couldn't be scrolled into view by
 /// [`CanvasApp::scroll_into_view`], which reads `self.layouts` alone, not
 /// `self.hit_tests`. Fixed at the shared root cause, not here:
-/// `mikui_wgpu::walker::walk_node_dispatch` now pushes a `NodeLayout` for
+/// `mikui_graphics::walker::walk_node_dispatch` now pushes a `NodeLayout` for
 /// every `NodeKind::Custom` node unconditionally (the same walker both
 /// this canvas backend and native `WgpuApp` share), so `walked` below is
 /// sourced from `layouts` alone now, with no separate hit-test-based
@@ -3720,7 +3721,7 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
 }
 
 /// Resolves which `ScrollArea` an arrow/Page Up/Down/Home/End key event
-/// targets, mirroring `mikui_wgpu::app::WgpuApp::scroll_area_for_key`'s
+/// targets, mirroring `mikui_graphics::app::WgpuApp::scroll_area_for_key`'s
 /// exact precedence (#335, ported to web by #495 review — a `ScrollArea`
 /// Tab stop #495 added with no keyboard-scroll behavior behind it would
 /// be a `<div tabindex="0">` that does nothing), highest-priority match
@@ -3782,7 +3783,7 @@ fn scroll_area_for_key(
 }
 
 /// Applies one arrow/Page Up/Down/Home/End key press as scroll input to
-/// `scroll_id`'s offset, mirroring `mikui_wgpu::app::WgpuApp::
+/// `scroll_id`'s offset, mirroring `mikui_graphics::app::WgpuApp::
 /// apply_key_to_scroll_area`'s exact step sizes (#335, ported to web by
 /// #495 review) — line steps via [`ScrollState::scroll_lines`] at the
 /// same [`CanvasApp::WHEEL_LINE_HEIGHT_PX`] notch size `on_wheel` already
@@ -3832,7 +3833,7 @@ fn apply_key_to_scroll_area(
 
 /// Pure next-in-cycle computation for Tab (`shift == false`) / Shift+Tab
 /// (`shift == true`) over `order`, wrapping at both ends — the same
-/// cycling arithmetic `mikui_wgpu::app::WgpuApp::apply_tab_press` uses
+/// cycling arithmetic `mikui_graphics::app::WgpuApp::apply_tab_press` uses
 /// natively, extracted here with no `AppTree`/`CanvasApp` involved at all
 /// so the wrap-around math itself is directly testable. `current` is the
 /// presently-focused entry, if any (`None` before the first Tab press,
@@ -4024,8 +4025,8 @@ fn open_select_highlighted_index(tree: &AppTree, select_id: NodeId) -> Option<u6
 /// Pure geometry for the currently highlighted option row within an open
 /// `Select`'s own `select_rect` (#581 review round 9) — the exact same
 /// arithmetic the select renderer itself uses to position each row
-/// ([`mikui_wgpu::components::SELECT_TRIGGER_HEIGHT_PX`] plus
-/// `highlighted * `[`mikui_wgpu::components::SELECT_OPTION_ROW_HEIGHT_PX`]),
+/// ([`mikui_graphics::components::SELECT_TRIGGER_HEIGHT_PX`] plus
+/// `highlighted * `[`mikui_graphics::components::SELECT_OPTION_ROW_HEIGHT_PX`]),
 /// factored out so it's testable on its own without a real `CanvasApp`/
 /// GPU device.
 fn select_highlighted_option_rect(select_rect: Rect, highlighted: u64) -> Rect {
@@ -4033,12 +4034,12 @@ fn select_highlighted_option_rect(select_rect: Rect, highlighted: u64) -> Rect {
         Point::new(
             select_rect.origin.x,
             select_rect.origin.y
-                + mikui_wgpu::components::SELECT_TRIGGER_HEIGHT_PX
-                + highlighted as f32 * mikui_wgpu::components::SELECT_OPTION_ROW_HEIGHT_PX,
+                + mikui_graphics::components::SELECT_TRIGGER_HEIGHT_PX
+                + highlighted as f32 * mikui_graphics::components::SELECT_OPTION_ROW_HEIGHT_PX,
         ),
         Size::new(
             select_rect.size.width,
-            mikui_wgpu::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            mikui_graphics::components::SELECT_OPTION_ROW_HEIGHT_PX,
         ),
     )
 }
@@ -4351,7 +4352,7 @@ fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<Node
 }
 
 /// Pure decision for what a mouse click does to [`CanvasApp::focused_node`]
-/// (#391), mirroring `mikui_wgpu::app::WgpuApp::sync_focused_node_on_click`:
+/// (#391), mirroring `mikui_graphics::app::WgpuApp::sync_focused_node_on_click`:
 /// a click on an enabled `TextField`, or one of #581's keyboard-operable
 /// `Custom` controls ([`is_keyboard_focusable_custom`] — `checkbox`/
 /// `radio_group`/`select`/`tabs`/`textarea`, round 4 scoped this to
@@ -4412,7 +4413,7 @@ fn sync_text_field_focus_for_tab(tree: &mut AppTree, new_focus: NodeId) -> bool 
 
 /// Pure click-to-focus/blur decision for a canvas `TextField` or
 /// `"textarea"` (#372, extended by #581 review round 4), mirroring
-/// `mikui_wgpu::app::WgpuApp::handle_text_field_focus_click`'s native
+/// `mikui_graphics::app::WgpuApp::handle_text_field_focus_click`'s native
 /// behavior: `clicked` is whatever node a pointer release's hit-test
 /// resolved to (`None` on a miss). Focuses `clicked` if it names a live,
 /// enabled `TextField` or `"textarea"`; otherwise blurs whichever field
@@ -4634,7 +4635,7 @@ fn button_activation_key(event: &web_sys::KeyboardEvent) -> Option<String> {
 
 /// Apply one key press to whichever node `tree.focused_text_field()` names
 /// (#372), mirroring
-/// `mikui_wgpu::app::WgpuApp::apply_focused_text_field_key`'s native
+/// `mikui_graphics::app::WgpuApp::apply_focused_text_field_key`'s native
 /// editing behavior — built fresh each call from the node's current
 /// `value`/`caret`/`anchor` (`TextEditState::from_parts`), same as that
 /// method — just driven by the shared [`Key`] instead of a winit
@@ -5242,7 +5243,7 @@ fn apply_copy_shortcut(tree: &AppTree, attempt_copy: impl FnOnce(&str)) {
 /// Ctrl+V while such a clipboard is held would silently delete an
 /// existing selection and insert nothing, unlike a native text field
 /// (`arboard::Clipboard::get_text` already returns `Err` for non-text
-/// content, so `mikui-wgpu`'s native clipboard-shortcut dispatch never
+/// content, so `mikui-graphics`'s native clipboard-shortcut dispatch never
 /// hits this case).
 ///
 /// [`PlatformHost::paste_from_clipboard`]: mikui_core::platform::PlatformHost::paste_from_clipboard
@@ -5594,7 +5595,7 @@ impl CanvasHandle {
         self.inner.borrow().active_render_mode
     }
 
-    /// Swap the active [`WgpuTheme`] and redraw. `mikui-wgpu` has no
+    /// Swap the active [`WgpuTheme`] and redraw. `mikui-graphics` has no
     /// built-in light/dark pair — the caller supplies whichever
     /// [`WgpuTheme`] its own UI toggle selected.
     pub fn set_theme(&self, theme: WgpuTheme) {
@@ -5637,7 +5638,7 @@ impl CanvasHandle {
     }
 
     /// Debug counter for Slug GPU buffer bytes allocated by the last submitted
-    /// frame, via [`mikui_wgpu::EmbeddedRenderer::last_frame_slug_bytes`].
+    /// frame, via [`mikui_graphics::EmbeddedRenderer::last_frame_slug_bytes`].
     /// Component paths and glyphs both contribute, so this counter can be
     /// nonzero when [`Self::debug_has_slug_font`] is false.
     pub fn debug_last_frame_slug_bytes(&self) -> usize {
@@ -5769,7 +5770,7 @@ impl CanvasHandle {
     /// full logical size — see `CanvasApp::visible_viewport`'s own
     /// doc for why). Not part of this module's own production input
     /// contract (nothing else in this crate ever calls
-    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`] on
+    /// [`mikui_graphics::confirm_dialog::ConfirmDialogController::open`] on
     /// its own behalf — see that field's own doc) — this, and the
     /// `shadcn-parity` fixture's `?testConfirmDialog=1` scenario that
     /// calls it, are this PR's own proof that the wiring underneath
@@ -5824,7 +5825,7 @@ impl CanvasHandle {
 
     /// Test/debug introspection only — `"ok"`/`"cancel"`/`""` for
     /// `CanvasApp::confirm_dialog`'s own
-    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// [`mikui_graphics::confirm_dialog::ConfirmDialogController::
     /// debug_result_label`]; see that method's own doc for why this
     /// reads rather than drains.
     pub fn debug_confirm_dialog_result(&self) -> String {
@@ -5834,7 +5835,7 @@ impl CanvasHandle {
     /// Test/debug introspection only (#385 review round 3) — whether
     /// `confirm_dialog` is stuck believing it still owns an in-flight
     /// pointer gesture even though it's already closed; see
-    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// `mikui_graphics::confirm_dialog::ConfirmDialogController::
     /// debug_gesture_owned_after_close`'s own doc. `on_pointer_move`'s own
     /// recovery (a move reporting no buttons held) is what's supposed to
     /// clear this back to `false` without this method's help — it exists
@@ -5849,7 +5850,7 @@ impl CanvasHandle {
     }
 
     /// Test/debug introspection only (#385 review round 6) — see
-    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// `mikui_graphics::confirm_dialog::ConfirmDialogController::
     /// debug_ok_rect_csv`'s own doc. Empty string (rather than a panic)
     /// before `canvas_start` has mounted, same convention as
     /// `debug_is_armed`.
@@ -5860,7 +5861,7 @@ impl CanvasHandle {
 
 /// Mount a WebGPU canvas app (#277): negotiate a WebGPU adapter/device
 /// against `canvas`, wire resize/device-pixel-ratio tracking and
-/// pointer/wheel input, and render `core` through `mikui-wgpu`'s
+/// pointer/wheel input, and render `core` through `mikui-graphics`'s
 /// `EmbeddedRenderer` pipeline. `registry` is the same
 /// `WgpuRendererRegistry` a native `WgpuApp::with_app_tree` caller would
 /// pass — custom components dispatch identically on both paths.
@@ -6790,7 +6791,7 @@ mod menu_list_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_wgpu::BlendSpace;
+    use mikui_graphics::BlendSpace;
 
     // `wasm_bindgen_test` is required (not plain `#[test]`) because this
     // whole crate target is `wasm32-unknown-unknown` when `webgpu` is
@@ -6859,10 +6860,10 @@ mod tests {
 
     // `clamped_physical_size`/`growth_target`'s own regression coverage
     // (#374 review follow-up to round 5's content-driven canvas growth)
-    // lives in `mikui-wgpu` as plain `#[test]`s — both are pure functions
+    // lives in `mikui-graphics` as plain `#[test]`s — both are pure functions
     // with no `wgpu::Device`/`HtmlCanvasElement` to construct, so they
     // need neither this crate's wasm32 target nor a browser to test, and
-    // `mikui-wgpu`'s own CI legs actually execute them (unlike this
+    // `mikui-graphics`'s own CI legs actually execute them (unlike this
     // module's own `#[wasm_bindgen_test]`s, compiled but never run here —
     // see the comment above).
 
@@ -8262,7 +8263,7 @@ mod tests {
     // ---- #446: canvas `TextField` click-to-caret / drag-select hit-test ----
     //
     // The hit-test's own exhaustive coverage (clamping, disabled fields,
-    // missing hit-test rects, …) lives in `mikui_wgpu::pointer`'s test
+    // missing hit-test rects, …) lives in `mikui_graphics::pointer`'s test
     // suite, against the one shared `text_field_caret_hit` both this
     // crate's `CanvasApp` and the native `WgpuApp` call — see that
     // function's own doc for why it's shared rather than reimplemented per
@@ -8274,13 +8275,16 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn text_field_caret_hit_resolves_a_click_through_the_canvas_crates_own_types() {
         let (app, field) = text_field_app();
-        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let rect = Rect::new(
+            mikui_graphics::Point::new(10.0, 10.0),
+            Size::new(200.0, 20.0),
+        );
         let hit_tests = vec![HitTestEntry {
             rect,
             node: field,
             action: None,
             disabled: false,
-            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            corner_radii: mikui_graphics::CornerRadii::all(0.0),
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
@@ -8321,13 +8325,16 @@ mod tests {
         let mut app = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hello world"));
         let field = app.tree().get(app.tree().root()).unwrap().children[0];
-        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let rect = Rect::new(
+            mikui_graphics::Point::new(10.0, 10.0),
+            Size::new(200.0, 20.0),
+        );
         let hit_tests = vec![HitTestEntry {
             rect,
             node: field,
             action: None,
             disabled: false,
-            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            corner_radii: mikui_graphics::CornerRadii::all(0.0),
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
@@ -8389,7 +8396,7 @@ mod tests {
     // covered directly, without a real `CanvasApp`. The shared
     // `text_field_word_click_hit`/`word_range_at` hit-test's own
     // exhaustive coverage (clamping, disabled fields, the glyph-midpoint
-    // regression, …) lives in `mikui-wgpu`'s own test suite — this
+    // regression, …) lives in `mikui-graphics`'s own test suite — this
     // crate's own regression (mirroring the #446 `text_field_caret_hit`
     // test above) is just that the import wires up correctly end-to-end
     // against this crate's actual `AppTree`/`HitTestEntry` values, the
@@ -8399,7 +8406,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn text_field_click_count_at_continues_within_the_interval_and_radius() {
         let (_app, field) = text_field_app();
-        let press = mikui_wgpu::Point::new(10.0, 10.0);
+        let press = mikui_graphics::Point::new(10.0, 10.0);
         let last_press = Some((field, press, 0.0, 1));
         assert_eq!(
             text_field_click_count_at(Some(field), press, 50.0, last_press, 500.0, 4.0),
@@ -8411,7 +8418,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn text_field_click_count_at_resets_outside_the_interval() {
         let (_app, field) = text_field_app();
-        let press = mikui_wgpu::Point::new(10.0, 10.0);
+        let press = mikui_graphics::Point::new(10.0, 10.0);
         let last_press = Some((field, press, 0.0, 1));
         assert_eq!(
             text_field_click_count_at(Some(field), press, 500.1, last_press, 500.0, 4.0),
@@ -8423,9 +8430,9 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn text_field_click_count_at_resets_outside_the_radius() {
         let (_app, field) = text_field_app();
-        let first_press = mikui_wgpu::Point::new(10.0, 10.0);
+        let first_press = mikui_graphics::Point::new(10.0, 10.0);
         let last_press = Some((field, first_press, 0.0, 1));
-        let far_press = mikui_wgpu::Point::new(first_press.x + 4.1, first_press.y);
+        let far_press = mikui_graphics::Point::new(first_press.x + 4.1, first_press.y);
         assert_eq!(
             text_field_click_count_at(Some(field), far_press, 0.0, last_press, 500.0, 4.0),
             1,
@@ -8441,7 +8448,7 @@ mod tests {
         let root = core.tree().get(core.tree().root()).unwrap();
         let field = root.children[0];
         let other_field = root.children[1];
-        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let press = mikui_graphics::Point::new(0.0, 0.0);
         let last_press = Some((field, press, 0.0, 1));
         assert_eq!(
             text_field_click_count_at(Some(other_field), press, 0.0, last_press, 500.0, 4.0),
@@ -8453,7 +8460,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn text_field_click_count_at_misses_reset_to_a_plain_click() {
         let (_app, field) = text_field_app();
-        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let press = mikui_graphics::Point::new(0.0, 0.0);
         let last_press = Some((field, press, 0.0, 1));
         assert_eq!(
             text_field_click_count_at(None, press, 0.0, last_press, 500.0, 4.0),
@@ -8465,7 +8472,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn text_field_click_count_at_caps_at_three_rather_than_cycling_back() {
         let (_app, field) = text_field_app();
-        let press = mikui_wgpu::Point::new(0.0, 0.0);
+        let press = mikui_graphics::Point::new(0.0, 0.0);
         let last_press = Some((field, press, 0.0, 3));
         assert_eq!(
             text_field_click_count_at(Some(field), press, 0.0, last_press, 500.0, 4.0),
@@ -8479,13 +8486,16 @@ mod tests {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("not-an-email"));
         let field = core.tree().get(core.tree().root()).unwrap().children[0];
-        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let rect = Rect::new(
+            mikui_graphics::Point::new(10.0, 10.0),
+            Size::new(200.0, 20.0),
+        );
         let hit_tests = vec![HitTestEntry {
             rect,
             node: field,
             action: None,
             disabled: false,
-            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            corner_radii: mikui_graphics::CornerRadii::all(0.0),
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
@@ -9020,7 +9030,7 @@ mod tests {
 
     // ---- #391: canvas Tab-focus traversal ----
 
-    /// Real [`mikui_wgpu::walk_app_tree`] output for `core`'s current tree — the same
+    /// Real [`mikui_graphics::walk_app_tree`] output for `core`'s current tree — the same
     /// `layouts` source [`focus_order`] reads natively via `CanvasApp`,
     /// built here with no `CanvasApp`/GPU device at all (`walk_app_tree`
     /// itself is pure tree-walking, independent of the wgpu device/surface
@@ -9044,7 +9054,7 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
         };
-        mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)
+        mikui_graphics::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
             .layouts
     }
@@ -9073,7 +9083,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn toggle_keyboard_release_uses_live_props_and_mutates_without_a_handler() {
         use mikui_core::components::{Mikui, Toggle};
-        use mikui_wgpu::pointer::KeyboardActivation;
+        use mikui_graphics::pointer::KeyboardActivation;
         let mut core = Mikui::new().child(Toggle::new());
         let id = core.tree().get(core.tree().root()).unwrap().children[0];
         let press = KeyboardActivation::new(core.tree(), id, 800.0, " ").unwrap();
@@ -9638,9 +9648,9 @@ mod tests {
 
     // ---- #416: scroll-into-view on Tab ----
 
-    /// Real [`mikui_wgpu::walk_app_tree`] output for `core`'s current tree, same
+    /// Real [`mikui_graphics::walk_app_tree`] output for `core`'s current tree, same
     /// pure-walk construction as [`layouts_for`] above but keeping the
-    /// full [`mikui_wgpu::WalkOutput`] rather than just `layouts` —
+    /// full [`mikui_graphics::WalkOutput`] rather than just `layouts` —
     /// [`scroll_areas_into_view`]'s own tests need `scroll_content_lens`
     /// too, and derive their `scroll_areas` fixture argument from the
     /// `layouts` the same way [`CanvasApp::rebuild_and_render`] does
@@ -9648,7 +9658,7 @@ mod tests {
     fn walk_output_for(
         core: &mikui_core::components::Mikui,
         scroll_offsets: &HashMap<NodeId, f32>,
-    ) -> mikui_wgpu::WalkOutput {
+    ) -> mikui_graphics::WalkOutput {
         walk_output_for_with_focus(core, scroll_offsets, None)
     }
 
@@ -9667,7 +9677,7 @@ mod tests {
         core: &mikui_core::components::Mikui,
         scroll_offsets: &HashMap<NodeId, f32>,
         focused_node: Option<NodeId>,
-    ) -> mikui_wgpu::WalkOutput {
+    ) -> mikui_graphics::WalkOutput {
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = mikui_text::BitmapTextSystem::new();
         let options = WalkOptions {
@@ -9686,7 +9696,7 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
         };
-        mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)
+        mikui_graphics::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/ScrollArea/Button tree must always walk")
     }
 
@@ -9834,7 +9844,7 @@ mod tests {
     /// test's own exact fixture (two `Select`s in a 128px `ScrollArea`),
     /// but at the level this module's test suite can actually drive
     /// without a `CanvasApp`/GPU device (see this module's own repeated
-    /// doc note on that limitation): a real [`mikui_wgpu::walk_app_tree`] pass
+    /// doc note on that limitation): a real [`mikui_graphics::walk_app_tree`] pass
     /// (`walk_output_for`, no GPU involved) stands in for
     /// `CanvasApp::rebuild_and_render`'s own layout half. Proves the
     /// *stale* (pre-close) layout [`CanvasApp::apply_tab_press`] used to
@@ -9969,7 +9979,7 @@ mod tests {
     /// `arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view`
     /// test's own exact fixture and numbers, at the level this module's
     /// test suite can actually drive without a `CanvasApp`/GPU device: a
-    /// real [`mikui_wgpu::walk_app_tree`] pass (`walk_output_for`) for the select's
+    /// real [`mikui_graphics::walk_app_tree`] pass (`walk_output_for`) for the select's
     /// own rect, [`open_select_highlighted_index`] for its highlighted
     /// index, [`select_highlighted_option_rect`] for the row's own rect,
     /// then [`scroll_areas_into_view`] -- together the exact same

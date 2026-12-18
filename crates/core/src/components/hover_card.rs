@@ -352,7 +352,7 @@ pub fn should_be_open(
 /// Companion to [`should_be_open`]: `Some(remaining)` when a state flip
 /// is still pending (hovering-but-not-yet-open, or open-but-no-longer-
 /// hovering) — the time left until `should_be_open` would flip, so a
-/// frame-driven backend (`mikui-wgpu`) can schedule its next wakeup no
+/// frame-driven backend (`mikui-graphics`) can schedule its next wakeup no
 /// later than that instead of polling every frame. `None` once stable
 /// (nothing pending either way).
 pub fn pending_deadline(

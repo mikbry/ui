@@ -10,8 +10,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use mikui_core::components::Mikui as CoreMikui;
+use mikui_graphics::{Mikui, Primitive, WgpuApp};
 use mikui_runtime::{NodeId, NodeKind};
-use mikui_wgpu::{Mikui, Primitive, WgpuApp};
 use winit::application::ApplicationHandler;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};

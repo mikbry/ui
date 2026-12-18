@@ -26,7 +26,7 @@
 mod appkit;
 
 #[cfg(any(feature = "winit", not(target_os = "macos")))]
-use mikui_wgpu::{Color, CornerRadii, Mikui, Point, Primitive, Quad, Rect, Scene, Size};
+use mikui_graphics::{Color, CornerRadii, Mikui, Point, Primitive, Quad, Rect, Scene, Size};
 
 /// Build the single-quad demo scene. Factored out of `main` so the
 /// displayless render-input test (#93 regression gate) can assert it
@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(all(test, any(feature = "winit", not(target_os = "macos"))))]
 mod tests {
     use super::*;
-    use mikui_wgpu::tessellate_scene;
+    use mikui_graphics::tessellate_scene;
 
     #[test]
     fn build_scene_tessellates_to_non_empty_triangles() {

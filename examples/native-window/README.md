@@ -31,7 +31,7 @@ unrecognized value) fail before AppKit launches. On other platforms the
 example always uses winit.
 
 Select this package alone. Cargo combines features across selected packages,
-so building the workspace also enables `mikui-wgpu/winit`. That feature
+so building the workspace also enables `mikui-graphics/winit`. That feature
 supplies the standalone `Mikui` and `WgpuApp` APIs and winit event adapters.
 Bitmap-only callers that use them can disable defaults and request `winit`
 explicitly. The separate `slug` feature controls vector rendering.

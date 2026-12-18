@@ -2,7 +2,7 @@
 //! # mikui-layout — backend-neutral flex layout engine over `AppTree`
 //!
 //! Issue #63 (F1 of the mikui goal/course-correction foundations, dated
-//! 2026-11-16): Sprint 5's `mikui-wgpu` walker shipped a deliberately small,
+//! 2026-11-16): Sprint 5's `mikui-graphics` walker shipped a deliberately small,
 //! wgpu-local layout pass (top-down vertical flow — see that crate's
 //! `walker.rs` module docs) as a bridge move, not a permanent architecture.
 //! This crate is the shared substrate that move always pointed at: it
@@ -30,22 +30,22 @@
 //! stay empty) — a consuming backend converts this crate's own
 //! [`Point`]/[`Size`]/[`Rect`] into its own geometry at the call site.
 //!
-//! ## Status: the `mikui-wgpu` walker calls this crate (#287)
+//! ## Status: the `mikui-graphics` walker calls this crate (#287)
 //!
 //! "The wgpu walker can consume computed rects instead of owning permanent
 //! layout logic" (issue #63 acceptance criterion) started as a claim about
-//! *compatibility* only, proven by `mikui-wgpu`'s own
+//! *compatibility* only, proven by `mikui-graphics`'s own
 //! `tests/mikui_layout_interop.rs` (originally a dev-dependency test: this
 //! crate laying out the canonical showcase tree with a measurer that wraps
 //! the walker's own `&dyn mikui_text::TextSystem`, then converting the
-//! resulting rects into `mikui_wgpu::types::Rect`). Issue #287 did the real
-//! surgery that claim deferred: `mikui-wgpu`'s `walker.rs` now calls
+//! resulting rects into `mikui_graphics::types::Rect`). Issue #287 did the real
+//! surgery that claim deferred: `mikui-graphics`'s `walker.rs` now calls
 //! [`compute_layout`] directly via its own `WgpuLeafMeasure` (promoted from
 //! that interop test's sketch), and its `WalkCache` was redesigned to key
 //! subtree reuse on each node's own computed rect instead of the
 //! `cursor_y`/`content_x`/`content_width` triple a combined render-and-
 //! measure pass used to produce. Falsifiable check:
-//! `grep -n "mikui_layout" crates/wgpu/src/walker.rs` returns the
+//! `grep -n "mikui_layout" crates/graphics/src/walker.rs` returns the
 //! walker's own call into [`compute_layout`] (in `walk_app_tree_inner`), not
 //! just this module doc comment's own mentions.
 
@@ -328,7 +328,7 @@ mod tests {
             _max_width_px: Option<f32>,
         ) -> Measured {
             // Buttons never wrap — pad the label's natural width, fixed
-            // height, same shape as the `mikui-wgpu` theme's button box.
+            // height, same shape as the `mikui-graphics` theme's button box.
             let label_width = self.measure_str(label, None).size.width;
             Measured::new(label_width + 32.0, 36.0)
         }
@@ -343,7 +343,7 @@ mod tests {
             // A text field fills whatever width it's given, same as a real
             // `<input>`; with no definite width (a Row's flex-basis query)
             // report the wider of value/placeholder's natural width, fixed
-            // height matching the `mikui-wgpu` theme's input box.
+            // height matching the `mikui-graphics` theme's input box.
             match max_width_px {
                 Some(width) => Measured::new(width, 28.0),
                 None => {
@@ -357,7 +357,7 @@ mod tests {
 
     /// Rebuilds `examples/showcase-common::create_showcase_ui`'s structure
     /// directly against `mikui_runtime::AppTree` (the same level
-    /// `mikui-wgpu`'s own walker tests build at) rather than depending on
+    /// `mikui-graphics`'s own walker tests build at) rather than depending on
     /// the `showcase-common`/`mikui` crates, which enable a primary backend
     /// feature on the `mikui` bridge and would risk Cargo feature
     /// unification tripping the workspace's one-backend `compile_error!`

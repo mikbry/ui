@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use mikui_core::components::{Button, LowerToTree, Text, TextField, ToastPlacement, ToastViewport};
 use mikui_core::headless::toast::ToastVariant;
+use mikui_graphics::WgpuApp;
 use mikui_runtime::NodeId;
-use mikui_wgpu::WgpuApp;
 
 pub fn mount(
     app: &mut WgpuApp,

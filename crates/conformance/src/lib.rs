@@ -26,8 +26,8 @@
 //!   that re-runs the same comparison as a [`Report`] checked through
 //!   [`KnownGaps`], proving the harness's types fit a real pinned-file
 //!   oracle, not only #577's own.
-//! - `mikui-wgpu`'s `conformance_snapshot` (#577, extended #589,
-//!   `crates/wgpu/src/conformance.rs`): extracts computed layout + a
+//! - `mikui-graphics`'s `conformance_snapshot` (#577, extended #589,
+//!   `crates/graphics/src/conformance.rs`): extracts computed layout + a
 //!   depth-first, ancestor-aware slice of resolved theme from a real
 //!   `mikui-layout` pass, attached to a
 //!   `mikui_runtime::snapshot::TreeSnapshot`; its own module doc
@@ -58,7 +58,7 @@
 //! future CSS/text/platform-native conformance work are expected to
 //! produce their own [`CaseResult`]s and plug them into a [`Report`] +
 //! [`KnownGaps`] pair from this crate, the same way the wgpu-domain
-//! consumer test in `crates/wgpu/tests/conformance_known_gaps.rs` does for
+//! consumer test in `crates/graphics/tests/conformance_known_gaps.rs` does for
 //! #577's existing extraction.
 
 mod gaps;

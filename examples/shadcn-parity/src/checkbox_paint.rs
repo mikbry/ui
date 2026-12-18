@@ -2,10 +2,10 @@
 //! Keep the built-in Checkbox's input and hit geometry. Indicator changes
 //! require a second, explicit opt-in beside the measured palette.
 use mikui_core::error::MikuiError;
+use mikui_graphics::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+use mikui_graphics::walker::HitTestEntry;
+use mikui_graphics::{Color, CornerRadii, Point, Quad, Rect, Size, Stroke};
 use mikui_runtime::{Node, NodeId};
-use mikui_wgpu::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-use mikui_wgpu::walker::HitTestEntry;
-use mikui_wgpu::{Color, CornerRadii, Point, Quad, Rect, Size, Stroke};
 use std::cell::Cell;
 
 pub(super) struct CheckboxPaint {
@@ -88,7 +88,8 @@ impl WgpuRenderable for CheckboxPaint {
             if checked && !mixed {
                 style.idle_fill = style.checked_fill;
             }
-            let regions = mikui_wgpu::components::checkbox(ctx.scene, rect, false, false, &style);
+            let regions =
+                mikui_graphics::components::checkbox(ctx.scene, rect, false, false, &style);
             if checked || mixed {
                 reference_check(
                     ctx.scene,
@@ -102,7 +103,7 @@ impl WgpuRenderable for CheckboxPaint {
             }
             regions
         } else {
-            mikui_wgpu::components::checkbox(ctx.scene, rect, checked, mixed, &style)
+            mikui_graphics::components::checkbox(ctx.scene, rect, checked, mixed, &style)
         };
         ctx.hits.push(HitTestEntry {
             rect: regions.hit_rect,
@@ -130,7 +131,7 @@ impl WgpuRenderable for CheckboxPaint {
     }
 }
 
-fn reference_check(scene: &mut mikui_wgpu::Scene, rect: Rect, color: Color) {
+fn reference_check(scene: &mut mikui_graphics::Scene, rect: Rect, color: Color) {
     use mikui_vector2d::{Bounds, FillRule, LineCap, LineJoin, PathCommand, Vec2, VectorPath};
     use std::sync::{Arc, OnceLock};
     // lucide-react 0.468.0: <path d="M20 6 9 17l-5-5"/>, viewBox 0 0 24 24,
@@ -147,7 +148,7 @@ fn reference_check(scene: &mut mikui_wgpu::Scene, rect: Rect, color: Color) {
             Bounds::new(Vec2::new(4.0, -17.0), Vec2::new(20.0, -6.0)),
         ))
     });
-    scene.vector_path(mikui_wgpu::PlacedVectorPath {
+    scene.vector_path(mikui_graphics::PlacedVectorPath {
         path: path.clone(),
         stroke: Some(mikui_vector2d::Stroke {
             width_px: 2.0,
@@ -169,10 +170,10 @@ fn reference_check(scene: &mut mikui_wgpu::Scene, rect: Rect, color: Color) {
 mod tests {
     use super::*;
     use mikui_core::components::{Checkbox, Mikui};
-    use mikui_text::BitmapTextSystem;
-    use mikui_wgpu::{
+    use mikui_graphics::{
         walk_app_tree, BlendSpace, Primitive, WalkOptions, WgpuRendererRegistry, WgpuTheme,
     };
+    use mikui_text::BitmapTextSystem;
     use std::collections::HashMap;
 
     #[test]

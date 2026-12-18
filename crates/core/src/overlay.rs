@@ -2,7 +2,7 @@
 //! surfaces (#271, C4 of #173).
 //!
 //! Focus, layering, and dismissal used to be reinvented per component:
-//! dialog's backdrop/stacking (`mikui-wgpu::input_router::InputRouter`'s
+//! dialog's backdrop/stacking (`mikui-graphics::input_router::InputRouter`'s
 //! `modal_stack`, #188), menu list's own key handling, tooltip's own
 //! show/hide timing. [`OverlayStack`] is the one generalized mechanism
 //! underneath all of them — an explicit stack of "active overlays" so only
@@ -18,12 +18,12 @@
 //!
 //! ## What migrates onto this, and what doesn't
 //!
-//! - `mikui-wgpu::input_router::InputRouter`'s dialog modal stack migrates
+//! - `mikui-graphics::input_router::InputRouter`'s dialog modal stack migrates
 //!   its storage onto [`OverlayStack`] (#271) — the Tab focus-trap cycling
 //!   and the press-to-arm pointer gesture stay exactly where they are, in
 //!   the backend; they are not part of the layering/dismissal *contract*,
 //!   they're `InputRouter`-specific mechanics built on top of it.
-//! - `mikui-wgpu`'s tooltip placement (`components::tooltip_rect`)
+//! - `mikui-graphics`'s tooltip placement (`components::tooltip_rect`)
 //!   migrates onto [`place_anchored`]; `TooltipState`'s hover/focus
 //!   *visibility* timing is a separate concern (when to show, not where, or
 //!   how to dismiss) and is out of this issue's scope.
@@ -91,7 +91,7 @@ impl Side {
 /// room on either side).
 ///
 /// Pure geometry — no theme, no scene — ported from
-/// `mikui-wgpu::components::tooltip::tooltip_rect`, which now delegates
+/// `mikui-graphics::components::tooltip::tooltip_rect`, which now delegates
 /// here (#271).
 pub fn place_anchored(
     anchor: Anchor,
@@ -320,7 +320,7 @@ impl OverlayStack {
     /// belonged to had already closed, but the stack still reported this
     /// node as topmost and open, consuming the very next key meant for
     /// whatever was really underneath. Every caller that pushes —
-    /// [`OverlayBinding::open`] and `mikui-wgpu`'s own
+    /// [`OverlayBinding::open`] and `mikui-graphics`'s own
     /// `InputRouter::push_overlay_entry` alike (its `modal_stack` is
     /// this same type) — goes
     /// through this one method, so the invariant holds everywhere a node
@@ -339,7 +339,7 @@ impl OverlayStack {
     /// [`OverlayStack::remove`] already treats one pointing into a
     /// fully removed entry, so this clears it the same way, using the
     /// *old* `owned` set captured before `entry` replaces it. Returned
-    /// too — not just handled internally — because `mikui-wgpu`'s own
+    /// too — not just handled internally — because `mikui-graphics`'s own
     /// `InputRouter::push_overlay_entry` tracks state of its own
     /// (`text_focus`, the armed pointer) that can equally reference a
     /// now-dropped control and has no other way to learn which ones.
@@ -656,7 +656,7 @@ impl PopoverState {
 }
 
 // ---------------------------------------------------------------------------
-// Composed-menu binding (console/web share this; mikui-wgpu's own
+// Composed-menu binding (console/web share this; mikui-graphics's own
 // `components::OverlayBinding` wraps `InputRouter` instead — see its doc)
 // ---------------------------------------------------------------------------
 
@@ -730,7 +730,7 @@ pub struct KeyOutcome {
 /// entry, and drives any [`OverlayMenu`] against it in sync with that
 /// entry — the generalized shape of the state machine `mikui-console`'s
 /// and `mikui-web`'s own per-backend `OverlayBinding`s used to hand-roll
-/// separately, now shared. `mikui-wgpu`'s own `components::OverlayBinding`
+/// separately, now shared. `mikui-graphics`'s own `components::OverlayBinding`
 /// stays its own type (it syncs against `InputRouter`, which makes
 /// dismissal decisions on its own between events — an outside press in
 /// particular — that this simpler, caller-drives-everything shape has no
@@ -945,7 +945,7 @@ impl OverlayBinding {
 
     /// The "forward a key, detect a confirm-driven close, sync the stack"
     /// half of [`Self::handle_key`] on its own — shared with
-    /// `mikui-wgpu::components::OverlayBinding`, whose own Escape/outside-
+    /// `mikui-graphics::components::OverlayBinding`, whose own Escape/outside-
     /// press/Tab dismissal is decided by `InputRouter` instead of by this
     /// call. Guards the same "only the topmost entry is live" invariant
     /// [`Self::handle_key`] does — a covered entry's `menu` is never

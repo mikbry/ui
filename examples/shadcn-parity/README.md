@@ -7,7 +7,7 @@ since. See the [catalogue coverage index](#catalogue-coverage-index-276)
 for the current feature scope and its limits; the visual oracle covers a
 smaller subset. The DOM/shadcn panes are a pure DOM/CSS fixture,
 buildable and screenshottable independently of the wgpu backend. A third,
-opt-in pane (#277) renders the *same* fixture through `mikui-wgpu`'s
+opt-in pane (#277) renders the *same* fixture through `mikui-graphics`'s
 pipeline inside a WebGPU `<canvas>`, falling back to a plain message in a
 browser without WebGPU — see `mikui_web::canvas`'s module docs for what
 that path does and doesn't cover yet.
@@ -142,7 +142,7 @@ Qualifications and evidence:
   disabled state otherwise. Add-ons stay outside the editor value and name.
   - DOM and native WGPU forward plain add-on clicks to the editor. Buttons
     use their own focus and activation paths. See the [Chrome check](../web-showcase/README.md#input-group)
-    and run `cargo test --locked -p mikui-wgpu --lib input_group` for Slug.
+    and run `cargo test --locked -p mikui-graphics --lib input_group` for Slug.
     For bitmap, add `--no-default-features --features winit`. For a live window,
     run `cargo run --locked -p components -- input-group`. Below 640 logical
     pixels the native catalogue stacks the inline slots. Run
@@ -164,7 +164,7 @@ Qualifications and evidence:
   in the grouped showcases and `cargo run -p components -- conversation`.
   The [Chrome check](../web-showcase/check-conversation.mjs) covers both
   alignments, RTL reactions, title truncation and attachment actions while
-  the grouped Combobox has a draft. [Native](../../crates/wgpu/src/walker/conversation.rs)
+  the grouped Combobox has a draft. [Native](../../crates/graphics/src/walker/conversation.rs)
   wraps file groups and keeps reactions and labeled controls in flow. The
   [catalogue test](../components/src/catalogue.rs) checks focus and hit
   targets when switching from Combobox at 520 × 200. Canvas
@@ -180,7 +180,7 @@ Qualifications and evidence:
 - **Progress (#276)** uses a [shared range](../../crates/core/src/headless/progress.rs)
   and exposes a named, non-focusable status. The [DOM check](../web-showcase/check-progress.mjs)
   covers native values, accessibility, trusted input, pixels and reduced motion.
-  The [WGPU renderer](../../crates/wgpu/src/components/progress_bar.rs) uses a static
+  The [WGPU renderer](../../crates/graphics/src/components/progress_bar.rs) uses a static
   centered segment for unknown progress in both text lanes. Canvas shares that
   renderer. Its entry reflects source coverage only. The [Console projection](../../crates/console/src/components/progress.rs)
   prints a bounded bar and a percentage or “In progress”. Run
@@ -219,8 +219,8 @@ Qualifications and evidence:
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
   exercises the ordinary DOM renderer. Run `cargo run -p components -- combobox`
-  for the [retained native editor and popup](../../crates/wgpu/src/app/combobox.rs).
-  The [native tests](../../crates/wgpu/src/app/combobox/tests.rs) cover keyboard,
+  for the [retained native editor and popup](../../crates/graphics/src/app/combobox.rs).
+  The [native tests](../../crates/graphics/src/app/combobox/tests.rs) cover keyboard,
   pointer, committed IME input and GPU readback with Slug and bitmap text.
   The [Console showcase](../console-showcase/README.md#combobox) includes grouped
   and direct examples with [PTY checks](../../crates/console/tests/retained_combobox_pty.py).
@@ -234,9 +234,9 @@ Qualifications and evidence:
   [Dropdown](../../crates/core/src/headless/dropdown.rs) requires host composition. The shared
   [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
   a flat selection list; its backend renderers do not make it a Menubar.
-  WGPU has [dialog](../../crates/wgpu/src/components/dialog.rs),
-  [tooltip](../../crates/wgpu/src/components/tooltip.rs) and
-  [toast](../../crates/wgpu/src/components/toast.rs) scene helpers.
+  WGPU has [dialog](../../crates/graphics/src/components/dialog.rs),
+  [tooltip](../../crates/graphics/src/components/tooltip.rs) and
+  [toast](../../crates/graphics/src/components/toast.rs) scene helpers.
   Its registered `tooltip` renderer also requires caller-owned visibility
   and anchor geometry; there is no shared Tooltip builder/interaction.
   Canvas shares that registry/walker, but does not thereby integrate the
@@ -246,9 +246,9 @@ Qualifications and evidence:
   conformance remain evidence of reusable building blocks.
 - **Shared source and dispatch:** [builders](../../crates/core/src/components/mod.rs),
   [runtime node kinds](../../crates/runtime/src/tree.rs),
-  [WGPU built-in registry](../../crates/wgpu/src/bridge.rs),
-  [WGPU walker](../../crates/wgpu/src/walker.rs),
-  [native input dispatch/tests](../../crates/wgpu/src/app.rs),
+  [WGPU built-in registry](../../crates/graphics/src/bridge.rs),
+  [WGPU walker](../../crates/graphics/src/walker.rs),
+  [native input dispatch/tests](../../crates/graphics/src/app.rs),
   [DOM dispatch](../../crates/web/src/render.rs),
   [canvas dispatch/tests](../../crates/web/src/canvas.rs), and
   [console projection](../../crates/console/src/components.rs) /
@@ -337,7 +337,7 @@ leave surrounding layout and keyboard order unchanged.
   selection immediately. Esc or q exits. The general Console renderer
   reserves Tab for scroll areas and uses arrow keys for row selection.
 
-The [Chrome check](../web-showcase/check-hover-card.mjs), [native tests](../../crates/wgpu/src/app/hover_cards.rs)
+The [Chrome check](../web-showcase/check-hover-card.mjs), [native tests](../../crates/graphics/src/app/hover_cards.rs)
 and [PTY check](../../crates/console/tests/hover_card_pty.py) exercise this
 text recipe. Rich children, touch gestures, pixel comparison and interactive
 WebGPU canvas coverage remain outside this recipe.
@@ -366,8 +366,8 @@ before running the Chrome check.
 ```sh
 cargo test --locked -p components slider
 cargo test --locked -p components --no-default-features slider
-cargo test --locked -p mikui-wgpu --features slug,gpu-tests --lib slider
-cargo test --locked -p mikui-wgpu --no-default-features --features winit,gpu-tests --lib slider
+cargo test --locked -p mikui-graphics --features slug,gpu-tests --lib slider
+cargo test --locked -p mikui-graphics --no-default-features --features winit,gpu-tests --lib slider
 cargo build --locked -p console-showcase
 python3 crates/console/tests/slider_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --slider
@@ -734,7 +734,7 @@ cargo run -p components --no-default-features -- direction
 cargo run -p console-showcase --bin console-showcase -- --direction
 python3 crates/console/tests/direction_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --direction
-cargo test --locked -p mikui-wgpu --features opentype-shaping --test bidi_text_bridge direction_scopes
+cargo test --locked -p mikui-graphics --features opentype-shaping --test bidi_text_bridge direction_scopes
 ```
 
 The Chrome check uses the [built web showcase](../web-showcase/README.md#direction-browser-check).
@@ -851,7 +851,7 @@ alone proves neither interaction nor parity. Tests can be located/run via:
 
 ```sh
 cargo test -p mikui-core --lib
-cargo test -p mikui-wgpu --lib
+cargo test -p mikui-graphics --lib
 cargo test -p mikui-console --lib
 cargo test -p shadcn-parity conformance
 wasm-pack test --headless --chrome crates/web --locked
@@ -1477,7 +1477,7 @@ same structured data from a real shadcn/ui render and from each mikui
 backend's render of the same fixture, diffing programmatically, and
 producing a coverage table so gaps are enumerable rather than discovered by
 someone happening to look. #590 is that tool, built on #406's own
-computed-style diff workflow above (the web/DOM half) plus `mikui-wgpu`'s
+computed-style diff workflow above (the web/DOM half) plus `mikui-graphics`'s
 `conformance_snapshot` (#577, the wgpu half), both checked through the
 shared `mikui_conformance` pin-oracle/extract/gen-tests/track-gaps harness
 (#591).
@@ -1485,7 +1485,7 @@ shared `mikui_conformance` pin-oracle/extract/gen-tests/track-gaps harness
 ```sh
 node examples/shadcn-parity/compare-computed-styles.mjs --export examples/shadcn-parity/oracle/web-report.json
 cargo test -p shadcn-parity conformance
-cargo test -p mikui-wgpu --test shadcn_token_parity   # #407: WgpuTheme geometry tokens vs the same shadcn_raw
+cargo test -p mikui-graphics --test shadcn_token_parity   # #407: WgpuTheme geometry tokens vs the same shadcn_raw
 ```
 
 - `--export <path>` (new on #406's existing diff workflow): in addition to
@@ -1506,7 +1506,7 @@ cargo test -p mikui-wgpu --test shadcn_token_parity   # #407: WgpuTheme geometry
   `src/conformance.rs`'s `web_known_gaps` — `mikui_conformance::KnownGaps::new`
   needs `&'static str`, which a JSON-parsed `String` can't provide without
   leaking; the two existing #591 consumers (`crates/style/src/tokens.rs`,
-  `crates/wgpu/tests/conformance_known_gaps.rs`) hardcode their own
+  `crates/graphics/tests/conformance_known_gaps.rs`) hardcode their own
   manifests the same way.
 - `src/conformance.rs` (`#[cfg(test)]`, `cargo test -p shadcn-parity
   conformance`): reads `oracle/web-report.json` back into a
@@ -1518,20 +1518,20 @@ cargo test -p mikui-wgpu --test shadcn_token_parity   # #407: WgpuTheme geometry
   idle-only Button/Card/Text scope; `TextField`'s `focus:` is tree-intrinsic
   so it's exercised right here (`input-focus-target`), but `Button`'s
   `hover:`/`active:` class overrides and `focus:` are not — the former are
-  exercised by `mikui-wgpu`'s own `conformance_known_gaps.rs` instead
+  exercised by `mikui-graphics`'s own `conformance_known_gaps.rs` instead
   since this fixture's buttons carry no such classes, and the latter has
   no color override to compare at all, in either harness), checked
   against the same oracle file's `shadcn_raw` `oklch(...)`/`oklab(...)`
   strings via a from-scratch OKLab→linear-sRGB conversion (not
-  `mikui-wgpu`'s own private `oklch_to_color`). **What this does and
+  `mikui-graphics`'s own private `oklch_to_color`). **What this does and
   doesn't prove**: Chrome never exposes its own *converted* display bytes
   for a plain `var(--token)` color through `getComputedStyle` (confirmed
   empirically — it passes the `oklch()` function form straight through),
   so a match here is evidence that `WgpuTheme`'s variant→token mapping
   selects the same token shadcn's real recipe does, and that this
-  from-scratch conversion agrees with `mikui-wgpu`'s own, both anchored to
+  from-scratch conversion agrees with `mikui-graphics`'s own, both anchored to
   the oracle's resolved token values — not that Chrome's rasterizer and
-  `mikui-wgpu`'s renderer agree pixel-for-pixel, which neither this test
+  `mikui-graphics`'s renderer agree pixel-for-pixel, which neither this test
   nor `getComputedStyle` can observe. Most of this fixture's colors are
   achromatic (shadcn's neutral theme uses `C = 0` throughout); `input-invalid`'s
   border (`--destructive`, `oklch(0.577 0.245 27.325)`) is the one
@@ -1552,7 +1552,7 @@ cargo test -p mikui-wgpu --test shadcn_token_parity   # #407: WgpuTheme geometry
   oracle value), and two fully transparent colors with different RGB
   count as equal since they paint identically; dark theme's raw
   `oklab()` tint parses for both controls. Five real, pre-existing gaps
-  this surfaced (previously only a comment in `crates/wgpu/src/theme.rs`,
+  this surfaced (previously only a comment in `crates/graphics/src/theme.rs`,
   now a machine-checked, enumerable finding): `Card`'s dark-mode fill
   alpha (0.92, a deliberate HUD-panel translucency choice, not shadcn's
   opaque 1.0), `Card`'s border (a hand-picked overlay technique, not the
@@ -1655,7 +1655,7 @@ fixture — this table, not a follow-up issue, is the source of truth for
 
 `webgpu.html` renders the *same* `card()`/`buttons()`/`inputs()`/
 `scroll_area()`/`badges()`/`toggles()`/`sliders()`/`toggle_groups()`
-fixture the other two panes show, through `mikui-wgpu`'s
+fixture the other two panes show, through `mikui-graphics`'s
 pipeline (`mikui_web::canvas::mount`, ADR 0012's host-owned-GPU path —
 the same one `examples/host-embed-wgpu` drives natively) inside a
 WebGPU-backed `<canvas>`. It responds to `index.html`'s theme toggle in
@@ -1746,7 +1746,7 @@ ring.
 element — Card included — for free from `body { padding: 24px }` in each
 page's own CSS. The canvas pane has no DOM box to inherit that from: the
 `card()`/`buttons()`/`inputs()`/`scroll_area()` fixture used to mount
-directly, so `mikui-wgpu`'s walker laid every root sibling out flush
+directly, so `mikui-graphics`'s walker laid every root sibling out flush
 against the canvas's own `(0, 0)` origin — consistent with each other, but
 missing the whole pane's page margin, not just the Card's (the Card's
 strong border/shadow made the missing margin visually obvious there; the
@@ -1795,7 +1795,7 @@ content overflows (verified via a manual screenshot: the DOM pane needs
 comparably as much space before reaching its own `.scroll-area` at an
 equivalently short window too), a `<canvas>` has no scroll chrome of its
 own to fall back on. Rounds 2-4 tried emulating that page scroll *inside*
-the canvas (an extra outer `ScrollArea` wrapper, `mikui-wgpu`'s nested-
+the canvas (an extra outer `ScrollArea` wrapper, `mikui-graphics`'s nested-
 scroll support, depth-aware wheel routing) but kept surfacing new edge
 cases — content-height double-counting past a nested `ScrollArea`'s own
 clip boundary, and wheel targeting breaking once the outer wrapper shrank
@@ -1855,8 +1855,8 @@ realistic 300-text-row page comfortably exceeds that at
 request outright rather than clamping it itself, so content alone could
 drive `CanvasApp::resize` into an invalid surface configuration — something
 a fixed-viewport-size canvas could never hit before this round. Two new
-`mikui-wgpu` helpers, `clamped_physical_size` and `growth_target`, fix
-this (pure functions with real `cargo test -p mikui-wgpu` coverage,
+`mikui-graphics` helpers, `clamped_physical_size` and `growth_target`, fix
+this (pure functions with real `cargo test -p mikui-graphics` coverage,
 deliberately *not* `crates/web/src/canvas.rs`'s own `#[wasm_bindgen_test]`
 pattern — those compile in CI but never actually run there, no
 chromedriver): the growth write never asks for more height than the

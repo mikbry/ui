@@ -1,6 +1,6 @@
 //! Minimal backend-neutral geometry for [`crate::overlay`] (#271).
 //!
-//! Deliberately not `mikui-wgpu::types::Rect` / `mikui-layout::geometry::Rect`
+//! Deliberately not `mikui-graphics::types::Rect` / `mikui-layout::geometry::Rect`
 //! — `mikui-core` must not depend on a renderer crate, and `mikui-layout`
 //! keeps its own copy for the same reason (see that crate's `geometry`
 //! module doc). A consuming backend converts these into its own geometry at

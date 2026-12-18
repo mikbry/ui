@@ -11,7 +11,7 @@ type RowBuilder = Box<dyn Fn(usize) -> Box<dyn Component>>;
 /// regardless of this box's own height budget, so content taller than the
 /// box becomes overflow for the box to show/scroll instead of something to
 /// compress. Every backend renders it through its own native scroll
-/// primitive (`mikui-web`: a real `overflow-y: auto`; `mikui-wgpu`: the
+/// primitive (`mikui-web`: a real `overflow-y: auto`; `mikui-graphics`: the
 /// existing `components::scroll_area`/`scrollbar` chrome). See ADR 0015 for
 /// the promotion process this follows (`Card`/`TextField`/`Image` before
 /// it).

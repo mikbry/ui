@@ -1,9 +1,9 @@
 use mikui_core::components::{Mikui, Text, TextField, View};
+use mikui_graphics::appkit::AppKitTextWindow;
 use mikui_native::appkit::{AppKitApplication, AppKitWindow};
 use mikui_native::{
     install_menu_bar, poll_actions, KeyEquivalent, Menu, MenuBar, MenuItem, Modifiers,
 };
-use mikui_wgpu::appkit::AppKitTextWindow;
 use std::error::Error;
 
 mod smoke;

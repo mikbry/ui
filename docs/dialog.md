@@ -203,7 +203,7 @@ document host responsibilities and the keyboard-only scope.
 
 ## Native WGPU projection
 
-`mikui_wgpu::input_router::InputRouter` retains generic Dialogs in its shared
+`mikui_graphics::input_router::InputRouter` retains generic Dialogs in its shared
 overlay stack. A native scene host paints the scrim and named panel with
 `components::titled_dialog`, then supplies live `HitTestEntry`s for its
 controls. `open_dialog` takes the actual trigger or programmatic return
@@ -230,7 +230,7 @@ integration, and declarative tree construction.
 Run the retained native scene example:
 
 ```sh
-cargo run -p mikui-wgpu --example generic_dialog --locked
+cargo run -p mikui-graphics --example generic_dialog --locked
 ```
 
 Tab to **Open settings** and press Enter or Space. **Preview** updates content

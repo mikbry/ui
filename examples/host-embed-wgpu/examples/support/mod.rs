@@ -1,6 +1,6 @@
 //! Host-owned offscreen target and diagnostic readback shared by acceptance fixtures.
 
-use mikui_wgpu::{EmbeddedRenderer, Scene};
+use mikui_graphics::{EmbeddedRenderer, Scene};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 

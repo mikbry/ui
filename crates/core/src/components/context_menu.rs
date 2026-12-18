@@ -435,7 +435,7 @@ pub fn open_trigger_ids(tree: &AppTree) -> Vec<NodeId> {
         .collect()
 }
 
-/// Native keystroke entry point (`mikui-wgpu`/`mikui-console`). `None`
+/// Native keystroke entry point (`mikui-graphics`/`mikui-console`). `None`
 /// means `trigger_id` isn't (or is no longer) a `"context_menu_trigger"`
 /// node; `Some(_)` carries whether anything changed. [`ContextMenuKey::
 /// Confirm`] never closes the menu itself — see [`confirm_highlighted`]'s

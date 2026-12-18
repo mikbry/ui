@@ -1,11 +1,11 @@
 //! Opt-in consumer-owned WebGPU ingress. No shared canvas mount/input changes.
 use super::worker_ingress_model::{decode, project, Inbox};
 use mikui_core::components::{Button, Mikui, Text, View};
-use mikui_runtime::{AppTree, NodeId, NodeKind};
-use mikui_wgpu::{
+use mikui_graphics::{
     walk_app_tree, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, PointerState, Primitive,
     Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
 };
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use wasm_bindgen::{prelude::*, JsCast};
 
@@ -261,7 +261,7 @@ pub fn worker_canvas_pointer(id: u32, down: bool, x: f32, y: f32) -> Result<(), 
     MOUNTS.with(|mounts| {
         let mut mounts = mounts.borrow_mut();
         let mount = mounts.get_mut(&id).ok_or("ingress closed")?;
-        let point = mikui_wgpu::Point::new(x, y);
+        let point = mikui_graphics::Point::new(x, y);
         if down {
             mount.pointer.on_press(&mount.hits, point);
         } else if let Some(action) = mount

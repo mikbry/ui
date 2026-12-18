@@ -140,7 +140,7 @@ pub trait LeafMeasure {
     }
 
     /// Whether a `Custom` node floats over the flow entirely — the
-    /// `mikui-wgpu` walker's `tooltip` / overlay-`badge` concept
+    /// `mikui-graphics` walker's `tooltip` / overlay-`badge` concept
     /// (`walker.rs::is_flow_excluded`), generalised: this crate has no
     /// built-in notion of either, so a measurer that cares opts a
     /// `type_name` out of flow here. Default: nothing is an overlay. An
@@ -156,7 +156,7 @@ pub trait LeafMeasure {
     /// dimensions — a terminal, which has no pixels to paint, substitutes
     /// a `"[image WxH]"` text stub instead (see `mikui-console`'s
     /// `ConsoleMeasure`). Default: the real `width` unchanged — every
-    /// backend that *does* paint real image pixels (`mikui-wgpu`,
+    /// backend that *does* paint real image pixels (`mikui-graphics`,
     /// `mikui-web`) needs no override at all, since `width` is already
     /// correct for them. A default method (rather than, say, folding
     /// this into `natural_width`/`min_content_width`'s `NodeKind::Image`

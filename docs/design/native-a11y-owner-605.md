@@ -2,7 +2,7 @@
 
 ## Owned-window integration
 
-`mikui_wgpu::app::AppKitAccessibility` implements the bounded protocol for an
+`mikui_graphics::app::AppKitAccessibility` implements the bounded protocol for an
 owned AppKit window. The host enables the Cargo feature `appkit-accessibility`
 and explicitly acquires the standard content view's child lease. WGPU derives
 the snapshot from its final frame walk. The native layer reuses the window

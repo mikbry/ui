@@ -11,7 +11,7 @@ consumed/ignored delegate contract shared with keyboard and automation.
   ordering, wrapping, disabled-item skipping and confirm callbacks. Shared
   `Key::is_activation` recognizes Enter and Space. The host menu paints its
   existing selected-row highlight and the Quit focus tooltip.
-- `mikui-wgpu::WgpuApp` already has document-order `focus_order`,
+- `mikui-graphics::WgpuApp` already has document-order `focus_order`,
   `apply_tab_press`, focus-driven scroll reveal, editable focus synchronization,
   modal restrictions and keyboard activation press/release cancellation. Its
   walker paints the focus ring. These are private app internals, not a public

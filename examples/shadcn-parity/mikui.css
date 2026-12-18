@@ -489,7 +489,7 @@
 /* #582: the keyboard-only `highlighted` item, toggled by
    `sync_command_visibility`/`sync_context_menu_visibility` on
    `ArrowUp`/`ArrowDown` — DOM mode has no pointer-hover-equivalent
-   mechanism of its own to piggyback on (unlike `mikui-wgpu`/
+   mechanism of its own to piggyback on (unlike `mikui-graphics`/
    `mikui-console`, which paint it for free through
    `ButtonColorInput::highlighted`/`is_item_highlighted` reusing the same
    look a real pointer hover/press gets there), so this styles it

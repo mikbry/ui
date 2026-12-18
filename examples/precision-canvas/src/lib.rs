@@ -2,9 +2,9 @@
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use mikui_core::components::Mikui;
+    use mikui_graphics::types::{CornerRadii, Point, Quad, Rect, Size, Text, TextStyle};
+    use mikui_graphics::{Color, WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuTheme};
     use mikui_web::canvas::{CanvasHandle, CanvasRenderMode};
-    use mikui_wgpu::types::{CornerRadii, Point, Quad, Rect, Size, Text, TextStyle};
-    use mikui_wgpu::{Color, WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuTheme};
     use wasm_bindgen::prelude::*;
 
     struct Probe {
@@ -30,7 +30,7 @@ mod browser {
             } else {
                 ctx.theme.card()
             };
-            mikui_wgpu::components::card(ctx.scene, rect(16.0, 16.0, 112.0, 72.0), style);
+            mikui_graphics::components::card(ctx.scene, rect(16.0, 16.0, 112.0, 72.0), style);
             let mut quad = |rect, fill| {
                 ctx.scene.quad(Quad {
                     rect,
@@ -75,13 +75,13 @@ mod browser {
         }
     }
 
-    fn probe_app(probe: Probe) -> (Mikui, mikui_wgpu::WgpuRendererRegistry) {
+    fn probe_app(probe: Probe) -> (Mikui, mikui_graphics::WgpuRendererRegistry) {
         let mut core = Mikui::new();
         let root = core.tree().root();
         core.tree_mut()
             .push_custom(root, "precision-464", serde_json::Value::Null, "w-48 h-32")
             .unwrap();
-        let mut registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+        let mut registry = mikui_graphics::WgpuRendererRegistry::with_defaults();
         registry.register(probe);
         (core, registry)
     }

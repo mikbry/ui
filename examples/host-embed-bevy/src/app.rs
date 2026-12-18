@@ -14,8 +14,8 @@ use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use bevy::window::{ExitCondition, PrimaryWindow, RawHandleWrapper, WindowEvent};
 use bevy::winit::WinitPlugin;
+use mikui_graphics::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 use mikui_text::CompositeTextSystem;
-use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 
 use std::sync::{Arc, Mutex};
 

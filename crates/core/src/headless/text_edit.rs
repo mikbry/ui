@@ -2,7 +2,7 @@
 //! IME composition (#185).
 //!
 //! Pure logic, no winit/host dependency and no OS clipboard access: like
-//! `mikui-wgpu`'s `pointer::PointerState`, one instance is owned by the
+//! `mikui-graphics`'s `pointer::PointerState`, one instance is owned by the
 //! caller and kept across frames (a renderer that's immediate-mode retains
 //! no component tree between frames). [`TextEditState::copy`] /
 //! [`TextEditState::cut`] hand back an owned `String` for a host-provided
@@ -21,7 +21,7 @@
 //! [`TextEditState`] only tracks logical state; it has no pixel/x-position
 //! concept and no fixed-width character count. Caret/selection pixel
 //! placement for rendering is each backend's own concern — e.g.
-//! `mikui-wgpu`'s `components::text_field::text_field_editable` uses an
+//! `mikui-graphics`'s `components::text_field::text_field_editable` uses an
 //! approximate advance width pending #182's glyph-measurement API, a
 //! rendering-layer approximation this logical model doesn't need to know
 //! about.
@@ -38,7 +38,7 @@
 //! express from a bare key name; a host that needs modified combinations
 //! (Shift+Arrow to extend a selection, Ctrl+A to select all, …) calls the
 //! richer inherent methods below directly, the same way
-//! `mikui-wgpu`/`mikui-web` already do.
+//! `mikui-graphics`/`mikui-web` already do.
 //!
 //! ## Invariants
 //!
@@ -80,7 +80,7 @@ pub struct TextEditState {
     /// backing store (#449). Purely additive: no inherent method below
     /// reads or depends on it, so a caller that builds a fresh
     /// `TextEditState` per frame (via [`Self::from_parts`]) and tracks
-    /// focus itself, same as `mikui-wgpu`/`mikui-web` already do, is
+    /// focus itself, same as `mikui-graphics`/`mikui-web` already do, is
     /// unaffected either way.
     focused: bool,
 }
@@ -101,7 +101,7 @@ impl State for TextEditState {}
 /// extend a selection, Ctrl+A to select all, a clipboard shortcut, …) calls
 /// the corresponding inherent method on [`TextEditState`] directly instead
 /// of going through this enum, the same way every existing
-/// `mikui-wgpu`/`mikui-web` call site already does.
+/// `mikui-graphics`/`mikui-web` call site already does.
 #[derive(Debug, Clone)]
 pub enum TextEditEvent {
     InsertChar(char),

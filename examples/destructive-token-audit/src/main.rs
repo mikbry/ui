@@ -9,8 +9,8 @@ fn main() {
 #[cfg(not(target_arch = "wasm32"))]
 async fn measure() {
     use destructive_token_audit::{scene, HEIGHT, WIDTH};
+    use mikui_graphics::{BlendSpace, EmbeddedColorSpace, EmbeddedRenderer};
     use mikui_text::BitmapTextSystem;
-    use mikui_wgpu::{BlendSpace, EmbeddedColorSpace, EmbeddedRenderer};
     // Platform adapter, separate from the Vulkan-only CI offscreen harness.
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = instance
@@ -107,7 +107,8 @@ async fn measure() {
                         let mut pixel: [u8; 4] = bytes[offset..offset + 4].try_into().unwrap();
                         if mode == "native-linear8" {
                             for c in &mut pixel[..3] {
-                                *c = (mikui_wgpu::types::linear_to_srgb(*c as f32 / 255.0) * 255.0)
+                                *c = (mikui_graphics::types::linear_to_srgb(*c as f32 / 255.0)
+                                    * 255.0)
                                     .round() as u8;
                             }
                         }

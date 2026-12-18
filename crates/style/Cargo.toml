@@ -13,5 +13,5 @@ description = "Shared color-token catalog (shadcn-sourced oklch spec data) for m
 [dev-dependencies]
 # Re-runs the drift tests below as a mikui-conformance (#591) Report/
 # KnownGaps check, proving the harness fits a real pinned-file oracle
-# (tokens.css) — not just mikui-wgpu's own extraction.
+# (tokens.css) — not just mikui-graphics's own extraction.
 mikui-conformance = { path = "../conformance" }
