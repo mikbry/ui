@@ -11,9 +11,12 @@ notes: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 ## Rules
 
 1. **Tests sit where their access level says.**
-   A test that needs private access goes beside the code, in a sibling file of
-   the module (`mod tests;` in the module, or `#[path = "..._tests.rs"]`), not
-   in an inline `mod tests { ... }` block that grows the source file. A test
+   A test that needs private access goes beside the code, in its own file, not
+   in an inline `mod tests { ... }` block that grows the source file. For a
+   module in `foo.rs`, declare `#[cfg(test)] #[path = "foo_tests.rs"] mod tests;`
+   (the file sits next to `foo.rs`); for a module in `foo/mod.rs`, declare
+   `#[cfg(test)] mod tests;` and put the tests in `foo/tests.rs`. A plain
+   `mod tests;` inside `foo.rs` looks for `foo/tests.rs`, not a sibling file. A test
    that uses only the public API goes in the crate's `tests/` folder. Browser
    tests for the Web renderer go in `crates/web/tests/`; they run with
    `wasm-pack test --headless --chrome crates/web` and in the
@@ -60,12 +63,14 @@ notes: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
    tests, so it can still turn `main` red.
 
 6. **No new component until the conformance checks can fail.**
-   Until the baselines step of
-   [issue #1166](https://github.com/mikbry/ui/issues/1166) is done, no new
-   component is added. That step makes the style comparison fail when a
-   component has no measurement, makes the native capture reach the requested
-   state or fail, and runs the browser and terminal scripts in CI. Until
-   then, fixes, tests, documents and moves are still welcome.
+   No new component is added until the checks of the baselines step of
+   [issue #1166](https://github.com/mikbry/ui/issues/1166) can fail: the style
+   comparison fails when a requested component has no measurement, the native
+   capture reaches the requested state or fails, hiding the target makes the
+   components check fail, and the browser and terminal scripts run in CI.
+   The rest of that step (comparable captures, the inventory of rendering
+   paths, the performance measurements) does not hold new components back.
+   Until then, fixes, tests, documents and moves are still welcome.
 
 ## Before you push
 
@@ -73,9 +78,9 @@ Run what CI runs, with the same flags (`--locked`, warnings denied):
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --all-targets --locked -- -D warnings`
-  (on macOS CI also adds `--exclude mikui-py`)
 - `cargo test --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked`
-- for a change under `crates/web`: `wasm-pack test --headless --chrome crates/web`
+- on macOS, CI adds `--exclude mikui-py` to both the clippy and the test command
+- for a change under `crates/web`: `wasm-pack test --headless --chrome crates/web --locked`
 
 The full job list, with the per-crate feature combinations, is in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
