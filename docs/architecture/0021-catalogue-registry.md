@@ -41,9 +41,12 @@ component's named parts (its anatomy), and stays colourless. A component's
 recipe, the style values per part, variant and state built from tokens, lives
 in `mikui-style` beside the colour tokens, as a style function per component
 that returns a plain style struct. Each renderer realizes a component from its
-headless state and its recipe and does not re-decide colours or sizes. Whether
-a renderer may realize a component itself instead of lowering it into elements
-is to be settled with ADR 0018's revision.
+headless state and its recipe and does not re-decide colours or sizes. How
+this fits ADR 0018's rule that renderers implement elements only, and whether
+a renderer may realize a component itself instead of lowering it into
+elements, is to be settled with ADR 0018's revision; until then the rule of
+ADR 0018 stands. The registry is not affected either way: an entry names its
+recipe, not the code that applies it.
 
 Today neither part exists as such in the code: `crates/core/src/headless/`
 exposes state, event and builder types (for Button, `ButtonState` with
@@ -79,13 +82,19 @@ six values (`Primary`, `Secondary`, `Destructive`, `Outline`, `Ghost`, `Link`;
 | `route` | path and command-line argument | yes | Deep link and the argument that opens the page; defaults to `name` | `button` |
 | `parts` | list of part names | when the headless component exists | The named parts of the headless component in `mikui-core`; must match the anatomy declared there | to be defined with the headless component |
 | `recipe` | name of a style function in `mikui-style` | no, absent until the recipe exists | The recipe the entry uses | absent today |
-| `props` | list of option, with its values | yes | The documented options and variants the page shows | `variant`: six values; `disabled`: bool |
-| `states` | subset of default, hover, focus-visible, pressed, disabled, open, selected, invalid | yes | The states the component can be in; each becomes rows of the check inventory | default, hover, focus-visible, pressed, disabled |
-| `preview` | path of a function | yes | Names the function that builds the live example from the headless and component API, written once for the three renderers; the function never names a renderer crate | the path of the Button page's example function |
+| `props` | list of option, with its values | yes | The documented options and variants the page shows. Each option value that changes the result (a variant, a size) is a *case* with a stable identifier, used as a key of the check inventory | `variant`: six values, six cases; `disabled`: bool |
+| `states` | names from the shared list (default, hover, focus-visible, pressed, disabled, open, selected, invalid), plus states named by the entry itself | yes | The states the component can be in; each becomes rows of the check inventory. A component-specific state (Checkbox's indeterminate, which is measured apart from checked today) is declared by the entry, never folded into a shared name | default, hover, focus-visible, pressed, disabled |
+| `preview` | path of a function | no, absent while the entry is planned | Names the function that builds the live example from the headless and component API, written once for the three renderers; the function never names a renderer crate | the path of the Button page's example function |
 | `description` | localisation key | yes | A key, not text; English and French texts come later | `component.button.description` |
 | `snippets` | per language (Rust, C, C++, Python): source, and `compiled-in-ci` or `not-available` | yes, per language | Example code on the page; a language marked not available says so on the page | Rust compiled, the others by binding |
 | `reference` | pinned shadcn/ui file and version | no | The counterpart the parity checks compare against | `button.tsx`, pinned commit of `examples/shadcn-parity/README.md` |
+| `implemented` | per renderer: `shared`, `partial`, `none` | yes | Whether the component exists on each renderer, kept apart from any measurement, so "not implemented" and "implemented, not measured" stay distinct | `shared` on the three renderers |
 | `acceptance` | level 1 to 5 and the results behind it | derived | See below | not measured, except where reports exist |
+
+An entry without a `preview` is a planned entry: its page shows the
+description and says that no live example exists yet, and its inventory cells
+exist and show as not measured. No placeholder example is written to fill the
+field.
 
 `acceptance` records both a level and how it was established. The levels are:
 1 shared implementation; 2 keyboard, focus and states tested; 3 computed style
@@ -96,8 +105,24 @@ stores, per renderer and per kind of check, one result: `not measured`,
 code it was measured on. The level is a summary of those results, and
 `not measured` is never written as a pass.
 
+Each level names the evidence that can establish it; a level with no
+qualifying evidence stays unset:
+
+| Level | Established by |
+|---|---|
+| 1 shared implementation | `implemented` is `shared` on the three renderers |
+| 2 keyboard, focus and states tested | automated tests of the entry's states and keyboard paths, per renderer, run in CI |
+| 3 computed style and bounds match on the Web renderer | the parity reports (`mikui-parity-result/1` rows) for every case and state of the inventory |
+| 4 pixels and metrics match on the Graphics renderer | the Graphics captures compared with the reference, per case and state |
+| 5 verified with a screen reader | a recorded manual run, with the platform, the screen reader and the revision |
+
+A result is credited only when its evidence belongs to the revision being
+graded: a report whose provenance says the measured build is `stale` or
+`unknown` (the candidate provenance of `examples/shadcn-parity/README.md`)
+counts as not measured.
+
 Written by hand: `name`, `kind`, `group`, `route`, `props`, `states`,
-`preview`, `description`, `snippets`, `reference`, and `recipe` when the
+`preview`, `description`, `snippets`, `reference`, `implemented`, and `recipe` when the
 recipe is added. Checked against the code by a tool and not trusted: `parts`
 (compared with the anatomy in `mikui-core`) and `recipe` (the function must
 exist in `mikui-style`). Filled by tools: the results and level of
@@ -113,14 +138,16 @@ the props, every state, and the code snippets. The sidebar, its groups and the
 routes come from `group` and `route`. The `components` argument list
 (`--list`) comes from the same data.
 
-**Check inventory.** One row per cell of component × state × theme × width ×
-direction × reduced motion, from `states` and `props`. The runners read the
+**Check inventory.** One row per cell of component × case × state × theme ×
+width × direction × reduced motion, from `props` (the cases) and `states`. Each
+report row maps to one cell by the entry's `name`, the case identifier and the
+state; a report target that maps to no cell is an error, not a new row. The runners read the
 inventory, so a cell exists before it is measured and shows as not measured.
 
 **Parity index.** The table that replaces the hand-written one in
 `examples/shadcn-parity/README.md`, built from the inventory and the check
-reports, one row per entry, with the acceptance level and the per-renderer
-results.
+reports, one row per entry, with the per-renderer `implemented` value, the
+acceptance level and the per-renderer results.
 
 Once generated, none of the three is edited by hand.
 
