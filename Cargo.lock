@@ -3108,6 +3108,8 @@ name = "mikui-core"
 version = "0.10.0"
 dependencies = [
  "image-webp",
+ "mikui-a11y",
+ "mikui-layout",
  "mikui-runtime",
  "mikui-text",
  "png 0.17.16",
