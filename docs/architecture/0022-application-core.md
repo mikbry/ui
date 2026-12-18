@@ -65,8 +65,11 @@ pub trait Platform {
     /// Read the clipboard; `done` runs once with the result, because a
     /// browser page cannot answer synchronously.
     fn clipboard_read(&mut self, done: Box<dyn FnOnce(Result<String, PlatformError>)>);
-    /// Write the clipboard.
-    fn clipboard_write(&mut self, text: &str);
+    /// Write the clipboard; `done` runs once with the result, because a
+    /// browser page can deny the write after this call returns. Cut
+    /// deletes the selection only when `done` reports success, as
+    /// `PlatformHost::copy_to_clipboard_then` does today.
+    fn clipboard_write(&mut self, text: &str, done: Box<dyn FnOnce(Result<(), PlatformError>)>);
     /// Tell the input method (IME) where the caret is and what is composed.
     fn set_ime_area(&mut self, id: WindowId, caret: Rect, enabled: bool);
     /// Set the pointer cursor shape.
