@@ -117,3 +117,30 @@ fn custom_control_is_remarked_invalid_when_same_errors_are_reapplied() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn custom_control_with_non_object_props_does_not_panic_on_reapply() {
+    let mut app = Mikui::new().child(Field::new("Terms", Checkbox::new()));
+    let tree = app.tree_mut();
+    let field = tree.get(tree.root()).unwrap().children[0];
+    let control = field_part(tree, field, FieldSlot::Control).unwrap();
+    assert!(set_field_errors(tree, field, ["Required"])
+        .unwrap()
+        .is_some());
+    // The public setter accepts any JSON value on an enabled control.
+    assert!(tree.set_custom_props(control, &serde_json::Value::Bool(false)));
+    // Props that cannot hold a flag are left alone: no panic, no update.
+    assert!(set_field_errors(tree, field, ["Required"])
+        .unwrap()
+        .is_none());
+    // Changing the messages still works and leaves the props untouched.
+    assert!(
+        set_field_errors(tree, field, ["Required", "Accept the terms"])
+            .unwrap()
+            .is_some()
+    );
+    let NodeKind::Custom { props, .. } = &tree.get(control).unwrap().kind else {
+        panic!("custom control")
+    };
+    assert_eq!(props, &serde_json::Value::Bool(false));
+}
