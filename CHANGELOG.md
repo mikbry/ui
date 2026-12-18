@@ -5005,7 +5005,7 @@ breaking changes can land on minor bumps).
   follow-up `CursorMoved`-armed bridge during the active-resize window. Resize handlers only arm the pump; `about_to_wait`
   drives redraws after the resize event batch drains, and cursor movement
   while the pump is armed re-arms the pump and requests a redraw immediately
-  to mirror StoneSketch's input-event redraw path during fast edge/corner
+  to mirror an input-event redraw path (redraw after every input event) during fast edge/corner
   drags. `RedrawRequested` also performs a final `window.inner_size()` sync
   before rendering so a frame is not acquired/presented against stale surface
   dimensions when AppKit has advanced the native layer before the matching
@@ -5062,11 +5062,11 @@ breaking changes can land on minor bumps).
     from the tree; raw scenes keep their primitives and only update the
     viewport in place.
   - **MSAA disabled pending correct sRGB orchestration.** The Sprint 5 4×
-    MSAA path (no StoneSketch upstream parent) is the suspected source of
+    MSAA path (no upstream reference for MSAA) is the suspected source of
     the resize-time darkening and of `atoms-on-wgpu` rendering empty despite
     emitting 9012 valid triangles — consistent with the MSAA-resolve-into-
     sRGB step double-applying sRGB encoding on macOS Metal. The UI pass now
-    runs at `sample_count=1` (the StoneSketch-proven direct-write path) as a
+    runs at `sample_count=1` (the direct-write render path, already proven in practice) as a
     deliberate temporary policy (ADR 0006 §"MSAA disabled pending correct
     sRGB orchestration"); re-introducing MSAA with a correct sRGB resolve is
     tracked in #95, and anti-aliasing is intentionally off until then.
