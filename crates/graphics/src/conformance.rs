@@ -396,11 +396,32 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                     backdrop: saved_background,
                 },
             );
+            // #1240: a translucent border is solved against its own fill and
+            // the backdrop on a `Linear` target. That solved alpha is how it
+            // is *painted*, not the colour the CSS declares, and the oracle
+            // (`getComputedStyle`) reports the declared one. `Card` and
+            // `Button` already report the declared stroke (their solve
+            // happens at the paint site), so the `TextField` border is
+            // read the same way: resolved for `SrgbDirect`, which keeps the
+            // CSS value. The solved Linear stroke is pinned by the theme's
+            // own tests and by the offscreen captures.
+            let (declared, _) = resolve_text_field_style(
+                ctx.theme,
+                TextFieldStyleInput {
+                    resolved: &node.resolved,
+                    invalid: *invalid,
+                    disabled: *disabled,
+                    focused,
+                    viewport_width: ctx.viewport_width,
+                    blend_space: BlendSpace::SrgbDirect,
+                    backdrop: saved_background,
+                },
+            );
             let (placeholder_color, _base_placeholder_color) =
                 resolve_text_field_placeholder_color(ctx.theme, *disabled);
             node.theme = Some(ResolvedTheme {
                 fill: Some(to_rgba(style.fill)),
-                border: Some(to_rgba(style.stroke)),
+                border: Some(to_rgba(declared.stroke)),
                 text: Some(to_rgba(style.text_color)),
                 placeholder: Some(to_rgba(placeholder_color)),
                 font_size_px: Some(style.text_style.font_size_px),
@@ -851,6 +872,41 @@ mod tests {
         });
         let resolved = found.expect("Text node must have theme attached");
         assert_eq!(resolved.text, Some(to_rgba(theme.tokens.muted_foreground)));
+    }
+
+    /// #1240: on the dark theme the snapshot's `TextField` border is the
+    /// declared (CSS) `--input` stroke, like `Card`/`Button`, not the alpha
+    /// solved for a `Linear` target that `theme.input()` paints.
+    #[test]
+    fn conformance_snapshot_reports_the_declared_dark_input_border() {
+        let app = sample_app();
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::dark();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if matches!(&node.kind, KindSnapshot::TextField { .. }) {
+                found = node.theme;
+            }
+        });
+        let border = found
+            .expect("TextField node must have theme attached")
+            .border;
+        let painted = theme
+            .input_for_viewport(false, measure.viewport_width)
+            .stroke;
+        assert_eq!(border, Some(to_rgba(theme.tokens.input)));
+        assert_ne!(
+            border,
+            Some(to_rgba(painted)),
+            "the painted stroke is solved"
+        );
     }
 
     #[test]

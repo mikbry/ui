@@ -644,7 +644,15 @@ pub mod builtins {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+            let from = ctx.scene.primitives.len();
             crate::components::badge(ctx.scene, rect, label, variant, size, ctx.theme);
+            crate::theme::resolve_border_tokens(
+                ctx.scene,
+                from,
+                ctx.theme,
+                ctx.current_background,
+                ctx.blend_space,
+            );
             if !overlay {
                 // Advance the walker cursor underneath the badge so
                 // adjacent declarative children stack normally below it.
@@ -705,7 +713,15 @@ pub mod builtins {
                 .map(|v| v as f32)
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+            let from = ctx.scene.primitives.len();
             crate::components::alert(ctx.scene, rect, title, description, variant, ctx.theme);
+            crate::theme::resolve_border_tokens(
+                ctx.scene,
+                from,
+                ctx.theme,
+                ctx.current_background,
+                ctx.blend_space,
+            );
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
@@ -753,6 +769,7 @@ pub mod builtins {
                 .map(|v| v as f32)
                 .unwrap_or(ctx.cursor_y);
             let focused = ctx.focused_node == Some(node.id);
+            let from = ctx.scene.primitives.len();
             let width = crate::components::input_otp(
                 ctx.scene,
                 Point::new(x, y),
@@ -761,6 +778,13 @@ pub mod builtins {
                 length,
                 focused,
                 ctx.theme,
+            );
+            crate::theme::resolve_border_tokens(
+                ctx.scene,
+                from,
+                ctx.theme,
+                ctx.current_background,
+                ctx.blend_space,
             );
             // #582: a click must be able to focus this control, the same
             // as a `TextField`'s own hit entry below lets a click land
@@ -1588,7 +1612,13 @@ pub mod builtins {
 
             ctx.scene.quad(crate::types::Quad {
                 rect,
-                fill: ctx.theme.tokens.border,
+                // #1240: the translucent `--border`, solved for this target.
+                fill: crate::theme::stroke_for_blend_space(
+                    ctx.theme.tokens.border,
+                    crate::types::Color::TRANSPARENT,
+                    ctx.current_background,
+                    ctx.blend_space,
+                ),
                 corner_radii: CornerRadii::all(0.0),
                 stroke: None,
             });
@@ -1667,7 +1697,15 @@ pub mod builtins {
                 gap,
                 ctx.scene.viewport,
             );
+            let from = ctx.scene.primitives.len();
             crate::components::tooltip(ctx.scene, rect, content, ctx.theme);
+            crate::theme::resolve_border_tokens(
+                ctx.scene,
+                from,
+                ctx.theme,
+                ctx.current_background,
+                ctx.blend_space,
+            );
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
@@ -1702,7 +1740,15 @@ pub mod builtins {
                     committed: false,
                 })
                 .collect();
+            let from = ctx.scene.primitives.len();
             let content = crate::components::menu_rows(ctx.scene, rect, None, &rows, ctx.theme);
+            crate::theme::resolve_border_tokens(
+                ctx.scene,
+                from,
+                ctx.theme,
+                ctx.current_background,
+                ctx.blend_space,
+            );
             let row_height = ctx.theme.body_style().line_height_px + 8.0;
             for (index, item) in menu.items().iter().enumerate() {
                 let row_rect = Rect::new(

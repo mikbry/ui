@@ -256,7 +256,10 @@ impl<P: Eq> WgpuResizable<P> {
                 Point::new(center.x - width / 2.0, center.y - height / 2.0),
                 Size::new(width, height),
             );
+            let from = scene.primitives.len();
             quad(scene, line, theme.tokens.border, 0.0);
+            // #1240: no blend space in scope; the native default.
+            crate::theme::resolve_border_tokens_native(scene, from, theme);
             if self.focused || self.drag.is_some() {
                 emit_focus_ring(scene, grip, 3.0, theme.tokens.primary_ring);
             }

@@ -10,7 +10,7 @@ classes; see mikui-graphics's own conformance_known_gaps.rs for those).
 
 | component / state | web | wgpu-light | wgpu-dark | console |
 |---|---|---|---|---|
-| card | PASS | GAP | GAP | N/A |
+| card | PASS | PASS | GAP | N/A |
 | card-header | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 | card-title | PASS | PASS | PASS | N/A |
 | card-description | PASS | PASS | PASS | N/A |
@@ -4551,7 +4551,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/light/button-focus-target/border — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   UNSUPPORTED  wgpu/light/button-focus-target/text — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   PASS  wgpu/light/card/fill
-  FAIL  wgpu/light/card/border — conformance_snapshot Rgba { r: 0, g: 0, b: 0, a: 31 } vs shadcn/ui oracle Rgba { r: 229, g: 229, b: 229, a: 255 }
+  PASS  wgpu/light/card/border
   PASS  wgpu/light/card-title/text
   PASS  wgpu/light/card-title/font-size
   PASS  wgpu/light/card-description/text
@@ -4623,7 +4623,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/dark/button-focus-target/border — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   UNSUPPORTED  wgpu/dark/button-focus-target/text — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   FAIL  wgpu/dark/card/fill — conformance_snapshot Rgba { r: 23, g: 23, b: 23, a: 235 } vs shadcn/ui oracle Rgba { r: 23, g: 23, b: 23, a: 255 }
-  FAIL  wgpu/dark/card/border — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 20 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 26 }
+  PASS  wgpu/dark/card/border
   PASS  wgpu/dark/card-title/text
   PASS  wgpu/dark/card-title/font-size
   PASS  wgpu/dark/card-description/text
@@ -4665,14 +4665,14 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/dark/badge-default/label
   PASS  wgpu/dark/badge-default/border
   FAIL  wgpu/dark/badge-secondary/fill — conformance_snapshot Rgba { r: 38, g: 38, b: 38, a: 245 } vs shadcn/ui oracle Rgba { r: 38, g: 38, b: 38, a: 255 }
-  FAIL  wgpu/dark/badge-secondary/label — conformance_snapshot Rgba { r: 250, g: 250, b: 250, a: 245 } vs shadcn/ui oracle Rgba { r: 250, g: 250, b: 250, a: 255 }
+  PASS  wgpu/dark/badge-secondary/label
   PASS  wgpu/dark/badge-secondary/border
   FAIL  wgpu/dark/badge-destructive/fill — conformance_snapshot Rgba { r: 255, g: 100, b: 103, a: 235 } vs shadcn/ui oracle Rgba { r: 255, g: 100, b: 103, a: 153 }
   PASS  wgpu/dark/badge-destructive/label
   PASS  wgpu/dark/badge-destructive/border
   PASS  wgpu/dark/badge-outline/fill
   FAIL  wgpu/dark/badge-outline/label — conformance_snapshot Rgba { r: 161, g: 161, b: 161, a: 255 } vs shadcn/ui oracle Rgba { r: 250, g: 250, b: 250, a: 255 }
-  FAIL  wgpu/dark/badge-outline/border — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 41 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 26 }
+  PASS  wgpu/dark/badge-outline/border
   PASS  wgpu/dark/badge-ghost/fill
   FAIL  wgpu/dark/badge-ghost/label — conformance_snapshot Rgba { r: 161, g: 161, b: 161, a: 255 } vs shadcn/ui oracle Rgba { r: 250, g: 250, b: 250, a: 255 }
   PASS  wgpu/dark/badge-ghost/border

@@ -363,7 +363,17 @@ pub(crate) fn render_commands(
         })
         .collect();
     scene.push_clip(rect);
+    let from = scene.primitives.len();
     let rows = menu_rows(scene, rect, None, &rows, metrics.theme);
+    // #1240: popups paint after the walk with no context in scope; the native
+    // default `Linear` over the theme `surface` is used (see the helper).
+    crate::theme::resolve_border_tokens(
+        scene,
+        from,
+        metrics.theme,
+        metrics.theme.tokens.surface,
+        crate::components::BlendSpace::Linear,
+    );
     if focus == Some(MenubarFocus::Popup(menu)) {
         emit_inset_focus_ring(
             scene,

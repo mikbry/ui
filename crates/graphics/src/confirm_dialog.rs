@@ -541,6 +541,7 @@ impl ConfirmDialogController {
         if !self.is_open() {
             return;
         }
+        let from = scene.primitives.len();
         let content = titled_dialog(
             scene,
             self.panel_rect,
@@ -548,6 +549,8 @@ impl ConfirmDialogController {
             theme.dialog(),
             theme.title_style(),
         );
+        // #1240: no blend space in scope; the native default.
+        crate::theme::resolve_border_tokens_native(scene, from, theme);
         let message_height = (self.ok_rect.origin.y - content.origin.y - PANEL_INSET).max(0.0);
         label(
             scene,

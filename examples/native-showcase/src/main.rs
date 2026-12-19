@@ -243,7 +243,69 @@ fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
     (text, faces)
 }
 
+/// Offscreen 1280x720 capture of the showcase tree (`--screenshot <out.png>
+/// [--dark]`). Build with `--features screenshot`; it needs a GPU adapter.
+#[cfg(feature = "screenshot")]
+fn screenshot(path: &str, dark: bool) -> Result<(), Box<dyn std::error::Error>> {
+    use mikui_graphics::{capture_scene_rgba_with_slug_weights, OffscreenRenderer};
+
+    const SIZE: (u32, u32) = (1280, 720);
+    let app = mikui_graphics::Mikui::new()?.with_theme_toggle(true);
+    let sidebar = showcase_sidebar(app.theme_toggle_flag(), showcase_root());
+    let mut app = app.with_sidebar(sidebar).into_app();
+    if dark {
+        app.set_theme(mikui_graphics::WgpuTheme::dark());
+    }
+    app.set_surface_size(SIZE.0, SIZE.1, 1.0);
+    if !app.update_frame() || app.scene().primitives.is_empty() {
+        return Err("showcase scene could not be built".into());
+    }
+    let clear = mikui_graphics::Color {
+        a: 1.0,
+        ..app.theme().tokens.surface
+    };
+    let backends = if cfg!(target_os = "macos") {
+        wgpu::Backends::METAL
+    } else {
+        wgpu::Backends::PRIMARY
+    };
+    let gpu = OffscreenRenderer::with_backends(backends, SIZE.0, SIZE.1)?;
+    #[cfg(feature = "slug")]
+    let fonts = (
+        app.slug_font_id(),
+        app.slug_font_id_bold(),
+        app.slug_font_id_medium(),
+    );
+    #[cfg(not(feature = "slug"))]
+    let fonts = (None, None, None);
+    let pixels = capture_scene_rgba_with_slug_weights(
+        &gpu,
+        app.scene(),
+        app.text_system().as_ref(),
+        fonts.0,
+        fonts.1,
+        fonts.2,
+        Some(clear),
+    )?;
+    let mut encoder = png::Encoder::new(std::fs::File::create(path)?, SIZE.0, SIZE.1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&pixels)?;
+    println!("Wrote {path} ({}x{})", SIZE.0, SIZE.1);
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "screenshot")]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(at) = args.iter().position(|arg| arg == "--screenshot") {
+            let path = args
+                .get(at + 1)
+                .ok_or("--screenshot needs an output path")?;
+            return screenshot(path, args.iter().any(|arg| arg == "--dark"));
+        }
+    }
     #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
     {
         if std::env::args()

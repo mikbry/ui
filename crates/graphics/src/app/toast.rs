@@ -112,7 +112,10 @@ impl RetainedToasts {
             if self.modal {
                 stack.clear_hits();
             } else {
+                let from = scene.primitives.len();
                 stack.paint(tree, scene, theme);
+                // #1240: no walk context here; the native default.
+                crate::theme::resolve_border_tokens_native(scene, from, theme);
                 self.painted.extend(
                     stack
                         .layout()
