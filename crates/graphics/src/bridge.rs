@@ -777,6 +777,7 @@ pub mod builtins {
                 corner_radii: CornerRadii::all(6.0),
                 clip_rect: None,
                 value_rect: None,
+                transform: None,
                 rounded_clip: None,
             });
             ctx.cursor_y = (y + slot_size).max(ctx.cursor_y);
@@ -903,6 +904,7 @@ pub mod builtins {
                 corner_radii: CornerRadii::all(style.corner_radius),
                 clip_rect: None,
                 value_rect: None,
+                transform: None,
                 rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
@@ -1021,6 +1023,7 @@ pub mod builtins {
                 corner_radii,
                 clip_rect: None,
                 value_rect: None,
+                transform: None,
                 rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
@@ -1128,6 +1131,7 @@ pub mod builtins {
                 corner_radii,
                 clip_rect: None,
                 value_rect: None,
+                transform: None,
                 rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
@@ -1247,6 +1251,7 @@ pub mod builtins {
                 corner_radii,
                 clip_rect: None,
                 value_rect: None,
+                transform: None,
                 rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
@@ -1363,6 +1368,7 @@ pub mod builtins {
                 corner_radii,
                 clip_rect: None,
                 value_rect: None,
+                transform: None,
                 rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
@@ -1497,6 +1503,7 @@ pub mod builtins {
                     corner_radii: CornerRadii::all(0.0),
                     clip_rect: None,
                     value_rect: None,
+                    transform: None,
                     rounded_clip: None,
                 });
             }
@@ -1714,6 +1721,7 @@ pub mod builtins {
                     clip_rect: None,
                     rounded_clip: None,
                     value_rect: Some(content),
+                    transform: None,
                 });
             }
             if menu.selected_index().is_some() && ctx.focused_node == Some(node.id) {
@@ -1840,6 +1848,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -1979,6 +1988,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -2098,6 +2108,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -2223,6 +2234,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -2372,6 +2384,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -2511,6 +2524,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
             ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -2669,6 +2683,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -2822,6 +2837,7 @@ pub mod builtins {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: Some(travel),
+                transform: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)

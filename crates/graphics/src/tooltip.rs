@@ -35,6 +35,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         });
         let mut router = InputRouter::new();
         router.push_modal(NodeId::from_raw(1, 0), panel, vec![anchor, next]);
