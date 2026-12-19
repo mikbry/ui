@@ -5,7 +5,15 @@
 //! of every public style method on it (including the blend-space variants, at
 //! both `BlendSpace` values and several backdrops), the high-contrast themes,
 //! and the sRGB transfer functions over all 256 byte values. Every `f32` is printed with `{:?}`
-//! (shortest round-trip), so the comparison is exact, byte for byte.
+//! (shortest round-trip), so the printed value is the exact bit pattern.
+//!
+//! The comparison is exact for the line structure and every non-float token;
+//! each float pair may differ by at most [`MAX_ULPS`] units in the last
+//! place. The values go through `powf`/`cbrt`, which come from the platform's
+//! libm, and macOS and glibc round some inputs one ULP apart (for example
+//! `srgb_to_linear(71.0 / 255.0)` is `0.06301004` on macOS and `0.06301003`
+//! on Linux). A move of the code into another crate keeps the same libm, so
+//! a real change shows up far above that bound.
 //!
 //! Why: #1242 moves the colour code (Oklch, transfer functions, oklch->sRGB,
 //! contrast, blend space) into its own crate. That move must not change any
@@ -267,18 +275,122 @@ fn colours_match_golden() {
     }
     let golden =
         std::fs::read_to_string(GOLDEN).expect("read golden (see module docs to generate)");
-    if golden == actual {
-        return;
+    if let Some((n, x, y)) = first_mismatch(&golden, &actual) {
+        panic!(
+            "colour snapshot differs at line {n}:\n  golden: {x:?}\n  actual: {y:?}\n\
+             a colour changed; see the module docs before regenerating"
+        );
     }
+}
+
+/// Largest distance, in units in the last place, two printed `f32` values may
+/// be apart and still match (platform libm rounding; see the module docs).
+const MAX_ULPS: u32 = 2;
+
+/// First line (1-based) where `golden` and `actual` differ beyond [`MAX_ULPS`],
+/// with both lines (`None` when one document is shorter).
+fn first_mismatch<'a>(
+    golden: &'a str,
+    actual: &'a str,
+) -> Option<(usize, Option<&'a str>, Option<&'a str>)> {
     let (mut g, mut a) = (golden.lines(), actual.lines());
     let mut n = 1;
     loop {
         match (g.next(), a.next()) {
-            (Some(x), Some(y)) if x == y => n += 1,
-            (x, y) => panic!(
-                "colour snapshot differs at line {n}:\n  golden: {x:?}\n  actual: {y:?}\n\
-                 a colour changed; see the module docs before regenerating"
-            ),
+            (None, None) => return None,
+            (Some(x), Some(y)) if lines_match(x, y) => n += 1,
+            (x, y) => return Some((n, x, y)),
         }
     }
+}
+
+/// Same tokens in the same order; a token pair that both print as an `f32`
+/// (they contain a `.` or an exponent) may differ by at most [`MAX_ULPS`].
+fn lines_match(golden: &str, actual: &str) -> bool {
+    if golden == actual {
+        return true;
+    }
+    let (mut g, mut a) = (golden.split(' '), actual.split(' '));
+    loop {
+        match (g.next(), a.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if x == y => {}
+            (Some(x), Some(y)) => {
+                let (x, xs) = split_trailing_comma(x);
+                let (y, ys) = split_trailing_comma(y);
+                if xs != ys || !floats_within_ulps(x, y) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn split_trailing_comma(token: &str) -> (&str, bool) {
+    match token.strip_suffix(',') {
+        Some(t) => (t, true),
+        None => (token, false),
+    }
+}
+
+fn floats_within_ulps(x: &str, y: &str) -> bool {
+    let is_float = |t: &str| t.contains('.') || t.contains('e');
+    if !is_float(x) || !is_float(y) {
+        return false;
+    }
+    let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else {
+        return false;
+    };
+    if !x.is_finite() || !y.is_finite() {
+        return false;
+    }
+    // Map the bit patterns onto a monotonic integer line (-0.0 == 0.0).
+    let ordered = |v: f32| {
+        let b = v.to_bits() as i32;
+        if b < 0 {
+            i64::from(i32::MIN) - i64::from(b)
+        } else {
+            i64::from(b)
+        }
+    };
+    (ordered(x) - ordered(y)).unsigned_abs() <= u64::from(MAX_ULPS)
+}
+
+#[test]
+fn one_ulp_libm_rounding_matches_but_a_real_change_does_not() {
+    // The CI failure: macOS and glibc `powf` disagree by one ULP here.
+    assert!(lines_match(
+        "71 0.06301004 0.5642771",
+        "71 0.06301003 0.5642771"
+    ));
+    assert!(lines_match(
+        "        r: 0.09052741,",
+        "        r: 0.09052742,"
+    ));
+    // A real colour change, a changed integer, a changed name and a changed
+    // structure all still fail.
+    assert!(!lines_match(
+        "71 0.06301004 0.5642771",
+        "71 0.06302004 0.5642771"
+    ));
+    assert!(!lines_match(
+        "71 0.06301004 0.5642771",
+        "72 0.06301004 0.5642771"
+    ));
+    assert!(!lines_match(
+        "        r: 0.09052741,",
+        "        g: 0.09052741,"
+    ));
+    assert!(!lines_match(
+        "        r: 0.09052741,",
+        "        r: 0.09052741"
+    ));
+    assert!(!lines_match("        a: 1.0,", "        a: 0.9999,"));
+    assert!(!lines_match("    0,", "    1,"));
+    assert_eq!(
+        first_mismatch("a\n0.5\n", "a\n0.5\nextra\n"),
+        Some((3, None, Some("extra")))
+    );
+    assert_eq!(first_mismatch("a\n0.06301004\n", "a\n0.06301003\n"), None);
 }
