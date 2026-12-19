@@ -4019,7 +4019,7 @@ impl WgpuApp {
             }
         }
         if let Some(trigger_id) = last_trigger {
-            self.focused_node = Some(trigger_id);
+            self.restore_modal_focus(Some(trigger_id));
         }
         changed
     }
@@ -4062,7 +4062,7 @@ impl WgpuApp {
                 let core_ref = core.borrow();
                 mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)
             };
-            self.focused_node = cancel_id.or(Some(node_id));
+            self.restore_modal_focus(cancel_id.or(Some(node_id)));
         }
         opened
     }
@@ -4106,7 +4106,7 @@ impl WgpuApp {
         if closed {
             self.cancel_pending_gestures();
         }
-        self.focused_node = Some(trigger_id);
+        self.restore_modal_focus(Some(trigger_id));
         closed
     }
 
@@ -4270,6 +4270,15 @@ impl WgpuApp {
             || closed_a_select
             || closed_a_menu
             || new_focus.is_some_and(|id| self.navigation_menu_index(id).is_some())
+    }
+
+    /// Modal open/close/restore focus assignment. Sets focus directly (the
+    /// modal owns it, so no blur side effects) and invalidates retained paint,
+    /// since button paint reads `focused_node` without a tracked mutation.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn restore_modal_focus(&mut self, new_focus: Option<NodeId>) {
+        self.focused_node = new_focus;
+        self.invalidate_focus_paint();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -4613,8 +4622,9 @@ impl WgpuApp {
             return false;
         };
         let closed = close_context_menu(tree, trigger_id);
+        drop(core);
         if closed {
-            self.focused_node = Some(trigger_id);
+            self.restore_modal_focus(Some(trigger_id));
         }
         closed
     }
@@ -20366,10 +20376,15 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fixed by #1202"]
     fn alert_dialog_reopen_restores_focus_and_paints_like_cold_rebuild() {
-        let core = mikui_core::components::Mikui::new()
-            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let result = Rc::new(Cell::new("none"));
+        let cancelled = result.clone();
+        let accepted = result.clone();
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .on_cancel(move || cancelled.set("cancel"))
+                .on_action(move || accepted.set("action")),
+        );
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
         app.rebuild_scene_from_tree();
         assert!(app.apply_tab_press(false));
@@ -20396,6 +20411,14 @@ mod tests {
             reopened == app.scene.primitives,
             "warm and cold reopen must paint identically"
         );
+        assert_eq!(result.get(), "none");
+        for pressed in [true, false] {
+            assert!(app
+                .route_activation_key(enter, pressed, false, false)
+                .is_some());
+            app.rebuild_scene_from_tree();
+        }
+        assert_eq!(result.get(), "cancel", "Enter must run Cancel, not Action");
     }
 
     #[test]
@@ -20486,7 +20509,6 @@ mod tests {
 
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     #[test]
-    #[ignore = "fixed by #1202"]
     fn appkit_alert_dialog_reopen_restores_cancel_focus_and_paint() {
         let result = Rc::new(Cell::new("none"));
         let cancelled = result.clone();
@@ -20516,6 +20538,12 @@ mod tests {
         assert_eq!(app.focused_node, cancel);
         let reopened = app.scene.primitives.clone();
         assert_eq!(result.get(), "none");
+        app.walk_cache = WalkCache::new();
+        app.rebuild_scene_from_tree();
+        assert!(
+            reopened == app.scene.primitives,
+            "warm and cold reopen must paint identically"
+        );
         press(&mut app, KeyCode::Enter);
         assert_eq!(result.get(), "cancel");
         assert!(reopened == first, "AppKit reopen should paint Cancel");
