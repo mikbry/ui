@@ -4597,15 +4597,24 @@ impl WgpuApp {
             if let Some(action) = action {
                 self.fire_action_id(action);
             }
-            self.activate_navigation_control(id);
-            self.close_context_menu_for_item(id);
-            self.close_alert_dialog_if_button_is_its_own(id);
-            self.activate_sidebar(id);
-            self.activate_popover(id);
+            self.finish_button_activation(id);
             // A Toggle can mutate even without a handler or a visual arm
             // change (for example while the pointer holds the same target).
             true
         }
+    }
+
+    /// What an activated button does after its own handler ran: navigation,
+    /// menu-item close, AlertDialog close, Sidebar and Popover toggles. The
+    /// keyboard release and the retained accessibility Press both end here so
+    /// they cannot drift apart.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_button_activation(&mut self, id: NodeId) {
+        self.activate_navigation_control(id);
+        self.close_context_menu_for_item(id);
+        self.close_alert_dialog_if_button_is_its_own(id);
+        self.activate_sidebar(id);
+        self.activate_popover(id);
     }
 
     /// Dismisses the activated item's menu and returns focus to its trigger.
@@ -6263,6 +6272,10 @@ impl WgpuApp {
         let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
         let sidebar_toggled = self.activate_sidebar(click.node);
         let popover_toggled = self.activate_popover(click.node);
+        // The click already closed the menu above, before this item's action
+        // ran. Like Enter and a native Press, it hands focus back to the trigger.
+        let menu_focus_restored =
+            context_menu_closed && self.refocus_trigger_of_menu_item(click.node);
         fired
             || focus_changed
             || keyboard_focus_changed
@@ -6273,6 +6286,27 @@ impl WgpuApp {
             || disclosure_toggled
             || sidebar_toggled
             || popover_toggled
+            || menu_focus_restored
+    }
+
+    /// Focus the trigger of the menu that owns the item `node`. `false` for
+    /// any other node, including the trigger itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refocus_trigger_of_menu_item(&mut self, node: NodeId) -> bool {
+        use mikui_core::components::context_menu::{item_ids, trigger_for};
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let trigger = {
+            let core = core.borrow();
+            let tree = core.tree();
+            trigger_for(tree, node).filter(|&trigger| item_ids(tree, trigger).contains(&node))
+        };
+        let Some(trigger) = trigger else {
+            return false;
+        };
+        self.restore_modal_focus(Some(trigger));
+        true
     }
 
     /// Closes every open `ContextMenu` whose trigger `clicked` isn't —

@@ -666,7 +666,6 @@ fn retained_progress_paint_and_native_range_follow_live_props() {
 }
 
 #[test]
-#[ignore = "fixed by #1204"]
 fn retained_accessibility_press_toggles_sidebar() {
     use mikui_core::components::View;
     let app = crate::Mikui::new()
@@ -697,4 +696,162 @@ fn retained_accessibility_press_toggles_sidebar() {
         after
     );
     assert_ne!(before, after, "retained Press must toggle too");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Via {
+    Press,
+    Enter,
+    Click,
+}
+
+/// Focus the named button as a keyboard user would, then activate it by
+/// the given route. Returns the activated node.
+fn activate(owner: &mut Owner, name: &str, via: Via) -> NodeId {
+    let snapshot = frame(owner);
+    let native = find(&snapshot, name);
+    let source = snapshot.get(native).unwrap().source.unwrap();
+    owner.app.borrow_mut().set_focused_node(Some(source));
+    frame(owner);
+    match via {
+        Via::Press => {
+            let target = provider(owner, native);
+            assert!(owner.inbox.lock().unwrap().enqueue(
+                &generation(owner),
+                target,
+                NativeAction::Press
+            ));
+            frame(owner);
+        }
+        Via::Enter => {
+            let enter = crate::platform::PhysicalKey::Code(crate::platform::KeyCode::Enter);
+            let mut app = owner.app.borrow_mut();
+            assert_eq!(
+                app.route_activation_key(enter, true, false, false),
+                Some(true)
+            );
+            assert_eq!(
+                app.route_activation_key(enter, false, false, false),
+                Some(true)
+            );
+        }
+        Via::Click => {
+            let mut app = owner.app.borrow_mut();
+            let hit = app
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == source)
+                .unwrap()
+                .clone();
+            let point = crate::types::Point::new(
+                hit.rect.origin.x + hit.rect.size.width / 2.0,
+                hit.rect.origin.y + hit.rect.size.height / 2.0,
+            );
+            app.handle_mouse_press(point, std::time::Instant::now());
+            assert!(app.handle_mouse_release(point));
+        }
+    }
+    frame(owner);
+    frame(owner);
+    source
+}
+
+fn sidebar_owner() -> Owner {
+    use mikui_core::components::View;
+    let app = crate::Mikui::new()
+        .unwrap()
+        .with_sidebar(
+            crate::sidebar::WgpuSidebar::new("Navigation", View::new(), View::new())
+                .default_open(false),
+        )
+        .into_app();
+    Owner::new(app).unwrap()
+}
+
+#[test]
+fn press_enter_and_click_leave_the_sidebar_in_the_same_state_with_the_same_focus() {
+    let mut seen = Vec::new();
+    for via in [Via::Press, Via::Enter, Via::Click] {
+        let mut owner = sidebar_owner();
+        activate(&mut owner, "Show sidebar", via);
+        let app = owner.app.borrow();
+        seen.push((app.sidebar.as_ref().unwrap().is_open(), app.focused_node));
+    }
+    assert!(
+        seen[0].0,
+        "{seen:?}: activating the trigger opens the sidebar"
+    );
+    assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
+}
+
+#[test]
+fn press_enter_and_click_on_an_alert_dialog_cancel_close_it_and_focus_the_trigger_alike() {
+    use mikui_core::components::{alert_dialog, AlertDialog};
+    let mut seen = Vec::new();
+    for via in [Via::Press, Via::Enter, Via::Click] {
+        let core = Mikui::new().child(AlertDialog::new("Delete"));
+        let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let mut owner = Owner::new(app).unwrap();
+        frame(&mut owner);
+        let (core, trigger) = {
+            let app = owner.app.borrow();
+            let core = app.core().unwrap().clone();
+            let trigger = core
+                .borrow()
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"))
+                .unwrap()
+                .id;
+            (core, trigger)
+        };
+        assert!(owner.app.borrow_mut().open_alert_dialog_if_trigger(trigger));
+        activate(&mut owner, "Cancel", via);
+        let open = alert_dialog::is_alert_dialog_open(core.borrow().tree(), trigger);
+        let focus = owner.app.borrow().focused_node;
+        assert!(!open, "{via:?} must close the dialog");
+        assert_eq!(focus, Some(trigger), "{via:?} must refocus the trigger");
+        seen.push((open, focus));
+    }
+    assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
+}
+
+#[test]
+fn press_enter_and_click_on_a_menu_item_run_it_once_close_the_menu_and_focus_the_trigger_alike() {
+    use mikui_core::components::context_menu::{is_context_menu_open, open_context_menu};
+    use mikui_core::components::ContextMenu;
+    let mut seen = Vec::new();
+    for via in [Via::Press, Via::Enter, Via::Click] {
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        let core = Mikui::new().child(
+            ContextMenu::new("Open menu")
+                .item("Copy")
+                .on_select(move |_| count.set(count.get() + 1)),
+        );
+        let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let mut owner = Owner::new(app).unwrap();
+        frame(&mut owner);
+        let (core, trigger) = {
+            let app = owner.app.borrow();
+            let core = app.core().unwrap().clone();
+            let trigger = core
+                .borrow()
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger"))
+                .unwrap()
+                .id;
+            (core, trigger)
+        };
+        assert!(open_context_menu(core.borrow_mut().tree_mut(), trigger));
+        activate(&mut owner, "Copy", via);
+        let open = is_context_menu_open(core.borrow().tree(), trigger);
+        let focus = owner.app.borrow().focused_node;
+        assert_eq!(calls.get(), 1, "{via:?} runs the item exactly once");
+        assert!(!open, "{via:?} must close the menu");
+        assert_eq!(focus, Some(trigger), "{via:?} must refocus the trigger");
+        seen.push((open, calls.get(), focus));
+    }
+    assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
 }

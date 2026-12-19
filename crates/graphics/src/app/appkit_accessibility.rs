@@ -100,7 +100,7 @@ enum PressRoute {
 enum Dispatch {
     Focus(NodeId),
     PopoverPress(NodeId),
-    Press(LocalAction),
+    Press(NodeId, LocalAction),
     CheckboxPress(NodeId),
     TogglePress(NodeId),
     SidebarPress(NodeId),
@@ -402,9 +402,11 @@ impl Published {
         match action {
             NativeAction::Focus => Some(Dispatch::Focus(source)),
             NativeAction::Press => match local? {
-                PressRoute::Button(action) => {
-                    tree.actions().get(action).cloned().map(Dispatch::Press)
-                }
+                PressRoute::Button(action) => tree
+                    .actions()
+                    .get(action)
+                    .cloned()
+                    .map(|handler| Dispatch::Press(source, handler)),
                 PressRoute::ToggleButton => Some(Dispatch::TogglePress(source)),
                 PressRoute::Checkbox => Some(Dispatch::CheckboxPress(source)),
                 PressRoute::Popover(_) => Some(Dispatch::PopoverPress(source)),
@@ -484,7 +486,13 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             app.invalidate_focus_paint();
             return app.activate_navigation_control(node);
         }
-        Some(Dispatch::Press(handler)) => return invoke_handler(app, handler),
+        Some(Dispatch::Press(node, handler)) => {
+            let ran = invoke_handler(app, handler);
+            if ran {
+                app.borrow_mut().finish_button_activation(node);
+            }
+            return ran;
+        }
         None => return false,
     }
     true
@@ -1338,7 +1346,7 @@ mod tests {
                 node.id,
                 AccessibilityAction::Press,
             );
-            assert_eq!(matches!(press, Some(Dispatch::Press(_))), node.pressable);
+            assert_eq!(matches!(press, Some(Dispatch::Press(..))), node.pressable);
         }
     }
 
@@ -1492,7 +1500,7 @@ mod tests {
             first
                 .published
                 .resolve_action(&app.borrow(), open.id, AccessibilityAction::Press),
-            Some(Dispatch::Press(_))
+            Some(Dispatch::Press(..))
         ));
         let (_, walk) = WgpuApp::update_owner_frame(
             &app,
@@ -2531,6 +2539,93 @@ mod tests {
         let version = TreeVersion::read(&tree);
         assert!(version.is_current(&tree));
         assert!(!version.is_current(&replacement));
+    }
+
+    #[test]
+    fn ax_press_on_a_menu_item_and_an_alert_dialog_cancel_closes_and_refocuses_the_trigger() {
+        use mikui_core::components::{alert_dialog, context_menu, AlertDialog, ContextMenu};
+
+        let calls = Rc::new(std::cell::Cell::new(0));
+        let count = calls.clone();
+        let core = Mikui::new()
+            .child(
+                ContextMenu::new("Open menu")
+                    .item("Copy")
+                    .on_select(move |_| count.set(count.get() + 1)),
+            )
+            .child(AlertDialog::new("Delete"));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let tree = app.borrow().core().unwrap().clone();
+        let trigger_of = |type_name: &str| {
+            tree.borrow()
+                .tree()
+                .nodes()
+                .find(
+                    |n| matches!(&n.kind, NodeKind::Custom { type_name: t, .. } if t == type_name),
+                )
+                .unwrap()
+                .id
+        };
+        let (menu, dialog) = (
+            trigger_of("context_menu_trigger"),
+            trigger_of("alert_dialog_trigger"),
+        );
+        let frame = |previous: Option<&Published>, action: Option<(u64, AccessibilityAction)>| {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    if let Some((id, action)) = action {
+                        let published = previous.unwrap();
+                        let resolved = published.resolve_action(&app.borrow(), id, action);
+                        assert!(dispatch_action(&app, resolved));
+                    }
+                },
+            );
+            plan(&app.borrow(), previous, walk.unwrap()).unwrap()
+        };
+        let control = |plan: &Plan, name: &str| {
+            let node = plan
+                .nodes
+                .iter()
+                .find(|node| node.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing {name} in {:?}", plan.nodes));
+            assert!(node.pressable, "{name} must accept Press");
+            node.id
+        };
+
+        assert!(context_menu::open_context_menu(
+            tree.borrow_mut().tree_mut(),
+            menu
+        ));
+        let open = frame(None, None);
+        let copy = control(&open, "Copy");
+        frame(
+            Some(&open.published),
+            Some((copy, AccessibilityAction::Press)),
+        );
+        assert_eq!(calls.get(), 1, "the item runs exactly once");
+        assert!(!context_menu::is_context_menu_open(
+            tree.borrow().tree(),
+            menu
+        ));
+        assert_eq!(app.borrow().focused_node, Some(menu));
+
+        assert!(app.borrow_mut().open_alert_dialog_if_trigger(dialog));
+        let open = frame(None, None);
+        let cancel = control(&open, "Cancel");
+        frame(
+            Some(&open.published),
+            Some((cancel, AccessibilityAction::Press)),
+        );
+        assert!(!alert_dialog::is_alert_dialog_open(
+            tree.borrow().tree(),
+            dialog
+        ));
+        assert_eq!(app.borrow().focused_node, Some(dialog));
     }
 }
 
