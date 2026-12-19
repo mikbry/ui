@@ -1168,7 +1168,7 @@ mod tests {
         app.rebuild_scene_from_tree();
         assert!(rect(&app, nav).is_none(), "the drawer starts closed");
         let chord = |app: &mut WgpuApp, chord: AppKitChord| {
-            app.appkit_shortcut_key(11, chord);
+            app.appkit_shortcut_key(11, chord, None);
             app.rebuild_scene_from_tree();
         };
 

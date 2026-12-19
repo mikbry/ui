@@ -135,6 +135,8 @@ pub struct AppKitInputSnapshot {
     text_key_continuation: bool,
     text: [u8; 8],
     text_len: u8,
+    shortcut_text: [u8; 8],
+    shortcut_text_len: u8,
 }
 
 impl AppKitInputSnapshot {
@@ -159,6 +161,16 @@ impl AppKitInputSnapshot {
     /// and function keys, releases and other event kinds.
     pub fn text(&self) -> Option<&str> {
         std::str::from_utf8(&self.text[..usize::from(self.text_len)])
+            .ok()
+            .filter(|text| !text.is_empty())
+    }
+
+    /// The layout's character for a key pressed while Command or Control is
+    /// held (`charactersIgnoringModifiers`), so shortcuts can follow the
+    /// labelled key on non-QWERTY layouts. Empty without such a chord;
+    /// [`Self::text`] stays empty for these chords.
+    pub fn shortcut_text(&self) -> Option<&str> {
+        std::str::from_utf8(&self.shortcut_text[..usize::from(self.shortcut_text_len)])
             .ok()
             .filter(|text| !text.is_empty())
     }
@@ -319,6 +331,23 @@ impl AppKitInputSession<'_> {
                 text_len = characters.len() as u8;
             }
         }
+        // Such a chord instead carries the layout's unmodified character, so a
+        // shortcut follows the labelled key on non-QWERTY layouts (#1206).
+        let mut shortcut_text = [0; 8];
+        let mut shortcut_text_len = 0;
+        if matches!(input, AppKitInput::Key { pressed: true, .. })
+            && modifiers.bits() & ((1 << 20) | (1 << 18)) != 0
+        {
+            let characters =
+                string_from_ns_string(unsafe { send0(event, sel("charactersIgnoringModifiers")) });
+            if !characters.is_empty()
+                && characters.len() <= shortcut_text.len()
+                && characters.chars().all(|c| !c.is_control())
+            {
+                shortcut_text[..characters.len()].copy_from_slice(characters.as_bytes());
+                shortcut_text_len = characters.len() as u8;
+            }
+        }
         Some(AppKitInputSnapshot {
             window,
             session,
@@ -327,6 +356,8 @@ impl AppKitInputSession<'_> {
             text_key_continuation,
             text,
             text_len,
+            shortcut_text,
+            shortcut_text_len,
         })
     }
 
