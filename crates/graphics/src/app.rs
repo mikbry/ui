@@ -9584,13 +9584,14 @@ mod tests {
     #[test]
     fn empty_focus_visits_only_enabled_actions_in_reading_order() {
         use crate::platform::{KeyCode, PhysicalKey};
-        use mikui_core::components::{Button, Empty, Mikui as CoreMikui, Text};
+        use mikui_core::components::{Button, Empty, Icon, IconLabel, Mikui as CoreMikui, Text};
 
+        let plus = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>"#;
         let calls = Rc::new(Cell::new(0));
         let pressed = Rc::clone(&calls);
         let core = CoreMikui::new().child(
             Empty::new("No files")
-                .icon("+")
+                .icon(Icon::svg(plus, IconLabel::Decorative).unwrap())
                 .description("Add a file")
                 .content(Text::new("Local folder"))
                 .action(Button::new("New").on_press(move || pressed.set(pressed.get() + 1)))

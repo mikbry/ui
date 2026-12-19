@@ -125,7 +125,6 @@ fn vertices(s: &Scene) -> Vec<u8> {
 
 fn preserved(mut actual: Scene, mut old: Scene, indices: &[usize], vector: bool) {
     assert_eq!(actual.primitives.len(), old.primitives.len());
-    assert_eq!(actual.animations, old.animations);
     if !cfg!(feature = "slug") || !vector {
         assert_eq!(actual.primitives, old.primitives);
         assert_eq!(

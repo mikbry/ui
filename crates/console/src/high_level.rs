@@ -3565,6 +3565,8 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
         ColorRole::Accent => Color::Blue,
         ColorRole::AccentForeground => Color::White,
         ColorRole::Destructive => Color::Red,
+        ColorRole::Success => Color::Green,
+        ColorRole::Warning => Color::Yellow,
         // `ColorRole` is `#[non_exhaustive]`.
         _ => Color::White,
     }
@@ -4039,6 +4041,18 @@ mod tests {
         let plain = button_styled_content(&button, false);
         let content = dim_if(plain.clone(), button.dimmed);
         assert_eq!(content.style().attributes, plain.style().attributes);
+    }
+
+    /// The terminal colours of the four states of the status icon (#1200).
+    #[test]
+    fn acceptance_1_status_icon_roles_map_to_green_yellow_red_and_the_muted_grey() {
+        assert_eq!(color_role_to_crossterm(ColorRole::Success), Color::Green);
+        assert_eq!(color_role_to_crossterm(ColorRole::Warning), Color::Yellow);
+        assert_eq!(color_role_to_crossterm(ColorRole::Destructive), Color::Red);
+        assert_eq!(
+            color_role_to_crossterm(ColorRole::MutedForeground),
+            Color::DarkGrey
+        );
     }
 
     /// #294 acceptance criterion: `disabled:` is the state variant that

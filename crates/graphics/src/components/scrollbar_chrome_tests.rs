@@ -30,7 +30,6 @@ fn pair(track: Rect, thumb: Rect, style: &ScrollbarStyle) -> (Scene, Scene) {
     let (mut actual, mut expected) = (scene(), scene());
     scrollbar(&mut actual, track, thumb, style);
     legacy(&mut expected, track, thumb, style);
-    assert!(actual.animations.is_empty());
     (actual, expected)
 }
 

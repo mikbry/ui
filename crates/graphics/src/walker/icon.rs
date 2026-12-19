@@ -202,13 +202,13 @@ fn push_layers(ctx: &mut WgpuRenderCtx<'_>, parsed: &ParsedIcon, rect: Rect, cur
 }
 
 #[cfg(all(test, feature = "slug"))]
-mod tests {
+pub(super) mod tests {
     use std::collections::HashMap;
 
     use mikui_core::components::icon::fixture::{
-        icon_fixture_tree, CHECK_SVG, DECORATIVE_SIZE, NAMED_SIZE,
+        icon_fixture_tree, status_icon_fixture_tree, CHECK_SVG, DECORATIVE_SIZE, NAMED_SIZE,
     };
-    use mikui_core::components::{Icon, IconLabel, Mikui, Text, View};
+    use mikui_core::components::{Icon, IconLabel, IconStatus, Mikui, Text, View};
     use mikui_runtime::{ColorRole, IconColor, IconProps, NodeKind, StyleClass};
     use mikui_text::BitmapTextSystem;
 
@@ -239,6 +239,43 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    /// A square scene of `side` logical pixels holding what the walker draws
+    /// for a status icon (`IconStatus::Ok`, default theme) of `diameter`
+    /// pixels centred in it: one vector-path primitive, a filled circle. The
+    /// GPU tests of the vector-path lane draw it; the walker, not a scene
+    /// function, places the circle.
+    pub(crate) fn status_circle_scene(side: u32, diameter: u32) -> crate::types::Scene {
+        let core = Mikui::new().child(
+            View::new()
+                .class(format!(
+                    "flex items-center justify-center w-{0} h-{0}",
+                    side / 4
+                ))
+                .child(Icon::status(IconStatus::Ok, IconLabel::Decorative).size(diameter)),
+        );
+        let out = walk_with(&core, WgpuTheme::default());
+        let mut scene = crate::types::Scene::new(Size::new(side as f32, side as f32));
+        let paths = vector_paths(&out);
+        assert_eq!(paths.len(), 1, "a status icon is one filled circle");
+        let (x0, y0, x1, y1) = screen_bounds(paths[0]);
+        let half = side as f32 / 2.0;
+        let radius = diameter as f32 / 2.0;
+        for (got, want) in [
+            (x0, half - radius),
+            (y0, half - radius),
+            (x1, half + radius),
+            (y1, half + radius),
+        ] {
+            assert!(
+                (got - want).abs() < 0.01,
+                "circle at {:?}",
+                (x0, y0, x1, y1)
+            );
+        }
+        scene.vector_path(paths[0].clone());
+        scene
     }
 
     fn vector_paths(out: &WalkOutput) -> Vec<&PlacedVectorPath> {
@@ -324,6 +361,74 @@ mod tests {
             );
             assert!(path.stroke.is_some(), "the fixture icons are stroked");
         }
+    }
+
+    /// The Graphics half of acceptance 1 of #1200: each state of the status
+    /// icon, from the shared tree, fills its circle with the theme token of
+    /// its state, in the light and the dark theme; the halo icon's outer
+    /// circle is that colour at 35 % alpha.
+    #[test]
+    fn acceptance_1_each_status_icon_state_fills_a_circle_with_its_theme_token() {
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            let core = status_icon_fixture_tree();
+            let out = walk_with(&core, theme);
+            let ids = icon_nodes(&core);
+            assert_eq!(ids.len(), 5);
+            let paths = vector_paths(&out);
+            // Four plain states, then the halo icon (outer ring, inner circle).
+            assert_eq!(paths.len(), 6);
+            let tokens = [
+                theme.tokens.success,
+                theme.tokens.warning,
+                theme.tokens.destructive,
+                theme.tokens.muted_foreground,
+            ];
+            for (index, token) in tokens.into_iter().enumerate() {
+                let rect = rect_of(&out, ids[index]);
+                assert_eq!(rect.size, Size::new(6.0, 6.0));
+                assert_eq!(paths[index].fill_color, Some(token), "state {index}");
+                assert!(paths[index].stroke.is_none(), "a status icon is filled");
+                let (x0, y0, x1, y1) = screen_bounds(paths[index]);
+                let eps = 0.01;
+                assert!(
+                    (x0 - rect.origin.x).abs() < eps
+                        && (y0 - rect.origin.y).abs() < eps
+                        && (x1 - x0 - 6.0).abs() < eps
+                        && (y1 - y0 - 6.0).abs() < eps,
+                    "state {index}: circle {:?} in {rect:?}",
+                    (x0, y0, x1, y1)
+                );
+            }
+            // Four colours, all different: the states are told apart.
+            for a in 0..4 {
+                for b in a + 1..4 {
+                    assert_ne!(paths[a].fill_color, paths[b].fill_color);
+                }
+            }
+            let halo_rect = rect_of(&out, ids[4]);
+            assert_eq!(halo_rect.size, Size::new(9.0, 9.0));
+            assert_eq!(
+                paths[4].fill_color,
+                Some(theme.tokens.success.multiply_alpha(0.35))
+            );
+            assert_eq!(paths[5].fill_color, Some(theme.tokens.success));
+            let (ox0, _, ox1, _) = screen_bounds(paths[4]);
+            let (ix0, _, ix1, _) = screen_bounds(paths[5]);
+            assert!((ox1 - ox0 - 9.0).abs() < 0.01, "the ring fills the box");
+            assert!((ix1 - ix0 - 6.0).abs() < 0.01, "the circle keeps its size");
+        }
+        assert_ne!(
+            WgpuTheme::light().tokens.destructive,
+            WgpuTheme::dark().tokens.destructive,
+            "the destructive state follows the theme"
+        );
+    }
+
+    #[test]
+    fn the_status_circle_scene_helper_centres_one_vector_circle() {
+        let scene = status_circle_scene(32, 8);
+        assert_eq!(scene.primitives.len(), 1);
+        assert!(matches!(&scene.primitives[0], Primitive::VectorPath(_)));
     }
 
     #[test]

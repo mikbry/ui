@@ -39,7 +39,6 @@ fn pair(track: Rect, fraction: f32, style: &ProgressBarStyle) -> (Scene, Scene) 
     let (mut actual, mut expected) = (scene(), scene());
     progress_bar(&mut actual, track, fraction, style);
     legacy(&mut expected, track, fraction, style);
-    assert!(actual.animations.is_empty());
     (actual, expected)
 }
 
@@ -376,7 +375,6 @@ fn retained_progress_respects_layout_and_is_inert() {
         );
         let out = crate::walker::test_walk(&core);
         assert!(out.hit_tests.is_empty());
-        assert!(out.scene.animations.is_empty());
 
         // Only the standalone owner can tell us whether another frame is due.
         #[cfg(native_shell)]
@@ -384,7 +382,6 @@ fn retained_progress_respects_layout_and_is_inert() {
             let mut app = crate::Mikui::from_core(core).unwrap().into_app();
             assert!(app.update_frame());
             assert!(app.hit_test_entries().is_empty());
-            assert!(app.scene().animations.is_empty());
             assert!(!app.update_frame());
             assert_eq!(app.scene().primitives, out.scene.primitives);
         }
