@@ -30,17 +30,18 @@ use web_sys::{Document, Element};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
-/// The `data-color` value `styles.css` keys a token rule on, or `None` for a
-/// role with no `text-*` class and so no token rule: the icon then keeps the
-/// text colour.
-fn color_attribute(role: ColorRole) -> Option<&'static str> {
+/// The `data-color` value `styles.css` keys a token rule on. Matches the
+/// Graphics renderer's `color_role_foreground`: `Card` resolves the card
+/// token, the five `text-*` roles their own token, and every other role the
+/// foreground token, so each accepted role follows the theme on both.
+fn color_attribute(role: ColorRole) -> &'static str {
     match role {
-        ColorRole::CardForeground => Some("card-foreground"),
-        ColorRole::Foreground => Some("foreground"),
-        ColorRole::MutedForeground => Some("muted-foreground"),
-        ColorRole::AccentForeground => Some("accent-foreground"),
-        ColorRole::Destructive => Some("destructive"),
-        _ => None,
+        ColorRole::Card => "card",
+        ColorRole::CardForeground => "card-foreground",
+        ColorRole::MutedForeground => "muted-foreground",
+        ColorRole::AccentForeground => "accent-foreground",
+        ColorRole::Destructive => "destructive",
+        _ => "foreground",
     }
 }
 
@@ -64,9 +65,7 @@ pub(super) fn render_icon(
         ),
     )?;
     if let IconColor::Role(role) = icon.color {
-        if let Some(value) = color_attribute(role) {
-            wrapper.set_attribute("data-color", value)?;
-        }
+        wrapper.set_attribute("data-color", color_attribute(role))?;
     }
     match &icon.label {
         IconLabel::Decorative => wrapper.set_attribute("aria-hidden", "true")?,
@@ -219,8 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn only_roles_with_a_text_class_have_a_token_rule() {
-        assert_eq!(color_attribute(ColorRole::Destructive), Some("destructive"));
-        assert_eq!(color_attribute(ColorRole::Transparent), None);
+    fn every_role_maps_to_a_token_rule_like_graphics() {
+        assert_eq!(color_attribute(ColorRole::Destructive), "destructive");
+        assert_eq!(color_attribute(ColorRole::Card), "card");
+        assert_eq!(color_attribute(ColorRole::Muted), "foreground");
+        assert_eq!(color_attribute(ColorRole::Transparent), "foreground");
     }
 }
