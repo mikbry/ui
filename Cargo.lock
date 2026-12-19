@@ -1733,8 +1733,10 @@ dependencies = [
  "mikui-graphics",
  "mikui-native",
  "mikui-runtime",
+ "png 0.17.16",
  "shadcn-parity",
  "showcase-common",
+ "wgpu",
  "winit",
 ]
 

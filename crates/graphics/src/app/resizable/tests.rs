@@ -306,7 +306,7 @@ fn resizable_retained_real_adapter_readback() -> Result<(), Box<dyn std::error::
             ),
             0,
         )?;
-        app.text_system = Arc::new(text);
+        app.set_text_system(Arc::new(text));
         app.set_slug_font_id(Some(face));
         Some(face)
     };

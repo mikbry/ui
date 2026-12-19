@@ -213,6 +213,9 @@ fn missing_and_bitmap_faces_reject_configuration_without_mutating_defaults() {
         Mikui::new().child(Text::new("Bitmap default")),
         WgpuRendererRegistry::with_defaults(),
     );
+    // #1197: this test's subject is the no-font-configured state, so it opts
+    // into the bitmap face rather than the default Lato.
+    app.set_text_system(std::sync::Arc::new(mikui_text::BitmapTextSystem::new()));
     assert!(app.update_frame());
     let scene = app.scene().clone();
     for regular in [FontId::BITMAP, FontIdAllocator::new().allocate().unwrap()] {

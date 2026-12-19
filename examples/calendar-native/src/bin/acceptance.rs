@@ -27,7 +27,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         app.rebuild_scene_from_tree();
         r.borrow_mut().sync_mount(app);
-        let pixels = capture_scene_rgba(&gpu, app.scene(), app.text_system().as_ref(), None)?;
+        // #1197: the default app lays out and paints on Lato under `slug`.
+        #[cfg(feature = "slug")]
+        let font = app.slug_font_id();
+        #[cfg(not(feature = "slug"))]
+        let font = None;
+        let pixels = capture_scene_rgba(&gpu, app.scene(), app.text_system().as_ref(), font)?;
         assert!(pixels.iter().any(|channel| *channel != 255));
         let mut encoder = png::Encoder::new(
             fs::File::create(out.join(format!("{name}.png")))?,

@@ -313,6 +313,22 @@ impl Mikui {
         Ok(self)
     }
 
+    /// Start on the built-in 5×7 bitmap face instead of the default Lato
+    /// (#1197). The explicit counterpart of the default: layout and paint use
+    /// [`mikui_text::FontId::BITMAP`] with no Slug lane. This is also what every default
+    /// app does when the `slug` feature is off (ADR 0002 fallback), and what
+    /// pixel-exact bitmap goldens want.
+    pub fn with_bitmap_text(mut self) -> Self {
+        self.text_system = Some(Arc::new(mikui_text::BitmapTextSystem::new()));
+        #[cfg(feature = "slug")]
+        {
+            self.slug_font_id = None;
+            self.slug_font_id_bold = None;
+            self.slug_font_id_medium = None;
+        }
+        self
+    }
+
     /// Supply the embedding host's own
     /// [`mikui_core::platform::PlatformHost`] implementation (#447) — e.g.
     /// an `arboard`-backed one — so a focused `TextField`'s Ctrl/Cmd+C/X/V
@@ -547,6 +563,10 @@ impl Mikui {
             // Retain an explicitly-supplied text system across `run` (#66) —
             // the declarative path must not silently swap in the bitmap default
             // when a custom/composite text system was provided.
+            // #1197: with no explicit text system the app keeps its own
+            // default (Lato under `slug`), ids included.
+            #[cfg(feature = "slug")]
+            let explicit_text = self.text_system.is_some();
             let app = match self.text_system.take() {
                 Some(text_system) => {
                     WgpuApp::with_app_tree_and_text_system(core, registry, text_system)
@@ -561,12 +581,14 @@ impl Mikui {
             #[cfg(feature = "slug")]
             let app = {
                 let mut app = app;
-                app.set_slug_font_id(self.slug_font_id.take());
-                // #434: thread the bold/medium counterparts (if any)
-                // alongside the regular face above — same timing/ordering
-                // requirement.
-                app.set_slug_font_id_bold(self.slug_font_id_bold.take());
-                app.set_slug_font_id_medium(self.slug_font_id_medium.take());
+                if explicit_text {
+                    app.set_slug_font_id(self.slug_font_id.take());
+                    // #434: thread the bold/medium counterparts (if any)
+                    // alongside the regular face above — same
+                    // timing/ordering requirement.
+                    app.set_slug_font_id_bold(self.slug_font_id_bold.take());
+                    app.set_slug_font_id_medium(self.slug_font_id_medium.take());
+                }
                 app
             };
             let mut app = app;
@@ -582,13 +604,13 @@ impl Mikui {
             let mut app = self.app;
             if let Some(text_system) = self.text_system.take() {
                 app.set_text_system(text_system);
+                #[cfg(feature = "slug")]
+                app.set_slug_font_id(self.slug_font_id.take());
+                #[cfg(feature = "slug")]
+                app.set_slug_font_id_bold(self.slug_font_id_bold.take());
+                #[cfg(feature = "slug")]
+                app.set_slug_font_id_medium(self.slug_font_id_medium.take());
             }
-            #[cfg(feature = "slug")]
-            app.set_slug_font_id(self.slug_font_id.take());
-            #[cfg(feature = "slug")]
-            app.set_slug_font_id_bold(self.slug_font_id_bold.take());
-            #[cfg(feature = "slug")]
-            app.set_slug_font_id_medium(self.slug_font_id_medium.take());
             if let Some(host) = self.platform_host.take() {
                 app.set_platform_host(host);
             }

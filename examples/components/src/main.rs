@@ -164,44 +164,54 @@ mod desktop {
     }
 
     pub(super) fn renderer(core: mikui_core::components::Mikui) -> Result<WgpuApp, Box<dyn Error>> {
+        // #1197: no font registration here — a default app starts on the
+        // library's embedded Lato Regular/Medium/Bold.
         let app = Mikui::from_core(core)?.with_theme_toggle(true);
-        #[cfg(feature = "slug")]
-        let app = {
-            use mikui_graphics::CompositeTextSystem;
-            use std::sync::Arc;
-
-            let mut fonts = CompositeTextSystem::new();
-            let regular = fonts.register_sfnt_face(
-                Arc::from(
-                    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf")
-                        .as_slice(),
-                ),
-                0,
-            )?;
-            let bold = fonts.register_sfnt_face(
-                Arc::from(
-                    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Bold.ttf")
-                        .as_slice(),
-                ),
-                0,
-            )?;
-            let medium = fonts.register_sfnt_face(
-                Arc::from(
-                    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Medium.ttf")
-                        .as_slice(),
-                ),
-                0,
-            )?;
-            fonts.register_sfnt_face(
-                Arc::from(
-                    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Italic.ttf")
-                        .as_slice(),
-                ),
-                0,
-            )?;
-            app.with_slug_font_weights(fonts, regular, Some(bold), Some(medium))?
-        };
         Ok(app.into_app().with_window_title("Mik/ui Components"))
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn renderer_starts_on_the_default_font_and_lays_out_text() {
+        use mikui_graphics::Primitive;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = renderer(core).unwrap();
+        let regular = app.slug_font_id().expect("default regular face");
+        let bold = app.slug_font_id_bold().expect("default bold face");
+        let medium = app.slug_font_id_medium().expect("default medium face");
+        assert!(regular != mikui_graphics::FontId::BITMAP);
+        assert!(regular != bold && regular != medium && bold != medium);
+        for id in [regular, bold, medium] {
+            assert!(app.text_system().sfnt_face(id).is_some(), "{id:?}");
+        }
+        catalogue
+            .select(&mut app, catalogue::find("button").unwrap())
+            .unwrap();
+        app.set_surface_size(1280, 720, 1.0);
+        assert!(app.update_frame());
+        let widths: Vec<f32> = app
+            .scene()
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Text(text) if !text.content.is_empty() => Some(text.rect.size.width),
+                _ => None,
+            })
+            .collect();
+        assert!(!widths.is_empty(), "the catalogue lays out text");
+        assert!(widths.iter().all(|width| *width > 0.0), "{widths:?}");
+    }
+
+    #[test]
+    fn the_example_registers_no_font_of_its_own() {
+        let source = include_str!("main.rs");
+        for forbidden in [
+            ["register", "_sfnt_face"].concat(),
+            ["fixtures", "/lato"].concat(),
+        ] {
+            assert!(!source.contains(&forbidden), "{forbidden} found in main.rs");
+        }
     }
 
     #[test]
@@ -311,10 +321,77 @@ mod desktop {
         Ok(())
     }
 
+    /// Offscreen 1280x720 capture of one component preview on the default
+    /// font (#1197). Build with `--features screenshot`; it needs a GPU adapter.
+    #[cfg(feature = "screenshot")]
+    fn screenshot(entry: &'static Entry, path: &str) -> Result<(), Box<dyn Error>> {
+        use mikui_graphics::{capture_scene_rgba_with_slug_weights, OffscreenRenderer};
+
+        const SIZE: (u32, u32) = (1280, 720);
+        let (core, mut catalogue) = Catalogue::build(|_| {})?;
+        let mut app = renderer(core)?;
+        catalogue.select(&mut app, entry)?;
+        app.set_surface_size(SIZE.0, SIZE.1, 1.0);
+        if !app.update_frame() || app.scene().primitives.is_empty() {
+            return Err("component scene could not be built".into());
+        }
+        let backends = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::PRIMARY
+        };
+        let gpu = OffscreenRenderer::with_backends(backends, SIZE.0, SIZE.1)?;
+        #[cfg(feature = "slug")]
+        let fonts = (
+            app.slug_font_id(),
+            app.slug_font_id_bold(),
+            app.slug_font_id_medium(),
+        );
+        #[cfg(not(feature = "slug"))]
+        let fonts = (None, None, None);
+        let pixels = capture_scene_rgba_with_slug_weights(
+            &gpu,
+            app.scene(),
+            app.text_system().as_ref(),
+            fonts.0,
+            fonts.1,
+            fonts.2,
+            None,
+        )?;
+        let mut encoder = png::Encoder::new(std::fs::File::create(path)?, SIZE.0, SIZE.1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(&pixels)?;
+        println!("Wrote {path} ({}x{})", SIZE.0, SIZE.1);
+        Ok(())
+    }
+
     pub fn main() -> ExitCode {
         let args: Vec<_> = std::env::args().skip(1).collect();
         let usage =
-            "Usage: components [--list | --check <component> | --window-smoke <component> | <component>]";
+            "Usage: components [--list | --check <component> | --window-smoke <component> | --screenshot <component> <out.png> | <component>]";
+        if let [flag, id, path] = args.as_slice() {
+            if flag == "--screenshot" {
+                let Some(entry) = catalogue::find(id) else {
+                    eprintln!("Unknown component '{id}'. Use --list to see available names.");
+                    return ExitCode::from(2);
+                };
+                #[cfg(feature = "screenshot")]
+                return match screenshot(entry, path) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                };
+                #[cfg(not(feature = "screenshot"))]
+                {
+                    let _ = (entry, path);
+                    eprintln!("--screenshot needs `--features screenshot`");
+                    return ExitCode::from(2);
+                }
+            }
+        }
         let (id, mode) = match args.as_slice() {
             [] => ("button", Mode::Window),
             [arg] if arg == "--help" || arg == "-h" => {

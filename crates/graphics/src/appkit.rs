@@ -16,8 +16,9 @@ use mikui_native::appkit::{
     AppKitTextInputError, AppKitTextState, AppKitWindow, WindowMetrics,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use mikui_text::{BitmapTextSystem, FontId};
+use mikui_text::{FontId, TextSystem};
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,7 +93,12 @@ pub struct AppKitTextWindow<'window> {
     tree: AppTree,
     registry: WgpuRendererRegistry,
     cache: WalkCache,
-    text: BitmapTextSystem,
+    text: Arc<dyn TextSystem>,
+    /// Regular face for layout and the native caret (#1197): Lato under
+    /// `slug`, the bitmap face otherwise.
+    font: FontId,
+    #[cfg(feature = "slug")]
+    slug_ids: crate::default_fonts::DefaultFontIds,
     preview: Option<TextEditState>,
     presentation: Presentation,
     zoom: f64,
@@ -112,7 +118,16 @@ impl<'window> AppKitTextWindow<'window> {
             tree,
             registry: WgpuRendererRegistry::with_defaults(),
             cache: WalkCache::new(),
-            text: BitmapTextSystem::new(),
+            #[cfg(feature = "slug")]
+            text: crate::default_fonts::shared().0,
+            #[cfg(not(feature = "slug"))]
+            text: Arc::new(mikui_text::BitmapTextSystem::new()),
+            #[cfg(feature = "slug")]
+            font: crate::default_fonts::shared().1.regular,
+            #[cfg(not(feature = "slug"))]
+            font: FontId::BITMAP,
+            #[cfg(feature = "slug")]
+            slug_ids: crate::default_fonts::shared().1,
             preview: None,
             presentation: Presentation::default(),
             zoom: if ui_scale.is_finite() && ui_scale > 0.0 {
@@ -310,8 +325,8 @@ impl<'window> AppKitTextWindow<'window> {
             if let Some((_, value, caret)) = text_field_caret_hit(
                 &self.tree,
                 &self.presentation.hits,
-                &self.text,
-                FontId::BITMAP,
+                self.text.as_ref(),
+                self.font,
                 &WgpuTheme::default(),
                 width,
                 Some(node),
@@ -382,8 +397,8 @@ impl<'window> AppKitTextWindow<'window> {
         Some(text_caret(
             rect,
             &style,
-            &self.text,
-            FontId::BITMAP,
+            self.text.as_ref(),
+            self.font,
             edit,
             self.zoom,
         ))
@@ -425,9 +440,18 @@ impl<'window> AppKitTextWindow<'window> {
         let options = WalkOptions {
             viewport,
             theme,
-            text_system: &self.text,
+            text_system: self.text.as_ref(),
+            #[cfg(feature = "slug")]
+            slug_font_id: Some(self.slug_ids.regular),
+            #[cfg(not(feature = "slug"))]
             slug_font_id: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_bold: Some(self.slug_ids.bold),
+            #[cfg(not(feature = "slug"))]
             slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_medium: Some(self.slug_ids.medium),
+            #[cfg(not(feature = "slug"))]
             slug_font_id_medium: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
@@ -466,7 +490,13 @@ impl<'window> AppKitTextWindow<'window> {
         {
             renderer.resize(width, height);
         }
-        let outcome = render(renderer, &output.scene, &self.text)?;
+        #[cfg(feature = "slug")]
+        {
+            renderer.set_slug_font(Some(self.slug_ids.regular));
+            renderer.set_slug_font_bold(Some(self.slug_ids.bold));
+            renderer.set_slug_font_medium(Some(self.slug_ids.medium));
+        }
+        let outcome = render(renderer, &output.scene, self.text.as_ref())?;
         if !self
             .presentation
             .finish(fresh, outcome, geometry, output.hit_tests)
