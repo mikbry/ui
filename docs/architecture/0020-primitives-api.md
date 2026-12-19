@@ -89,7 +89,7 @@ From `crates/graphics/src/types.rs` (the list of public types was read on
 | Primitives | `Primitive` and the structs it wraps: `Shadow`, `Quad`, `Text`, `Icon`, `PlacedImage`, `Backdrop`, `PlacedVectorPath`; `Primitive::PositionedText` | `scene` |
 | Clip, transform and layer scopes | `PushClip`/`PushClipRounded`/`PushSelectionPass`/`PopClip` (with `SelectionPass`), `PushTransform`/`PopTransform` (with `NodeTransform`), `PushLayer`/`PopLayer` (with `DisabledLayerMarker`; the backdrop and opacity scopes are `Backdrop`, `BackdropWithShadow` and the opacity of `NodeTransform`) | `scene` |
 | The scene | `Scene` | `scene` |
-| Value types used by primitives | `Point`, `Size`, `Rect`, `Insets`, `CornerRadii`, `Color`, `FontFaceId`, `IconId`, `GlyphKey`, `Stroke`, `ImageSource`, `ImageEncoding`, `Affine2`, `ActiveTransform` | `scene` (geometry already in `mikui-vector` is not copied, see 5c) |
+| Value types used by primitives | `Point`, `Size`, `Rect`, `Insets`, `CornerRadii`, `Color`, `FontFaceId`, `IconId`, `GlyphKey`, `Stroke`, `TextStyle` (with `TextAlign` and `FontWeight`, which `Text::style` exposes), `ImageSource`, `ImageEncoding`, `Affine2`, `ActiveTransform` | `scene` (geometry already in `mikui-vector` is not copied, see 5c) |
 | Slug placements under the `slug` feature | `PlacedSlugGlyph`, `PlacedStroke`, `PathPaint`, `PlacedGradientPath` (all plain data, defined today in `mikui-vector2d-wgpu`) | `scene`, or `mikui-vector` where the data is pure vector data |
 | Renderer-internal | `GuiTriangle` (tessellation output), `QuadAA`, `GlyphPlacement`, `AtlasRect`, `RasterizedGlyph`, `IconMask`, and the layout helpers (`Constraints`, `StackStyle`, `PanelLayout`, `HitRegion`) | stay in `mikui-graphics` (outside `scene`) or go to the backend crate; decided per type in the move pull request |
 
@@ -105,7 +105,12 @@ as well as on the vector crate.
 a. **No GPU type.** Once wgpu leaves `mikui-graphics`, the dependency graph
    enforces it: the crate cannot name a wgpu type. Until the move is done, a
    test (or CI step) fails if any file of the `scene` module names `wgpu` or
-   `mikui_vector2d_wgpu`.
+   `mikui_vector2d_wgpu`. A source check is not enough on its own: a dependency
+   can re-export a GPU type or pull in the GPU stack without the name
+   appearing. After the split, a CI check also reads the resolved dependency
+   tree of `mikui-graphics` (for example `cargo tree -p mikui-graphics -e
+   normal`, for each supported target and feature set) and fails if `wgpu` or
+   any other GPU crate appears in it.
 
 b. **A `Scene` can be sent to another thread.** A compile-time assertion that
    `Scene` and `Primitive` are `Send + Sync`:
@@ -145,9 +150,20 @@ pub trait Backend {
 }
 ```
 
+A fixed `Target` type does not cover the embedded case of
+[ADR 0012](0012-host-owned-gpu-embedding.md): there one persistent backend
+draws many frames, each into a fresh borrow of the host's command encoder and
+texture view, with one submission per frame. The trait must keep that, either
+with a frame target that carries a lifetime (for example
+`type Frame<'a>` and `fn draw<'a>(&mut self, scene: &Scene, frame: Self::Frame<'a>)`)
+or by keeping a separate embedded entry point on the wgpu backend crate. The
+sketch leaves the choice open.
+
 The trait does not create windows, run an event loop or read input: those are
-the platform's ([ADR 0022](0022-application-core.md)). The name and the
-signature are settled when the first backend crate is cut.
+the platform's ([ADR 0022](0022-application-core.md)). The sketch is
+provisional: the maintainer approves the trait's name and signature before the
+first pull request that cuts a backend crate, as a prerequisite of that pull
+request.
 
 ### 8. The vector crates
 
@@ -193,6 +209,21 @@ Where today's `mikui-vector2d-svg` modules go (each read on 2026-12-19):
    builds the tree.
 4. Both renderers read that data. None of them parses. A convenience helper may
    live in `mikui-svg`, never in core.
+
+The renderers do not read the core `Icon`: `Icon::lower_to_tree` stores
+`mikui_runtime::IconProps` in the retained tree, and its payload (and its
+snapshot form) carries the SVG source text today. The later Icon change
+therefore also changes that payload and its snapshot representation to carry
+the parsed `mikui-vector` data, so the parsed data reaches both renderers
+through the shared tree.
+
+The built-in status icons (`Icon::status`, `Icon::status_with_halo`) have no
+application-supplied file: core builds them from embedded SVG strings today,
+and the Graphics renderer without the `slug` feature recognizes those strings
+(`status_circles`) to draw its rounded-quad fallback. Without the parser in
+core, they need a typed built-in form (for example the circles as
+`mikui-vector` data, or a status variant), which keeps that fallback. The later
+Icon change defines it; it changes no behaviour.
 
 ```rust
 // Sketch, not compiled.
