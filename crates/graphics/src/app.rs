@@ -2464,9 +2464,11 @@ impl WgpuApp {
 
     /// Command-C, X, V and A on the owned AppKit host, through the same
     /// clipboard and select-all paths as the winit shell's Ctrl/Cmd chords,
-    /// and the Command or Control+B sidebar shortcut.
+    /// and the Command or Control+B sidebar shortcut. `shortcut_text` is the
+    /// layout's character for the key (the snapshot's
+    /// `charactersIgnoringModifiers`), which select-all reads (#1206).
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-    fn appkit_shortcut_key(&mut self, code: u16, chord: AppKitChord) {
+    fn appkit_shortcut_key(&mut self, code: u16, chord: AppKitChord, shortcut_text: Option<&str>) {
         // A live composition owns the keyboard until it commits.
         if self.preedit.is_some() {
             return;
@@ -2480,15 +2482,27 @@ impl WgpuApp {
             std::mem::replace(&mut self.shift_held, chord.shift),
             std::mem::replace(&mut self.alt_held, chord.option),
         );
+        // The key's logical identity is the layout's character, so the
+        // labelled A selects all on AZERTY and the physical A key does not.
+        // Without an ASCII one (a non-Latin layout such as Russian reports
+        // its own letter), the physical A key stands for the letter.
+        let logical = match shortcut_text.filter(|text| text.is_ascii()) {
+            Some(text) => Some(Key::Character(text.into())),
+            None => (key == PhysicalKey::Code(KeyCode::KeyA)).then(|| Key::Character("a".into())),
+        };
         match key {
-            PhysicalKey::Code(KeyCode::KeyA) if chord.command => {
-                // The AppKit snapshot carries physical codes only, so the
-                // logical `a` is built from code 0 as C/X/V's are, then goes
-                // through the same select-all function as the winit shell.
-                let logical = Key::Character("a".into());
-                let _ = self.apply_focused_text_field_logical_key(key, Some(&logical), None)
-                    || self.apply_focused_textarea_logical_key(key, Some(&logical), None);
+            _ if logical
+                .as_ref()
+                .is_some_and(|logical| self.is_select_all_shortcut(logical)) =>
+            {
+                // The same select-all function as the winit shell.
+                let logical = logical.as_ref();
+                let _ = self.apply_focused_text_field_logical_key(key, logical, None)
+                    || self.apply_focused_textarea_logical_key(key, logical, None)
+                    || self.apply_focused_command_logical_key(key, logical, None, false);
             }
+            // Copy, cut, paste and the sidebar shortcut still match the
+            // physical key.
             PhysicalKey::Code(code @ (KeyCode::KeyC | KeyCode::KeyX | KeyCode::KeyV))
                 if chord.command =>
             {
@@ -2524,6 +2538,7 @@ impl WgpuApp {
                 command: true,
                 ..Default::default()
             },
+            None,
         );
     }
 
@@ -2584,6 +2599,7 @@ impl WgpuApp {
                         shift: modifiers.shift(),
                         option: modifiers.option(),
                     },
+                    snapshot.shortcut_text(),
                 )
             }
             AppKitInput::Key {
@@ -6574,7 +6590,10 @@ impl WgpuApp {
     /// The native event loop delivers composition separately through `WindowEvent::Ime`.
     #[cfg(not(target_arch = "wasm32"))]
     // The no-logical-key form is used by the AppKit host and the tests only.
-    #[cfg_attr(not(any(test, feature = "appkit-host")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(test, all(target_os = "macos", feature = "appkit-host"))),
+        allow(dead_code)
+    )]
     fn apply_focused_text_field_key(
         &mut self,
         physical_key: PhysicalKey,
@@ -6846,7 +6865,10 @@ impl WgpuApp {
     /// `NodeKind::TextField`).
     #[cfg(not(target_arch = "wasm32"))]
     // The no-logical-key form is used by the AppKit host and the tests only.
-    #[cfg_attr(not(any(test, feature = "appkit-host")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(test, all(target_os = "macos", feature = "appkit-host"))),
+        allow(dead_code)
+    )]
     fn apply_focused_command_key(
         &mut self,
         physical_key: PhysicalKey,
@@ -7111,7 +7133,10 @@ impl WgpuApp {
     /// rather than falling through as an unhandled control character.
     #[cfg(not(target_arch = "wasm32"))]
     // The no-logical-key form is used by the AppKit host and the tests only.
-    #[cfg_attr(not(any(test, feature = "appkit-host")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(test, all(target_os = "macos", feature = "appkit-host"))),
+        allow(dead_code)
+    )]
     fn apply_focused_textarea_key(
         &mut self,
         physical_key: PhysicalKey,

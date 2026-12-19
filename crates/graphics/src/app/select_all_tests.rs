@@ -232,25 +232,71 @@ fn logical_a_without_a_chord_types_the_letter() {
 mod appkit {
     use super::*;
 
+    /// Mac virtual key codes of the physical A and Q keys.
+    const MAC_A: u16 = 0;
+    const MAC_Q: u16 = 12;
+
+    const COMMAND: AppKitChord = AppKitChord {
+        command: true,
+        control: false,
+        shift: false,
+        option: false,
+    };
+
+    // A snapshot cannot be built from a real NSEvent in a unit test, so these
+    // drive `appkit_shortcut_key` with the code, chord and
+    // `AppKitInputSnapshot::shortcut_text` that `apply_appkit_input` passes it.
+
     #[test]
-    fn appkit_command_a_selects_the_whole_value_in_a_text_field_and_a_textarea() {
-        for editor in [Editor::Field, Editor::Area] {
+    fn appkit_command_a_selects_the_whole_value_in_every_editor() {
+        for editor in EDITORS {
             let mut app = fixture(editor);
-            app.appkit_command_key(0);
-            assert_all_selected(&app, editor, "AppKit Command+A");
+            app.appkit_command_key(MAC_A);
+            assert_all_selected(&app, editor, "AppKit Command+A, no layout character");
+            let mut app = fixture(editor);
+            app.appkit_shortcut_key(MAC_A, COMMAND, Some("a"));
+            assert_all_selected(&app, editor, "AppKit Command+A, QWERTY");
         }
     }
 
     #[test]
-    fn appkit_control_a_does_not_select_in_a_text_field_or_a_textarea() {
-        for editor in [Editor::Field, Editor::Area] {
+    fn appkit_command_on_the_azerty_labelled_a_selects_the_whole_value() {
+        for editor in EDITORS {
+            let mut app = fixture(editor);
+            app.appkit_shortcut_key(MAC_Q, COMMAND, Some("a"));
+            assert_all_selected(&app, editor, "AppKit AZERTY labelled A (physical Q)");
+        }
+    }
+
+    #[test]
+    fn appkit_command_on_the_azerty_physical_a_key_neither_selects_nor_inserts() {
+        for editor in EDITORS {
+            let mut app = fixture(editor);
+            app.appkit_shortcut_key(MAC_A, COMMAND, Some("q"));
+            assert_untouched(&app, editor, "AppKit AZERTY physical A (types q)");
+        }
+    }
+
+    #[test]
+    fn appkit_command_a_on_a_non_latin_layout_falls_back_to_the_physical_key() {
+        for editor in EDITORS {
+            let mut app = fixture(editor);
+            app.appkit_shortcut_key(MAC_A, COMMAND, Some("ф"));
+            assert_all_selected(&app, editor, "AppKit Russian layout physical A");
+        }
+    }
+
+    #[test]
+    fn appkit_control_a_does_not_select_in_any_editor() {
+        for editor in EDITORS {
             let mut app = fixture(editor);
             app.appkit_shortcut_key(
-                0,
+                MAC_A,
                 AppKitChord {
                     control: true,
                     ..Default::default()
                 },
+                Some("a"),
             );
             assert_untouched(&app, editor, "AppKit Control+A");
         }
