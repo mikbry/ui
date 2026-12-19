@@ -22,6 +22,23 @@ const STATUS_SIZE: u32 = 6;
 /// inner circle keeps the diameter of [`STATUS_SIZE`].
 const STATUS_HALO_SIZE: u32 = 9;
 
+/// The circles of a status icon source, outermost first, as
+/// `(diameter as a fraction of the icon's side, opacity)`, or `None` when
+/// `source` is not one of the status icon sources.
+///
+/// For renderers that draw the status icon without a vector lane (Graphics
+/// without the `slug` feature draws each circle as a fully rounded quad).
+#[doc(hidden)]
+pub fn status_circles(source: &str) -> Option<&'static [(f32, f32)]> {
+    if source == STATUS_SVG {
+        Some(&[(1.0, 1.0)])
+    } else if source == STATUS_HALO_SVG {
+        Some(&[(1.0, 0.35), (2.0 / 3.0, 1.0)])
+    } else {
+        None
+    }
+}
+
 /// The state a status icon (see [`Icon::status`]) shows. Each state is a
 /// colour token; what a state means in a given product is decided by the
 /// caller.
@@ -304,6 +321,16 @@ mod tests {
         assert_eq!(icon.color, IconColor::Text);
         assert_eq!(icon.fallback, '\u{2022}');
         assert_eq!(icon.size, 16);
+    }
+
+    #[test]
+    fn status_circles_describe_the_status_sources_and_nothing_else() {
+        assert_eq!(status_circles(STATUS_SVG), Some(&[(1.0, 1.0)][..]));
+        assert_eq!(
+            status_circles(STATUS_HALO_SVG),
+            Some(&[(1.0, 0.35), (2.0 / 3.0, 1.0)][..])
+        );
+        assert_eq!(status_circles(fixture::CHECK_SVG), None);
     }
 
     #[test]

@@ -3,7 +3,8 @@
 //! other vector path.
 //!
 //! The lane exists only under the `slug` feature. Without it [`render_icon`]
-//! records the node's layout and pushes no primitive.
+//! draws the status icons (`Icon::status`, `Icon::status_with_halo`) as fully
+//! rounded quads, one per circle, and pushes no primitive for any other icon.
 //!
 //! A source that does not parse (a tree built with
 //! `AppTree::push_icon_unchecked`) draws nothing; it never panics.
@@ -138,30 +139,51 @@ pub(super) fn render_icon(
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
 ) {
+    let current = match icon.color {
+        IconColor::Text => resolve_text_color(&node.resolved, ctx.theme, ctx.current_foreground),
+        IconColor::Role(role) => color_role_foreground(role, ctx.theme),
+    };
     #[cfg(feature = "slug")]
-    {
-        let current = match icon.color {
-            IconColor::Text => {
-                resolve_text_color(&node.resolved, ctx.theme, ctx.current_foreground)
-            }
-            IconColor::Role(role) => color_role_foreground(role, ctx.theme),
-        };
-        if let Some(parsed) = parsed(&icon.source) {
-            push_layers(ctx, &parsed, rect, current);
-        }
+    if let Some(parsed) = parsed(&icon.source) {
+        push_layers(ctx, &parsed, rect, current);
     }
     #[cfg(not(feature = "slug"))]
-    let _ = (
-        icon,
-        &ctx,
-        color_role_foreground,
-        resolve_text_color,
-        IconColor::Text,
-    );
+    if let Some(circles) = mikui_core::components::icon::status_circles(&icon.source) {
+        push_status_quads(ctx, circles, rect, current);
+    }
     layouts.push(NodeLayout {
         node: node.id,
         rect,
     });
+}
+
+/// Without the vector lane, each circle of a status icon is a quad whose
+/// corners are rounded to its full radius, centred in the node's box.
+#[cfg(not(feature = "slug"))]
+fn push_status_quads(
+    ctx: &mut WgpuRenderCtx<'_>,
+    circles: &[(f32, f32)],
+    rect: Rect,
+    current: crate::types::Color,
+) {
+    use crate::types::{CornerRadii, Point, Quad, Size};
+
+    let side = rect.size.width.min(rect.size.height);
+    let center_x = rect.origin.x + rect.size.width / 2.0;
+    let center_y = rect.origin.y + rect.size.height / 2.0;
+    for &(fraction, opacity) in circles {
+        let diameter = side * fraction;
+        let radius = diameter / 2.0;
+        ctx.scene.quad(Quad {
+            rect: Rect::new(
+                Point::new(center_x - radius, center_y - radius),
+                Size::new(diameter, diameter),
+            ),
+            fill: current.multiply_alpha(opacity),
+            corner_radii: CornerRadii::all(radius),
+            stroke: None,
+        });
+    }
 }
 
 #[cfg(feature = "slug")]
@@ -551,5 +573,86 @@ pub(super) mod tests {
         assert!(Arc::ptr_eq(&first, &second));
         assert!(parsed("not svg").is_none());
         assert!(parsed("not svg").is_none(), "a failure is cached too");
+    }
+}
+
+#[cfg(all(test, not(feature = "slug")))]
+mod no_slug_tests {
+    use mikui_core::components::icon::fixture::{icon_fixture_tree, status_icon_fixture_tree};
+    use mikui_runtime::NodeKind;
+
+    use crate::theme::WgpuTheme;
+    use crate::types::{Primitive, Quad, Size};
+    use crate::walker::test_walk;
+
+    fn quads(out: &crate::walker::WalkOutput) -> Vec<&Quad> {
+        out.scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) => Some(q),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The Graphics half of acceptance 1 of #1200 without the vector lane:
+    /// each state of the shared status tree is a fully rounded quad filling
+    /// the icon's box in its theme token; the halo icon is a 9-pixel ring at
+    /// 35 % alpha behind the 6-pixel circle.
+    #[test]
+    fn acceptance_1_each_status_icon_state_is_a_rounded_quad_without_slug() {
+        let core = status_icon_fixture_tree();
+        let out = test_walk(&core);
+        let theme = WgpuTheme::default();
+        let ids: Vec<_> = core
+            .tree()
+            .nodes()
+            .filter(|n| matches!(n.kind, NodeKind::Icon(_)))
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(ids.len(), 5);
+        let rect_of = |id| {
+            out.layouts
+                .iter()
+                .find(|l| l.node == id)
+                .expect("icon is laid out")
+                .rect
+        };
+        let quads = quads(&out);
+        assert_eq!(quads.len(), 6, "four circles, then the halo's two");
+        let tokens = [
+            theme.tokens.success,
+            theme.tokens.warning,
+            theme.tokens.destructive,
+            theme.tokens.muted_foreground,
+        ];
+        for (index, token) in tokens.into_iter().enumerate() {
+            let quad = quads[index];
+            assert_eq!(quad.rect, rect_of(ids[index]), "state {index}");
+            assert_eq!(quad.rect.size, Size::new(6.0, 6.0));
+            assert_eq!(quad.fill, token, "state {index}");
+            assert_eq!(quad.corner_radii.top_left, 3.0);
+            assert!(quad.stroke.is_none());
+        }
+        let halo_rect = rect_of(ids[4]);
+        let (ring, circle) = (quads[4], quads[5]);
+        assert_eq!(ring.rect, halo_rect);
+        assert_eq!(ring.rect.size, Size::new(9.0, 9.0));
+        assert_eq!(ring.fill, theme.tokens.success.multiply_alpha(0.35));
+        assert_eq!(ring.corner_radii.top_left, 4.5);
+        assert_eq!(circle.rect.size, Size::new(6.0, 6.0));
+        assert_eq!(circle.fill, theme.tokens.success);
+        assert_eq!(
+            (circle.rect.origin.x, circle.rect.origin.y),
+            (halo_rect.origin.x + 1.5, halo_rect.origin.y + 1.5),
+            "the circle is centred in the ring"
+        );
+    }
+
+    #[test]
+    fn other_icons_still_draw_nothing_without_slug() {
+        let out = test_walk(&icon_fixture_tree());
+        assert!(quads(&out).is_empty());
     }
 }
