@@ -109,7 +109,7 @@ a. **No GPU type.** Once wgpu leaves `mikui-graphics`, the dependency graph
    can re-export a GPU type or pull in the GPU stack without the name
    appearing. After the split, a CI check also reads the resolved dependency
    tree of `mikui-graphics` (for example `cargo tree -p mikui-graphics -e
-   normal`, for each supported target and feature set) and fails if `wgpu` or
+   normal,build`, for each supported target and feature set) and fails if `wgpu` or
    any other GPU crate appears in it.
 
 b. **A `Scene` can be sent to another thread.** A compile-time assertion that
@@ -156,8 +156,10 @@ draws many frames, each into a fresh borrow of the host's command encoder and
 texture view, with one submission per frame. The trait must keep that, either
 with a frame target that carries a lifetime (for example
 `type Frame<'a>` and `fn draw<'a>(&mut self, scene: &Scene, frame: Self::Frame<'a>)`)
-or by keeping a separate embedded entry point on the wgpu backend crate. The
-sketch leaves the choice open.
+or with an embedded entry point of its own. The sketch leaves the choice open.
+Under either design the public `EmbeddedRenderer` entry point (`render_into`)
+stays, as ADR 0012 makes it permanent: a lifetime-aware `draw` may sit behind
+it, never replace it.
 
 The trait does not create windows, run an event loop or read input: those are
 the platform's ([ADR 0022](0022-application-core.md)). The sketch is
@@ -215,7 +217,13 @@ The renderers do not read the core `Icon`: `Icon::lower_to_tree` stores
 snapshot form) carries the SVG source text today. The later Icon change
 therefore also changes that payload and its snapshot representation to carry
 the parsed `mikui-vector` data, so the parsed data reaches both renderers
-through the shared tree.
+through the shared tree. Storing a parsed document in `IconProps` adds a
+`mikui-runtime` → `mikui-vector` edge, and `IconProps` and `NodeKind` derive
+`Eq`, `Serialize` and `Deserialize`, which the float-based vector document does
+not provide. The Icon change therefore chooses, and states, either a tree
+representation of its own for the parsed data or a revision of the vector and
+tree contracts, and it keeps the cross-binding snapshot parity of
+[ADR 0005](0005-mkui-runtime-portable-substrate.md).
 
 The built-in status icons (`Icon::status`, `Icon::status_with_halo`) have no
 application-supplied file: core builds them from embedded SVG strings today,
