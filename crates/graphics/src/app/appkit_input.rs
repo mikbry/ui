@@ -183,7 +183,7 @@ impl WgpuApp {
                     // the text-field and combobox paths handled above.
                     let previous = std::mem::replace(&mut self.shift_held, shift);
                     let _ = self.apply_focused_input_otp_key(key, text)
-                        || self.apply_focused_command_key(key, text)
+                        || self.apply_focused_command_key(key, text, repeat)
                         || self.apply_focused_context_menu_key(key, repeat)
                         || self.apply_focused_alert_dialog_key(key)
                         || self.apply_navigation_key(key)

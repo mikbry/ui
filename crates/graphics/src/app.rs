@@ -6715,7 +6715,12 @@ impl WgpuApp {
     /// field()` — a `Command`'s query box is a `Custom` leaf, not a
     /// `NodeKind::TextField`).
     #[cfg(not(target_arch = "wasm32"))]
-    fn apply_focused_command_key(&mut self, physical_key: PhysicalKey, text: Option<&str>) -> bool {
+    fn apply_focused_command_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        text: Option<&str>,
+        repeat: bool,
+    ) -> bool {
         use mikui_core::components::command::CommandKey;
 
         let Some(core) = self.core.as_ref() else {
@@ -6736,6 +6741,12 @@ impl WgpuApp {
         }
 
         if physical_key == PhysicalKey::Code(KeyCode::Enter) {
+            // #1203: a held Enter confirms once; OS key-repeat is
+            // swallowed (consumed, so it reaches no other handler).
+            // Arrows/Backspace/typing below stay repeatable.
+            if repeat {
+                return true;
+            }
             let core = Rc::clone(core);
             let outcome =
                 mikui_core::components::command::confirm_highlighted(core.borrow().tree(), id);
@@ -8154,8 +8165,11 @@ impl ApplicationHandler for WgpuApp {
                     // `ScrollArea` instead.
                     let changed = self
                         .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
-                        || self
-                            .apply_focused_command_key(event.physical_key, event.text.as_deref())
+                        || self.apply_focused_command_key(
+                            event.physical_key,
+                            event.text.as_deref(),
+                            event.repeat,
+                        )
                         || (!is_synthetic
                             && self
                                 .apply_focused_context_menu_key(event.physical_key, event.repeat))
@@ -18244,7 +18258,7 @@ mod tests {
         let id = command_query_node(&app);
         app.focused_node = Some(id);
 
-        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b"), false));
 
         let core_ref = app.core.as_ref().unwrap().borrow();
         let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
@@ -18290,7 +18304,7 @@ mod tests {
         assert!(app.hit_tests.iter().any(|h| h.node == apple_id));
         assert!(app.hit_tests.iter().any(|h| h.node == banana_id));
 
-        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b"), false));
         assert!(app.update_frame());
         assert!(
             !app.hit_tests.iter().any(|h| h.node == apple_id),
@@ -18298,7 +18312,7 @@ mod tests {
         );
         assert!(app.hit_tests.iter().any(|h| h.node == banana_id));
 
-        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Backspace), None));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Backspace), None, false));
         assert!(app.update_frame());
         assert!(
             app.hit_tests.iter().any(|h| h.node == apple_id),
@@ -18322,8 +18336,8 @@ mod tests {
         let id = command_query_node(&app);
         app.focused_node = Some(id);
 
-        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
-        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None, false));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None, false));
 
         assert_eq!(picked.get(), Some(1));
     }
@@ -18344,7 +18358,7 @@ mod tests {
         let id = command_query_node(&app);
         app.focused_node = Some(id);
 
-        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None, false));
 
         assert_eq!(picked.get(), Some(0));
     }
@@ -18791,7 +18805,7 @@ mod tests {
         };
         let idle_fill = fill_of(&app, banana_id);
 
-        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None, false));
         assert!(app.update_frame());
 
         let highlighted_fill = fill_of(&app, banana_id);
@@ -18816,7 +18830,7 @@ mod tests {
         app.focused_node = Some(id);
         app.ctrl_held = true;
 
-        assert!(!app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+        assert!(!app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b"), false));
 
         let core_ref = app.core.as_ref().unwrap().borrow();
         let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
@@ -20445,8 +20459,106 @@ mod tests {
         );
     }
 
+    /// Four-item Command fixture for the held-key tests; `on_select`
+    /// records the confirmed index.
+    fn command_with_four_items(picked: &Rc<Cell<Option<usize>>>) -> WgpuApp {
+        let picked_in = Rc::clone(picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana")
+                .item("Cherry")
+                .item("Damson")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.focused_node = Some(command_query_node(&app));
+        app
+    }
+
+    fn command_query_text(app: &WgpuApp) -> serde_json::Value {
+        let id = command_query_node(app);
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        props["query"].clone()
+    }
+
     #[test]
-    #[ignore = "fixed by #1203"]
+    fn command_held_arrow_down_moves_the_highlight_on_every_repeat() {
+        let picked = Rc::new(Cell::new(None));
+        let mut app = command_with_four_items(&picked);
+        let down = PhysicalKey::Code(KeyCode::ArrowDown);
+        // First press, then two OS key-repeat ticks.
+        for repeat in [false, true, true] {
+            assert!(app.apply_focused_command_key(down, None, repeat));
+            app.rebuild_scene_from_tree();
+        }
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None, false));
+        assert_eq!(picked.get(), Some(3), "each repeat must move one item");
+    }
+
+    #[test]
+    fn command_held_backspace_keeps_deleting_the_query() {
+        let picked = Rc::new(Cell::new(None));
+        let mut app = command_with_four_items(&picked);
+        for ch in ["a", "p"] {
+            assert!(app.apply_focused_command_key(
+                PhysicalKey::Code(KeyCode::KeyA),
+                Some(ch),
+                false
+            ));
+        }
+        assert_eq!(command_query_text(&app), serde_json::json!("ap"));
+        let backspace = PhysicalKey::Code(KeyCode::Backspace);
+        assert!(app.apply_focused_command_key(backspace, None, false));
+        assert_eq!(command_query_text(&app), serde_json::json!("a"));
+        assert!(app.apply_focused_command_key(backspace, None, true));
+        assert_eq!(command_query_text(&app), serde_json::json!(""));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn appkit_command_held_arrow_down_moves_the_highlight_on_every_repeat() {
+        let picked = Rc::new(Cell::new(None));
+        let mut app = command_with_four_items(&picked);
+        let down = PhysicalKey::Code(KeyCode::ArrowDown);
+        for repeat in [false, true, true] {
+            app.appkit_key(down, true, repeat, false);
+            app.rebuild_scene_from_tree();
+        }
+        app.appkit_key(PhysicalKey::Code(KeyCode::Enter), true, false, false);
+        assert_eq!(picked.get(), Some(3), "each repeat must move one item");
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn appkit_command_held_backspace_keeps_deleting_the_query() {
+        let picked = Rc::new(Cell::new(None));
+        let mut app = command_with_four_items(&picked);
+        for ch in ["a", "p"] {
+            let _ = app.appkit_key_text(
+                PhysicalKey::Code(KeyCode::KeyA),
+                true,
+                false,
+                false,
+                Some(ch),
+            );
+        }
+        assert_eq!(command_query_text(&app), serde_json::json!("ap"));
+        let backspace = PhysicalKey::Code(KeyCode::Backspace);
+        app.appkit_key(backspace, true, false, false);
+        assert_eq!(command_query_text(&app), serde_json::json!("a"));
+        app.appkit_key(backspace, true, true, false);
+        assert_eq!(command_query_text(&app), serde_json::json!(""));
+    }
+
+    /// Mirrors the winit branch of `window_event` call for call (`route_activation_key`
+    /// then `apply_focused_command_key`, both given `event.repeat`); a real
+    /// `winit::event::KeyEvent` cannot be built outside winit, so `window_event`
+    /// itself cannot be driven here.
+    #[test]
     fn command_enter_key_repeat_selects_once() {
         let count = Rc::new(Cell::new(0));
         let seen = count.clone();
@@ -20462,7 +20574,7 @@ mod tests {
             assert!(app
                 .route_activation_key(enter, true, repeat, false)
                 .is_none());
-            assert!(app.apply_focused_command_key(enter, None));
+            assert!(app.apply_focused_command_key(enter, None, repeat));
             app.rebuild_scene_from_tree();
         }
         assert_eq!(count.get(), 1);
@@ -20488,7 +20600,6 @@ mod tests {
 
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     #[test]
-    #[ignore = "fixed by #1203"]
     fn appkit_command_enter_key_repeat_selects_once() {
         let count = Rc::new(Cell::new(0));
         let seen = count.clone();
