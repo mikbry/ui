@@ -4617,6 +4617,48 @@ impl WgpuApp {
         self.activate_popover(id);
     }
 
+    /// The identity of the current tree, to tell whether a handler replaced it.
+    #[cfg(any(
+        all(target_os = "macos", feature = "appkit-host"),
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
+    fn tree_identity(&self) -> Option<std::sync::Weak<()>> {
+        self.core
+            .as_ref()
+            .map(|core| core.borrow().tree().identity())
+    }
+
+    /// What a native accessibility Press on `id` does after the button's own
+    /// handler ran. On the focused button it is Enter; elsewhere focus moves
+    /// as a click on `id` moves it. Then the same follow-up as both. `before` is
+    /// [`Self::tree_identity`] read before the handler. If the handler
+    /// replaced the tree, `id` may name another control in the new one, so
+    /// nothing more happens.
+    #[cfg(any(
+        all(target_os = "macos", feature = "appkit-host"),
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
+    fn finish_native_press(&mut self, id: NodeId, before: Option<std::sync::Weak<()>>) {
+        let same_tree = match (before, self.tree_identity()) {
+            (Some(before), Some(after)) => before.ptr_eq(&after),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_tree {
+            return;
+        }
+        if self.focused_node != Some(id) {
+            // Not Enter on the focused button: focus moves as a click on it.
+            self.sync_focused_node_on_click(Some(id));
+            self.handle_text_field_focus_click(Some(id));
+        }
+        self.finish_button_activation(id);
+    }
+
     /// Dismisses the activated item's menu and returns focus to its trigger.
     #[cfg(not(target_arch = "wasm32"))]
     fn close_context_menu_for_item(&mut self, button_id: NodeId) -> bool {

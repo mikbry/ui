@@ -71,9 +71,13 @@ fn presented_heading_preserves_level_and_source_without_actions() {
 }
 
 fn frame(owner: &mut Owner) -> NativeSnapshot {
+    frame_at(owner, SIZE)
+}
+
+fn frame_at(owner: &mut Owner, size: Surface) -> NativeSnapshot {
     let result = owner
         .turn(
-            SIZE,
+            size,
             || {},
             |_| {},
             |_| true,
@@ -708,11 +712,31 @@ enum Via {
 /// Focus the named button as a keyboard user would, then activate it by
 /// the given route. Returns the activated node.
 fn activate(owner: &mut Owner, name: &str, via: Via) -> NodeId {
-    let snapshot = frame(owner);
+    activate_at(owner, SIZE, name, None, via)
+}
+
+/// Like [`activate`] at `size`. With a `holder`, that button keeps keyboard
+/// focus before a Press or a click; Enter still starts on the target.
+fn activate_at(
+    owner: &mut Owner,
+    size: Surface,
+    name: &str,
+    holder: Option<&str>,
+    via: Via,
+) -> NodeId {
+    let snapshot = frame_at(owner, size);
     let native = find(&snapshot, name);
     let source = snapshot.get(native).unwrap().source.unwrap();
-    owner.app.borrow_mut().set_focused_node(Some(source));
-    frame(owner);
+    let focus = match (via, holder) {
+        (Via::Press | Via::Click, Some(holder)) => snapshot
+            .get(find(&snapshot, holder))
+            .unwrap()
+            .source
+            .unwrap(),
+        _ => source,
+    };
+    owner.app.borrow_mut().set_focused_node(Some(focus));
+    frame_at(owner, size);
     match via {
         Via::Press => {
             let target = provider(owner, native);
@@ -721,7 +745,7 @@ fn activate(owner: &mut Owner, name: &str, via: Via) -> NodeId {
                 target,
                 NativeAction::Press
             ));
-            frame(owner);
+            frame_at(owner, size);
         }
         Via::Enter => {
             let enter = crate::platform::PhysicalKey::Code(crate::platform::KeyCode::Enter);
@@ -751,8 +775,8 @@ fn activate(owner: &mut Owner, name: &str, via: Via) -> NodeId {
             assert!(app.handle_mouse_release(point));
         }
     }
-    frame(owner);
-    frame(owner);
+    frame_at(owner, size);
+    frame_at(owner, size);
     source
 }
 
@@ -782,6 +806,102 @@ fn press_enter_and_click_leave_the_sidebar_in_the_same_state_with_the_same_focus
         "{seen:?}: activating the trigger opens the sidebar"
     );
     assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
+}
+
+#[test]
+fn press_enter_and_click_on_a_desktop_sidebar_trigger_focus_it_even_when_another_button_held_focus()
+{
+    use mikui_core::components::{Button, View};
+    const DESKTOP: Surface = Surface {
+        width: 2400,
+        height: 1200,
+        dpi_scale: 2.0,
+    };
+    let mut seen = Vec::new();
+    for via in [Via::Press, Via::Enter, Via::Click] {
+        let app = crate::Mikui::new()
+            .unwrap()
+            .with_sidebar(
+                crate::sidebar::WgpuSidebar::new(
+                    "Navigation",
+                    View::new(),
+                    View::new().child(Button::new("Other").on_press(|| {})),
+                )
+                .default_open(false),
+            )
+            .into_app();
+        let mut owner = Owner::new(app).unwrap();
+        let trigger = activate_at(&mut owner, DESKTOP, "Show sidebar", Some("Other"), via);
+        let app = owner.app.borrow();
+        let sidebar = app.sidebar.as_ref().unwrap();
+        assert!(!sidebar.is_modal(), "{via:?}: a desktop sidebar is inline");
+        assert_eq!(
+            app.focused_node,
+            Some(trigger),
+            "{via:?} must leave focus on the trigger"
+        );
+        seen.push((sidebar.is_open(), app.focused_node));
+    }
+    assert!(
+        seen[0].0,
+        "{seen:?}: activating the trigger opens the sidebar"
+    );
+    assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
+}
+
+#[test]
+fn a_press_whose_handler_replaces_the_tree_does_not_act_on_the_new_tree() {
+    use mikui_core::components::{alert_dialog, AlertDialog};
+    fn trigger_of(tree: &AppTree) -> NodeId {
+        tree.nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"))
+            .unwrap()
+            .id
+    }
+    let shared: Rc<RefCell<Option<Rc<RefCell<Mikui>>>>> = Rc::default();
+    let slot = shared.clone();
+    let core = Mikui::new().child(AlertDialog::new("Delete").on_action(move || {
+        // Replace the view with another, already open, dialog.
+        let mut next = Mikui::new().child(AlertDialog::new("Delete"));
+        let trigger = trigger_of(next.tree());
+        assert!(alert_dialog::open_alert_dialog(next.tree_mut(), trigger));
+        *slot.borrow().as_ref().unwrap().borrow_mut() = next;
+    }));
+    let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let mut owner = Owner::new(app).unwrap();
+    let core = owner.app.borrow().core().unwrap().clone();
+    *shared.borrow_mut() = Some(core.clone());
+    frame(&mut owner);
+    let trigger = trigger_of(core.borrow().tree());
+    assert!(owner.app.borrow_mut().open_alert_dialog_if_trigger(trigger));
+    let snapshot = frame(&mut owner);
+    let action = alert_dialog::action_button_id(core.borrow().tree(), trigger).unwrap();
+    let native = snapshot
+        .iter()
+        .find(|node| node.source == Some(action))
+        .unwrap()
+        .id;
+    let before = core.borrow().tree().identity();
+    assert!(owner.inbox.lock().unwrap().enqueue(
+        &generation(&owner),
+        provider(&owner, native),
+        NativeAction::Press
+    ));
+    frame(&mut owner);
+    frame(&mut owner);
+    let tree = core.borrow();
+    let tree = tree.tree();
+    assert!(!before.ptr_eq(&tree.identity()), "the handler ran");
+    let replaced = trigger_of(tree);
+    assert_eq!(
+        alert_dialog::action_button_id(tree, replaced),
+        Some(action),
+        "the old id names the new dialog's action"
+    );
+    assert!(
+        alert_dialog::is_alert_dialog_open(tree, replaced),
+        "the old press must not close the new dialog"
+    );
 }
 
 #[test]

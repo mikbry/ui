@@ -361,12 +361,13 @@ impl Owner {
                     return;
                 };
                 let mut ctx = RuntimeCtx::default();
+                let tree = app.borrow().tree_identity();
                 // No app, tree, provider or inbox borrow across user code.
                 handler(&mut ctx);
                 drop(handler);
                 let mut app = app.borrow_mut();
                 app.finish_local_action(ctx);
-                app.finish_button_activation(id);
+                app.finish_native_press(id, tree);
             }
         }
     }

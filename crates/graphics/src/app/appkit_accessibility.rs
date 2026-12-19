@@ -487,9 +487,10 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             return app.activate_navigation_control(node);
         }
         Some(Dispatch::Press(node, handler)) => {
+            let tree = app.borrow().tree_identity();
             let ran = invoke_handler(app, handler);
             if ran {
-                app.borrow_mut().finish_button_activation(node);
+                app.borrow_mut().finish_native_press(node, tree);
             }
             return ran;
         }
@@ -2626,6 +2627,62 @@ mod tests {
             dialog
         ));
         assert_eq!(app.borrow().focused_node, Some(dialog));
+    }
+
+    #[test]
+    fn ax_press_whose_handler_replaces_the_tree_does_not_act_on_the_new_tree() {
+        use mikui_core::components::{alert_dialog, AlertDialog};
+        fn trigger_of(tree: &AppTree) -> NodeId {
+            tree.nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"))
+                .unwrap()
+                .id
+        }
+        let shared: Rc<RefCell<Option<Rc<RefCell<Mikui>>>>> = Rc::default();
+        let slot = shared.clone();
+        let core = Mikui::new().child(AlertDialog::new("Delete").on_action(move || {
+            // Replace the view with another, already open, dialog.
+            let mut next = Mikui::new().child(AlertDialog::new("Delete"));
+            let trigger = trigger_of(next.tree());
+            assert!(alert_dialog::open_alert_dialog(next.tree_mut(), trigger));
+            *slot.borrow().as_ref().unwrap().borrow_mut() = next;
+        }));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let core = app.borrow().core().unwrap().clone();
+        *shared.borrow_mut() = Some(core.clone());
+        let trigger = trigger_of(core.borrow().tree());
+        assert!(app.borrow_mut().open_alert_dialog_if_trigger(trigger));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let open = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let action = alert_dialog::action_button_id(core.borrow().tree(), trigger).unwrap();
+        let native = open
+            .nodes
+            .iter()
+            .find(|node| node.name.as_deref() == Some("Continue"))
+            .unwrap()
+            .id;
+        let resolved =
+            open.published
+                .resolve_action(&app.borrow(), native, AccessibilityAction::Press);
+        assert!(matches!(resolved, Some(Dispatch::Press(..))));
+        let before = core.borrow().tree().identity();
+        assert!(dispatch_action(&app, resolved));
+        let tree = core.borrow();
+        let tree = tree.tree();
+        assert!(!before.ptr_eq(&tree.identity()), "the handler ran");
+        let replaced = trigger_of(tree);
+        assert_eq!(
+            alert_dialog::action_button_id(tree, replaced),
+            Some(action),
+            "the old id names the new dialog's action"
+        );
+        assert!(
+            alert_dialog::is_alert_dialog_open(tree, replaced),
+            "the old press must not close the new dialog"
+        );
     }
 }
 
