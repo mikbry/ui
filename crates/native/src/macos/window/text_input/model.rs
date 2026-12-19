@@ -124,12 +124,21 @@ impl Editor {
         }
         self.state.text.replace_range(range.clone(), text);
         self.state.selection = range.start + relative.start..range.start + relative.end;
-        // Empty marked text ends the composition, like `unmarkText`.
+        // Empty marked text ends the composition. Nothing was committed, so
+        // the text from before the composition comes back, as on cancel:
+        // emptying a preedit typed over a selection must not delete it.
         let composing = next_marked
             .as_ref()
             .is_some_and(|marked| !marked.is_empty());
-        self.state.marked = next_marked.filter(|_| composing);
-        if !composing {
+        if selected.is_some() && !composing {
+            if let Some(before) = self.before_mark.take() {
+                self.state = before;
+            }
+            self.state.marked = None;
+            return Some(());
+        }
+        self.state.marked = next_marked;
+        if selected.is_none() {
             self.before_mark = None;
         }
         Some(())
@@ -202,11 +211,11 @@ mod tests {
         editor
             .replace("", Some(NsRange::new(0, 0)), NsRange::NONE)
             .unwrap();
-        assert_eq!(editor.state.marked, None);
-        assert_eq!(editor.state.text, "a中");
+        // Emptying the preedit typed over the selection ends the composition
+        // and brings the selected text back: nothing is lost.
+        assert_eq!(editor.state, original);
         assert_eq!(editor.unmark(), None);
         assert_eq!(editor.cancel(), None);
-        editor.state = original.clone();
 
         editor.replace("漢", None, NsRange::new(1, 2)).unwrap();
         assert_eq!(editor.state.text, "a漢中");
@@ -230,7 +239,39 @@ mod tests {
             .unwrap();
         assert_eq!(editor.state.marked, None);
         assert_eq!(editor.state.text, "ab");
+        assert_eq!(editor.state.selection, 2..2);
         assert_eq!(editor.unmark(), None);
+    }
+
+    #[test]
+    fn emptying_a_preedit_typed_over_a_selection_keeps_the_selected_text() {
+        let original = AppKitTextState {
+            text: "a😀中".into(),
+            selection: 1..5,
+            marked: None,
+        };
+        let mut editor = Editor::new(original.clone());
+        editor
+            .replace("k", Some(NsRange::new(1, 0)), NsRange::NONE)
+            .unwrap();
+        assert_eq!(editor.state.text, "ak中");
+        assert_eq!(editor.state.marked, Some(1..2));
+        editor
+            .replace("", Some(NsRange::new(0, 0)), NsRange::NONE)
+            .unwrap();
+        assert_eq!(editor.state, original);
+        assert_eq!(editor.cancel(), None);
+        // A shortened but non-empty preedit stays a composition.
+        editor
+            .replace("ka", Some(NsRange::new(2, 0)), NsRange::NONE)
+            .unwrap();
+        editor
+            .replace("k", Some(NsRange::new(1, 0)), NsRange::NONE)
+            .unwrap();
+        assert_eq!(editor.state.text, "ak中");
+        assert_eq!(editor.state.marked, Some(1..2));
+        editor.cancel().unwrap();
+        assert_eq!(editor.state, original);
     }
 
     #[test]
