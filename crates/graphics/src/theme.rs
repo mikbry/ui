@@ -114,7 +114,9 @@ pub(crate) fn resolve_border_tokens(
 /// `WgpuApp` paints these, and it always renders in `BlendSpace::Linear` (its
 /// `WalkOptions::blend_space`), so that space is real here, not a guess;
 /// `backdrop` is the app's own walk root (`WgpuApp::chrome_backdrop`) (#1240).
-#[cfg(not(target_arch = "wasm32"))]
+/// Gated on `native_shell` like its only callers: a build without the
+/// retained shell (an embedder such as `host-embed-bevy`) has none.
+#[cfg(any(native_shell, test))]
 pub(crate) fn resolve_border_tokens_native(
     scene: &mut crate::types::Scene,
     from: usize,
