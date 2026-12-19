@@ -152,6 +152,10 @@ mod slider_chrome_tests;
 #[path = "app_hit_transform_tests.rs"]
 mod hit_transform_tests;
 
+// #1206: select-all follows the logical key and the host's chord.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod select_all_tests;
+
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[path = "macos_ime.rs"]
 mod macos_ime;
@@ -2460,9 +2464,11 @@ impl WgpuApp {
 
     /// Command-C, X, V and A on the owned AppKit host, through the same
     /// clipboard and select-all paths as the winit shell's Ctrl/Cmd chords,
-    /// and the Command or Control+B sidebar shortcut.
+    /// and the Command or Control+B sidebar shortcut. `shortcut_text` is the
+    /// layout's character for the key (the snapshot's
+    /// `charactersIgnoringModifiers`), which select-all reads (#1206).
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-    fn appkit_shortcut_key(&mut self, code: u16, chord: AppKitChord) {
+    fn appkit_shortcut_key(&mut self, code: u16, chord: AppKitChord, shortcut_text: Option<&str>) {
         // A live composition owns the keyboard until it commits.
         if self.preedit.is_some() {
             return;
@@ -2476,15 +2482,27 @@ impl WgpuApp {
             std::mem::replace(&mut self.shift_held, chord.shift),
             std::mem::replace(&mut self.alt_held, chord.option),
         );
+        // The key's logical identity is the layout's character, so the
+        // labelled A selects all on AZERTY and the physical A key does not.
+        // Without an ASCII one (a non-Latin layout such as Russian reports
+        // its own letter), the physical A key stands for the letter.
+        let logical = match shortcut_text.filter(|text| text.is_ascii()) {
+            Some(text) => Some(Key::Character(text.into())),
+            None => (key == PhysicalKey::Code(KeyCode::KeyA)).then(|| Key::Character("a".into())),
+        };
         match key {
-            PhysicalKey::Code(KeyCode::KeyA) if chord.command => {
-                // Select-all is Ctrl+A in the shared editors; Command is its
-                // macOS spelling.
-                let ctrl = std::mem::replace(&mut self.ctrl_held, true);
-                let _ = self.apply_focused_text_field_key(key, None)
-                    || self.apply_focused_textarea_key(key, None);
-                self.ctrl_held = ctrl;
+            _ if logical
+                .as_ref()
+                .is_some_and(|logical| self.is_select_all_shortcut(logical)) =>
+            {
+                // The same select-all function as the winit shell.
+                let logical = logical.as_ref();
+                let _ = self.apply_focused_text_field_logical_key(key, logical, None)
+                    || self.apply_focused_textarea_logical_key(key, logical, None)
+                    || self.apply_focused_command_logical_key(key, logical, None, false);
             }
+            // Copy, cut, paste and the sidebar shortcut still match the
+            // physical key.
             PhysicalKey::Code(code @ (KeyCode::KeyC | KeyCode::KeyX | KeyCode::KeyV))
                 if chord.command =>
             {
@@ -2520,6 +2538,7 @@ impl WgpuApp {
                 command: true,
                 ..Default::default()
             },
+            None,
         );
     }
 
@@ -2580,6 +2599,7 @@ impl WgpuApp {
                         shift: modifiers.shift(),
                         option: modifiers.option(),
                     },
+                    snapshot.shortcut_text(),
                 )
             }
             AppKitInput::Key {
@@ -6569,9 +6589,26 @@ impl WgpuApp {
     /// [`mikui_core::platform::PlatformHost`]'s module doc, for why.
     /// The native event loop delivers composition separately through `WindowEvent::Ime`.
     #[cfg(not(target_arch = "wasm32"))]
+    // The no-logical-key form is used by the AppKit host and the tests only.
+    #[cfg_attr(
+        not(any(test, all(target_os = "macos", feature = "appkit-host"))),
+        allow(dead_code)
+    )]
     fn apply_focused_text_field_key(
         &mut self,
         physical_key: PhysicalKey,
+        text: Option<&str>,
+    ) -> bool {
+        self.apply_focused_text_field_logical_key(physical_key, None, text)
+    }
+
+    /// [`Self::apply_focused_text_field_key`] with the key's logical
+    /// identity, which select-all reads (#1206).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_text_field_logical_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        logical_key: Option<&Key>,
         text: Option<&str>,
     ) -> bool {
         let Some(core) = self.core.as_ref() else {
@@ -6599,7 +6636,9 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::End) => state.move_end(extend),
             PhysicalKey::Code(KeyCode::Backspace) => state.backspace(),
             PhysicalKey::Code(KeyCode::Delete) => state.delete(),
-            PhysicalKey::Code(KeyCode::KeyA) if self.ctrl_held => state.select_all(),
+            _ if logical_key.is_some_and(|key| self.is_select_all_shortcut(key)) => {
+                state.select_all()
+            }
             // #329: a Ctrl/Cmd-held key with no assigned shortcut above
             // must be a no-op, not fall through to insertion. Without
             // this guard, e.g. Ctrl+C still carries composed text "c"
@@ -6825,9 +6864,27 @@ impl WgpuApp {
     /// field()` — a `Command`'s query box is a `Custom` leaf, not a
     /// `NodeKind::TextField`).
     #[cfg(not(target_arch = "wasm32"))]
+    // The no-logical-key form is used by the AppKit host and the tests only.
+    #[cfg_attr(
+        not(any(test, all(target_os = "macos", feature = "appkit-host"))),
+        allow(dead_code)
+    )]
     fn apply_focused_command_key(
         &mut self,
         physical_key: PhysicalKey,
+        text: Option<&str>,
+        repeat: bool,
+    ) -> bool {
+        self.apply_focused_command_logical_key(physical_key, None, text, repeat)
+    }
+
+    /// [`Self::apply_focused_command_key`] with the key's logical
+    /// identity, which select-all reads (#1206).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_command_logical_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        logical_key: Option<&Key>,
         text: Option<&str>,
         repeat: bool,
     ) -> bool {
@@ -6879,7 +6936,9 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::End) => CommandKey::MoveEnd(extend),
             PhysicalKey::Code(KeyCode::Backspace) => CommandKey::Backspace,
             PhysicalKey::Code(KeyCode::Delete) => CommandKey::Delete,
-            PhysicalKey::Code(KeyCode::KeyA) if self.ctrl_held => CommandKey::SelectAll,
+            _ if logical_key.is_some_and(|key| self.is_select_all_shortcut(key)) => {
+                CommandKey::SelectAll
+            }
             // #329, same guard as `apply_focused_text_field_key`'s own.
             _ if self.ctrl_held || self.cmd_held => return false,
             _ => match text {
@@ -7073,9 +7132,26 @@ impl WgpuApp {
     /// hand-rolled direct prop write), and `Enter` inserts a line break
     /// rather than falling through as an unhandled control character.
     #[cfg(not(target_arch = "wasm32"))]
+    // The no-logical-key form is used by the AppKit host and the tests only.
+    #[cfg_attr(
+        not(any(test, all(target_os = "macos", feature = "appkit-host"))),
+        allow(dead_code)
+    )]
     fn apply_focused_textarea_key(
         &mut self,
         physical_key: PhysicalKey,
+        text: Option<&str>,
+    ) -> bool {
+        self.apply_focused_textarea_logical_key(physical_key, None, text)
+    }
+
+    /// [`Self::apply_focused_textarea_key`] with the key's logical
+    /// identity, which select-all reads (#1206).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_textarea_logical_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        logical_key: Option<&Key>,
         text: Option<&str>,
     ) -> bool {
         let Some(core) = self.core.as_ref() else {
@@ -7130,7 +7206,9 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Backspace) => state.backspace(),
             PhysicalKey::Code(KeyCode::Delete) => state.delete(),
             PhysicalKey::Code(KeyCode::Enter) => state.insert_newline(),
-            PhysicalKey::Code(KeyCode::KeyA) if self.ctrl_held => state.select_all(),
+            _ if logical_key.is_some_and(|key| self.is_select_all_shortcut(key)) => {
+                state.select_all()
+            }
             _ if self.ctrl_held || self.cmd_held => return false,
             _ => match text {
                 Some(text) if !text.is_empty() && !text.chars().any(|c| c.is_control()) => {
@@ -7145,6 +7223,31 @@ impl WgpuApp {
         });
         self.restart_caret_blink();
         true
+    }
+
+    /// The one select-all chord (#1206), read by the text field, textarea
+    /// and command query: the logical character `a` (any case, so Shift
+    /// is harmless) with the host's select-all modifier held — Command on
+    /// macOS, Control elsewhere. The other modifier must not be held, so
+    /// Ctrl+A on macOS and Super+A elsewhere stay unassigned shortcuts
+    /// (the #329 guard). Reading the logical key keeps it on the labelled
+    /// key on non-QWERTY layouts.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_select_all_shortcut(&self, logical_key: &Key) -> bool {
+        let Key::Character(ch) = logical_key else {
+            return false;
+        };
+        if !ch.eq_ignore_ascii_case("a") {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.cmd_held && !self.ctrl_held
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.ctrl_held && !self.cmd_held
+        }
     }
 
     /// Ctrl/Cmd+C's and +X's shared read-only half (#447): read the
@@ -8275,8 +8378,9 @@ impl ApplicationHandler for WgpuApp {
                     // `ScrollArea` instead.
                     let changed = self
                         .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
-                        || self.apply_focused_command_key(
+                        || self.apply_focused_command_logical_key(
                             event.physical_key,
+                            Some(&event.logical_key),
                             event.text.as_deref(),
                             event.repeat,
                         )
@@ -8287,12 +8391,16 @@ impl ApplicationHandler for WgpuApp {
                         || self.combobox_key(event.physical_key, event.repeat, is_synthetic)
                         || (!is_synthetic && self.apply_navigation_key(event.physical_key))
                         || self.apply_focused_disclosure_key(event.physical_key, event.repeat)
-                        || self.apply_focused_text_field_key(
+                        || self.apply_focused_text_field_logical_key(
                             event.physical_key,
+                            Some(&event.logical_key),
                             event.text.as_deref(),
                         )
-                        || self
-                            .apply_focused_textarea_key(event.physical_key, event.text.as_deref())
+                        || self.apply_focused_textarea_logical_key(
+                            event.physical_key,
+                            Some(&event.logical_key),
+                            event.text.as_deref(),
+                        )
                         || (!is_synthetic && self.apply_slider_key(event.physical_key))
                         || self.apply_custom_control_key_down(event.physical_key, event.repeat)
                         || self.apply_key_to_scroll_area(event.physical_key);
@@ -17907,9 +18015,13 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
         app.handle_text_field_focus_click(Some(field));
-        app.ctrl_held = true;
+        hold_select_all_modifier(&mut app, true);
 
-        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
+        assert!(app.apply_focused_text_field_logical_key(
+            PhysicalKey::Code(KeyCode::KeyA),
+            Some(&Key::Character("a".into())),
+            Some("a")
+        ));
         assert!(!app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyC), Some("c")));
 
         let core = app.core.as_ref().unwrap().borrow();
@@ -18055,9 +18167,27 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn select_all_via_ctrl_a(app: &mut WgpuApp) {
-        app.ctrl_held = true;
-        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
-        app.ctrl_held = false;
+        hold_select_all_modifier(app, true);
+        assert!(app.apply_focused_text_field_logical_key(
+            PhysicalKey::Code(KeyCode::KeyA),
+            Some(&Key::Character("a".into())),
+            Some("a")
+        ));
+        hold_select_all_modifier(app, false);
+    }
+
+    /// Hold (or release) the host's select-all modifier: Command on macOS,
+    /// Control elsewhere (#1206).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hold_select_all_modifier(app: &mut WgpuApp, held: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            app.cmd_held = held;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            app.ctrl_held = held;
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -19023,9 +19153,13 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn select_all_textarea_via_ctrl_a(app: &mut WgpuApp) {
-        app.ctrl_held = true;
-        assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
-        app.ctrl_held = false;
+        hold_select_all_modifier(app, true);
+        assert!(app.apply_focused_textarea_logical_key(
+            PhysicalKey::Code(KeyCode::KeyA),
+            Some(&Key::Character("a".into())),
+            Some("a")
+        ));
+        hold_select_all_modifier(app, false);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -20692,8 +20826,10 @@ mod tests {
         assert_eq!(count.get(), 1);
     }
 
+    // Cmd is the select-all chord on macOS only; elsewhere Ctrl+A is covered
+    // by `select_all_tests`.
+    #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "fixed by #1206"]
     fn winit_cmd_a_selects_all_in_text_field() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::TextField::new("hi"));
@@ -20705,8 +20841,22 @@ mod tests {
             .try_clipboard_shortcut(&Key::Character("a".into()))
             .is_none());
         assert!(
-            app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")),
+            app.apply_focused_text_field_logical_key(
+                PhysicalKey::Code(KeyCode::KeyA),
+                Some(&Key::Character("a".into())),
+                Some("a")
+            ),
             "winit Cmd+A ignored"
+        );
+        let core = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core.tree().get(id).unwrap().kind else {
+            panic!("text field expected");
+        };
+        assert_eq!(f.value, "hi", "select-all must not edit the value");
+        assert_eq!(
+            (f.anchor, f.caret),
+            (Some(0), 2),
+            "Cmd+A selects the whole value"
         );
     }
 
