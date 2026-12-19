@@ -3361,8 +3361,10 @@ dependencies = [
  "mikui-core",
  "mikui-graphics",
  "mikui-runtime",
+ "png 0.17.16",
  "shadcn-parity",
  "showcase-common",
+ "wgpu",
  "winit",
 ]
 

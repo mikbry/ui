@@ -439,3 +439,81 @@ fn losing_the_key_window_cancels_an_appkit_divider_drag() {
     app.reset_resizable_input();
     assert!(app.resizable_input.press.is_none());
 }
+
+/// #1240: the public `WgpuResizable::paint` draws the raw `--border` token
+/// for an embedder's own target. The walker's call site knows its target: it
+/// keeps the token on `SrgbDirect` and solves it on `Linear`.
+#[test]
+fn divider_is_the_raw_token_on_srgb_direct_and_solved_on_linear() {
+    use crate::components::BlendSpace;
+    use crate::types::Primitive;
+
+    let theme = WgpuTheme::dark();
+    let token = theme.tokens.border;
+    assert!(token.a < 1.0, "the dark divider token is translucent");
+    let dividers = |scene: &Scene| -> Vec<Color> {
+        scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.stroke.is_none() && q.fill.with_alpha(token.a) == token => {
+                    Some(q.fill)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let limits = PanelLimits {
+        min: 20.0,
+        max: 75.0,
+    };
+    let mut split = crate::components::WgpuResizable::<u8>::new(
+        Resizable::new(ResizableOrientation::Horizontal, 40.0, limits, limits).unwrap(),
+        false,
+    );
+    let bounds = Rect::new(Point::new(0.0, 0.0), crate::types::Size::new(224.0, 100.0));
+    split.set_bounds(bounds, bounds);
+    let mut scene = Scene::new(bounds.size);
+    split.paint(&mut scene, &theme, |_, _, _| {});
+    assert_eq!(dividers(&scene), [token], "public paint keeps the token");
+
+    let (mut app, _, _, [first, _]) = fixture(false);
+    app.apply_theme(theme);
+    assert!(app.update_frame());
+    let walk = |space: BlendSpace| -> Vec<Color> {
+        let core = app.core().unwrap().borrow();
+        let options = crate::walker::WalkOptions {
+            viewport: app.scene.viewport,
+            theme,
+            text_system: app.text_system.as_ref(),
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: space,
+        };
+        let out =
+            crate::walk_app_tree(core.tree(), app.registry.as_ref().unwrap(), &options).unwrap();
+        assert!(out.layouts.iter().any(|layout| layout.node == first));
+        dividers(&out.scene)
+    };
+
+    let srgb = walk(BlendSpace::SrgbDirect);
+    assert_eq!(srgb, [token, token], "SrgbDirect keeps the CSS alpha");
+
+    let solved = crate::theme::stroke_for_blend_space(
+        token,
+        Color::TRANSPARENT,
+        crate::walker::seed_ambient_background(&theme, None),
+        BlendSpace::Linear,
+    );
+    assert!(solved.a < token.a, "Linear solves the 10% border down");
+    assert_eq!(walk(BlendSpace::Linear), [solved, solved]);
+}

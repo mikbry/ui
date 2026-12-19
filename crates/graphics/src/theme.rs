@@ -33,6 +33,106 @@ pub(crate) fn css_neutral_fill(fill: Color, backdrop: Color, space: BlendSpace) 
     }
 }
 
+/// A translucent stroke (a CSS border) resolved for its actual target. CSS
+/// paints a border over the element's own background, so the backdrop the
+/// alpha is solved against is `fill` composited over `backdrop` in sRGB, the
+/// way a browser does (#1240). A `BlendSpace::SrgbDirect` target keeps the CSS
+/// alpha; an opaque stroke is unchanged on either target.
+///
+/// The solve assumes what sits under the border is opaque. When `fill` over
+/// `backdrop` is not (a transparent window clears to alpha 0 and shows the
+/// desktop or a blur through), the real pixel under the border is unknown,
+/// and solving against the composite's colour alone would thin a 10% border
+/// to about 1%; the stroke keeps the token alpha instead.
+pub(crate) fn stroke_for_blend_space(
+    stroke: Color,
+    fill: Color,
+    backdrop: Color,
+    space: BlendSpace,
+) -> Color {
+    let under = fill.a + backdrop.a * (1.0 - fill.a);
+    if under < 1.0 - 1.0 / 512.0 {
+        return stroke;
+    }
+    css_neutral_fill(stroke, srgb_over(fill, backdrop), space)
+}
+
+/// Resolves the translucent `border`/`card_border` tokens on the primitives a
+/// component painter pushed since `from` (#1240), for painters that take only
+/// a theme and so cannot resolve their own chrome against a blend space. A
+/// stroke is solved against its own quad's fill over `backdrop`; a divider
+/// fill (a quad or path filled with the token) is solved against `backdrop`
+/// alone. The range is the painter's own output, so no other primitive is
+/// touched. A no-op on `SrgbDirect` and for opaque tokens (light theme).
+pub(crate) fn resolve_border_tokens(
+    scene: &mut crate::types::Scene,
+    from: usize,
+    theme: &WgpuTheme,
+    backdrop: Color,
+    space: BlendSpace,
+) {
+    let tokens = [theme.tokens.border, theme.tokens.card_border];
+    if space == BlendSpace::SrgbDirect || tokens.iter().all(|t| t.a >= 1.0) {
+        return;
+    }
+    let is_token = |c: Color| tokens.contains(&c);
+    let solve = |c: Color, fill: Color| stroke_for_blend_space(c, fill, backdrop, space);
+    for primitive in scene.primitives.iter_mut().skip(from) {
+        match primitive {
+            crate::types::Primitive::Quad(q) => {
+                let fill = q.fill;
+                if let Some(stroke) = q.stroke.as_mut().filter(|s| is_token(s.color)) {
+                    stroke.color = solve(stroke.color, fill);
+                } else if q.stroke.is_none() && is_token(q.fill) {
+                    q.fill = solve(q.fill, Color::TRANSPARENT);
+                }
+            }
+            #[cfg(feature = "slug")]
+            crate::types::Primitive::VectorPathWithBorder {
+                fill, border_color, ..
+            } if is_token(*border_color) => {
+                let under = fill.fill_color.unwrap_or(Color::TRANSPARENT);
+                *border_color = solve(*border_color, under);
+            }
+            #[cfg(feature = "slug")]
+            crate::types::Primitive::VectorPath(path) => {
+                let fill = path.fill_color.unwrap_or(Color::TRANSPARENT);
+                if path.stroke.is_some() && is_token(path.stroke_color) {
+                    path.stroke_color = solve(path.stroke_color, fill);
+                }
+                if path.stroke.is_none() && path.fill_color.is_some_and(is_token) {
+                    path.fill_color = Some(solve(fill, Color::TRANSPARENT));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// [`resolve_border_tokens`] for chrome `WgpuApp` paints after the walk
+/// (menus, the combobox popup, toasts), with no walk context in scope. Only
+/// `WgpuApp` paints these, and it always renders in `BlendSpace::Linear` (its
+/// `WalkOptions::blend_space`), so that space is real here, not a guess;
+/// `backdrop` is the app's own walk root (`WgpuApp::chrome_backdrop`) (#1240).
+/// Gated on `native_shell` like its only callers: a build without the
+/// retained shell (an embedder such as `host-embed-bevy`) has none.
+#[cfg(any(native_shell, test))]
+pub(crate) fn resolve_border_tokens_native(
+    scene: &mut crate::types::Scene,
+    from: usize,
+    theme: &WgpuTheme,
+    backdrop: Color,
+) {
+    resolve_border_tokens(scene, from, theme, backdrop, BlendSpace::Linear);
+}
+
+/// `fg` over `bg` blended directly on the sRGB-encoded channels at `fg.a`,
+/// returned opaque: the CSS composite.
+fn srgb_over(fg: Color, bg: Color) -> Color {
+    let mix = |f: f32, b: f32| f * fg.a + b * (1.0 - fg.a);
+    Color::rgba(mix(fg.r, bg.r), mix(fg.g, bg.g), mix(fg.b, bg.b), 1.0)
+}
+
 /// Converts a [`mikui_style::Oklch`] catalog value into this renderer's own
 /// sRGB-perceptual [`Color`] — oklch -> OKLab -> linear sRGB (Björn
 /// Ottosson's matrices) -> gamma-encoded sRGB via [`linear_to_srgb`].
@@ -201,7 +301,7 @@ mod oklch_to_color_tests {
             (
                 "border",
                 t.border,
-                crate::types::Color::rgba(1.0, 1.0, 1.0, 0.16),
+                crate::types::Color::rgba(1.0, 1.0, 1.0, 0.10),
             ),
             (
                 "destructive",
@@ -216,7 +316,7 @@ mod oklch_to_color_tests {
             (
                 "secondary_foreground",
                 t.secondary_foreground,
-                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 0.96),
+                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 1.0),
             ),
             (
                 "accent",
@@ -226,7 +326,7 @@ mod oklch_to_color_tests {
             (
                 "accent_foreground",
                 t.accent_foreground,
-                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 0.96),
+                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 1.0),
             ),
             (
                 "card_fill",
@@ -1496,32 +1596,38 @@ impl WgpuTheme {
             // HUD-style overlay-panel translucency, not shadcn's opaque 1.0).
             surface,
             surface_foreground: oklch_to_color(colors.foreground),
-            // --border: alpha kept at this backend's own 0.16, not the
-            // catalog's literal 10% (a pre-#366 choice preserved verbatim).
-            border: oklch_to_color(colors.border).with_alpha(0.16),
+            // --border: the catalog's own 10%. This is the CSS value; a
+            // `BlendSpace::Linear` paint site corrects it against its real
+            // backdrop (`stroke_for_blend_space`) instead of baking a linear
+            // alpha in here, because the web canvas draws on
+            // `BlendSpace::SrgbDirect` and needs the CSS value (#1240).
+            border: oklch_to_color(colors.border),
             // --destructive: alpha kept at this backend's own 0.92.
             destructive: oklch_to_color(colors.destructive).with_alpha(0.92),
             // shadcn's Button destructive variant hardcodes its label to
             // `text-white` (no `--destructive-foreground` CSS variable in
             // the pinned theme) — matched literally here, same on `light()`.
             destructive_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
-            // --secondary: alpha kept at this backend's own 0.96.
+            // --secondary: alpha kept at this backend's own 0.96. The label
+            // is text, so it keeps the catalog's own alpha (#1240).
             secondary: oklch_to_color(colors.secondary).with_alpha(0.96),
-            secondary_foreground: oklch_to_color(colors.secondary_foreground).with_alpha(0.96),
+            secondary_foreground: oklch_to_color(colors.secondary_foreground),
             // #509: pinned dark `--accent`/`--accent-foreground` are the
             // exact same oklch numbers as `--secondary`/
             // `--secondary-foreground` (tokens.css's `.dark` block) — not
             // derived from them at resolve time, just the same catalog
             // values converted independently. Alpha kept at 0.96 too.
             accent: oklch_to_color(colors.accent).with_alpha(0.96),
-            accent_foreground: oklch_to_color(colors.accent_foreground).with_alpha(0.96),
+            accent_foreground: oklch_to_color(colors.accent_foreground),
             success: Color::rgba(0.36, 0.74, 0.45, 0.96),
             success_foreground: Color::rgba(0.05, 0.18, 0.09, 1.0),
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
             // --card: alpha kept at this backend's own 0.92.
             card_fill: oklch_to_color(colors.card).with_alpha(0.92),
-            card_border: Color::rgba(1.0, 1.0, 1.0, 0.08),
+            // --border (#1240): the card edge is the shared border token, not a
+            // hand literal; its 10% alpha is corrected at the paint site.
+            card_border: oklch_to_color(colors.border),
             body_foreground: oklch_to_color(colors.foreground),
             // #522: equals `primary`/`primary_foreground` — real shadcn
             // dark-mode `bg-primary`/`text-primary-foreground`.
@@ -1616,7 +1722,9 @@ impl WgpuTheme {
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
             card_fill: oklch_to_color(colors.card),
-            card_border: Color::rgba(0.0, 0.0, 0.0, 0.12),
+            // --border (#1240): opaque in the light palette. The old
+            // `rgba(0,0,0,0.12)` literal blended in linear light to #f1f1f1.
+            card_border: oklch_to_color(colors.border),
             body_foreground: surface_foreground,
             // #522: equals `primary`/`primary_foreground` — real shadcn
             // light-mode `bg-primary`/`text-primary-foreground` (a
@@ -1711,7 +1819,9 @@ impl WgpuTheme {
             font: FontFaceId(0),
             font_size_px: BODY_TEXT.font_size_px,
             line_height_px: BODY_TEXT.line_height_px,
-            color: self.tokens.body_foreground.with_alpha(0.92),
+            // The token's own alpha (#1240): a 0.92 multiplier on top blends
+            // in linear light on a native target (`#0a0a0a` -> `#515151`).
+            color: self.tokens.body_foreground,
             align: TextAlign::Start,
             weight: FontWeight::Regular,
         }
@@ -2324,7 +2434,18 @@ impl WgpuTheme {
                 // real `Input` is `border-input`, a distinct (slightly
                 // stronger) token from the generic `border`, at full
                 // opacity rather than a further-dampened hairline.
-                stroke: self.tokens.input,
+                //
+                // #1240: CSS paints this border over the input's own tinted
+                // fill, so a translucent `--input` is solved against that
+                // fill composited on `backdrop`, not on `backdrop` alone.
+                stroke: stroke_for_blend_space(
+                    self.tokens.input,
+                    self.tokens
+                        .input
+                        .with_alpha(idle_fill_css_alpha * self.tokens.input_idle_fill_opacity),
+                    backdrop,
+                    blend_space,
+                ),
                 // #503: see the `active` branch's comment above.
                 text_color: self.tokens.surface_foreground.with_alpha(1.0),
                 text_style,
@@ -2351,7 +2472,14 @@ impl WgpuTheme {
     /// — same "new method, not a changed signature" shape as
     /// [`Self::input_invalid`] below.
     pub fn input(&self, active: bool) -> InputStyle {
-        self.input_and_blend_space(active, BlendSpace::Linear, self.tokens.surface)
+        // #1240: a normal window clears to `surface` forced opaque
+        // (`WgpuApp::clear_color_for_theme(false)`); the token's own alpha
+        // (0.9 in dark) is not what sits under the input.
+        self.input_and_blend_space(
+            active,
+            BlendSpace::Linear,
+            self.tokens.surface.with_alpha(1.0),
+        )
     }
 
     /// [`Self::input`], but resolving the idle fill's alpha for the actual
@@ -2397,7 +2525,8 @@ impl WgpuTheme {
             active,
             viewport_width,
             BlendSpace::Linear,
-            self.tokens.surface,
+            // #1240: the opaque clear colour, as in [`Self::input`].
+            self.tokens.surface.with_alpha(1.0),
         )
     }
 
@@ -2454,7 +2583,8 @@ impl WgpuTheme {
             active,
             viewport_width,
             BlendSpace::Linear,
-            self.tokens.surface,
+            // #1240: the opaque clear colour, as in [`Self::input`].
+            self.tokens.surface.with_alpha(1.0),
         )
     }
 
@@ -2985,11 +3115,11 @@ impl WgpuTheme {
             },
             TextVariant::Body => self.body_style(),
             TextVariant::Muted => TextStyle {
-                color: self.tokens.body_foreground.with_alpha(0.72),
+                color: self.tokens.muted_foreground,
                 ..self.body_style()
             },
             TextVariant::Caption => TextStyle {
-                color: self.tokens.body_foreground.with_alpha(0.65),
+                color: self.tokens.muted_foreground,
                 font_size_px: 10.0,
                 line_height_px: 12.0,
                 align: TextAlign::End,
@@ -3019,6 +3149,253 @@ impl WgpuTheme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1240: the resolved text and border colours of both presets are the
+    /// `mikui-style` tokens converted with `oklch_to_color`, not hand
+    /// literals and not the token at an extra alpha.
+    #[test]
+    fn text_and_border_colours_come_from_the_mikui_style_tokens() {
+        for (name, theme, colors) in [
+            ("light", WgpuTheme::light(), ColorTokens::light()),
+            ("dark", WgpuTheme::dark(), ColorTokens::dark()),
+        ] {
+            let t = theme.tokens;
+            let token = |o: Oklch| oklch_to_color(o);
+            assert_eq!(
+                theme.body_style().color,
+                token(colors.foreground),
+                "{name} body"
+            );
+            assert_eq!(
+                theme.title_style().color,
+                token(colors.foreground),
+                "{name} title"
+            );
+            assert_eq!(
+                theme.text_style(TextVariant::Muted).color,
+                token(colors.muted_foreground),
+                "{name} muted"
+            );
+            assert_eq!(t.muted_foreground, token(colors.muted_foreground), "{name}");
+            assert_eq!(t.border, token(colors.border), "{name} border");
+            assert_eq!(t.card_border, token(colors.border), "{name} card_border");
+            assert_eq!(t.input, token(colors.input), "{name} input");
+            assert_eq!(theme.card().stroke, token(colors.border), "{name} card()");
+            assert_eq!(
+                theme.panel_style().stroke.color,
+                token(colors.border),
+                "{name} panel"
+            );
+        }
+        // The catalog's alphas, not the old 0.16 / 0.08 / 0.12 literals.
+        assert_eq!(WgpuTheme::light().tokens.card_border.a, 1.0);
+        assert_eq!(WgpuTheme::dark().tokens.border.a, 0.10);
+        assert_eq!(WgpuTheme::dark().tokens.card_border.a, 0.10);
+        assert_eq!(WgpuTheme::dark().tokens.input.a, 0.15);
+    }
+
+    /// #1240: solid (`Default`) button colours are exactly what main
+    /// resolved before this change: bytes measured from main's themes
+    /// (light `#171717` on `#fafafa`, dark `#e5e5e5` on `#171717`).
+    #[test]
+    fn solid_button_colours_are_unchanged() {
+        let bytes = |c: Color| [to_byte(c.r), to_byte(c.g), to_byte(c.b), to_byte(c.a)];
+        fn to_byte(v: f32) -> u8 {
+            (v * 255.0).round() as u8
+        }
+        for (name, theme, fill, label) in [
+            (
+                "light",
+                WgpuTheme::light(),
+                [23, 23, 23, 255],
+                [250, 250, 250, 255],
+            ),
+            (
+                "dark",
+                WgpuTheme::dark(),
+                [229, 229, 229, 255],
+                [23, 23, 23, 255],
+            ),
+        ] {
+            let t = theme.tokens;
+            assert_eq!(bytes(t.button_default_idle_fill), fill, "{name} idle fill");
+            assert_eq!(
+                bytes(t.button_default_idle_label),
+                label,
+                "{name} idle label"
+            );
+            assert_eq!(
+                bytes(t.button_default_active_label),
+                label,
+                "{name} active label"
+            );
+            assert_eq!(
+                t.button_default_active_fill,
+                t.button_default_idle_fill.multiply_alpha(0.9),
+                "{name} active fill"
+            );
+        }
+    }
+
+    /// #1240: a translucent border resolves, on a linear-light target, to the
+    /// pixel a browser composites in sRGB; on `SrgbDirect` and for an opaque
+    /// token it is left exactly as the token.
+    #[test]
+    fn translucent_stroke_resolves_per_blend_space() {
+        let dark = WgpuTheme::dark();
+        let card = oklch_to_color(ColorTokens::dark().card);
+        let border = dark.tokens.card_border;
+        let page = oklch_to_color(ColorTokens::dark().background);
+
+        assert_eq!(
+            stroke_for_blend_space(border, Color::TRANSPARENT, card, BlendSpace::SrgbDirect),
+            border
+        );
+        let linear = stroke_for_blend_space(border, Color::TRANSPARENT, card, BlendSpace::Linear);
+        let css = card.r + (1.0 - card.r) * border.a;
+        let rendered = linear_to_srgb(
+            crate::types::srgb_to_linear(card.r)
+                + (1.0 - crate::types::srgb_to_linear(card.r)) * linear.a,
+        );
+        assert!((rendered - css).abs() < 1.0 / 255.0, "{rendered} vs {css}");
+        assert!(linear.a < border.a);
+
+        let light = WgpuTheme::light().tokens.card_border;
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        assert_eq!(
+            stroke_for_blend_space(light, Color::TRANSPARENT, white, BlendSpace::Linear),
+            light
+        );
+        // The border sits over the element's own tinted fill (CSS
+        // `background-clip: border-box`), not the bare page.
+        let tint = Color::rgba(1.0, 1.0, 1.0, 0.045);
+        assert_ne!(
+            stroke_for_blend_space(border, tint, page, BlendSpace::Linear),
+            stroke_for_blend_space(border, Color::TRANSPARENT, page, BlendSpace::Linear)
+        );
+    }
+
+    /// #1240: over a transparent window (clear alpha 0, or any fill and
+    /// backdrop whose composite is not opaque) the pixel under the border is
+    /// not known, so the stroke keeps its token alpha instead of being thinned
+    /// to about 1%. The normal window's opaque clear colour is still solved,
+    /// and the dark `surface` token's own 0.9 alpha does not switch that off.
+    #[test]
+    fn a_transparent_backdrop_keeps_the_token_alpha() {
+        let dark = WgpuTheme::dark();
+        let border = dark.tokens.border;
+        let surface = dark.tokens.surface;
+        assert!(surface.a < 1.0, "dark `surface` is translucent");
+        let clear = surface.with_alpha(0.0);
+        let opaque = crate::walker::seed_ambient_background(&dark, None);
+
+        for space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
+            assert_eq!(
+                stroke_for_blend_space(border, Color::TRANSPARENT, clear, space),
+                border,
+                "a bare transparent window, {space:?}"
+            );
+            assert_eq!(
+                stroke_for_blend_space(border, dark.tokens.card_fill, clear, space),
+                border,
+                "a translucent card on a transparent window, {space:?}"
+            );
+        }
+
+        let solved = stroke_for_blend_space(border, Color::TRANSPARENT, opaque, BlendSpace::Linear);
+        assert!(solved.a < border.a, "the opaque window is still solved");
+        assert_eq!(
+            stroke_for_blend_space(border, dark.tokens.card_fill, opaque, BlendSpace::Linear),
+            stroke_for_blend_space(
+                border,
+                Color::TRANSPARENT,
+                srgb_over(dark.tokens.card_fill, opaque),
+                BlendSpace::Linear
+            ),
+            "a translucent fill over an opaque window composites opaque"
+        );
+        // The context-free input default sits on the opaque clear colour.
+        assert_eq!(
+            dark.input(false).stroke,
+            dark.input_and_blend_space(false, BlendSpace::Linear, opaque)
+                .stroke
+        );
+        assert!(dark.input(false).stroke.a < dark.tokens.input.a);
+    }
+
+    /// #1240: `resolve_border_tokens` rewrites only what a theme-only painter
+    /// pushed after `from`, only for the translucent border tokens, and only
+    /// on `Linear`.
+    #[test]
+    fn resolve_border_tokens_corrects_a_painters_own_primitives() {
+        use crate::types::{Primitive, Scene};
+        let dark = WgpuTheme::dark();
+        let rect = crate::types::Rect::new(
+            crate::types::Point::new(0.0, 0.0),
+            crate::types::Size::new(80.0, 24.0),
+        );
+        let mut scene = Scene::new(crate::types::Size::new(200.0, 100.0));
+        scene.quad(crate::types::Quad {
+            rect,
+            fill: Color::TRANSPARENT,
+            corner_radii: crate::types::CornerRadii::all(0.0),
+            stroke: Some(Stroke {
+                color: dark.tokens.border,
+                width: 1.0,
+            }),
+        });
+        let from = scene.primitives.len();
+        crate::components::tooltip(&mut scene, rect, "tip", &dark);
+        let strokes = |scene: &Scene| -> Vec<Color> {
+            scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) => q.stroke.map(|s| s.color),
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) => {
+                        path.stroke.is_some().then_some(path.stroke_color)
+                    }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPathWithBorder { border_color, .. } => Some(*border_color),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut srgb = scene.clone();
+        resolve_border_tokens(
+            &mut srgb,
+            from,
+            &dark,
+            dark.tokens.surface,
+            BlendSpace::SrgbDirect,
+        );
+        assert_eq!(
+            strokes(&srgb),
+            strokes(&scene),
+            "SrgbDirect keeps the CSS alpha"
+        );
+        let opaque = crate::walker::seed_ambient_background(&dark, None);
+        resolve_border_tokens_native(&mut scene, from, &dark, opaque);
+        let after = strokes(&scene);
+        assert_eq!(
+            after[0], dark.tokens.border,
+            "primitives before `from` are untouched"
+        );
+        assert!(
+            after[1].a < dark.tokens.card_border.a,
+            "the tooltip border was solved"
+        );
+        assert!((after[1].r - 1.0).abs() < 1e-5 && (after[1].g - 1.0).abs() < 1e-5);
+
+        let light = WgpuTheme::light();
+        let mut scene = Scene::new(crate::types::Size::new(200.0, 100.0));
+        crate::components::tooltip(&mut scene, rect, "tip", &light);
+        let before = strokes(&scene);
+        let opaque = crate::walker::seed_ambient_background(&light, None);
+        resolve_border_tokens_native(&mut scene, 0, &light, opaque);
+        assert_eq!(strokes(&scene), before, "an opaque token is unchanged");
+    }
 
     /// #366: regression guard against the "warm gold HUD" bug — every
     /// shadcn-sourced neutral token (`primary`, `muted`, `secondary`,
@@ -3709,7 +4086,11 @@ mod tests {
         let theme = WgpuTheme::default();
         let body = theme.text_style(TextVariant::Body);
         let muted = theme.text_style(TextVariant::Muted);
-        assert!(muted.color.a < body.color.a);
+        // #1240: muted text is the `--muted-foreground` token, not the body
+        // colour at a lower alpha (which blends in linear light).
+        assert_eq!(muted.color, theme.tokens.muted_foreground);
+        assert_eq!(muted.color.a, 1.0);
+        assert!(muted.color.r > body.color.r, "lighter than near-black body");
     }
 
     #[test]
@@ -4229,10 +4610,8 @@ mod tests {
             before_body_color,
             "body_style() must re-derive from the mutated body_foreground token"
         );
-        assert_eq!(
-            theme.body_style().color,
-            theme.tokens.body_foreground.with_alpha(0.92)
-        );
+        // #1240: the token's own colour, with no extra alpha multiplier.
+        assert_eq!(theme.body_style().color, theme.tokens.body_foreground);
 
         assert_ne!(
             theme.title_style().color,
@@ -4437,7 +4816,10 @@ mod tests {
     #[test]
     fn input_idle_fill_opacity_zero_makes_the_fill_fully_transparent() {
         let mut theme = WgpuTheme::dark();
-        let dark_stroke = theme.input(false).stroke;
+        let backdrop = theme.tokens.surface;
+        let dark_stroke = theme
+            .input_and_blend_space(false, BlendSpace::SrgbDirect, backdrop)
+            .stroke;
         theme.tokens.input_idle_fill_opacity = 0.0;
         let idle = theme.input(false);
         assert_eq!(
@@ -4445,8 +4827,14 @@ mod tests {
             "a light theme's idle fill must be fully transparent, not a \
              lighter tint"
         );
+        // #1240: on `SrgbDirect` the stroke is the CSS token itself and so
+        // does not depend on the fill; a `Linear` target solves its alpha
+        // against whatever fill sits under the border (none here).
         assert_eq!(
-            idle.stroke, dark_stroke,
+            theme
+                .input_and_blend_space(false, BlendSpace::SrgbDirect, backdrop)
+                .stroke,
+            dark_stroke,
             "input_idle_fill_opacity must only affect the fill — the \
              border-input stroke is shared, full-strength, in both modes"
         );
@@ -4807,7 +5195,26 @@ mod tests {
     #[test]
     fn input_idle_stroke_is_full_strength_input_token() {
         let theme = WgpuTheme::dark();
-        assert_eq!(theme.input(false).stroke, theme.tokens.input);
+        let backdrop = theme.tokens.surface;
+        // `SrgbDirect` (the web canvas) paints the CSS token as it is.
+        assert_eq!(
+            theme
+                .input_and_blend_space(false, BlendSpace::SrgbDirect, backdrop)
+                .stroke,
+            theme.tokens.input
+        );
+        // #1240: a `Linear` target keeps the token's colour and solves only
+        // the alpha, against the tinted fill the border sits over.
+        let linear = theme.input(false).stroke;
+        assert_eq!(
+            (linear.r, linear.g, linear.b),
+            (
+                theme.tokens.input.r,
+                theme.tokens.input.g,
+                theme.tokens.input.b
+            )
+        );
+        assert!(linear.a < theme.tokens.input.a, "{linear:?}");
         assert_ne!(
             theme.tokens.input, theme.tokens.border,
             "`--input` and `--border` are distinct shadcn tokens (15% vs 10% \

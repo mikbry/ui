@@ -948,13 +948,12 @@ fn wgpu_report() -> Report {
     Report::new(SHADCN_ORACLE, cases)
 }
 
-/// `card_fill`/`card_border` deliberately diverge from a byte-for-byte
-/// `--card`/`--border` token match — `crates/graphics/src/theme.rs`'s own doc
-/// comments on `WgpuTheme::light`/`dark` name this directly: a HUD-style
-/// floating-panel translucency choice (`card_fill`'s dark-mode alpha 0.92,
-/// not shadcn's opaque 1.0) and a hand-picked black/white-alpha-overlay
-/// border technique (`card_border`) instead of the `--border`/`--input`
-/// token shadcn's real `Card` resolves. #590 turns what was previously
+/// `card_fill` deliberately diverges from a byte-for-byte `--card` token
+/// match — `crates/graphics/src/theme.rs`'s own doc comment on
+/// `WgpuTheme::dark` names this directly: a HUD-style floating-panel
+/// translucency choice (`card_fill`'s dark-mode alpha 0.92, not shadcn's
+/// opaque 1.0). `card_border` is the `--border` token itself since #1240.
+/// #590 turns what was previously
 /// only a comment into a machine-checked, enumerable gap. Every
 /// `Outcome::Unsupported` case `wgpu_cases_for_theme` emits for a
 /// not-yet-resolvable target is *not* listed here: [`KnownGaps::check`]
@@ -970,16 +969,8 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
         "#407: badge_style's Ghost label uses muted_foreground (115,115,115); shadcn's ghost badge text is the foreground token (10,10,10)",
     ),
     (
-        "wgpu/dark/badge-secondary/label",
-        "#407: WgpuTheme::dark's secondary_foreground carries alpha 245/255 (RGB matches); shadcn paints it opaque",
-    ),
-    (
         "wgpu/dark/badge-outline/label",
         "#407: badge_style's Outline label uses muted_foreground (161,161,161); shadcn's dark outline badge text is the foreground token (250,250,250)",
-    ),
-    (
-        "wgpu/dark/badge-outline/border",
-        "#407: WgpuTheme::dark's `border` token is white at alpha 41/255; shadcn's dark Badge outline border (--border) is alpha 26/255 (10%)",
     ),
     (
         "wgpu/dark/badge-ghost/label",
@@ -1000,17 +991,6 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
         "wgpu/dark/card/fill",
         "card_fill's dark-mode alpha (0.92) is WgpuTheme::dark's own HUD-panel \
          translucency choice, not shadcn's opaque 1.0 — see theme.rs's doc comment",
-    ),
-    (
-        "wgpu/light/card/border",
-        "card_border is a hand-picked black-alpha overlay, not the --border token \
-         shadcn's real Card resolves — see theme.rs's doc comment on WgpuTheme::light",
-    ),
-    (
-        "wgpu/dark/card/border",
-        "card_border is a hand-picked white-alpha overlay (0.08) close to but not \
-         exactly the --border token's own alpha (0.10) — see theme.rs's doc comment \
-         on WgpuTheme::dark",
     ),
     (
         "wgpu/dark/input-invalid/border",

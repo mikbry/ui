@@ -228,6 +228,13 @@ pub(super) fn paint(
             Insets::all(pad.min(((rect.size.height - style.line_height_px) / 2.).max(0.)));
         panel.corner_radius = 6_f32.min(rect.size.height / 2.).min(width / 2.);
         panel.fill = ctx.theme.tokens.card_fill;
+        // #1240: the translucent `--border` over this card's own fill.
+        panel.stroke.color = crate::theme::stroke_for_blend_space(
+            panel.stroke.color,
+            panel.fill,
+            ctx.current_background,
+            ctx.blend_space,
+        );
         let inner = crate::components::popover(ctx.scene, rect, panel);
         let corner_radii = CornerRadii::all(panel.corner_radius);
         ctx.scene.push_clip_rounded(rect, corner_radii);

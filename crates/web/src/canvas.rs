@@ -1041,6 +1041,7 @@ impl CanvasApp {
                 }
             }
         };
+        let blend_space = options.blend_space;
         self.hit_tests = output.hit_tests;
         // #445 follow-up (codex review): must run against *this* walk's
         // fresh `hit_tests`, not the previous frame's — unlike the native
@@ -1167,7 +1168,10 @@ impl CanvasApp {
         // the `shadcn-parity` fixture's own `?testConfirmDialog=1`
         // scenario — is every pre-#385 frame.
         let mut scene = output.scene;
-        self.confirm_dialog.render(&mut scene, &self.theme);
+        // #1240: the walk's own blend space (`Linear` in `ReadableSrgb`
+        // mode) and root backdrop policy (`None`).
+        self.confirm_dialog
+            .render_for_blend_space(&mut scene, &self.theme, blend_space, None);
         Some((scene, mode))
     }
 
