@@ -108,6 +108,13 @@ and the records below.
   the dependency groups the ADR classifies (proposed, awaiting the
   maintainer). HarfRust and AccessKit are to be removed; `crossterm` is a
   temporary exception and locale data an exception.
+- [ADR 0020 — Primitives API: the scene module of mikui-graphics, and backend crates](0020-primitives-api.md)
+  — There is no `mikui-primitives` crate: primitives, `Scene` and the backend
+  trait are the `scene` module of `mikui-graphics`, which has no GPU
+  dependency. Each backend (wgpu first) is its own crate on top of it.
+  `mikui-vector2d` becomes `mikui-vector` (no parsing), all SVG parsing moves to
+  `mikui-svg`, and core takes parsed vector data (proposed, awaiting the
+  maintainer).
 - [ADR 0021 — Catalogue registry: the fields of an entry](0021-catalogue-registry.md)
   — One data registry replaces the hand-kept lists (catalogue entries,
   showcase recipes, parity table, parity targets). An entry names its parts,
