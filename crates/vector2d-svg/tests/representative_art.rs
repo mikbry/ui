@@ -73,7 +73,7 @@ fn representative_sample_parses_and_every_shape_lowers_to_drawable_geometry() {
         match &shape.fill {
             Some(Paint::Gradient(_)) => gradient_fills += 1,
             Some(Paint::Solid(_)) => solid_fills += 1,
-            None => {}
+            Some(Paint::CurrentColor { .. }) | None => {}
         }
     }
 

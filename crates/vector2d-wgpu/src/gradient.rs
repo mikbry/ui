@@ -31,14 +31,34 @@ pub struct PlacedGradientPath {
 
 /// Lower parsed SVG shapes in document order, with each fill before its
 /// stroke. The caller supplies the placement (including any viewBox mapping).
+///
+/// A `currentColor` paint resolves to opaque black (SVG's initial `color`)
+/// times its opacity; use [`svg_path_paints_with_color`] to supply the colour.
 pub fn svg_path_paints(
     shapes: &[Shape],
     origin_px: [f32; 2],
     scale_px_per_unit: f32,
 ) -> Vec<PathPaint> {
+    svg_path_paints_with_color(shapes, origin_px, scale_px_per_unit, Color::BLACK)
+}
+
+/// [`svg_path_paints`] with the colour a `currentColor` fill or stroke
+/// resolves to (straight-alpha sRGB). Its alpha is multiplied by the paint's
+/// accumulated `opacity`.
+pub fn svg_path_paints_with_color(
+    shapes: &[Shape],
+    origin_px: [f32; 2],
+    scale_px_per_unit: f32,
+    current_color: Color,
+) -> Vec<PathPaint> {
     let place = |path: &VectorPath, stroke: Option<&Stroke>, paint: &Paint| match paint {
-        Paint::Solid(color) => {
-            let color = linear_rgba(*color);
+        Paint::Solid(_) | Paint::CurrentColor { .. } => {
+            let color = match paint {
+                Paint::Solid(color) => *color,
+                Paint::CurrentColor { opacity } => current_color.with_opacity_multiplied(*opacity),
+                Paint::Gradient(_) => unreachable!(),
+            };
+            let color = linear_rgba(color);
             match stroke {
                 Some(stroke) => PathPaint::Stroke(PlacedStroke {
                     path: path.clone(),
@@ -323,6 +343,35 @@ mod tests {
                 assert_eq!(&packed.paint[base..base + 2], &[radial, 2]);
             }
         }
+    }
+
+    #[test]
+    fn current_color_stroke_lowers_with_the_given_colour_and_round_caps() {
+        let doc = parse_svg(
+            r##"<svg stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" opacity=".5">
+                <path d="M0 0 L8 0 L8 8" fill="none"/>
+            </svg>"##,
+        )
+        .unwrap();
+        let color = Color {
+            r: 1.0,
+            g: 0.5,
+            b: 0.0,
+            a: 1.0,
+        };
+        let paints = svg_path_paints_with_color(&doc.shapes, [0.0; 2], 1.0, color);
+        let [PathPaint::Stroke(stroke)] = paints.as_slice() else {
+            panic!("expected one stroke");
+        };
+        assert_eq!(stroke.stroke.cap, mikui_vector2d::LineCap::Round);
+        assert_eq!(stroke.stroke.join, mikui_vector2d::LineJoin::Round);
+        assert_eq!(stroke.color, linear_rgba(Color { a: 0.5, ..color }));
+        // The unparameterised entry point resolves to opaque black * opacity.
+        let black_paints = svg_path_paints(&doc.shapes, [0.0; 2], 1.0);
+        let [PathPaint::Stroke(black)] = black_paints.as_slice() else {
+            panic!("expected one stroke");
+        };
+        assert_eq!(black.color, [0.0, 0.0, 0.0, 0.5]);
     }
 
     #[test]

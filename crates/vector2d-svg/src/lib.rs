@@ -6,9 +6,12 @@
 //! (#201, extended by #326): shapes (`path circle ellipse rect line polyline
 //! polygon g defs`), linear/radial gradients with stops (now with
 //! `stop-opacity`), and the presentation attributes `fill stroke
-//! stroke-width fill-rule opacity transform`. `fill`/`stroke` accept a
-//! hex/`rgb()`/`rgba()` color or the full standard CSS named-color keyword
-//! table (see [`color`]). Parsing is restricted to *exactly* that subset —
+//! stroke-width stroke-linecap stroke-linejoin fill-rule opacity transform`
+//! (#1198 added the caps and joins). `fill`/`stroke` accept a
+//! hex/`rgb()`/`rgba()` color, the full standard CSS named-color keyword
+//! table (see [`color`]), or `currentColor`, which parses to
+//! [`Paint::CurrentColor`] for the renderer to resolve (the `color` attribute
+//! itself is outside the subset). Parsing is restricted to *exactly* that subset —
 //! an element or attribute outside it is a typed [`SvgError`], never a
 //! best-effort guess or a silent pass-through.
 //!
