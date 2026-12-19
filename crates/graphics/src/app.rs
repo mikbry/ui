@@ -148,6 +148,10 @@ mod windowed_tab_tests;
 #[path = "app_slider_chrome_tests.rs"]
 mod slider_chrome_tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_hit_transform_tests.rs"]
+mod hit_transform_tests;
+
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[path = "macos_ime.rs"]
 mod macos_ime;
@@ -3157,6 +3161,8 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
+        // #1205: measure the click against the entry in its own layout space.
+        let cursor = click_hit.local_cursor.unwrap_or(cursor);
 
         // #580/#597/#598: a dynamically-activated Custom node
         // (`"toggle"`, `"segmented_select"`, …) has a `HitTestEntry` that
@@ -3627,6 +3633,11 @@ impl WgpuApp {
                         .iter()
                         .find(|hit| hit.node == id)
                         .is_some_and(|hit| {
+                            let point = match hit.transform.as_ref().and_then(|t| t.inverse()) {
+                                Some(inverse) => inverse.apply(point),
+                                None if hit.transform.is_some() => return false,
+                                None => point,
+                            };
                             self.slider_grab_offset(props, hit.rect, point).is_some()
                         });
                 }
@@ -5110,7 +5121,12 @@ impl WgpuApp {
         {
             return false;
         }
-        crate::components::chart::point_at(core.borrow_mut().tree_mut(), hit.node, hit.rect, cursor)
+        crate::components::chart::point_at(
+            core.borrow_mut().tree_mut(),
+            hit.node,
+            hit.rect,
+            hit.local_cursor.unwrap_or(cursor),
+        )
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -5160,6 +5176,7 @@ impl WgpuApp {
             return false;
         };
         let travel = hit.value_rect.unwrap_or(hit.rect);
+        let cursor = hit.local_cursor.unwrap_or(cursor);
         let grab = if let Some(offset) = self.slider_grab_offset(props, hit.rect, cursor) {
             offset
         } else {
@@ -5188,6 +5205,10 @@ impl WgpuApp {
             return false;
         }
         let travel = entry.value_rect.unwrap_or(entry.rect);
+        // #1205: drag position in the slider's own layout space.
+        if let Some(inverse) = entry.transform.as_ref().and_then(|t| t.inverse()) {
+            cursor = inverse.apply(cursor);
+        }
         cursor.x -= offset;
         crate::pointer::dispatch_custom_click(core.borrow_mut().tree_mut(), id, travel, cursor);
         true
@@ -12540,6 +12561,7 @@ mod tests {
                             clip_rect: anchor.clip_rect,
                             rounded_clip: anchor.rounded_clip.clone(),
                             value_rect: anchor.value_rect,
+                            transform: None,
                         });
                     }
                 }
@@ -14542,6 +14564,7 @@ mod tests {
                     crate::types::Size::new(0.0, 0.0),
                 ),
                 value_rect: None,
+                local_cursor: None,
             },
             crate::types::Point::new(0.0, 0.0),
         );
@@ -14939,6 +14962,7 @@ mod tests {
                     crate::types::Size::new(0.0, 0.0),
                 ),
                 value_rect: None,
+                local_cursor: None,
             },
             crate::types::Point::new(0.0, 0.0),
         );
@@ -20525,7 +20549,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fixed by #1205"]
     fn scaled_to_zero_button_is_not_hit() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::Button::new("Delete").on_press(|| {}));

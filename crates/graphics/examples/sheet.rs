@@ -158,6 +158,7 @@ mod native {
                 clip_rect: clip,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
         }
         fn paint(&mut self) -> Scene {
