@@ -3090,6 +3090,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mikui-color"
+version = "0.10.0"
+
+[[package]]
 name = "mikui-conformance"
 version = "0.10.0"
 
@@ -3130,6 +3134,7 @@ dependencies = [
  "accesskit_consumer",
  "bytemuck",
  "mikui-a11y",
+ "mikui-color",
  "mikui-conformance",
  "mikui-core",
  "mikui-layout",
@@ -3193,6 +3198,7 @@ dependencies = [
 name = "mikui-style"
 version = "0.10.0"
 dependencies = [
+ "mikui-color",
  "mikui-conformance",
 ]
 
