@@ -565,6 +565,7 @@ impl Mikui {
             // when a custom/composite text system was provided.
             // #1197: with no explicit text system the app keeps its own
             // default (Lato under `slug`), ids included.
+            #[cfg(feature = "slug")]
             let explicit_text = self.text_system.is_some();
             let app = match self.text_system.take() {
                 Some(text_system) => {
