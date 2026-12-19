@@ -119,6 +119,7 @@ mod native {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         })
         .collect()
     }
