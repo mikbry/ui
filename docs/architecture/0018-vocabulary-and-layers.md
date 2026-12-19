@@ -4,9 +4,10 @@
 
 Proposed, 2026-12-18. Records the vocabulary and layering decided on
 2026-12-17, with the maintainer's changes of 2026-12-18. Revised 2026-12-19
-after the maintainer's review ([issue #1218](https://github.com/mikbry/ui/issues/1218));
-awaiting the maintainer's confirmation of the terms and of the open question
-below.
+after the maintainer's review ([issue #1218](https://github.com/mikbry/ui/issues/1218)).
+The open question of that revision was settled by the maintainer on
+2026-12-19: renderers implement elements only (see "Renderers implement
+elements only" below). Awaiting the maintainer's confirmation.
 
 ## Context
 
@@ -60,9 +61,11 @@ events, keyboard handling, focus, accessibility semantics and the named parts
 of its anatomy. Core stays colourless: it holds no colour and no size taken
 from a theme. The component's recipe lives in `mikui-style`
 (`crates/style`), next to the colour tokens: one style function per component
-that returns a plain style struct. Each renderer realizes the component from
-its headless state and its recipe: Web as CSS, Graphics as primitives, Console
-as cells. Renderers do not re-decide colours or sizes.
+that returns a plain style struct. The component lowers into elements and
+headless state, which carry the style values of its recipe; each renderer
+shows those elements: Web as CSS, Graphics as primitives, Console as cells.
+Renderers do not re-decide colours or sizes, and no renderer realizes a
+component itself (see "Renderers implement elements only" below).
 
 | Part of a component | Defined in | What it holds |
 |---|---|---|
@@ -71,23 +74,28 @@ as cells. Renderers do not re-decide colours or sizes.
 | Accessibility semantics | `mikui-core` | role, name and actions of the component and its parts |
 | Named parts | `mikui-core` | the anatomy: the parts, with no style |
 | Recipe and tokens | `mikui-style` | style values per part, variant and state, built from tokens |
-| Realization | each renderer: `mikui-web` (CSS), `mikui-graphics` (primitives), `mikui-console` (cells) | how the state and the recipe are shown |
+| Rendering of its elements | each renderer: `mikui-web` (CSS), `mikui-graphics` (primitives), `mikui-console` (cells) | how the elements the component lowers into, with its recipe's style values, are shown |
 | Registry entry | the registry ([ADR 0021](0021-catalogue-registry.md)) | the name of the component, its parts and its recipe |
 
-### Open question: may a renderer realize a component itself?
+### Renderers implement elements only
 
-Open, for the maintainer. Two options:
+Decided by the maintainer on 2026-12-19. **Renderers implement elements only;
+no renderer realizes a component.** A component lowers into elements and
+headless state, so a renderer never needs to know a component by name. A
+component that needs something no element offers is promoted to an element by
+the process in [ADR 0015](0015-component-promotion-process.md); it does not
+become a renderer-owned component.
 
-1. **Lowering into elements only.** A component lowers into elements and
-   headless state, and a renderer implements elements only, so it never needs
-   to know a component by name.
-2. **A renderer realizes a component itself,** from its headless state and its
-   recipe, instead of lowering it into elements.
+Two consequences:
 
-The final wording of the rule "renderers implement elements only" waits for the
-maintainer's answer. Until then the existing by-name dispatch stays as it is,
-and a new component enters as a tree component, not as a renderer-owned
-component ([CONTRIBUTING.md](../../CONTRIBUTING.md), rule 3).
+1. **What the operating system draws is a platform service, not a
+   component.** The system tray, the menu bar, file dialogs, alerts,
+   notifications and the share sheet are methods of the platform trait
+   ([ADR 0022](0022-application-core.md)). A platform that cannot offer one
+   returns "not supported", and the application decides what to do instead.
+2. **A UI built from real native controls is a fourth renderer.** A renderer
+   that shows the tree with, for example, AppKit views implements the same
+   elements with those controls. It needs no exception to the rule.
 
 Where each term lives in the code today:
 
@@ -103,14 +111,12 @@ Where each term lives in the code today:
 
 - Today some components reach renderers through the untyped `Custom` node and
   are known to each renderer by type name (for example in
-  `crates/console/src/components.rs`). What happens to that by-name dispatch
-  follows the open question. If renderers implement elements only, the
-  by-name knowledge has to go, component by component: each either lowers into
-  existing elements and headless state, or is promoted to an element by the
-  process in [ADR 0015](0015-component-promotion-process.md). If a renderer may
-  realize a component itself, the by-name dispatch stays for those components,
-  and it reads the headless state and the recipe instead of its own colours and
-  sizes.
+  `crates/console/src/components.rs`). Because renderers implement elements
+  only, that by-name knowledge has to go, component by component: each either
+  lowers into existing elements and headless state, or is promoted to an
+  element by the process in [ADR 0015](0015-component-promotion-process.md).
+  Until a component has moved, its by-name dispatch stays as it is; no new
+  one is added.
 - Primitives and the scene are planned to move into their own crate,
   `mikui-primitives`, built on `mikui-vector2d` with no GPU dependency. The
   wgpu drawing code later becomes a backend crate named `mikui-wgpu`. Neither
@@ -135,10 +141,11 @@ vocabulary is small next to the repeated cost of that confusion.
 library that shadcn/ui builds on, and the code already names the layer
 `headless`.
 
-**Let each renderer implement components directly.** Open, see the open
-question above. For: a renderer can use what its backend does best. Against:
-every component is then written three times and the renderers drift apart,
-which is what the `Custom` by-name dispatch shows today; restricting renderers
-to a small set of elements keeps the cost of a new component at one
-implementation. Sharing the headless state and the recipe limits that drift
-under either answer.
+**Let each renderer implement components directly.** Rejected by the
+maintainer on 2026-12-19. For: a renderer can use what its backend does best.
+Against: every component is then written three times and the renderers drift
+apart, which is what the `Custom` by-name dispatch shows today; restricting
+renderers to a small set of elements keeps the cost of a new component at one
+implementation. What a backend does best stays reachable: pieces the
+operating system draws are platform services, and a UI of native controls is
+a renderer of its own.
