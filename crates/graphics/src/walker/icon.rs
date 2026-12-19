@@ -140,9 +140,13 @@ pub(super) fn render_icon(
     layouts: &mut Vec<NodeLayout>,
 ) {
     let current = match icon.color {
-        IconColor::Text => super::conversation::media_ink(ctx, node).unwrap_or_else(|| {
-            resolve_text_color(&node.resolved, ctx.theme, ctx.current_foreground)
-        }),
+        IconColor::Text => {
+            // In an attachment media tile the tile's ink is the inherited
+            // foreground, so a class on the icon itself still wins.
+            let inherited =
+                super::conversation::media_ink(ctx, node).unwrap_or(ctx.current_foreground);
+            resolve_text_color(&node.resolved, ctx.theme, inherited)
+        }
         IconColor::Role(role) => color_role_foreground(role, ctx.theme),
     };
     #[cfg(feature = "slug")]
@@ -448,16 +452,23 @@ pub(super) mod tests {
     fn an_attachment_media_icon_takes_the_error_ink_when_the_attachment_failed() {
         use mikui_core::components::{Attachment, AttachmentGroup, AttachmentState};
         let theme = WgpuTheme::light();
-        for (state, want) in [
-            (AttachmentState::Error, theme.tokens.destructive),
-            (AttachmentState::Done, theme.tokens.body_foreground),
+        for (state, class, want) in [
+            (AttachmentState::Error, "", theme.tokens.destructive),
+            (AttachmentState::Done, "", theme.tokens.body_foreground),
+            // A class on the icon itself still wins over the tile's ink.
+            (
+                AttachmentState::Done,
+                "text-destructive",
+                theme.tokens.destructive,
+            ),
         ] {
             let core = Mikui::new().child(
                 AttachmentGroup::new().child(
                     Attachment::new("Report").state(state).icon(
                         Icon::svg(CHECK_SVG, IconLabel::Decorative)
                             .unwrap()
-                            .size(16),
+                            .size(16)
+                            .class(class),
                     ),
                 ),
             );
@@ -465,7 +476,7 @@ pub(super) mod tests {
             let paths = vector_paths(&out);
             assert_eq!(paths.len(), 1);
             let got = paths[0].fill_color.unwrap_or(paths[0].stroke_color);
-            assert_eq!(got, want, "{state:?}");
+            assert_eq!(got, want, "{state:?} {class:?}");
         }
     }
 
