@@ -179,8 +179,15 @@ impl FrameSnapshot {
             let named_image = node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Image(img)
                     if img.alt.as_deref().is_some_and(|alt| !alt.is_empty()));
+            // A named icon is a leaf that paints inside its own layout box.
+            // A decorative one never reaches an accessibility bridge, so its
+            // frame is not needed and stays unsupported.
+            let named_icon = node.children.is_empty()
+                && matches!(&node.kind, NodeKind::Icon(icon)
+                    if matches!(&icon.label, mikui_runtime::IconLabel::Named(name) if !name.is_empty()));
             if !panel
                 && !named_image
+                && !named_icon
                 && !supported_spinner
                 && !supported_toggle
                 && !menubar

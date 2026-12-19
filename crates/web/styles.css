@@ -1718,3 +1718,15 @@
   outline: 2px solid transparent;
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
 }
+
+/* Icon element (#1199). With no `data-color` the wrapper sets no `color`, so
+   the icon's `currentColor` paints follow the text colour it inherits.
+   `data-color` carries an `IconColor::Role`, mapped as the Graphics renderer
+   maps it: `card`, the five `text-*` roles, and `foreground` for every other
+   role. Each rule resolves the theme token (`.dark` redefines the variable). */
+:where(.mikui-icon[data-color="card"]) { color: var(--card, oklch(1 0 0)); }
+:where(.mikui-icon[data-color="card-foreground"]) { color: var(--card-foreground, oklch(0.145 0 0)); }
+:where(.mikui-icon[data-color="foreground"]) { color: var(--foreground, oklch(0.145 0 0)); }
+:where(.mikui-icon[data-color="muted-foreground"]) { color: var(--muted-foreground, oklch(0.556 0 0)); }
+:where(.mikui-icon[data-color="accent-foreground"]) { color: var(--accent-foreground, oklch(0.205 0 0)); }
+:where(.mikui-icon[data-color="destructive"]) { color: var(--destructive, oklch(0.577 0.245 27.325)); }

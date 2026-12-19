@@ -173,6 +173,15 @@ pub enum KindSnapshot {
         width: u32,
         height: u32,
     },
+    /// An `Icon` element (#1199). The SVG source is a string, so it is kept
+    /// whole: the parity gate compares the icon exactly.
+    Icon {
+        source: String,
+        size: u32,
+        color: crate::tree::IconColor,
+        label: crate::tree::IconLabel,
+        fallback: char,
+    },
     Custom {
         type_name: String,
         props: serde_json::Value,
@@ -256,6 +265,13 @@ impl NodeSnapshot {
                 fit: img.fit,
                 width: img.width,
                 height: img.height,
+            },
+            crate::tree::NodeKind::Icon(icon) => KindSnapshot::Icon {
+                source: icon.source.clone(),
+                size: icon.size,
+                color: icon.color,
+                label: icon.label.clone(),
+                fallback: icon.fallback,
             },
             crate::tree::NodeKind::Custom { type_name, props } => KindSnapshot::Custom {
                 type_name: type_name.clone(),

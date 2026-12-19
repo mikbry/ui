@@ -32,7 +32,8 @@ pub mod typography;
 
 use mikui::prelude::*;
 use mikui_core::components::{
-    Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
+    Button, Card, Icon, IconLabel, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text,
+    TextField, View,
 };
 use mikui_core::headless::{ButtonVariant, TextVariant};
 
@@ -519,6 +520,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .child(icon_section())
                                 .with_direction()
                                 .with_conversation()
                                 .with_charts()
@@ -609,6 +611,7 @@ pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
                     .child(text_field_section())
                     .child(scroll_area_section())
                     .child(image_section())
+                    .child(icon_section())
                     .child(table_section())
                     .child(empty::section()),
             ),
@@ -808,6 +811,47 @@ pub fn image_section() -> Card {
                     .class("flex-1")
                     .fit(ImageFit::Cover),
             ),
+        )
+}
+
+/// A stroked check mark, written inline: `stroke="currentColor"`, round caps and
+/// joins, so it takes the colour of the text around it.
+const ICON_CHECK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
+
+/// A stroked cross in the same style as [`ICON_CHECK_SVG`].
+const ICON_CROSS_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>"#;
+
+/// The `Icon` element (#1199): one named icon that follows the text colour,
+/// and one decorative icon beside its label painted with the destructive
+/// token. Every renderer draws it from this same tree: vector paths on
+/// Graphics, an inline `<svg>` on Web, the fallback glyph on Console.
+pub fn icon_section() -> Card {
+    let named = Icon::svg(ICON_CHECK_SVG, IconLabel::Named("Saved".into()))
+        .expect("the check mark is inside the SVG subset")
+        .size(24)
+        .fallback('\u{2713}');
+    let decorative = Icon::svg(ICON_CROSS_SVG, IconLabel::Decorative)
+        .expect("the cross is inside the SVG subset")
+        .size(16)
+        .role(mikui_core::style::ColorRole::Destructive)
+        .fallback('x');
+    Card::new()
+        .class("p-6")
+        .child(section_heading(
+            "Icon",
+            "named, follows the text colour · decorative, destructive token",
+        ))
+        .child(
+            View::new()
+                .class("flex items-center gap-2 mb-4 text-muted-foreground")
+                .child(named)
+                .child(Text::new("Saved")),
+        )
+        .child(
+            View::new()
+                .class("flex items-center gap-2")
+                .child(decorative)
+                .child(Text::new("Delete")),
         )
 }
 
@@ -1104,6 +1148,25 @@ mod tests {
             let image = app.tree().get(row.children[0]).unwrap();
             assert!(matches!(image.kind, NodeKind::Image(_)));
         }
+    }
+
+    /// #1199 — the Icon section holds one named and one decorative icon.
+    #[test]
+    fn icon_section_renders_one_named_and_one_decorative_icon() {
+        use mikui_core::components::IconLabel;
+        let app = CoreMikui::new().child(icon_section());
+        let labels: Vec<_> = app
+            .tree()
+            .nodes()
+            .filter_map(|node| match &node.kind {
+                NodeKind::Icon(icon) => Some(icon.label.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [IconLabel::Named("Saved".into()), IconLabel::Decorative]
+        );
     }
 
     /// #274 — the Table section must render a header + two body rows + a

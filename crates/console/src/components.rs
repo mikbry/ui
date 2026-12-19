@@ -1908,6 +1908,22 @@ fn walk_children(
                 }));
                 layout.push(Line::TextField(index));
             }
+            // #1199: an icon is its fallback glyph, in one cell. The row style
+            // already carries the foreground text at this place has (this
+            // node's own `text-*` class, else the nearest ancestor's), so
+            // `IconColor::Text` is exactly a `Text` node's colour; a role
+            // replaces it.
+            NodeKind::Icon(icon) => {
+                let style = match icon.color {
+                    mikui_runtime::IconColor::Text => row_style,
+                    mikui_runtime::IconColor::Role(role) => RowStyle {
+                        foreground: Some(role),
+                        ..row_style
+                    },
+                };
+                layout.push(style.apply(Line::Body(icon_glyph(icon.fallback))));
+                layout.push(Line::Spacer);
+            }
             NodeKind::Image(img) => {
                 let line = match &img.alt {
                     Some(alt) => {
@@ -3222,6 +3238,12 @@ pub(crate) fn sanitize_cell_text(s: &str) -> String {
     }
 }
 
+/// The text an `Icon` element's fallback glyph occupies: one cell, or two for a
+/// wide character; a control character shows as a space like any cell text.
+pub(crate) fn icon_glyph(fallback: char) -> String {
+    sanitize_cell_text(&fallback.to_string())
+}
+
 // Both Avatar paths occupy a single printable row, even in a narrow terminal.
 fn alternative_text(text: &str, columns: usize, style: RowStyle) -> String {
     let text = sanitize_cell_text(text);
@@ -3378,6 +3400,7 @@ fn cell_display_text(
         NodeKind::Custom { type_name, props } => {
             custom_node_plain_text(type_name, props).unwrap_or_else(walk_children_text)
         }
+        NodeKind::Icon(icon) => icon_glyph(icon.fallback),
         NodeKind::Image(img) => img
             .alt
             .as_deref()

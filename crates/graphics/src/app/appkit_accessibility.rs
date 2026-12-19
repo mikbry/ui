@@ -691,7 +691,7 @@ fn native_nodes(
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
             // AppKit's bounded role set exposes the alternative as passive text.
-            (NodeKind::Image(_), AccessRole::Image) if name.is_some() => {
+            (NodeKind::Image(_) | NodeKind::Icon(_), AccessRole::Image) if name.is_some() => {
                 AccessibilityRole::StaticText
             }
             (NodeKind::Text(_), AccessRole::Heading(level)) => {
@@ -777,7 +777,7 @@ fn native_nodes(
         // Only text and the named image alternatives accepted above may
         // cross table structure. Images still require valid ancestor frames.
         let text = matches!(runtime.kind, NodeKind::Text(_));
-        let table_leaf = text || matches!(runtime.kind, NodeKind::Image(_));
+        let table_leaf = text || matches!(runtime.kind, NodeKind::Image(_) | NodeKind::Icon(_));
         let mut parent = node.parent;
         // A scrolled catalogue button must have a live, hit-tested route.
         // Never promote a custom Button hint or a hidden focus-only target.
@@ -1734,6 +1734,27 @@ mod tests {
             assert_eq!(leaf.name.as_deref(), Some(name));
             assert!(!leaf.focusable && !leaf.pressable);
         }
+    }
+
+    #[test]
+    fn acceptance_2_a_named_icon_is_published_and_a_decorative_icon_is_not() {
+        use mikui_core::components::icon::fixture::CHECK_SVG;
+        use mikui_core::components::{Icon, IconLabel, ScrollArea};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(Icon::svg(CHECK_SVG, IconLabel::Named("Saved".into())).unwrap())
+                .child(Icon::svg(CHECK_SVG, IconLabel::Decorative).unwrap()),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(frame.nodes.len(), 1, "only the named icon is published");
+        assert_eq!(frame.nodes[0].role, AccessibilityRole::StaticText);
+        assert_eq!(frame.nodes[0].name.as_deref(), Some("Saved"));
     }
 
     #[test]

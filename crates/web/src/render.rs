@@ -51,6 +51,7 @@ mod combobox;
 mod context_menu;
 mod conversation;
 mod hover_card;
+mod icon;
 mod item;
 mod menubar;
 mod popover;
@@ -758,6 +759,7 @@ fn render_node(
         NodeKind::Button(b) => render_button(tree, node, b, document, owner)?,
         NodeKind::TextField(f) => render_text_field(tree, node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
+        NodeKind::Icon(icon) => icon::render_icon(node, icon, document)?,
         NodeKind::Custom { type_name, .. }
             if type_name == crate::toast::ToastViewport::TYPE_NAME =>
         {
@@ -989,6 +991,9 @@ fn render_node(
         }
         // Keep native progress semantics, including no tabindex even on click.
         NodeKind::Custom { type_name, .. } if type_name == "progress" => false,
+        // The icon sets its own `role`/`aria-label` or `aria-hidden`: the
+        // generic pass would add `tabindex="-1"` to a purely visual node.
+        NodeKind::Icon(_) => false,
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
         // Aspect Ratio's outer frame and inner content are plain layout
         // divs, like Radix's wrappers. Do not add a generic role (or
