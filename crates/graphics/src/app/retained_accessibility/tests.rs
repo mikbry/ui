@@ -975,3 +975,102 @@ fn press_enter_and_click_on_a_menu_item_run_it_once_close_the_menu_and_focus_the
     }
     assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
 }
+
+#[test]
+fn a_press_on_an_unfocused_button_whose_handler_focuses_a_text_field_leaves_it_focused_like_a_click(
+) {
+    use mikui_core::components::{Button, TextField};
+    fn field_of(tree: &AppTree) -> NodeId {
+        tree.nodes()
+            .find(|n| matches!(n.kind, NodeKind::TextField(_)))
+            .unwrap()
+            .id
+    }
+    let mut seen = Vec::new();
+    for via in [Via::Press, Via::Click] {
+        let shared: Rc<RefCell<Option<Rc<RefCell<Mikui>>>>> = Rc::default();
+        let slot = shared.clone();
+        let core = Mikui::new()
+            .child(TextField::new("").placeholder("Name"))
+            .child(Button::new("Other").on_press(|| {}))
+            .child(Button::new("Edit").on_press(move || {
+                let core = slot.borrow().as_ref().unwrap().clone();
+                let mut core = core.borrow_mut();
+                let field = field_of(core.tree());
+                assert!(core.tree_mut().focus_text_field(field));
+            }));
+        let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let mut owner = Owner::new(app).unwrap();
+        let core = owner.app.borrow().core().unwrap().clone();
+        *shared.borrow_mut() = Some(core.clone());
+        activate_at(&mut owner, SIZE, "Edit", Some("Other"), via);
+        let field = field_of(core.borrow().tree());
+        let editing = core.borrow().tree().focused_text_field();
+        assert_eq!(editing, Some(field), "{via:?} must keep the field focused");
+        seen.push((editing, owner.app.borrow().focused_node));
+    }
+    assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
+}
+
+#[test]
+fn a_menu_item_click_whose_handler_replaces_the_tree_focuses_no_trigger_in_the_new_tree() {
+    use mikui_core::components::context_menu::open_context_menu;
+    use mikui_core::components::ContextMenu;
+    fn trigger_of(tree: &AppTree) -> NodeId {
+        tree.nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger"))
+            .unwrap()
+            .id
+    }
+    let shared: Rc<RefCell<Option<Rc<RefCell<Mikui>>>>> = Rc::default();
+    let slot = shared.clone();
+    let core = Mikui::new().child(ContextMenu::new("Open menu").item("Copy").on_select(
+        move |_| {
+            // Replace the view with another menu: the old ids name its nodes.
+            let next = Mikui::new().child(ContextMenu::new("Open menu").item("Copy"));
+            *slot.borrow().as_ref().unwrap().borrow_mut() = next;
+        },
+    ));
+    let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let mut owner = Owner::new(app).unwrap();
+    let core = owner.app.borrow().core().unwrap().clone();
+    *shared.borrow_mut() = Some(core.clone());
+    frame(&mut owner);
+    let trigger = trigger_of(core.borrow().tree());
+    assert!(open_context_menu(core.borrow_mut().tree_mut(), trigger));
+    let snapshot = frame(&mut owner);
+    let item = snapshot
+        .get(find(&snapshot, "Copy"))
+        .unwrap()
+        .source
+        .unwrap();
+    let before = core.borrow().tree().identity();
+    // Read focus right after the release: a later frame may drop a focus
+    // id the new tree does not offer, which would hide the stale restore.
+    let focus = {
+        let mut app = owner.app.borrow_mut();
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == item)
+            .unwrap()
+            .clone();
+        let point = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        app.handle_mouse_press(point, std::time::Instant::now());
+        assert!(app.handle_mouse_release(point));
+        app.focused_node
+    };
+    let tree = core.borrow();
+    let tree = tree.tree();
+    assert!(!before.ptr_eq(&tree.identity()), "the handler ran");
+    let replaced = trigger_of(tree);
+    assert_eq!(replaced, trigger, "the old id names the new menu's trigger");
+    assert_ne!(
+        focus,
+        Some(replaced),
+        "the click must not focus a trigger in the new tree"
+    );
+}

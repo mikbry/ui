@@ -361,7 +361,7 @@ impl Owner {
                     return;
                 };
                 let mut ctx = RuntimeCtx::default();
-                let tree = app.borrow().tree_identity();
+                let tree = app.borrow_mut().begin_native_press(id);
                 // No app, tree, provider or inbox borrow across user code.
                 handler(&mut ctx);
                 drop(handler);

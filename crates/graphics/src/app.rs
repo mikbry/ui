@@ -4618,24 +4618,37 @@ impl WgpuApp {
     }
 
     /// The identity of the current tree, to tell whether a handler replaced it.
-    #[cfg(any(
-        all(target_os = "macos", feature = "appkit-host"),
-        all(target_os = "windows", feature = "windows-accessibility"),
-        all(target_os = "linux", feature = "linux-accessibility"),
-        all(test, not(target_arch = "wasm32"))
-    ))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn tree_identity(&self) -> Option<std::sync::Weak<()>> {
         self.core
             .as_ref()
             .map(|core| core.borrow().tree().identity())
     }
 
+    /// What a native accessibility Press on `id` does before the button's own
+    /// handler runs. On the focused button it is Enter and focus stays;
+    /// elsewhere focus moves as a click on `id` moves it, also before the
+    /// handler, so a handler that focuses an editor keeps it focused. Returns
+    /// [`Self::tree_identity`] for [`Self::finish_native_press`].
+    #[cfg(any(
+        all(target_os = "macos", feature = "appkit-host"),
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
+    fn begin_native_press(&mut self, id: NodeId) -> Option<std::sync::Weak<()>> {
+        if self.focused_node != Some(id) {
+            self.sync_focused_node_on_click(Some(id));
+            self.handle_text_field_focus_click(Some(id));
+        }
+        self.tree_identity()
+    }
+
     /// What a native accessibility Press on `id` does after the button's own
-    /// handler ran. On the focused button it is Enter; elsewhere focus moves
-    /// as a click on `id` moves it. Then the same follow-up as both. `before` is
-    /// [`Self::tree_identity`] read before the handler. If the handler
-    /// replaced the tree, `id` may name another control in the new one, so
-    /// nothing more happens.
+    /// handler ran: the same follow-up as Enter and a click. `before` is what
+    /// [`Self::begin_native_press`] returned. If the handler replaced the
+    /// tree, `id` may name another control in the new one, so nothing more
+    /// happens.
     #[cfg(any(
         all(target_os = "macos", feature = "appkit-host"),
         all(target_os = "windows", feature = "windows-accessibility"),
@@ -4643,20 +4656,19 @@ impl WgpuApp {
         all(test, not(target_arch = "wasm32"))
     ))]
     fn finish_native_press(&mut self, id: NodeId, before: Option<std::sync::Weak<()>>) {
-        let same_tree = match (before, self.tree_identity()) {
+        if self.same_tree(&before) {
+            self.finish_button_activation(id);
+        }
+    }
+
+    /// Whether `before`, a [`Self::tree_identity`], still names the current tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn same_tree(&self, before: &Option<std::sync::Weak<()>>) -> bool {
+        match (before, self.tree_identity()) {
             (Some(before), Some(after)) => before.ptr_eq(&after),
             (None, None) => true,
             _ => false,
-        };
-        if !same_tree {
-            return;
         }
-        if self.focused_node != Some(id) {
-            // Not Enter on the focused button: focus moves as a click on it.
-            self.sync_focused_node_on_click(Some(id));
-            self.handle_text_field_focus_click(Some(id));
-        }
-        self.finish_button_activation(id);
     }
 
     /// Dismisses the activated item's menu and returns focus to its trigger.
@@ -6297,6 +6309,12 @@ impl WgpuApp {
                 || gesture_node.is_some()
                 || context_menu_closed;
         };
+        // Resolve the item's trigger before its action runs: the action may
+        // replace the tree, and the old ids then name unrelated nodes.
+        let menu_trigger = context_menu_closed
+            .then(|| self.trigger_of_menu_item(click.node))
+            .flatten()
+            .map(|trigger| (trigger, self.tree_identity()));
         let fired = self.open_combobox(click.node)
             || self.activate_navigation_control(click.node)
             || self.fire_action(click, cursor);
@@ -6316,8 +6334,13 @@ impl WgpuApp {
         let popover_toggled = self.activate_popover(click.node);
         // The click already closed the menu above, before this item's action
         // ran. Like Enter and a native Press, it hands focus back to the trigger.
-        let menu_focus_restored =
-            context_menu_closed && self.refocus_trigger_of_menu_item(click.node);
+        let menu_focus_restored = match menu_trigger {
+            Some((trigger, before)) if self.same_tree(&before) => {
+                self.restore_modal_focus(Some(trigger));
+                true
+            }
+            _ => false,
+        };
         fired
             || focus_changed
             || keyboard_focus_changed
@@ -6331,24 +6354,14 @@ impl WgpuApp {
             || menu_focus_restored
     }
 
-    /// Focus the trigger of the menu that owns the item `node`. `false` for
-    /// any other node, including the trigger itself.
+    /// The trigger of the menu that owns the item `node`. `None` for any
+    /// other node, including the trigger itself.
     #[cfg(not(target_arch = "wasm32"))]
-    fn refocus_trigger_of_menu_item(&mut self, node: NodeId) -> bool {
+    fn trigger_of_menu_item(&self, node: NodeId) -> Option<NodeId> {
         use mikui_core::components::context_menu::{item_ids, trigger_for};
-        let Some(core) = self.core.as_ref() else {
-            return false;
-        };
-        let trigger = {
-            let core = core.borrow();
-            let tree = core.tree();
-            trigger_for(tree, node).filter(|&trigger| item_ids(tree, trigger).contains(&node))
-        };
-        let Some(trigger) = trigger else {
-            return false;
-        };
-        self.restore_modal_focus(Some(trigger));
-        true
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        trigger_for(tree, node).filter(|&trigger| item_ids(tree, trigger).contains(&node))
     }
 
     /// Closes every open `ContextMenu` whose trigger `clicked` isn't —
