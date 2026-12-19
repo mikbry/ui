@@ -664,3 +664,37 @@ fn retained_progress_paint_and_native_range_follow_live_props() {
     assert!(removed.get(id).is_none());
     assert_eq!(removed.range(id), None);
 }
+
+#[test]
+#[ignore = "fixed by #1204"]
+fn retained_accessibility_press_toggles_sidebar() {
+    use mikui_core::components::View;
+    let app = crate::Mikui::new()
+        .unwrap()
+        .with_sidebar(
+            crate::sidebar::WgpuSidebar::new("Navigation", View::new(), View::new())
+                .default_open(false),
+        )
+        .into_app();
+    let mut owner = Owner::new(app).unwrap();
+    let snapshot = frame(&mut owner);
+    let id = find(&snapshot, "Show sidebar");
+    let target = provider(&owner, id);
+    let open = || owner.app.borrow().sidebar.as_ref().unwrap().is_open();
+    let before = open();
+    assert!(owner
+        .inbox
+        .lock()
+        .unwrap()
+        .enqueue(&generation(&owner), target, NativeAction::Press));
+    frame(&mut owner);
+    frame(&mut owner);
+    let after = owner.app.borrow().sidebar.as_ref().unwrap().is_open();
+    let trigger = owner.app.borrow().sidebar.as_ref().unwrap().trigger;
+    assert!(owner.app.borrow_mut().activate_sidebar(trigger));
+    assert_ne!(
+        owner.app.borrow().sidebar.as_ref().unwrap().is_open(),
+        after
+    );
+    assert_ne!(before, after, "retained Press must toggle too");
+}

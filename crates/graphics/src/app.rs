@@ -20364,4 +20364,160 @@ mod tests {
         assert!(disclosure_content_hidden(&app, trigger_one));
         assert!(!disclosure_content_hidden(&app, trigger_two));
     }
+
+    #[test]
+    #[ignore = "fixed by #1202"]
+    fn alert_dialog_reopen_restores_focus_and_paints_like_cold_rebuild() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.rebuild_scene_from_tree();
+        assert!(app.apply_tab_press(false));
+        app.rebuild_scene_from_tree();
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert!(app.apply_focused_alert_dialog_key(enter));
+        app.rebuild_scene_from_tree();
+        let cancel = app.focused_node;
+        let first = app.scene.primitives.clone();
+        assert!(app.apply_tab_press(false));
+        app.rebuild_scene_from_tree();
+        let second = app.scene.primitives.clone();
+        assert_ne!(app.focused_node, cancel);
+        assert!(first != second);
+        assert!(app.apply_escape_press());
+        app.rebuild_scene_from_tree();
+        assert!(app.apply_focused_alert_dialog_key(enter));
+        app.rebuild_scene_from_tree();
+        assert_eq!(app.focused_node, cancel);
+        let reopened = app.scene.primitives.clone();
+        app.walk_cache = WalkCache::new();
+        app.rebuild_scene_from_tree();
+        assert!(
+            reopened == app.scene.primitives,
+            "warm and cold reopen must paint identically"
+        );
+    }
+
+    #[test]
+    #[ignore = "fixed by #1205"]
+    fn scaled_to_zero_button_is_not_hit() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Button::new("Delete").on_press(|| {}));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.rebuild_scene_from_tree();
+        let id = app.hit_tests[0].node;
+        let p = center_of(&app, id);
+        assert!(crate::pointer::hit_test(&app.hit_tests, p).is_some());
+        assert!(app
+            .core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_scale(id, 0.0));
+        app.rebuild_scene_from_tree();
+        assert!(
+            crate::pointer::hit_test(&app.hit_tests, p).is_none(),
+            "scale-zero button still hit"
+        );
+    }
+
+    #[test]
+    #[ignore = "fixed by #1203"]
+    fn command_enter_key_repeat_selects_once() {
+        let count = Rc::new(Cell::new(0));
+        let seen = count.clone();
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Save")
+                .on_select(move |_| seen.set(seen.get() + 1)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.focused_node = Some(command_query_node(&app));
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        for repeat in [false, true] {
+            assert!(app
+                .route_activation_key(enter, true, repeat, false)
+                .is_none());
+            assert!(app.apply_focused_command_key(enter, None));
+            app.rebuild_scene_from_tree();
+        }
+        assert_eq!(count.get(), 1);
+    }
+
+    #[test]
+    #[ignore = "fixed by #1206"]
+    fn winit_cmd_a_selects_all_in_text_field() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let id = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(id));
+        app.cmd_held = true;
+        assert!(app
+            .try_clipboard_shortcut(&Key::Character("a".into()))
+            .is_none());
+        assert!(
+            app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")),
+            "winit Cmd+A ignored"
+        );
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    #[ignore = "fixed by #1203"]
+    fn appkit_command_enter_key_repeat_selects_once() {
+        let count = Rc::new(Cell::new(0));
+        let seen = count.clone();
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Save")
+                .on_select(move |_| seen.set(seen.get() + 1)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.focused_node = Some(command_query_node(&app));
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        for repeat in [false, true] {
+            app.appkit_key(enter, true, repeat, false);
+            app.rebuild_scene_from_tree();
+        }
+        assert_eq!(count.get(), 1);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    #[ignore = "fixed by #1202"]
+    fn appkit_alert_dialog_reopen_restores_cancel_focus_and_paint() {
+        let result = Rc::new(Cell::new("none"));
+        let cancelled = result.clone();
+        let accepted = result.clone();
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .on_cancel(move || cancelled.set("cancel"))
+                .on_action(move || accepted.set("action")),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.rebuild_scene_from_tree();
+        let press = |app: &mut WgpuApp, key: KeyCode| {
+            for down in [true, false] {
+                app.appkit_key(key.into(), down, false, false);
+                app.rebuild_scene_from_tree();
+            }
+        };
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Enter);
+        let cancel = app.focused_node;
+        let first = app.scene.primitives.clone();
+        press(&mut app, KeyCode::Tab);
+        let action = app.scene.primitives.clone();
+        assert!(action != first);
+        press(&mut app, KeyCode::Escape);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.focused_node, cancel);
+        let reopened = app.scene.primitives.clone();
+        assert_eq!(result.get(), "none");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(result.get(), "cancel");
+        assert!(reopened == first, "AppKit reopen should paint Cancel");
+    }
 }
