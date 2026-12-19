@@ -124,8 +124,12 @@ impl Editor {
         }
         self.state.text.replace_range(range.clone(), text);
         self.state.selection = range.start + relative.start..range.start + relative.end;
-        self.state.marked = next_marked;
-        if selected.is_none() {
+        // Empty marked text ends the composition, like `unmarkText`.
+        let composing = next_marked
+            .as_ref()
+            .is_some_and(|marked| !marked.is_empty());
+        self.state.marked = next_marked.filter(|_| composing);
+        if !composing {
             self.before_mark = None;
         }
         Some(())
@@ -198,13 +202,34 @@ mod tests {
         editor
             .replace("", Some(NsRange::new(0, 0)), NsRange::NONE)
             .unwrap();
-        assert_eq!(editor.state.marked, Some(1..1));
-        editor.cancel().unwrap();
-        assert_eq!(editor.state, original);
+        assert_eq!(editor.state.marked, None);
+        assert_eq!(editor.state.text, "a中");
+        assert_eq!(editor.unmark(), None);
+        assert_eq!(editor.cancel(), None);
+        editor.state = original.clone();
 
         editor.replace("漢", None, NsRange::new(1, 2)).unwrap();
         assert_eq!(editor.state.text, "a漢中");
         assert_eq!(editor.state.selection, 4..4);
+        assert_eq!(editor.unmark(), None);
+    }
+
+    #[test]
+    fn empty_marked_text_ends_the_composition_and_non_empty_still_marks() {
+        let mut editor = Editor::new(AppKitTextState {
+            text: "ab".into(),
+            selection: 2..2,
+            marked: None,
+        });
+        editor
+            .replace("x", Some(NsRange::new(1, 0)), NsRange::NONE)
+            .unwrap();
+        assert_eq!(editor.state.marked, Some(2..3));
+        editor
+            .replace("", Some(NsRange::new(0, 0)), NsRange::NONE)
+            .unwrap();
+        assert_eq!(editor.state.marked, None);
+        assert_eq!(editor.state.text, "ab");
         assert_eq!(editor.unmark(), None);
     }
 
