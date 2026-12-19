@@ -526,6 +526,12 @@ pub enum ColorRole {
     Accent,
     AccentForeground,
     Destructive,
+    /// The success status token (the status icon's `Ok` state). Set by
+    /// `IconColor::Role`; no style class selects it.
+    Success,
+    /// The warning status token (the status icon's `Warn` state). Set by
+    /// `IconColor::Role`; no style class selects it.
+    Warning,
 }
 
 /// Parse failure surfaced by [`StyleClass::parse`]'s `Result` signature.

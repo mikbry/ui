@@ -791,8 +791,6 @@ pub struct SpacingTokens {
     pub slider_hit_padding: f32,
     pub slider_value_label: FontMetrics,
     pub slider_value_label_gap: f32,
-    pub dot_sm_diameter: f32,
-    pub dot_md_diameter: f32,
     /// Fixed text-input height (#433), mirroring shadcn `Input`'s `h-9`
     /// (36px) the same way [`Self::button_height`] mirrors a button's own
     /// fixed height — previously `walker::WgpuLeafMeasure::measure_text_field`
@@ -1259,52 +1257,6 @@ pub struct TooltipStyle {
     pub label_style: TextStyle,
 }
 
-/// Dot status-color variant. Tokens only — application semantics (what
-/// "ok" means in a given product) are decided by the consumer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum DotVariant {
-    Ok,
-    Warn,
-    Danger,
-    Neutral,
-}
-
-/// Dot diameter. `Sm` = 6px, `Md` = 8px — the two sizes downstream rows and
-/// status pips need; larger pips compose with `Badge` instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DotSize {
-    Sm,
-    Md,
-}
-
-impl DotSize {
-    /// Diameter in the shipped themes. Use [`WgpuTheme::dot_style`] for
-    /// the diameter in a customized theme.
-    pub fn diameter(self) -> f32 {
-        spacing_tokens().dot_diameter(self)
-    }
-}
-
-impl SpacingTokens {
-    fn dot_diameter(&self, size: DotSize) -> f32 {
-        match size {
-            DotSize::Sm => self.dot_sm_diameter,
-            DotSize::Md => self.dot_md_diameter,
-        }
-    }
-}
-
-/// Concrete, resolved dot look-and-feel. The halo alpha is pre-resolved
-/// here so the atom can decide whether to emit the ring without re-reading
-/// theme tokens.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DotStyle {
-    pub fill: Color,
-    pub halo: Color,
-    pub diameter: f32,
-}
-
 /// Shared toast severity; WGPU resolves it to theme tokens.
 pub use mikui_core::headless::toast::ToastVariant;
 
@@ -1360,8 +1312,6 @@ const fn spacing_tokens() -> SpacingTokens {
         slider_hit_padding: 8.0,
         slider_value_label: BODY_TEXT,
         slider_value_label_gap: 4.0,
-        dot_sm_diameter: 6.0,
-        dot_md_diameter: 8.0,
         input_height: 36.0,
     }
 }
@@ -2996,23 +2946,6 @@ impl WgpuTheme {
         }
     }
 
-    /// Resolve `(variant, size)` to a concrete [`DotStyle`]. The halo
-    /// colour is the variant fill at reduced alpha so the optional ring
-    /// reads as the same semantic without a second token lookup.
-    pub fn dot_style(&self, variant: DotVariant, size: DotSize) -> DotStyle {
-        let fill = match variant {
-            DotVariant::Ok => self.tokens.success,
-            DotVariant::Warn => self.tokens.warning,
-            DotVariant::Danger => self.tokens.destructive,
-            DotVariant::Neutral => self.tokens.muted_foreground,
-        };
-        DotStyle {
-            fill,
-            halo: fill.multiply_alpha(0.35),
-            diameter: self.tokens.spacing.dot_diameter(size),
-        }
-    }
-
     /// Resolve `variant` to a concrete [`ToastStyle`]. No `size` axis — see
     /// [`ToastVariant`]'s doc comment. Every color comes from an existing
     /// semantic token (`surface`/`success`/`warning`/`destructive`); #193
@@ -4222,21 +4155,6 @@ mod tests {
                     default_theme.badge_style(variant, size),
                     swapped.badge_style(variant, size),
                     "badge_style({variant:?}, {size:?}) did not change on swap"
-                );
-            }
-        }
-
-        for variant in [
-            DotVariant::Ok,
-            DotVariant::Warn,
-            DotVariant::Danger,
-            DotVariant::Neutral,
-        ] {
-            for size in [DotSize::Sm, DotSize::Md] {
-                assert_ne!(
-                    default_theme.dot_style(variant, size),
-                    swapped.dot_style(variant, size),
-                    "dot_style({variant:?}, {size:?}) did not change on swap"
                 );
             }
         }

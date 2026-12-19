@@ -787,7 +787,7 @@ impl EmbeddedRenderer {
     /// A thin wrapper over [`render_into_timed`](Self::render_into_timed)
     /// with no timestamp writes — see that method if the host wants
     /// `wgpu` GPU-timestamp queries bracketing the UI work (#264).
-    #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed host state (#234 added `queue`); same escape hatch as `components::dot`/`components::button`.
+    #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed host state (#234 added `queue`); same escape hatch as `components::button`.
     pub fn render_into(
         &mut self,
         device: &wgpu::Device,
@@ -823,7 +823,7 @@ impl EmbeddedRenderer {
     /// value. A zero-draw pass is otherwise a complete no-op
     /// (`wgpu::LoadOp::Load` / `wgpu::StoreOp::Store`, nothing drawn), so
     /// this never changes what ends up on screen.
-    #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed host state (#234 added `queue`, #264 added `timestamp_writes`); same escape hatch as `components::dot`/`components::button`.
+    #[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed host state (#234 added `queue`, #264 added `timestamp_writes`); same escape hatch as `components::button`.
     pub fn render_into_timed(
         &mut self,
         device: &wgpu::Device,
@@ -2649,10 +2649,9 @@ mod tests {
             };
 
             use super::{assert_close, host, pixel_at};
-            use crate::components::dot;
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
-            use crate::theme::{DotSize, DotVariant, WgpuTheme};
-            use crate::types::{DotAnimation, Point, Scene};
+            use crate::theme::WgpuTheme;
+            use crate::types::{Point, Scene};
             use mikui_text::BitmapTextSystem;
 
             /// A hand-authored filled square glyph, font units y-up, bounds
@@ -3138,7 +3137,7 @@ mod tests {
 
             #[test]
             fn render_into_drives_the_vector_path_lane() {
-                // The real `dot()` component, compiled with `slug`, emits a
+                // The walker, compiled with `slug`, draws a status `Icon` as a
                 // `Primitive::VectorPath` circle — the same scene-level seam
                 // `render::dot_vector_gpu` exercises against the standalone
                 // path, driven here through `EmbeddedRenderer::render_into`
@@ -3149,17 +3148,7 @@ mod tests {
                 let before = host.read_rgba().expect("baseline readback");
 
                 let theme = WgpuTheme::default();
-                let center = Point::new(16.0, 16.0);
-                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
-                dot(
-                    &mut scene,
-                    center,
-                    DotVariant::Ok,
-                    DotSize::Md,
-                    false,
-                    DotAnimation::None,
-                    &theme,
-                );
+                let scene = crate::walker::status_circle_scene(size, 8);
 
                 let mut embedded = EmbeddedRenderer::new(
                     host.device(),
@@ -3196,7 +3185,7 @@ mod tests {
                 // fill color alone. A pipeline that regressed to the
                 // pass-through `fs_slug` would instead blend the
                 // *un-encoded* linear fill (visibly darker).
-                let fill = theme.dot_style(DotVariant::Ok, DotSize::Md).fill;
+                let fill = theme.tokens.success;
                 let expected = [
                     (fill.r * fill.a * 255.0).round() as u8,
                     (fill.g * fill.a * 255.0).round() as u8,

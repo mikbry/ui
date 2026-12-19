@@ -1,11 +1,12 @@
-//! Atoms-on-wgpu — declarative AppTree rendering of the wgpu badge + dot
-//! atoms (re-introduction of the v0.5.x closed-not-merged #48 demo, now
+//! Atoms-on-wgpu — declarative AppTree rendering of the wgpu badge atom and
+//! the status icon (re-introduction of the v0.5.x closed-not-merged #48 demo, now
 //! via the runtime AppTree path — issue #56 §6).
 //!
 //! The tree is built directly with `tree.push_text` /
 //! `tree.push_custom`; `WgpuRendererRegistry::with_defaults()` ships the
-//! `BadgeRenderer` and `DotRenderer` so the `NodeKind::Custom` payloads
-//! resolve without per-app wiring. The tree builder itself
+//! `BadgeRenderer` so the `NodeKind::Custom` payloads resolve without
+//! per-app wiring; the status icons are `NodeKind::Icon` elements built with
+//! `mikui_core::components::Icon::status`. The tree builder itself
 //! ([`atoms_on_wgpu::build_tree`]) and the Slug-font registration helper
 //! (`atoms_on_wgpu::slug_text_system`, `--features slug` only) now live in
 //! this crate's `src/lib.rs` (#604), so `examples/wgpu-screenshot`'s headless

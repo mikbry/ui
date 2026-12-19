@@ -1,8 +1,9 @@
 use mikui_core::headless::{
     KeyboardInteractable, SegmentedSelectBuilder, SliderBuilder, ToggleBuilder,
 };
-use mikui_graphics::components::{badge, dot, segmented_select, slider_with_label, toggle};
+use mikui_graphics::components::{badge, segmented_select, slider_with_label, toggle};
 use mikui_graphics::prelude::*;
+use mikui_graphics::{CornerRadii, Quad};
 
 fn main() {
     // ---- Headless toggle (existing demo) ------------------------------
@@ -98,44 +99,18 @@ fn main() {
         );
     }
 
-    // Dot grid: each variant × halo × animation modifier.
-    let dot_variants = [
-        DotVariant::Ok,
-        DotVariant::Warn,
-        DotVariant::Danger,
-        DotVariant::Neutral,
+    // Status pip grid: each state, with and without the halo. Plain scene
+    // circles; the cross-platform status pip is `mikui_core::components::Icon::status`.
+    let states = [
+        theme.tokens.success,
+        theme.tokens.warning,
+        theme.tokens.destructive,
+        theme.tokens.muted_foreground,
     ];
-    let animations = [
-        DotAnimation::None,
-        DotAnimation::Pulse,
-        DotAnimation::PulseUrgent,
-        DotAnimation::Spin,
-    ];
-    for (row, variant) in dot_variants.iter().enumerate() {
-        for (col, animation) in animations.iter().enumerate() {
-            let y = 110.0 + row as f32 * 28.0;
-            let x = 30.0 + col as f32 * 80.0;
-            // no halo
-            dot(
-                &mut scene,
-                Point::new(x, y),
-                *variant,
-                DotSize::Sm,
-                false,
-                *animation,
-                &theme,
-            );
-            // with halo
-            dot(
-                &mut scene,
-                Point::new(x + 30.0, y),
-                *variant,
-                DotSize::Md,
-                true,
-                *animation,
-                &theme,
-            );
-        }
+    for (row, color) in states.iter().enumerate() {
+        let y = 110.0 + row as f32 * 28.0;
+        status_pip(&mut scene, Point::new(30.0, y), 3.0, *color, false);
+        status_pip(&mut scene, Point::new(60.0, y), 4.0, *color, true);
     }
 
     let quad_count = scene
@@ -151,5 +126,24 @@ fn main() {
     println!("Scene primitives: {} total", scene.primitives.len());
     println!("  Quads:      {quad_count}");
     println!("  Texts:      {text_count}");
-    println!("  Animations: {}", scene.animations.len());
+}
+
+/// A filled circle of `radius` at `center`, with an optional halo ring of 1.5
+/// times the radius at 35 % alpha.
+fn status_pip(scene: &mut Scene, center: Point, radius: f32, color: Color, halo: bool) {
+    let circle = |scene: &mut Scene, radius: f32, fill: Color| {
+        scene.quad(Quad {
+            rect: Rect::new(
+                Point::new(center.x - radius, center.y - radius),
+                Size::new(radius * 2.0, radius * 2.0),
+            ),
+            fill,
+            corner_radii: CornerRadii::all(radius),
+            stroke: None,
+        });
+    };
+    if halo {
+        circle(scene, radius * 1.5, color.multiply_alpha(0.35));
+    }
+    circle(scene, radius, color);
 }

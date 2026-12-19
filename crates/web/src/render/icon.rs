@@ -32,7 +32,7 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /// The `data-color` value `styles.css` keys a token rule on. Matches the
 /// Graphics renderer's `color_role_foreground`: `Card` resolves the card
-/// token, the five `text-*` roles their own token, and every other role the
+/// token, the five `text-*` roles and the two status roles their own token, and every other role the
 /// foreground token, so each accepted role follows the theme on both.
 fn color_attribute(role: ColorRole) -> &'static str {
     match role {
@@ -41,6 +41,8 @@ fn color_attribute(role: ColorRole) -> &'static str {
         ColorRole::MutedForeground => "muted-foreground",
         ColorRole::AccentForeground => "accent-foreground",
         ColorRole::Destructive => "destructive",
+        ColorRole::Success => "success",
+        ColorRole::Warning => "warning",
         _ => "foreground",
     }
 }

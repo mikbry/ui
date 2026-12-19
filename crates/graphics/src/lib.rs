@@ -221,10 +221,10 @@ pub use default_fonts::{default_fonts, DefaultFontIds, DefaultFonts};
 // Low-level types
 pub use types::{
     clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,
-    Constraints, CornerRadii, DotAnimation, DotAnimationInstance, Element, FontFaceId, FontWeight,
-    GlyphKey, GlyphPlacement, GuiTriangle, HitRegion, Icon, IconId, IconMask, Insets, PanelLayout,
-    Point, Primitive, Quad, RasterizedGlyph, Rect, Scene, Shadow, Size, StackCursor, StackStyle,
-    Stroke, Text, TextAlign, TextBuffer, TextStyle,
+    Constraints, CornerRadii, Element, FontFaceId, FontWeight, GlyphKey, GlyphPlacement,
+    GuiTriangle, HitRegion, Icon, IconId, IconMask, Insets, PanelLayout, Point, Primitive, Quad,
+    RasterizedGlyph, Rect, Scene, Shadow, Size, StackCursor, StackStyle, Stroke, Text, TextAlign,
+    TextBuffer, TextStyle,
 };
 
 // #139: the scene-level VectorPath primitive's placement struct. Gated the
@@ -236,9 +236,9 @@ pub use types::PlacedVectorPath;
 // Theme + cva-style variant system
 pub use theme::{
     BadgeSize, BadgeStyle, BadgeVariant, ButtonSize, ButtonState, ButtonStyle, ButtonVariant,
-    CardStyle, CounterChipStyle, DialogStyle, DotSize, DotStyle, DotVariant, GlassMode, GlassStyle,
-    InputStyle, PanelStyle, ProgressBarStyle, ScrollbarStyle, ShadowStyle, SliderStyle,
-    SwatchStyle, TextVariant, ThemeTokens, ToastStyle, ToastVariant, TooltipStyle, WgpuTheme,
+    CardStyle, CounterChipStyle, DialogStyle, GlassMode, GlassStyle, InputStyle, PanelStyle,
+    ProgressBarStyle, ScrollbarStyle, ShadowStyle, SliderStyle, SwatchStyle, TextVariant,
+    ThemeTokens, ToastStyle, ToastVariant, TooltipStyle, WgpuTheme,
 };
 
 // Components (shadcn / miklabs-ui aligned)

@@ -31,9 +31,13 @@ export async function checkEmpty({ evaluate, send, origin }) {
   })()`);
   assert.deepEqual(labels, [
     ['No results', 'Try a different search.'],
-    ['@', 'No mentions', 'Mentions will appear here.'],
+    ['No mentions', 'Mentions will appear here.'],
     ['No projects', 'Create or import a project.', 'Personal workspace', 'New project', 'Import'],
   ]);
+  // The media icon is a decorative inline SVG, hidden from assistive technology.
+  assert.deepEqual(await evaluate(`states.map(s => [...s.querySelectorAll('.mikui-icon')]
+    .map(i => [i.getAttribute('aria-hidden'), !!i.querySelector('svg path')]))`),
+    [[], [['true', true]], []]);
   assert.deepEqual(await evaluate("states.map(s => s.querySelector('h3')?.textContent)"),
     ['No results', 'No mentions', 'No projects']);
   assert(await evaluate(`actions.length === 2 && actions.every(b => b.tabIndex === 0 && !b.disabled && b.offsetHeight >= 36)

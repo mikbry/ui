@@ -609,35 +609,10 @@ pub struct PlacedVectorPath {
     pub scale_px_per_unit: f32,
 }
 
-/// Dot motion metadata for hosts that implement playback. Built-in renderers
-/// draw the stationary representation in the [`Primitive`] list.
-///
-/// `None` is the resting value — atoms only push an instance into
-/// [`Scene::animations`] when the kind is non-`None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum DotAnimation {
-    #[default]
-    None,
-    Pulse,
-    PulseUrgent,
-    Spin,
-}
-
-/// Dot motion metadata with its kind, center, and radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DotAnimationInstance {
-    pub center: Point,
-    pub radius: f32,
-    pub kind: DotAnimation,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub viewport: Size,
     pub primitives: Vec<Primitive>,
-    /// Dot motion metadata for custom playback.
-    pub animations: Vec<DotAnimationInstance>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1332,7 +1307,6 @@ impl Scene {
         Self {
             viewport,
             primitives: Vec::new(),
-            animations: Vec::new(),
         }
     }
 
@@ -1428,14 +1402,6 @@ impl Scene {
     #[cfg(feature = "slug")]
     pub fn vector_path(&mut self, path: PlacedVectorPath) {
         self.push(Primitive::VectorPath(path));
-    }
-
-    /// Record a non-`None` dot animation as metadata for custom hosts.
-    pub fn animate(&mut self, instance: DotAnimationInstance) {
-        if matches!(instance.kind, DotAnimation::None) {
-            return;
-        }
-        self.animations.push(instance);
     }
 }
 

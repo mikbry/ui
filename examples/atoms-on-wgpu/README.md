@@ -1,6 +1,6 @@
 # Atoms on wgpu
 
-`cargo run -p atoms-on-wgpu` opens the existing badge/dot fixture. Its
+`cargo run -p atoms-on-wgpu` opens the existing badge/status icon fixture. Its
 builder and screenshot consumers are unchanged.
 
 The opt-in worker recipe for [#272](https://github.com/mikbry/ui/issues/272)

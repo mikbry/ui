@@ -3048,7 +3048,7 @@ fn walk_app_tree_inner_with_snapshot(
 /// same fallback-vs-real split on the size axis (#580/#598 review
 /// follow-up) — `None` for that same overlay case, the node's own
 /// computed [`crate::types::Size`] otherwise.
-#[allow(clippy::too_many_arguments)] // #287 added `layout`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+#[allow(clippy::too_many_arguments)] // #287 added `layout`; every argument is load-bearing walk state, same escape hatch as `components::button`.
 fn walk_children(
     tree: &AppTree,
     children: &[NodeId],
@@ -3138,7 +3138,7 @@ fn walk_children(
 /// touched no `NodeKind::Custom` node anywhere inside it, captures the
 /// newly-appended primitives/hits/layouts into a fresh cache entry so the
 /// *next* frame can hit.
-#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::button`.
 fn walk_node_or_cached(
     tree: &AppTree,
     node: &mikui_runtime::Node,
@@ -3282,7 +3282,7 @@ fn walk_node(
     result
 }
 
-#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::button`.
 fn walk_node_dispatch(
     tree: &AppTree,
     node: &mikui_runtime::Node,
@@ -3588,7 +3588,7 @@ pub(crate) fn view_ambient_background(
     }
 }
 
-#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::button`.
 fn render_view(
     tree: &AppTree,
     node: &mikui_runtime::Node,
@@ -6028,6 +6028,8 @@ fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
         ColorRole::Foreground => theme.tokens.surface_foreground,
         ColorRole::MutedForeground => theme.tokens.muted_foreground,
         ColorRole::Destructive => theme.tokens.destructive,
+        ColorRole::Success => theme.tokens.success,
+        ColorRole::Warning => theme.tokens.warning,
         // #352: `hover:text-accent-foreground` pairs with `Accent`'s fill —
         // same surface-foreground tone as the other foreground roles above.
         ColorRole::AccentForeground => theme.tokens.surface_foreground,
@@ -6165,6 +6167,9 @@ fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
 #[cfg(test)]
 pub(crate) use tests::walk as test_walk;
 
+#[cfg(all(test, feature = "slug", feature = "gpu-tests"))]
+pub(crate) use icon::tests::status_circle_scene;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6260,14 +6265,16 @@ mod tests {
             Attachment, Bubble, BubbleVariant, Button, Marker, MarkerVariant, Message,
             MessageAlign, MessageGroup, ReactionSide,
         };
+        use mikui_core::components::{Icon, IconLabel, IconStatus};
         use mikui_runtime::conversation::ConversationSlot as Slot;
+        let file = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/></svg>"#;
         let long = "東京é".repeat(32);
         let core = CoreMikui::new().child(
             MessageGroup::new()
                 .child(
                     Marker::new(&long)
                         .variant(MarkerVariant::Separator)
-                        .icon("*"),
+                        .icon(Icon::status(IconStatus::Neutral, IconLabel::Decorative)),
                 )
                 .child(
                     Message::new()
@@ -6282,7 +6289,7 @@ mod tests {
                         .child(
                             Attachment::new(&long)
                                 .description("2 KB")
-                                .icon("F")
+                                .icon(Icon::svg(file, IconLabel::Decorative).unwrap())
                                 .on_open(|| {})
                                 .action(Button::new("Save").on_press(|| {})),
                         ),

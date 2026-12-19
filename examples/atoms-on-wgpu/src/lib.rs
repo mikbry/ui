@@ -9,6 +9,7 @@
 //! `src/lib.rs`/`native-screenshot` split, which exists for the identical
 //! reason.
 
+use mikui_core::components::{Icon, IconLabel, IconStatus, LowerToTree, LoweringRegistry};
 use mikui_runtime::{AppTree, TextVariant};
 use serde_json::json;
 
@@ -56,12 +57,16 @@ const BADGE_VARIANTS: &[(&str, &str)] = &[
     ("link", "link"),
 ];
 
-const DOT_VARIANTS: &[&str] = &["ok", "warn", "danger", "neutral"];
-const DOT_ANIMATIONS: &[&str] = &["none", "pulse", "pulse_urgent", "spin"];
+const STATUS_STATES: [IconStatus; 4] = [
+    IconStatus::Ok,
+    IconStatus::Warn,
+    IconStatus::Danger,
+    IconStatus::Neutral,
+];
 
-/// Build the declarative badge/dot showcase tree — the title text, the
-/// 6-variant × 2-size badge grid, and the 4-variant × 4-animation ×
-/// (halo + non-halo) dot grid. Shared by `src/main.rs`'s live window and
+/// Build the declarative badge/status icon showcase tree — the title text, the
+/// 6-variant × 2-size badge grid, and the 4-state × (plain + halo) status
+/// icons. Shared by `src/main.rs`'s live window and
 /// `wgpu-screenshot`'s `atoms-slug-screenshot` headless golden (#604), so
 /// both drive the exact same tree.
 pub fn build_tree() -> AppTree {
@@ -119,45 +124,23 @@ pub fn build_tree() -> AppTree {
         .expect("badge sm");
     }
 
-    // Dot showcase — variant × animation grid, with halo + non-halo
-    // columns. Mirrors the v0.5.x demo shape.
-    let dot_y_origin = 200.0_f32;
-    let dot_y_step = 28.0_f32;
-    let dot_x_origin = 40.0_f32;
-    let dot_x_step = 80.0_f32;
-    for (row, variant) in DOT_VARIANTS.iter().enumerate() {
-        for (col, animation) in DOT_ANIMATIONS.iter().enumerate() {
-            let y = dot_y_origin + row as f32 * dot_y_step;
-            let x = dot_x_origin + col as f32 * dot_x_step;
-            tree.push_custom(
-                root,
-                "dot",
-                json!({
-                    "variant": variant,
-                    "size": "sm",
-                    "halo": false,
-                    "animation": animation,
-                    "x": x,
-                    "y": y,
-                }),
-                "",
-            )
-            .expect("dot no-halo");
-            tree.push_custom(
-                root,
-                "dot",
-                json!({
-                    "variant": variant,
-                    "size": "md",
-                    "halo": true,
-                    "animation": animation,
-                    "x": x + 30.0,
-                    "y": y,
-                }),
-                "",
-            )
-            .expect("dot with-halo");
-        }
+    // Status icon showcase: one row per state, each with the plain icon and
+    // the icon with a halo. The rows flow below the absolutely placed badges.
+    let rows = tree
+        .push_view(root, "flex flex-col gap-3 pt-48 pl-10")
+        .expect("status icon rows");
+    let registry = LoweringRegistry::with_defaults();
+    for status in STATUS_STATES {
+        let row = tree
+            .push_view(rows, "flex flex-row items-center gap-6")
+            .expect("status icon row");
+        let label = IconLabel::Named(format!("{status:?}"));
+        Icon::status(status, label.clone())
+            .lower_to_tree(&mut tree, row, &registry)
+            .expect("status icon");
+        Icon::status_with_halo(status, label)
+            .lower_to_tree(&mut tree, row, &registry)
+            .expect("status icon with halo");
     }
 
     tree
@@ -175,29 +158,29 @@ mod tests {
     use mikui_text::BitmapTextSystem;
 
     #[test]
-    fn build_tree_emits_title_and_twelve_badges_and_dots() {
+    fn build_tree_emits_title_twelve_badges_and_eight_status_icons() {
         let tree = build_tree();
         let mut texts = 0;
         let mut badges = 0;
-        let mut dots = 0;
+        let mut icons = 0;
         for node in tree.nodes() {
             match &node.kind {
                 NodeKind::Text(_) => texts += 1,
                 NodeKind::Custom { type_name, .. } if type_name == "badge" => badges += 1,
-                NodeKind::Custom { type_name, .. } if type_name == "dot" => dots += 1,
+                NodeKind::Icon(_) => icons += 1,
                 _ => {}
             }
         }
         assert_eq!(texts, 1, "single title text");
         assert_eq!(badges, 12, "6 variants × 2 sizes");
-        // 4 variants × 4 animations × 2 (halo + no-halo) = 32 dots.
-        assert_eq!(dots, 32);
+        // 4 states × 2 (plain + halo) = 8 status icons.
+        assert_eq!(icons, 8);
     }
 
     #[test]
     fn tree_walks_through_default_registry_to_non_empty_render_input() {
         // #93 regression gate: the declarative tree must walk through the
-        // default registry (BadgeRenderer + DotRenderer) into a non-empty
+        // default registry (BadgeRenderer) into a non-empty
         // scene that tessellates to non-empty triangles — the displayless
         // proof that the GPU stage would draw. atoms-on-wgpu rendered empty
         // despite this producing thousands of triangles; the visual fault
@@ -224,7 +207,7 @@ mod tests {
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         assert!(
             !out.scene.primitives.is_empty(),
-            "walker must emit primitives for the badge/dot tree"
+            "walker must emit primitives for the badge/status icon tree"
         );
         let triangles = tessellate_scene(&out.scene);
         assert!(

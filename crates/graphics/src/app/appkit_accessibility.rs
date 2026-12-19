@@ -1270,7 +1270,12 @@ mod tests {
             ScrollArea::new().child(
                 View::new().child(
                     MessageGroup::new()
-                        .child(Marker::new("Today").icon("*"))
+                        .child(
+                            Marker::new("Today").icon(mikui_core::components::Icon::status(
+                                mikui_core::components::IconStatus::Neutral,
+                                mikui_core::components::IconLabel::Decorative,
+                            )),
+                        )
                         .child(
                             Message::new()
                                 .align(MessageAlign::End)

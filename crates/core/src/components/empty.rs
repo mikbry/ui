@@ -1,6 +1,6 @@
 use mikui_runtime::{AppTree, ClassParseError, NodeId, TextVariant};
 
-use super::{Button, Component, LowerToTree, LoweringRegistry, Text, View};
+use super::{Button, Component, Icon, LowerToTree, LoweringRegistry, Text, View};
 
 /// A centered empty state with an optional illustration, description and controls.
 ///
@@ -14,8 +14,9 @@ use super::{Button, Component, LowerToTree, LoweringRegistry, Text, View};
 /// ```
 /// use mikui_core::prelude::*;
 ///
+/// let plus = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>"#;
 /// let projects = Empty::new("No projects")
-///     .icon("+")
+///     .icon(Icon::svg(plus, IconLabel::Decorative).unwrap())
 ///     .description("Create your first project.")
 ///     .action(Button::new("New project").on_press(|| println!("Create")));
 /// let app = Mikui::new().child(projects);
@@ -53,12 +54,14 @@ impl Empty {
         self
     }
 
-    /// Show a short text symbol in an accent tile in the media slot.
-    pub fn icon(mut self, symbol: impl Into<String>) -> Self {
+    /// Show an [`Icon`] in an accent tile in the media slot, replacing any
+    /// previous media or icon. The icon follows the tile's text colour unless
+    /// it sets its own.
+    pub fn icon(mut self, icon: Icon) -> Self {
         self.media = Some(
             View::new()
                 .class("flex items-center justify-center shrink-0 mb-2 w-10 h-10 rounded-lg bg-accent text-accent-foreground")
-                .child(Text::new(symbol).class("text-xl font-medium")),
+                .child(icon),
         );
         self
     }
@@ -141,12 +144,19 @@ impl LowerToTree for Empty {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::Mikui;
+    use crate::components::{IconLabel, Mikui};
     use mikui_runtime::{ButtonVariant, ColorRole, Node, NodeKind};
     use std::{cell::Cell, rc::Rc};
 
     fn child<'a>(tree: &'a AppTree, parent: &Node, index: usize) -> &'a Node {
         tree.get(parent.children[index]).unwrap()
+    }
+
+    /// A small filled circle standing for any icon in these tests.
+    const DOT_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>"#;
+
+    fn decorative_icon() -> Icon {
+        Icon::svg(DOT_SVG, IconLabel::Decorative).unwrap()
     }
 
     #[test]
@@ -168,7 +178,7 @@ mod tests {
             Empty::new("No messages")
                 .description("Check back later")
                 .media(Text::new("Replaced"))
-                .icon("@"),
+                .icon(decorative_icon()),
         );
         let tree = app.tree();
         let root = child(tree, tree.get(tree.root()).unwrap(), 0);
@@ -176,7 +186,11 @@ mod tests {
         assert_eq!(header.children.len(), 3);
         let media = child(tree, header, 0);
         assert_eq!(media.resolved.background, Some(ColorRole::Accent));
-        assert!(matches!(&child(tree, media, 0).kind, NodeKind::Text(t) if t.content == "@"));
+        assert_eq!(media.children.len(), 1);
+        assert!(
+            matches!(&child(tree, media, 0).kind, NodeKind::Icon(i) if i.source == DOT_SVG),
+            "acceptance 2: the tile holds an Icon element in place of the text"
+        );
         assert!(
             matches!(&child(tree, header, 1).kind, NodeKind::Text(t) if t.content == "No messages")
         );

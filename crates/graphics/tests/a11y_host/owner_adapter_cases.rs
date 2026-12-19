@@ -67,7 +67,7 @@ pub fn exercise(main: &Main) {
         let unsupported = tree
             .push_custom(
                 second,
-                "dot",
+                "badge",
                 serde_json::json!({"a11y": {"role":"button", "name":"fake", "actions":["press"]}}),
                 "h-4",
             )

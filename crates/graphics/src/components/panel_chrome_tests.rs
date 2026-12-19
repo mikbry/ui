@@ -173,7 +173,6 @@ fn pair(bounds: Rect, style: PanelStyle, kind: usize) -> (Scene, Scene) {
         paint(&mut actual, bounds, style, kind),
         legacy(&mut old, bounds, style, kind)
     );
-    assert!(actual.animations.is_empty());
     (actual, old)
 }
 
