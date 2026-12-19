@@ -100,7 +100,7 @@ enum PressRoute {
 enum Dispatch {
     Focus(NodeId),
     PopoverPress(NodeId),
-    Press(LocalAction),
+    Press(NodeId, LocalAction),
     CheckboxPress(NodeId),
     TogglePress(NodeId),
     SidebarPress(NodeId),
@@ -402,9 +402,11 @@ impl Published {
         match action {
             NativeAction::Focus => Some(Dispatch::Focus(source)),
             NativeAction::Press => match local? {
-                PressRoute::Button(action) => {
-                    tree.actions().get(action).cloned().map(Dispatch::Press)
-                }
+                PressRoute::Button(action) => tree
+                    .actions()
+                    .get(action)
+                    .cloned()
+                    .map(|handler| Dispatch::Press(source, handler)),
                 PressRoute::ToggleButton => Some(Dispatch::TogglePress(source)),
                 PressRoute::Checkbox => Some(Dispatch::CheckboxPress(source)),
                 PressRoute::Popover(_) => Some(Dispatch::PopoverPress(source)),
@@ -466,8 +468,16 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             };
             return handler.is_none_or(|handler| invoke_handler(app, handler));
         }
-        Some(Dispatch::PopoverPress(node)) => return app.borrow_mut().activate_popover(node),
-        Some(Dispatch::SidebarPress(node)) => return app.borrow_mut().activate_sidebar(node),
+        Some(Dispatch::PopoverPress(node)) => {
+            let mut app = app.borrow_mut();
+            app.begin_native_press(node);
+            return app.activate_popover(node);
+        }
+        Some(Dispatch::SidebarPress(node)) => {
+            let mut app = app.borrow_mut();
+            app.begin_native_press(node);
+            return app.activate_sidebar(node);
+        }
         Some(Dispatch::NavigationPress(node)) => {
             let mut app = app.borrow_mut();
             {
@@ -484,7 +494,14 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             app.invalidate_focus_paint();
             return app.activate_navigation_control(node);
         }
-        Some(Dispatch::Press(handler)) => return invoke_handler(app, handler),
+        Some(Dispatch::Press(node, handler)) => {
+            let tree = app.borrow_mut().begin_native_press(node);
+            let ran = invoke_handler(app, handler);
+            if ran {
+                app.borrow_mut().finish_native_press(node, tree);
+            }
+            return ran;
+        }
         None => return false,
     }
     true
@@ -1338,7 +1355,7 @@ mod tests {
                 node.id,
                 AccessibilityAction::Press,
             );
-            assert_eq!(matches!(press, Some(Dispatch::Press(_))), node.pressable);
+            assert_eq!(matches!(press, Some(Dispatch::Press(..))), node.pressable);
         }
     }
 
@@ -1492,7 +1509,7 @@ mod tests {
             first
                 .published
                 .resolve_action(&app.borrow(), open.id, AccessibilityAction::Press),
-            Some(Dispatch::Press(_))
+            Some(Dispatch::Press(..))
         ));
         let (_, walk) = WgpuApp::update_owner_frame(
             &app,
@@ -2531,6 +2548,255 @@ mod tests {
         let version = TreeVersion::read(&tree);
         assert!(version.is_current(&tree));
         assert!(!version.is_current(&replacement));
+    }
+
+    #[test]
+    fn ax_press_on_a_menu_item_and_an_alert_dialog_cancel_closes_and_refocuses_the_trigger() {
+        use mikui_core::components::{alert_dialog, context_menu, AlertDialog, ContextMenu};
+
+        let calls = Rc::new(std::cell::Cell::new(0));
+        let count = calls.clone();
+        let core = Mikui::new()
+            .child(
+                ContextMenu::new("Open menu")
+                    .item("Copy")
+                    .on_select(move |_| count.set(count.get() + 1)),
+            )
+            .child(AlertDialog::new("Delete"));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let tree = app.borrow().core().unwrap().clone();
+        let trigger_of = |type_name: &str| {
+            tree.borrow()
+                .tree()
+                .nodes()
+                .find(
+                    |n| matches!(&n.kind, NodeKind::Custom { type_name: t, .. } if t == type_name),
+                )
+                .unwrap()
+                .id
+        };
+        let (menu, dialog) = (
+            trigger_of("context_menu_trigger"),
+            trigger_of("alert_dialog_trigger"),
+        );
+        let frame = |previous: Option<&Published>, action: Option<(u64, AccessibilityAction)>| {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    if let Some((id, action)) = action {
+                        let published = previous.unwrap();
+                        let resolved = published.resolve_action(&app.borrow(), id, action);
+                        assert!(dispatch_action(&app, resolved));
+                    }
+                },
+            );
+            plan(&app.borrow(), previous, walk.unwrap()).unwrap()
+        };
+        let control = |plan: &Plan, name: &str| {
+            let node = plan
+                .nodes
+                .iter()
+                .find(|node| node.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing {name} in {:?}", plan.nodes));
+            assert!(node.pressable, "{name} must accept Press");
+            node.id
+        };
+
+        assert!(context_menu::open_context_menu(
+            tree.borrow_mut().tree_mut(),
+            menu
+        ));
+        let open = frame(None, None);
+        let copy = control(&open, "Copy");
+        frame(
+            Some(&open.published),
+            Some((copy, AccessibilityAction::Press)),
+        );
+        assert_eq!(calls.get(), 1, "the item runs exactly once");
+        assert!(!context_menu::is_context_menu_open(
+            tree.borrow().tree(),
+            menu
+        ));
+        assert_eq!(app.borrow().focused_node, Some(menu));
+
+        assert!(app.borrow_mut().open_alert_dialog_if_trigger(dialog));
+        let open = frame(None, None);
+        let cancel = control(&open, "Cancel");
+        frame(
+            Some(&open.published),
+            Some((cancel, AccessibilityAction::Press)),
+        );
+        assert!(!alert_dialog::is_alert_dialog_open(
+            tree.borrow().tree(),
+            dialog
+        ));
+        assert_eq!(app.borrow().focused_node, Some(dialog));
+    }
+
+    #[test]
+    fn ax_press_whose_handler_replaces_the_tree_does_not_act_on_the_new_tree() {
+        use mikui_core::components::{alert_dialog, AlertDialog};
+        fn trigger_of(tree: &AppTree) -> NodeId {
+            tree.nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"))
+                .unwrap()
+                .id
+        }
+        let shared: Rc<RefCell<Option<Rc<RefCell<Mikui>>>>> = Rc::default();
+        let slot = shared.clone();
+        let core = Mikui::new().child(AlertDialog::new("Delete").on_action(move || {
+            // Replace the view with another, already open, dialog.
+            let mut next = Mikui::new().child(AlertDialog::new("Delete"));
+            let trigger = trigger_of(next.tree());
+            assert!(alert_dialog::open_alert_dialog(next.tree_mut(), trigger));
+            *slot.borrow().as_ref().unwrap().borrow_mut() = next;
+        }));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let core = app.borrow().core().unwrap().clone();
+        *shared.borrow_mut() = Some(core.clone());
+        let trigger = trigger_of(core.borrow().tree());
+        assert!(app.borrow_mut().open_alert_dialog_if_trigger(trigger));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let open = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let action = alert_dialog::action_button_id(core.borrow().tree(), trigger).unwrap();
+        let native = open
+            .nodes
+            .iter()
+            .find(|node| node.name.as_deref() == Some("Continue"))
+            .unwrap()
+            .id;
+        let resolved =
+            open.published
+                .resolve_action(&app.borrow(), native, AccessibilityAction::Press);
+        assert!(matches!(resolved, Some(Dispatch::Press(..))));
+        let before = core.borrow().tree().identity();
+        assert!(dispatch_action(&app, resolved));
+        let tree = core.borrow();
+        let tree = tree.tree();
+        assert!(!before.ptr_eq(&tree.identity()), "the handler ran");
+        let replaced = trigger_of(tree);
+        assert_eq!(
+            alert_dialog::action_button_id(tree, replaced),
+            Some(action),
+            "the old id names the new dialog's action"
+        );
+        assert!(
+            alert_dialog::is_alert_dialog_open(tree, replaced),
+            "the old press must not close the new dialog"
+        );
+    }
+
+    #[test]
+    fn ax_press_enter_and_click_on_a_desktop_sidebar_trigger_focus_it_when_another_button_held_focus(
+    ) {
+        use crate::sidebar::WgpuSidebar;
+        use mikui_core::components::{Button, View};
+        use AccessibilityAction::{Focus, Press};
+
+        let mut seen = Vec::new();
+        for via in ["press", "enter", "click"] {
+            let mut app = crate::Mikui::new()
+                .unwrap()
+                .with_sidebar(
+                    WgpuSidebar::new(
+                        "Navigation",
+                        View::new(),
+                        View::new().child(Button::new("Other").on_press(|| {})),
+                    )
+                    .default_open(false),
+                )
+                .into_app();
+            app.set_surface_size(1200, 600, 1.0);
+            let app = Rc::new(RefCell::new(app));
+            let frame = |previous: Option<&Plan>, request: Option<(u64, AccessibilityAction)>| {
+                let previous = previous.map(|plan| &plan.published);
+                let (_, walk) = WgpuApp::update_owner_frame(
+                    &app,
+                    || {},
+                    || {
+                        if let Some((id, action)) = request {
+                            let dispatch =
+                                previous.unwrap().resolve_action(&app.borrow(), id, action);
+                            assert!(dispatch_action(&app, dispatch));
+                        }
+                    },
+                );
+                plan(&app.borrow(), previous, walk.unwrap()).unwrap()
+            };
+            let named = |plan: &Plan, name: &str| {
+                plan.nodes
+                    .iter()
+                    .find(|node| node.name.as_deref() == Some(name))
+                    .unwrap_or_else(|| panic!("missing {name} in {:?}", plan.nodes))
+                    .id
+            };
+            let initial = frame(None, None);
+            let show = named(&initial, "Show sidebar");
+            let other = named(&initial, "Other");
+            let on_trigger = frame(Some(&initial), Some((show, Focus)));
+            let trigger = app.borrow().focused_node.unwrap();
+            let ready = if via == "enter" {
+                on_trigger
+            } else {
+                let held = frame(Some(&on_trigger), Some((other, Focus)));
+                assert_ne!(app.borrow().focused_node, Some(trigger));
+                held
+            };
+            match via {
+                "press" => {
+                    frame(Some(&ready), Some((show, Press)));
+                }
+                "enter" => {
+                    let enter = crate::platform::PhysicalKey::Code(crate::platform::KeyCode::Enter);
+                    let mut app = app.borrow_mut();
+                    assert_eq!(
+                        app.route_activation_key(enter, true, false, false),
+                        Some(true)
+                    );
+                    assert_eq!(
+                        app.route_activation_key(enter, false, false, false),
+                        Some(true)
+                    );
+                }
+                _ => {
+                    let mut app = app.borrow_mut();
+                    let hit = app
+                        .hit_tests
+                        .iter()
+                        .find(|hit| hit.node == trigger)
+                        .unwrap()
+                        .clone();
+                    let point = crate::types::Point::new(
+                        hit.rect.origin.x + hit.rect.size.width / 2.0,
+                        hit.rect.origin.y + hit.rect.size.height / 2.0,
+                    );
+                    app.handle_mouse_press(point, std::time::Instant::now());
+                    assert!(app.handle_mouse_release(point));
+                }
+            }
+            frame(Some(&ready), None);
+            let app = app.borrow();
+            let sidebar = app.sidebar.as_ref().unwrap();
+            assert!(!sidebar.is_modal(), "{via}: a desktop sidebar is inline");
+            assert_eq!(
+                app.focused_node,
+                Some(trigger),
+                "{via} must leave focus on the trigger"
+            );
+            seen.push((sidebar.is_open(), app.focused_node));
+        }
+        assert!(
+            seen[0].0,
+            "{seen:?}: activating the trigger opens the sidebar"
+        );
+        assert!(seen.iter().all(|state| *state == seen[0]), "{seen:?}");
     }
 }
 
