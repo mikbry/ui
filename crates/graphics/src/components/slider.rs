@@ -216,9 +216,8 @@ pub fn fraction_at(rect: Rect, cursor_x: f32) -> f32 {
 /// — this widget stays unit-agnostic, matching every other label-taking
 /// widget in this module (`text_field`, `label`, …).
 ///
-/// `slider` itself is unchanged for existing call sites (e.g.
-/// [`crate::builder::UiBuilder::number_row`]); pass `None` here to recover
-/// identical output to calling [`slider`] directly. The caller decides when
+/// `slider` itself is unchanged for existing call sites; pass `None` here to
+/// recover identical output to calling [`slider`] directly. The caller decides when
 /// to pass `Some` — typically while the drag that moves this slider is in
 /// progress — since this immediate-mode widget has no notion of time or
 /// input state of its own.
