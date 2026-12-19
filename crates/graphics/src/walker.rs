@@ -145,6 +145,7 @@ use crate::types::{
 mod button_group;
 pub mod frames;
 pub(crate) mod hover_card;
+mod icon;
 pub(crate) mod input_group;
 #[cfg(native_shell)]
 pub(crate) mod menubar;
@@ -3431,6 +3432,9 @@ fn walk_node_dispatch(
         }
         NodeKind::Image(img) => {
             render_image(node, img, ctx, rect.unwrap_or_else(fallback_rect), layouts)
+        }
+        NodeKind::Icon(icon) => {
+            icon::render_icon(node, icon, ctx, rect.unwrap_or_else(fallback_rect), layouts)
         }
         // A host-owned Toast viewport paints with the current controller
         // after the normal walk, so it contributes no in-flow primitives or hits.

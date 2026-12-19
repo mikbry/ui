@@ -49,8 +49,8 @@ use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    tree_access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot, Node,
-    NodeId, NodeKind, TextVariant,
+    tree_access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot,
+    IconLabel, Node, NodeId, NodeKind, TextVariant,
 };
 
 pub mod native;
@@ -356,6 +356,16 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
     );
 }
 
+/// Whether `node` is an `Icon` element its author marked decorative. The
+/// platform accessibility bridges in `mikui-graphics` call this too, so the
+/// rule has one definition.
+pub fn is_decorative_icon(node: &Node) -> bool {
+    matches!(
+        &node.kind,
+        NodeKind::Icon(icon) if icon.label == IconLabel::Decorative
+    )
+}
+
 /// Visit `id` and its descendants, pre-order. Returns `true` if `id` got
 /// an entry (i.e. the caller should list it as one of its own `children`).
 fn visit(
@@ -376,6 +386,11 @@ fn visit(
     let Some(node) = tree.get(id) else {
         return false;
     };
+    // A decorative icon (#1199) is purely visual: omit it, like a hidden
+    // node, so it takes no entry, no focus slot and no parent `children` slot.
+    if is_decorative_icon(node) {
+        return false;
+    }
     let mut semantics = tree_access_semantics(tree, node);
     if let Some(range) = refine(node, &mut semantics) {
         out.ranges.insert(id, range);
@@ -1554,5 +1569,37 @@ mod tests {
             aria_attributes(access.get(data_cell).unwrap()).role,
             Some("cell")
         );
+    }
+    #[test]
+    fn acceptance_2_decorative_icon_is_absent_and_named_icon_exposes_its_name() {
+        use mikui_runtime::{IconColor, IconLabel, IconProps, StyleClass};
+
+        let icon = |label| IconProps {
+            source: String::new(),
+            size: 16,
+            color: IconColor::Text,
+            label,
+            fallback: '*',
+        };
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let view = tree.push_view(root, "").unwrap();
+        let decorative =
+            tree.push_icon_unchecked(view, icon(IconLabel::Decorative), StyleClass::from_str(""));
+        let named = tree.push_icon_unchecked(
+            view,
+            icon(IconLabel::Named("Saved".into())),
+            StyleClass::from_str(""),
+        );
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        assert!(layout.get(decorative).is_some(), "it is laid out and drawn");
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        assert!(access.get(decorative).is_none());
+        assert_eq!(access.get(view).unwrap().children, vec![named]);
+        let node = access.get(named).unwrap();
+        assert_eq!(node.role, AccessRole::Image);
+        assert_eq!(node.name.as_deref(), Some("Saved"));
+        assert_eq!(aria_attributes(node).role, Some("img"));
     }
 }

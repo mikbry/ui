@@ -1052,6 +1052,7 @@ fn natural_width(
                 .width
         }
         NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
+        NodeKind::Icon(icon) => measure.measure_icon(icon.size, icon.fallback).width,
     }
 }
 
@@ -1261,6 +1262,7 @@ fn min_content_width(
             width
         }
         NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
+        NodeKind::Icon(icon) => measure.measure_icon(icon.size, icon.fallback).width,
         // #432: same `pad_x * 2.0` addition as `natural_width`'s `Text` arm
         // — the widest unbreakable word still carries the leaf's own
         // padding on top, same as a container's min-content floor does.
@@ -1532,6 +1534,9 @@ fn layout_subtree_inner(
             let height = explicit_height_px(&node.resolved).unwrap_or(img.height as f32);
             ComputedNode::leaf(Size::new(width, height))
         }
+        // #1199: a fixed square leaf. The renderer's own measure answers only
+        // where a box of `size` px is not what it draws (Console: one cell).
+        NodeKind::Icon(icon) => ComputedNode::leaf(measure.measure_icon(icon.size, icon.fallback)),
     }
 }
 

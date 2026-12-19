@@ -20,7 +20,7 @@ use crate::actions::{ActionId, ActionRegistry, RuntimeCtx};
 use crate::props::{
     ButtonVariant, ImageFit, ImageFormat, TableCellKind, TableSectionKind, TextVariant,
 };
-use crate::style::{ClassParseError, ResolvedStyle, StyleClass};
+use crate::style::{ClassParseError, ColorRole, ResolvedStyle, StyleClass};
 
 /// Opaque handle to a node in the [`AppTree`].
 ///
@@ -215,6 +215,11 @@ pub enum NodeKind {
     /// own theme" story as [`Card`](NodeKind::Card)'s chrome, so it is not a
     /// field here either.
     Image(ImageProps),
+    /// A square vector icon drawn from SVG source (#1199). A leaf — measured
+    /// by [`IconProps::size`] on both axes, never a children container. Every
+    /// renderer implements it: Graphics draws vector paths, Web an inline
+    /// `<svg>`, Console the [`IconProps::fallback`] glyph.
+    Icon(IconProps),
     /// A viewport-clipping container (#328) — promoted from `mikui-graphics`'s
     /// wgpu-local `components::scroll_area`/`scrollbar` (#194) into the
     /// shared contract, following the same promotion pattern `Card`/
@@ -489,6 +494,49 @@ pub struct ImageProps {
     /// Older trees and standalone images carry no alternative.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+}
+
+/// Which colour an `Icon` element paints `currentColor` paints with (#1199).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum IconColor {
+    /// The colour a `Text` node at the same place in the tree would get on
+    /// the same renderer: the inherited foreground.
+    #[default]
+    Text,
+    /// The theme token for this role, resolved exactly as a `text-*` class
+    /// with that role resolves for text.
+    Role(ColorRole),
+}
+
+/// How an `Icon` element is exposed to assistive technology (#1199).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum IconLabel {
+    /// Purely visual: absent from every accessibility tree.
+    Decorative,
+    /// Exposed as an image with this accessible name.
+    Named(String),
+}
+
+fn default_icon_fallback() -> char {
+    '\u{2022}'
+}
+
+/// Payload for an `Icon` element (#1199).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IconProps {
+    /// The SVG document text, in the subset `mikui-vector2d-svg` accepts.
+    pub source: String,
+    /// Side of the square box in logical pixels. The source's viewBox is
+    /// scaled to fit it, preserving aspect ratio, centred.
+    pub size: u32,
+    /// What colour the source's `currentColor` paints take.
+    #[serde(default)]
+    pub color: IconColor,
+    /// The accessible name, or "decorative".
+    pub label: IconLabel,
+    /// The glyph the Console renderer shows in one cell.
+    #[serde(default = "default_icon_fallback")]
+    pub fallback: char,
 }
 
 /// Payload for a `Text` node: the string to render plus the semantic
@@ -1451,6 +1499,18 @@ impl AppTree {
         class: StyleClass,
     ) -> NodeId {
         self.alloc_and_attach(parent, NodeKind::Image(props), class)
+    }
+
+    /// Append an `Icon` element under `parent` (#1199). The source is not
+    /// validated here; the `mikui-core` builder parses it once, and a
+    /// renderer draws nothing for a source it cannot parse.
+    pub fn push_icon_unchecked(
+        &mut self,
+        parent: NodeId,
+        props: IconProps,
+        class: StyleClass,
+    ) -> NodeId {
+        self.alloc_and_attach(parent, NodeKind::Icon(props), class)
     }
 
     /// Associate registrations created by a control with its node. Custom

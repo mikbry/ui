@@ -90,9 +90,9 @@ pub use style::{
     BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
 pub use tree::{
-    AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, ImageProps,
-    ImageSource, Node, NodeId, NodeKind, TextFieldProps, TextProps, TextureHandle, Transform,
-    ViewProps,
+    AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, IconColor,
+    IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId, NodeKind, TextFieldProps,
+    TextProps, TextureHandle, Transform, ViewProps,
 };
 
 pub mod windowed;
