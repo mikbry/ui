@@ -16,7 +16,10 @@
 //! libm, and macOS and glibc round some inputs one ULP apart (for example
 //! `srgb_to_linear(71.0 / 255.0)` is `0.06301004` on macOS and `0.06301003`
 //! on Linux). A move of the code into another crate keeps the same libm, so
-//! a real change shows up far above that bound.
+//! a real change shows up far above that bound. The
+//! `linear_alpha_for_srgb_blend` grid divides differences of linear values,
+//! which turns those ULPs into more ULPs of the result, so its lines get a
+//! bound propagated from the printed inputs (see `solver_lines_match`).
 //!
 //! Why: #1242 moves the colour code (Oklch, transfer functions, oklch->sRGB,
 //! contrast, blend space) into its own crate. That move must not change any
@@ -104,6 +107,7 @@ const BACKDROPS: [Color; 4] = [
     },
 ];
 const VIEWPORT_WIDTHS: [f32; 2] = [320.0, 1280.0];
+const SOLVER_HEADER: &str = "== linear_alpha_for_srgb_blend (fg grey, bg grey, css alpha)";
 
 struct Doc {
     out: String,
@@ -251,11 +255,7 @@ fn build_document() -> (String, usize) {
     );
     doc.section("HIGH_CONTRAST_COLORS", &mikui_style::HIGH_CONTRAST_COLORS);
     doc.sections += 1;
-    writeln!(
-        doc.out,
-        "== linear_alpha_for_srgb_blend (fg grey, bg grey, css alpha)"
-    )
-    .unwrap();
+    writeln!(doc.out, "{SOLVER_HEADER}").unwrap();
     for fg in [0.0f32, 0.0394, 0.25, 0.5, 0.898, 0.9803, 1.0] {
         for bg in [0.0f32, 0.0394, 0.0905, 0.1494, 0.5, 0.898, 1.0] {
             for alpha in [0.0f32, 0.045, 0.1, 0.15, 0.5, 0.92, 1.0] {
@@ -339,13 +339,72 @@ fn first_mismatch<'a>(
 ) -> Option<(usize, Option<&'a str>, Option<&'a str>)> {
     let (mut g, mut a) = (golden.lines(), actual.lines());
     let mut n = 1;
+    let mut in_solver = false;
     loop {
         match (g.next(), a.next()) {
             (None, None) => return None,
-            (Some(x), Some(y)) if lines_match(x, y) => n += 1,
+            (Some(x), Some(y)) => {
+                if x.starts_with("== ") {
+                    in_solver = x == SOLVER_HEADER;
+                }
+                let ok = if in_solver {
+                    lines_match(x, y) || solver_lines_match(x, y)
+                } else {
+                    lines_match(x, y)
+                };
+                if !ok {
+                    return Some((n, Some(x), Some(y)));
+                }
+                n += 1;
+            }
             (x, y) => return Some((n, x, y)),
         }
     }
+}
+
+/// One `linear_alpha_for_srgb_blend` grid line (`fg bg alpha result`): the
+/// inputs must be identical, and the result may differ by the error that
+/// [`MAX_ULPS`] of libm rounding in each `srgb_to_linear` value propagates to.
+///
+/// The solver returns `(L(target) - L(bg)) / (L(fg) - L(bg))`, a ratio of
+/// differences, so one ULP in a linear value is divided by `|L(fg) - L(bg)|`
+/// and can grow to many ULPs of the (smaller) result: CI saw `0.16629244`
+/// on macOS and `0.16629235` on Linux for `fg 0.25, bg 0.898, alpha 0.1`.
+/// The bound is computed from the printed inputs, so it stays tight where the
+/// division is well conditioned and a real change still fails.
+fn solver_lines_match(golden: &str, actual: &str) -> bool {
+    let g: Vec<&str> = golden.split(' ').collect();
+    let a: Vec<&str> = actual.split(' ').collect();
+    if g.len() != 4 || a.len() != 4 || g[..3] != a[..3] {
+        return false;
+    }
+    let parse = |t: &str| t.parse::<f32>().ok().filter(|v| v.is_finite());
+    let (Some(fg), Some(bg), Some(alpha), Some(rg), Some(ra)) = (
+        parse(g[0]),
+        parse(g[1]),
+        parse(g[2]),
+        parse(g[3]),
+        parse(a[3]),
+    ) else {
+        return false;
+    };
+    let ulp = |v: f32| {
+        let v = v.abs();
+        f64::from(f32::from_bits(v.to_bits() + 1)) - f64::from(v)
+    };
+    let l_fg = srgb_to_linear(fg);
+    let l_bg = srgb_to_linear(bg);
+    let l_target = srgb_to_linear(fg * alpha + bg * (1.0 - alpha));
+    let denom = (f64::from(l_fg) - f64::from(l_bg)).abs();
+    if denom < f64::from(f32::EPSILON) {
+        // The solver returns `css_alpha` here: no libm in the result.
+        return false;
+    }
+    let k = f64::from(MAX_ULPS);
+    let r = f64::from(rg.abs().max(ra.abs()));
+    let tol = k * (ulp(l_target) + ulp(l_bg) + r * (ulp(l_fg) + ulp(l_bg))) / denom
+        + k * ulp(rg.abs().max(ra.abs()));
+    (f64::from(rg) - f64::from(ra)).abs() <= tol
 }
 
 /// Same tokens in the same order; a token pair that both print as an `f32`
@@ -437,4 +496,36 @@ fn one_ulp_libm_rounding_matches_but_a_real_change_does_not() {
         Some((3, None, Some("extra")))
     );
     assert_eq!(first_mismatch("a\n0.06301004\n", "a\n0.06301003\n"), None);
+}
+
+#[test]
+fn blend_solver_amplified_libm_rounding_matches_but_a_real_change_does_not() {
+    // The CI failure: one-ULP `powf` differences, divided by
+    // `L(fg) - L(bg)`, move this result by about six ULPs on Linux.
+    let golden = format!("{SOLVER_HEADER}\n0.25 0.898 0.1 0.16629244\n");
+    let linux = format!("{SOLVER_HEADER}\n0.25 0.898 0.1 0.16629235\n");
+    assert_eq!(first_mismatch(&golden, &linux), None);
+    // A real change of the result, or any change of an input, still fails.
+    for changed in [
+        "0.25 0.898 0.1 0.1663",
+        "0.25 0.898 0.1 0.16620000",
+        "0.25 0.898 0.15 0.16629244",
+        "0.25 0.9 0.1 0.16629244",
+    ] {
+        let actual = format!("{SOLVER_HEADER}\n{changed}\n");
+        assert_eq!(
+            first_mismatch(&golden, &actual),
+            Some((2, Some("0.25 0.898 0.1 0.16629244"), Some(changed))),
+            "{changed}"
+        );
+    }
+    // The solver tolerance applies only inside the solver section.
+    let other = "== transfer functions\n0.25 0.898 0.1 0.16629244\n";
+    let other_linux = "== transfer functions\n0.25 0.898 0.1 0.16629235\n";
+    assert!(first_mismatch(other, other_linux).is_some());
+    // Where the solver falls back to `css_alpha` (fg == bg) there is no slack.
+    assert!(!solver_lines_match(
+        "0.5 0.5 0.1 0.1",
+        "0.5 0.5 0.1 0.10000001"
+    ));
 }
