@@ -2393,8 +2393,8 @@ impl WgpuTheme {
     /// Text input chrome. `active` means focused for keyboard editing.
     /// Always resolves [`InputStyle::text_style`] to the desktop
     /// (`md:text-sm`) branch (#433) — this method has no viewport width to
-    /// consult, so it can't do otherwise. The ~15 call sites across
-    /// `crate::builder`/`crate::components::text_field`/`crate::pointer`
+    /// consult, so it can't do otherwise. The call sites across
+    /// `crate::components::text_field`/`crate::pointer`
     /// that predate #437's viewport plumbing keep calling this unchanged;
     /// [`Self::input_for_viewport`] is the #437 twin for callers (today:
     /// `crate::walker`'s real paint/measure/hit-test paths) that do have one
@@ -2412,8 +2412,7 @@ impl WgpuTheme {
     /// [`Self::input_for_viewport`], but keeping this method's own
     /// viewport-independent, always-desktop `text_style` resolution
     /// (`input_text_style()`, not `input_text_style_for_width`): a caller
-    /// like `crate::builder::UiBuilder::number_row` has a real `backdrop`
-    /// to hand (the `Card` it just painted the input onto) but no
+    /// painting an input onto a `Card` has a real `backdrop` to hand but no
     /// *viewport* — its input box's own pixel width is not a viewport
     /// width, and resolving `text_style` against it as if it were (via
     /// [`Self::input_for_viewport_and_blend_space`]) would wrongly trip
@@ -2487,8 +2486,8 @@ impl WgpuTheme {
     /// such regardless of focus, mirroring `mikui-web`'s
     /// `[aria-invalid="true"]` CSS rule and `mikui-console`'s invalid
     /// marker. A separate method rather than an `invalid: bool` parameter
-    /// on [`Self::input`] so that method's existing callers (including
-    /// the pre-#312 `UiBuilder::number_row`) keep compiling unchanged.
+    /// on [`Self::input`] so that method's existing callers keep compiling
+    /// unchanged.
     pub fn input_invalid(&self, active: bool) -> InputStyle {
         let mut style = self.input(active);
         style.stroke = self.tokens.destructive;

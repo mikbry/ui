@@ -27,7 +27,7 @@
 //! follow-up backends have a template to copy. For the WGPU backend that
 //! default shape is filled by `app` / [`renderer`] / [`components`] /
 //! `high_level` / [`prelude`], with a few scene-specific extras
-//! ([`builder`], [`theme`], [`types`]) layered on top.
+//! ([`theme`], [`types`]) layered on top.
 //!
 //! ## Layers
 //!
@@ -50,11 +50,6 @@
 //!   higher-level components are built from. Mirrors the component surface
 //!   of [`miklabs/ui`] (`mikui-core::components`) — `View` / `Text` /
 //!   `Button` / `Toggle` with variant + size.
-//! - [`builder`]      — [`UiBuilder<T>`], [`NumberRow`], [`ListRow`]: a
-//!   declarative immediate-mode layer above `components`. Overlay panels
-//!   describe rows as data (`NumberRow { … }`, `ListRow { … }`) rather than
-//!   hand-rolling per-row drawing helpers. Mirrors
-//!   `mikui-core::View` / `Stack` / `Row`.
 //! - `app` / [`renderer`] / `high_level` — backend-oriented wrappers so
 //!   the crate can evolve like `mikui-web` and `mikui-console`, rather than
 //!   staying a loose pile of scene helpers.
@@ -68,7 +63,7 @@
 //!   drawing into the host's own command encoder and texture view. Parallel
 //!   to `app`/`render::Renderer`'s winit-owned "standalone" shell, not a
 //!   replacement for it — see `docs/architecture/0012-host-owned-gpu-embedding.md`.
-//! - [`prelude`]      — one-glob import for scene builders: builder, theme
+//! - [`prelude`]      — one-glob import for scene builders: components, theme
 //!   variants, geometry. Target shape is `use mikui_graphics::prelude::*;`
 //!   so scene-based hosts read like `mikui::prelude::*` consumers.
 //! - `tessellation`   — private: `Scene` → triangles and the bitmap-glyph
@@ -86,7 +81,6 @@ pub mod appkit;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub mod appkit_host;
 pub mod bridge;
-pub mod builder;
 pub mod components;
 // A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
 // contract (#385 PR review, expanding scope rather than deferring to a new
@@ -243,10 +237,6 @@ pub use theme::{
 
 // Components (shadcn / miklabs-ui aligned)
 pub use components::{BlendSpace, CounterChipRegions, SliderRegions, TooltipPlacement};
-
-// Declarative builder layer (immediate-mode mirror of mikui-core's retained
-// `View` / `Stack` / `Row` tree).
-pub use builder::{ListRow, NumberRow, UiBuilder};
 
 pub use tessellation::{tessellate_primitives, tessellate_scene, tessellate_scene_with_text};
 

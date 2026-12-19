@@ -247,9 +247,9 @@ time is later work and needs the features to stop excluding each other.
   keyed-rows helper both land with the application core, not before. The
   keyed-rows helper belongs to the view register: it gives rows the keys that
   reconciliation needs, and builds lists of such rows.
-- The legacy `UiBuilder` (`crates/graphics/src/builder.rs`, exported by the
-  Graphics prelude), an immediate-mode builder that paints panels straight into
-  a scene, is removed in a separate change.
+- The legacy immediate-mode scene builder of the Graphics prelude, which
+  painted panels straight into a scene, is removed
+  ([#1219](https://github.com/mikbry/ui/issues/1219)).
 - Costs: a breaking change of the public API (`Mikui`, `app()` and `run!` go);
   a long port of the Graphics renderer's application file; until the port ends,
   two shapes coexist.
