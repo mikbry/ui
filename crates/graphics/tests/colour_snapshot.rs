@@ -3,13 +3,16 @@
 //! Pins every resolved colour reachable from public API: the shadcn
 //! `ColorTokens` palettes, the whole `WgpuTheme` (light and dark), the result
 //! of every public style method on it (including the blend-space variants, at
-//! both `BlendSpace` values and several backdrops), the high-contrast themes,
-//! and the sRGB transfer functions over all 256 byte values. Every `f32` is printed with `{:?}`
-//! (shortest round-trip), so the printed value is the exact bit pattern.
+//! both `BlendSpace` values and several backdrops), the high-contrast themes
+//! and the shared `HIGH_CONTRAST_COLORS` table, the sRGB transfer functions
+//! over all 256 byte values, and `linear_alpha_for_srgb_blend` over a grid.
+//! Every `f32` is printed with `{:?}` (shortest round-trip), so the printed
+//! value is the exact bit pattern.
 //!
-//! The comparison is exact for the line structure and every non-float token;
-//! each float pair may differ by at most [`MAX_ULPS`] units in the last
-//! place. The values go through `powf`/`cbrt`, which come from the platform's
+//! The golden is generated on macOS, and on macOS the comparison is exact,
+//! byte for byte. On other platforms the line structure and every non-float
+//! token must still match exactly, and each float pair may differ by at most
+//! [`MAX_ULPS`] units in the last place. The values go through `powf`/`cbrt`, which come from the platform's
 //! libm, and macOS and glibc round some inputs one ULP apart (for example
 //! `srgb_to_linear(71.0 / 255.0)` is `0.06301004` on macOS and `0.06301003`
 //! on Linux). A move of the code into another crate keeps the same libm, so
@@ -30,7 +33,7 @@
 use mikui_graphics::theme::{
     BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, TextVariant, ToastVariant, WgpuTheme,
 };
-use mikui_graphics::types::{linear_to_srgb, srgb_to_linear, Color};
+use mikui_graphics::types::{linear_alpha_for_srgb_blend, linear_to_srgb, srgb_to_linear, Color};
 use mikui_graphics::BlendSpace;
 use std::fmt::Debug;
 use std::fmt::Write as _;
@@ -246,6 +249,26 @@ fn build_document() -> (String, usize) {
         "dark WgpuTheme with_high_contrast",
         &WgpuTheme::dark().with_high_contrast(),
     );
+    doc.section("HIGH_CONTRAST_COLORS", &mikui_style::HIGH_CONTRAST_COLORS);
+    doc.sections += 1;
+    writeln!(
+        doc.out,
+        "== linear_alpha_for_srgb_blend (fg grey, bg grey, css alpha)"
+    )
+    .unwrap();
+    for fg in [0.0f32, 0.0394, 0.25, 0.5, 0.898, 0.9803, 1.0] {
+        for bg in [0.0f32, 0.0394, 0.0905, 0.1494, 0.5, 0.898, 1.0] {
+            for alpha in [0.0f32, 0.045, 0.1, 0.15, 0.5, 0.92, 1.0] {
+                let grey = |v: f32| Color::rgba(v, v, v, 1.0);
+                writeln!(
+                    doc.out,
+                    "{fg:?} {bg:?} {alpha:?} {:?}",
+                    linear_alpha_for_srgb_blend(grey(fg), grey(bg), alpha)
+                )
+                .unwrap();
+            }
+        }
+    }
     doc.sections += 1;
     writeln!(
         doc.out,
@@ -275,6 +298,27 @@ fn colours_match_golden() {
     }
     let golden =
         std::fs::read_to_string(GOLDEN).expect("read golden (see module docs to generate)");
+    if cfg!(target_os = "macos") {
+        // The golden's own platform: no tolerance at all.
+        if let Some((n, (x, y))) = golden
+            .lines()
+            .zip(actual.lines())
+            .enumerate()
+            .find(|(_, (x, y))| x != y)
+        {
+            panic!(
+                "colour snapshot differs at line {}:\n  golden: {x:?}\n  actual: {y:?}\n\
+                 a colour changed; see the module docs before regenerating",
+                n + 1
+            );
+        }
+        assert_eq!(
+            golden.lines().count(),
+            actual.lines().count(),
+            "colour snapshot has a different number of lines"
+        );
+        return;
+    }
     if let Some((n, x, y)) = first_mismatch(&golden, &actual) {
         panic!(
             "colour snapshot differs at line {n}:\n  golden: {x:?}\n  actual: {y:?}\n\
