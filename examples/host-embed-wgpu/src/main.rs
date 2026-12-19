@@ -19,7 +19,7 @@
 //!
 //! The UI pass itself is a believable HUD/pause-menu scene (#255), built
 //! from the components `#173`'s batch 15 shipped: an always-on health
-//! `progress_bar` + score `counter_chip` + a "LIVE" `badge`/status `dot`,
+//! `progress_bar` + score `counter_chip` + a "LIVE" `badge`/status pip,
 //! plus a toast/banner `toast_stack` firing on a timer — and, behind
 //! `Escape`, a pause overlay (`glass_panel` chrome, a keyboard-navigable
 //! `MenuList`, a `toggle`/labeled `slider`/`segmented_select` settings
@@ -211,14 +211,13 @@ use mikui_core::input::{Key, NavigationDelegate, NavigationIntent, Routed};
 use mikui_core::overlay::{place_anchored, Anchor, OverlayBinding, OverlayStack, Side};
 use mikui_core::world_anchor::WorldAnchorLayout;
 use mikui_graphics::components::{
-    badge, counter_chip, dot, glass_panel, label, menu_rows, progress_bar, segmented_select,
-    slider, titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, MenuRow, TOOLTIP_GAP_PX,
+    badge, counter_chip, glass_panel, label, menu_rows, progress_bar, segmented_select, slider,
+    titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, MenuRow, TOOLTIP_GAP_PX,
 };
 use mikui_graphics::{
-    BadgeSize, BadgeVariant, Color, CornerRadii, DotAnimation, DotSize, DotVariant,
-    EmbeddedColorSpace, EmbeddedFrameMemory, EmbeddedRenderer, GlassMode, IconId, PanelLayout,
-    Point, Quad, Rect, Scene, Size, TextVariant, ToastStack, ToastVariant, TooltipPlacement,
-    TooltipState, WgpuTheme,
+    BadgeSize, BadgeVariant, Color, CornerRadii, EmbeddedColorSpace, EmbeddedFrameMemory,
+    EmbeddedRenderer, GlassMode, IconId, PanelLayout, Point, Quad, Rect, Scene, Size, TextVariant,
+    ToastStack, ToastVariant, TooltipPlacement, TooltipState, WgpuTheme,
 };
 use mikui_runtime::NodeId;
 use mikui_text::CompositeTextSystem;
@@ -1630,7 +1629,7 @@ fn maybe_fire_toast(
 }
 
 /// The always-on-screen base HUD: health `progress_bar`, score
-/// `counter_chip`, a "LIVE" `badge` + status `dot`, and the periodically
+/// `counter_chip`, a "LIVE" `badge` + status pip, and the periodically
 /// firing `toast_stack` — present every frame regardless of the pause
 /// overlay, so #230 always has a believable minimum scene to profile.
 fn draw_base_hud(
@@ -1661,16 +1660,8 @@ fn draw_base_hud(
         &theme.counter_chip(),
     );
 
-    let dot_point = Point::new(viewport.width - 96.0, 36.0);
-    dot(
-        scene,
-        dot_point,
-        DotVariant::Ok,
-        DotSize::Sm,
-        true,
-        DotAnimation::Pulse,
-        theme,
-    );
+    let pip_point = Point::new(viewport.width - 96.0, 36.0);
+    status_pip(scene, pip_point, 3.0, theme.tokens.success, true);
     let status_badge_rect = Rect::new(
         Point::new(viewport.width - 80.0, 24.0),
         Size::new(56.0, 24.0),
@@ -1882,19 +1873,17 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
     }
     let mut y = rect.origin.y;
 
-    let dot_point = Point::new(rect.origin.x + 6.0, y + 10.0);
-    dot(
+    let pip_point = Point::new(rect.origin.x + 6.0, y + 10.0);
+    status_pip(
         scene,
-        dot_point,
+        pip_point,
+        4.0,
         if hud.mute {
-            DotVariant::Warn
+            theme.tokens.warning
         } else {
-            DotVariant::Ok
+            theme.tokens.success
         },
-        DotSize::Md,
         false,
-        DotAnimation::None,
-        theme,
     );
     label(
         scene,
@@ -2763,6 +2752,27 @@ fn desktop_host() -> HostApp {
         Err(error) => eprintln!("gamepad support unavailable ({error})"),
     }
     app
+}
+
+/// A filled circle of `radius` at `center`, with an optional halo ring of 1.5
+/// times the radius at 35 % alpha. A plain scene circle: this host draws its
+/// HUD straight into a `Scene`, with no element tree.
+fn status_pip(scene: &mut Scene, center: Point, radius: f32, color: Color, halo: bool) {
+    let circle = |scene: &mut Scene, radius: f32, fill: Color| {
+        scene.quad(Quad {
+            rect: Rect::new(
+                Point::new(center.x - radius, center.y - radius),
+                Size::new(radius * 2.0, radius * 2.0),
+            ),
+            fill,
+            corner_radii: CornerRadii::all(radius),
+            stroke: None,
+        });
+    };
+    if halo {
+        circle(scene, radius * 1.5, color.multiply_alpha(0.35));
+    }
+    circle(scene, radius, color);
 }
 
 #[cfg(test)]

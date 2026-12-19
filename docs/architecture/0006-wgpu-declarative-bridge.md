@@ -88,7 +88,7 @@ with the message above.
   click semantics on release. Logical/physical DPI conversion uses the
   window's `scale_factor`.
 - **Built-in registrations** at `WgpuRendererRegistry::with_defaults()`
-  ship `BadgeRenderer` + `DotRenderer` so the scene-primitive atoms
+  ship `BadgeRenderer` and a status-dot renderer (replaced by the `Icon` element in #1200) so the scene-primitive atoms
   ported in ADR 0004 stay accessible through the AppTree path. The
   built-in node kinds (`View` / `Text` / `Button`) render through fixed
   paths in the walker.
@@ -671,12 +671,12 @@ re-architecting the walker.
   wgpu backend through the same declarative API the web and console
   backends use. `examples/showcase-common/src/lib.rs` is byte-unchanged
   (Codex round-7 Q6 ratification).
-- `examples/atoms-on-wgpu` is re-introduced — the 12-badge grid + dot
-  showcase + title text from the v0.5.x closed-not-merged #48 demo,
-  now built through `tree.push_custom("badge", …)` /
-  `tree.push_custom("dot", …)`. The renderers ship in
-  `WgpuRendererRegistry::with_defaults()` so users get them without
-  registration.
+- `examples/atoms-on-wgpu` is re-introduced — the 12-badge grid + status
+  dot showcase + title text from the v0.5.x closed-not-merged #48 demo,
+  now built through `tree.push_custom("badge", …)` and, since #1200, status
+  `Icon` elements (`Icon::status`) in place of a custom status-dot kind. The
+  badge renderer ships in `WgpuRendererRegistry::with_defaults()` so users
+  get it without registration.
 - `examples/native-showcase` is added — the cross-binding canonical
   showcase running on wgpu via `mkui::run!(create_showcase_ui, wgpu)`.
 - `mkui-wgpu::Mkui::with_scene` is **retained** as the documented

@@ -21,9 +21,7 @@ pub use crate::components;
 pub use crate::high_level::Mikui;
 pub use crate::renderer::WgpuRenderer;
 pub use crate::theme::{
-    BadgeSize, BadgeVariant, ButtonSize, ButtonState, ButtonVariant, DotSize, DotVariant,
-    PanelStyle, TextVariant, ToastVariant, WgpuTheme,
+    BadgeSize, BadgeVariant, ButtonSize, ButtonState, ButtonVariant, PanelStyle, TextVariant,
+    ToastVariant, WgpuTheme,
 };
-pub use crate::types::{
-    Axis, Color, DotAnimation, HitRegion, PanelLayout, Point, Rect, Scene, Size, TextStyle,
-};
+pub use crate::types::{Axis, Color, HitRegion, PanelLayout, Point, Rect, Scene, Size, TextStyle};

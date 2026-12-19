@@ -1,7 +1,10 @@
 //! Shared Empty examples for the grouped showcases and native catalogue.
 
-use mikui_core::components::{Button, Empty, Text, View};
+use mikui_core::components::{Button, Empty, Icon, IconLabel, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
+
+/// An at sign drawn as two circles, stroked with the text colour.
+const AT_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg>"#;
 
 pub fn section() -> View {
     View::new()
@@ -24,7 +27,7 @@ pub fn previews() -> View {
         )
         .child(
             Empty::new("No mentions")
-                .icon("@")
+                .icon(Icon::svg(AT_SVG, IconLabel::Decorative).unwrap())
                 .description("Mentions will appear here.")
                 .class("bg-card border"),
         )

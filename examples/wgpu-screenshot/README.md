@@ -66,12 +66,12 @@ it's meant to surface.
 
 ## `atoms-slug-screenshot` — atoms-on-wgpu Slug-lane golden (#604)
 
-A native-GPU golden screenshot of `examples/atoms-on-wgpu`'s own badge/dot
-atom showcase (`atoms_on_wgpu::build_tree()`), through the Slug vector-glyph
+A native-GPU golden screenshot of `examples/atoms-on-wgpu`'s own badge/status icon
+showcase (`atoms_on_wgpu::build_tree()`), through the Slug vector-glyph
 lane — the same `with_slug_font` seam #165 wired into that example's
 `main()`. #165 only ever proved (CPU-only) that the title text's
 `Primitive::Text` expands into a `Primitive::SlugGlyph`; this binary is the
-first actual pixel proof that the badges, dots, and title render correctly
+first actual pixel proof that the badges, status icons, and title render correctly
 once a Slug font is selected.
 
 ```sh

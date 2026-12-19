@@ -11,7 +11,7 @@
 //! let app = Mikui::new().child(ScrollArea::new().child(thread));
 //! ```
 
-use super::{Button, Component, Image, ImageFit, LowerToTree, LoweringRegistry};
+use super::{Button, Component, Icon, Image, ImageFit, LowerToTree, LoweringRegistry};
 use mikui_runtime::conversation::ConversationSlot as Slot;
 pub use mikui_runtime::conversation::{
     AttachmentOrientation, AttachmentSize, AttachmentState, BubbleVariant, MarkerVariant,
@@ -28,6 +28,12 @@ fn style(slot: Slot, classes: &str) -> StyleClass {
 
 fn view(tree: &mut AppTree, parent: NodeId, slot: Slot, classes: &str) -> NodeId {
     tree.push_view_unchecked(parent, style(slot, classes))
+}
+
+/// Tag an already lowered node with a conversation slot, keeping its classes.
+fn slot_node(tree: &mut AppTree, id: NodeId, slot: Slot) {
+    let node = tree.get_mut(id).unwrap();
+    node.class = std::mem::take(&mut node.class).with_conversation(slot);
 }
 
 fn text(tree: &mut AppTree, parent: NodeId, slot: Slot, value: String, classes: &str) {
@@ -294,12 +300,13 @@ impl LowerToTree for Bubble {
     }
 }
 
-/// A timeline label. The optional icon is decorative.
+/// A timeline label. The optional [`Icon`] sits before the label; the author
+/// chooses whether it is decorative or named.
 #[derive(Default)]
 pub struct Marker {
     content: String,
     variant: MarkerVariant,
-    icon: Option<String>,
+    icon: Option<Icon>,
     class: String,
 }
 impl Marker {
@@ -313,8 +320,10 @@ impl Marker {
         self.variant = variant;
         self
     }
-    pub fn icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = Some(icon.into());
+    /// Show `icon` before the label. It follows the label's muted text colour
+    /// unless it sets its own.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -329,7 +338,7 @@ impl LowerToTree for Marker {
         &mut self,
         tree: &mut AppTree,
         parent: NodeId,
-        _: &LoweringRegistry,
+        registry: &LoweringRegistry,
     ) -> Lowered {
         let center = self.variant == MarkerVariant::Separator;
         let justify = if center { "justify-center" } else { "" };
@@ -339,14 +348,11 @@ impl LowerToTree for Marker {
             Slot::Marker(self.variant),
             &format!("flex items-center gap-2 {justify} {}", self.class),
         );
-        if let Some(icon) = self.icon.take() {
-            text(
-                tree,
-                root,
-                Slot::MarkerIcon,
-                icon,
-                "text-sm text-muted-foreground",
-            );
+        if let Some(mut icon) = self.icon.take() {
+            let class = format!("text-muted-foreground {}", icon.class_name());
+            icon = icon.class(class);
+            let id = icon.lower_to_tree(tree, root, registry)?;
+            slot_node(tree, id, Slot::MarkerIcon);
         }
         text(
             tree,
@@ -364,7 +370,7 @@ impl LowerToTree for Marker {
 }
 
 enum Media {
-    Icon(String),
+    Icon(Icon),
     Image(Image),
 }
 
@@ -406,8 +412,9 @@ impl Attachment {
         self.size = size;
         self
     }
-    pub fn icon(mut self, text: impl Into<String>) -> Self {
-        self.media = Some(Media::Icon(text.into()));
+    /// Show `icon` as the attachment's media, replacing any image.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.media = Some(Media::Icon(icon));
         self
     }
     pub fn image(mut self, image: Image) -> Self {
@@ -468,18 +475,15 @@ impl LowerToTree for Attachment {
         );
         if let Some(media) = self.media.take() {
             match media {
-                Media::Icon(icon) => text(
-                    tree,
-                    root,
-                    Slot::AttachmentMedia { image: false },
-                    icon,
-                    "text-center text-sm",
-                ),
+                Media::Icon(mut icon) => {
+                    // The tile keeps its size, background and error tint; the
+                    // icon is its centred child, sized by `Icon::size`.
+                    let tile = view(tree, root, Slot::AttachmentMedia { image: false }, "");
+                    icon.lower_to_tree(tree, tile, registry)?;
+                }
                 Media::Image(mut image) => {
                     let id = image.lower_to_tree(tree, root, registry)?;
-                    let node = tree.get_mut(id).unwrap();
-                    node.class = std::mem::take(&mut node.class)
-                        .with_conversation(Slot::AttachmentMedia { image: true });
+                    slot_node(tree, id, Slot::AttachmentMedia { image: true });
                 }
             }
         }
@@ -516,7 +520,7 @@ impl LowerToTree for Attachment {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::{Mikui, ScrollArea};
+    use crate::components::{IconLabel, IconStatus, Mikui, ScrollArea};
     use mikui_runtime::{
         access_semantics,
         interact::{press, Selector},
@@ -533,7 +537,10 @@ mod tests {
             Mikui::new().child(
                 ScrollArea::new().child(
                     MessageGroup::new()
-                        .child(Marker::new("Today").icon("*"))
+                        .child(
+                            Marker::new("Today")
+                                .icon(Icon::status(IconStatus::Neutral, IconLabel::Decorative)),
+                        )
                         .child(Message::new().child(
                             BubbleGroup::new().child(Bubble::new("**<b>**").reactions("+1")),
                         ))
@@ -585,6 +592,80 @@ mod tests {
             tree.get(id).unwrap().class.conversation(),
             Some(Slot::AttachmentTitle)
         );
+    }
+
+    const FILE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/></svg>"#;
+
+    fn icon_slots(app: &Mikui) -> Vec<(Slot, bool)> {
+        app.tree()
+            .nodes()
+            .filter(|n| matches!(n.kind, NodeKind::Icon(_)))
+            .map(|n| {
+                let slot = n.class.conversation().or_else(|| {
+                    app.tree()
+                        .get(n.parent.unwrap())
+                        .and_then(|p| p.class.conversation())
+                });
+                (slot.unwrap(), n.parent.is_some())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn acceptance_2_a_marker_and_an_attachment_lower_their_icon_to_an_icon_element() {
+        let app = Mikui::new().child(
+            MessageGroup::new()
+                .child(
+                    Marker::new("Today").icon(Icon::status(IconStatus::Ok, IconLabel::Decorative)),
+                )
+                .child(
+                    AttachmentGroup::new().child(
+                        Attachment::new("Report")
+                            .icon(Icon::svg(FILE_SVG, IconLabel::Named("File".into())).unwrap()),
+                    ),
+                ),
+        );
+        assert_eq!(
+            icon_slots(&app),
+            [
+                (Slot::MarkerIcon, true),
+                (Slot::AttachmentMedia { image: false }, true)
+            ]
+        );
+        let tree = app.tree();
+        let marker = tree
+            .nodes()
+            .find(|n| matches!(n.class.conversation(), Some(Slot::Marker(_))))
+            .unwrap();
+        // The icon comes before the label, inside the marker.
+        assert!(matches!(
+            tree.get(marker.children[0]).unwrap().kind,
+            NodeKind::Icon(_)
+        ));
+        assert!(matches!(
+            tree.get(marker.children[1]).unwrap().kind,
+            NodeKind::Text(_)
+        ));
+        let attachment = tree
+            .nodes()
+            .find(|n| matches!(n.class.conversation(), Some(Slot::Attachment(..))))
+            .unwrap();
+        // The media is a tile carrying the slot, with the icon as its child.
+        let tile = tree.get(attachment.children[0]).unwrap();
+        assert_eq!(
+            tile.class.conversation(),
+            Some(Slot::AttachmentMedia { image: false })
+        );
+        assert!(matches!(tile.kind, NodeKind::View(_)));
+        assert!(matches!(
+            &tree.get(tile.children[0]).unwrap().kind,
+            NodeKind::Icon(i) if i.source == FILE_SVG
+        ));
+        let names: Vec<_> = tree
+            .nodes()
+            .filter_map(|n| access_semantics(n).name)
+            .collect();
+        assert!(names.contains(&"File".to_string()));
     }
 
     #[test]

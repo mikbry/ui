@@ -52,7 +52,7 @@ pub enum WgpuRenderOutcome {
     RecurseChildren,
     /// The renderer emitted everything it wanted from the node and its
     /// children. The walker skips children. Use this for atoms that
-    /// have no children (Badge, Dot) or for extensions that walked
+    /// have no children (Badge) or for extensions that walked
     /// their own children directly via [`WgpuRenderCtx::tree`].
     ChildrenHandled,
 }
@@ -332,13 +332,13 @@ impl WgpuRendererRegistry {
     }
 
     /// Registry pre-populated with the wgpu-side built-in atoms (`Badge`,
-    /// `Dot`, `Tooltip`). The built-in node kinds (`View` / `Text` /
+    /// `Tooltip`). The built-in node kinds (`View` / `Text` /
     /// `Button`) render through fixed paths in [`crate::walker`]; this
     /// constructor adds the scene-primitive atoms the wgpu backend ships
     /// so downstream apps can drop them into the AppTree via
     /// `NodeKind::Custom` without registering a renderer first.
     ///
-    /// Acceptance criterion #6: built-ins (Badge, Dot, View, Text,
+    /// Acceptance criterion #6: built-ins (Badge, View, Text,
     /// Button) register at app construction. `Tooltip` (#192) joined the
     /// same way.
     pub fn with_defaults() -> Self {
@@ -346,7 +346,6 @@ impl WgpuRendererRegistry {
         registry.register(builtins::BadgeRenderer);
         registry.register(crate::components::kbd::KbdRenderer("kbd"));
         registry.register(crate::components::kbd::KbdRenderer("kbd_group"));
-        registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
         for kind in ["toggle_group", "toggle_button"] {
@@ -511,10 +510,9 @@ impl std::fmt::Debug for WgpuRendererRegistry {
 
 /// Built-in custom renderers shipped with [`WgpuRendererRegistry::with_defaults`].
 ///
-/// `BadgeRenderer`, `DotRenderer`, and `TooltipRenderer` give the wgpu
+/// `BadgeRenderer` and `TooltipRenderer` give the wgpu
 /// backend access to the scene-primitive atoms it ships
-/// ([`crate::components::badge`] / [`crate::components::dot`] /
-/// [`crate::components::tooltip`]) through the AppTree `NodeKind::Custom`
+/// ([`crate::components::badge`] / [`crate::components::tooltip`]) through the AppTree `NodeKind::Custom`
 /// path. Props are JSON value bags; missing fields fall back to
 /// documented defaults so an author can drop a
 /// `tree.push_custom(parent, "badge", json!({...}), "")` in without a
@@ -529,10 +527,10 @@ pub mod builtins {
         SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
-        BadgeSize, BadgeVariant, ButtonSize, CheckboxStyle, DotSize, DotVariant, InputStyle,
-        RadioGroupStyle, SegmentedStyle, SliderStyle, ToggleStyle,
+        BadgeSize, BadgeVariant, ButtonSize, CheckboxStyle, InputStyle, RadioGroupStyle,
+        SegmentedStyle, SliderStyle, ToggleStyle,
     };
-    use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Quad, Rect, Size, Stroke};
+    use crate::types::{CornerRadii, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
     use crate::widgets::emit_focus_ring;
     use mikui_runtime::ButtonVariant;
@@ -1592,54 +1590,6 @@ pub mod builtins {
         }
     }
 
-    /// Built-in `Dot` renderer. Props:
-    ///
-    /// - `variant` (string, default `"ok"`) — `ok / warn / danger / neutral`
-    /// - `size` (string, default `"sm"`) — `sm / md`
-    /// - `x`, `y` (number, optional) — center; defaults to the walker's
-    ///   current cursor location
-    /// - `halo` (bool, default `false`)
-    /// - `animation` (string, default `"none"`) — `none / pulse / pulse_urgent / spin`
-    pub struct DotRenderer;
-
-    impl WgpuRenderable for DotRenderer {
-        fn type_name(&self) -> &str {
-            "dot"
-        }
-
-        fn render(
-            &self,
-            _node: &Node,
-            props: &serde_json::Value,
-            ctx: &mut WgpuRenderCtx<'_>,
-        ) -> Result<WgpuRenderOutcome, MikuiError> {
-            let variant = dot_variant(props.get("variant").and_then(|v| v.as_str()));
-            let size = dot_size(props.get("size").and_then(|v| v.as_str()));
-            let halo = props.get("halo").and_then(|v| v.as_bool()).unwrap_or(false);
-            let animation = dot_animation(props.get("animation").and_then(|v| v.as_str()));
-            let x = props
-                .get("x")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(ctx.content_x);
-            let y = props
-                .get("y")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
-                .unwrap_or(ctx.cursor_y);
-            crate::components::dot(
-                ctx.scene,
-                Point::new(x, y),
-                variant,
-                size,
-                halo,
-                animation,
-                ctx.theme,
-            );
-            Ok(WgpuRenderOutcome::ChildrenHandled)
-        }
-    }
-
     /// Built-in `Tooltip` renderer (#192). Props:
     ///
     /// - `visible` (bool, default `false`) — the caller computes this
@@ -1782,7 +1732,7 @@ pub mod builtins {
         }
     }
 
-    /// Built-in `Toggle` renderer (#580). Unlike `Badge`/`Dot`/`Tooltip`,
+    /// Built-in `Toggle` renderer (#580). Unlike `Badge`/`Tooltip`,
     /// this one is interactive: it registers a [`HitTestEntry`] so a click
     /// can reach it, but — unlike every other interactive builtin — the
     /// entry's `action` is always `None`. The real action
@@ -2945,31 +2895,6 @@ pub mod builtins {
             _ => BadgeSize::Default,
         }
     }
-
-    fn dot_variant(s: Option<&str>) -> DotVariant {
-        match s.unwrap_or("ok") {
-            "warn" => DotVariant::Warn,
-            "danger" => DotVariant::Danger,
-            "neutral" => DotVariant::Neutral,
-            _ => DotVariant::Ok,
-        }
-    }
-
-    fn dot_size(s: Option<&str>) -> DotSize {
-        match s.unwrap_or("sm") {
-            "md" => DotSize::Md,
-            _ => DotSize::Sm,
-        }
-    }
-
-    fn dot_animation(s: Option<&str>) -> DotAnimation {
-        match s.unwrap_or("none") {
-            "pulse" => DotAnimation::Pulse,
-            "pulse_urgent" => DotAnimation::PulseUrgent,
-            "spin" => DotAnimation::Spin,
-            _ => DotAnimation::None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -2985,7 +2910,6 @@ mod tests {
     fn with_defaults_registers_builtin_atoms() {
         let registry = WgpuRendererRegistry::with_defaults();
         assert!(registry.has_renderer_for("badge"));
-        assert!(registry.has_renderer_for("dot"));
         assert!(registry.has_renderer_for("tooltip"));
         assert!(registry.has_renderer_for("toggle"));
         assert!(registry.has_renderer_for("checkbox"));
@@ -3010,7 +2934,6 @@ mod tests {
     fn new_registry_starts_empty() {
         let registry = WgpuRendererRegistry::new();
         assert!(!registry.has_renderer_for("badge"));
-        assert!(!registry.has_renderer_for("dot"));
         assert!(!registry.has_renderer_for("tooltip"));
         assert!(!registry.has_fallback());
     }

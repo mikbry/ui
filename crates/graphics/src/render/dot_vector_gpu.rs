@@ -1,23 +1,24 @@
-//! Cross-consumer GPU acceptance test for the `dot` atom's circle (#142,
-//! Sprint 8 Wave 2 — "the killer Sprint 8 demo primitive"). Same dual gate as
+//! Cross-consumer GPU acceptance test for the circle of the status icon
+//! (#142, Sprint 8 Wave 2 — "the killer Sprint 8 demo primitive"; the circle
+//! was the status dot's until #1200 made the dot an `Icon` element). Same dual gate as
 //! [`super::slug_gpu`] (`gpu-tests` + `slug`, run on #106's Vulkan/Lavapipe
 //! harness).
 //!
 //! This drives the **real** pipeline on both sides of the #142 comparison:
 //!
-//! - **vector**: the real `dot()`, compiled with `slug`, emits a
+//! - **vector**: the walker, compiled with `slug`, draws a status `Icon` as one
 //!   `Primitive::VectorPath` circle. This test lowers it through the exact
 //!   scene-level seam the windowed renderer uses
 //!   ([`scene_vector_paths`](super::scene_vector_paths) +
 //!   [`vector_path_paints`](super::vector_path_paints)) and draws it with the
 //!   real [`SlugAdapter`].
-//! - **triangulated**: the exact v0.10.0 quad `dot()` emits *off* the `slug`
+//! - **triangulated**: the quad the old dot scene function drew *off* the `slug`
 //!   feature — a `Quad` with `corner_radii` set to the full radius. Since
 //!   #212, the native tessellator rounds that corner geometrically (first a
 //!   many-sided faceted polygon, then — since #496 — one bounding-box quad
 //!   clipped by an analytic per-fragment SDF test), not the plain square it
 //!   used to be. Hand-built here because this test binary is compiled
-//!   *with* `slug`, so the real `dot()` only ever gives this test the
+//!   *with* `slug`, so the walker only ever gives this test the
 //!   vector arm. Tessellated with the real
 //!   [`tessellate_scene`](crate::tessellate_scene) and drawn with the real
 //!   [`build_ui_pipeline`](super::build_ui_pipeline).
@@ -41,13 +42,12 @@ use super::offscreen::OffscreenRenderer;
 use super::{
     build_ui_pipeline, gui_vertices, scene_vector_paths, vector_path_paints, INTERMEDIATE_FORMAT,
 };
-use crate::components::dot;
-use crate::theme::{DotSize, DotVariant, WgpuTheme};
-use crate::types::{Color, CornerRadii, DotAnimation, Point, Quad, Rect, Scene, Size, Stroke};
+use crate::theme::WgpuTheme;
+use crate::types::{Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke};
 
 const W: u32 = 32;
 const H: u32 = 32;
-/// `DotSize::Md`'s radius — issue #142's "typical dot radii".
+/// The radius of an 8 px status icon — issue #142's "typical dot radii".
 const RADIUS: f32 = 4.0;
 const CENTER: f32 = 16.0;
 
@@ -72,29 +72,18 @@ fn harness() -> OffscreenRenderer {
     renderer
 }
 
-/// The real `dot()` scene (compiled with `slug`): one `Primitive::VectorPath`
-/// circle, `RADIUS` px, centred at `(CENTER, CENTER)`.
+/// The status icon's scene (compiled with `slug`), drawn by the walker: one
+/// `Primitive::VectorPath` circle, `RADIUS` px, centred at `(CENTER, CENTER)`.
 fn vector_scene() -> Scene {
-    let theme = WgpuTheme::default();
-    let mut scene = Scene::new(Size::new(W as f32, H as f32));
-    dot(
-        &mut scene,
-        Point::new(CENTER, CENTER),
-        DotVariant::Ok,
-        DotSize::Md,
-        false,
-        DotAnimation::None,
-        &theme,
-    );
-    scene
+    crate::walker::status_circle_scene(W, (RADIUS * 2.0) as u32)
 }
 
-/// The exact v0.10.0 quad `dot()` emits off the `slug` feature — hand-built
-/// here since this test binary only ever compiles the vector arm of `dot()`
-/// (see the module docs).
+/// The quad the old dot scene function drew off the `slug` feature — hand-built
+/// here since this test binary only ever compiles the vector arm (see the
+/// module docs).
 fn triangulated_scene() -> Scene {
     let theme = WgpuTheme::default();
-    let fill = theme.dot_style(DotVariant::Ok, DotSize::Md).fill;
+    let fill = theme.tokens.success;
     let mut scene = Scene::new(Size::new(W as f32, H as f32));
     let origin = Point::new(CENTER - RADIUS, CENTER - RADIUS);
     scene.quad(Quad {
@@ -122,7 +111,7 @@ fn render_vector(scene: &Scene) -> Vec<u8> {
             1.0,
             &paints,
         )
-        .expect("the dot's vector circle must produce drawable geometry");
+        .expect("the status icon's vector circle must produce drawable geometry");
 
     let mut encoder = renderer
         .device()

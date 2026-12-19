@@ -701,8 +701,6 @@ mod resources {
     #[cfg(feature = "slug")]
     #[test]
     fn rounded_vector_and_shadow_masks_are_distinct_from_slug_geometry() {
-        use crate::theme::{DotSize, DotVariant, WgpuTheme};
-        use crate::types::DotAnimation;
         let host = host();
         let mut renderer =
             EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);
@@ -712,15 +710,12 @@ mod resources {
             CornerRadii::all(4.0),
         );
         scene.shadow(shadow());
-        crate::components::dot(
-            &mut scene,
-            Point::new(16.0, 16.0),
-            DotVariant::Ok,
-            DotSize::Md,
-            false,
-            DotAnimation::None,
-            &WgpuTheme::default(),
-        );
+        // The walker draws a status icon (one vector-path circle), centred
+        // in the 64 px scene; this test only needs a vector path inside the
+        // rounded clip.
+        scene
+            .primitives
+            .extend(crate::walker::status_circle_scene(32, 8).primitives);
         scene.pop_clip();
         for cold in [true, false] {
             let m = render(&host, &mut renderer, &scene);

@@ -7,7 +7,7 @@
 //! place, and a token colour against its role.
 
 use mikui_console::components::{walk_tree, Line, ScrollWindow};
-use mikui_core::components::icon::fixture::icon_fixture_tree;
+use mikui_core::components::icon::fixture::{icon_fixture_tree, status_icon_fixture_tree};
 use mikui_core::components::{Icon, IconLabel, Mikui, Text, View};
 use mikui_runtime::ColorRole;
 
@@ -83,4 +83,28 @@ fn acceptance_3_a_token_colour_is_the_role_whatever_the_surrounding_text_is() {
     // The fixture's decorative icon is `Destructive`; its text sibling is not.
     assert_eq!(rows[2].1, Some(ColorRole::Destructive));
     assert_eq!(rows[0].1, None);
+}
+
+/// The Console half of acceptance 1 of #1200: each state of the status icon,
+/// from the shared tree, is one `'●'` in the colour role of its state. The
+/// roles' terminal colours are checked in `mikui-console`'s own tests of
+/// `color_role_to_crossterm` (Green, Yellow, Red, DarkGrey).
+#[test]
+fn acceptance_1_each_status_icon_state_draws_a_bullet_in_its_colour_role() {
+    let rows = rows(&lines_of(&status_icon_fixture_tree()));
+    assert_eq!(rows.len(), 5, "four states and the halo icon");
+    for (text, _) in &rows {
+        assert_eq!(text, "\u{25CF}");
+    }
+    let roles: Vec<_> = rows.iter().map(|(_, role)| *role).collect();
+    assert_eq!(
+        roles,
+        [
+            Some(ColorRole::Success),
+            Some(ColorRole::Warning),
+            Some(ColorRole::Destructive),
+            Some(ColorRole::MutedForeground),
+            Some(ColorRole::Success),
+        ]
+    );
 }

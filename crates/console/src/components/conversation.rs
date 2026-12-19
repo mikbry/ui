@@ -154,6 +154,34 @@ mod tests {
         }
     }
 
+    /// An attachment's icon media is its fallback glyph in one compact row,
+    /// in the icon's colour, with no spacer.
+    #[test]
+    fn an_attachment_icon_is_a_compact_row_without_a_spacer() {
+        use mikui_core::components::{icon::fixture::CHECK_SVG, Icon, IconLabel};
+        let app = Mikui::new().child(
+            Attachment::new("Report").icon(
+                Icon::svg(CHECK_SVG, IconLabel::Decorative)
+                    .unwrap()
+                    .size(16),
+            ),
+        );
+        let mut lines = vec![];
+        let mut controls = vec![];
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut controls,
+            ScrollWindow::default(),
+            36,
+        );
+        assert!(!lines.contains(&Line::Spacer), "{lines:?}");
+        assert!(
+            matches!(&lines[0], Line::Body(s) if s.starts_with('[') && s.ends_with(']')),
+            "{lines:?}"
+        );
+    }
+
     #[test]
     fn pagination_exposes_only_enabled_actions_on_their_own_page() {
         let app = Mikui::new().child(

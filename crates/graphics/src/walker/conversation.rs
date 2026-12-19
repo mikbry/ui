@@ -73,6 +73,14 @@ pub(super) fn container(
                 }
             }
         }
+        Some(Slot::AttachmentMedia { image: false }) => {
+            let (fill, radius) = if state(ctx, node) == Some(AttachmentState::Error) {
+                (tokens.destructive.with_alpha(0.1), 8.0)
+            } else {
+                (tokens.muted, 8.0)
+            };
+            quad(ctx, rect, fill, radius, None);
+        }
         _ => {}
     }
 }
@@ -87,6 +95,23 @@ pub(super) fn state(ctx: &WgpuRenderCtx<'_>, node: &Node) -> Option<AttachmentSt
         }
     }
     None
+}
+
+/// The ink of an attachment media tile, for an icon placed in it that follows
+/// the text colour: the destructive token when the attachment failed, the body
+/// foreground otherwise (as [`text`] gives the tile's text). `None` when the
+/// icon's parent is not a media tile.
+pub(super) fn media_ink(ctx: &WgpuRenderCtx<'_>, node: &Node) -> Option<Color> {
+    let parent = node.parent.and_then(|id| ctx.tree.get(id))?;
+    if parent.class.conversation() != Some(Slot::AttachmentMedia { image: false }) {
+        return None;
+    }
+    let t = &ctx.theme.tokens;
+    Some(if state(ctx, parent) == Some(AttachmentState::Error) {
+        t.destructive
+    } else {
+        t.body_foreground
+    })
 }
 
 pub(super) fn text(ctx: &mut WgpuRenderCtx<'_>, node: &Node, rect: Rect, color: Color) -> Color {

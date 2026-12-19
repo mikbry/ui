@@ -1789,6 +1789,21 @@ fn walk_children(
             NodeKind::Text(t) if node.class.conversation().is_some() => {
                 conversation::lines(tree, node, &t.content, stats.term_width, row_style, layout);
             }
+            // An icon in a conversation slot (the marker's icon, or the child
+            // of an attachment's media tile) is its fallback glyph in the
+            // slot's compact row, in the icon's colour, with no spacer.
+            NodeKind::Icon(icon) if conversation_icon_slot(tree, node).is_some() => {
+                let slot_node = conversation_icon_slot(tree, node).unwrap();
+                let style = icon_row_style(icon, row_style);
+                conversation::lines(
+                    tree,
+                    slot_node,
+                    &icon_glyph(icon.fallback),
+                    stats.term_width,
+                    style,
+                    layout,
+                );
+            }
             NodeKind::Image(_) if node.class.conversation().is_some() => {
                 conversation::lines(tree, node, "image", stats.term_width, row_style, layout);
             }
@@ -1914,13 +1929,7 @@ fn walk_children(
             // `IconColor::Text` is exactly a `Text` node's colour; a role
             // replaces it.
             NodeKind::Icon(icon) => {
-                let style = match icon.color {
-                    mikui_runtime::IconColor::Text => row_style,
-                    mikui_runtime::IconColor::Role(role) => RowStyle {
-                        foreground: Some(role),
-                        ..row_style
-                    },
-                };
+                let style = icon_row_style(icon, row_style);
                 layout.push(style.apply(Line::Body(icon_glyph(icon.fallback))));
                 layout.push(Line::Spacer);
             }
@@ -3235,6 +3244,34 @@ pub(crate) fn sanitize_cell_text(s: &str) -> String {
             .collect()
     } else {
         s.to_string()
+    }
+}
+
+/// The node whose conversation slot formats an icon's row: the icon itself, or
+/// the attachment media tile it is the child of.
+fn conversation_icon_slot<'a>(
+    tree: &'a AppTree,
+    node: &'a mikui_runtime::Node,
+) -> Option<&'a mikui_runtime::Node> {
+    if node.class.conversation().is_some() {
+        return Some(node);
+    }
+    let parent = node.parent.and_then(|id| tree.get(id))?;
+    matches!(
+        parent.class.conversation(),
+        Some(mikui_runtime::conversation::ConversationSlot::AttachmentMedia { image: false })
+    )
+    .then_some(parent)
+}
+
+/// The row style an icon draws with: the surrounding text colour, or its role.
+fn icon_row_style(icon: &mikui_runtime::IconProps, row_style: RowStyle) -> RowStyle {
+    match icon.color {
+        mikui_runtime::IconColor::Text => row_style,
+        mikui_runtime::IconColor::Role(role) => RowStyle {
+            foreground: Some(role),
+            ..row_style
+        },
     }
 }
 

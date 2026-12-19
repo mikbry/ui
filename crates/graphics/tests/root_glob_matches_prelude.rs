@@ -23,15 +23,12 @@ fn root_glob_exposes_the_same_names_as_prelude() {
     fn assert_send_or_anything<T>() {}
     assert_send_or_anything::<Axis>();
     assert_send_or_anything::<Color>();
-    assert_send_or_anything::<DotAnimation>();
     assert_send_or_anything::<TextStyle>();
     assert_send_or_anything::<BadgeSize>();
     assert_send_or_anything::<BadgeVariant>();
     assert_send_or_anything::<ButtonSize>();
     assert_send_or_anything::<ButtonState>();
     assert_send_or_anything::<ButtonVariant>();
-    assert_send_or_anything::<DotSize>();
-    assert_send_or_anything::<DotVariant>();
     assert_send_or_anything::<PanelStyle>();
     assert_send_or_anything::<TextVariant>();
     assert_send_or_anything::<ToastVariant>();

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use mikui_core::components::icon::fixture::{
-    icon_fixture_tree, DECORATIVE_SIZE, NAMED, NAMED_SIZE,
+    icon_fixture_tree, status_icon_fixture_tree, DECORATIVE_SIZE, NAMED, NAMED_SIZE,
 };
 use mikui_runtime::{AppTree, IconColor, IconLabel, IconProps, StyleClass};
 use mikui_web::render::{render_tree, WebRendererRegistry};
@@ -181,5 +181,103 @@ fn acceptance_3_a_token_colour_follows_the_theme_in_light_and_dark() {
     assert_eq!(computed(&decorative, "color"), "rgb(0, 0, 200)");
     mounted.set_class_name("");
     assert_eq!(computed(&decorative, "color"), "rgb(200, 0, 0)");
+    mounted.remove();
+}
+
+/// The Web half of acceptance 1 of #1200, from the tree the Graphics and
+/// Console tests share: each state of the status icon is a wrapper with the
+/// `data-color` of its state around an inline `<svg>` with filled paths, and
+/// with `styles.css` loaded the four colours are all different.
+#[wasm_bindgen_test]
+fn acceptance_1_each_status_icon_state_renders_a_filled_svg_in_its_own_colour() {
+    inject_css(mikui_web::DEFAULT_COMPONENT_CSS);
+    let mounted = mount(status_icon_fixture_tree().into_parts().0);
+    let icons = wrappers(&mounted);
+    assert_eq!(icons.len(), 5, "four states and the halo icon");
+    let expected = [
+        "success",
+        "warning",
+        "destructive",
+        "muted-foreground",
+        "success",
+    ];
+    for (wrapper, color) in icons.iter().zip(expected) {
+        assert_eq!(wrapper.get_attribute("data-color").as_deref(), Some(color));
+        assert_eq!(wrapper.get_attribute("role").as_deref(), Some("img"));
+        let svg = wrapper.first_element_child().expect("an inline svg");
+        assert_eq!(svg.namespace_uri().as_deref(), Some(SVG_NS));
+        assert!(svg.child_element_count() >= 1);
+        for index in 0..svg.child_element_count() {
+            let path = svg.children().item(index).unwrap();
+            assert_eq!(path.local_name(), "path");
+            assert_eq!(path.get_attribute("fill").as_deref(), Some("currentColor"));
+            assert!(!path.has_attribute("stroke"), "a status icon is filled");
+        }
+    }
+    // Plain icons are 6 px wide with one path; the halo icon is 9 px with the
+    // ring (35 % opacity) behind the circle.
+    for wrapper in &icons[..4] {
+        assert_eq!(wrapper.get_bounding_client_rect().width(), 6.0);
+        assert_eq!(
+            wrapper.first_element_child().unwrap().child_element_count(),
+            1
+        );
+    }
+    let halo = &icons[4];
+    assert_eq!(halo.get_bounding_client_rect().width(), 9.0);
+    let svg = halo.first_element_child().unwrap();
+    assert_eq!(svg.child_element_count(), 2);
+    assert_eq!(
+        svg.children()
+            .item(0)
+            .unwrap()
+            .get_attribute("fill-opacity")
+            .as_deref(),
+        Some("0.35")
+    );
+    assert!(!svg
+        .children()
+        .item(1)
+        .unwrap()
+        .has_attribute("fill-opacity"));
+    // With the stylesheet loaded the four states paint four different colours.
+    let colors: Vec<String> = icons[..4].iter().map(|w| computed(w, "color")).collect();
+    for a in 0..4 {
+        for b in a + 1..4 {
+            assert_ne!(colors[a], colors[b], "states {a} and {b}: {colors:?}");
+        }
+    }
+    assert_eq!(computed(&icons[4], "color"), colors[0]);
+    mounted.remove();
+}
+
+/// #1200: an attachment's icon media is a tile that keeps its stylesheet size
+/// (the default 40 px) around a 16 px icon, with the icon centred in it.
+#[wasm_bindgen_test]
+fn an_attachment_media_tile_keeps_its_width_around_a_small_icon() {
+    use mikui_core::components::icon::fixture::CHECK_SVG;
+    use mikui_core::components::{Attachment, AttachmentGroup, Icon, Mikui};
+    inject_css(mikui_web::DEFAULT_COMPONENT_CSS);
+    let app = Mikui::new().child(
+        AttachmentGroup::new().child(
+            Attachment::new("Report").icon(
+                Icon::svg(CHECK_SVG, IconLabel::Decorative)
+                    .unwrap()
+                    .size(16),
+            ),
+        ),
+    );
+    let mounted = mount(app.into_parts().0);
+    let tile = mounted
+        .query_selector("[data-slot=\"attachment-media\"]")
+        .unwrap()
+        .expect("media tile");
+    let icon = tile.query_selector(".mikui-icon").unwrap().expect("icon");
+    let tile_rect = tile.get_bounding_client_rect();
+    let icon_rect = icon.get_bounding_client_rect();
+    assert_eq!(tile_rect.width(), 40.0);
+    assert_eq!(icon_rect.width(), 16.0);
+    let centre = |r: &web_sys::DomRect| r.left() + r.width() / 2.0;
+    assert!((centre(&tile_rect) - centre(&icon_rect)).abs() < 0.5);
     mounted.remove();
 }

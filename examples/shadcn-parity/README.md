@@ -783,7 +783,7 @@ node examples/dialog-dom/check.mjs --data-table
 
 The [shared showcase recipe](../showcase-common/src/empty.rs) shows plain,
 icon and actionable states. `Empty::new(title)` accepts optional
-`.description(...)` and either `.media(component)` or `.icon(symbol)`.
+`.description(...)` and either `.media(component)` or `.icon(Icon)`.
 Repeated `.content(component)` calls precede the `.action(button)` row.
 Buttons retain their own labels, variants, handlers and focus behavior.
 If a child fails to lower, the tree and its action registrations stay unchanged.

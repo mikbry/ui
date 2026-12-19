@@ -29,7 +29,7 @@
 //!   [`toast_stack`], [`toast_history`], [`dialog`], [`titled_dialog`].
 //!   Each takes a variant / size / state and pulls concrete colors from
 //!   the theme. This is the layer view code calls.
-//! - **atoms** — [`badge`], [`dot`], [`counter_chip`], [`tooltip`],
+//! - **atoms** — [`badge`], [`counter_chip`], [`tooltip`],
 //!   [`popover`]. Self-contained shadcn-aligned signals. `tooltip`
 //!   additionally needs caller-owned hover/focus state
 //!   ([`crate::tooltip::TooltipState`]) to decide visibility — see that
@@ -82,7 +82,6 @@ mod dialog;
 pub(crate) mod kbd;
 pub(crate) mod toggle_group;
 pub(crate) use dialog::backdrop as dialog_backdrop;
-mod dot;
 mod image;
 mod info_list;
 mod input_otp;
@@ -174,7 +173,6 @@ pub use collection::{
 };
 pub use counter_chip::{counter_chip, CounterChipRegions};
 pub use dialog::{dialog, titled_dialog};
-pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
 #[cfg(native_shell)]

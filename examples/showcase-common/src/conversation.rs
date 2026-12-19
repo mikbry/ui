@@ -2,10 +2,15 @@
 
 use mikui_core::components::{
     Attachment, AttachmentGroup, AttachmentOrientation, AttachmentSize, AttachmentState, Bubble,
-    BubbleGroup, BubbleVariant, Button, Image, Marker, MarkerVariant, Message, MessageAlign,
-    MessageGroup, ReactionSide, View,
+    BubbleGroup, BubbleVariant, Button, Icon, IconLabel, IconStatus, Image, Marker, MarkerVariant,
+    Message, MessageAlign, MessageGroup, ReactionSide, View,
 };
 use mikui_core::headless::ButtonVariant;
+
+/// A file outline, stroked with the text colour.
+const FILE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/></svg>"#;
+/// An exclamation mark, stroked with the text colour.
+const ALERT_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11M12 19v1"/></svg>"#;
 
 fn selected(label: &str) {
     #[cfg(feature = "web")]
@@ -38,7 +43,10 @@ pub fn conversation() -> View {
                         AttachmentGroup::new()
                             .child(
                                 Attachment::new("Route.pdf")
-                                    .icon("PDF")
+                                    .icon(
+                                        Icon::svg(FILE_SVG, IconLabel::Named("PDF".into()))
+                                            .unwrap(),
+                                    )
                                     .description("2 pages")
                                     .on_open(|| selected("Opened Route.pdf"))
                                     .action(
@@ -72,7 +80,7 @@ pub fn conversation() -> View {
             )
             .child(
                 Marker::new("New messages")
-                    .icon("•")
+                    .icon(Icon::status(IconStatus::Ok, IconLabel::Decorative))
                     .variant(MarkerVariant::Border),
             )
             .child(
@@ -101,7 +109,10 @@ pub fn conversation() -> View {
                             )
                             .child(
                                 Attachment::new("Notes.txt")
-                                    .icon("!")
+                                    .icon(
+                                        Icon::svg(ALERT_SVG, IconLabel::Named("Error".into()))
+                                            .unwrap(),
+                                    )
                                     .description("Unavailable")
                                     .state(AttachmentState::Error)
                                     .size(AttachmentSize::Xs)
