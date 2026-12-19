@@ -324,17 +324,25 @@ mod desktop {
     /// Offscreen 1280x720 capture of one component preview on the default
     /// font (#1197). Build with `--features screenshot`; it needs a GPU adapter.
     #[cfg(feature = "screenshot")]
-    fn screenshot(entry: &'static Entry, path: &str) -> Result<(), Box<dyn Error>> {
+    fn screenshot(entry: &'static Entry, path: &str, dark: bool) -> Result<(), Box<dyn Error>> {
         use mikui_graphics::{capture_scene_rgba_with_slug_weights, OffscreenRenderer};
 
         const SIZE: (u32, u32) = (1280, 720);
         let (core, mut catalogue) = Catalogue::build(|_| {})?;
         let mut app = renderer(core)?;
+        if dark {
+            app.set_theme(mikui_graphics::WgpuTheme::dark());
+        }
         catalogue.select(&mut app, entry)?;
         app.set_surface_size(SIZE.0, SIZE.1, 1.0);
         if !app.update_frame() || app.scene().primitives.is_empty() {
             return Err("component scene could not be built".into());
         }
+        // The window clears to the active theme's opaque surface.
+        let clear = mikui_graphics::Color {
+            a: 1.0,
+            ..app.theme().tokens.surface
+        };
         let backends = if cfg!(target_os = "macos") {
             wgpu::Backends::METAL
         } else {
@@ -356,7 +364,7 @@ mod desktop {
             fonts.0,
             fonts.1,
             fonts.2,
-            None,
+            Some(clear),
         )?;
         let mut encoder = png::Encoder::new(std::fs::File::create(path)?, SIZE.0, SIZE.1);
         encoder.set_color(png::ColorType::Rgba);
@@ -369,15 +377,21 @@ mod desktop {
     pub fn main() -> ExitCode {
         let args: Vec<_> = std::env::args().skip(1).collect();
         let usage =
-            "Usage: components [--list | --check <component> | --window-smoke <component> | --screenshot <component> <out.png> | <component>]";
-        if let [flag, id, path] = args.as_slice() {
+            "Usage: components [--list | --check <component> | --window-smoke <component> | --screenshot <component> <out.png> [--dark] | <component>]";
+        let dark = args.last().is_some_and(|arg| arg == "--dark");
+        let shot_args = if dark {
+            &args[..args.len() - 1]
+        } else {
+            &args[..]
+        };
+        if let [flag, id, path] = shot_args {
             if flag == "--screenshot" {
                 let Some(entry) = catalogue::find(id) else {
                     eprintln!("Unknown component '{id}'. Use --list to see available names.");
                     return ExitCode::from(2);
                 };
                 #[cfg(feature = "screenshot")]
-                return match screenshot(entry, path) {
+                return match screenshot(entry, path, dark) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
                         eprintln!("{error}");
@@ -386,7 +400,7 @@ mod desktop {
                 };
                 #[cfg(not(feature = "screenshot"))]
                 {
-                    let _ = (entry, path);
+                    let _ = (entry, path, dark);
                     eprintln!("--screenshot needs `--features screenshot`");
                     return ExitCode::from(2);
                 }

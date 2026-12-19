@@ -3664,7 +3664,13 @@ fn render_view(
         };
         let stroke = if style.border {
             Some(Stroke {
-                color: card.stroke,
+                // #1240: solved against this card's own fill on this target.
+                color: crate::theme::stroke_for_blend_space(
+                    card.stroke,
+                    fill,
+                    ctx.current_background,
+                    ctx.blend_space,
+                ),
                 width: card.stroke_width,
             })
         } else {
@@ -3987,7 +3993,12 @@ fn render_table_row(
             Point::new(rect.origin.x, rect.origin.y + rect.size.height - hairline),
             Size::new(rect.size.width, hairline),
         ),
-        fill: ctx.theme.card().stroke,
+        fill: crate::theme::stroke_for_blend_space(
+            ctx.theme.card().stroke,
+            Color::TRANSPARENT,
+            ctx.current_background,
+            ctx.blend_space,
+        ),
         corner_radii: CornerRadii::all(0.0),
         stroke: None,
     }));
@@ -4056,7 +4067,21 @@ fn render_card(
     // doc comment for why a `Card` with no `hover:` class reproduces the
     // exact same fill/foreground this always painted before.
     let hovered = ctx.hovered_node == Some(node.id);
-    let (style, foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
+    let (mut style, foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
+    // #1240: the translucent `--border` is solved against the card's own
+    // composited fill on this target, not left as the CSS alpha.
+    let ambient = card_ambient_background(
+        style.fill,
+        style.shadow,
+        ctx.current_background,
+        ctx.blend_space,
+    );
+    style.stroke = crate::theme::stroke_for_blend_space(
+        style.stroke,
+        Color::TRANSPARENT,
+        ambient,
+        ctx.blend_space,
+    );
     card(ctx.scene, rect, style);
 
     ctx.hits.push(HitTestEntry {
@@ -4087,12 +4112,7 @@ fn render_card(
     // `Card`'s own fill override is what a nested disabled `Button` dims
     // against too.
     let saved_background = ctx.current_background;
-    ctx.current_background = card_ambient_background(
-        style.fill,
-        style.shadow,
-        ctx.current_background,
-        ctx.blend_space,
-    );
+    ctx.current_background = ambient;
 
     walk_children(
         tree,
@@ -4251,7 +4271,15 @@ fn render_scroll_area(
     // paint-before-children order `render_card` uses for its own chrome,
     // so a transparent-fill box never covers anything this box's own
     // children paint on top of it.
-    card(ctx.scene, rect, ctx.theme.scroll_area_container());
+    let mut container = ctx.theme.scroll_area_container();
+    // #1240: the translucent border over this (transparent-fill) box.
+    container.stroke = crate::theme::stroke_for_blend_space(
+        container.stroke,
+        container.fill,
+        ctx.current_background,
+        ctx.blend_space,
+    );
+    card(ctx.scene, rect, container);
 
     // #336: scissor every primitive this subtree emits to the ScrollArea's
     // own box — without this, a scrolled-past child simply paints past the
@@ -4958,7 +4986,13 @@ fn render_text(
 /// so drawing the full outline once already covers the bottom edge the
 /// directional flag would otherwise paint again.
 fn render_text_borders(ctx: &mut WgpuRenderCtx<'_>, style: &ResolvedStyle, rect: Rect) {
-    let color = ctx.theme.tokens.border;
+    // #1240: the translucent `--border`, solved for this target.
+    let color = crate::theme::stroke_for_blend_space(
+        ctx.theme.tokens.border,
+        Color::TRANSPARENT,
+        ctx.current_background,
+        ctx.blend_space,
+    );
     let width = ctx.theme.tokens.spacing.stroke_width_hairline;
     if style.border {
         ctx.scene.primitives.push(Primitive::Quad(Quad {
@@ -10208,14 +10242,21 @@ mod tests {
                 .primitives
                 .iter()
                 .find_map(|p| match p {
+                    // #1240: `card_border` is now the `border` token, so the
+                    // container's own rounded border ring matches by colour
+                    // too; only the track-wide thumb is the one wanted.
                     Primitive::Quad(q)
                         if q.fill == theme.tokens.border
+                            && q.rect.size.width <= SCROLLBAR_TRACK_WIDTH_PX + 0.01
                             && q.corner_radii != CornerRadii::all(0.0) =>
                     {
                         Some(*q)
                     }
                     #[cfg(feature = "slug")]
-                    Primitive::VectorPath(path) if path.fill_color == Some(theme.tokens.border) => {
+                    Primitive::VectorPath(path)
+                        if path.fill_color == Some(theme.tokens.border)
+                            && path.path.bounds.width() <= SCROLLBAR_TRACK_WIDTH_PX + 0.01 =>
+                    {
                         Some(Quad {
                             rect: Rect::new(
                                 Point::new(path.origin_px[0], path.origin_px[1]),
@@ -10363,14 +10404,21 @@ mod tests {
                 .primitives
                 .iter()
                 .find_map(|p| match p {
+                    // #1240: `card_border` is now the `border` token, so the
+                    // container's own rounded border ring matches by colour
+                    // too; only the track-wide thumb is the one wanted.
                     Primitive::Quad(q)
                         if q.fill == theme.tokens.border
+                            && q.rect.size.width <= SCROLLBAR_TRACK_WIDTH_PX + 0.01
                             && q.corner_radii != CornerRadii::all(0.0) =>
                     {
                         Some(*q)
                     }
                     #[cfg(feature = "slug")]
-                    Primitive::VectorPath(path) if path.fill_color == Some(theme.tokens.border) => {
+                    Primitive::VectorPath(path)
+                        if path.fill_color == Some(theme.tokens.border)
+                            && path.path.bounds.width() <= SCROLLBAR_TRACK_WIDTH_PX + 0.01 =>
+                    {
                         Some(Quad {
                             rect: Rect::new(
                                 Point::new(path.origin_px[0], path.origin_px[1]),

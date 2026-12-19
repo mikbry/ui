@@ -227,10 +227,37 @@ impl<P: Eq> WgpuResizable<P> {
 
     /// Paint visible panels in separate clip scopes, then the divider.
     /// Keep panel content state in the host independently of paint calls.
+    ///
+    /// The divider is the raw `--border` token, which is exact on a
+    /// `BlendSpace::SrgbDirect` target. A host that knows its target uses
+    /// [`Self::paint_for_blend_space`] instead (#1240).
     pub fn paint(
         &self,
         scene: &mut Scene,
         theme: &WgpuTheme,
+        panel: impl FnMut(&mut Scene, usize, Rect),
+    ) {
+        self.paint_with_target(scene, theme, None, panel);
+    }
+
+    /// [`Self::paint`], with the translucent divider solved for `blend_space`
+    /// over `backdrop`, the colour under the divider (#1240).
+    pub fn paint_for_blend_space(
+        &self,
+        scene: &mut Scene,
+        theme: &WgpuTheme,
+        blend_space: super::BlendSpace,
+        backdrop: Color,
+        panel: impl FnMut(&mut Scene, usize, Rect),
+    ) {
+        self.paint_with_target(scene, theme, Some((blend_space, backdrop)), panel);
+    }
+
+    fn paint_with_target(
+        &self,
+        scene: &mut Scene,
+        theme: &WgpuTheme,
+        target: Option<(super::BlendSpace, Color)>,
         mut panel: impl FnMut(&mut Scene, usize, Rect),
     ) {
         let Some(regions) = self.regions() else {
@@ -256,7 +283,15 @@ impl<P: Eq> WgpuResizable<P> {
                 Point::new(center.x - width / 2.0, center.y - height / 2.0),
                 Size::new(width, height),
             );
-            quad(scene, line, theme.tokens.border, 0.0);
+            let line_color = target.map_or(theme.tokens.border, |(space, backdrop)| {
+                crate::theme::stroke_for_blend_space(
+                    theme.tokens.border,
+                    Color::TRANSPARENT,
+                    backdrop,
+                    space,
+                )
+            });
+            quad(scene, line, line_color, 0.0);
             if self.focused || self.drag.is_some() {
                 emit_focus_ring(scene, grip, 3.0, theme.tokens.primary_ring);
             }

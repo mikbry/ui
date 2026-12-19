@@ -25,6 +25,7 @@ pub(super) fn paint(
     hits: &mut Vec<HitTestEntry>,
     metrics: &panel::Metrics<'_>,
     focus: Option<NodeId>,
+    backdrop: crate::types::Color,
 ) {
     let Some(state) = popup else { return };
     let id = state.trigger;
@@ -57,6 +58,7 @@ pub(super) fn paint(
                 id,
                 panel::Commands::Context(&model, point),
                 state.panel.as_ref(),
+                backdrop,
             )
         });
     if let Some(panel) = painted {

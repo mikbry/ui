@@ -669,6 +669,7 @@ fn a_trigger_hidden_in_a_rounded_scroll_corner_cannot_anchor_a_popup() {
         clip,
         crate::types::CornerRadii::all(20.0),
     )]));
+    let backdrop = app.chrome_backdrop();
     let metrics = paint::Metrics {
         theme: &app.theme,
         text_system: app.text_system.as_ref(),
@@ -676,7 +677,7 @@ fn a_trigger_hidden_in_a_rounded_scroll_corner_cannot_anchor_a_popup() {
     };
     assert!(app
         .menubars
-        .paint_popup(&mut app.scene, &mut hits, &metrics, Some(id)));
+        .paint_popup(&mut app.scene, &mut hits, &metrics, Some(id), backdrop));
     assert!(app.menubars.popup.is_none());
     assert_eq!(app.menubars.focus(Some(id)), Some(MenubarFocus::Trigger(0)));
 }

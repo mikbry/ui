@@ -9,12 +9,22 @@ use mikui_runtime::conversation::{
 use mikui_runtime::Node;
 
 fn quad(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, fill: Color, radius: f32, border: Option<Color>) {
+    let from = ctx.scene.primitives.len();
     ctx.scene.primitives.push(Primitive::Quad(Quad {
         rect,
         fill,
         corner_radii: CornerRadii::all(radius),
         stroke: border.map(|color| Stroke { color, width: 1.0 }),
     }));
+    // #1240: the translucent `--border` (an attachment's edge, a marker
+    // rule), solved against this quad's fill on this target.
+    crate::theme::resolve_border_tokens(
+        ctx.scene,
+        from,
+        ctx.theme,
+        ctx.current_background,
+        ctx.blend_space,
+    );
 }
 
 pub(super) fn container(
