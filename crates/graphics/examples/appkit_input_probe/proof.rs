@@ -28,6 +28,7 @@ fn button(index: u32, x: f32) -> HitTestEntry {
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,
+        transform: None,
     }
 }
 

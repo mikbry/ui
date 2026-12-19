@@ -252,6 +252,14 @@ pub struct HitTestEntry {
     /// across its whole box and maps positions along the inset path
     /// travelled by the thumb's center.
     pub value_rect: Option<Rect>,
+    /// The composed transform (#1205) every enclosing node transform scope
+    /// applied when this entry was painted, mapping the entry's layout-space
+    /// `rect` onto the screen — `None` when no scope encloses it.
+    /// [`crate::pointer::hit_test`] maps the cursor through its inverse
+    /// before testing `rect`/`corner_radii`; a singular transform (scale
+    /// zero) is never hit. `clip_rect`/`rounded_clip` are still tested
+    /// against the untransformed cursor.
+    pub transform: Option<crate::types::Affine2>,
 }
 
 impl HitTestEntry {
@@ -2854,6 +2862,7 @@ fn walk_app_tree_inner_with_snapshot(
                     opacity: root_transform.opacity,
                 });
             }
+            let root_hits_start = ctx.hits.len();
             let result = walk_children(
                 tree,
                 &root.children,
@@ -2870,6 +2879,16 @@ fn walk_app_tree_inner_with_snapshot(
             );
             if has_root_transform {
                 ctx.scene.pop_transform();
+                let pivot = Rect::new(Point::new(0.0, 0.0), options.viewport).center();
+                tag_hits_with_transform(
+                    ctx.hits,
+                    root_hits_start,
+                    crate::types::Affine2::around_pivot(
+                        pivot,
+                        root_transform.rotation,
+                        root_transform.scale,
+                    ),
+                );
             }
             result?;
         }
@@ -3264,10 +3283,13 @@ fn walk_node(
 ) -> Result<(), MikuiError> {
     let transform = node.transform;
     let has_transform = !transform.is_identity();
+    // The pivot is fixed before the dispatch: the flow-position fallback
+    // moves as the subtree advances `ctx.cursor_y`, and hit testing must
+    // use the pivot paint used (#1205).
+    let pivot = rect
+        .unwrap_or_else(|| Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0)))
+        .center();
     if has_transform {
-        let fallback_rect =
-            || Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0));
-        let pivot = rect.unwrap_or_else(fallback_rect).center();
         ctx.scene.push_transform(crate::types::NodeTransform {
             pivot,
             rotation: transform.rotation,
@@ -3275,11 +3297,31 @@ fn walk_node(
             opacity: transform.opacity,
         });
     }
+    let hits_start = ctx.hits.len();
     let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
     if has_transform {
         ctx.scene.pop_transform();
+        // #1205: entries emitted inside this scope were painted under it.
+        let local = crate::types::Affine2::around_pivot(pivot, transform.rotation, transform.scale);
+        tag_hits_with_transform(ctx.hits, hits_start, local);
     }
     result
+}
+
+/// Record on every hit entry from `start` the transform scope `local` that
+/// painted it (#1205). The inner scope tags first, so an entry under nested
+/// scopes ends up with `outer ∘ inner` — the same order
+/// [`crate::types::ActiveTransform::compose_local`] paints with.
+fn tag_hits_with_transform(hits: &mut [HitTestEntry], start: usize, local: crate::types::Affine2) {
+    let Some(range) = hits.get_mut(start..) else {
+        return;
+    };
+    for hit in range {
+        hit.transform = Some(match hit.transform {
+            Some(inner) => local.compose(&inner),
+            None => local,
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::button`.
@@ -3390,6 +3432,7 @@ fn walk_node_dispatch(
                     clip_rect: None,
                     rounded_clip: None,
                     value_rect: None,
+                    transform: None,
                 });
             }
             render_text(node, t, ctx, rect, layout, layouts)
@@ -4025,6 +4068,7 @@ fn render_card(
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,
+        transform: None,
     });
 
     // Children inherit the card's foreground the same way a `bg-card` View
@@ -5465,6 +5509,7 @@ fn render_button(
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,
+        transform: None,
     });
     if !button.disabled {
         let hit_rect = if grouped {
@@ -5503,6 +5548,7 @@ fn render_button(
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             });
         }
     }
@@ -5831,6 +5877,7 @@ fn render_text_field(
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,
+        transform: None,
     });
 
     layouts.push(NodeLayout {

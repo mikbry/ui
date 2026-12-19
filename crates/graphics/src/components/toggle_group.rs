@@ -109,6 +109,7 @@ impl WgpuRenderable for ToggleRenderer {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         });
         ctx.cursor_y += size.height;
         Ok(WgpuRenderOutcome::ChildrenHandled)

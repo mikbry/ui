@@ -232,6 +232,7 @@ fn select_target(props: &serde_json::Value, rect: Rect, cursor: Point) -> PressT
 }
 
 fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTarget {
+    let cursor = hit.local_cursor.unwrap_or(cursor);
     match tree
         .and_then(|tree| tree.get(hit.node))
         .map(|node| &node.kind)
@@ -778,6 +779,11 @@ pub struct ClickHit {
     /// `value_rect` — see that field's doc. `None` means a caller
     /// computing a click position should measure against `rect` itself.
     pub value_rect: Option<Rect>,
+    /// The cursor mapped into the matched entry's own layout space (#1205),
+    /// so a caller measuring a position against `rect`/`value_rect` (select
+    /// row, segment index, slider fraction) uses the same space the entry
+    /// was laid out in. `None` means use the cursor as given.
+    pub local_cursor: Option<Point>,
 }
 
 /// Reverse paint-order hit-test. Iterates `hit_entries` from the end
@@ -796,13 +802,17 @@ pub struct ClickHit {
 /// chance of borrowing the per-frame vec across an action that itself
 /// rebuilds the tree.
 pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit> {
-    hit_entry(hit_entries, cursor)
-        .filter(|entry| !entry.disabled)
-        .map(|entry| ClickHit {
+    hit_entries
+        .iter()
+        .rev()
+        .find_map(|entry| entry_local_cursor(entry, cursor).map(|local| (entry, local)))
+        .filter(|(entry, _)| !entry.disabled)
+        .map(|(entry, local)| ClickHit {
             node: entry.node,
             action: entry.action,
             rect: entry.rect,
             value_rect: entry.value_rect,
+            local_cursor: entry.transform.is_some().then_some(local),
         })
 }
 
@@ -831,17 +841,37 @@ pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit>
 /// own doc comment for why a list of shapes, not one collapsed
 /// intersection.
 pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTestEntry> {
-    hit_entries.iter().rev().find(|entry| {
-        entry
-            .clip_rect
-            .is_none_or(|clip| rect_contains(clip, cursor))
-            && rect_contains_rounded(entry.rect, entry.corner_radii, cursor)
-            && entry.rounded_clip.as_deref().is_none_or(|chain| {
-                chain
-                    .iter()
-                    .all(|(rect, radii)| rect_contains_rounded(*rect, *radii, cursor))
-            })
-    })
+    hit_entries
+        .iter()
+        .rev()
+        .find(|entry| entry_local_cursor(entry, cursor).is_some())
+}
+
+/// The cursor in `entry`'s own layout space (#1205): mapped through the
+/// inverse of the transform scopes the entry was painted under, then tested
+/// against `rect`/`corner_radii`, `clip_rect` and `rounded_clip`. `None`
+/// when the entry is not hit — including when its transform is singular
+/// (scaled to zero), which paints nothing and so is never hit.
+///
+/// Clip bounds are still compared with the untransformed cursor: a
+/// `ScrollArea` clip inside a transformed subtree lives in that scope's
+/// local space while one outside it lives in screen space, and the entry
+/// keeps a single merged bound with no record of which is which.
+fn entry_local_cursor(entry: &HitTestEntry, cursor: Point) -> Option<Point> {
+    let local = match &entry.transform {
+        Some(transform) => transform.inverse()?.apply(cursor),
+        None => cursor,
+    };
+    (entry
+        .clip_rect
+        .is_none_or(|clip| rect_contains(clip, cursor))
+        && rect_contains_rounded(entry.rect, entry.corner_radii, local)
+        && entry.rounded_clip.as_deref().is_none_or(|chain| {
+            chain
+                .iter()
+                .all(|(rect, radii)| rect_contains_rounded(*rect, *radii, cursor))
+        }))
+    .then_some(local)
 }
 
 /// Pure pixel-x → caret-byte-offset hit-test for a `TextField` (#446),
@@ -1138,6 +1168,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }
     }
 
@@ -1573,6 +1604,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = crate::theme::WgpuTheme::default();
@@ -1635,6 +1667,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = crate::theme::WgpuTheme::default();
@@ -1686,6 +1719,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = crate::theme::WgpuTheme::default();
@@ -1721,6 +1755,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         assert!(text_field_caret_hit(
             disabled_app.tree_mut(),
@@ -1764,6 +1799,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         assert_eq!(
             cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
@@ -1793,6 +1829,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         assert_eq!(
             cursor_for_hit(disabled_app.tree_mut(), &hits, Point::new(50.0, 10.0)),
@@ -1819,6 +1856,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         assert_eq!(
             cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
@@ -1840,6 +1878,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         assert_eq!(
             cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
@@ -1866,6 +1905,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
 
         let mut p = PointerState::new();
@@ -2232,6 +2272,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let theme = crate::theme::WgpuTheme::default();
         let text_system = mikui_text::BitmapTextSystem::new();
@@ -2289,6 +2330,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let theme = crate::theme::WgpuTheme::default();
         let text_system = mikui_text::BitmapTextSystem::new();
@@ -2364,6 +2406,7 @@ mod tests {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             }];
             textarea_caret_hit_for_viewport(
                 app.tree(),
@@ -2461,6 +2504,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let theme = crate::theme::WgpuTheme::default();
         let style = theme.input(true);
@@ -2564,6 +2608,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
 
         // A click at the very top of the (one-row) visible box must
@@ -2625,6 +2670,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
 
         // A click at the very right edge of the (scrolled) visible box
@@ -2664,6 +2710,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let theme = crate::theme::WgpuTheme::default();
         let text_system = mikui_text::BitmapTextSystem::new();

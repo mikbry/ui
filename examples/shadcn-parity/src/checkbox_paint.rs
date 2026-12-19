@@ -114,6 +114,7 @@ impl WgpuRenderable for CheckboxPaint {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         });
         ctx.cursor_y = (rect.origin.y + rect.size.height).max(ctx.cursor_y);
         if focused {

@@ -86,6 +86,7 @@ fn drawer_hits(viewport: Rect, drawer: Option<WgpuDrawer>, theme: &WgpuTheme) ->
             clip_rect: Some(clip),
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         })
         .collect()
 }

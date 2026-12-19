@@ -471,6 +471,29 @@ impl Affine2 {
         }
     }
 
+    /// The inverse map, or `None` when this transform is singular — its
+    /// determinant is zero (a scale of zero) or not finite. A point on
+    /// screen then has no single pre-image, so hit testing treats the
+    /// transformed content as unhittable.
+    pub fn inverse(&self) -> Option<Self> {
+        let det = self.a * self.d - self.b * self.c;
+        if !det.is_finite() || det == 0.0 {
+            return None;
+        }
+        let inv = 1.0 / det;
+        let a = self.d * inv;
+        let b = -self.b * inv;
+        let c = -self.c * inv;
+        let d = self.a * inv;
+        let tx = -(a * self.tx + c * self.ty);
+        let ty = -(b * self.tx + d * self.ty);
+        let out = Self { a, b, c, d, tx, ty };
+        [a, b, c, d, tx, ty]
+            .iter()
+            .all(|v| v.is_finite())
+            .then_some(out)
+    }
+
     pub fn apply(&self, p: Point) -> Point {
         Point::new(
             self.a * p.x + self.c * p.y + self.tx,

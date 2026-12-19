@@ -3400,7 +3400,7 @@ impl CanvasApp {
             self.core.tree_mut(),
             click.node,
             click.value_rect.unwrap_or(click.rect),
-            cursor,
+            click.local_cursor.unwrap_or(cursor),
         );
         // #581 review round 11: ported from the identical native
         // `WgpuApp::fire_action` fix (see its own doc) — a pointer
@@ -8288,6 +8288,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();
@@ -8338,6 +8339,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();
@@ -8499,6 +8501,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();

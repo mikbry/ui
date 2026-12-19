@@ -246,6 +246,7 @@ pub(super) fn paint(
             corner_radii,
             clip_rect: None,
             value_rect: None,
+            transform: None,
             rounded_clip: None,
         });
     }
@@ -287,6 +288,7 @@ mod tests {
             corner_radii: CornerRadii::all(0.),
             clip_rect: None,
             value_rect: None,
+            transform: None,
             rounded_clip: None,
         }
     }

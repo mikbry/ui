@@ -156,6 +156,7 @@ pub(super) fn render_bar(
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,
+        transform: None,
     });
 }
 
@@ -203,6 +204,7 @@ impl Popup {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }
     }
 

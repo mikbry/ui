@@ -2057,6 +2057,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }
     }
 
@@ -2072,6 +2073,7 @@ mod tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }
     }
 
@@ -6147,6 +6149,7 @@ mod neutral_tests {
             clip_rect: None,
             rounded_clip: None,
             value_rect: None,
+            transform: None,
         }
     }
 

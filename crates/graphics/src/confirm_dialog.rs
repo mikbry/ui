@@ -335,6 +335,7 @@ impl ConfirmDialogController {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             },
             HitTestEntry {
                 node: cancel_node(),
@@ -345,6 +346,7 @@ impl ConfirmDialogController {
                 clip_rect: None,
                 rounded_clip: None,
                 value_rect: None,
+                transform: None,
             },
         ]
     }
@@ -509,6 +511,7 @@ impl ConfirmDialogController {
                             self.cancel_rect
                         },
                         value_rect: None,
+                        local_cursor: None,
                     }),
                 };
             }
