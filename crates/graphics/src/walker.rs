@@ -255,7 +255,7 @@ pub struct HitTestEntry {
     /// The composed transform (#1205) every enclosing node transform scope
     /// applied when this entry was painted, mapping the entry's layout-space
     /// `rect` onto the screen — `None` when no scope encloses it.
-    /// [`crate::pointer::hit_entry`] maps the cursor through its inverse
+    /// [`crate::pointer::hit_test`] maps the cursor through its inverse
     /// before testing `rect`/`corner_radii`; a singular transform (scale
     /// zero) is never hit. `clip_rect`/`rounded_clip` are still tested
     /// against the untransformed cursor.

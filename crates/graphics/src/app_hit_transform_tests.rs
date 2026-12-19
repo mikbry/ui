@@ -62,9 +62,14 @@ fn offset(p: Point, dx: f32, dy: f32) -> Point {
     Point::new(p.x + dx, p.y + dy)
 }
 
+/// A label long enough that the button is several times wider than tall
+/// under every text system (the bitmap fallback lays text out narrower than
+/// slug), so the rotated-end points below clear the layout box.
+const WIDE_LABEL: &str = "Delete this item permanently";
+
 /// One button under the root, with its node id.
 fn single_button() -> (WgpuApp, NodeId) {
-    let core = Mikui::new().child(Button::new("Delete").on_press(|| {}));
+    let core = Mikui::new().child(Button::new(WIDE_LABEL).on_press(|| {}));
     let app = app_for(core);
     let id = app.hit_tests[0].node;
     (app, id)
@@ -348,7 +353,7 @@ fn warm_rebuilds_match_cold_rebuild_and_never_double_compose() {
 fn pressable(scale: f32, rotation: f32) -> (WgpuApp, NodeId, Rc<Cell<u32>>) {
     let presses = Rc::new(Cell::new(0));
     let counter = Rc::clone(&presses);
-    let core = Mikui::new().child(Button::new("Delete").on_press(move || {
+    let core = Mikui::new().child(Button::new(WIDE_LABEL).on_press(move || {
         counter.set(counter.get() + 1);
     }));
     let mut app = app_for(core);
