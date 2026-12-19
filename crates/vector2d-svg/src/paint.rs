@@ -1,5 +1,5 @@
-//! What paints a shape's fill or stroke (#201): nothing, a solid color, or a
-//! gradient reference.
+//! What paints a shape's fill or stroke (#201): nothing, a solid color, the
+//! current colour, or a gradient reference.
 
 use crate::color::Color;
 use crate::gradient::Gradient;
@@ -11,6 +11,8 @@ pub enum PaintRef {
     /// `fill="none"` / `stroke="none"`.
     None,
     Solid(Color),
+    /// `currentColor` (#1198): left unresolved for the renderer.
+    CurrentColor,
     /// `url(#id)` — resolved against the document's gradients in
     /// [`crate::document`]; an unknown `id` is a typed
     /// [`crate::SvgError::UnknownPaintReference`].
@@ -21,18 +23,30 @@ pub enum PaintRef {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
     Solid(Color),
+    /// `currentColor` (#1198). The parser does not guess a colour (the `color`
+    /// attribute is outside the subset); the renderer supplies it. `opacity`
+    /// is the element's accumulated group/element `opacity` in `[0, 1]`, which
+    /// the renderer multiplies into the colour's alpha — the same folding
+    /// [`Paint::Solid`] gets at parse time.
+    CurrentColor {
+        opacity: f32,
+    },
     Gradient(Gradient),
 }
 
 /// Parse a `fill`/`stroke` presentation-attribute value: `none`, a color
-/// (see [`crate::color::parse_color`]), or `url(#id)`. No fallback color
-/// after `url(...)` (`"url(#a) red"`) and no `currentColor` — both outside
-/// the subset, so any trailing content after `url(#id)` is rejected rather
-/// than ignored.
+/// (see [`crate::color::parse_color`]), `currentColor`, or `url(#id)`.
+/// `currentColor` is matched ASCII case-insensitively, like the named colors
+/// beside it (CSS keywords are case-insensitive). No fallback color after
+/// `url(...)` (`"url(#a) red"`) — outside the subset, so any trailing content
+/// after `url(#id)` is rejected rather than ignored.
 pub fn parse_paint_ref(s: &str) -> Option<PaintRef> {
     let s = s.trim();
     if s == "none" {
         return Some(PaintRef::None);
+    }
+    if s.eq_ignore_ascii_case("currentColor") {
+        return Some(PaintRef::CurrentColor);
     }
     if let Some(rest) = s.strip_prefix("url(") {
         let inner = rest.strip_suffix(')')?;
@@ -81,7 +95,15 @@ mod tests {
     }
 
     #[test]
-    fn current_color_is_rejected() {
-        assert_eq!(parse_paint_ref("currentColor"), None);
+    fn current_color_is_accepted() {
+        assert_eq!(
+            parse_paint_ref("currentColor"),
+            Some(PaintRef::CurrentColor)
+        );
+        assert_eq!(
+            parse_paint_ref(" currentcolor "),
+            Some(PaintRef::CurrentColor)
+        );
+        assert_eq!(parse_paint_ref("currentColor red"), None);
     }
 }
