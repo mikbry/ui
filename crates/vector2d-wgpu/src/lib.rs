@@ -85,7 +85,9 @@ mod geometry;
 mod gradient;
 pub use draw_list::{PreparedSlugList, SlugDrawList, SlugRun};
 pub use geometry::GeometryCacheStats;
-pub use gradient::{svg_path_paints, GradientUnits, PlacedGradientPath};
+pub use gradient::{
+    svg_path_paints, svg_path_paints_with_color, GradientUnits, PlacedGradientPath,
+};
 
 /// Half a *physical* pixel, expressed in font units via a glyph's own
 /// placement scale and the frame's logical→physical pixel ratio (#157 Phase 2

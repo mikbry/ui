@@ -32,6 +32,14 @@
 //!   default) when unset anywhere in the ancestor chain. A negative value
 //!   is a hard [`SvgError::NegativeDimension`], same posture as a negative
 //!   `rect` `width`/`height`.
+//! - `stroke-linecap` (`butt | round | square`) and `stroke-linejoin`
+//!   (`miter | round | bevel`) are accepted (#1198), inherited like
+//!   `stroke-width` and defaulting to `butt`/`miter`; any other value
+//!   (`miter-clip`, `arcs`, `inherit`, empty) is a typed
+//!   [`SvgError::InvalidValue`]. `currentColor` is accepted in `fill` and
+//!   `stroke` and kept as [`Paint::CurrentColor`] (carrying the accumulated
+//!   opacity); the `color` attribute, `stroke-miterlimit` and dashes stay
+//!   outside the subset.
 //! - `fill-rule` **is** accepted too (#326), with both `nonzero` and
 //!   `evenodd` covered end-to-end per the issue's own conditional ("if
 //!   `fill-rule` is added to the subset, cover both rules explicitly") —
@@ -54,7 +62,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mikui_vector2d::{Affine2, Bounds, FillRule, PathCommand, Stroke, Vec2, VectorPath};
+use mikui_vector2d::{
+    Affine2, Bounds, FillRule, LineCap, LineJoin, PathCommand, Stroke, Vec2, VectorPath,
+};
 
 use crate::color::Color;
 use crate::error::SvgError;
@@ -162,6 +172,8 @@ pub fn parse_svg(xml: &str) -> Result<Document, SvgError> {
         fill: PaintRef::Solid(Color::BLACK),
         stroke: PaintRef::None,
         stroke_width: Stroke::default().width_px,
+        stroke_cap: LineCap::default(),
+        stroke_join: LineJoin::default(),
         fill_rule: FillRule::NonZero,
         ctm: Affine2::IDENTITY,
         opacity: 1.0,
@@ -203,6 +215,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
         "fill",
         "stroke",
         "stroke-width",
+        "stroke-linecap",
+        "stroke-linejoin",
         "fill-rule",
         "opacity",
         "transform",
@@ -213,6 +227,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "fill",
             "stroke",
             "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
             "fill-rule",
             "opacity",
             "transform",
@@ -226,6 +242,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "fill",
             "stroke",
             "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
             "fill-rule",
             "opacity",
             "transform",
@@ -236,6 +254,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "fill",
             "stroke",
             "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
             "fill-rule",
             "opacity",
             "transform",
@@ -248,6 +268,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "fill",
             "stroke",
             "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
             "fill-rule",
             "opacity",
             "transform",
@@ -261,6 +283,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "fill",
             "stroke",
             "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
             "fill-rule",
             "opacity",
             "transform",
@@ -274,6 +298,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "fill",
             "stroke",
             "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
             "fill-rule",
             "opacity",
             "transform",
@@ -287,6 +313,8 @@ fn allowed_attrs(element: &str) -> Option<&'static [&'static str]> {
             "fill",
             "stroke",
             "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
             "fill-rule",
             "opacity",
             "transform",
@@ -514,6 +542,8 @@ struct Inherited {
     /// defaulting to [`Stroke::default`]'s 1px when unset anywhere in the
     /// ancestor chain (#326).
     stroke_width: f32,
+    stroke_cap: LineCap,
+    stroke_join: LineJoin,
     /// Fill winding rule, inherited the same way; defaults to
     /// [`FillRule::NonZero`] (#326).
     fill_rule: FillRule,
@@ -601,6 +631,38 @@ fn walk_shapes(
         }
         None => state.stroke_width,
     };
+    let stroke_cap = match node.attribute("stroke-linecap").map(str::trim) {
+        Some("butt") => LineCap::Butt,
+        Some("round") => LineCap::Round,
+        Some("square") => LineCap::Square,
+        Some(_) => {
+            return Err(SvgError::InvalidValue {
+                element: name.to_string(),
+                attr: "stroke-linecap".to_string(),
+                reason: format!(
+                    "expected `butt`, `round` or `square`: `{}`",
+                    node.attribute("stroke-linecap").unwrap_or_default()
+                ),
+            })
+        }
+        None => state.stroke_cap,
+    };
+    let stroke_join = match node.attribute("stroke-linejoin").map(str::trim) {
+        Some("miter") => LineJoin::Miter,
+        Some("round") => LineJoin::Round,
+        Some("bevel") => LineJoin::Bevel,
+        Some(_) => {
+            return Err(SvgError::InvalidValue {
+                element: name.to_string(),
+                attr: "stroke-linejoin".to_string(),
+                reason: format!(
+                    "expected `miter`, `round` or `bevel`: `{}`",
+                    node.attribute("stroke-linejoin").unwrap_or_default()
+                ),
+            })
+        }
+        None => state.stroke_join,
+    };
     let fill_rule = match node.attribute("fill-rule") {
         // SVG presentation attributes use CSS value syntax, which permits
         // surrounding whitespace (https://www.w3.org/TR/SVG/styling.html#PresentationAttributes)
@@ -634,6 +696,8 @@ fn walk_shapes(
         fill: fill.clone(),
         stroke: stroke.clone(),
         stroke_width,
+        stroke_cap,
+        stroke_join,
         fill_rule,
         ctm,
         opacity,
@@ -764,6 +828,9 @@ fn lower_shape(
         Ok(match paint_ref {
             PaintRef::None => None,
             PaintRef::Solid(c) => Some(Paint::Solid(c.with_opacity_multiplied(state.opacity))),
+            PaintRef::CurrentColor => Some(Paint::CurrentColor {
+                opacity: state.opacity.clamp(0.0, 1.0),
+            }),
             PaintRef::GradientRef(id) => {
                 let raw = gradients
                     .get(id)
@@ -792,7 +859,12 @@ fn lower_shape(
 
     let fill = resolve(&state.fill)?;
     let stroke_paint = resolve(&state.stroke)?;
-    let stroke = stroke_paint.map(|p| (Stroke::new(state.stroke_width), p));
+    let stroke = stroke_paint.map(|p| {
+        let mut stroke = Stroke::new(state.stroke_width);
+        stroke.cap = state.stroke_cap;
+        stroke.join = state.stroke_join;
+        (stroke, p)
+    });
 
     let flipped = flip_commands_y(&commands);
     let flipped_bounds = control_hull_bounds(&flipped).expect("non-empty, checked above");
