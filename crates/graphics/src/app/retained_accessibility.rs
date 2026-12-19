@@ -175,7 +175,7 @@ pub(super) struct Published {
 
 enum Dispatch {
     Focus(NodeId),
-    Invoke(LocalAction),
+    Invoke(NodeId, LocalAction),
 }
 
 // A registry can be replaced without touching the tree or even changing
@@ -263,7 +263,10 @@ impl Published {
         let target = self.resolve_route(&live, &buttons, request)?;
         match request.1 {
             NativeAction::Focus => Some(Dispatch::Focus(target)),
-            NativeAction::Press => buttons[&target].handler.upgrade().map(Dispatch::Invoke),
+            NativeAction::Press => buttons[&target]
+                .handler
+                .upgrade()
+                .map(|handler| Dispatch::Invoke(target, handler)),
         }
     }
 }
@@ -353,15 +356,18 @@ impl Owner {
                 }
                 app.scroll_into_view(id);
             }
-            Dispatch::Invoke(handler) => {
+            Dispatch::Invoke(id, handler) => {
                 let Ok(mut handler) = handler.try_borrow_mut() else {
                     return;
                 };
                 let mut ctx = RuntimeCtx::default();
+                let tree = app.borrow_mut().begin_native_press(id);
                 // No app, tree, provider or inbox borrow across user code.
                 handler(&mut ctx);
                 drop(handler);
-                app.borrow_mut().finish_local_action(ctx);
+                let mut app = app.borrow_mut();
+                app.finish_local_action(ctx);
+                app.finish_native_press(id, tree);
             }
         }
     }
