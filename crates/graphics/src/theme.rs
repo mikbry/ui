@@ -38,12 +38,22 @@ pub(crate) fn css_neutral_fill(fill: Color, backdrop: Color, space: BlendSpace) 
 /// alpha is solved against is `fill` composited over `backdrop` in sRGB, the
 /// way a browser does (#1240). A `BlendSpace::SrgbDirect` target keeps the CSS
 /// alpha; an opaque stroke is unchanged on either target.
+///
+/// The solve assumes what sits under the border is opaque. When `fill` over
+/// `backdrop` is not (a transparent window clears to alpha 0 and shows the
+/// desktop or a blur through), the real pixel under the border is unknown,
+/// and solving against the composite's colour alone would thin a 10% border
+/// to about 1%; the stroke keeps the token alpha instead.
 pub(crate) fn stroke_for_blend_space(
     stroke: Color,
     fill: Color,
     backdrop: Color,
     space: BlendSpace,
 ) -> Color {
+    let under = fill.a + backdrop.a * (1.0 - fill.a);
+    if under < 1.0 - 1.0 / 512.0 {
+        return stroke;
+    }
     css_neutral_fill(stroke, srgb_over(fill, backdrop), space)
 }
 
@@ -99,15 +109,19 @@ pub(crate) fn resolve_border_tokens(
     }
 }
 
-/// [`resolve_border_tokens`] for a painter that has no blend space or backdrop
-/// in scope: the native default, `BlendSpace::Linear` over the theme
-/// `surface` (#1240).
+/// [`resolve_border_tokens`] for chrome `WgpuApp` paints after the walk
+/// (menus, the combobox popup, toasts), with no walk context in scope. Only
+/// `WgpuApp` paints these, and it always renders in `BlendSpace::Linear` (its
+/// `WalkOptions::blend_space`), so that space is real here, not a guess;
+/// `backdrop` is the app's own walk root (`WgpuApp::chrome_backdrop`) (#1240).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn resolve_border_tokens_native(
     scene: &mut crate::types::Scene,
     from: usize,
     theme: &WgpuTheme,
+    backdrop: Color,
 ) {
-    resolve_border_tokens(scene, from, theme, theme.tokens.surface, BlendSpace::Linear);
+    resolve_border_tokens(scene, from, theme, backdrop, BlendSpace::Linear);
 }
 
 /// `fg` over `bg` blended directly on the sRGB-encoded channels at `fg.a`,
@@ -2456,7 +2470,14 @@ impl WgpuTheme {
     /// — same "new method, not a changed signature" shape as
     /// [`Self::input_invalid`] below.
     pub fn input(&self, active: bool) -> InputStyle {
-        self.input_and_blend_space(active, BlendSpace::Linear, self.tokens.surface)
+        // #1240: a normal window clears to `surface` forced opaque
+        // (`WgpuApp::clear_color_for_theme(false)`); the token's own alpha
+        // (0.9 in dark) is not what sits under the input.
+        self.input_and_blend_space(
+            active,
+            BlendSpace::Linear,
+            self.tokens.surface.with_alpha(1.0),
+        )
     }
 
     /// [`Self::input`], but resolving the idle fill's alpha for the actual
@@ -2502,7 +2523,8 @@ impl WgpuTheme {
             active,
             viewport_width,
             BlendSpace::Linear,
-            self.tokens.surface,
+            // #1240: the opaque clear colour, as in [`Self::input`].
+            self.tokens.surface.with_alpha(1.0),
         )
     }
 
@@ -2559,7 +2581,8 @@ impl WgpuTheme {
             active,
             viewport_width,
             BlendSpace::Linear,
-            self.tokens.surface,
+            // #1240: the opaque clear colour, as in [`Self::input`].
+            self.tokens.surface.with_alpha(1.0),
         )
     }
 
@@ -3250,6 +3273,54 @@ mod tests {
         );
     }
 
+    /// #1240: over a transparent window (clear alpha 0, or any fill and
+    /// backdrop whose composite is not opaque) the pixel under the border is
+    /// not known, so the stroke keeps its token alpha instead of being thinned
+    /// to about 1%. The normal window's opaque clear colour is still solved,
+    /// and the dark `surface` token's own 0.9 alpha does not switch that off.
+    #[test]
+    fn a_transparent_backdrop_keeps_the_token_alpha() {
+        let dark = WgpuTheme::dark();
+        let border = dark.tokens.border;
+        let surface = dark.tokens.surface;
+        assert!(surface.a < 1.0, "dark `surface` is translucent");
+        let clear = surface.with_alpha(0.0);
+        let opaque = crate::walker::seed_ambient_background(&dark, None);
+
+        for space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
+            assert_eq!(
+                stroke_for_blend_space(border, Color::TRANSPARENT, clear, space),
+                border,
+                "a bare transparent window, {space:?}"
+            );
+            assert_eq!(
+                stroke_for_blend_space(border, dark.tokens.card_fill, clear, space),
+                border,
+                "a translucent card on a transparent window, {space:?}"
+            );
+        }
+
+        let solved = stroke_for_blend_space(border, Color::TRANSPARENT, opaque, BlendSpace::Linear);
+        assert!(solved.a < border.a, "the opaque window is still solved");
+        assert_eq!(
+            stroke_for_blend_space(border, dark.tokens.card_fill, opaque, BlendSpace::Linear),
+            stroke_for_blend_space(
+                border,
+                Color::TRANSPARENT,
+                srgb_over(dark.tokens.card_fill, opaque),
+                BlendSpace::Linear
+            ),
+            "a translucent fill over an opaque window composites opaque"
+        );
+        // The context-free input default sits on the opaque clear colour.
+        assert_eq!(
+            dark.input(false).stroke,
+            dark.input_and_blend_space(false, BlendSpace::Linear, opaque)
+                .stroke
+        );
+        assert!(dark.input(false).stroke.a < dark.tokens.input.a);
+    }
+
     /// #1240: `resolve_border_tokens` rewrites only what a theme-only painter
     /// pushed after `from`, only for the translucent border tokens, and only
     /// on `Linear`.
@@ -3302,7 +3373,8 @@ mod tests {
             strokes(&scene),
             "SrgbDirect keeps the CSS alpha"
         );
-        resolve_border_tokens_native(&mut scene, from, &dark);
+        let opaque = crate::walker::seed_ambient_background(&dark, None);
+        resolve_border_tokens_native(&mut scene, from, &dark, opaque);
         let after = strokes(&scene);
         assert_eq!(
             after[0], dark.tokens.border,
@@ -3318,7 +3390,8 @@ mod tests {
         let mut scene = Scene::new(crate::types::Size::new(200.0, 100.0));
         crate::components::tooltip(&mut scene, rect, "tip", &light);
         let before = strokes(&scene);
-        resolve_border_tokens_native(&mut scene, 0, &light);
+        let opaque = crate::walker::seed_ambient_background(&light, None);
+        resolve_border_tokens_native(&mut scene, 0, &light, opaque);
         assert_eq!(strokes(&scene), before, "an opaque token is unchanged");
     }
 

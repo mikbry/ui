@@ -106,6 +106,9 @@ impl Popup {
             rect,
             rows: Vec::with_capacity(count),
         };
+        // #1240: `WgpuApp`-only, after the walk; its own `Linear` blend over
+        // its walk root backdrop.
+        let backdrop = app.chrome_backdrop();
         let scroll = &mut app.comboboxes.scroll;
         let extent = row_height * count as f32;
         let resized = scroll.viewport_len() != extent;
@@ -156,15 +159,7 @@ impl Popup {
         app.scene.push_clip(rect);
         let from = app.scene.primitives.len();
         menu_rows(&mut app.scene, rect, None, &rows, theme);
-        // #1240: no walk context here; the native default `Linear` over the
-        // theme `surface`.
-        crate::theme::resolve_border_tokens(
-            &mut app.scene,
-            from,
-            theme,
-            theme.tokens.surface,
-            crate::components::BlendSpace::Linear,
-        );
+        crate::theme::resolve_border_tokens_native(&mut app.scene, from, theme, backdrop);
         if scroll.is_scrollable() {
             let track = Rect::new(
                 Point::new(rect.width_end() - 7., content.origin.y),

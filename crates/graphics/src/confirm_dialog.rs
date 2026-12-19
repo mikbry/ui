@@ -40,11 +40,11 @@ use std::collections::HashSet;
 use mikui_core::input::Routed;
 use mikui_runtime::NodeId;
 
-use crate::components::{button, label, titled_dialog};
+use crate::components::{button, label, titled_dialog, BlendSpace};
 use crate::input_router::{router_key_from_dom_code, InputRouter, RouteOutcome};
 use crate::pointer::ClickHit;
 use crate::theme::{ButtonSize, ButtonState, ButtonVariant, WgpuTheme};
-use crate::types::{CornerRadii, Point, Rect, Scene, Size};
+use crate::types::{Color, CornerRadii, Point, Rect, Scene, Size};
 use crate::walker::HitTestEntry;
 
 const BUTTON_WIDTH: f32 = 84.0;
@@ -537,7 +537,35 @@ impl ConfirmDialogController {
     /// Draw the dialog, if open — a no-op otherwise. Call after the main
     /// tree's own scene content so the backdrop/panel composite on top
     /// (same stacking contract [`titled_dialog`]'s own doc documents).
+    ///
+    /// The panel border is the raw `--border` token, exact on a
+    /// `BlendSpace::SrgbDirect` target. A host that knows its target uses
+    /// [`Self::render_for_blend_space`] instead (#1240).
     pub fn render(&self, scene: &mut Scene, theme: &WgpuTheme) {
+        self.render_with_target(scene, theme, None);
+    }
+
+    /// [`Self::render`], with the translucent panel border solved for
+    /// `blend_space`. `root_backdrop` is the walk's own
+    /// `WalkOptions::root_backdrop` (`None`: the opaque theme `surface`, as
+    /// the walker seeds it) (#1240).
+    pub fn render_for_blend_space(
+        &self,
+        scene: &mut Scene,
+        theme: &WgpuTheme,
+        blend_space: BlendSpace,
+        root_backdrop: Option<Color>,
+    ) {
+        let backdrop = crate::walker::seed_ambient_background(theme, root_backdrop);
+        self.render_with_target(scene, theme, Some((blend_space, backdrop)));
+    }
+
+    fn render_with_target(
+        &self,
+        scene: &mut Scene,
+        theme: &WgpuTheme,
+        target: Option<(BlendSpace, Color)>,
+    ) {
         if !self.is_open() {
             return;
         }
@@ -549,8 +577,9 @@ impl ConfirmDialogController {
             theme.dialog(),
             theme.title_style(),
         );
-        // #1240: no blend space in scope; the native default.
-        crate::theme::resolve_border_tokens_native(scene, from, theme);
+        if let Some((space, backdrop)) = target {
+            crate::theme::resolve_border_tokens(scene, from, theme, backdrop, space);
+        }
         let message_height = (self.ok_rect.origin.y - content.origin.y - PANEL_INSET).max(0.0);
         label(
             scene,
@@ -614,6 +643,53 @@ mod tests {
         let mut dialog = ConfirmDialogController::new();
         dialog.open("Are you sure?", viewport());
         dialog
+    }
+
+    /// #1240: the web canvas, the one caller, walks in `SrgbDirect` or in
+    /// `Linear` (`ReadableSrgb` mode). The panel border keeps the raw
+    /// `--border` token through `render` and on `SrgbDirect`, and is solved on
+    /// `Linear`.
+    #[test]
+    fn panel_border_follows_the_callers_blend_space() {
+        use crate::types::Primitive;
+        let theme = WgpuTheme::dark();
+        let token = theme.tokens.border;
+        let borders = |scene: &Scene| -> Vec<Color> {
+            scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) => q.stroke.map(|s| s.color),
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) => {
+                        path.stroke.is_some().then_some(path.stroke_color)
+                    }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPathWithBorder { border_color, .. } => Some(*border_color),
+                    _ => None,
+                })
+                // The `--border` colour at or below its own alpha: not the
+                // Outline button's 15% `--input` edge.
+                .filter(|c| c.with_alpha(token.a) == token && c.a <= token.a)
+                .collect()
+        };
+        let dialog = opened();
+        let paint = |space: Option<BlendSpace>| {
+            let mut scene = Scene::new(viewport().size);
+            match space {
+                None => dialog.render(&mut scene, &theme),
+                Some(space) => dialog.render_for_blend_space(&mut scene, &theme, space, None),
+            }
+            borders(&scene)
+        };
+
+        let raw = paint(None);
+        assert!(!raw.is_empty(), "the panel has a border");
+        assert!(raw.iter().all(|c| *c == token), "render keeps the token");
+        assert_eq!(paint(Some(BlendSpace::SrgbDirect)), raw);
+        let linear = paint(Some(BlendSpace::Linear));
+        assert_eq!(linear.len(), raw.len());
+        assert!(linear.iter().any(|c| c.a < token.a), "Linear is solved");
     }
 
     fn press(dialog: &mut ConfirmDialogController, x: f64, y: f64) -> RouteOutcome {

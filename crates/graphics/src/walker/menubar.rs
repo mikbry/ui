@@ -9,7 +9,7 @@ use crate::components::{
     emit_inset_focus_ring, label, measure_label_width, menu_rows, popover_rect, MenuRow,
 };
 use crate::scroll::{ScrollState, WheelDelta};
-use crate::types::{rect_contains_rounded, CornerRadii, Point, Quad, Rect, Scene, Size};
+use crate::types::{rect_contains_rounded, Color, CornerRadii, Point, Quad, Rect, Scene, Size};
 use crate::WgpuTheme;
 
 use super::HitTestEntry;
@@ -239,6 +239,7 @@ pub(crate) fn render_popup(
     model: &Menubar,
     anchor: Rect,
     previous: Option<&Popup>,
+    backdrop: Color,
 ) -> Option<Popup> {
     let menu = model.open_menu()?;
     render_commands(
@@ -247,6 +248,7 @@ pub(crate) fn render_popup(
         node,
         Commands::Bar(model, menu, anchor),
         previous,
+        backdrop,
     )
 }
 
@@ -262,6 +264,7 @@ pub(crate) fn render_commands(
     node: NodeId,
     commands: Commands<'_>,
     previous: Option<&Popup>,
+    backdrop: Color,
 ) -> Option<Popup> {
     let (items, menu, focus, anchor) = match commands {
         Commands::Bar(model, menu, anchor) => (
@@ -365,15 +368,9 @@ pub(crate) fn render_commands(
     scene.push_clip(rect);
     let from = scene.primitives.len();
     let rows = menu_rows(scene, rect, None, &rows, metrics.theme);
-    // #1240: popups paint after the walk with no context in scope; the native
-    // default `Linear` over the theme `surface` is used (see the helper).
-    crate::theme::resolve_border_tokens(
-        scene,
-        from,
-        metrics.theme,
-        metrics.theme.tokens.surface,
-        crate::components::BlendSpace::Linear,
-    );
+    // #1240: only `WgpuApp` paints these popups, after the walk; its own
+    // `Linear` blend over its walk root `backdrop` (see the helper).
+    crate::theme::resolve_border_tokens_native(scene, from, metrics.theme, backdrop);
     if focus == Some(MenubarFocus::Popup(menu)) {
         emit_inset_focus_ring(
             scene,

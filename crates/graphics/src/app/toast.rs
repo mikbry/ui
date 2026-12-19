@@ -99,6 +99,7 @@ impl RetainedToasts {
         scene: &mut Scene,
         theme: &WgpuTheme,
         drawer_open: bool,
+        backdrop: crate::types::Color,
     ) {
         self.painted.clear();
         if self.stacks.is_empty() && self.presented.is_empty() {
@@ -114,8 +115,9 @@ impl RetainedToasts {
             } else {
                 let from = scene.primitives.len();
                 stack.paint(tree, scene, theme);
-                // #1240: no walk context here; the native default.
-                crate::theme::resolve_border_tokens_native(scene, from, theme);
+                // #1240: `WgpuApp`-only, after the walk; its own `Linear`
+                // blend over its walk root `backdrop`.
+                crate::theme::resolve_border_tokens_native(scene, from, theme, backdrop);
                 self.painted.extend(
                     stack
                         .layout()

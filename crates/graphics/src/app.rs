@@ -1818,6 +1818,33 @@ impl WgpuApp {
         }
     }
 
+    /// `WalkOptions::root_backdrop` for this rebuild: the live window's real
+    /// clear colour, alpha included (see [`root_backdrop_for_window_state`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn walk_root_backdrop(&self) -> Option<crate::types::Color> {
+        root_backdrop_for_window_state(
+            self.state.is_some(),
+            self.clear_color_for_theme(
+                self.state
+                    .as_ref()
+                    .map_or(self.wants_transparent_surface(), |state| {
+                        state.renderer.is_transparent()
+                    }),
+            ),
+        )
+    }
+
+    /// #1240: the backdrop the chrome painted after the walk (menus, the
+    /// combobox popup, toasts) solves its translucent borders against: the
+    /// same root the walk seeds `current_background` from. A normal window
+    /// clears to `surface` forced opaque, so the border is solved; a
+    /// transparent (vibrancy) window clears to alpha 0, so the border keeps
+    /// its token alpha (`theme::stroke_for_blend_space`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn chrome_backdrop(&self) -> crate::types::Color {
+        crate::walker::seed_ambient_background(&self.theme, self.walk_root_backdrop())
+    }
+
     /// Run the event loop in headless mode — build the scene once, then
     /// exit without opening a window. The `HEADLESS=1` smoke-test gate
     /// (acceptance criterion #18) routes through this path so CI can
@@ -2122,16 +2149,7 @@ impl WgpuApp {
                     || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
                 focus_ring_fade_delta,
                 #[cfg(not(target_arch = "wasm32"))]
-                root_backdrop: root_backdrop_for_window_state(
-                    self.state.is_some(),
-                    self.clear_color_for_theme(
-                        self.state
-                            .as_ref()
-                            .map_or(self.wants_transparent_surface(), |state| {
-                                state.renderer.is_transparent()
-                            }),
-                    ),
-                ),
+                root_backdrop: self.walk_root_backdrop(),
                 #[cfg(target_arch = "wasm32")]
                 root_backdrop: None,
                 // #506 review round 8: every `WgpuApp` mode (windowed,
@@ -2258,11 +2276,14 @@ impl WgpuApp {
                     text_system: options.text_system,
                     font: options.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
                 };
+                let backdrop =
+                    crate::walker::seed_ambient_background(&options.theme, options.root_backdrop);
                 let menubar_closed = self.menubars.paint_popup(
                     &mut out.scene,
                     &mut out.hit_tests,
                     &metrics,
                     self.focused_node,
+                    backdrop,
                 );
                 context_menu::paint(
                     &mut self.context_popup,
@@ -2271,6 +2292,7 @@ impl WgpuApp {
                     &mut out.hit_tests,
                     &metrics,
                     self.focused_node,
+                    backdrop,
                 );
                 (out, scroll_areas, menubar_closed)
             };
@@ -2344,11 +2366,13 @@ impl WgpuApp {
             // Toast input is routed first, so its presented rows paint last.
             let core = self.core.as_ref().expect("checked Some above");
             let drawer_open = self.sidebar_modal().is_some();
+            let backdrop = self.chrome_backdrop();
             self.toasts.paint(
                 core.borrow().tree(),
                 &mut self.scene,
                 &self.theme,
                 drawer_open,
+                backdrop,
             );
             let navigation_changed = self.reconcile_navigation_layout();
             if !self.update_hovered_node()

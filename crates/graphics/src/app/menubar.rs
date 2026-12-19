@@ -178,6 +178,7 @@ impl Menubars {
         hits: &mut Vec<HitTestEntry>,
         metrics: &paint::Metrics<'_>,
         focused: Option<NodeId>,
+        backdrop: crate::types::Color,
     ) -> bool {
         let Some(id) = focused else { return false };
         let Some(mount) = self.mounts.get_mut(&id) else {
@@ -196,7 +197,15 @@ impl Menubars {
             trigger_visible(hit, visible).then_some(trigger)
         });
         let Some(popup) = anchor.and_then(|anchor| {
-            paint::render_popup(scene, metrics, id, model, anchor, self.popup.as_ref())
+            paint::render_popup(
+                scene,
+                metrics,
+                id,
+                model,
+                anchor,
+                self.popup.as_ref(),
+                backdrop,
+            )
         }) else {
             self.close(Some(id));
             return true;

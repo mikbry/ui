@@ -115,11 +115,17 @@ impl WgpuRenderable for MountedResizables {
             }
             mount.split.set_bounds(bounds, clip);
             mount.split.set_focused(ctx.focused_node == Some(node.id));
-            mount
-                .split
-                .paint(ctx.scene, ctx.theme, |scene, index, panel| {
+            // #1240: this walk knows its target, so the divider is solved.
+            let (blend_space, backdrop) = (ctx.blend_space, ctx.current_background);
+            mount.split.paint_for_blend_space(
+                ctx.scene,
+                ctx.theme,
+                blend_space,
+                backdrop,
+                |scene, index, panel| {
                     (mount.paint)(scene, ctx.theme, index, panel);
-                });
+                },
+            );
             if let Some(rect) = mount
                 .split
                 .regions()

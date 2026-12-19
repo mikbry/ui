@@ -58,15 +58,7 @@ pub fn collection_card(
     if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
         return;
     }
-    let mut chrome = theme.card();
-    // #1240: no blend space in scope; the native default, solved against this
-    // card's own fill over the theme `surface`.
-    chrome.stroke = crate::theme::stroke_for_blend_space(
-        chrome.stroke,
-        chrome.fill,
-        theme.tokens.surface,
-        super::BlendSpace::Linear,
-    );
+    let chrome = theme.card();
     card(scene, rect, chrome);
 
     let padding = (theme.tokens.spacing.padding_panel * 0.5)

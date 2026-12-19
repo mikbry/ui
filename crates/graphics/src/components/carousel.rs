@@ -124,16 +124,7 @@ pub fn carousel(
         theme,
         false,
     );
-    let mut chrome = theme.card();
-    // #1240: no blend space in scope; the native default, solved against this
-    // card's own fill over the theme `surface`.
-    chrome.stroke = crate::theme::stroke_for_blend_space(
-        chrome.stroke,
-        chrome.fill,
-        theme.tokens.surface,
-        super::BlendSpace::Linear,
-    );
-    card(scene, viewport, chrome);
+    card(scene, viewport, theme.card());
     let content = viewport.inset(Insets::all(8.0));
     scene.push_clip(content);
     if let Some(selected) = model.selected() {

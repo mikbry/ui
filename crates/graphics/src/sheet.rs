@@ -119,10 +119,7 @@ pub(crate) fn paint_edge_panel(
 ) -> Rect {
     let mut style = theme.dialog();
     style.panel.corner_radius = 0.0;
-    let from = scene.primitives.len();
     dialog(scene, panel, style);
-    // #1240: no blend space in scope; the native default.
-    crate::theme::resolve_border_tokens_native(scene, from, theme);
     let content = edge_panel_title_bounds(panel, theme);
     scene.push_clip(panel);
     label(
