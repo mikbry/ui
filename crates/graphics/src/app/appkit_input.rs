@@ -614,4 +614,27 @@ mod tests {
         let after = app.scroll_offsets.get(&area).copied().unwrap_or(0.0);
         assert!(after > before, "PageDown scrolled {before} -> {after}");
     }
+
+    #[test]
+    #[ignore = "fixed by #1207"]
+    fn appkit_empty_marked_range_releases_tab() {
+        for marked in [false, true] {
+            let (mut app, mut editor, _) = fixture();
+            let mut doc = document("桃");
+            doc.marked = Some(0..doc.text.len());
+            assert!(editor.apply(&mut app, &doc));
+            let mut empty = document("");
+            if marked {
+                empty.marked = Some(0..0);
+            }
+            assert!(editor.apply(&mut app, &empty));
+            app.rebuild_scene_from_tree();
+            app.appkit_key(KeyCode::Tab.into(), true, false, false);
+            assert_ne!(
+                app.focused_node(),
+                Some(editor.node),
+                "Tab after clearing preedit, marked={marked}"
+            );
+        }
+    }
 }
