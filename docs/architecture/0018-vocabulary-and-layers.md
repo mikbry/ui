@@ -37,7 +37,7 @@ Use the following terms, and only in these senses.
 | Block | a composition of several components that forms one section of a screen (a login form, a dashboard, a settings page), as shadcn/ui and other libraries use the word. None exist yet | |
 | Registry | the data list of components, and later blocks, from which the catalogue, the checks and the parity index are generated. [ADR 0021](0021-catalogue-registry.md) defines its fields | "catalogue" for the list itself |
 | Catalogue | the showcase application that shows the registry's entries on the three renderers | "catalogue" for the shadcn/ui index |
-| Renderer | one of three projection families: Web, Console, Graphics | "back end" |
+| Renderer | a projection family that implements the elements: Web, Console and Graphics today; a renderer of native controls would be a fourth (see "Renderers implement elements only") | "back end" |
 | Backend | what a renderer outputs through. Web: the DOM today, server HTML later. Console: an ANSI terminal, through `crossterm`. Graphics: wgpu today; Metal, D3D12, Vulkan, PDF or PNG later | "back end" (two words) |
 | Primitive | an item of a scene in the Graphics renderer: a draw item (quad, glyph, path and so on) or a change of render state that later items depend on (clip, transform) | "scene primitive" |
 | Scene | the ordered primitives of one frame of one window, or of one offscreen target, in the Graphics renderer | "display list" |
@@ -61,9 +61,9 @@ events, keyboard handling, focus, accessibility semantics and the named parts
 of its anatomy. Core stays colourless: it holds no colour and no size taken
 from a theme. The component's recipe lives in `mikui-style`
 (`crates/style`), next to the colour tokens: one style function per component
-that returns a plain style struct. The component lowers into elements and
-headless state, which carry the style values of its recipe; each renderer
-shows those elements: Web as CSS, Graphics as primitives, Console as cells.
+that returns a plain style struct. The component lowers into headless state,
+which holds no style, and into elements, which carry the style values of its
+recipe; each renderer shows those elements: Web as CSS, Graphics as primitives, Console as cells.
 Renderers do not re-decide colours or sizes, and no renderer realizes a
 component itself (see "Renderers implement elements only" below).
 
