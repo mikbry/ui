@@ -250,3 +250,34 @@ fn acceptance_1_each_status_icon_state_renders_a_filled_svg_in_its_own_colour() 
     assert_eq!(computed(&icons[4], "color"), colors[0]);
     mounted.remove();
 }
+
+/// #1200: an attachment's icon media is a tile that keeps its stylesheet size
+/// (the default 40 px) around a 16 px icon, with the icon centred in it.
+#[wasm_bindgen_test]
+fn an_attachment_media_tile_keeps_its_width_around_a_small_icon() {
+    use mikui_core::components::icon::fixture::CHECK_SVG;
+    use mikui_core::components::{Attachment, AttachmentGroup, Icon, Mikui};
+    inject_css(mikui_web::DEFAULT_COMPONENT_CSS);
+    let app = Mikui::new().child(
+        AttachmentGroup::new().child(
+            Attachment::new("Report").icon(
+                Icon::svg(CHECK_SVG, IconLabel::Decorative)
+                    .unwrap()
+                    .size(16),
+            ),
+        ),
+    );
+    let mounted = mount(app.into_parts().0);
+    let tile = mounted
+        .query_selector("[data-slot=\"attachment-media\"]")
+        .unwrap()
+        .expect("media tile");
+    let icon = tile.query_selector(".mikui-icon").unwrap().expect("icon");
+    let tile_rect = tile.get_bounding_client_rect();
+    let icon_rect = icon.get_bounding_client_rect();
+    assert_eq!(tile_rect.width(), 40.0);
+    assert_eq!(icon_rect.width(), 16.0);
+    let centre = |r: &web_sys::DomRect| r.left() + r.width() / 2.0;
+    assert!((centre(&tile_rect) - centre(&icon_rect)).abs() < 0.5);
+    mounted.remove();
+}

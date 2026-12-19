@@ -476,8 +476,10 @@ impl LowerToTree for Attachment {
         if let Some(media) = self.media.take() {
             match media {
                 Media::Icon(mut icon) => {
-                    let id = icon.lower_to_tree(tree, root, registry)?;
-                    slot_node(tree, id, Slot::AttachmentMedia { image: false });
+                    // The tile keeps its size, background and error tint; the
+                    // icon is its centred child, sized by `Icon::size`.
+                    let tile = view(tree, root, Slot::AttachmentMedia { image: false }, "");
+                    icon.lower_to_tree(tree, tile, registry)?;
                 }
                 Media::Image(mut image) => {
                     let id = image.lower_to_tree(tree, root, registry)?;
@@ -598,7 +600,14 @@ mod tests {
         app.tree()
             .nodes()
             .filter(|n| matches!(n.kind, NodeKind::Icon(_)))
-            .map(|n| (n.class.conversation().unwrap(), n.parent.is_some()))
+            .map(|n| {
+                let slot = n.class.conversation().or_else(|| {
+                    app.tree()
+                        .get(n.parent.unwrap())
+                        .and_then(|p| p.class.conversation())
+                });
+                (slot.unwrap(), n.parent.is_some())
+            })
             .collect()
     }
 
@@ -641,8 +650,15 @@ mod tests {
             .nodes()
             .find(|n| matches!(n.class.conversation(), Some(Slot::Attachment(..))))
             .unwrap();
+        // The media is a tile carrying the slot, with the icon as its child.
+        let tile = tree.get(attachment.children[0]).unwrap();
+        assert_eq!(
+            tile.class.conversation(),
+            Some(Slot::AttachmentMedia { image: false })
+        );
+        assert!(matches!(tile.kind, NodeKind::View(_)));
         assert!(matches!(
-            &tree.get(attachment.children[0]).unwrap().kind,
+            &tree.get(tile.children[0]).unwrap().kind,
             NodeKind::Icon(i) if i.source == FILE_SVG
         ));
         let names: Vec<_> = tree

@@ -140,7 +140,9 @@ pub(super) fn render_icon(
     layouts: &mut Vec<NodeLayout>,
 ) {
     let current = match icon.color {
-        IconColor::Text => resolve_text_color(&node.resolved, ctx.theme, ctx.current_foreground),
+        IconColor::Text => super::conversation::media_ink(ctx, node).unwrap_or_else(|| {
+            resolve_text_color(&node.resolved, ctx.theme, ctx.current_foreground)
+        }),
         IconColor::Role(role) => color_role_foreground(role, ctx.theme),
     };
     #[cfg(feature = "slug")]
@@ -382,6 +384,88 @@ pub(super) mod tests {
                 (x0, y0, x1, y1)
             );
             assert!(path.stroke.is_some(), "the fixture icons are stroked");
+        }
+    }
+
+    /// An attachment's icon media is a tile that keeps its size; a small icon
+    /// is drawn at `Icon::size`, centred in it.
+    #[test]
+    fn an_attachment_media_tile_keeps_its_size_around_a_small_icon() {
+        use mikui_core::components::{Attachment, AttachmentGroup};
+        let core = Mikui::new().child(
+            AttachmentGroup::new().child(
+                Attachment::new("Report").icon(
+                    Icon::svg(CHECK_SVG, IconLabel::Decorative)
+                        .unwrap()
+                        .size(16),
+                ),
+            ),
+        );
+        let out = walk_with(&core, WgpuTheme::light());
+        let tile = core
+            .tree()
+            .nodes()
+            .find(|n| {
+                n.class.conversation()
+                    == Some(
+                        mikui_runtime::conversation::ConversationSlot::AttachmentMedia {
+                            image: false,
+                        },
+                    )
+            })
+            .expect("media tile");
+        let tile_rect = rect_of(&out, tile.id);
+        assert_eq!(tile_rect.size, Size::new(40.0, 40.0));
+        let icon = icon_nodes(&core)[0];
+        let icon_rect = rect_of(&out, icon);
+        assert_eq!(icon_rect.size, Size::new(16.0, 16.0));
+        let eps = 0.01;
+        assert!(
+            (icon_rect.origin.x - (tile_rect.origin.x + 12.0)).abs() < eps
+                && (icon_rect.origin.y - (tile_rect.origin.y + 12.0)).abs() < eps,
+            "icon {icon_rect:?} not centred in {tile_rect:?}"
+        );
+        let paths = vector_paths(&out);
+        assert_eq!(paths.len(), 1);
+        let (x0, y0, x1, y1) = screen_bounds(paths[0]);
+        assert!(
+            x0 >= icon_rect.origin.x - eps
+                && y0 >= icon_rect.origin.y - eps
+                && x1 <= icon_rect.origin.x + 16.0 + eps
+                && y1 <= icon_rect.origin.y + 16.0 + eps
+        );
+        // The tile's own background quad is the full tile.
+        assert!(out.scene.primitives.iter().any(|p| matches!(
+            p,
+            Primitive::Quad(q) if q.rect == tile_rect
+        )));
+    }
+
+    /// An icon that follows the text colour in an attachment media tile takes
+    /// the tile's ink: the destructive token when the attachment failed, as
+    /// the tile's text did before icons.
+    #[test]
+    fn an_attachment_media_icon_takes_the_error_ink_when_the_attachment_failed() {
+        use mikui_core::components::{Attachment, AttachmentGroup, AttachmentState};
+        let theme = WgpuTheme::light();
+        for (state, want) in [
+            (AttachmentState::Error, theme.tokens.destructive),
+            (AttachmentState::Done, theme.tokens.body_foreground),
+        ] {
+            let core = Mikui::new().child(
+                AttachmentGroup::new().child(
+                    Attachment::new("Report").state(state).icon(
+                        Icon::svg(CHECK_SVG, IconLabel::Decorative)
+                            .unwrap()
+                            .size(16),
+                    ),
+                ),
+            );
+            let out = walk_with(&core, theme);
+            let paths = vector_paths(&out);
+            assert_eq!(paths.len(), 1);
+            let got = paths[0].fill_color.unwrap_or(paths[0].stroke_color);
+            assert_eq!(got, want, "{state:?}");
         }
     }
 

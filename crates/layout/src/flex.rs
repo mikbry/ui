@@ -1393,7 +1393,16 @@ fn layout_subtree_inner(
         Some(Slot::AttachmentMedia { .. })
     ) {
         let side = media_size(tree, node).min(avail_width.max(0.0));
-        return ComputedNode::leaf(Size::new(side, side));
+        let mut tile = ComputedNode::leaf(Size::new(side, side));
+        // An icon tile centres its icon at the icon's own size.
+        if let Some(&child) = node.children.first() {
+            if let Some(NodeKind::Icon(icon)) = tree.get(child).map(|n| &n.kind) {
+                let size = measure.measure_icon(icon.size, icon.fallback);
+                let at = Point::new((side - size.width) / 2.0, (side - size.height) / 2.0);
+                tile.children.push((child, at, ComputedNode::leaf(size)));
+            }
+        }
+        return tile;
     }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
