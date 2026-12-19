@@ -233,7 +233,11 @@ impl Editor {
             return false;
         }
         let edit = visible_edit(state);
-        if state.marked.is_some() {
+        if state
+            .marked
+            .as_ref()
+            .is_some_and(|marked| !marked.is_empty())
+        {
             app.preedit = Some(TextFieldPreedit {
                 node: self.node,
                 revision: self.revision,
@@ -616,8 +620,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fixed by #1207"]
     fn appkit_empty_marked_range_releases_tab() {
+        let next = {
+            let (mut app, _, _) = fixture();
+            assert!(app.apply_tab_press(false));
+            app.focused_node().unwrap()
+        };
         for marked in [false, true] {
             let (mut app, mut editor, _) = fixture();
             let mut doc = document("桃");
@@ -628,13 +636,28 @@ mod tests {
                 empty.marked = Some(0..0);
             }
             assert!(editor.apply(&mut app, &empty));
+            assert!(app.preedit.is_none(), "preedit cleared, marked={marked}");
+            assert_eq!(value(&app, editor.node), "", "marked={marked}");
             app.rebuild_scene_from_tree();
             app.appkit_key(KeyCode::Tab.into(), true, false, false);
-            assert_ne!(
+            assert_eq!(
                 app.focused_node(),
-                Some(editor.node),
+                Some(next),
                 "Tab after clearing preedit, marked={marked}"
             );
         }
+    }
+
+    #[test]
+    fn appkit_non_empty_composition_keeps_tab_inside() {
+        let (mut app, mut editor, _) = fixture();
+        let mut doc = document("桃");
+        doc.marked = Some(0..doc.text.len());
+        assert!(editor.apply(&mut app, &doc));
+        app.rebuild_scene_from_tree();
+        app.appkit_key(KeyCode::Tab.into(), true, false, false);
+        assert_eq!(app.focused_node(), Some(editor.node));
+        assert!(app.preedit.is_some());
+        assert_eq!(value(&app, editor.node), "");
     }
 }
