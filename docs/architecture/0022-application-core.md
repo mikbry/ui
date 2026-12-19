@@ -2,10 +2,10 @@
 
 ## Status
 
-Proposed, 2026-12-18; revised 2026-12-19 after the maintainer's review
+Accepted, 2026-12-19, by the maintainer. Proposed 2026-12-18; revised
+2026-12-19 after the maintainer's review
 ([issue #1218](https://github.com/mikbry/ui/issues/1218)). Records the
-application core decided on 2026-12-17. Confirmed once these revisions are
-accepted; no platform is ported before then.
+application core decided on 2026-12-17.
 
 ## Context
 
@@ -105,6 +105,14 @@ pub trait Platform {
     /// Open the native share sheet; an error when the platform cannot
     /// start the request, so the caller can offer a fallback.
     fn share(&mut self, request: &ShareRequest) -> Result<(), PlatformError>;
+    /// To come. Show, update or remove the system tray icon and its menu.
+    fn set_tray(&mut self, tray: Option<&Tray>) -> Result<(), PlatformError>;
+    /// To come. Open the system file dialog; `done` runs once with the chosen paths.
+    fn file_dialog(&mut self, request: &FileDialogRequest, done: Box<dyn FnOnce(Result<Vec<PathBuf>, PlatformError>)>);
+    /// To come. Show a system alert; `done` runs once with the chosen button.
+    fn alert(&mut self, request: &AlertRequest, done: Box<dyn FnOnce(Result<AlertButton, PlatformError>)>);
+    /// To come. Post a system notification.
+    fn notify(&mut self, notification: &Notification) -> Result<(), PlatformError>;
 }
 ```
 

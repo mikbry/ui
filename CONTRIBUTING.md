@@ -34,11 +34,14 @@ notes: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
    It lowers into the shared tree: its headless state and named parts live in
    `mikui-core`, and its recipe in `mikui-style` once recipes exist. The three
    renderers then get it without knowing it by name. It does not enter as a
-   renderer-owned component. See
-   [ADR 0018](docs/architecture/0018-vocabulary-and-layers.md) and
-   [ADR 0015](docs/architecture/0015-component-promotion-process.md). Whether
-   a renderer may ever realize a component itself is to be settled with the
-   revision of ADR 0018; until then, do not add one. A component should also
+   renderer-owned component. Renderers implement elements only; no renderer
+   realizes a component
+   ([ADR 0018](docs/architecture/0018-vocabulary-and-layers.md)). What the
+   operating system draws (tray, menu bar, file dialogs, alerts,
+   notifications, share sheet) is a platform service, not a component, and a
+   UI of native controls is a renderer of its own. A component that needs
+   something no element offers is promoted to an element by
+   [ADR 0015](docs/architecture/0015-component-promotion-process.md). A component should also
    enter with its registry entry, but the registry is only proposed
    ([ADR 0021](docs/architecture/0021-catalogue-registry.md)) and is not
    written yet, so follow ADR 0015 for now.
