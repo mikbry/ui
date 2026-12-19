@@ -319,6 +319,8 @@ fn chart_native_pixels_follow_the_data_in_each_projection() {
                 .nonpositive_bar_color([0, 255, 0]),
         );
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        // #1197: captured below with no Slug font, so keep layout on bitmap too.
+        app.set_text_system(std::sync::Arc::new(mikui_text::BitmapTextSystem::new()));
         app.set_surface_size(320, 256, 1.);
         app.update_frame();
         let plot = app.hit_test_entries()[0].rect;

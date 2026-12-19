@@ -17,7 +17,12 @@ fn snapshot(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     app.rebuild_scene_from_tree();
     recipe.borrow_mut().sync_mount(app);
-    let pixels = capture_scene_rgba(gpu, app.scene(), app.text_system().as_ref(), None)?;
+    // #1197: the default app lays out and paints on Lato under `slug`.
+    #[cfg(feature = "slug")]
+    let font = app.slug_font_id();
+    #[cfg(not(feature = "slug"))]
+    let font = None;
+    let pixels = capture_scene_rgba(gpu, app.scene(), app.text_system().as_ref(), font)?;
     if app.scene().primitives.is_empty() {
         assert!(
             pixels.iter().all(|channel| *channel == 255),

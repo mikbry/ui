@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 #[cfg(feature = "slug")]
 use mikui_text::FontId;
-use mikui_text::{BitmapTextSystem, TextSystem};
+use mikui_text::TextSystem;
 
 use crate::bridge::WgpuRendererRegistry;
 #[cfg(not(target_arch = "wasm32"))]
@@ -993,23 +993,37 @@ struct WgpuAppState {
     renderer: Renderer,
 }
 
+/// The text system a default [`WgpuApp`] starts on: the shared Lato
+/// composite under `slug` (#1197), the bitmap face otherwise (ADR 0002).
+fn default_text_system() -> Arc<dyn TextSystem> {
+    #[cfg(feature = "slug")]
+    {
+        crate::default_fonts::shared().0
+    }
+    #[cfg(not(feature = "slug"))]
+    {
+        Arc::new(mikui_text::BitmapTextSystem::new())
+    }
+}
+
 impl WgpuApp {
     pub fn new(scene: Scene) -> Self {
         Self {
             scene,
             #[cfg(not(target_arch = "wasm32"))]
             spinners: Default::default(),
-            text_system: Arc::new(BitmapTextSystem::new()),
+            text_system: default_text_system(),
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             retained_view_labels: None,
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             shaped_view_labels: Vec::new(),
+            // #1197: a default app starts on the embedded Lato faces.
             #[cfg(feature = "slug")]
-            slug_font_id: None,
+            slug_font_id: Some(crate::default_fonts::shared().1.regular),
             #[cfg(feature = "slug")]
-            slug_font_id_bold: None,
+            slug_font_id_bold: Some(crate::default_fonts::shared().1.bold),
             #[cfg(feature = "slug")]
-            slug_font_id_medium: None,
+            slug_font_id_medium: Some(crate::default_fonts::shared().1.medium),
             #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
             plain_font: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1155,7 +1169,7 @@ impl WgpuApp {
     /// rather than `new`.
     pub fn with_text_system(scene: Scene, text_system: Arc<dyn TextSystem>) -> Self {
         let mut app = Self::new(scene);
-        app.text_system = text_system;
+        app.set_text_system(text_system);
         app
     }
 
@@ -1189,7 +1203,7 @@ impl WgpuApp {
         text_system: Arc<dyn TextSystem>,
     ) -> Self {
         let mut app = Self::with_app_tree(core, registry);
-        app.text_system = text_system;
+        app.set_text_system(text_system);
         app
     }
 
@@ -1283,8 +1297,19 @@ impl WgpuApp {
     /// system, and nothing about that measurement is visible in
     /// `AppTree::subtree_revision` — reusing it after the swap would paint
     /// stale geometry under the new system's metrics.
+    ///
+    /// The Slug face ids (regular, bold, medium) belong to the system that
+    /// registered them, so a swap resets them to `None` (the bitmap lane).
+    /// Pair a Slug system with its ids by calling
+    /// [`WgpuApp::set_slug_font_id`] (and the bold/medium setters) afterwards.
     pub fn set_text_system(&mut self, text_system: Arc<dyn TextSystem>) {
         self.text_system = text_system;
+        #[cfg(feature = "slug")]
+        {
+            self.slug_font_id = None;
+            self.slug_font_id_bold = None;
+            self.slug_font_id_medium = None;
+        }
         #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
         if self.retained_view_labels.is_some() {
             if let Some(core) = &self.core {

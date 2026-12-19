@@ -212,6 +212,12 @@ pub use slug_text::place_slug_run;
 #[cfg(feature = "slug")]
 pub use mikui_text::{CompositeTextSystem, FontId};
 
+// #1197: the default Lato face and the helper that builds it.
+#[cfg(feature = "slug")]
+pub mod default_fonts;
+#[cfg(feature = "slug")]
+pub use default_fonts::{default_fonts, DefaultFontIds, DefaultFonts};
+
 // Low-level types
 pub use types::{
     clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,
