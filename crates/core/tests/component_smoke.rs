@@ -43,6 +43,7 @@ fn count_nodes(app: &Mikui) -> NodeCounts {
             NodeKind::Table(_) => counts.tables += 1,
             NodeKind::Root
             | NodeKind::Image(_)
+            | NodeKind::Icon(_)
             | NodeKind::Custom { .. }
             | NodeKind::TableSection(_)
             | NodeKind::TableRow(_)

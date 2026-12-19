@@ -439,6 +439,9 @@ impl Owner {
                             | NodeKind::ScrollArea(_)
                             | NodeKind::Text(_)
                             | NodeKind::Image(_)
+                            // A named icon only: `mikui-a11y` already omitted
+                            // every decorative one from `access`.
+                            | NodeKind::Icon(_)
                             | NodeKind::Button(_)
                     )
             })

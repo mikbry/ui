@@ -60,6 +60,7 @@ pub mod disclosure;
 pub mod empty;
 pub mod field;
 pub mod hover_card;
+pub mod icon;
 pub mod image;
 pub mod input_group;
 pub mod input_otp;
@@ -151,6 +152,7 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use empty::Empty;
 pub use field::*;
+pub use icon::{Icon, IconColor, IconLabel, SvgError};
 pub use image::*;
 pub use input_group::{InputGroup, InputGroupAlign};
 pub use input_otp::*;
@@ -286,6 +288,7 @@ impl LoweringRegistry {
         reg.register::<ScrollArea>();
         reg.register::<TextField>();
         reg.register::<InputGroup>();
+        reg.register::<Icon>();
         reg.register::<Image>();
         reg.register::<MenuList>();
         reg.register::<Menubar>();

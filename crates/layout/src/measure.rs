@@ -169,6 +169,16 @@ pub trait LeafMeasure {
         width as f32
     }
 
+    /// Intrinsic size of an `Icon` element (#1199) of side `size` logical
+    /// pixels. The default is the square `size × size` box; a backend that
+    /// draws the icon as something else overrides it (Console: the display
+    /// width of `fallback`, one row high). A default method for the same
+    /// additive reason as [`LeafMeasure::measure_image`].
+    fn measure_icon(&self, size: u32, fallback: char) -> Size {
+        let _ = fallback;
+        Size::new(size as f32, size as f32)
+    }
+
     /// Intrinsic width when the backend displays alternative text in place
     /// of an image. Returning `None` keeps the image's own sizing rules.
     fn measure_image_alt(&self, _alt: &str) -> Option<f32> {

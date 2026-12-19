@@ -49,7 +49,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::props::TableCellKind;
-use crate::tree::{Node, NodeKind};
+use crate::tree::{IconLabel, Node, NodeKind};
 
 /// Semantic role of an `AccessNode` (`mikui-a11y`'s own node type, which
 /// cannot be linked from here — this crate has no dependency on it) — the
@@ -299,6 +299,17 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             role: AccessRole::Image,
             name: img.alt.as_deref().and_then(non_empty),
             ..Default::default()
+        },
+        // A decorative icon is dropped from the accessibility tree by
+        // `mikui-a11y` and the platform bridges before this is read; the
+        // role here is the fallback for a caller that asks anyway.
+        NodeKind::Icon(icon) => match &icon.label {
+            IconLabel::Named(name) => AccessSemantics {
+                role: AccessRole::Image,
+                name: non_empty(name),
+                ..Default::default()
+            },
+            IconLabel::Decorative => AccessSemantics::default(),
         },
         NodeKind::Table(_) => AccessSemantics {
             role: AccessRole::Table,

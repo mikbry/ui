@@ -45,7 +45,7 @@ gpu-tests = ["offscreen"]
 # also pulls in `mikui-vector2d` (the neutral encoder) so the renderer-side
 # `slug_text::place_slug_run` glue can turn an SFNT outline run into placed GPU
 # glyphs.
-slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
+slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d", "dep:mikui-vector2d-svg"]
 # The standalone shell and winit event adapters are independent of text rendering.
 winit = ["dep:objc2-quartz-core", "dep:winit", "dep:mikui-native", "dep:pollster"]
 # Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
@@ -112,6 +112,12 @@ optional = true
 # hand-authored `SlugGlyph` blobs through it.
 [dependencies.mikui-vector2d]
 path = "../vector2d"
+optional = true
+
+# SVG source of an `Icon` element (#1199), parsed once per distinct source and
+# lowered to the vector paths above. Only the `slug` lane draws it.
+[dependencies.mikui-vector2d-svg]
+path = "../vector2d-svg"
 optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

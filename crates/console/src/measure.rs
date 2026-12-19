@@ -28,7 +28,7 @@
 //! way it becomes real device pixels for `mikui-graphics`/`mkui-web` — a
 //! `w-20` cell (80px = `20 * 4.0`) asks for `80.0 / 8.0 = 10` columns.
 
-use mikui_layout::{LeafMeasure, Measured};
+use mikui_layout::{LeafMeasure, Measured, Size};
 use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
 
 use crate::components::sanitize_cell_text;
@@ -152,7 +152,37 @@ impl LeafMeasure for ConsoleMeasure {
     // (#274 review round 8 — this was the F1 blind spot a content-width
     // floor used to paper over in `push_table_lines`; the floor is gone,
     // this override is what replaced it at the source).
+    // An `Icon` element is its fallback glyph (#1199): the glyph's display
+    // width in cells (one for an ordinary character), one row high, whatever
+    // `size` says in pixels.
+    fn measure_icon(&self, _size: u32, fallback: char) -> Size {
+        Size::new(
+            display_width(&crate::components::icon_glyph(fallback)) as f32 * COLUMN_PX,
+            COLUMN_PX,
+        )
+    }
+
     fn measure_image(&self, width: u32, height: u32, _style: &ResolvedStyle) -> f32 {
         display_width(&format!("[image {width}x{height}]")) as f32 * COLUMN_PX
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_measures_one_cell_wide_and_one_row_high_whatever_its_size() {
+        for size in [16, 24, 96] {
+            assert_eq!(
+                ConsoleMeasure.measure_icon(size, '\u{2713}'),
+                Size::new(COLUMN_PX, COLUMN_PX)
+            );
+        }
+        assert_eq!(
+            ConsoleMeasure.measure_icon(16, '\u{1F600}').width,
+            2.0 * COLUMN_PX,
+            "a wide glyph is two cells"
+        );
     }
 }
