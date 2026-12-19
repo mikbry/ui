@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/runtime",          # Portable AppTree substrate (Sprint 4)
     "crates/core",             # Core types, traits, and headless logic
+    "crates/color",            # Colour types, spaces and conversions (#1242)
     "crates/style",            # Shared color-token catalog (#548)
     "crates/text",             # Text-system trait + from-scratch bitmap prototype
     "crates/layout",           # Backend-neutral flex layout engine over AppTree (#63)
@@ -70,6 +71,7 @@ members = [
 default-members = [
     "crates/runtime",
     "crates/core",
+    "crates/color",
     "crates/style",
     "crates/text",
     "crates/layout",

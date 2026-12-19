@@ -16,7 +16,7 @@
 //! dependency of either, so a future `mikui-metal` can depend on it alone.
 //! It owns these shared style values:
 //!
-//! - [`Oklch`] + [`ColorTokens`] — the literal oklch numbers from shadcn/ui's
+//! - [`Oklch`] (defined in `mikui-color`, re-exported here) + [`ColorTokens`] — the literal oklch numbers from shadcn/ui's
 //!   pinned `tokens.css` `:root` (light) and `.dark` (dark) blocks, as plain
 //!   spec data. **No renderer-specific blend-space correction belongs
 //!   here** — that stays at each renderer's own resolve step (the #512/#547
@@ -30,6 +30,11 @@
 //! - [`SurfaceMaterial`] — a reserved, currently-unused extensibility slot
 //!   for future platform-adaptive surface work (not wired to anything yet).
 //!
+//! `mikui-style` itself never converts an [`Oklch`] to sRGB or any other
+//! colour space: the conversion (`Oklch::to_srgb`), the transfer functions and
+//! contrast live in `mikui-color`; any renderer-specific blend-space correction
+//! stays at each backend's own resolve step.
+//!
 //! ## Non-goals
 //!
 //! - No CSS custom property emission (live, host-overridable theming) — a
@@ -41,12 +46,11 @@
 
 mod contrast;
 mod material;
-mod oklch;
 mod tokens;
 
 pub use contrast::HIGH_CONTRAST_COLORS;
 pub use material::SurfaceMaterial;
-pub use oklch::Oklch;
+pub use mikui_color::Oklch;
 pub use tokens::{ColorTokens, ColorTokensRefinement, COLOR_TOKEN_FIELDS};
 
 /// The full style spec handed to a color-capable backend: the color-token

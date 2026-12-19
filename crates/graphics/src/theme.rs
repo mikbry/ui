@@ -18,8 +18,7 @@
 use crate::components::BlendSpace;
 use crate::types::FontFaceId;
 use crate::types::{
-    linear_alpha_for_srgb_blend, linear_to_srgb, Color, FontWeight, Insets, Stroke, TextAlign,
-    TextStyle,
+    linear_alpha_for_srgb_blend, Color, FontWeight, Insets, Stroke, TextAlign, TextStyle,
 };
 use mikui_style::{ColorTokens, Oklch};
 
@@ -127,47 +126,19 @@ pub(crate) fn resolve_border_tokens_native(
 }
 
 /// `fg` over `bg` blended directly on the sRGB-encoded channels at `fg.a`,
-/// returned opaque: the CSS composite.
+/// returned opaque: the CSS composite. See [`mikui_color::srgb_over`].
 fn srgb_over(fg: Color, bg: Color) -> Color {
-    let mix = |f: f32, b: f32| f * fg.a + b * (1.0 - fg.a);
-    Color::rgba(mix(fg.r, bg.r), mix(fg.g, bg.g), mix(fg.b, bg.b), 1.0)
+    mikui_color::srgb_over(fg.into(), bg.into()).into()
 }
 
 /// Converts a [`mikui_style::Oklch`] catalog value into this renderer's own
-/// sRGB-perceptual [`Color`] — oklch -> OKLab -> linear sRGB (Björn
-/// Ottosson's matrices) -> gamma-encoded sRGB via [`linear_to_srgb`].
-/// `mikui-style` deliberately stores only oklch spec data and leaves this
-/// conversion to each color-capable backend (see that crate's own doc
-/// comment); this is `mikui-graphics`'s. [`WgpuTheme::light`]/[`WgpuTheme::dark`]
-/// are this function's only callers — `oklch.alpha` passes straight through,
-/// so a caller that needs a different alpha than the catalog's own
-/// (`ThemeTokens`'s several backend-specific alpha corrections, documented
-/// at each such field below) applies it with [`Color::with_alpha`] after
-/// calling this. Out-of-gamut linear values are clamped to `[0, 1]` before
-/// the gamma encode (ordinary CSS clipping, not perceptual gamut mapping).
+/// sRGB-perceptual [`Color`] via [`mikui_color::Oklch::to_srgb`]. `oklch.alpha`
+/// passes straight through, so a caller that needs a different alpha than the
+/// catalog's own (`ThemeTokens`'s several backend-specific alpha corrections,
+/// documented at each such field below) applies it with [`Color::with_alpha`]
+/// after calling this.
 fn oklch_to_color(oklch: Oklch) -> Color {
-    let (sin_h, cos_h) = oklch.h.to_radians().sin_cos();
-    let a = oklch.c * cos_h;
-    let b = oklch.c * sin_h;
-
-    let l_ = oklch.l + 0.39633778 * a + 0.21580376 * b;
-    let m_ = oklch.l - 0.105561346 * a - 0.06385417 * b;
-    let s_ = oklch.l - 0.08948418 * a - 1.2914855 * b;
-
-    let l = l_ * l_ * l_;
-    let m = m_ * m_ * m_;
-    let s = s_ * s_ * s_;
-
-    let r_linear = 4.0767417 * l - 3.3077116 * m + 0.23096994 * s;
-    let g_linear = -1.268438 * l + 2.6097574 * m - 0.34131938 * s;
-    let b_linear = -0.0041960864 * l - 0.7034186 * m + 1.7076147 * s;
-
-    Color::rgba(
-        linear_to_srgb(r_linear.clamp(0.0, 1.0)),
-        linear_to_srgb(g_linear.clamp(0.0, 1.0)),
-        linear_to_srgb(b_linear.clamp(0.0, 1.0)),
-        oklch.alpha,
-    )
+    oklch.to_srgb().into()
 }
 
 #[cfg(test)]
@@ -177,71 +148,8 @@ mod oklch_to_color_tests {
     //! history already shipped (each one's own doc comment names the source
     //! `oklch(...)` value) — proves the new runtime conversion reproduces
     //! them to within 8-bit rounding instead of silently drifting.
-    use super::{oklch_to_color, Oklch};
 
-    fn assert_channel_close(actual: f32, expected: f32) {
-        assert!(
-            (actual - expected).abs() < 0.002,
-            "got {actual}, expected ~{expected}"
-        );
-    }
-
-    #[test]
-    fn matches_historical_achromatic_conversions() {
-        // oklch(0.922 0 0) -> 0.898 (dark --primary / light --border, --input)
-        let c = oklch_to_color(Oklch::new(0.922, 0.0, 0.0));
-        assert_channel_close(c.r, 0.898);
-        assert_channel_close(c.g, 0.898);
-        assert_channel_close(c.b, 0.898);
-        assert_eq!(c.a, 1.0);
-
-        // oklch(0.205 0 0) -> 0.0905 (dark --primary-foreground / light --primary)
-        let c = oklch_to_color(Oklch::new(0.205, 0.0, 0.0));
-        assert_channel_close(c.r, 0.0905);
-
-        // oklch(0.556 0 0) -> 0.4515 (dark --ring)
-        let c = oklch_to_color(Oklch::new(0.556, 0.0, 0.0));
-        assert_channel_close(c.r, 0.4515);
-
-        // oklch(0.708 0 0) -> 0.6302 (dark --muted-foreground / light --ring)
-        let c = oklch_to_color(Oklch::new(0.708, 0.0, 0.0));
-        assert_channel_close(c.r, 0.6302);
-
-        // oklch(0.985 0 0) -> 0.9803 (dark --foreground / light --primary-foreground)
-        let c = oklch_to_color(Oklch::new(0.985, 0.0, 0.0));
-        assert_channel_close(c.r, 0.9803);
-
-        // oklch(0.145 0 0) -> 0.0394 (dark --background)
-        let c = oklch_to_color(Oklch::new(0.145, 0.0, 0.0));
-        assert_channel_close(c.r, 0.0394);
-
-        // oklch(0.269 0 0) -> 0.1494 (dark --secondary / --muted / --accent)
-        let c = oklch_to_color(Oklch::new(0.269, 0.0, 0.0));
-        assert_channel_close(c.r, 0.1494);
-    }
-
-    #[test]
-    fn matches_historical_destructive_conversions() {
-        // oklch(0.704 0.191 22.216) -> (1.0, 0.3912, 0.4039) (dark --destructive)
-        let c = oklch_to_color(Oklch::new(0.704, 0.191, 22.216));
-        assert_channel_close(c.r, 1.0);
-        assert_channel_close(c.g, 0.3912);
-        assert_channel_close(c.b, 0.4039);
-
-        // oklch(0.577 0.245 27.325) -> (0.9065, 0.0, 0.0422) (light --destructive)
-        let c = oklch_to_color(Oklch::new(0.577, 0.245, 27.325));
-        assert_channel_close(c.r, 0.9065);
-        assert_channel_close(c.g, 0.0);
-        assert_channel_close(c.b, 0.0422);
-    }
-
-    #[test]
-    fn preserves_the_oklch_values_own_alpha() {
-        let c = oklch_to_color(Oklch::with_alpha(1.0, 0.0, 0.0, 0.10));
-        assert_eq!(c.a, 0.10);
-    }
-
-    /// `assert_channel_close`'s `0.002` f32 tolerance above isn't tight
+    /// The `0.002` f32 tolerance in `mikui-color`'s oklch anchor tests isn't tight
     /// enough to prove `WgpuTheme::dark()` renders *byte-identical*
     /// pixels to pre-#549's hand-literal `Default` impl — a GPU readback
     /// (what `card_shadow_vector_gpu.rs`'s Lavapipe-only tests compare)
@@ -3253,7 +3161,7 @@ mod tests {
         );
         let linear = stroke_for_blend_space(border, Color::TRANSPARENT, card, BlendSpace::Linear);
         let css = card.r + (1.0 - card.r) * border.a;
-        let rendered = linear_to_srgb(
+        let rendered = crate::types::linear_to_srgb(
             crate::types::srgb_to_linear(card.r)
                 + (1.0 - crate::types::srgb_to_linear(card.r)) * linear.a,
         );
@@ -4691,19 +4599,7 @@ mod tests {
     /// cheap, theme-palette-agnostic guard against this whole bug class
     /// recurring for any token pair rendered on top of each other.
     fn wcag_contrast_ratio(a: Color, b: Color) -> f32 {
-        fn relative_luminance(c: Color) -> f32 {
-            fn channel(c: f32) -> f32 {
-                if c <= 0.04045 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
-                }
-            }
-            0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
-        }
-        let (l1, l2) = (relative_luminance(a), relative_luminance(b));
-        let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
-        (lighter + 0.05) / (darker + 0.05)
+        mikui_color::contrast_ratio(a.into(), b.into())
     }
 
     /// `fg` composited over `bg` the way this renderer actually paints it —

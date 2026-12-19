@@ -81,6 +81,8 @@ mikui-text = { path = "../text" }
 # color tokens from this shared oklch catalog rather than hand-picked
 # literals — see `crates/graphics/src/theme.rs`'s `oklch_to_color`.
 mikui-style = { path = "../style" }
+# Colour types, transfer functions and the oklch conversion (#1242).
+mikui-color = { path = "../color" }
 # `walker.rs` calls `mikui_layout::compute_layout` for its layout pass (#287);
 # this was a dev-only dependency (see the removed comment below) while the
 # walker still owned its own hand-rolled layout math.

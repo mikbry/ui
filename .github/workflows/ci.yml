@@ -331,6 +331,8 @@ jobs:
       - run: cargo clippy -p mikui-graphics --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
       - run: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
       - run: cargo clippy -p mikui-text --target wasm32-unknown-unknown --features opentype-shaping --all-targets --locked -- -D warnings
+      # mikui-color (#1242): dependency-free colour crate, a wasm32 target.
+      - run: cargo clippy -p mikui-color --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
 
   test:
     # Package-aware feature matrix (#105). The default `--workspace` leg runs
@@ -417,6 +419,8 @@ jobs:
             args: -p mikui-web --all-features
           - name: mikui-console
             args: -p mikui-console --all-features
+          - name: mikui-color
+            args: -p mikui-color --all-features
           - name: mikui-vector2d
             args: -p mikui-vector2d --all-features
           - name: mikui-vector2d-wgpu

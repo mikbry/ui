@@ -1047,70 +1047,43 @@ pub fn growth_target(
     (target > current_height + 0.5).then_some(target)
 }
 
-/// sRGB → linear transfer (the sRGB EOTF). Maps a gamma-encoded perceptual
-/// channel in `[0, 1]` to its linear-light value so alpha blending composites
-/// in the physically-correct space. `0.0`/`1.0` are fixed points; `0.5` → ~0.214.
-/// Inverse of [`linear_to_srgb`]. Shared by [`Color::to_linear_rgba`] and the
-/// renderer's clear/vertex boundary; the present shader carries the same math
-/// in WGSL for the encode direction.
-pub fn srgb_to_linear(component: f32) -> f32 {
-    let component = component.clamp(0.0, 1.0);
-    if component <= 0.04045 {
-        component / 12.92
-    } else {
-        ((component + 0.055) / 1.055).powf(2.4)
-    }
-}
+/// sRGB → linear transfer (the sRGB EOTF); re-exported from [`mikui_color`].
+/// Shared by [`Color::to_linear_rgba`] and the renderer's clear/vertex
+/// boundary; the present shader carries the same math in WGSL for the encode
+/// direction.
+pub use mikui_color::srgb_to_linear;
 
-/// linear → sRGB transfer (the sRGB OETF). Inverse of [`srgb_to_linear`]. The
-/// windowed present pass performs this encode on the GPU (see `present.wgsl`);
-/// this CPU copy backs the round-trip unit tests and any headless encode.
-pub fn linear_to_srgb(component: f32) -> f32 {
-    let component = component.clamp(0.0, 1.0);
-    if component <= 0.0031308 {
-        component * 12.92
-    } else {
-        1.055 * component.powf(1.0 / 2.4) - 0.055
-    }
-}
+/// linear → sRGB transfer (the sRGB OETF); re-exported from [`mikui_color`].
+/// The windowed present pass performs this encode on the GPU (see
+/// `present.wgsl`); this CPU copy backs the round-trip unit tests and any
+/// headless encode.
+pub use mikui_color::linear_to_srgb;
 
 /// Solves for the **linear** alpha this renderer's linear-space blend must
-/// use so the final pixel (after [`Color::to_linear_rgba`]'s conversion and
-/// the present pass's linear→sRGB re-encode) matches the literal sRGB-space
-/// alpha blend of `fg` over `bg` at `css_alpha` — the composite a browser (or
-/// any other gamma-space compositor, e.g. CSS's `color-mix`) would produce.
-///
-/// mikui deliberately blends in linear light (this module's own
-/// color-space contract above — it fixes darkened anti-aliased text edges),
-/// which is the physically correct choice, but it means the *same* nominal
-/// alpha reads visibly brighter against a dark background than a gamma-space
-/// reference renders (#433 review: a `rgba(255,255,255,0.045)` fill over a
-/// `rgb(22,22,22)` surface composited to `rgb(64,64,64)` through this
-/// renderer vs. `rgb(32,32,32)` in a browser). For a translucent tint that's
-/// meant to visually *match* a gamma-space reference — not to be physically
-/// correct in its own right — this computes the linear alpha that reproduces
-/// the same final sRGB pixel through this renderer's actual pipeline, given
-/// the specific `bg` the tint is expected to sit on. It's a per-background
-/// approximation (only the alpha changes with `bg`, never the renderer's
-/// blend space), not a general fix for every other translucent token's own
-/// share of the same divergence — see #439.
-///
-/// Solved per-channel and averaged; exact when `fg` and `bg` are both
-/// neutral grays (the only case this is used for today).
+/// use so the final pixel matches the literal sRGB-space alpha blend of `fg`
+/// over `bg` at `css_alpha` — the composite a browser would produce. A thin
+/// wrapper over [`mikui_color::linear_alpha_for_srgb_blend`] (where the full
+/// derivation lives) that keeps taking this renderer's [`Color`]; see #433
+/// and #439.
 pub fn linear_alpha_for_srgb_blend(fg: Color, bg: Color, css_alpha: f32) -> f32 {
-    let solve_channel = |fg_c: f32, bg_c: f32| -> f32 {
-        let target_srgb = fg_c * css_alpha + bg_c * (1.0 - css_alpha);
-        let target_linear = srgb_to_linear(target_srgb);
-        let fg_linear = srgb_to_linear(fg_c);
-        let bg_linear = srgb_to_linear(bg_c);
-        let denom = fg_linear - bg_linear;
-        if denom.abs() < f32::EPSILON {
-            css_alpha
-        } else {
-            ((target_linear - bg_linear) / denom).clamp(0.0, 1.0)
+    mikui_color::linear_alpha_for_srgb_blend(fg.into(), bg.into(), css_alpha)
+}
+
+impl From<mikui_color::Srgb> for Color {
+    fn from(c: mikui_color::Srgb) -> Self {
+        Self {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+            a: c.a,
         }
-    };
-    (solve_channel(fg.r, bg.r) + solve_channel(fg.g, bg.g) + solve_channel(fg.b, bg.b)) / 3.0
+    }
+}
+
+impl From<Color> for mikui_color::Srgb {
+    fn from(c: Color) -> Self {
+        Self::new(c.r, c.g, c.b, c.a)
+    }
 }
 
 impl Point {
