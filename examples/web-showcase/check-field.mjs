@@ -113,6 +113,9 @@ export async function checkField({ evaluate, send, origin }) {
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
       await click('label[for=profile-language]');
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
+      // The label click opens the picker; on Linux it takes keys without committing them, so close it.
+      if (await evaluate('document.activeElement.matches(":open")')) await key('Escape', 27);
+      assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
       const before = await evaluate('document.activeElement.selectedIndex');
       // Native type-ahead works even where ArrowDown opens an OS popup.
       const letter = before ? 'e' : 'f';

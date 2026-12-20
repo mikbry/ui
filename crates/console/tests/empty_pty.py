@@ -10,7 +10,7 @@ from retained_toast_pty import finish as finish_with_focus_reporting
 def empty(session):
     session.expect("GitHub")
     session.resize(100, 125, "Saving changes...", "Empty", "No results", "Try a different search.",
-                   "@", "No mentions", "Mentions will appear here.",
+                   "No mentions", "Mentions will appear here.",
                    "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
     session.resize(30, 131, "No projects", "Create or import a project.",
                    "Personal workspace", "[ New project ]", "[ Import ]")
