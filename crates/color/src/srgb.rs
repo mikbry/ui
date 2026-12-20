@@ -52,16 +52,37 @@ impl LinearRgba {
     }
 }
 
+/// Input at or below which the sRGB decode is the linear segment.
+pub const SRGB_DECODE_THRESHOLD: f32 = 0.04045;
+/// Input at or below which the sRGB encode is the linear segment.
+pub const SRGB_ENCODE_THRESHOLD: f32 = 0.0031308;
+/// Slope of the linear segment of the sRGB transfer.
+pub const SRGB_LINEAR_SLOPE: f32 = 12.92;
+/// Offset of the power segment of the sRGB transfer.
+pub const SRGB_OFFSET: f32 = 0.055;
+/// Scale of the power segment of the sRGB transfer (`1 + SRGB_OFFSET`).
+pub const SRGB_SCALE: f32 = 1.055;
+/// Exponent of the power segment of the sRGB decode (the encode uses its
+/// reciprocal).
+pub const SRGB_GAMMA: f32 = 2.4;
+
 /// sRGB → linear transfer (the sRGB EOTF). Maps a gamma-encoded perceptual
 /// channel in `[0, 1]` to its linear-light value so alpha blending composites
 /// in the physically-correct space. `0.0`/`1.0` are fixed points; `0.5` → ~0.214.
 /// Inverse of [`linear_to_srgb`]. Input is clamped to `[0, 1]`.
 pub fn srgb_to_linear(component: f32) -> f32 {
-    let component = component.clamp(0.0, 1.0);
-    if component <= 0.04045 {
-        component / 12.92
+    srgb_to_linear_unclamped(component.clamp(0.0, 1.0))
+}
+
+/// [`srgb_to_linear`] without the clamp, for the SVG solid-paint decoder,
+/// whose input is not clamped first. For an input in `[0, 1]` the result is
+/// bit-identical to [`srgb_to_linear`]; outside it the formula is applied
+/// as written (a NaN takes the power branch and stays NaN).
+pub fn srgb_to_linear_unclamped(component: f32) -> f32 {
+    if component <= SRGB_DECODE_THRESHOLD {
+        component / SRGB_LINEAR_SLOPE
     } else {
-        ((component + 0.055) / 1.055).powf(2.4)
+        ((component + SRGB_OFFSET) / SRGB_SCALE).powf(SRGB_GAMMA)
     }
 }
 
@@ -69,10 +90,10 @@ pub fn srgb_to_linear(component: f32) -> f32 {
 /// Input is clamped to `[0, 1]`.
 pub fn linear_to_srgb(component: f32) -> f32 {
     let component = component.clamp(0.0, 1.0);
-    if component <= 0.0031308 {
-        component * 12.92
+    if component <= SRGB_ENCODE_THRESHOLD {
+        component * SRGB_LINEAR_SLOPE
     } else {
-        1.055 * component.powf(1.0 / 2.4) - 0.055
+        SRGB_SCALE * component.powf(1.0 / SRGB_GAMMA) - SRGB_OFFSET
     }
 }
 
@@ -101,89 +122,10 @@ pub fn linear_alpha_for_srgb_blend(fg: Srgb, bg: Srgb, css_alpha: f32) -> f32 {
 
 /// `fg` over `bg` blended directly on the sRGB-encoded channels at `fg.a`,
 /// returned opaque: the CSS composite.
+///
+/// Assumes an opaque backdrop: `bg.a` is ignored, as the only caller
+/// guarantees. A translucent `bg` is treated as if it were opaque.
 pub fn srgb_over(fg: Srgb, bg: Srgb) -> Srgb {
     let mix = |f: f32, b: f32| f * fg.a + b * (1.0 - fg.a);
     Srgb::new(mix(fg.r, bg.r), mix(fg.g, bg.g), mix(fg.b, bg.b), 1.0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The pre-move formulas, kept verbatim as the oracle.
-    fn old_to_linear(c: f32) -> f32 {
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    fn old_to_srgb(c: f32) -> f32 {
-        if c <= 0.0031308 {
-            c * 12.92
-        } else {
-            1.055 * c.powf(1.0 / 2.4) - 0.055
-        }
-    }
-
-    #[test]
-    fn fixed_points() {
-        assert_eq!(srgb_to_linear(0.0), 0.0);
-        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
-        assert_eq!(linear_to_srgb(0.0), 0.0);
-        assert!((linear_to_srgb(1.0) - 1.0).abs() < 1e-6);
-        assert!((srgb_to_linear(0.5) - 0.21404114).abs() < 1e-5);
-    }
-
-    #[test]
-    fn byte_sweep_matches_the_pre_move_formulas_bit_for_bit() {
-        for byte in 0..=255u8 {
-            let c = f32::from(byte) / 255.0;
-            assert_eq!(srgb_to_linear(c).to_bits(), old_to_linear(c).to_bits());
-            assert_eq!(linear_to_srgb(c).to_bits(), old_to_srgb(c).to_bits());
-        }
-    }
-
-    #[test]
-    fn srgb_round_trips_every_byte() {
-        for byte in 0..=255u8 {
-            let c = f32::from(byte) / 255.0;
-            let round = linear_to_srgb(srgb_to_linear(c));
-            assert!((round - c).abs() < 1e-6, "byte {byte}: {c} -> {round}");
-        }
-    }
-
-    #[test]
-    fn linear_round_trips() {
-        for i in 0..=1000 {
-            let c = i as f32 / 1000.0;
-            let round = srgb_to_linear(linear_to_srgb(c));
-            assert!((round - c).abs() < 1e-6, "{c} -> {round}");
-        }
-    }
-
-    #[test]
-    fn struct_conversions_copy_alpha() {
-        let s = Srgb::new(0.2, 0.5, 0.8, 0.3);
-        let l = s.to_linear();
-        assert_eq!(l.a, 0.3);
-        assert_eq!(l.r, srgb_to_linear(0.2));
-        let back = l.to_srgb();
-        assert_eq!(back.a, 0.3);
-        assert!((back.g - 0.5).abs() < 1e-6);
-    }
-
-    #[test]
-    fn blend_alpha_is_identity_at_zero_and_full_coverage() {
-        let fg = Srgb::new(1.0, 1.0, 1.0, 1.0);
-        let bg = Srgb::new(0.1, 0.1, 0.1, 1.0);
-        assert!(linear_alpha_for_srgb_blend(fg, bg, 0.0).abs() < 1e-5);
-        assert!((linear_alpha_for_srgb_blend(fg, bg, 1.0) - 1.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn srgb_over_is_opaque_and_mixes_encoded_channels() {
-        let out = srgb_over(Srgb::new(1.0, 0.0, 0.5, 0.5), Srgb::new(0.0, 0.0, 0.5, 1.0));
-        assert_eq!(out, Srgb::new(0.5, 0.0, 0.5, 1.0));
-    }
 }

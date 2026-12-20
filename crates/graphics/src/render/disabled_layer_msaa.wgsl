@@ -96,6 +96,7 @@ fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> FullscreenVsOut {
 // linear <-> sRGB — identical to `disabled_layer_1x.wgsl`'s own copy; see
 // that file's own doc for why every shader here carries its own rather than
 // sharing one (no WGSL `#include` this build has).
+// Mirrors mikui_color::linear_to_srgb (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let cutoff = c <= vec3<f32>(0.0031308);
     let lo = c * 12.92;
@@ -103,6 +104,7 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
+// Mirrors mikui_color::srgb_to_linear (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let cutoff = c <= vec3<f32>(0.04045);
     let lo = c / 12.92;

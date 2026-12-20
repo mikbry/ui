@@ -162,36 +162,29 @@ impl StudyPassTiming {
 /// How [`EmbeddedRenderer`] should treat the host's target format for color
 /// output. See the module docs' "Color space" section for why this must be
 /// declared explicitly rather than inferred from `wgpu::TextureFormat`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmbeddedColorSpace {
-    /// The target auto-encodes sRGB on write, or is itself a linear store
-    /// (e.g. an `Rgba16Float` HDR intermediate) that expects already-linear
-    /// values with no encoding at all. Draws through `fs_ui_triangles`.
-    Linear,
-    /// The target is a plain non-sRGB UNORM format that stores
-    /// perceptually-encoded sRGB bytes directly, with no hardware transform
-    /// on write. Draws through `fs_ui_triangles_encode_srgb`.
-    EncodedUnorm,
+///
+/// The type is `mikui_color::SurfaceColorSpace`. Here `Linear` draws through
+/// `fs_ui_triangles` and `EncodedUnorm` through
+/// `fs_ui_triangles_encode_srgb`; the entry-point mapping lives in
+/// `ColorSpaceEntryPoints` below.
+pub use mikui_color::SurfaceColorSpace as EmbeddedColorSpace;
+
+/// The shader entry points each [`EmbeddedColorSpace`] selects. A trait
+/// because the type is foreign (`mikui-color`) and so cannot carry inherent
+/// methods here.
+trait ColorSpaceEntryPoints: Copy {
+    #[cfg(test)]
+    fn fragment_entry_point(self) -> &'static str;
+    fn clip_masked_fragment_entry_point(self) -> &'static str;
+    #[cfg(feature = "slug")]
+    fn slug_fragment_entry_point(self) -> &'static str;
+    #[cfg(feature = "slug")]
+    fn slug_clip_masked_fragment_entry_point(self) -> &'static str;
+    fn shadow_clip_masked_fragment_entry_point(self) -> &'static str;
+    fn image_clip_masked_fragment_entry_point(self) -> &'static str;
 }
 
-impl From<EmbeddedColorSpace> for crate::components::BlendSpace {
-    /// `EncodedUnorm` draws through `fs_ui_triangles_encode_srgb` — the UI
-    /// pipeline's own fragment shader applies the sRGB OETF itself, on top
-    /// of a direct (never-linearized) alpha blend — so a disabled-state
-    /// bake must match that with [`BlendSpace::SrgbDirect`](crate::components::BlendSpace::SrgbDirect).
-    /// `Linear` draws through `fs_ui_triangles`, blending in linear light
-    /// like this crate's standalone `Renderer` (ADR 0006) —
-    /// [`BlendSpace::Linear`](crate::components::BlendSpace::Linear)
-    /// (#506 review round 8).
-    fn from(color_space: EmbeddedColorSpace) -> Self {
-        match color_space {
-            EmbeddedColorSpace::Linear => crate::components::BlendSpace::Linear,
-            EmbeddedColorSpace::EncodedUnorm => crate::components::BlendSpace::SrgbDirect,
-        }
-    }
-}
-
-impl EmbeddedColorSpace {
+impl ColorSpaceEntryPoints for EmbeddedColorSpace {
     /// Picks the UI fragment entry point for this color space. See the
     /// module docs' "Color space" section.
     ///
