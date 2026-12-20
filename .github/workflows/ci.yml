@@ -92,6 +92,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       full-matrix: ${{ steps.full-matrix.outputs.full-matrix }}
+      scripts: ${{ steps.scripts.outputs.scripts }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,6 +145,27 @@ jobs:
           else
             echo "full-matrix=false" >> "$GITHUB_OUTPUT"
             echo "Result: ci:full-matrix label absent — skipping label-gated jobs."
+          fi
+      # Label-gate (#1211) for the browser and terminal scripts
+      # (`browser-scripts`, `terminal-scripts`). Same pattern as
+      # `full-matrix`: always true on `push` (main), on a PR only with the
+      # `ci:scripts` label, and read fail-closed (`!= 'false'`) downstream.
+      - id: scripts
+        env:
+          has_label: ${{ contains(github.event.pull_request.labels.*.name, 'ci:scripts') }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event (${{ github.event_name }}): running the browser and terminal scripts."
+            exit 0
+          fi
+          if [ "$has_label" = "true" ]; then
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "Result: ci:scripts label present — browser and terminal scripts enabled."
+          else
+            echo "scripts=false" >> "$GITHUB_OUTPUT"
+            echo "Result: ci:scripts label absent — skipping the browser and terminal scripts."
           fi
 
   fmt:
@@ -1625,3 +1647,94 @@ jobs:
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  # #1211: the browser and terminal scripts, run on `main` and on PRs labelled
+  # `ci:scripts`. Each runner lists every script as `PASS <name>` / `FAIL
+  # <name>`, runs them all, then fails the job if any failed. The same
+  # commands run locally.
+  browser-scripts:
+    name: browser-scripts
+    needs: changes
+    if: ${{ needs.changes.outputs.code != 'false' && needs.changes.outputs.scripts != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-browser-scripts-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-browser-scripts-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: examples/web-showcase/package-lock.json
+      - name: Resolve and verify the headless Chrome binary
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH — ubuntu-latest is expected to ship Google Chrome by default (#1211)"
+            exit 1
+          fi
+          "$bin" --version
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      # Builds target/contrast-pkg and the web showcase, then runs
+      # check-dom-a11y.mjs and every examples/web-showcase/check-*.mjs.
+      - name: Browser scripts
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox
+        run: examples/web-showcase/run-browser-checks.sh
+      - name: Upload browser check logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-script-logs
+          path: target/browser-check-logs
+          if-no-files-found: ignore
+
+  terminal-scripts:
+    name: terminal-scripts
+    needs: changes
+    if: ${{ needs.changes.outputs.code != 'false' && needs.changes.outputs.scripts != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-terminal-scripts-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-terminal-scripts-
+      # Builds console-showcase and the mikui-console examples (`--locked`),
+      # then runs every crates/console/tests/*_pty.py against its binary.
+      - name: Terminal scripts
+        run: crates/console/tests/run_pty_scripts.sh
+      - name: Upload terminal script artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminal-script-artifacts
+          path: target/pty-artifacts
+          if-no-files-found: ignore

@@ -43,11 +43,11 @@ def run(executable, destination, fresh=False):
     captures = {}
     exited = False
 
-    def read():
+    def read(first=2):
         result = bytearray()
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            ready, _, _ = select.select([fd], [], [], 0.2 if result else 2)
+            ready, _, _ = select.select([fd], [], [], 0.2 if result else first)
             if not ready:
                 break
             try:
@@ -80,7 +80,8 @@ def run(executable, destination, fresh=False):
             assert data == b"", repr(data)
 
     try:
-        initial = read()
+        # A freshly linked binary can take more than 2 s to start drawing.
+        initial = read(first=15)
         captures["initial"] = initial
         assert b"Stationary prefix" in initial and b"Remove keyed rows" in initial
         assert b"Removed control" in initial and b"Removed text" in initial
