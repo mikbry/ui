@@ -385,6 +385,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(test)]
+mod a11y_snapshots;
+
+#[cfg(test)]
 mod tests {
     use super::showcase_root;
     use mikui_core::components::Mikui as CoreMikui;

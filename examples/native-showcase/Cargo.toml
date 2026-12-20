@@ -93,3 +93,5 @@ winit = { workspace = true, optional = true }
 # Mikui` tree — same pattern `examples/showcase-common`'s and
 # `examples/shadcn-parity`'s own tests already use.
 mikui-runtime = { path = "../../crates/runtime" }
+# Accessibility-tree snapshot tests (`src/a11y_snapshots.rs`).
+mikui-a11y = { path = "../../crates/a11y" }

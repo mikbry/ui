@@ -3365,6 +3365,7 @@ dependencies = [
  "arboard",
  "dropdown-native",
  "mikui",
+ "mikui-a11y",
  "mikui-core",
  "mikui-graphics",
  "mikui-runtime",
