@@ -27,8 +27,143 @@
 //! a manual/follow-up step (see `examples/shadcn-parity`'s own
 //! `capture.mjs`/`compare-computed-styles.mjs` pipeline for that half).
 
+// GPU-free state reach/observe logic (#1210); compiled without `offscreen`
+// so its tests run under a plain `cargo test -p wgpu-screenshot`.
+#[allow(dead_code)]
+#[path = "../shadcn_parity_state.rs"]
+mod shadcn_parity_state;
+
+/// `--component` argument parsing and the checks that need no GPU (a known
+/// component, a reachable state). Compiled in every build so an invalid
+/// request fails, naming what is wrong, whether or not `offscreen` is on.
+#[cfg_attr(not(feature = "offscreen"), allow(dead_code))]
+mod component_args {
+    use std::path::PathBuf;
+
+    pub struct Args {
+        pub component: String,
+        pub themes: Vec<String>,
+        pub widths: Vec<f32>,
+        pub states: Vec<String>,
+        pub scales: Vec<String>,
+        pub directions: Vec<String>,
+        pub group_widths: Vec<u32>,
+        pub out_dir: PathBuf,
+    }
+
+    fn parse(args: &[String]) -> Result<Args, String> {
+        let mut out = Args {
+            component: String::new(),
+            themes: Vec::new(),
+            widths: Vec::new(),
+            states: Vec::new(),
+            scales: Vec::new(),
+            directions: Vec::new(),
+            group_widths: Vec::new(),
+            out_dir: PathBuf::from("target/parity/native"),
+        };
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            let (key, inline) = match arg.split_once('=') {
+                Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                None => (arg.clone(), None),
+            };
+            let mut value = || {
+                inline
+                    .clone()
+                    .or_else(|| it.next().cloned())
+                    .ok_or_else(|| format!("{key} needs a value"))
+            };
+            match key.as_str() {
+                "--component" => out.component = value()?,
+                "--theme" => match value()?.as_str() {
+                    "both" => out.themes.extend(["light".to_string(), "dark".to_string()]),
+                    t @ ("light" | "dark") => out.themes.push(t.to_string()),
+                    other => return Err(format!("unknown theme {other:?}")),
+                },
+                "--width" => {
+                    let v = value()?;
+                    out.widths
+                        .push(v.parse().map_err(|_| format!("bad width {v:?}"))?);
+                }
+                "--state" => out.states.push(value()?),
+                "--scale" => out.scales.push(value()?),
+                "--direction" => out.directions.push(value()?),
+                "--group-width" => {
+                    let v = value()?;
+                    let px: u32 = v.parse().map_err(|_| format!("bad group width {v:?}"))?;
+                    if px == 0 || !px.is_multiple_of(4) {
+                        return Err(format!("group width {px} must be a positive multiple of 4"));
+                    }
+                    out.group_widths.push(px);
+                }
+                "--out-dir" => out.out_dir = PathBuf::from(value()?),
+                other => return Err(format!("unknown argument {other:?}")),
+            }
+        }
+        if out.themes.is_empty() {
+            out.themes = vec!["light".into(), "dark".into()];
+        }
+        if out.widths.is_empty() {
+            // The DOM runner's two viewports (desktop 1280, narrow 500).
+            out.widths = vec![1280.0, 500.0];
+        }
+        if out.group_widths.is_empty() {
+            out.group_widths.push(320);
+        }
+        for (list, default) in [
+            (&mut out.states, "idle"),
+            (&mut out.scales, "1"),
+            (&mut out.directions, "ltr"),
+        ] {
+            if list.is_empty() {
+                list.push(default.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Parse the arguments and fail, before anything is written, on an
+    /// unsupported component or a state this tool cannot reach.
+    pub fn validate(args: &[String]) -> Result<Args, String> {
+        let args = parse(args)?;
+        if shadcn_parity::native_component_root(
+            &args.component,
+            true,
+            mikui_core::layout::Direction::Ltr,
+            80,
+        )
+        .is_none()
+        {
+            return Err(format!(
+                "unsupported native component {:?}; supported: input, input-group",
+                args.component
+            ));
+        }
+        for state in &args.states {
+            super::shadcn_parity_state::check_reachable(&args.component, state)?;
+        }
+        Ok(args)
+    }
+}
+
+/// Whether the arguments ask for the per-component mode.
+fn component_mode(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| a == "--component" || a.starts_with("--component="))
+}
+
 #[cfg(not(feature = "offscreen"))]
 fn main() {
+    // Argument and state errors come first, so an unreachable state is
+    // reported as such in every build, not hidden behind the feature message.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if component_mode(&args) {
+        if let Err(err) = component_args::validate(&args) {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+    }
     eprintln!(
         "shadcn-parity-screenshot requires the `offscreen` feature (OffscreenRenderer) — \
          run with `cargo run -p wgpu-screenshot --release --features offscreen \
@@ -45,10 +180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // without it this binary keeps its original aggregate canvas capture
     // (same fixture, output directory and manifest format).
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args
-        .iter()
-        .any(|a| a == "--component" || a.starts_with("--component="))
-    {
+    if component_mode(&args) {
         return component::run(&args);
     }
 
@@ -133,8 +265,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// default). Writes one PNG per theme and width plus
 /// `<out-dir>/<component>/manifest.json` (`mikui-parity-native/1`) with
 /// provenance (text lane, font, adapter, backend) and the captured layout
-/// rects. Requested values this binary cannot honour (a focus state,
-/// a scale other than 1) are listed under `unsupported`, never rendered as
+/// rects. States are reached through real input and observed before the
+/// capture (`idle`, and `focus-visible` via keyboard Tab on a headless app, see
+/// `shadcn_parity_state`); any other state fails the run before anything is
+/// written, naming the state. Each capture's `state` is the observed one. A
+/// scale other than 1 is listed under `unsupported`, never rendered as
 /// something else. Direction: the recipe is wrapped in the shared
 /// `DirectionProvider` and each capture's `direction` is read back from the
 /// lowered tree (`requestedDirection` is the flag). The renderer boundary is
@@ -147,91 +282,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(feature = "offscreen")]
 mod component {
     use super::{build_text_system, natural_height, page_background, walk_options, write_png};
-    use std::path::PathBuf;
-
-    struct Args {
-        component: String,
-        themes: Vec<String>,
-        widths: Vec<f32>,
-        states: Vec<String>,
-        scales: Vec<String>,
-        directions: Vec<String>,
-        group_widths: Vec<u32>,
-        out_dir: PathBuf,
-    }
-
-    fn parse(args: &[String]) -> Result<Args, String> {
-        let mut out = Args {
-            component: String::new(),
-            themes: Vec::new(),
-            widths: Vec::new(),
-            states: Vec::new(),
-            scales: Vec::new(),
-            directions: Vec::new(),
-            group_widths: Vec::new(),
-            out_dir: PathBuf::from("target/parity/native"),
-        };
-        let mut it = args.iter();
-        while let Some(arg) = it.next() {
-            let (key, inline) = match arg.split_once('=') {
-                Some((k, v)) => (k.to_string(), Some(v.to_string())),
-                None => (arg.clone(), None),
-            };
-            let mut value = || {
-                inline
-                    .clone()
-                    .or_else(|| it.next().cloned())
-                    .ok_or_else(|| format!("{key} needs a value"))
-            };
-            match key.as_str() {
-                "--component" => out.component = value()?,
-                "--theme" => match value()?.as_str() {
-                    "both" => out.themes.extend(["light".to_string(), "dark".to_string()]),
-                    t @ ("light" | "dark") => out.themes.push(t.to_string()),
-                    other => return Err(format!("unknown theme {other:?}")),
-                },
-                "--width" => {
-                    let v = value()?;
-                    out.widths
-                        .push(v.parse().map_err(|_| format!("bad width {v:?}"))?);
-                }
-                "--state" => out.states.push(value()?),
-                "--scale" => out.scales.push(value()?),
-                "--direction" => out.directions.push(value()?),
-                "--group-width" => {
-                    let v = value()?;
-                    let px: u32 = v.parse().map_err(|_| format!("bad group width {v:?}"))?;
-                    if px == 0 || !px.is_multiple_of(4) {
-                        return Err(format!("group width {px} must be a positive multiple of 4"));
-                    }
-                    out.group_widths.push(px);
-                }
-                "--out-dir" => out.out_dir = PathBuf::from(value()?),
-                other => return Err(format!("unknown argument {other:?}")),
-            }
-        }
-        if out.themes.is_empty() {
-            out.themes = vec!["light".into(), "dark".into()];
-        }
-        if out.widths.is_empty() {
-            // The DOM runner's two viewports (desktop 1280, narrow 500).
-            out.widths = vec![1280.0, 500.0];
-        }
-        if out.group_widths.is_empty() {
-            out.group_widths.push(320);
-        }
-        for (list, default) in [
-            (&mut out.states, "idle"),
-            (&mut out.scales, "1"),
-            (&mut out.directions, "ltr"),
-        ] {
-            if list.is_empty() {
-                list.push(default.to_string());
-            }
-        }
-        Ok(out)
-    }
-
     /// Streaming SHA-256 of this very executable, so the manifest binds the
     /// pixels to the binary that produced them (std only; no new dependency).
     mod identity {
@@ -252,8 +302,8 @@ mod component {
 
         fn compress(h: &mut [u32; 8], block: &[u8]) {
             let mut w = [0u32; 64];
-            for (i, chunk) in block.chunks_exact(4).enumerate() {
-                w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+                w[i] = u32::from_be_bytes(*chunk);
             }
             for i in 16..64 {
                 let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -427,21 +477,9 @@ mod component {
     }
 
     pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-        let args = parse(args)?;
-        if shadcn_parity::native_component_root(
-            &args.component,
-            true,
-            mikui_core::layout::Direction::Ltr,
-            80,
-        )
-        .is_none()
-        {
-            return Err(format!(
-                "unsupported native component {:?}; supported: input-group",
-                args.component
-            )
-            .into());
-        }
+        // Fails on an unsupported component or unreachable state before any
+        // directory or file is made.
+        let args = super::component_args::validate(args)?;
         let lane = if cfg!(feature = "slug") {
             "slug"
         } else {
@@ -456,13 +494,6 @@ mod component {
         std::fs::create_dir_all(&dir)?;
 
         let mut unsupported: Vec<(String, String, String)> = Vec::new();
-        for state in args.states.iter().filter(|s| *s != "idle") {
-            unsupported.push((
-                "state".into(),
-                state.clone(),
-                "only the idle/disabled rows are captured; the walker's focused_node is not wired to the group editor yet".into(),
-            ));
-        }
         for scale in args.scales.iter().filter(|s| *s != "1") {
             unsupported.push((
                 "scale".into(),
@@ -486,8 +517,8 @@ mod component {
             }
         }
 
-        let (text_system, lato, lato_bold, lato_medium) = build_text_system();
-        let text_system = text_system.as_ref();
+        let (text_system_arc, lato, lato_bold, lato_medium) = build_text_system();
+        let text_system = text_system_arc.as_ref();
         let registry = mikui_graphics::WgpuRendererRegistry::with_defaults();
         let empty = std::collections::HashMap::new();
 
@@ -536,36 +567,6 @@ mod component {
                         &empty,
                     );
                     let output = mikui_graphics::walk_app_tree(core.tree(), &registry, &options)?;
-                    let offscreen = mikui_graphics::OffscreenRenderer::with_backends(
-                        wgpu::Backends::PRIMARY,
-                        width as u32,
-                        height as u32,
-                    )?;
-                    let info = offscreen.adapter_info();
-                    let pixels = mikui_graphics::capture_scene_rgba_with_slug_weights(
-                        &offscreen,
-                        &output.scene,
-                        text_system,
-                        lato,
-                        lato_bold,
-                        lato_medium,
-                        Some(backdrop),
-                    )?;
-                    // ltr keeps the original file names; rtl gets a suffix.
-                    let mut suffix = if dir_name == "ltr" {
-                        String::new()
-                    } else {
-                        format!("-{dir_name}")
-                    };
-                    if group_width != 320 {
-                        suffix.push_str(&format!("-gw{group_width}"));
-                    }
-                    let file = format!(
-                        "native-{}-{lane}-{theme_name}-{}{suffix}.png",
-                        args.component, width as u32
-                    );
-                    write_png(&dir.join(&file), width as u32, height as u32, &pixels)?;
-                    println!("wrote {}", dir.join(&file).display());
                     let layout = layout_fields(core.tree(), &output.layouts)
                         .into_iter()
                         .map(|(role, r)| {
@@ -580,14 +581,81 @@ mod component {
                         })
                         .collect::<Vec<_>>()
                         .join(",");
-                    captures.push(format!(
-                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":{},\"requestedDirection\":{},\"groupWidth\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
+                    for state in &args.states {
+                        // idle: the plain walk above; any other state: the
+                        // frame of a headless app that reached it via input.
+                        let observed = if state == "idle" {
+                            None
+                        } else {
+                            Some(super::shadcn_parity_state::reach_and_observe(
+                                &super::shadcn_parity_state::Config {
+                                    component: args.component.clone(),
+                                    direction: dir_value,
+                                    max_w_step: group_width / 4,
+                                    theme: shadcn_parity::theme_for(Some(theme_name)),
+                                    width: width as u32,
+                                    height: height as u32,
+                                    text_system: text_system_arc.clone(),
+                                    font: lato,
+                                    font_bold: lato_bold,
+                                    font_medium: lato_medium,
+                                },
+                                state,
+                            )?)
+                        };
+                        let scene = observed.as_ref().map_or(&output.scene, |o| &o.scene);
+                        let offscreen = mikui_graphics::OffscreenRenderer::with_backends(
+                            wgpu::Backends::PRIMARY,
+                            width as u32,
+                            height as u32,
+                        )?;
+                        let info = offscreen.adapter_info();
+                        let pixels = mikui_graphics::capture_scene_rgba_with_slug_weights(
+                            &offscreen,
+                            scene,
+                            text_system,
+                            lato,
+                            lato_bold,
+                            lato_medium,
+                            Some(backdrop),
+                        )?;
+                        // ltr keeps the original file names; rtl gets a suffix.
+                        let mut suffix = if dir_name == "ltr" {
+                            String::new()
+                        } else {
+                            format!("-{dir_name}")
+                        };
+                        if group_width != 320 {
+                            suffix.push_str(&format!("-gw{group_width}"));
+                        }
+                        if state != "idle" {
+                            suffix.push_str(&format!("-{state}"));
+                        }
+                        let file = format!(
+                            "native-{}-{lane}-{theme_name}-{}{suffix}.png",
+                            args.component, width as u32
+                        );
+                        write_png(&dir.join(&file), width as u32, height as u32, &pixels)?;
+                        println!("wrote {}", dir.join(&file).display());
+                        let observation = match observed.as_ref().and_then(|o| o.via.zip(o.focused))
+                        {
+                            Some((via, (role, _))) => format!(
+                                "\"stateObserved\":true,\"observedVia\":{},\"focusedRole\":{}",
+                                json_str(via),
+                                json_str(role)
+                            ),
+                            None => "\"stateObserved\":true".to_string(),
+                        };
+                        captures.push(format!(
+                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":{},{},\"direction\":{},\"requestedDirection\":{},\"groupWidth\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
                     json_str(&file), json_str(theme_name), width as u32, height as u32,
+                    json_str(state), observation,
                     json_str(resolved), json_str(dir_name), group_width,
                     json_str(lane), json_str(if cfg!(debug_assertions) { "dev" } else { "release" }), json_str(font), json_str(&info.name),
                     json_str(&format!("{:?}", info.backend)),
                     json_str(&format!("{:?}", info.device_type)), layout
                 ));
+                    }
                 }
             }
         }
