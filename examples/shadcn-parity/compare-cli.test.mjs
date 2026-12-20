@@ -304,3 +304,32 @@ test('offline verification: both directions of the font-mode contract', () => {
   // The label must agree with the declared mode.
   assert.ok(problemsFor({ manifest: { font: { mode: 'pin-faithful-latin' } } }).length > 0);
 });
+
+// #1208: release mode fails a component without a measurement; discovery does not.
+test('release mode on a component without a measurement exits 1 and names it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-release-'));
+  try {
+    const path = join(dir, 'chart.json');
+    const r = run('--mode', 'release', '--component', 'chart', '--report', path);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /chart/);
+    const report = JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(report.run.outcome, 'release-unmeasured');
+    assert.equal(report.run.exitCode, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('discovery mode (explicit or default) on the same input still exits 0', () => {
+  for (const extra of [[], ['--mode', 'discovery']]) {
+    const r = run(...extra, '--component', 'chart');
+    assert.equal(r.status, 0);
+  }
+});
+
+test('an unknown --mode exits 2', () => {
+  const r = run('--mode', 'bogus', '--component', 'chart');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--mode must be one of/);
+});

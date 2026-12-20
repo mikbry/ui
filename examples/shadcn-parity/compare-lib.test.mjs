@@ -1433,3 +1433,26 @@ test('the font audit requires all selected input-group targets, including one ab
     }
   }
 });
+
+// #1208: release mode fails on a component without a measurement.
+import { unverifiedOutcome, componentsWithoutMeasurements, RUN_MODES } from './compare-lib.mjs';
+
+test('release mode fails an unmeasured component and names it; discovery keeps exit 0', () => {
+  const r = unverifiedOutcome('release', 'chart');
+  assert.equal(r.exitCode, 1);
+  assert.notEqual(r.outcome, 'unverified-only');
+  assert.match(r.message, /chart/);
+  const d = unverifiedOutcome('discovery', 'chart');
+  assert.equal(d.exitCode, 0);
+  assert.equal(d.outcome, 'unverified-only');
+  assert.deepEqual(RUN_MODES, ['discovery', 'release']);
+});
+
+test('componentsWithoutMeasurements names components with no captured values on both sides', () => {
+  const targets = [{ name: 'button-a', component: 'button' }, { name: 'field-x', component: 'field' }];
+  const reports = {
+    c1: { mikui: { 'button-a': { fontSize: '1px' }, 'field-x': {} }, shadcn: { 'button-a': { fontSize: '1px' }, 'field-x': { fontSize: '1px' } } },
+  };
+  assert.deepEqual(componentsWithoutMeasurements(reports, targets), ['field']);
+  assert.deepEqual(componentsWithoutMeasurements(reports, [targets[0]]), []);
+});
