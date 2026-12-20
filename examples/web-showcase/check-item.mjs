@@ -130,11 +130,17 @@ export async function checkItem({ evaluate, send, origin }) {
       rows[0].querySelector('[data-slot=item-content]').getBoundingClientRect().bottom`);
     assert.equal(stacked, width < 768);
   }
+  // The status updates after the click is handled; wait for it (bounded), then compare.
+  const reportAfterClick = async expected => {
+    const until = Date.now() + 2000;
+    while (await evaluate('report()') !== expected && Date.now() < until) await delay(25);
+    return evaluate('report()');
+  };
   await click('buttons[1]');
   await click('rows[1]');
-  assert.equal(await evaluate('report()'), 'Refresh (2)');
+  assert.equal(await reportAfterClick('Refresh (2)'), 'Refresh (2)');
   await click('buttons[0]');
-  assert.equal(await evaluate('report()'), 'Open (3)');
+  assert.equal(await reportAfterClick('Open (3)'), 'Open (3)');
   assert.deepEqual(await evaluate('trusted'), [true, true, true]);
 
   // A fresh fragment load must reach Item even as the other previews mount.
