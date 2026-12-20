@@ -8,7 +8,7 @@ use mikui_vector::VectorPathKey;
 use super::{
     encode_path, pad_one, storage_buffer, GpuBand, GpuCurve, GpuGlyph, GpuViewport, LineCap,
     LineJoin, PathPaint, PlacedSlugGlyph, PlacedStroke, PlacedVectorPath, SlugGlyph, Stroke,
-    VectorPath,
+    VectorPath, TEXT_COVERAGE_FLAG,
 };
 use crate::gradient::MappedGradient;
 
@@ -112,12 +112,13 @@ impl GeometryCache {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         dpr: f32,
+        text: bool,
         placements: impl Clone + Iterator<Item = (&'a PlacedSlugGlyph, Option<&'a GlyphPaint<'a>>)>,
     ) -> Option<UploadedBatch> {
         // Pack only missing streams against the current arena. Repack from
         // zero on overflow so all offsets belong to the same generation,
         // including the fallback when the new working set cannot fit.
-        let mut batch = Batch::pack(placements.clone(), dpr, self.arena.as_ref());
+        let mut batch = Batch::pack(placements.clone(), dpr, text, self.arena.as_ref());
         if batch.glyphs.is_empty() {
             return None;
         }
@@ -140,7 +141,7 @@ impl GeometryCache {
         let paint_in_indices = !batch.paint.is_empty()
             && frame_bytes(&batch.glyphs, &batch.paint) as u64 > binding_limit;
         if (replace || paint_in_indices) && self.arena.is_some() {
-            batch = Batch::pack(placements, dpr, None);
+            batch = Batch::pack(placements, dpr, text, None);
             start = GeometrySize::default();
         }
 
@@ -420,6 +421,7 @@ impl Batch {
     pub fn pack<'a>(
         placements: impl Iterator<Item = (&'a PlacedSlugGlyph, Option<&'a GlyphPaint<'a>>)>,
         dpr: f32,
+        text: bool,
         arena: Option<&Arena>,
     ) -> Self {
         let mut batch = Self::default();
@@ -431,6 +433,9 @@ impl Batch {
             }
             let glyph_start = batch.geometry_start(&glyph.blob, arena, start);
             let mut instance = GpuGlyph::new(glyph, dpr, glyph_start);
+            if text {
+                instance.fill_rule |= TEXT_COVERAGE_FLAG;
+            }
             match paint {
                 Some(GlyphPaint::Gradient(gradient)) => {
                     instance.gradient_base = gradient.pack(&mut batch.paint);

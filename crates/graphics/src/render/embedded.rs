@@ -219,22 +219,25 @@ impl ColorSpaceEntryPoints for EmbeddedColorSpace {
     /// color is already linear and the target either auto-encodes on write
     /// or is itself a linear store); `fs_slug_encode_srgb` applies the same
     /// manual OETF `fs_ui_triangles_encode_srgb` does, for the one UNORM-
-    /// target case that needs it.
+    /// target case that needs it. The linear entry point is `fs_slug_text`,
+    /// which also reshapes text coverage for the linear-light blend
+    /// (`mikui_color::text_coverage_for_linear_blend`); the encoded one blends
+    /// on sRGB channels already, so it draws raw coverage.
     #[cfg(feature = "slug")]
     fn slug_fragment_entry_point(self) -> &'static str {
         match self {
-            EmbeddedColorSpace::Linear => "fs_slug",
+            EmbeddedColorSpace::Linear => "fs_slug_text",
             EmbeddedColorSpace::EncodedUnorm => "fs_slug_encode_srgb",
         }
     }
 
     /// #511: the [`Self::slug_fragment_entry_point`] counterpart that also
     /// reads the `ScrollArea` clip-mask uniform — see `slug.wgsl`'s own
-    /// `fs_slug_clip_masked` / `fs_slug_encode_srgb_clip_masked`.
+    /// `fs_slug_text_clip_masked` / `fs_slug_encode_srgb_clip_masked`.
     #[cfg(feature = "slug")]
     fn slug_clip_masked_fragment_entry_point(self) -> &'static str {
         match self {
-            EmbeddedColorSpace::Linear => "fs_slug_clip_masked",
+            EmbeddedColorSpace::Linear => "fs_slug_text_clip_masked",
             EmbeddedColorSpace::EncodedUnorm => "fs_slug_encode_srgb_clip_masked",
         }
     }
