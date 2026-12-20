@@ -20,7 +20,8 @@
 //! # Text format
 //!
 //! The first line is `# <page> <width>x<height>@<scale>`. Each node line is
-//! `<role> "<name>"` followed by optional fields, in this order:
+//! `<role> "<name>"` (`<role> -` when the node has no name at all, `""` when
+//! the name is present but empty) followed by optional fields, in this order:
 //! `desc="..."`, `disabled`, `focus=<n>` (focus order), `labelled-by=#<i>`,
 //! `described-by=#<i>,#<j>`, `invalid`, `required`, `range=<min>..<max>@<value>`
 //! (`@-` when indeterminate), `actions=[press]`. `#<i>` is the pre-order index
@@ -87,7 +88,12 @@ fn line(
     node: &AccessNode,
 ) -> String {
     let mut s = format!("{:?}", node.role);
-    let _ = write!(s, " \"{}\"", escape(node.name.as_deref().unwrap_or("")));
+    match node.name.as_deref() {
+        Some(name) => {
+            let _ = write!(s, " \"{}\"", escape(name));
+        }
+        None => s.push_str(" -"),
+    }
     if let Some(description) = &node.description {
         let _ = write!(s, " desc=\"{}\"", escape(description));
     }
@@ -138,6 +144,20 @@ fn line(
     s
 }
 
+/// Lay out `app` offscreen at the fixed viewport and project its tree.
+fn app_tree(app: mikui_graphics::WgpuApp) -> AccessTree {
+    let app = Rc::new(RefCell::new(app));
+    let (_, snapshot) = mikui_graphics::WgpuApp::update_owner_frame(
+        &app,
+        || {},
+        || app.borrow_mut().set_surface_size(WIDTH, HEIGHT, 1.0),
+    );
+    let app = app.borrow();
+    let core: &Rc<RefCell<CoreMikui>> = app.core().unwrap();
+    let core = core.borrow();
+    mikui_a11y::compute_accessibility_tree(core.tree(), &snapshot.unwrap().layout)
+}
+
 /// The page as `main` builds it: the page inside the sidebar app.
 fn page_tree(args: &[&str]) -> AccessTree {
     let page = super::showcase_page(args.iter().map(|a| (*a).to_owned()));
@@ -151,16 +171,7 @@ fn page_tree(args: &[&str]) -> AccessTree {
             .with_slug_font_weights(text, regular, Some(bold), Some(medium))
             .unwrap()
     };
-    let app = Rc::new(RefCell::new(showcase.into_app()));
-    let (_, snapshot) = mikui_graphics::WgpuApp::update_owner_frame(
-        &app,
-        || {},
-        || app.borrow_mut().set_surface_size(WIDTH, HEIGHT, 1.0),
-    );
-    let app = app.borrow();
-    let core: &Rc<RefCell<CoreMikui>> = app.core().unwrap();
-    let core = core.borrow();
-    mikui_a11y::compute_accessibility_tree(core.tree(), &snapshot.unwrap().layout)
+    app_tree(showcase.into_app())
 }
 
 fn snapshot_path(name: &str) -> PathBuf {
@@ -253,14 +264,21 @@ fn compare(name: &str, expected: Option<&str>, actual: &str) -> Result<(), Strin
 }
 
 fn check(name: &str, args: &[&str]) {
-    let actual = render(name, &page_tree(args));
+    check_tree(name, &page_tree(args));
+}
+
+fn check_tree(name: &str, tree: &AccessTree) {
+    let actual = render(name, tree);
     let path = snapshot_path(name);
     if std::env::var_os(UPDATE_VAR).is_some_and(|v| v == "1") {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &actual).unwrap();
         return;
     }
-    let expected = std::fs::read_to_string(&path).ok();
+    // A checkout with CRLF line endings must compare equal.
+    let expected = std::fs::read_to_string(&path)
+        .ok()
+        .map(|text| text.replace("\r\n", "\n"));
     if let Err(message) = compare(name, expected.as_deref(), &actual) {
         panic!("{message}");
     }
@@ -276,6 +294,13 @@ fn popover_page_matches_snapshot() {
     check("popover", &["--popover"]);
 }
 
+#[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
+#[test]
+fn navigation_menu_page_matches_snapshot() {
+    let app = super::navigation_menu::preview_app().unwrap();
+    check_tree("navigation-menu", &app_tree(app));
+}
+
 #[test]
 fn render_is_deterministic_and_escapes_one_line_per_node() {
     let access = page_tree(&["--popover"]);
@@ -287,34 +312,51 @@ fn render_is_deterministic_and_escapes_one_line_per_node() {
 
 #[test]
 fn a_changed_role_or_name_is_reported_as_a_readable_diff() {
-    let text = render("popover", &page_tree(&["--popover"]));
-    let line = text
-        .lines()
-        .find(|l| l.contains("\"Open popover\""))
-        .expect("popover trigger present");
+    let text = "# page 1280x720@1\nGeneric \"\"\n  Button \"Open\" focus=0 actions=[press]\n  Label \"Done\"\n";
 
-    let renamed = text.replace("\"Open popover\"", "\"Open popovers\"");
-    let message = compare("popover", Some(&text), &renamed).unwrap_err();
+    let renamed = text.replace("\"Open\"", "\"Opened\"");
+    let message = compare("page", Some(text), &renamed).unwrap_err();
     let minus = message.lines().find(|l| l.starts_with('-')).unwrap();
     let plus = message.lines().find(|l| l.starts_with('+')).unwrap();
-    assert!(minus.ends_with(line.trim_start()), "{message}");
-    assert!(plus.contains("\"Open popovers\""), "{message}");
+    assert!(
+        minus.ends_with("Button \"Open\" focus=0 actions=[press]"),
+        "{message}"
+    );
+    assert!(
+        plus.ends_with("Button \"Opened\" focus=0 actions=[press]"),
+        "{message}"
+    );
     assert!(message.contains(UPDATE_VAR));
 
-    let role = line.trim_start().split(' ').next().unwrap();
-    let rerole = text.replacen(role, "Link", 1);
-    let rerole = if rerole == text {
-        text.replacen(role, "Generic", 1)
-    } else {
-        rerole
-    };
-    let message = compare("popover", Some(&text), &rerole).unwrap_err();
-    assert!(message.lines().any(|l| l.starts_with('-')), "{message}");
-    assert!(message.lines().any(|l| l.starts_with('+')), "{message}");
+    let rerole = text.replace("Button", "Link");
+    let message = compare("page", Some(text), &rerole).unwrap_err();
+    let minus = message.lines().find(|l| l.starts_with('-')).unwrap();
+    let plus = message.lines().find(|l| l.starts_with('+')).unwrap();
+    assert!(minus.contains("Button \"Open\""), "{message}");
+    assert!(plus.contains("Link \"Open\""), "{message}");
 }
 
 #[test]
 fn missing_snapshot_and_identical_text_are_distinguished() {
     assert!(compare("x", Some("a\n"), "a\n").is_ok());
     assert!(compare("x", None, "a\n").unwrap_err().contains("missing"));
+}
+
+#[test]
+fn a_changed_role_or_name_in_a_page_fails_its_snapshot() {
+    let text = render("popover", &page_tree(&["--popover"]));
+    let line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("Button \""))
+        .expect("the page has a button");
+    let renamed_line = line.replacen("Button \"", "Button \"Renamed ", 1);
+    let rerole_line = line.replacen("Button", "Link", 1);
+    for changed_line in [renamed_line, rerole_line] {
+        let changed = text.replacen(line, &changed_line, 1);
+        let message = compare("popover", Some(&changed), &text).unwrap_err();
+        let minus = message.lines().find(|l| l.starts_with('-')).unwrap();
+        let plus = message.lines().find(|l| l.starts_with('+')).unwrap();
+        assert!(minus.ends_with(changed_line.as_str()), "{message}");
+        assert!(plus.ends_with(line), "{message}");
+    }
 }

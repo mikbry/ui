@@ -1,35 +1,35 @@
 # default 1280x720@1
-Generic ""
-  Generic ""
-    Generic ""
+Generic -
+  Generic -
+    Generic -
       Heading(3) "Navigation"
-    ScrollView "" focus=0
-      Generic ""
-  Generic ""
-    Generic ""
+    ScrollView - focus=0
+      Generic -
+  Generic -
+    Generic -
       Button "Hide sidebar" focus=1 actions=[press]
-    Generic ""
-      ScrollView "" focus=2
-        Generic ""
-          Group ""
-            Generic ""
+    Generic -
+      ScrollView - focus=2
+        Generic -
+          Group -
+            Generic -
               StaticText "Team members"
               StaticText "Invite teammates to collaborate."
             StaticText "3 members · 2 pending invites"
-            Generic ""
+            Generic -
               Button "Cancel"
               Button "Invite"
-          Generic ""
+          Generic -
             Button "Default"
             Button "Outline"
             Button "Disabled" disabled
             Button "Keyboard focus" focus=3 actions=[press]
-          Generic ""
+          Generic -
             TextField "Email" focus=4
-            TextField "" disabled
+            TextField - disabled
             TextField "Email" focus=5
             TextField "Keyboard focus" focus=6
-          ScrollView "" focus=7
+          ScrollView - focus=7
             StaticText "Item 01"
             StaticText "Item 02"
             StaticText "Item 03"
@@ -40,123 +40,123 @@ Generic ""
             StaticText "Item 08"
             StaticText "Item 09"
             StaticText "Item 10"
-          Generic ""
-            Generic ""
-            Generic ""
-            Generic ""
-            Generic ""
-            Generic ""
-            Generic ""
-          Generic ""
-            Generic ""
-            Generic ""
-            Generic ""
-          Generic ""
-            Slider "" focus=8
-            Slider "" disabled
-          Generic ""
-            Generic ""
-            Generic ""
-          Generic ""
+          Generic -
+            Generic -
+            Generic -
+            Generic -
+            Generic -
+            Generic -
+            Generic -
+          Generic -
+            Generic -
+            Generic -
+            Generic -
+          Generic -
+            Slider - focus=8
+            Slider - disabled
+          Generic -
+            Generic -
+            Generic -
+          Generic -
             Button "Dropdown"
             Button "Select an option"
             Button "Search options"
-          Table ""
-            RowGroup ""
-              Row ""
-                ColumnHeader ""
+          Table -
+            RowGroup -
+              Row -
+                ColumnHeader -
                   StaticText "Name"
-                ColumnHeader ""
+                ColumnHeader -
                   StaticText "Status"
-                ColumnHeader ""
+                ColumnHeader -
                   StaticText "Role"
-            RowGroup ""
-              Row ""
-                Cell ""
+            RowGroup -
+              Row -
+                Cell -
                   StaticText "Ada Lovelace"
-                Cell ""
+                Cell -
                   StaticText "Active"
-                Cell ""
+                Cell -
                   StaticText "Admin"
-              Row ""
-                Cell ""
+              Row -
+                Cell -
                   StaticText "Grace Hopper"
-                Cell ""
+                Cell -
                   StaticText "Invited"
-                Cell ""
+                Cell -
                   StaticText "Member"
-              Row ""
-                Cell ""
+              Row -
+                Cell -
                   StaticText "Alan Turing"
-                Cell ""
+                Cell -
                   StaticText "Active"
-                Cell ""
+                Cell -
                   StaticText "Member"
-            RowGroup ""
-              Row ""
-                Cell ""
+            RowGroup -
+              Row -
+                Cell -
                   StaticText "Total"
-                Cell ""
-                  StaticText ""
-                Cell ""
+                Cell -
+                  StaticText -
+                Cell -
                   StaticText "3 members"
-          Generic ""
-            Checkbox(Unchecked) "" focus=9 actions=[press]
-            Checkbox(Checked) "" focus=10 actions=[press]
-            Checkbox(Mixed) "" focus=11 actions=[press]
-            Checkbox(Unchecked) "" disabled
-          Generic ""
-            RadioGroup "" focus=12
-            RadioGroup "" disabled
-          Generic ""
-            Generic ""
-          Generic ""
+          Generic -
+            Checkbox(Unchecked) - focus=9 actions=[press]
+            Checkbox(Checked) - focus=10 actions=[press]
+            Checkbox(Mixed) - focus=11 actions=[press]
+            Checkbox(Unchecked) - disabled
+          Generic -
+            RadioGroup - focus=12
+            RadioGroup - disabled
+          Generic -
+            Generic -
+          Generic -
             StaticText "Email"
             StaticText "Username"
-          Generic ""
-            Textarea "" focus=13
+          Generic -
+            Textarea - focus=13
             Textarea "Type your message here." focus=14
-            Textarea "" disabled
-          Generic ""
-            Generic ""
-              Generic ""
-              Generic ""
+            Textarea - disabled
+          Generic -
+            Generic -
+              Generic -
+              Generic -
                 StaticText "Make changes to your account here."
-            Generic ""
-              Generic ""
-              Generic ""
+            Generic -
+              Generic -
+              Generic -
                 StaticText "Make changes to your account here."
-          Generic ""
-            ComboBox "" focus=15
-            ComboBox "" disabled
-          Generic ""
-            Generic ""
-            Generic ""
-          Generic ""
-            Generic ""
-            Generic ""
-          Generic ""
-            Generic ""
-          Generic ""
-            Generic ""
+          Generic -
+            ComboBox - focus=15
+            ComboBox - disabled
+          Generic -
+            Generic -
+            Generic -
+          Generic -
+            Generic -
+            Generic -
+          Generic -
+            Generic -
+          Generic -
+            Generic -
               StaticText "CN"
-            Generic ""
+            Generic -
               StaticText "JD"
-          Generic ""
-            Generic ""
-              Generic ""
-              Generic ""
+          Generic -
+            Generic -
+              Generic -
+              Generic -
                 StaticText "Yes. Free to use for personal and commercial projects."
-            Generic ""
-              Generic ""
-          Generic ""
-            Generic ""
-              Generic ""
-              Generic ""
+            Generic -
+              Generic -
+          Generic -
+            Generic -
+              Generic -
+              Generic -
                 StaticText "Yes, it comes with default styles."
-              Generic ""
-          Generic ""
-            Generic ""
+              Generic -
+          Generic -
+            Generic -
               Button "< Previous"
               Button "1"
               StaticText "..."
@@ -166,60 +166,60 @@ Generic ""
               StaticText "..."
               Button "20"
               Button "Next >"
-          Generic ""
-            Generic ""
-          Generic ""
-            Generic ""
-              Generic ""
+          Generic -
+            Generic -
+          Generic -
+            Generic -
+              Generic -
               Button "Apple"
               Button "Banana"
               Button "Cherry"
-          Generic ""
-            Generic ""
-              Generic ""
-          Generic ""
-            Generic ""
-              Generic ""
-        ScrollView "" focus=16
-          Generic ""
-        Group ""
-          Generic ""
+          Generic -
+            Generic -
+              Generic -
+          Generic -
+            Generic -
+              Generic -
+        ScrollView - focus=16
+          Generic -
+        Group -
+          Generic -
             Heading(2) "Menubar"
-            Generic ""
-        Generic ""
+            Generic -
+        Generic -
           Heading(2) "Empty"
-          Generic ""
-            Generic ""
-              Generic ""
+          Generic -
+            Generic -
+              Generic -
                 Heading(3) "No results"
                 StaticText "Try a different search."
-            Generic ""
-              Generic ""
-                Generic ""
+            Generic -
+              Generic -
+                Generic -
                 Heading(3) "No mentions"
                 StaticText "Mentions will appear here."
-            Generic ""
-              Generic ""
+            Generic -
+              Generic -
                 Heading(3) "No projects"
                 StaticText "Create or import a project."
-              Generic ""
+              Generic -
                 StaticText "Personal workspace"
-                Generic ""
+                Generic -
                   Button "New project" focus=17 actions=[press]
                   Button "Import" focus=18 actions=[press]
-        Generic ""
+        Generic -
           StaticText "Progress"
-          Generic ""
-            Generic ""
+          Generic -
+            Generic -
               StaticText "Upload (60%)"
               ProgressBar "Upload" desc="60%"
-            Generic ""
+            Generic -
               StaticText "Processing"
               ProgressBar "Processing" desc="In progress"
-            Generic ""
+            Generic -
               StaticText "Download (paused at 40%)"
               ProgressBar "Download" desc="40%" disabled
-        Generic ""
+        Generic -
           Group "History"
             Button "Undo" focus=19 actions=[press]
             Button "Redo" disabled
@@ -229,26 +229,26 @@ Generic ""
             Button "Zoom out" focus=22 actions=[press]
           Group "Delivery"
             Button "Send" focus=23 actions=[press]
-            Generic ""
+            Generic -
             Button "Schedule" focus=24 actions=[press]
-        Group ""
-          Generic ""
+        Group -
+          Generic -
             Heading(2) "Popover"
-            Generic ""
+            Generic -
               Button "Open popover" focus=25 actions=[press]
-        Group ""
+        Group -
           Heading(2) "Context Menu"
-          Generic ""
-            Generic ""
-              Generic ""
+          Generic -
+            Generic -
+              Generic -
             StaticText "Right-click or Shift+F10"
-        Generic ""
+        Generic -
           StaticText "Toggle"
-          Generic ""
+          Generic -
             ToggleButton(false) "Bold" focus=26 actions=[press]
             ToggleButton(true) "Italic" disabled
           StaticText "Toggle Group"
-          Generic ""
+          Generic -
             StaticText "Single"
             Group "Alignment"
               Radio(true) "Align left" focus=27 actions=[press]
@@ -259,77 +259,77 @@ Generic ""
               ToggleButton(true) "Bold" focus=29 actions=[press]
               ToggleButton(false) "Italic" focus=30 actions=[press]
               ToggleButton(false) "Underline" focus=31 actions=[press]
-        Generic ""
+        Generic -
           StaticText "Conversation"
-          Generic ""
-            Generic ""
-              Generic ""
+          Generic -
+            Generic -
+              Generic -
                 StaticText "Today"
-              Generic ""
+              Generic -
                 StaticText "AL"
-                Generic ""
+                Generic -
                   StaticText "Alex Lee"
-                  Generic ""
-                    Generic ""
+                  Generic -
+                    Generic -
                       StaticText "Can you review the route?"
-                    Generic ""
+                    Generic -
                       StaticText "I marked the stops near the river."
                       StaticText "+1"
-                  Generic ""
-                    Generic ""
-                      Generic ""
+                  Generic -
+                    Generic -
+                      Generic -
                         Image "PDF"
-                      Generic ""
+                      Generic -
                         StaticText "Route.pdf"
                         StaticText "2 pages"
                       Button "Open Route.pdf" focus=32 actions=[press]
-                      Generic ""
+                      Generic -
                         Button "Save" focus=33 actions=[press]
-                    Generic ""
-                      Image ""
-                      Generic ""
+                    Generic -
+                      Image -
+                      Generic -
                         StaticText "Swatches.png"
                         StaticText "Processing"
                   StaticText "09:41"
-              Generic ""
+              Generic -
                 StaticText "ME"
-                Generic ""
+                Generic -
                   StaticText "You"
-                  Generic ""
+                  Generic -
                     StaticText "Yes, I can take a look."
-                  Generic ""
+                  Generic -
                     StaticText "Is the last stop by the bridge?"
                   StaticText "09:42 · Read"
-              Generic ""
+              Generic -
                 StaticText "New messages"
-              Generic ""
-                Generic ""
+              Generic -
+                Generic -
                   StaticText "Alex Lee"
-                  Generic ""
+                  Generic -
                     StaticText "Yes. Here is the full stop name."
-                  Generic ""
+                  Generic -
                     StaticText "Rivière–東京–PontdesArts–PromenadedesQuais–PasserelleduParc"
                     StaticText "2 votes"
-                  Generic ""
-                    Generic ""
-                      Generic ""
+                  Generic -
+                    Generic -
+                      Generic -
                         StaticText "Stops.csv"
                         StaticText "Waiting"
-                    Generic ""
-                      Generic ""
+                    Generic -
+                      Generic -
                         StaticText "Map.png"
                         StaticText "Uploading"
-                    Generic ""
-                      Generic ""
+                    Generic -
+                      Generic -
                         Image "Error"
-                      Generic ""
+                      Generic -
                         StaticText "Notes.txt"
                         StaticText "Unavailable"
-                      Generic ""
+                      Generic -
                         Button "Retry" disabled
-                  Generic ""
+                  Generic -
                     StaticText "The notes could not be shared."
-              Generic ""
+              Generic -
                 StaticText "End of conversation"
-      Generic ""
+      Generic -
         Button "Toggle theme" focus=34 actions=[press]
