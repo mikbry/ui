@@ -44,7 +44,8 @@ impl ApplicationHandler for Preview {
     }
 }
 
-pub(super) fn run() -> Result<(), Box<dyn Error>> {
+/// The navigation-menu preview app, built but not yet shown in a window.
+pub(super) fn preview_app() -> Result<WgpuApp, Box<dyn Error>> {
     let mut core = Core::new();
     let tree = core.tree_mut();
     let page = tree.push_view(tree.root(), "flex flex-col p-4 gap-3")?;
@@ -89,6 +90,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             }
         },
     )?;
+    Ok(app)
+}
+
+pub(super) fn run() -> Result<(), Box<dyn Error>> {
+    let mut app = preview_app()?;
     if std::env::var_os("HEADLESS").is_some() {
         assert!(app.update_frame());
         assert_eq!(app.hit_test_entries().len(), 3);
