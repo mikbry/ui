@@ -1,4 +1,4 @@
-use mikui_vector2d_svg::{Color, Gradient, GradientKind, Paint, Shape, Stop};
+use mikui_svg::{Color, Gradient, GradientKind, Paint, Shape, Stop};
 
 use crate::{PathPaint, PlacedStroke, PlacedVectorPath, Stroke, VectorPath};
 
@@ -217,7 +217,7 @@ fn gradient_mapping(
 mod tests {
     use super::*;
     use crate::{pack_path_paints, PathCommand, Vec2};
-    use mikui_vector2d_svg::parse_svg;
+    use mikui_svg::parse_svg;
 
     fn sample_mapping(gradient: &PlacedGradientPath, local: Vec2) -> [f32; 2] {
         let p = gradient.path.transform.transform_point(local);

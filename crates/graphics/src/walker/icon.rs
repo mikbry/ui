@@ -65,12 +65,12 @@ struct ParsedIcon {
 
 #[cfg(feature = "slug")]
 fn parse_icon(source: &str) -> Option<ParsedIcon> {
-    use mikui_vector2d_svg::Paint;
+    use mikui_svg::Paint;
 
     #[cfg(test)]
     PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-    let document = mikui_vector2d_svg::parse_svg(source).ok()?;
+    let document = mikui_svg::parse_svg(source).ok()?;
     let view_box = match (document.view_box, document.width, document.height) {
         (Some(v), _, _) => (v.min_x, v.min_y, v.width, v.height),
         (None, Some(w), Some(h)) => (0.0, 0.0, w, h),

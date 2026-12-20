@@ -1,5 +1,5 @@
 [package]
-name = "mikui-vector2d-svg"
+name = "mikui-svg"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

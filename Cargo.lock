@@ -3117,8 +3117,8 @@ dependencies = [
  "mikui-a11y",
  "mikui-layout",
  "mikui-runtime",
+ "mikui-svg",
  "mikui-text",
- "mikui-vector2d-svg",
  "png 0.17.16",
  "serde",
  "serde_json",
@@ -3141,9 +3141,9 @@ dependencies = [
  "mikui-native",
  "mikui-runtime",
  "mikui-style",
+ "mikui-svg",
  "mikui-text",
  "mikui-vector2d",
- "mikui-vector2d-svg",
  "mikui-vector2d-wgpu",
  "objc2-quartz-core 0.3.2",
  "png 0.17.16",
@@ -3203,6 +3203,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mikui-svg"
+version = "0.10.0"
+dependencies = [
+ "mikui-vector2d",
+ "roxmltree",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "mikui-text"
 version = "0.10.0"
 dependencies = [
@@ -3220,22 +3229,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "mikui-vector2d-svg"
-version = "0.10.0"
-dependencies = [
- "mikui-vector2d",
- "roxmltree",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "mikui-vector2d-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
  "mikui-color",
+ "mikui-svg",
  "mikui-vector2d",
- "mikui-vector2d-svg",
  "wgpu",
 ]
 
@@ -3251,9 +3251,9 @@ dependencies = [
  "mikui-layout",
  "mikui-runtime",
  "mikui-style",
+ "mikui-svg",
  "mikui-text",
  "mikui-vector2d",
- "mikui-vector2d-svg",
  "serde_json",
  "thiserror 1.0.69",
  "wasm-bindgen",
@@ -5096,8 +5096,8 @@ name = "vector-showcase"
 version = "0.10.0"
 dependencies = [
  "mikui-graphics",
+ "mikui-svg",
  "mikui-vector2d",
- "mikui-vector2d-svg",
  "mikui-vector2d-wgpu",
  "wgpu",
  "winit",

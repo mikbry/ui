@@ -2,7 +2,7 @@
 //! inline `<svg>` of `<path>` elements.
 //!
 //! **The author's source string never reaches an HTML or XML parser in the
-//! browser.** The source is parsed in Rust by `mikui-vector2d-svg`, which
+//! browser.** The source is parsed in Rust by `mikui-svg`, which
 //! rejects everything outside its subset, and the `<svg>` is then built with
 //! `createElementNS` from the parsed shapes: only `<path>` elements, and only
 //! the attributes written below (`d`, `fill`, `fill-opacity`, `fill-rule`,
@@ -23,8 +23,8 @@
 //! from assistive technology, so the wrapper is the only node exposed.
 
 use mikui_runtime::{ColorRole, IconColor, IconLabel, IconProps, Node};
+use mikui_svg::{Document as SvgDocument, Paint};
 use mikui_vector2d::{FillRule, LineCap, LineJoin, PathCommand, VectorPath};
-use mikui_vector2d_svg::{Document as SvgDocument, Paint};
 use wasm_bindgen::JsValue;
 use web_sys::{Document, Element};
 
@@ -76,7 +76,7 @@ pub(super) fn render_icon(
             wrapper.set_attribute("aria-label", name)?;
         }
     }
-    if let Ok(parsed) = mikui_vector2d_svg::parse_svg(&icon.source) {
+    if let Ok(parsed) = mikui_svg::parse_svg(&icon.source) {
         let svg = build_svg(document, icon.size, &parsed)?;
         wrapper.append_child(&svg)?;
     }
@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn path_data_returns_to_the_sources_own_y_down_space() {
-        let parsed = mikui_vector2d_svg::parse_svg(
+        let parsed = mikui_svg::parse_svg(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 6 9 17l-5-5"/></svg>"#,
         )
         .unwrap();
