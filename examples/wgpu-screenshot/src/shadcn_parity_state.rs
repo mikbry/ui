@@ -83,25 +83,28 @@ fn build_app(config: &Config) -> Result<WgpuApp, String> {
     Ok(app)
 }
 
-/// How far (logical px) a ring primitive's rect may fall short of the
-/// field's rect on any side and still count as enclosing it.
-const RING_SLACK_PX: f32 = 2.0;
+/// How far (logical px) the focus halo must reach beyond the field's rect on
+/// every side: the halo is drawn outside the field, so a border-colour change
+/// on the field's own rect never counts as the ring.
+const HALO_OUTSET_PX: f32 = 1.0;
 
 /// The fixture's documented focus target for the Input row: the field the
 /// browser capture focuses (`?focus=input`).
 const FOCUS_TARGET_CLASS: &str = "parity-input-focus-target";
 
-/// Whether `outer` covers `inner`, within [`RING_SLACK_PX`] on every side.
+/// Whether `outer` reaches at least [`HALO_OUTSET_PX`] beyond `inner` on
+/// every side.
 fn encloses(outer: Rect, inner: Rect) -> bool {
-    outer.origin.x <= inner.origin.x + RING_SLACK_PX
-        && outer.origin.y <= inner.origin.y + RING_SLACK_PX
-        && outer.origin.x + outer.size.width >= inner.origin.x + inner.size.width - RING_SLACK_PX
-        && outer.origin.y + outer.size.height >= inner.origin.y + inner.size.height - RING_SLACK_PX
+    outer.origin.x <= inner.origin.x - HALO_OUTSET_PX
+        && outer.origin.y <= inner.origin.y - HALO_OUTSET_PX
+        && outer.origin.x + outer.size.width >= inner.origin.x + inner.size.width + HALO_OUTSET_PX
+        && outer.origin.y + outer.size.height >= inner.origin.y + inner.size.height + HALO_OUTSET_PX
 }
 
-/// A visible ring, border or shadow drawn around (not inside) `field`: a
-/// stroked quad or a shadow whose rect encloses the field's. A caret or any
-/// other mark inside the field is smaller than it and never matches.
+/// A visible focus halo drawn around `field`: a stroked quad or a shadow
+/// whose rect reaches beyond the field's on every side. A caret, a mark
+/// inside the field or a border-colour change on the field's own rect never
+/// matches.
 fn is_ring_around(primitive: &Primitive, field: Rect) -> bool {
     match primitive {
         Primitive::Quad(quad) => {
@@ -114,8 +117,8 @@ fn is_ring_around(primitive: &Primitive, field: Rect) -> bool {
     }
 }
 
-/// Whether the focused frame paints a ring around `field` that the idle
-/// frame does not have (the focus-visible ring or the border switch).
+/// Whether the focused frame paints a halo around `field` that the idle
+/// frame does not have.
 fn ring_appears(idle: &Scene, focused: &Scene, field: Rect) -> bool {
     focused
         .primitives
@@ -386,6 +389,10 @@ mod tests {
             &scene(vec![border.clone(), faded]),
             field
         ));
+        // A border-colour switch on the field's own rect is not the halo.
+        let focused_border = stroked(field, 0.9);
+        assert_ne!(focused_border, border);
+        assert!(!ring_appears(&idle, &scene(vec![focused_border]), field));
         // The outset halo around the field counts.
         let halo = stroked(field.expand(3.0), 0.5);
         assert!(ring_appears(&idle, &scene(vec![border, halo]), field));
