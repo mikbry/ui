@@ -27,6 +27,12 @@
 //! a manual/follow-up step (see `examples/shadcn-parity`'s own
 //! `capture.mjs`/`compare-computed-styles.mjs` pipeline for that half).
 
+// GPU-free state reach/observe logic (#1210); compiled without `offscreen`
+// so its tests run under a plain `cargo test -p wgpu-screenshot`.
+#[allow(dead_code)]
+#[path = "../shadcn_parity_state.rs"]
+mod shadcn_parity_state;
+
 #[cfg(not(feature = "offscreen"))]
 fn main() {
     eprintln!(
@@ -133,8 +139,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// default). Writes one PNG per theme and width plus
 /// `<out-dir>/<component>/manifest.json` (`mikui-parity-native/1`) with
 /// provenance (text lane, font, adapter, backend) and the captured layout
-/// rects. Requested values this binary cannot honour (a focus state,
-/// a scale other than 1) are listed under `unsupported`, never rendered as
+/// rects. States are reached through real input and observed before the
+/// capture (`idle`, and `focus-visible` via keyboard Tab on a headless app, see
+/// `shadcn_parity_state`); any other state fails the run before anything is
+/// written, naming the state. Each capture's `state` is the observed one. A
+/// scale other than 1 is listed under `unsupported`, never rendered as
 /// something else. Direction: the recipe is wrapped in the shared
 /// `DirectionProvider` and each capture's `direction` is read back from the
 /// lowered tree (`requestedDirection` is the flag). The renderer boundary is
@@ -437,10 +446,14 @@ mod component {
         .is_none()
         {
             return Err(format!(
-                "unsupported native component {:?}; supported: input-group",
+                "unsupported native component {:?}; supported: input, input-group",
                 args.component
             )
             .into());
+        }
+        // Fail on an unreachable state before any directory or file is made.
+        for state in &args.states {
+            super::shadcn_parity_state::check_reachable(&args.component, state)?;
         }
         let lane = if cfg!(feature = "slug") {
             "slug"
@@ -456,13 +469,6 @@ mod component {
         std::fs::create_dir_all(&dir)?;
 
         let mut unsupported: Vec<(String, String, String)> = Vec::new();
-        for state in args.states.iter().filter(|s| *s != "idle") {
-            unsupported.push((
-                "state".into(),
-                state.clone(),
-                "only the idle/disabled rows are captured; the walker's focused_node is not wired to the group editor yet".into(),
-            ));
-        }
         for scale in args.scales.iter().filter(|s| *s != "1") {
             unsupported.push((
                 "scale".into(),
@@ -486,8 +492,8 @@ mod component {
             }
         }
 
-        let (text_system, lato, lato_bold, lato_medium) = build_text_system();
-        let text_system = text_system.as_ref();
+        let (text_system_arc, lato, lato_bold, lato_medium) = build_text_system();
+        let text_system = text_system_arc.as_ref();
         let registry = mikui_graphics::WgpuRendererRegistry::with_defaults();
         let empty = std::collections::HashMap::new();
 
@@ -536,36 +542,6 @@ mod component {
                         &empty,
                     );
                     let output = mikui_graphics::walk_app_tree(core.tree(), &registry, &options)?;
-                    let offscreen = mikui_graphics::OffscreenRenderer::with_backends(
-                        wgpu::Backends::PRIMARY,
-                        width as u32,
-                        height as u32,
-                    )?;
-                    let info = offscreen.adapter_info();
-                    let pixels = mikui_graphics::capture_scene_rgba_with_slug_weights(
-                        &offscreen,
-                        &output.scene,
-                        text_system,
-                        lato,
-                        lato_bold,
-                        lato_medium,
-                        Some(backdrop),
-                    )?;
-                    // ltr keeps the original file names; rtl gets a suffix.
-                    let mut suffix = if dir_name == "ltr" {
-                        String::new()
-                    } else {
-                        format!("-{dir_name}")
-                    };
-                    if group_width != 320 {
-                        suffix.push_str(&format!("-gw{group_width}"));
-                    }
-                    let file = format!(
-                        "native-{}-{lane}-{theme_name}-{}{suffix}.png",
-                        args.component, width as u32
-                    );
-                    write_png(&dir.join(&file), width as u32, height as u32, &pixels)?;
-                    println!("wrote {}", dir.join(&file).display());
                     let layout = layout_fields(core.tree(), &output.layouts)
                         .into_iter()
                         .map(|(role, r)| {
@@ -580,14 +556,81 @@ mod component {
                         })
                         .collect::<Vec<_>>()
                         .join(",");
-                    captures.push(format!(
-                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":{},\"requestedDirection\":{},\"groupWidth\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
+                    for state in &args.states {
+                        // idle: the plain walk above; any other state: the
+                        // frame of a headless app that reached it via input.
+                        let observed = if state == "idle" {
+                            None
+                        } else {
+                            Some(super::shadcn_parity_state::reach_and_observe(
+                                &super::shadcn_parity_state::Config {
+                                    component: args.component.clone(),
+                                    direction: dir_value,
+                                    max_w_step: group_width / 4,
+                                    theme: shadcn_parity::theme_for(Some(theme_name)),
+                                    width: width as u32,
+                                    height: height as u32,
+                                    text_system: text_system_arc.clone(),
+                                    font: lato,
+                                    font_bold: lato_bold,
+                                    font_medium: lato_medium,
+                                },
+                                state,
+                            )?)
+                        };
+                        let scene = observed.as_ref().map_or(&output.scene, |o| &o.scene);
+                        let offscreen = mikui_graphics::OffscreenRenderer::with_backends(
+                            wgpu::Backends::PRIMARY,
+                            width as u32,
+                            height as u32,
+                        )?;
+                        let info = offscreen.adapter_info();
+                        let pixels = mikui_graphics::capture_scene_rgba_with_slug_weights(
+                            &offscreen,
+                            scene,
+                            text_system,
+                            lato,
+                            lato_bold,
+                            lato_medium,
+                            Some(backdrop),
+                        )?;
+                        // ltr keeps the original file names; rtl gets a suffix.
+                        let mut suffix = if dir_name == "ltr" {
+                            String::new()
+                        } else {
+                            format!("-{dir_name}")
+                        };
+                        if group_width != 320 {
+                            suffix.push_str(&format!("-gw{group_width}"));
+                        }
+                        if state != "idle" {
+                            suffix.push_str(&format!("-{state}"));
+                        }
+                        let file = format!(
+                            "native-{}-{lane}-{theme_name}-{}{suffix}.png",
+                            args.component, width as u32
+                        );
+                        write_png(&dir.join(&file), width as u32, height as u32, &pixels)?;
+                        println!("wrote {}", dir.join(&file).display());
+                        let observation = match observed.as_ref().and_then(|o| o.via.zip(o.focused))
+                        {
+                            Some((via, (role, _))) => format!(
+                                "\"stateObserved\":true,\"observedVia\":{},\"focusedRole\":{}",
+                                json_str(via),
+                                json_str(role)
+                            ),
+                            None => "\"stateObserved\":true".to_string(),
+                        };
+                        captures.push(format!(
+                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":{},{},\"direction\":{},\"requestedDirection\":{},\"groupWidth\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
                     json_str(&file), json_str(theme_name), width as u32, height as u32,
+                    json_str(state), observation,
                     json_str(resolved), json_str(dir_name), group_width,
                     json_str(lane), json_str(if cfg!(debug_assertions) { "dev" } else { "release" }), json_str(font), json_str(&info.name),
                     json_str(&format!("{:?}", info.backend)),
                     json_str(&format!("{:?}", info.device_type)), layout
                 ));
+                    }
                 }
             }
         }
