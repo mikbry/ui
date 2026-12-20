@@ -363,12 +363,11 @@ fn missing_snapshot_and_identical_text_are_distinguished() {
 #[test]
 fn a_changed_role_or_name_in_a_page_fails_its_snapshot() {
     use mikui_runtime::{NodeKind, TextVariant};
-    let baseline = std::fs::read_to_string(snapshot_path("popover"))
-        .unwrap()
-        .replace("\r\n", "\n");
-    // A button renamed in the page, then a heading made body text (its role
-    // goes from Heading(2) to StaticText).
-    // A button that the baseline shows (some buttons sit in closed overlays).
+    // The unchanged page, rendered fresh: the snapshot file is left to the
+    // page's own test, which may rewrite it under UPDATE_A11Y_SNAPSHOTS.
+    let baseline = render("popover", &page_tree(&["--popover"]));
+    // A shown button renamed in the page (some buttons sit in closed
+    // overlays), then a shown heading of any level made body text.
     let rename = |tree: &mut mikui_runtime::AppTree| {
         let id = tree
             .nodes()
@@ -385,9 +384,14 @@ fn a_changed_role_or_name_in_a_page_fails_its_snapshot() {
     let rerole = |tree: &mut mikui_runtime::AppTree| {
         let id = tree
             .nodes()
-            .find(|node| matches!(&node.kind, NodeKind::Text(text) if text.variant == TextVariant::Heading2))
+            .find(|node| match &node.kind {
+                NodeKind::Text(text) => text.variant.heading_level().is_some_and(|level| {
+                    baseline.contains(&format!("Heading({level}) \"{}\"", escape(&text.content)))
+                }),
+                _ => false,
+            })
             .map(|node| node.id)
-            .expect("the page has a level-2 heading");
+            .expect("the page shows a heading");
         let Some(NodeKind::Text(text)) = tree.get_mut(id).map(|node| &mut node.kind) else {
             unreachable!()
         };
@@ -413,7 +417,7 @@ fn a_changed_role_or_name_in_a_page_fails_its_snapshot() {
     assert!(
         message
             .lines()
-            .any(|l| l.starts_with('-') && l.contains("Heading(2) \"")),
+            .any(|l| l.starts_with('-') && l.contains("Heading(")),
         "{message}"
     );
     assert!(
