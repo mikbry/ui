@@ -1,0 +1,44 @@
+{
+  "commit": "917a5337d",
+  "baseCommit": "origin/main",
+  "note": "The change adds only the capture binary, the document and these files. No rendering code changed.",
+  "adapter": "Apple M4 Max",
+  "backend": "Metal",
+  "deviceType": "IntegratedGpu",
+  "bounds": {
+    "whole": "x=10 y=10 w=120 h=60",
+    "fractional": "x=10.5 y=10.25 w=120.5 h=60.5"
+  },
+  "runs": [
+    {
+      "slug": true,
+      "dir": "slug-on",
+      "command": "cargo run -p wgpu-screenshot --release --features offscreen --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-on",
+      "files": [
+        "clipping-whole.png",
+        "clipping-fractional.png",
+        "borders-whole.png",
+        "borders-fractional.png",
+        "shadows-whole.png",
+        "shadows-fractional.png",
+        "translucent-whole.png",
+        "translucent-fractional.png"
+      ]
+    },
+    {
+      "slug": false,
+      "dir": "slug-off",
+      "command": "cargo run -p wgpu-screenshot --release --no-default-features --features offscreen --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-off",
+      "files": [
+        "clipping-whole.png",
+        "clipping-fractional.png",
+        "borders-whole.png",
+        "borders-fractional.png",
+        "shadows-whole.png",
+        "shadows-fractional.png",
+        "translucent-whole.png",
+        "translucent-fractional.png"
+      ]
+    }
+  ]
+}
