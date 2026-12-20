@@ -576,6 +576,36 @@ export function resolveComponent(id, { targets, planned }) {
   return { status: 'unknown', component: id, supported, planned };
 }
 
+/** #1208: the run modes. `discovery` (default) tolerates a component without a measurement; `release` fails on it. */
+export const RUN_MODES = ['discovery', 'release'];
+
+/**
+ * #1208: what a requested component with no fixture (no measurement) means
+ * for the exit code. Discovery keeps the structured unverified-only report
+ * and exit 0; release fails and names the component.
+ */
+export function unverifiedOutcome(mode, component) {
+  if (mode === 'release') {
+    return { outcome: 'release-unmeasured', exitCode: 1, message: `release mode: component ${JSON.stringify(component)} has no measurement (no fixture targets); refusing to report it as verified` };
+  }
+  return { outcome: 'unverified-only', exitCode: 0, message: `${component}: no fixture targets yet; reported as unverified (no browser run).` };
+}
+
+/**
+ * #1208: the components of `targets` for which no combo captured a non-empty
+ * value set on both the product and reference side (sorted, unique).
+ */
+export function componentsWithoutMeasurements(reports, targets) {
+  const filled = (v) => v != null && typeof v === 'object' && Object.keys(v).length > 0;
+  const measured = new Set();
+  for (const { mikui, shadcn } of Object.values(reports)) {
+    for (const t of targets) {
+      if (filled(mikui?.[t.name]) && filled(shadcn?.[t.name])) measured.add(componentOf(t));
+    }
+  }
+  return [...new Set(targets.map(componentOf))].filter((c) => !measured.has(c)).sort();
+}
+
 /**
  * The structured result for a page without a fixture: same schema as a
  * measured run, no rows, and an `unverified` entry that says why.

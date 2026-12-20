@@ -1300,7 +1300,7 @@ jobs:
       - name: Computed-style diff, gated on the known-gaps.mjs allowlist (compare-computed-styles.mjs, #406)
         env:
           CHROME_EXTRA_ARGS: --no-sandbox
-        run: node examples/shadcn-parity/compare-computed-styles.mjs
+        run: node examples/shadcn-parity/compare-computed-styles.mjs --mode release
       # An earlier revision of this job made this step `continue-on-error`
       # after it kept failing across four CI runs even with the Lavapipe
       # ICD installed. That diagnosis was wrong, caught in PR review on two
