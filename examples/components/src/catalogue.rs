@@ -1,6 +1,6 @@
 use mikui_core::components::{Button, Combobox, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
-use mikui_graphics::WgpuApp;
+use mikui_graphics::{Point, Primitive, Rect, WgpuApp};
 use mikui_runtime::{ClassParseError, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX};
 use std::error::Error;
 use std::rc::Rc;
@@ -253,6 +253,9 @@ pub struct Catalogue {
     send: Rc<dyn Fn(Event)>,
     navigation: Vec<(&'static Entry, NodeId)>,
     preview: Option<(&'static Entry, NodeId)>,
+    /// The column inside the preview scroll area that holds the heading and
+    /// the mounted component.
+    preview_content: Option<NodeId>,
 }
 
 impl Catalogue {
@@ -302,6 +305,7 @@ impl Catalogue {
                 send,
                 navigation,
                 preview: None,
+                preview_content: None,
             },
         ))
     }
@@ -314,6 +318,102 @@ impl Catalogue {
             if table.sync(app)? {
                 app.request_redraw();
             }
+        }
+        Ok(())
+    }
+
+    /// Fails unless the selected component itself is on screen (#1209): its
+    /// mounted nodes are present and not hidden, the preview area has a
+    /// non-empty box inside the viewport, and the component drew at least
+    /// one primitive there. The catalogue chrome and the preview heading do
+    /// not count, so a hidden or empty target cannot pass on the strength of
+    /// the sidebar. Call after `update_frame`.
+    pub fn verify_preview(&self, app: &WgpuApp) -> Result<(), String> {
+        let (Some((entry, area)), Some(content)) = (self.preview, self.preview_content) else {
+            return Err("no component is selected".into());
+        };
+        let id = entry.id;
+        let fail = |why: &str| Err(format!("component `{id}`: {why}"));
+        let viewport = app.scene().viewport;
+        let Some(core) = app.core() else {
+            return fail("the app has no retained tree");
+        };
+        {
+            let core = core.borrow();
+            let tree = core.tree();
+            let Some(content_node) = tree.get(content) else {
+                return fail("its preview was removed from the tree");
+            };
+            // The typography document supplies its own heading.
+            let heading = usize::from(id != "typography");
+            let targets = content_node.children.get(heading..).unwrap_or_default();
+            if targets.is_empty() {
+                return fail("nothing is mounted in its preview");
+            }
+            if tree.is_hidden_at_viewport(area, viewport.width)
+                || tree.is_hidden_at_viewport(content, viewport.width)
+                || targets
+                    .iter()
+                    .all(|&node| tree.is_hidden_at_viewport(node, viewport.width))
+            {
+                return fail("it is hidden");
+            }
+        }
+        if !app.scroll_area_ids().contains(&area) {
+            return fail("its preview area was not laid out");
+        }
+        let view = Rect::new(Point::new(0.0, 0.0), viewport);
+        // The preview is the last top-level clip scope of the frame; the
+        // sidebar's scope comes before it.
+        let mut depth = 0usize;
+        let mut scope: Option<Rect> = None;
+        let mut heading_skipped = id == "typography";
+        let mut drawn = 0usize;
+        for primitive in &app.scene().primitives {
+            match primitive {
+                Primitive::PushClip(rect)
+                | Primitive::PushClipRounded(rect, _)
+                | Primitive::PushSelectionPass(rect, _) => {
+                    if depth == 0 {
+                        scope = Some(*rect);
+                        drawn = 0;
+                        heading_skipped = id == "typography";
+                    }
+                    depth += 1;
+                }
+                Primitive::PopClip => depth = depth.saturating_sub(1),
+                _ if depth == 0 => {}
+                Primitive::Text(text) if !heading_skipped && text.content == entry.label => {
+                    heading_skipped = true;
+                }
+                other => {
+                    let bounds = match other {
+                        Primitive::Quad(quad) => Some(quad.rect),
+                        Primitive::Text(text) => Some(text.rect),
+                        Primitive::Icon(icon) => Some(icon.rect),
+                        Primitive::Image(image) => Some(image.rect),
+                        _ => None,
+                    };
+                    let visible = scope.map_or(view, |scope| view.intersect(scope));
+                    let inside = bounds.is_none_or(|rect| {
+                        let shown = visible.intersect(rect);
+                        shown.size.width > 0.0 && shown.size.height > 0.0
+                    });
+                    if inside && !matches!(other, Primitive::Shadow(_)) {
+                        drawn += 1;
+                    }
+                }
+            }
+        }
+        let Some(scope) = scope else {
+            return fail("its preview area drew no clip scope");
+        };
+        let visible = view.intersect(scope);
+        if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+            return fail("its preview area is empty or outside the viewport");
+        }
+        if drawn == 0 {
+            return fail("it drew nothing in its preview area");
         }
         Ok(())
     }
@@ -401,6 +501,7 @@ impl Catalogue {
         self.data_table = data_table;
         self.item = item;
         self.toast_mount = toast_mount;
+        self.preview_content = Some(content);
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
             tree.remove_node(node);
@@ -440,6 +541,121 @@ mod tests {
     use std::cell::Cell;
     use std::collections::HashSet;
     use std::rc::Rc;
+
+    fn checked_app(id: &str) -> (WgpuApp, Catalogue) {
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find(id).unwrap()).unwrap();
+        app.set_surface_size(1280, 720, 1.0);
+        assert!(app.update_frame());
+        (app, catalogue)
+    }
+
+    fn with_tree(app: &WgpuApp, edit: impl FnOnce(&mut mikui_runtime::AppTree)) {
+        edit(app.core().unwrap().borrow_mut().tree_mut());
+    }
+
+    #[test]
+    fn every_catalogue_entry_passes_the_preview_check() {
+        let ids: Vec<&str> = GROUPS
+            .iter()
+            .flat_map(|group| group.entries)
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(listing().matches("\n  ").count(), ids.len());
+        assert!(!ids.is_empty());
+        for id in ids {
+            let (app, catalogue) = checked_app(id);
+            if let Err(error) = catalogue.verify_preview(&app) {
+                panic!("{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn preview_check_fails_when_the_target_is_hidden() {
+        for id in ["button", "typography", "table"] {
+            let hide = |tree: &mut mikui_runtime::AppTree, nodes: Vec<NodeId>| {
+                for node in nodes {
+                    tree.set_class(node, "hidden").unwrap();
+                }
+            };
+            // The mounted component(s) only; the chrome and heading stay.
+            let (mut app, catalogue) = checked_app(id);
+            let content = catalogue.preview_content.unwrap();
+            let skip = usize::from(id != "typography");
+            let targets: Vec<NodeId> = app
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .get(content)
+                .unwrap()
+                .children[skip..]
+                .to_vec();
+            with_tree(&app, |tree| hide(tree, targets));
+            assert!(app.update_frame());
+            let error = catalogue.verify_preview(&app).unwrap_err();
+            assert!(error.contains(id), "{error}");
+
+            // The whole preview area.
+            let (mut app, catalogue) = checked_app(id);
+            let area = catalogue.preview.unwrap().1;
+            with_tree(&app, |tree| hide(tree, vec![area]));
+            assert!(app.update_frame());
+            let error = catalogue.verify_preview(&app).unwrap_err();
+            assert!(error.contains(id), "{error}");
+
+            // The content column (heading included).
+            let (mut app, catalogue) = checked_app(id);
+            with_tree(&app, |tree| hide(tree, vec![content]));
+            assert!(app.update_frame());
+            let error = catalogue.verify_preview(&app).unwrap_err();
+            assert!(error.contains(id), "{error}");
+        }
+    }
+
+    #[test]
+    fn preview_check_fails_when_the_target_is_removed_or_collapsed() {
+        let (mut app, catalogue) = checked_app("button");
+        let content = catalogue.preview_content.unwrap();
+        let targets: Vec<NodeId> = app
+            .core()
+            .unwrap()
+            .borrow()
+            .tree()
+            .get(content)
+            .unwrap()
+            .children[1..]
+            .to_vec();
+        with_tree(&app, |tree| {
+            for node in targets {
+                tree.remove_node(node);
+            }
+        });
+        assert!(app.update_frame());
+        let error = catalogue.verify_preview(&app).unwrap_err();
+        assert!(error.contains("button"), "{error}");
+
+        // A zero-height preview area still has chrome around it.
+        let (mut app, catalogue) = checked_app("button");
+        let area = catalogue.preview.unwrap().1;
+        with_tree(&app, |tree| {
+            tree.set_class(area, "flex-1 h-0 w-0").map(drop).unwrap()
+        });
+        assert!(app.update_frame());
+        let error = catalogue.verify_preview(&app).unwrap_err();
+        assert!(error.contains("button"), "{error}");
+    }
+
+    #[test]
+    fn preview_check_names_the_component_when_nothing_is_selected() {
+        let (core, catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1280, 720, 1.0);
+        assert!(app.update_frame());
+        assert!(catalogue.verify_preview(&app).is_err());
+    }
 
     #[test]
     fn switching_to_empty_retires_each_menubar_action() {
