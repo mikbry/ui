@@ -8,6 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Breaking changes
+- **`mikui-vector2d` is renamed `mikui-vector` (#1249).** The crate moves to `crates/vector` and its library is `mikui_vector`; its API is unchanged. Replace `mikui-vector2d` with `mikui-vector` in `Cargo.toml` and `mikui_vector2d::` with `mikui_vector::` in code. `mikui-vector2d-wgpu` keeps its name.
 - **`mikui-vector2d-svg` is renamed `mikui-svg` (#1248).** The crate moves to `crates/svg` and its library is `mikui_svg`; its API is unchanged. Replace `mikui-vector2d-svg` with `mikui-svg` in `Cargo.toml` and `mikui_vector2d_svg::` with `mikui_svg::` in code.
 - **The status dot is an `Icon` (#1200).** The `mikui_graphics::components::dot` scene function, `DotRenderer` and the `"dot"` custom kind registered by `WgpuRendererRegistry::with_defaults()` are removed, with `DotVariant`, `DotSize`, `DotStyle`, `WgpuTheme::dot_style` and the `dot_sm_diameter`/`dot_md_diameter` spacing tokens. Build a status icon with `mikui_core::components::Icon::status` instead (see Added). The dot's animation tag is dropped: nothing played it. `DotAnimation`, `DotAnimationInstance`, `Scene::animate` and the `Scene::animations` field are removed with it, since nothing else used them.
 - `Empty::icon`, `Marker::icon` and `Attachment::icon` take an `Icon` instead of a text string (`Empty` shows it in its accent tile, a `Marker` before its label, an `Attachment` as its media). The string forms are removed.

@@ -421,8 +421,8 @@ jobs:
             args: -p mikui-console --all-features
           - name: mikui-color
             args: -p mikui-color --all-features
-          - name: mikui-vector2d
-            args: -p mikui-vector2d --all-features
+          - name: mikui-vector
+            args: -p mikui-vector --all-features
           - name: mikui-vector2d-wgpu
             args: -p mikui-vector2d-wgpu --all-features
           # mikui-graphics: compile-only `--all-features` (gpu-tests can't run here).

@@ -542,7 +542,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn slug_glyph_primitive_routes_to_slug_lane_preserving_paint_order() {
-        use mikui_vector2d::Vec2;
+        use mikui_vector::Vec2;
         use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
@@ -637,7 +637,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn vector_path_and_slug_glyph_are_distinct_adjacent_lanes() {
-        use mikui_vector2d::Vec2;
+        use mikui_vector::Vec2;
         use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 

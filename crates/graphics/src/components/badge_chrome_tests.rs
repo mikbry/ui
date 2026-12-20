@@ -150,7 +150,7 @@ fn badge_preserves_all_variant_size_labels_and_exact_bitmap_vertices() {
 #[test]
 #[cfg(feature = "slug")]
 fn badge_uses_independent_effective_corner_constraints() {
-    use mikui_vector2d::{PathCommand, Vec2};
+    use mikui_vector::{PathCommand, Vec2};
     for (width, height, limit) in [
         (48.0, 22.0, 11.0),
         (22.0, 48.0, 11.0),

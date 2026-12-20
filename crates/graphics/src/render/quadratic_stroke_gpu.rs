@@ -2,7 +2,7 @@
 
 use std::{path::Path, time::Instant};
 
-use mikui_vector2d::{DashPattern, LineCap, LineJoin, Stroke};
+use mikui_vector::{DashPattern, LineCap, LineJoin, Stroke};
 use mikui_vector2d_wgpu::{
     Bounds, FillRule, PathCommand, PathPaint, PlacedStroke, PlacedVectorPath, PreparedSlug,
     SlugAdapter, Vec2, VectorPath,

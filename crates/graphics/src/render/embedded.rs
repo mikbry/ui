@@ -102,7 +102,7 @@ use crate::types::ActiveTransform;
 use crate::Scene;
 
 #[cfg(feature = "slug")]
-use mikui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{SlugAdapter, SlugDrawList, SlugRun};
 
@@ -2636,7 +2636,7 @@ mod tests {
         mod slug_lane {
             use std::sync::Arc;
 
-            use mikui_vector2d::Vec2;
+            use mikui_vector::Vec2;
             use mikui_vector2d_wgpu::{
                 BandRange, FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph,
             };

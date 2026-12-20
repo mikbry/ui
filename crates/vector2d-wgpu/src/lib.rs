@@ -2,15 +2,15 @@
 //! # mikui-vector2d-wgpu — native WGPU adapter for the Slug glyph lane
 //!
 //! This crate owns the **GPU half** of mikui's vector text lane (#66). It packs
-//! the backend-neutral [`SlugGlyph`] blobs produced by `mikui-vector2d` (#65)
+//! the backend-neutral [`SlugGlyph`] blobs produced by `mikui-vector` (#65)
 //! into WGPU storage buffers, owns the Slug WGSL coverage pipeline, and records
 //! a Slug draw into a caller-supplied render pass.
 //!
 //! ## Ownership ADR (#64)
 //!
 //! ```text
-//! mikui-vector2d        ->  mikui-text             (CPU paths; no GPU)
-//! mikui-vector2d-wgpu   ->  mikui-vector2d + wgpu  (this crate; GPU packing)
+//! mikui-vector        ->  mikui-text             (CPU paths; no GPU)
+//! mikui-vector2d-wgpu   ->  mikui-vector + wgpu  (this crate; GPU packing)
 //! mikui-graphics            ->  mikui-vector2d-wgpu    (consumes the adapter)
 //! ```
 //!
@@ -29,7 +29,7 @@
 //!   bounded geometry cache.
 //! - [`PlacedSlugGlyph`] — a pre-encoded glyph blob plus its on-screen placement
 //!   (pen origin, pixels-per-font-unit scale, fill colour).
-//! - [`PlacedVectorPath`] / [`PlacedStroke`] — an arbitrary `mikui-vector2d`
+//! - [`PlacedVectorPath`] / [`PlacedStroke`] — an arbitrary `mikui-vector`
 //!   [`VectorPath`] fill, or a [`Stroke`]d centreline, placed on screen and
 //!   encoded to the *same* coverage records at [`SlugAdapter::prepare_paths`]
 //!   time (Sprint 8 §3.1 Wave 1, #138).
@@ -40,7 +40,7 @@
 //! One dilated quad is emitted per glyph. The fragment shader maps each pixel
 //! back to font-unit space, selects the horizontal band, and accumulates a
 //! single-horizontal-ray anti-aliased coverage over that band's curves (the
-//! `mikui-vector2d` band membership/ordering is consumed verbatim, never
+//! `mikui-vector` band membership/ordering is consumed verbatim, never
 //! recomputed). Output is straight-alpha and composited with standard alpha
 //! blending so a Slug draw is load/store compatible with the UI/bitmap lanes in
 //! one render pass.
@@ -51,7 +51,7 @@
 //! rendering an arbitrary [`VectorPath`] or a [`Stroke`] needs no new GPU
 //! record kind — only extra CPU prepare-time work, plus (#304) one `u32`
 //! read in `calc_coverage` for the fill rule. A fill is encoded with
-//! `mikui-vector2d`'s `encode_vector_path` (cubics subdivided, the path's own
+//! `mikui-vector`'s `encode_vector_path` (cubics subdivided, the path's own
 //! [`VectorPath::fill`] and [`VectorPath::transform`] both honoured); a
 //! stroke is first lowered to a fillable outline with `stroke_to_fill`
 //! (which carries the centreline's transform onto that outline, but always
@@ -63,7 +63,7 @@
 //! carries the winding rule down into each packed `Glyph`'s `fill_rule`
 //! field, which `slug.wgsl`'s `calc_coverage` reads to choose non-zero vs.
 //! even-odd coverage — the only place either rule is actually rasterized;
-//! everything upstream of the GPU (this crate's `pack`, `mikui-vector2d`'s
+//! everything upstream of the GPU (this crate's `pack`, `mikui-vector`'s
 //! encoders) is rule-agnostic geometry.
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -73,12 +73,12 @@ mod quadratic_stroke;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-pub use mikui_vector2d::{
+pub use mikui_vector::{
     BandRange, Bounds, DashPattern, FillRule, GlyphBounds, LineCap, LineJoin, PathCommand,
     SlugCurve, SlugGlyph, Stroke, Vec2, VectorPath,
 };
 
-use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
+use mikui_vector::{encode_vector_path, stroke_to_fill, SlugConfig};
 
 mod draw_list;
 mod geometry;
@@ -153,7 +153,7 @@ fn snap_to_physical_pixel(value_px: f32, device_pixel_ratio: f32) -> f32 {
 /// projection so the neutral crate never sees a screen coordinate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedSlugGlyph {
-    /// The size-independent outline blob from `mikui-vector2d`.
+    /// The size-independent outline blob from `mikui-vector`.
     pub blob: Arc<SlugGlyph>,
     /// Screen-pixel position (y-down) of the glyph's font-unit origin. Always
     /// the caller's *unsnapped* pen position — see `cap_height_px` below.
@@ -520,7 +520,7 @@ impl GpuGlyph {
     }
 }
 
-/// Native WGPU adapter that renders `mikui-vector2d` Slug glyph blobs.
+/// Native WGPU adapter that renders `mikui-vector` Slug glyph blobs.
 ///
 /// Owns the pipeline and resident geometry cache. The caller supplies the
 /// device and queue at preparation time and records each [`PreparedSlug`]
@@ -1218,11 +1218,11 @@ fn pad_one<T: Pod + Zeroable>(mut data: Vec<T>) -> Vec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_vector2d::{
+    use mikui_vector::{
         encode_slug_glyph, Bounds, FillRule, PathCommand, SlugConfig, Vec2, VectorPath,
     };
 
-    /// A closed triangle with one quadratic — the same shape mikui-vector2d's
+    /// A closed triangle with one quadratic — the same shape mikui-vector's
     /// golden test uses, so the packed records are easy to reason about.
     fn triangle_blob() -> Arc<SlugGlyph> {
         let path = VectorPath::new(
@@ -1895,7 +1895,7 @@ mod tests {
 
     // ---- VectorPath + Stroke lanes (#138) -----------------------------------
 
-    use mikui_vector2d::Stroke;
+    use mikui_vector::Stroke;
 
     fn fill_triangle() -> PlacedVectorPath {
         PlacedVectorPath {

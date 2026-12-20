@@ -1194,13 +1194,13 @@ mod tests {
     /// `CompositeTextSystem` tests (which only exercise its *shaping*,
     /// gated by `mikui-text`'s own `slug` feature, always on here), this
     /// one reaches into `crate::slug_text`/`Primitive::SlugGlyph`/
-    /// `mikui_vector2d` — this crate's own `slug` feature, which
+    /// `mikui_vector` — this crate's own `slug` feature, which
     /// `--no-default-features` disables.
     #[cfg(feature = "slug")]
     #[test]
     fn text_field_editable_slug_glyphs_inherit_color_purely_from_their_own_clip_scope() {
         use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.
@@ -1898,7 +1898,7 @@ mod tests {
             CompositeTextSystem, FontQuery, GlyphCacheKey, GlyphImage, LayoutGlyph, SfntFace,
             TextError,
         };
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
         const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");

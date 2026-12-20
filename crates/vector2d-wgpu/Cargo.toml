@@ -6,11 +6,11 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Native WGPU adapter for mikui-vector2d Slug glyph blobs: GPU buffer packing, WGSL coverage pipeline, and an ordered Slug render lane (no surface/frame lifecycle)"
+description = "Native WGPU adapter for mikui-vector Slug glyph blobs: GPU buffer packing, WGSL coverage pipeline, and an ordered Slug render lane (no surface/frame lifecycle)"
 
 [dependencies]
 mikui-color = { path = "../color" }
-mikui-vector2d = { path = "../vector2d" }
+mikui-vector = { path = "../vector" }
 mikui-svg = { path = "../svg" }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }

@@ -113,5 +113,5 @@ UTF-8 byte offsets across primary, CFF secondary and bitmap runs without a GPU.
 cargo test -p mikui-text --locked
 cargo test -p mikui-graphics --features slug --test font_fallback --locked
 cargo test -p mikui-graphics --features slug --locked slug_text::
-cargo test -p mikui-vector2d --locked sfnt_bridge::
+cargo test -p mikui-vector --locked sfnt_bridge::
 ```

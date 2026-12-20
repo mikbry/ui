@@ -1,7 +1,7 @@
 //! Analytic coverage for solid-color quadratic strokes.
 
 use bytemuck::{Pod, Zeroable};
-use mikui_vector2d::{LineCap, LineJoin, PathCommand, Vec2};
+use mikui_vector::{LineCap, LineJoin, PathCommand, Vec2};
 use std::sync::OnceLock;
 use wgpu::util::DeviceExt;
 
@@ -604,7 +604,7 @@ pub(crate) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_vector2d::{Bounds, DashPattern, FillRule, Stroke, VectorPath};
+    use mikui_vector::{Bounds, DashPattern, FillRule, Stroke, VectorPath};
 
     fn dashed(intervals: Vec<f32>, offset: f32) -> PlacedStroke {
         PlacedStroke {

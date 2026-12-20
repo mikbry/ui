@@ -107,7 +107,7 @@ use mikui_text::TextSystem;
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_text::{FontId, HintingMode};
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
-use mikui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector::{SlugBlobCache, SlugConfig};
 // Cross-platform: `PathPaint`/`PlacedSlugGlyph`/`AdapterPlacedStroke`/
 // `AdapterPlacedVectorPath` back `scene_slug_glyphs`/`vector_path_paints`
 // below, which `render::embedded::EmbeddedRenderer` (wasm32-compatible)
@@ -4395,7 +4395,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn scene_slug_glyphs_collects_only_slug_primitives_in_order() {
-        use mikui_vector2d::Vec2;
+        use mikui_vector::Vec2;
         use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
@@ -4453,7 +4453,7 @@ mod tests {
         // multiply on the color this seam already linearizes, applied
         // *after* linearization (alpha itself is never gamma-encoded, so
         // there is nothing to linearize about it).
-        use mikui_vector2d::Vec2;
+        use mikui_vector::Vec2;
         use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
@@ -4662,8 +4662,8 @@ mod tests {
     /// the whole point of folding the active transform into the placement.
     #[cfg(feature = "slug")]
     fn place_local_point(
-        local: mikui_vector2d::Vec2,
-        path_transform: mikui_vector2d::Affine2,
+        local: mikui_vector::Vec2,
+        path_transform: mikui_vector::Affine2,
         origin_px: [f32; 2],
         scale_px_per_unit: f32,
     ) -> crate::types::Point {
@@ -4679,7 +4679,7 @@ mod tests {
     fn vector_path_paints_rotation_and_scale_match_directly_transforming_the_placed_screen_point() {
         // A non-identity authored transform exercises composition with the
         // node's rotation, scale and pivot in screen space.
-        use mikui_vector2d::{Affine2 as PathAffine, Vec2};
+        use mikui_vector::{Affine2 as PathAffine, Vec2};
 
         let path_transform = PathAffine {
             a: 2.0,
@@ -4774,7 +4774,7 @@ mod tests {
         // Same regression contract as `vector_path_paints`' own version
         // above, for the Slug *text* lane — the review's other named repro
         // ("Slug text itself stays untransformed too").
-        use mikui_vector2d::Vec2;
+        use mikui_vector::Vec2;
         use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
@@ -4816,7 +4816,7 @@ mod tests {
             opacity: 1.0,
         };
         let placed = scene_slug_glyphs(&prims, Some(&node));
-        let identity = mikui_vector2d::Affine2::IDENTITY;
+        let identity = mikui_vector::Affine2::IDENTITY;
 
         for local in [
             Vec2::new(0.0, 0.0),
@@ -4857,7 +4857,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn scene_slug_glyphs_skips_a_glyph_whose_combined_scale_collapses_to_zero() {
-        use mikui_vector2d::Vec2;
+        use mikui_vector::Vec2;
         use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 

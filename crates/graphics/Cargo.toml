@@ -42,10 +42,10 @@ gpu-tests = ["offscreen"]
 # `bytemuck`, the same pair `render::embedded::EmbeddedRenderer` already
 # requires for its own wasm32/browser WebGPU host), and `mikui-web`'s
 # `webgpu` feature (#277, #374) is the browser consumer of this feature. #67
-# also pulls in `mikui-vector2d` (the neutral encoder) so the renderer-side
+# also pulls in `mikui-vector` (the neutral encoder) so the renderer-side
 # `slug_text::place_slug_run` glue can turn an SFNT outline run into placed GPU
 # glyphs.
-slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d", "dep:mikui-svg"]
+slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector", "dep:mikui-svg"]
 # The standalone shell and winit event adapters are independent of text rendering.
 winit = ["dep:objc2-quartz-core", "dep:winit", "dep:mikui-native", "dep:pollster"]
 # Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
@@ -112,8 +112,8 @@ optional = true
 # a placed GPU glyph (outline → path → encoded blob → `PlacedSlugGlyph`). The
 # `slug` + `gpu-tests` offscreen acceptance tests (#66) also build their
 # hand-authored `SlugGlyph` blobs through it.
-[dependencies.mikui-vector2d]
-path = "../vector2d"
+[dependencies.mikui-vector]
+path = "../vector"
 optional = true
 
 # SVG source of an `Icon` element (#1199), parsed once per distinct source and
@@ -165,7 +165,7 @@ required-features = ["linux-accessibility"]
 name = "windows_uia"
 required-features = ["windows-accessibility"]
 
-# `mikui-vector2d` is no longer a dev-dependency: since #67 it is an optional
+# `mikui-vector` is no longer a dev-dependency: since #67 it is an optional
 # normal dependency enabled by the `slug` feature (above), which already covers
 # every `slug`-gated test (the #66 hand-authored-record acceptance tests and
 # #67's font-backed ones).

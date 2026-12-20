@@ -606,7 +606,7 @@ pub enum SelectionPass {
 ///
 /// Scope decision (#139): the issue's original sketch of this struct had no
 /// stroke color field, but Sprint 8 plan v2 §2.2 is explicit that `Stroke` is
-/// `mikui_vector2d::Stroke`'s cap/join/dash descriptor (held "alongside"
+/// `mikui_vector::Stroke`'s cap/join/dash descriptor (held "alongside"
 /// `VectorPath`, not embedding a color) and that Sprint 8 "ships solid-color
 /// fill + solid-color stroke" --- a stroke needs a paint color independent of
 /// `fill_color` to satisfy that. `stroke_color` is the one field this struct

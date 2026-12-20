@@ -9,9 +9,9 @@
 //! [`extract_slug_glyph`] is the single fallible, reusable entry point B.2's
 //! component call sites drive instead.
 //!
-//! ## Why this lives in `mikui-vector2d`, not `mikui-text`
+//! ## Why this lives in `mikui-vector`, not `mikui-text`
 //!
-//! #64's layering is one-directional: `mikui-vector2d` depends on `mikui-text`,
+//! #64's layering is one-directional: `mikui-vector` depends on `mikui-text`,
 //! never the reverse (see the crate-root docs). `SlugGlyph`, `SlugBlobCache`,
 //! and `encode_slug_glyph` all live in this crate's [`crate::slug`] module —
 //! `mikui-text` depending back on them to host this bridge would be a

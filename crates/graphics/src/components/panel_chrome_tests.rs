@@ -267,7 +267,7 @@ fn panel_chrome_retains_authored_shadow_title_layout_and_exact_bitmap_triangles(
 
 #[cfg(feature = "slug")]
 fn assert_path(p: &Primitive, bounds: Rect, style: PanelStyle) {
-    use mikui_vector2d::{FillRule, PathCommand, Vec2};
+    use mikui_vector::{FillRule, PathCommand, Vec2};
     let (placed, border) = match p {
         Primitive::VectorPathWithBorder {
             fill,

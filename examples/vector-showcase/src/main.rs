@@ -419,8 +419,8 @@ const CIRCLE_ARC_HANDLE: f32 = 0.552_284_8;
 /// would place every shape above where it belongs, shifted up by its own
 /// height.
 #[cfg(feature = "slug")]
-fn rounded_rect_commands(w: f32, h: f32, r: f32) -> Vec<mikui_vector2d::PathCommand> {
-    use mikui_vector2d::{PathCommand, Vec2};
+fn rounded_rect_commands(w: f32, h: f32, r: f32) -> Vec<mikui_vector::PathCommand> {
+    use mikui_vector::{PathCommand, Vec2};
 
     let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
     let k = r * CIRCLE_ARC_HANDLE;
@@ -470,7 +470,7 @@ fn vector_rounded_rect(
     fill: Color,
     stroke: Option<(Color, f32)>,
 ) {
-    use mikui_vector2d::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+    use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
     use std::sync::Arc;
 
     let w = rect.size.width;
@@ -760,7 +760,7 @@ mod tests {
                 }
                 #[cfg(feature = "slug")]
                 Primitive::VectorPath(v) => {
-                    let local = mikui_vector2d::Vec2::new(
+                    let local = mikui_vector::Vec2::new(
                         (point.x - v.origin_px[0]) / v.scale_px_per_unit,
                         (v.origin_px[1] - point.y) / v.scale_px_per_unit,
                     );
@@ -770,7 +770,7 @@ mod tests {
                         }
                     }
                     if let Some(stroke) = &v.stroke {
-                        let outline = mikui_vector2d::stroke_to_fill(&v.path, stroke);
+                        let outline = mikui_vector::stroke_to_fill(&v.path, stroke);
                         if vector_path_contains(&outline, local) {
                             colors.push(v.stroke_color);
                         }
@@ -786,8 +786,8 @@ mod tests {
     /// edges are exact; subdividing quadratic corners is sufficient here
     /// because probes are in the middle of straight edges, far from arcs.
     #[cfg(feature = "slug")]
-    fn vector_path_contains(path: &mikui_vector2d::VectorPath, p: mikui_vector2d::Vec2) -> bool {
-        use mikui_vector2d::{encode_vector_path, SlugConfig, Vec2};
+    fn vector_path_contains(path: &mikui_vector::VectorPath, p: mikui_vector::Vec2) -> bool {
+        use mikui_vector::{encode_vector_path, SlugConfig, Vec2};
 
         let glyph = encode_vector_path(path, &SlugConfig::new(8, 8, 1)).unwrap();
         let mut winding = 0;
@@ -1120,7 +1120,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn dot_corner_arcs_approximate_a_true_circle() {
-        use mikui_vector2d::{PathCommand, Vec2};
+        use mikui_vector::{PathCommand, Vec2};
 
         let diameter = 110.0_f32;
         let r = diameter * 0.5;
@@ -1154,12 +1154,12 @@ mod tests {
 
     #[cfg(feature = "slug")]
     fn cubic_bezier_point(
-        p0: mikui_vector2d::Vec2,
-        p1: mikui_vector2d::Vec2,
-        p2: mikui_vector2d::Vec2,
-        p3: mikui_vector2d::Vec2,
+        p0: mikui_vector::Vec2,
+        p1: mikui_vector::Vec2,
+        p2: mikui_vector::Vec2,
+        p3: mikui_vector::Vec2,
         t: f32,
-    ) -> mikui_vector2d::Vec2 {
+    ) -> mikui_vector::Vec2 {
         let mt = 1.0 - t;
         let x = mt * mt * mt * p0.x
             + 3.0 * mt * mt * t * p1.x
@@ -1169,6 +1169,6 @@ mod tests {
             + 3.0 * mt * mt * t * p1.y
             + 3.0 * mt * t * t * p2.y
             + t * t * t * p3.y;
-        mikui_vector2d::Vec2::new(x, y)
+        mikui_vector::Vec2::new(x, y)
     }
 }

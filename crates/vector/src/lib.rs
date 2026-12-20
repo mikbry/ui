@@ -1,14 +1,14 @@
 #![forbid(unsafe_code)]
-//! # mikui-vector2d — backend-neutral 2D paths + Slug glyph encoder
+//! # mikui-vector — backend-neutral 2D paths + Slug glyph encoder
 //!
-//! `mikui-vector2d` owns the **CPU/path** half of mikui's vector text lane: a
+//! `mikui-vector` owns the **CPU/path** half of mikui's vector text lane: a
 //! renderer-independent path/curve model and a deterministic Slug-style glyph
 //! curve/band encoder. Per the Sprint 7 ownership ADR (#64) it sits one layer
 //! above `mikui-text` and one layer below any GPU adapter:
 //!
 //! ```text
-//! mikui-vector2d  ->  mikui-text          (this crate; no GPU)
-//! mikui-vector2d-wgpu  ->  mikui-vector2d + wgpu   (#66; GPU packing)
+//! mikui-vector  ->  mikui-text          (this crate; no GPU)
+//! mikui-vector2d-wgpu  ->  mikui-vector + wgpu   (#66; GPU packing)
 //! ```
 //!
 //! ## What this crate owns

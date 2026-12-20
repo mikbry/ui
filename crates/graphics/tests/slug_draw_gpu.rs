@@ -8,7 +8,7 @@ use mikui_graphics::{
     PlacedVectorPath, Point, Primitive, Quad, Rect, Scene, Size,
 };
 use mikui_text::BitmapTextSystem;
-use mikui_vector2d::{
+use mikui_vector::{
     encode_vector_path, Bounds, FillRule, PathCommand, SlugConfig, Vec2, VectorPath,
 };
 

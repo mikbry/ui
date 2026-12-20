@@ -177,7 +177,7 @@ fn segmented_chrome_preserves_selection_labels_hits_and_bitmap_bytes() {
 
 #[cfg(feature = "slug")]
 fn assert_contour(path: &crate::types::PlacedVectorPath, width: f32, height: f32, radius: f32) {
-    use mikui_vector2d::{PathCommand, Vec2};
+    use mikui_vector::{PathCommand, Vec2};
     let points = [
         (radius, 0.0),
         (width - radius, 0.0),
@@ -243,7 +243,7 @@ fn segmented_chrome_has_independent_track_and_selected_radius_inset_and_paints()
                 assert_eq!(&border.commands[..10], &fill.path.commands[..10]);
                 let inset = stroke_width.max(1.0).min(track_limit);
                 // The inner contour remains degenerate when the inset consumes it.
-                let mikui_vector2d::PathCommand::MoveTo(to) = border.commands[10] else {
+                let mikui_vector::PathCommand::MoveTo(to) = border.commands[10] else {
                     panic!("inner contour")
                 };
                 assert_eq!(to.y, -inset);

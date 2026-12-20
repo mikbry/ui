@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
-//! # mikui-svg — sanitized-subset SVG parser + `mikui-vector2d` lowering
+//! # mikui-svg — sanitized-subset SVG parser + `mikui-vector` lowering
 //!
 //! Renders host-supplied vector art (icons, portraits, ...) through
-//! [`mikui_vector2d`], limited to a deliberately small, explicit SVG subset
+//! [`mikui_vector`], limited to a deliberately small, explicit SVG subset
 //! (#201, extended by #326): shapes (`path circle ellipse rect line polyline
 //! polygon g defs`), linear/radial gradients with stops (now with
 //! `stop-opacity`), and the presentation attributes `fill stroke
@@ -15,7 +15,7 @@
 //! an element or attribute outside it is a typed [`SvgError`], never a
 //! best-effort guess or a silent pass-through.
 //!
-//! This builds on the Slug/vector substrate (`mikui-vector2d`, #137-#143,
+//! This builds on the Slug/vector substrate (`mikui-vector`, #137-#143,
 //! #157) already in flight for component rendering; this crate is
 //! specifically the sanitized-subset *parser*, not the component-level
 //! vector migration.

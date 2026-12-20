@@ -68,7 +68,7 @@ fn swatch_chrome_preserves_bitmap_and_uses_local_inset_paths() {
                 #[cfg(feature = "slug")]
                 {
                     use super::super::card::{rounded_rect_border_path, rounded_rect_path};
-                    use mikui_vector2d::{Affine2, Bounds, FillRule, Vec2};
+                    use mikui_vector::{Affine2, Bounds, FillRule, Vec2};
                     let Primitive::VectorPathWithBorder {
                         fill: placed,
                         border,

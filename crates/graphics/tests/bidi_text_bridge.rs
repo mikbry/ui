@@ -729,7 +729,7 @@ mod shaped {
     use super::*;
     use mikui_graphics::slug_text::place_slug_run;
     use mikui_text::{GlyphFormat, LayoutGlyph, LayoutRun, TextLayout, TextRenderClass};
-    use mikui_vector2d::{SlugBlobCache, SlugConfig};
+    use mikui_vector::{SlugBlobCache, SlugConfig};
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     use std::ops::Range;
 

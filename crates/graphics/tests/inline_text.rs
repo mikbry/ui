@@ -334,7 +334,7 @@ fn rich_slug_uses_authored_advances_and_shares_a_baseline() {
 fn rich_cff_styles_keep_outline_runs_through_slug_placement() {
     use mikui_graphics::slug_text::place_slug_run;
     use mikui_text::{CompositeTextSystem, TextRenderClass};
-    use mikui_vector2d::{SlugBlobCache, SlugConfig};
+    use mikui_vector::{SlugBlobCache, SlugConfig};
 
     for (bytes, markup, glyph_count) in [
         (

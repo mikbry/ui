@@ -198,7 +198,7 @@ impl WgpuRenderable for ChartRenderer {
 
 #[cfg(feature = "slug")]
 fn curve(scene: &mut Scene, plot: Rect, points: &[Point], color: Color, baseline: Option<f32>) {
-    use mikui_vector2d::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+    use mikui_vector::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
     // Vector paths are y-up relative to the bottom left of the plot.
     let local = |p: Point| Vec2::new(p.x - plot.origin.x, plot.height_end() - p.y);
     let mut commands = vec![PathCommand::MoveTo(local(points[0]))];
@@ -214,7 +214,7 @@ fn curve(scene: &mut Scene, plot: Rect, points: &[Point], color: Color, baseline
         path: path(commands.clone()).into(),
         origin_px: [plot.origin.x, plot.height_end()],
         scale_px_per_unit: 1.,
-        stroke: Some(mikui_vector2d::Stroke::new(2.)),
+        stroke: Some(mikui_vector::Stroke::new(2.)),
         stroke_color: color,
         fill_color: None,
     };
