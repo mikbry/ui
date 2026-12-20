@@ -117,8 +117,12 @@ export async function checkField({ evaluate, send, origin }) {
       // Native type-ahead works even where ArrowDown opens an OS popup.
       const letter = before ? 'e' : 'f';
       const code = 'Key' + letter.toUpperCase();
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: letter, code, text: letter });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code });
+      // Send the key code as the Native Select check does; without it Linux Chrome skipped type-ahead.
+      const windowsVirtualKeyCode = letter.toUpperCase().charCodeAt(0);
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyDown', key: letter, code, windowsVirtualKeyCode, text: letter, unmodifiedText: letter,
+      });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code, windowsVirtualKeyCode });
       assert.equal(await evaluate('document.activeElement.selectedIndex'), 1 - before);
       await key('Tab', 9);
       assert(await evaluate('document.activeElement.matches("#profile-visibility input:checked")'));

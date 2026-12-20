@@ -299,6 +299,7 @@ try {
     child.kill(); await Promise.race([exited, delay(1500)]);
     if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited; }
   }
-  await rm(profile, { recursive: true, force: true });
+  // Chrome helper processes can still write to the profile after the browser exits.
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   server.close();
 }
