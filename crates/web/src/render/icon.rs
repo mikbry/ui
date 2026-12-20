@@ -1,18 +1,19 @@
 //! The Web renderer's `Icon` element (#1199): a wrapper `<span>` holding an
 //! inline `<svg>` of `<path>` elements.
 //!
-//! **The author's source string never reaches an HTML or XML parser in the
-//! browser.** The source is parsed in Rust by `mikui-svg`, which
-//! rejects everything outside its subset, and the `<svg>` is then built with
-//! `createElementNS` from the parsed shapes: only `<path>` elements, and only
-//! the attributes written below (`d`, `fill`, `fill-opacity`, `fill-rule`,
+//! **No source text exists in the tree, so none reaches an HTML or XML parser
+//! in the browser.** An `Icon` carries a `mikui_vector::Document` (an
+//! application parsed its SVG with `mikui-svg` before building the icon) or the
+//! typed status icon, whose document is `mikui_runtime::status_document`. The
+//! `<svg>` is built with `createElementNS` from the document's shapes: only
+//! `<path>` elements, and only the attributes written below (`d`, `fill`, `fill-opacity`, `fill-rule`,
 //! `stroke`, `stroke-opacity`, `stroke-width`, `stroke-linecap`,
 //! `stroke-linejoin`). There is no `innerHTML`, `insertAdjacentHTML` or
 //! `DOMParser` here.
 //!
-//! A source that does not parse renders the empty wrapper, at the same size.
+//! A document without shapes renders the empty wrapper, at the same size.
 //!
-//! Colour: a paint that is `currentColor` in the file stays `currentColor`, so
+//! Colour: a paint that is `currentColor` in the document stays `currentColor`, so
 //! it follows the CSS `color` the wrapper inherits, which is the colour text at
 //! that place has. [`IconColor::Role`] sets `data-color` on the wrapper and
 //! `styles.css` maps it to the theme token. A literal colour in the file is
@@ -23,8 +24,9 @@
 //! from assistive technology, so the wrapper is the only node exposed.
 
 use mikui_runtime::{ColorRole, IconColor, IconLabel, IconProps, Node};
-use mikui_svg::{Document as SvgDocument, Paint};
-use mikui_vector::{FillRule, LineCap, LineJoin, PathCommand, VectorPath};
+use mikui_vector::{
+    Document as VectorDocument, FillRule, LineCap, LineJoin, Paint, PathCommand, VectorPath,
+};
 use wasm_bindgen::JsValue;
 use web_sys::{Document, Element};
 
@@ -76,14 +78,12 @@ pub(super) fn render_icon(
             wrapper.set_attribute("aria-label", name)?;
         }
     }
-    if let Ok(parsed) = mikui_svg::parse_svg(&icon.source) {
-        let svg = build_svg(document, icon.size, &parsed)?;
-        wrapper.append_child(&svg)?;
-    }
+    let svg = build_svg(document, icon.size, &icon.image.to_document())?;
+    wrapper.append_child(&svg)?;
     Ok(wrapper)
 }
 
-fn build_svg(document: &Document, size: u32, parsed: &SvgDocument) -> Result<Element, JsValue> {
+fn build_svg(document: &Document, size: u32, parsed: &VectorDocument) -> Result<Element, JsValue> {
     let svg = document.create_element_ns(Some(SVG_NS), "svg")?;
     svg.set_attribute("width", &size.to_string())?;
     svg.set_attribute("height", &size.to_string())?;

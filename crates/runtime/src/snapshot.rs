@@ -173,10 +173,12 @@ pub enum KindSnapshot {
         width: u32,
         height: u32,
     },
-    /// An `Icon` element (#1199). The SVG source is a string, so it is kept
-    /// whole: the parity gate compares the icon exactly.
+    /// An `Icon` element (#1199). The image is kept whole, in the structured
+    /// JSON form of [`crate::icon::IconImage`] (view box, shapes with their
+    /// path commands, fill rule, paints, stroke; or the typed status icon),
+    /// so the parity gate compares the icon exactly. It is not SVG text.
     Icon {
-        source: String,
+        image: crate::icon::IconImage,
         size: u32,
         color: crate::tree::IconColor,
         label: crate::tree::IconLabel,
@@ -267,7 +269,7 @@ impl NodeSnapshot {
                 height: img.height,
             },
             crate::tree::NodeKind::Icon(icon) => KindSnapshot::Icon {
-                source: icon.source.clone(),
+                image: icon.image.clone(),
                 size: icon.size,
                 color: icon.color,
                 label: icon.label.clone(),

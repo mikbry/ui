@@ -12,3 +12,9 @@ description = "Sanitized-subset SVG parser + mikui-vector lowering: roxmltree fo
 thiserror = { workspace = true }
 roxmltree = { workspace = true }
 mikui-vector = { path = "../vector" }
+
+[dev-dependencies]
+# `tests/icon_from_source.rs` proves an application can turn SVG source into an
+# `Icon`. Dev-only: this crate does not depend on `mikui-core` (#1250).
+mikui-core = { path = "../core" }
+mikui-runtime = { path = "../runtime" }

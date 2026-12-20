@@ -98,13 +98,21 @@ fn acceptance_1_the_fixture_tree_renders_an_inline_svg_of_the_right_size_in_each
 }
 
 #[wasm_bindgen_test]
-fn acceptance_1_a_source_that_does_not_parse_renders_the_empty_wrapper_at_the_same_size() {
+fn acceptance_1_a_document_without_shapes_renders_an_svg_with_no_path_at_the_same_size() {
     let mut tree = AppTree::new();
     let root = tree.root();
     tree.push_icon_unchecked(
         root,
         IconProps {
-            source: "<svg><script>alert(1)</script></svg>".into(),
+            image: mikui_runtime::IconImage::Document(
+                mikui_vector::Document {
+                    width: None,
+                    height: None,
+                    view_box: None,
+                    shapes: vec![],
+                }
+                .into(),
+            ),
             size: 20,
             color: IconColor::Text,
             label: IconLabel::Decorative,
@@ -114,10 +122,10 @@ fn acceptance_1_a_source_that_does_not_parse_renders_the_empty_wrapper_at_the_sa
     );
     let mounted = mount(tree);
     let wrapper = wrappers(&mounted).remove(0);
-    assert_eq!(wrapper.child_element_count(), 0);
+    assert_eq!(wrapper.child_element_count(), 1, "the <svg> alone");
+    assert!(wrapper.query_selector("path").unwrap().is_none());
     let rect = wrapper.get_bounding_client_rect();
     assert_eq!((rect.width(), rect.height()), (20.0, 20.0));
-    assert!(mounted.query_selector("script").unwrap().is_none());
     mounted.remove();
 }
 
@@ -255,16 +263,13 @@ fn acceptance_1_each_status_icon_state_renders_a_filled_svg_in_its_own_colour() 
 /// (the default 40 px) around a 16 px icon, with the icon centred in it.
 #[wasm_bindgen_test]
 fn an_attachment_media_tile_keeps_its_width_around_a_small_icon() {
-    use mikui_core::components::icon::fixture::CHECK_SVG;
+    use mikui_core::components::icon::fixture::check_document;
     use mikui_core::components::{Attachment, AttachmentGroup, Icon, Mikui};
     inject_css(mikui_web::DEFAULT_COMPONENT_CSS);
     let app = Mikui::new().child(
         AttachmentGroup::new().child(
-            Attachment::new("Report").icon(
-                Icon::svg(CHECK_SVG, IconLabel::Decorative)
-                    .unwrap()
-                    .size(16),
-            ),
+            Attachment::new("Report")
+                .icon(Icon::from_document(check_document(), IconLabel::Decorative).size(16)),
         ),
     );
     let mounted = mount(app.into_parts().0);
