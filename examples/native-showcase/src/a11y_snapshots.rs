@@ -15,6 +15,9 @@
 //! UPDATE_A11Y_SNAPSHOTS=1 cargo test -p native-showcase a11y
 //! ```
 //!
+//! On macOS add `--features macos-winit`: the navigation-menu route, and so
+//! its snapshot test, is only built with winit.
+//!
 //! A missing snapshot file fails the test; it is only created by that command.
 //!
 //! # Text format
@@ -146,6 +149,15 @@ fn line(
 
 /// Lay out `app` offscreen at the fixed viewport and project its tree.
 fn app_tree(app: mikui_graphics::WgpuApp) -> AccessTree {
+    app_tree_with(app, |_| {})
+}
+
+/// [`app_tree`], after `change` has edited the page's tree.
+fn app_tree_with(
+    app: mikui_graphics::WgpuApp,
+    change: impl FnOnce(&mut mikui_runtime::AppTree),
+) -> AccessTree {
+    change(app.core().unwrap().borrow_mut().tree_mut());
     let app = Rc::new(RefCell::new(app));
     let (_, snapshot) = mikui_graphics::WgpuApp::update_owner_frame(
         &app,
@@ -160,6 +172,11 @@ fn app_tree(app: mikui_graphics::WgpuApp) -> AccessTree {
 
 /// The page as `main` builds it: the page inside the sidebar app.
 fn page_tree(args: &[&str]) -> AccessTree {
+    app_tree(page_app(args))
+}
+
+/// The app `main` builds for the page selected by `args`.
+fn page_app(args: &[&str]) -> mikui_graphics::WgpuApp {
     let page = super::showcase_page(args.iter().map(|a| (*a).to_owned()));
     let showcase = mikui_graphics::Mikui::new().unwrap();
     let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag(), page);
@@ -171,7 +188,7 @@ fn page_tree(args: &[&str]) -> AccessTree {
             .with_slug_font_weights(text, regular, Some(bold), Some(medium))
             .unwrap()
     };
-    app_tree(showcase.into_app())
+    showcase.into_app()
 }
 
 fn snapshot_path(name: &str) -> PathBuf {
@@ -247,7 +264,8 @@ fn diff(expected: &str, actual: &str) -> Option<String> {
 /// Compare `actual` with the stored snapshot `name`. The error is the full
 /// failure message. Never writes a file.
 fn compare(name: &str, expected: Option<&str>, actual: &str) -> Result<(), String> {
-    let update = "UPDATE_A11Y_SNAPSHOTS=1 cargo test -p native-showcase a11y";
+    let update = "UPDATE_A11Y_SNAPSHOTS=1 cargo test -p native-showcase a11y \
+                  (on macOS add --features macos-winit)";
     let Some(expected) = expected else {
         return Err(format!(
             "accessibility snapshot `{name}` is missing ({}).\nCreate it with: {update}",
@@ -344,19 +362,64 @@ fn missing_snapshot_and_identical_text_are_distinguished() {
 
 #[test]
 fn a_changed_role_or_name_in_a_page_fails_its_snapshot() {
-    let text = render("popover", &page_tree(&["--popover"]));
-    let line = text
-        .lines()
-        .find(|l| l.trim_start().starts_with("Button \""))
-        .expect("the page has a button");
-    let renamed_line = line.replacen("Button \"", "Button \"Renamed ", 1);
-    let rerole_line = line.replacen("Button", "Link", 1);
-    for changed_line in [renamed_line, rerole_line] {
-        let changed = text.replacen(line, &changed_line, 1);
-        let message = compare("popover", Some(&changed), &text).unwrap_err();
-        let minus = message.lines().find(|l| l.starts_with('-')).unwrap();
-        let plus = message.lines().find(|l| l.starts_with('+')).unwrap();
-        assert!(minus.ends_with(changed_line.as_str()), "{message}");
-        assert!(plus.ends_with(line), "{message}");
-    }
+    use mikui_runtime::{NodeKind, TextVariant};
+    let baseline = std::fs::read_to_string(snapshot_path("popover"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    // A button renamed in the page, then a heading made body text (its role
+    // goes from Heading(2) to StaticText).
+    // A button that the baseline shows (some buttons sit in closed overlays).
+    let rename = |tree: &mut mikui_runtime::AppTree| {
+        let id = tree
+            .nodes()
+            .find(|node| match &node.kind {
+                NodeKind::Button(button) => {
+                    baseline.contains(&format!("Button \"{}\"", escape(&button.label)))
+                }
+                _ => false,
+            })
+            .map(|node| node.id)
+            .expect("the page shows a button");
+        assert!(tree.set_button_label(id, "Renamed button"));
+    };
+    let rerole = |tree: &mut mikui_runtime::AppTree| {
+        let id = tree
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Text(text) if text.variant == TextVariant::Heading2))
+            .map(|node| node.id)
+            .expect("the page has a level-2 heading");
+        let Some(NodeKind::Text(text)) = tree.get_mut(id).map(|node| &mut node.kind) else {
+            unreachable!()
+        };
+        text.variant = TextVariant::Body;
+        tree.mark_dirty();
+    };
+    let renamed = render("popover", &app_tree_with(page_app(&["--popover"]), rename));
+    let message = compare("popover", Some(&baseline), &renamed).unwrap_err();
+    assert!(
+        message
+            .lines()
+            .any(|l| l.starts_with('-') && l.contains("Button \"")),
+        "{message}"
+    );
+    assert!(
+        message
+            .lines()
+            .any(|l| l.starts_with('+') && l.contains("Button \"Renamed button\"")),
+        "{message}"
+    );
+    let reroled = render("popover", &app_tree_with(page_app(&["--popover"]), rerole));
+    let message = compare("popover", Some(&baseline), &reroled).unwrap_err();
+    assert!(
+        message
+            .lines()
+            .any(|l| l.starts_with('-') && l.contains("Heading(2) \"")),
+        "{message}"
+    );
+    assert!(
+        message
+            .lines()
+            .any(|l| l.starts_with('+') && l.contains("StaticText \"")),
+        "{message}"
+    );
 }
