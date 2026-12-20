@@ -324,21 +324,28 @@ impl Catalogue {
 
     /// Fails unless the selected component itself is on screen (#1209): its
     /// mounted nodes are present and not hidden, the preview area has a
-    /// non-empty box inside the viewport, and the component drew at least
-    /// one primitive there. The catalogue chrome and the preview heading do
-    /// not count, so a hidden or empty target cannot pass on the strength of
-    /// the sidebar. Call after `update_frame`.
-    pub fn verify_preview(&self, app: &WgpuApp) -> Result<(), String> {
+    /// non-empty box inside the viewport, and the component's own nodes drew
+    /// something visible there. Call after `update_frame`.
+    ///
+    /// The scene carries no node ids, so drawing is attributed by
+    /// counterfactual: the check counts the visible draws in the preview
+    /// scope, sets the component's own nodes to zero opacity, rebuilds the
+    /// frame, counts again and restores them. The count must drop. The
+    /// catalogue chrome, the preview heading and any caption a recipe draws
+    /// beside its widgets keep their opacity, so they cannot satisfy the
+    /// check on the component's behalf. Opacity leaves layout untouched, so
+    /// nothing else moves between the two counts.
+    pub fn verify_preview(&self, app: &mut WgpuApp) -> Result<(), String> {
         let (Some((entry, area)), Some(content)) = (self.preview, self.preview_content) else {
             return Err("no component is selected".into());
         };
         let id = entry.id;
         let fail = |why: &str| Err(format!("component `{id}`: {why}"));
         let viewport = app.scene().viewport;
-        let Some(core) = app.core() else {
+        let Some(core) = app.core().cloned() else {
             return fail("the app has no retained tree");
         };
-        {
+        let owners: Vec<(NodeId, f32)> = {
             let core = core.borrow();
             let tree = core.tree();
             let Some(content_node) = tree.get(content) else {
@@ -350,70 +357,62 @@ impl Catalogue {
             if targets.is_empty() {
                 return fail("nothing is mounted in its preview");
             }
-            if tree.is_hidden_at_viewport(area, viewport.width)
-                || tree.is_hidden_at_viewport(content, viewport.width)
-                || targets
-                    .iter()
-                    .all(|&node| tree.is_hidden_at_viewport(node, viewport.width))
-            {
+            let hidden = |node| tree.is_hidden_at_viewport(node, viewport.width);
+            if hidden(area) || hidden(content) || targets.iter().all(|&node| hidden(node)) {
                 return fail("it is hidden");
             }
+            // The component's own nodes are its widgets: every node under
+            // the mounted targets that is neither layout (`View`) nor a
+            // standalone caption (`Text`). A widget's label is its child,
+            // so it fades with it. A target with no widget at all is a text
+            // document (typography): its text is the component, so the
+            // targets themselves are its own nodes.
+            let mut widgets = Vec::new();
+            let mut stack = targets.to_vec();
+            while let Some(node) = stack.pop() {
+                let Some(data) = tree.get(node) else { continue };
+                if !matches!(data.kind, NodeKind::View(_) | NodeKind::Text(_)) {
+                    widgets.push(node);
+                }
+                stack.extend_from_slice(&data.children);
+            }
+            let own = if widgets.is_empty() {
+                targets.to_vec()
+            } else {
+                widgets
+            };
+            own.into_iter()
+                .filter(|&node| !hidden(node))
+                .filter_map(|node| tree.get(node).map(|data| (node, data.transform.opacity)))
+                .collect()
+        };
+        if owners.is_empty() {
+            return fail("it is hidden");
         }
         if !app.scroll_area_ids().contains(&area) {
             return fail("its preview area was not laid out");
         }
-        let view = Rect::new(Point::new(0.0, 0.0), viewport);
-        // The preview is the last top-level clip scope of the frame; the
-        // sidebar's scope comes before it.
-        let mut depth = 0usize;
-        let mut scope: Option<Rect> = None;
-        let mut heading_skipped = id == "typography";
-        let mut drawn = 0usize;
-        for primitive in &app.scene().primitives {
-            match primitive {
-                Primitive::PushClip(rect)
-                | Primitive::PushClipRounded(rect, _)
-                | Primitive::PushSelectionPass(rect, _) => {
-                    if depth == 0 {
-                        scope = Some(*rect);
-                        drawn = 0;
-                        heading_skipped = id == "typography";
-                    }
-                    depth += 1;
-                }
-                Primitive::PopClip => depth = depth.saturating_sub(1),
-                _ if depth == 0 => {}
-                Primitive::Text(text) if !heading_skipped && text.content == entry.label => {
-                    heading_skipped = true;
-                }
-                other => {
-                    let bounds = match other {
-                        Primitive::Quad(quad) => Some(quad.rect),
-                        Primitive::Text(text) => Some(text.rect),
-                        Primitive::Icon(icon) => Some(icon.rect),
-                        Primitive::Image(image) => Some(image.rect),
-                        _ => None,
-                    };
-                    let visible = scope.map_or(view, |scope| view.intersect(scope));
-                    let inside = bounds.is_none_or(|rect| {
-                        let shown = visible.intersect(rect);
-                        shown.size.width > 0.0 && shown.size.height > 0.0
-                    });
-                    if inside && !matches!(other, Primitive::Shadow(_)) {
-                        drawn += 1;
-                    }
-                }
-            }
-        }
-        let Some(scope) = scope else {
+        let Some((scope, shown)) = preview_draws(app.scene()) else {
             return fail("its preview area drew no clip scope");
         };
-        let visible = view.intersect(scope);
+        let visible = Rect::new(Point::new(0.0, 0.0), viewport).intersect(scope);
         if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
             return fail("its preview area is empty or outside the viewport");
         }
-        if drawn == 0 {
-            return fail("it drew nothing in its preview area");
+        let set = |opacity: &dyn Fn(f32) -> f32| {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            for &(node, original) in &owners {
+                tree.set_opacity(node, opacity(original));
+            }
+        };
+        set(&|_| 0.0);
+        app.update_frame();
+        let without = preview_draws(app.scene()).map_or(0, |(_, draws)| draws);
+        set(&|original| original);
+        app.update_frame();
+        if shown <= without {
+            return fail("it drew nothing visible in its preview area");
         }
         Ok(())
     }
@@ -534,6 +533,167 @@ impl Catalogue {
     }
 }
 
+/// The last top-level clip scope of `scene` (the preview; the sidebar's
+/// scope comes before it) and how many visible draws it holds. A draw is
+/// visible when its effective opacity and its own colour are not zero and
+/// its placed bounds meet the active clip inside the viewport. Shadows,
+/// backdrops and scope markers are not draws, and a primitive without
+/// bounds never counts.
+fn preview_draws(scene: &mikui_graphics::Scene) -> Option<(Rect, usize)> {
+    let view = Rect::new(Point::new(0.0, 0.0), scene.viewport);
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut opacity = vec![1.0f32];
+    let mut scope: Option<Rect> = None;
+    let mut drawn = 0usize;
+    for primitive in &scene.primitives {
+        let (bounds, alpha) = match primitive {
+            Primitive::PushClip(rect)
+            | Primitive::PushClipRounded(rect, _)
+            | Primitive::PushSelectionPass(rect, _) => {
+                let active = clips.last().copied().unwrap_or(view).intersect(*rect);
+                if clips.is_empty() {
+                    scope = Some(*rect);
+                    drawn = 0;
+                }
+                clips.push(active);
+                continue;
+            }
+            Primitive::PopClip => {
+                clips.pop();
+                continue;
+            }
+            Primitive::PushTransform(transform) => {
+                let top = opacity.last().copied().unwrap_or(1.0);
+                opacity.push(top * transform.opacity);
+                continue;
+            }
+            Primitive::PopTransform => {
+                if opacity.len() > 1 {
+                    opacity.pop();
+                }
+                continue;
+            }
+            _ if clips.is_empty() => continue,
+            Primitive::Quad(quad) => {
+                let stroke = quad.stroke.map_or(0.0, |stroke| {
+                    if stroke.width > 0.0 {
+                        stroke.color.a
+                    } else {
+                        0.0
+                    }
+                });
+                (Some(quad.rect), quad.fill.a.max(stroke))
+            }
+            Primitive::Text(text) => (Some(text.rect), text.style.color.a),
+            Primitive::PositionedText { run, origin, color } => {
+                // A loose box: the glyph pens widened by one em, from one em
+                // above the run to its descent below the baseline.
+                let em = run.font_size_px;
+                let x = origin.x + run.origin_x_px;
+                let y = origin.y + run.origin_y_px;
+                let bottom = y + run.line_y_baseline_px + run.line_descent_px;
+                let pens = run.glyphs.iter().map(|glyph| x + glyph.x_px);
+                let rect = corners_rect(pens.flat_map(|pen| [[pen, y - em], [pen + em, bottom]]));
+                (rect, color.a)
+            }
+            Primitive::Icon(icon) => (Some(icon.rect), icon.tint.a),
+            Primitive::Image(image) => (Some(image.rect), 1.0),
+            #[cfg(feature = "slug")]
+            Primitive::SlugGlyph(glyph) => {
+                let b = glyph.blob.bounds;
+                let [x, y] = glyph.origin_px;
+                let s = glyph.scale_px_per_unit;
+                // Font units are y-up; the screen is y-down.
+                let rect = corners_rect(
+                    [
+                        [x + b.x_min * s, y - b.y_max * s],
+                        [x + b.x_max * s, y - b.y_min * s],
+                    ]
+                    .into_iter(),
+                );
+                (rect, glyph.color[3])
+            }
+            #[cfg(feature = "slug")]
+            Primitive::VectorPath(path) => {
+                let stroke = if path.stroke.is_some() {
+                    path.stroke_color.a
+                } else {
+                    0.0
+                };
+                let fill = path.fill_color.map_or(0.0, |color| color.a);
+                (vector_path_bounds(path), fill.max(stroke))
+            }
+            #[cfg(feature = "slug")]
+            Primitive::VectorPathWithBorder {
+                fill, border_color, ..
+            } => {
+                let alpha = fill.fill_color.map_or(0.0, |color| color.a);
+                (vector_path_bounds(fill), alpha.max(border_color.a))
+            }
+            // Shadows and backdrops only decorate other draws, and layers
+            // only group them.
+            _ => continue,
+        };
+        let effective = opacity.last().copied().unwrap_or(1.0) * alpha;
+        let clip = clips.last().copied().unwrap_or(view);
+        let inside = bounds.is_some_and(|rect| {
+            let shown = clip.intersect(rect);
+            shown.size.width > 0.0 && shown.size.height > 0.0
+        });
+        if inside && effective > 1e-3 {
+            drawn += 1;
+        }
+    }
+    scope.map(|scope| (scope, drawn))
+}
+
+/// The axis-aligned box around `points`, or `None` if it is empty or not
+/// finite.
+fn corners_rect(points: impl Iterator<Item = [f32; 2]>) -> Option<Rect> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for [x, y] in points {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    let finite = [x0, y0, x1, y1].iter().all(|v| v.is_finite());
+    (finite && x1 > x0 && y1 > y0).then(|| {
+        Rect::new(
+            Point::new(x0, y0),
+            mikui_graphics::Size::new(x1 - x0, y1 - y0),
+        )
+    })
+}
+
+/// A placed vector path's screen box: its authored bounds mapped through
+/// the path's own transform, then the placement (path units are y-up).
+#[cfg(feature = "slug")]
+fn vector_path_bounds(path: &mikui_graphics::PlacedVectorPath) -> Option<Rect> {
+    let geometry = &path.path;
+    let (min, max, t) = (geometry.bounds.min, geometry.bounds.max, geometry.transform);
+    let [ox, oy] = path.origin_px;
+    let s = path.scale_px_per_unit;
+    // A stroke reaches half its width past the centreline.
+    let pad = path
+        .stroke
+        .as_ref()
+        .map_or(0.0, |stroke| stroke.width_px * 0.5);
+    let corners = [
+        [min.x, min.y],
+        [max.x, min.y],
+        [min.x, max.y],
+        [max.x, max.y],
+    ];
+    corners_rect(corners.into_iter().flat_map(move |[x, y]| {
+        let (x, y) = (t.a * x + t.c * y + t.tx, t.b * x + t.d * y + t.ty);
+        [
+            [ox + (x - pad) * s, oy - (y - pad) * s],
+            [ox + (x + pad) * s, oy - (y + pad) * s],
+        ]
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,8 +725,8 @@ mod tests {
         assert_eq!(listing().matches("\n  ").count(), ids.len());
         assert!(!ids.is_empty());
         for id in ids {
-            let (app, catalogue) = checked_app(id);
-            if let Err(error) = catalogue.verify_preview(&app) {
+            let (mut app, catalogue) = checked_app(id);
+            if let Err(error) = catalogue.verify_preview(&mut app) {
                 panic!("{error}");
             }
         }
@@ -595,7 +755,7 @@ mod tests {
                 .to_vec();
             with_tree(&app, |tree| hide(tree, targets));
             assert!(app.update_frame());
-            let error = catalogue.verify_preview(&app).unwrap_err();
+            let error = catalogue.verify_preview(&mut app).unwrap_err();
             assert!(error.contains(id), "{error}");
 
             // The whole preview area.
@@ -603,14 +763,14 @@ mod tests {
             let area = catalogue.preview.unwrap().1;
             with_tree(&app, |tree| hide(tree, vec![area]));
             assert!(app.update_frame());
-            let error = catalogue.verify_preview(&app).unwrap_err();
+            let error = catalogue.verify_preview(&mut app).unwrap_err();
             assert!(error.contains(id), "{error}");
 
             // The content column (heading included).
             let (mut app, catalogue) = checked_app(id);
             with_tree(&app, |tree| hide(tree, vec![content]));
             assert!(app.update_frame());
-            let error = catalogue.verify_preview(&app).unwrap_err();
+            let error = catalogue.verify_preview(&mut app).unwrap_err();
             assert!(error.contains(id), "{error}");
         }
     }
@@ -634,7 +794,7 @@ mod tests {
             }
         });
         assert!(app.update_frame());
-        let error = catalogue.verify_preview(&app).unwrap_err();
+        let error = catalogue.verify_preview(&mut app).unwrap_err();
         assert!(error.contains("button"), "{error}");
 
         // A zero-height preview area still has chrome around it.
@@ -644,8 +804,116 @@ mod tests {
             tree.set_class(area, "flex-1 h-0 w-0").map(drop).unwrap()
         });
         assert!(app.update_frame());
-        let error = catalogue.verify_preview(&app).unwrap_err();
+        let error = catalogue.verify_preview(&mut app).unwrap_err();
         assert!(error.contains("button"), "{error}");
+    }
+
+    /// The nodes mounted in the preview, after the heading.
+    fn mounted(app: &WgpuApp, catalogue: &Catalogue) -> Vec<NodeId> {
+        let core = app.core().unwrap().borrow();
+        let content = core.tree().get(catalogue.preview_content.unwrap()).unwrap();
+        content.children[1..].to_vec()
+    }
+
+    #[test]
+    fn preview_check_ignores_a_caption_beside_hidden_widgets() {
+        let (app, catalogue) = checked_app("spinner");
+        let mounted = mounted(&app, &catalogue);
+        let (spinners, captions) = {
+            let core = app.core().unwrap().borrow();
+            let tree = core.tree();
+            let mut spinners = Vec::new();
+            let mut captions = Vec::new();
+            let mut stack = mounted.clone();
+            while let Some(node) = stack.pop() {
+                let data = tree.get(node).unwrap();
+                match data.kind {
+                    NodeKind::View(_) => {}
+                    NodeKind::Text(_) => captions.push(node),
+                    _ => spinners.push(node),
+                }
+                stack.extend_from_slice(&data.children);
+            }
+            (spinners, captions)
+        };
+        assert_eq!(spinners.len(), 2);
+        assert!(!captions.is_empty());
+        // Hidden by class, or left in place at zero opacity: either way only
+        // the caption draws.
+        let hide = |tree: &mut mikui_runtime::AppTree, node| {
+            tree.set_class(node, "hidden").map(drop).unwrap();
+        };
+        let fade = |tree: &mut mikui_runtime::AppTree, node| {
+            assert!(tree.set_opacity(node, 0.0));
+        };
+        type Edit<'a> = &'a dyn Fn(&mut mikui_runtime::AppTree, NodeId);
+        let edits: [(Edit, &str); 2] =
+            [(&hide, "it is hidden"), (&fade, "it drew nothing visible")];
+        for (edit, reason) in edits {
+            let (mut app, catalogue) = checked_app("spinner");
+            with_tree(&app, |tree| {
+                for &node in &spinners {
+                    edit(tree, node);
+                }
+            });
+            assert!(app.update_frame());
+            {
+                // The wrapper and its caption stay on screen.
+                let core = app.core().unwrap().borrow();
+                let tree = core.tree();
+                for node in mounted.iter().chain(&captions) {
+                    assert!(!tree.is_hidden_at_viewport(*node, 1280.0));
+                }
+            }
+            let error = catalogue.verify_preview(&mut app).unwrap_err();
+            assert!(
+                error.contains("spinner") && error.contains(reason),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn preview_check_fails_when_the_target_is_transparent() {
+        let (mut app, catalogue) = checked_app("button");
+        let mounted = mounted(&app, &catalogue);
+        with_tree(&app, |tree| {
+            for &node in &mounted {
+                assert!(tree.set_opacity(node, 0.0));
+            }
+        });
+        assert!(app.update_frame());
+        let error = catalogue.verify_preview(&mut app).unwrap_err();
+        assert!(
+            error.contains("button") && error.contains("drew nothing visible"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn preview_check_fails_when_the_target_is_out_of_view() {
+        let (mut app, catalogue) = checked_app("card");
+        let mounted = mounted(&app, &catalogue);
+        with_tree(&app, |tree| {
+            for &node in &mounted {
+                let class = format!("{} mt-200", tree.get(node).unwrap().class.raw());
+                tree.set_class(node, class.trim()).unwrap();
+            }
+        });
+        assert!(app.update_frame());
+        let error = catalogue.verify_preview(&mut app).unwrap_err();
+        assert!(
+            error.contains("card") && error.contains("drew nothing visible"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn preview_check_leaves_the_component_as_it_found_it() {
+        let (mut app, catalogue) = checked_app("button");
+        let before = app.scene().clone();
+        catalogue.verify_preview(&mut app).unwrap();
+        assert_eq!(app.scene(), &before);
     }
 
     #[test]
@@ -654,7 +922,7 @@ mod tests {
         let mut app = crate::desktop::renderer(core).unwrap();
         app.set_surface_size(1280, 720, 1.0);
         assert!(app.update_frame());
-        assert!(catalogue.verify_preview(&app).is_err());
+        assert!(catalogue.verify_preview(&mut app).is_err());
     }
 
     #[test]

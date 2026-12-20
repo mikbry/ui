@@ -277,7 +277,7 @@ mod desktop {
             if !app.update_frame() {
                 return Err("component scene could not be built".into());
             }
-            catalogue.verify_preview(&app)?;
+            catalogue.verify_preview(&mut app)?;
             println!("Component preview ready: {}", entry.id);
             return Ok(());
         }
@@ -339,7 +339,7 @@ mod desktop {
         if !app.update_frame() {
             return Err("component scene could not be built".into());
         }
-        catalogue.verify_preview(&app)?;
+        catalogue.verify_preview(&mut app)?;
         // The window clears to the active theme's opaque surface.
         let clear = mikui_graphics::Color {
             a: 1.0,
