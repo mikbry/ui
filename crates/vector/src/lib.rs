@@ -41,6 +41,16 @@
 //! - [`slug`] — the deterministic [`slug::encode_slug_glyph`] encoder and the
 //!   [`slug::SlugBlobCache`], keyed by the collision-free
 //!   [`slug::SlugGlyphKey`].
+//! - [`color`], [`gradient`], [`paint`], [`document`] — the plain *data* of
+//!   parsed vector art (#1250, moved from `mikui-svg`): the straight-alpha
+//!   [`color::Color`], [`gradient::Gradient`] (kind + stops), the resolved
+//!   [`paint::Paint`], and the render-ready [`document::Document`] /
+//!   [`document::Shape`] / [`document::ViewBox`]. This crate still parses
+//!   nothing: text parsing (`parse_svg`, `parse_color`, ...) stays in
+//!   `mikui-svg`.
+//! - [`arc`] — the SVG elliptical-arc → cubic geometry
+//!   ([`arc::arc_to_cubics`]) and [`transform`] — the affine
+//!   [`transform::compose`] helper.
 //! - [`sfnt_bridge`] — the fallible SFNT → [`slug::SlugGlyph`] extraction
 //!   bridge ([`sfnt_bridge::extract_slug_glyph`], #169): resolves an
 //!   `mikui-text` [`SfntFace`] glyph outline, converts it, and encodes it
@@ -84,18 +94,28 @@
 //! all in font units y-up — are the versioned contract. #66 may serialize and
 //! GPU-pack them but may not reimplement or reinterpret the band algorithm.
 //!
+pub mod arc;
 pub mod bezier;
+pub mod color;
+pub mod document;
 pub mod encode;
+pub mod gradient;
 pub mod outline;
+pub mod paint;
 pub mod path;
 pub mod sfnt_bridge;
 pub mod slug;
 pub mod stroke;
 pub mod stroke_expand;
+pub mod transform;
 
 pub use bezier::{subdivide_cubic, SubdivisionError, CUBIC_SUBDIVISION_TOLERANCE_DEG};
+pub use color::Color;
+pub use document::{Document, Shape, ViewBox};
 pub use encode::{encode_vector_path, VectorPathBlobCache, VectorPathEncodeError, VectorPathKey};
+pub use gradient::{normalize_stops, Gradient, GradientKind, Stop};
 pub use outline::glyph_outline_to_path;
+pub use paint::Paint;
 pub use path::{Affine2, Bounds, FillRule, PathCommand, Vec2, VectorPath};
 pub use sfnt_bridge::{extract_slug_glyph, TextExtractionError};
 pub use slug::{
