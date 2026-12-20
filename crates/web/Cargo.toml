@@ -9,10 +9,9 @@ license.workspace = true
 mikui-a11y = { path = "../a11y" }
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
-# `render::icon` builds an inline `<svg>` from the parsed shapes of an `Icon`
-# element (#1199); the source text itself never reaches a browser parser.
+# `render::icon` builds an inline `<svg>` from the vector data of an `Icon`
+# element (#1199, #1250); there is no SVG text in the tree to reach a browser parser.
 mikui-vector = { path = "../vector" }
-mikui-svg = { path = "../svg" }
 # Table (#274 review round 8) column-width negotiation routed through the
 # shared layout engine (F1) — see `measure.rs`'s own doc comment.
 mikui-layout = { path = "../layout" }
@@ -135,6 +134,9 @@ wasm-bindgen-test = { workspace = true }
 web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range", "ShadowRootInit"] }
 
 [dev-dependencies]
+# A unit test of `render::icon` parses a source the way an application does;
+# the renderer itself parses nothing (#1250).
+mikui-svg = { path = "../svg" }
 # Drift test only (#550): proves `styles.css`'s baked-in `var(--token,
 # fallback)` values match `mikui-style`'s shared light-mode catalog instead
 # of an independently hand-picked copy. Not a runtime dependency — the CSS

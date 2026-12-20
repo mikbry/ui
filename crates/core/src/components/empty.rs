@@ -14,9 +14,11 @@ use super::{Button, Component, Icon, LowerToTree, LoweringRegistry, Text, View};
 /// ```
 /// use mikui_core::prelude::*;
 ///
-/// let plus = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>"#;
+/// // Vector data comes from the application (`mikui-svg` turns an SVG file
+/// // into a `Document`); here a stroked check mark stands in for it.
+/// let plus = mikui_core::components::icon::fixture::check_document();
 /// let projects = Empty::new("No projects")
-///     .icon(Icon::svg(plus, IconLabel::Decorative).unwrap())
+///     .icon(Icon::from_document(plus, IconLabel::Decorative))
 ///     .description("Create your first project.")
 ///     .action(Button::new("New project").on_press(|| println!("Create")));
 /// let app = Mikui::new().child(projects);
@@ -153,10 +155,12 @@ mod tests {
     }
 
     /// A small filled circle standing for any icon in these tests.
-    const DOT_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>"#;
+    fn dot() -> mikui_vector::Document {
+        mikui_runtime::status_document(false)
+    }
 
     fn decorative_icon() -> Icon {
-        Icon::svg(DOT_SVG, IconLabel::Decorative).unwrap()
+        Icon::from_document(dot(), IconLabel::Decorative)
     }
 
     #[test]
@@ -188,7 +192,7 @@ mod tests {
         assert_eq!(media.resolved.background, Some(ColorRole::Accent));
         assert_eq!(media.children.len(), 1);
         assert!(
-            matches!(&child(tree, media, 0).kind, NodeKind::Icon(i) if i.source == DOT_SVG),
+            matches!(&child(tree, media, 0).kind, NodeKind::Icon(i) if i.image == mikui_runtime::IconImage::Document(dot().into())),
             "acceptance 2: the tile holds an Icon element in place of the text"
         );
         assert!(

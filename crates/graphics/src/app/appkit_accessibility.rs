@@ -1760,13 +1760,16 @@ mod tests {
 
     #[test]
     fn acceptance_2_a_named_icon_is_published_and_a_decorative_icon_is_not() {
-        use mikui_core::components::icon::fixture::CHECK_SVG;
+        use mikui_core::components::icon::fixture::check_document;
         use mikui_core::components::{Icon, IconLabel, ScrollArea};
         let core = Mikui::new().child(
             ScrollArea::new()
                 .class("w-48 h-24")
-                .child(Icon::svg(CHECK_SVG, IconLabel::Named("Saved".into())).unwrap())
-                .child(Icon::svg(CHECK_SVG, IconLabel::Decorative).unwrap()),
+                .child(Icon::from_document(
+                    check_document(),
+                    IconLabel::Named("Saved".into()),
+                ))
+                .child(Icon::from_document(check_document(), IconLabel::Decorative)),
         );
         let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
             core,

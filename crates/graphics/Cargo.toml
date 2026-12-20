@@ -45,7 +45,7 @@ gpu-tests = ["offscreen"]
 # also pulls in `mikui-vector` (the neutral encoder) so the renderer-side
 # `slug_text::place_slug_run` glue can turn an SFNT outline run into placed GPU
 # glyphs.
-slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector", "dep:mikui-svg"]
+slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector"]
 # The standalone shell and winit event adapters are independent of text rendering.
 winit = ["dep:objc2-quartz-core", "dep:winit", "dep:mikui-native", "dep:pollster"]
 # Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
@@ -116,12 +116,6 @@ optional = true
 path = "../vector"
 optional = true
 
-# SVG source of an `Icon` element (#1199), parsed once per distinct source and
-# lowered to the vector paths above. Only the `slug` lane draws it.
-[dependencies.mikui-svg]
-path = "../svg"
-optional = true
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = { workspace = true, optional = true }
 
@@ -171,6 +165,9 @@ required-features = ["windows-accessibility"]
 # #67's font-backed ones).
 
 [dev-dependencies]
+# Icon tests build a document from SVG source the way an application does. The
+# renderer itself parses no SVG: an `Icon` carries `mikui-vector` data (#1250).
+mikui-svg = { path = "../svg" }
 # The native host fixture also runs with appkit-accessibility disabled.
 mikui-a11y = { path = "../a11y" }
 # PNG decoding for the `gpu-tests,slug` reference-parity self-check (#157

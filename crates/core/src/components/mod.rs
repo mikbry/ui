@@ -152,7 +152,7 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use empty::Empty;
 pub use field::*;
-pub use icon::{Icon, IconColor, IconLabel, IconStatus, SvgError};
+pub use icon::{Icon, IconColor, IconLabel, IconStatus};
 pub use image::*;
 pub use input_group::{InputGroup, InputGroupAlign};
 pub use input_otp::*;

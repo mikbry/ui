@@ -215,7 +215,7 @@ pub enum NodeKind {
     /// own theme" story as [`Card`](NodeKind::Card)'s chrome, so it is not a
     /// field here either.
     Image(ImageProps),
-    /// A square vector icon drawn from SVG source (#1199). A leaf — measured
+    /// A square vector icon drawn from parsed vector data (#1199, #1250). A leaf — measured
     /// by [`IconProps::size`] on both axes, never a children container. Every
     /// renderer implements it: Graphics draws vector paths, Web an inline
     /// `<svg>`, Console the [`IconProps::fallback`] glyph.
@@ -524,12 +524,13 @@ fn default_icon_fallback() -> char {
 /// Payload for an `Icon` element (#1199).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IconProps {
-    /// The SVG document text, in the subset `mikui-svg` accepts.
-    pub source: String,
-    /// Side of the square box in logical pixels. The source's viewBox is
+    /// What the icon draws: parsed vector data, or the built-in status icon.
+    /// There is no SVG text in the tree (#1250).
+    pub image: crate::icon::IconImage,
+    /// Side of the square box in logical pixels. The document's viewBox is
     /// scaled to fit it, preserving aspect ratio, centred.
     pub size: u32,
-    /// What colour the source's `currentColor` paints take.
+    /// What colour the image's `currentColor` paints take.
     #[serde(default)]
     pub color: IconColor,
     /// The accessible name, or "decorative".
@@ -1501,9 +1502,8 @@ impl AppTree {
         self.alloc_and_attach(parent, NodeKind::Image(props), class)
     }
 
-    /// Append an `Icon` element under `parent` (#1199). The source is not
-    /// validated here; the `mikui-core` builder parses it once, and a
-    /// renderer draws nothing for a source it cannot parse.
+    /// Append an `Icon` element under `parent` (#1199). The payload carries
+    /// parsed vector data (#1250), so there is nothing to validate here.
     pub fn push_icon_unchecked(
         &mut self,
         parent: NodeId,

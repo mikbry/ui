@@ -11,6 +11,9 @@ description = "Portable application-tree substrate for mikui (AppTree, NodeId, A
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# `IconProps` carries parsed vector data (#1250); `mikui-vector` depends only on
+# `thiserror` and `mikui-text`.
+mikui-vector = { path = "../vector" }
 
 [features]
 default = []
