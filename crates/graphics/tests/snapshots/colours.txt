@@ -712,7 +712,7 @@ CardStyle {
         a: 1.0,
     },
     stroke_width: 1.0,
-    corner_radius: 8.0,
+    corner_radius: 14.0,
     shadow: Some(
         [
             ShadowStyle {
@@ -720,7 +720,7 @@ CardStyle {
                     r: 0.0,
                     g: 0.0,
                     b: 0.0,
-                    a: 0.1,
+                    a: 0.16666666,
                 },
                 blur_radius: 3.0,
                 spread: 0.0,
@@ -732,7 +732,7 @@ CardStyle {
                     r: 0.0,
                     g: 0.0,
                     b: 0.0,
-                    a: 0.1,
+                    a: 0.16666666,
                 },
                 blur_radius: 2.0,
                 spread: -1.0,
@@ -23372,7 +23372,7 @@ CardStyle {
         a: 0.1,
     },
     stroke_width: 1.0,
-    corner_radius: 8.0,
+    corner_radius: 14.0,
     shadow: Some(
         [
             ShadowStyle {

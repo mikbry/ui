@@ -309,7 +309,8 @@ pub struct ShadowStyle {
 /// overlay once the surface crosses the midpoint, instead of a darker one.
 ///
 /// `alpha` (the black branch's weight) is `card_shadow.color.a` as
-/// authored for a *light* `surface` (#430) — reused verbatim there. The
+/// authored for a *light* `surface` (#430) — reused there, divided by the
+/// painter's `0.6` opacity factor (#1270) so the painted alpha is the CSS one. The
 /// white branch cannot reuse it: this renderer blends in linear light
 /// (the module-level color-space contract), where lightening a near-black
 /// background is far more visually potent than darkening a near-white one
@@ -435,8 +436,51 @@ fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
         // alpha lands on `target_linear_alpha`.
         Color::rgba(1.0, 1.0, 1.0, target_linear_alpha / 0.6)
     } else {
-        Color::rgba(0.0, 0.0, 0.0, alpha)
+        // #1270: the painter paints `color.a * SHADOW_PAINT_OPACITY`; undo it,
+        // as the dark branch does, so the painted alpha is the CSS alpha.
+        Color::rgba(0.0, 0.0, 0.0, alpha / SHADOW_PAINT_OPACITY)
     }
+}
+
+/// The flat factor `render::shadow` scales every shadow's `color.a` by before
+/// painting (its blur-opacity fudge).
+const SHADOW_PAINT_OPACITY: f32 = 0.6;
+
+/// A Card shadow layer that is the CSS black shadow, as opposed to the dark
+/// theme's tonal white overlay (#442), which is not a CSS shadow and keeps its
+/// own calibrated alpha and falloff.
+pub(crate) fn is_css_shadow_layer(layer: &ShadowStyle) -> bool {
+    layer.color.r == 0.0 && layer.color.g == 0.0 && layer.color.b == 0.0
+}
+
+/// Solves the Card's black shadow layers for the target's blend space (#1270),
+/// the way [`stroke_for_blend_space`] does for a translucent border: on a
+/// `Linear` target, black at the CSS alpha blended in linear light is far
+/// lighter than a browser's sRGB blend, so each layer's alpha becomes the
+/// linear alpha that reproduces the sRGB composite over `backdrop` (layers
+/// compose in order, each over the previous result). `SrgbDirect` and the
+/// dark theme's tonal overlay layers are unchanged.
+pub(crate) fn card_shadow_for_blend_space(
+    layers: [ShadowStyle; 2],
+    backdrop: Color,
+    space: BlendSpace,
+) -> [ShadowStyle; 2] {
+    if space == BlendSpace::SrgbDirect || backdrop.a < 1.0 - 1.0 / 512.0 {
+        return layers;
+    }
+    let mut under = backdrop;
+    layers.map(|layer| {
+        if !is_css_shadow_layer(&layer) {
+            return layer;
+        }
+        let css = layer.color.with_alpha(layer.color.a * SHADOW_PAINT_OPACITY);
+        let linear = linear_alpha_for_srgb_blend(css, under, css.a);
+        under = srgb_over(css, under);
+        ShadowStyle {
+            color: layer.color.with_alpha(linear / SHADOW_PAINT_OPACITY),
+            ..layer
+        }
+    })
 }
 
 /// Glass panel/sheet chrome (#187): a translucent, backdrop-blurred panel
@@ -1372,22 +1416,20 @@ const fn spacing_tokens() -> SpacingTokens {
 /// doubling it per layer still rounds to the same 8-bit value (#442/#464's
 /// own pre-existing readback floor, out of #516's scope).
 fn card_shadow_tokens() -> [ShadowStyle; 2] {
-    [
-        ShadowStyle {
-            color: Color::rgba(0.0, 0.0, 0.0, 0.1),
-            blur_radius: 3.0,
-            spread: 0.0,
-            offset_x: 0.0,
-            offset_y: 1.0,
-        },
-        ShadowStyle {
-            color: Color::rgba(0.0, 0.0, 0.0, 0.1),
-            blur_radius: 2.0,
-            spread: -1.0,
-            offset_x: 0.0,
-            offset_y: 1.0,
-        },
-    ]
+    // #1270: the CSS numbers live in `mikui-style`'s Card recipe; this only
+    // maps its plain data onto this renderer's token type.
+    mikui_style::card().shadow.map(|layer| ShadowStyle {
+        color: Color::rgba(
+            layer.color[0],
+            layer.color[1],
+            layer.color[2],
+            layer.color[3],
+        ),
+        blur_radius: layer.blur,
+        spread: layer.spread,
+        offset_x: layer.offset_x,
+        offset_y: layer.offset_y,
+    })
 }
 
 /// Floating panel/sheet/toast elevation shadow (#507), shared by
@@ -1902,6 +1944,12 @@ impl WgpuTheme {
             ..layer
         });
         CardStyle {
+            // #1270: the Card's radius is the recipe's (`rounded-xl`), not
+            // `SpacingTokens::radius_card`, which list rows, images, inputs
+            // and scroll areas share. The shadow stays a theme token
+            // (`card_shadow`, defaulted from the same recipe) so a custom
+            // theme can still override it.
+            corner_radius: mikui_style::card().radius,
             shadow: Some(card_shadow),
             ..self.card()
         }
@@ -4087,13 +4135,16 @@ mod tests {
                 "card_shadow must ship shadcn shadow-sm's 1px downward offset"
             );
         }
+        // #1270: the corner radius is the Card recipe's (`rounded-xl`), the
+        // one field that deliberately differs from `card()`'s shared one.
         assert_eq!(
             CardStyle {
                 shadow: None,
+                corner_radius: theme.card().corner_radius,
                 ..theme.card_elevated()
             },
             theme.card(),
-            "card_elevated must match card()'s own fill/stroke/corner_radius exactly"
+            "card_elevated must match card()'s own fill/stroke exactly"
         );
     }
 
@@ -4137,8 +4188,74 @@ mod tests {
             .shadow
             .expect("card_elevated always sets a shadow");
         for (shadow, token) in shadows.iter().zip(theme.tokens.card_shadow.iter()) {
-            assert_eq!(shadow.color, Color::rgba(0.0, 0.0, 0.0, token.color.a));
+            // #1270: the painter scales `color.a` by `SHADOW_PAINT_OPACITY`,
+            // so the resolved alpha undoes it to paint the token's CSS alpha.
+            assert_eq!(
+                shadow.color,
+                Color::rgba(0.0, 0.0, 0.0, token.color.a / SHADOW_PAINT_OPACITY)
+            );
         }
+    }
+
+    /// #1270: the Card's shadow is solved for the target's blend space the way
+    /// a translucent border is: unchanged on `SrgbDirect` and for the dark
+    /// theme's tonal overlay, heavier on `Linear` so the painted result is
+    /// the browser's sRGB composite.
+    #[test]
+    fn card_shadow_is_solved_per_blend_space() {
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        let layers = WgpuTheme::light().card_elevated().shadow.unwrap();
+        assert_eq!(
+            card_shadow_for_blend_space(layers, white, BlendSpace::SrgbDirect),
+            layers
+        );
+        let linear = card_shadow_for_blend_space(layers, white, BlendSpace::Linear);
+        for (solved, css) in linear.iter().zip(layers) {
+            assert!(solved.color.a > css.color.a * 1.5, "{:?}", solved.color);
+            assert_eq!(
+                (solved.blur_radius, solved.spread),
+                (css.blur_radius, css.spread)
+            );
+        }
+        let dark = WgpuTheme::dark().card_elevated().shadow.unwrap();
+        let backdrop = WgpuTheme::dark().tokens.surface;
+        assert_eq!(
+            card_shadow_for_blend_space(dark, backdrop, BlendSpace::Linear),
+            dark
+        );
+    }
+
+    /// #1270: the semantic Card's resolved radius and shadow geometry are the
+    /// `mikui-style` Card recipe's, in both themes (the dark theme's tonal
+    /// overlay changes only the colour). Alpha is checked as painted:
+    /// `color.a * SHADOW_PAINT_OPACITY` is the recipe's CSS alpha on the light
+    /// theme.
+    #[test]
+    fn card_elevated_resolves_the_mikui_style_card_recipe() {
+        let recipe = mikui_style::card();
+        for (name, theme) in [("light", WgpuTheme::light()), ("dark", WgpuTheme::dark())] {
+            let style = theme.card_elevated();
+            assert_eq!(style.corner_radius, recipe.radius, "{name} radius");
+            assert_eq!(style.corner_radius, 14.0, "{name} radius is rounded-xl");
+            let layers = style.shadow.expect("the Card always has a shadow");
+            for (layer, spec) in layers.iter().zip(recipe.shadow) {
+                assert_eq!(layer.offset_x, spec.offset_x, "{name} offset_x");
+                assert_eq!(layer.offset_y, spec.offset_y, "{name} offset_y");
+                assert_eq!(layer.blur_radius, spec.blur, "{name} blur");
+                assert_eq!(layer.spread, spec.spread, "{name} spread");
+            }
+            if name == "light" {
+                for (layer, spec) in layers.iter().zip(recipe.shadow) {
+                    assert_eq!(layer.color.r, spec.color[0]);
+                    assert_eq!(layer.color.g, spec.color[1]);
+                    assert_eq!(layer.color.b, spec.color[2]);
+                    let painted = layer.color.a * SHADOW_PAINT_OPACITY;
+                    assert!((painted - spec.color[3]).abs() < 1e-6, "painted {painted}");
+                }
+            }
+        }
+        // The shared radius token is untouched.
+        assert_eq!(WgpuTheme::light().card().corner_radius, 8.0);
     }
 
     #[test]

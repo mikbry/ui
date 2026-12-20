@@ -3846,7 +3846,9 @@ pub(crate) fn card_ambient_foreground(resolved: &ResolvedStyle, theme: &WgpuThem
 /// theme's real `card_shadow` tokens (two layers, black at 0.1 alpha
 /// each), makes a disabled opaque-black descendant resolve to exactly
 /// 0.4709 (the review's own figure) once the `0.6` blur-opacity fudge
-/// above is applied — not merely close to it. That this flat-fold
+/// above is applied — not merely close to it. (#1270: the Card's tokens now
+/// pre-divide by that fudge so the painter paints the CSS alpha; the same
+/// example resolves to 0.4525, still exactly what this fold predicts.) That this flat-fold
 /// approximation lands *exactly* on the review's figure for this specific
 /// worked example, despite the real per-position spatial variation this
 /// function's own doc above says it can't model, is not a contradiction:
@@ -3904,8 +3906,14 @@ pub(crate) fn resolve_card_colors(
     theme: &WgpuTheme,
     resolved: &ResolvedStyle,
     hovered: bool,
+    backdrop: Color,
+    blend_space: BlendSpace,
 ) -> (CardStyle, Color) {
-    let style = theme.card_elevated();
+    let mut style = theme.card_elevated();
+    // #1270: the shadow's CSS alpha, solved for this target's blend space.
+    style.shadow = style
+        .shadow
+        .map(|layers| crate::theme::card_shadow_for_blend_space(layers, backdrop, blend_space));
     let (bg_role, fg_role) = hovered
         .then(|| resolved.hover_colors())
         .flatten()
@@ -4067,7 +4075,13 @@ fn render_card(
     // doc comment for why a `Card` with no `hover:` class reproduces the
     // exact same fill/foreground this always painted before.
     let hovered = ctx.hovered_node == Some(node.id);
-    let (mut style, foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
+    let (mut style, foreground) = resolve_card_colors(
+        ctx.theme,
+        &node.resolved,
+        hovered,
+        ctx.current_background,
+        ctx.blend_space,
+    );
     // #1240: the translucent `--border` is solved against the card's own
     // composited fill on this target, not left as the CSS alpha.
     let ambient = card_ambient_background(
@@ -18108,22 +18122,17 @@ mod tests {
         );
     }
 
-    /// #533 review's own worked example (both review comments cite the
-    /// same figure, and round 7's own comment re-derives it precisely):
-    /// "a 50%-opaque white card over white and the default shadows" should
-    /// make a disabled, opaque-black descendant resolve to exactly
-    /// 0.4709 — today's unconditional (pre-#533) behavior, ignoring
-    /// `card_elevated()`'s shadow entirely, gives 0.5; the pre-round-7 fix
-    /// (folding the shadow in at its raw, pre-blur-opacity-fudge alpha)
-    /// gave 0.4525, closer but still off by the exact size of the missing
-    /// `0.6` fudge (see [`card_ambient_background`]'s own doc). Round 7's
-    /// fix — scaling each shadow layer's alpha by that same `0.6` before
-    /// folding it in, mirroring `render::shadow`'s own real paint — makes
-    /// this land on the review's figure *exactly*, not merely within some
-    /// error bound: this test asserts that tight match directly, so a
-    /// future regression (e.g. the `0.6` scaling silently dropped again)
-    /// shows up as a clear number moving back toward 0.4525, not as a
-    /// silently-passing "close enough" assertion.
+    /// #533 review's own worked example: "a 50%-opaque white card over white
+    /// and the default shadows" and a disabled, opaque-black descendant.
+    /// Ignoring `card_elevated()`'s shadow entirely gives 0.5. The review's
+    /// figure, 0.4709, held while the Card's shadow tokens painted at `0.6`
+    /// of their alpha (the painter's blur-opacity factor, which this fold
+    /// mirrors, see [`card_ambient_background`]'s own doc). #1270 changed the
+    /// Card so that the token pre-divides by that factor: each layer now
+    /// paints the CSS `0.1`, the fold is `0.5 + 0.5 * 0.9 * 0.9`, and the
+    /// resolved figure is 0.4525. The `0.6` scaling itself is guarded by the
+    /// sibling test below, on synthetic round-number layers that do not
+    /// depend on any theme token.
     #[test]
     fn card_ambient_background_matches_the_533_review_worked_example_exactly() {
         let mut theme = WgpuTheme::default();
@@ -18152,7 +18161,10 @@ mod tests {
         // opacity-50` factor.
         let resolved = ambient.r * 0.5;
 
-        let review_figure = 0.4709;
+        // #1270: the Card now resolves its shadow so the painter paints the
+        // recipe's CSS alpha (0.1 per layer), not 0.6 of it, so the fold is
+        // `0.5 + 0.5 * 0.9 * 0.9` and the figure is 0.4525, not the old 0.4709.
+        let review_figure = 0.4525;
         assert!(
             (resolved - review_figure).abs() < 0.0001,
             "flat-fold ambient background resolved to {resolved}, not the review's own \
