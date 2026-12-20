@@ -113,16 +113,15 @@ export async function checkField({ evaluate, send, origin }) {
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
       await click('label[for=profile-language]');
       assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
+      // The label click opens the picker; on Linux it takes keys without committing them, so close it.
+      if (await evaluate('document.activeElement.matches(":open")')) await key('Escape', 27);
+      assert.equal(await evaluate('document.activeElement.id'), 'profile-language');
       const before = await evaluate('document.activeElement.selectedIndex');
       // Native type-ahead works even where ArrowDown opens an OS popup.
       const letter = before ? 'e' : 'f';
       const code = 'Key' + letter.toUpperCase();
-      // Send the key code as the Native Select check does; without it Linux Chrome skipped type-ahead.
-      const windowsVirtualKeyCode = letter.toUpperCase().charCodeAt(0);
-      await send('Input.dispatchKeyEvent', {
-        type: 'keyDown', key: letter, code, windowsVirtualKeyCode, text: letter, unmodifiedText: letter,
-      });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code, windowsVirtualKeyCode });
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: letter, code, text: letter });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code });
       assert.equal(await evaluate('document.activeElement.selectedIndex'), 1 - before);
       await key('Tab', 9);
       assert(await evaluate('document.activeElement.matches("#profile-visibility input:checked")'));
