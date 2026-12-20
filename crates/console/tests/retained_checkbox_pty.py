@@ -33,9 +33,10 @@ def run(binary, destination, fresh=False, nested=False):
         start = len(s.transcript)
         if key is not None:
             os.write(s.master, key)
-        deadline = time.monotonic() + 5
+        # A freshly linked binary can take more than 2 s to start drawing.
+        deadline = time.monotonic() + (20 if name == "initial" else 5)
         while time.monotonic() < deadline:
-            if not s.read(timeout=2 if name == "initial" and len(s.transcript) == start else 0.2):
+            if not s.read(timeout=15 if name == "initial" and len(s.transcript) == start else 0.2):
                 break
         data = bytes(s.transcript[start:])
         captures[name] = data

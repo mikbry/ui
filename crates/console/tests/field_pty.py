@@ -94,8 +94,6 @@ def short_profile(session, *, grouped):
     if grouped:
         # Return through Conversation and the Combobox. Only the page with
         # the Combobox should enable terminal focus reporting.
-        session.expect("End of conversation")
-        assert b"\x1b[?1004h" not in session.transcript[before:]
         def page_up_until(*wanted, absent=()):
             for _ in range(12):
                 if all(text in session.text for text in wanted) and not any(
@@ -106,6 +104,9 @@ def short_profile(session, *, grouped):
                 assert session.text != previous, session.text
             raise AssertionError((wanted, session.text))
 
+        # The catalogue below Conversation is longer than one page.
+        page_up_until("End of conversation")
+        assert b"\x1b[?1004h" not in session.transcript[before:]
         page_up_until("Project framework")
         assert b"\x1b[?1004h" in session.transcript[before:]
         exposed = len(session.transcript)

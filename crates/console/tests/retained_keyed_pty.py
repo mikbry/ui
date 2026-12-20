@@ -42,11 +42,12 @@ def run(executable, destination, fresh=False):
     captures = {}
     exited = False
 
-    def read():
+    def read(first=2):
         result = bytearray()
-        deadline = time.monotonic() + 10
+        # Leave a drain window after a slow first frame.
+        deadline = time.monotonic() + max(10, first + 5)
         while time.monotonic() < deadline:
-            ready, _, _ = select.select([fd], [], [], 0.2 if result else 2)
+            ready, _, _ = select.select([fd], [], [], 0.2 if result else first)
             if not ready:
                 break
             try:
@@ -79,7 +80,8 @@ def run(executable, destination, fresh=False):
             assert data == b"", repr(data)
 
     try:
-        initial = read()
+        # A freshly linked binary can take more than 2 s to start drawing.
+        initial = read(first=15)
         captures["initial"] = initial
         assert b"Stationary sibling" in initial and b"Move stable key" in initial
         assert not termios.tcgetattr(fd)[3] & termios.ICANON
