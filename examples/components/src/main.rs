@@ -274,9 +274,10 @@ mod desktop {
             let (core, mut catalogue) = Catalogue::build(|_| {})?;
             let mut app = renderer(core)?;
             catalogue.select(&mut app, entry)?;
-            if !app.update_frame() || app.scene().primitives.is_empty() {
+            if !app.update_frame() {
                 return Err("component scene could not be built".into());
             }
+            catalogue.verify_preview(&mut app)?;
             println!("Component preview ready: {}", entry.id);
             return Ok(());
         }
@@ -335,9 +336,10 @@ mod desktop {
         }
         catalogue.select(&mut app, entry)?;
         app.set_surface_size(SIZE.0, SIZE.1, 1.0);
-        if !app.update_frame() || app.scene().primitives.is_empty() {
+        if !app.update_frame() {
             return Err("component scene could not be built".into());
         }
+        catalogue.verify_preview(&mut app)?;
         // The window clears to the active theme's opaque surface.
         let clear = mikui_graphics::Color {
             a: 1.0,
