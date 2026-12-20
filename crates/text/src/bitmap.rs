@@ -795,6 +795,25 @@ mod tests {
         }
     }
 
+    /// The bitmap face has no antialiased edge: every pixel is fully inked or
+    /// empty. A coverage curve (one with `f(0) = 0` and `f(1) = 1`, like the
+    /// one the Slug lane applies to text on a linear-light blend) therefore
+    /// changes nothing here, and the face's weight is the weight of its
+    /// 5x7 design, not of its coverage.
+    #[test]
+    fn bitmap_coverage_is_binary_at_every_size() {
+        for ch in ['3', 'm', 'g', '·', '@', 'W'] {
+            for size in [8.0, 10.0, 14.0, 16.0, 20.0, 31.0] {
+                let image = BitmapTextSystem.rasterize(cache_key_for(ch, size)).unwrap();
+                assert!(
+                    image.data.iter().all(|&a| a == 0 || a == 255),
+                    "{ch} at {size}px has partial coverage"
+                );
+                assert!(image.data.contains(&255), "{ch} at {size}px is empty");
+            }
+        }
+    }
+
     #[test]
     fn wrap_text_lines_truncates_and_ellipsizes() {
         let lines = wrap_text_lines("selected terrain patch with a very long action hint", 12, 2);

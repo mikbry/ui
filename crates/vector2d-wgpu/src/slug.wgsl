@@ -73,8 +73,10 @@ struct Glyph {
     vband_base: u32,
     vband_count: u32,
     vindex_base: u32,
-    // Winding rule this instance's coverage is read under (#304): `0u` for
-    // non-zero, `1u` for even-odd. See `calc_coverage`.
+    // Winding rule this instance's coverage is read under (#304): bit 0 is
+    // `0u` for non-zero, `1u` for even-odd (see `calc_coverage`). Bit 1
+    // (`TEXT_COVERAGE_FLAG`) marks a text glyph: only the `fs_slug_text*`
+    // entry points read it.
     fill_rule: u32,
     // One-based offset of the gradient record, or zero for solid.
     gradient_base: u32,
@@ -245,7 +247,7 @@ fn calc_coverage(xcov: f32, ycov: f32, xwgt: f32, ywgt: f32, fill_rule: u32) -> 
     let blended = (xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0);
     var blend_cov: f32;
     var floor_cov: f32;
-    if (fill_rule == 1u) {
+    if ((fill_rule & 1u) == 1u) {
         blend_cov = fill_rule_fold(blended);
         floor_cov = min(fill_rule_fold(xcov), fill_rule_fold(ycov));
     } else {
@@ -371,6 +373,33 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
+// Text coverage on a linear-light blend. Mirrors
+// mikui_color::text_coverage_for_linear_blend (crates/color/src/text_coverage.rs);
+// pinned by `wgsl_text_coverage_matches_mikui_color` (crates/vector2d-wgpu/tests/text_coverage_pin.rs).
+const TEXT_COVERAGE_FLAG: u32 = 2u;
+const TEXT_COVERAGE_LIGHT_BACKDROP: f32 = 1.0;
+const TEXT_COVERAGE_DARK_BACKDROP: f32 = 0.09;
+const TEXT_COVERAGE_POLARITY_EDGE_LOW: f32 = 0.35;
+const TEXT_COVERAGE_POLARITY_EDGE_HIGH: f32 = 0.75;
+
+fn text_coverage_curve(coverage: f32, text_linear_rgb: vec3<f32>) -> f32 {
+    if (coverage <= 0.0 || coverage >= 1.0) {
+        return coverage;
+    }
+    let luminance = dot(text_linear_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let text = linear_to_srgb(vec3<f32>(luminance)).x;
+    let polarity = smoothstep(TEXT_COVERAGE_POLARITY_EDGE_LOW, TEXT_COVERAGE_POLARITY_EDGE_HIGH, text);
+    let backdrop = mix(TEXT_COVERAGE_LIGHT_BACKDROP, TEXT_COVERAGE_DARK_BACKDROP, polarity);
+    let target_encoded = mix(backdrop, text, coverage);
+    let target_linear = srgb_to_linear(vec3<f32>(target_encoded)).x;
+    let backdrop_linear = srgb_to_linear(vec3<f32>(backdrop)).x;
+    let denominator = luminance - backdrop_linear;
+    if (abs(denominator) < 1.1920929e-7) {
+        return coverage;
+    }
+    return clamp((target_linear - backdrop_linear) / denominator, 0.0, 1.0);
+}
+
 fn gradient_stops(in_indices: bool, base: u32, count: u32, t: f32) -> vec4<f32> {
     // Find the first stop strictly above t. At a shared offset the last
     // authored stop takes effect, allowing hard transitions.
@@ -413,9 +442,16 @@ fn slug_paint(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(srgb_to_linear(rgba.rgb), rgba.a);
 }
 
-fn slug_color(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
+// `text_curve` is true only for the `fs_slug_text*` entry points, which draw
+// into a target that blends in linear light. A glyph marked
+// `TEXT_COVERAGE_FLAG` then has its coverage reshaped by
+// `text_coverage_curve`; vector paths, icons and shapes never carry the flag.
+fn slug_color(g: Glyph, sample: vec2<f32>, text_curve: bool) -> vec4<f32> {
     let pixels_per_em = vec2<f32>(1.0) / max(fwidth(sample), vec2<f32>(1e-6));
-    let outer = slug_coverage(g, sample, pixels_per_em).value;
+    var outer = slug_coverage(g, sample, pixels_per_em).value;
+    if (text_curve && (g.fill_rule & TEXT_COVERAGE_FLAG) != 0u) {
+        outer = text_coverage_curve(outer, g.color.rgb);
+    }
     if (outer <= 0.0) {
         return vec4<f32>(0.0);
     }
@@ -435,7 +471,18 @@ fn slug_color(g: Glyph, sample: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_slug(in: VsOut) -> @location(0) vec4<f32> {
-    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos, false);
+    if (color.a <= 0.0) {
+        discard;
+    }
+    return color;
+}
+
+// `fs_slug` for a target that blends in linear light, drawing text: the
+// glyph's coverage takes `text_coverage_curve`.
+@fragment
+fn fs_slug_text(in: VsOut) -> @location(0) vec4<f32> {
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos, true);
     if (color.a <= 0.0) {
         discard;
     }
@@ -462,7 +509,7 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 // `mikui_graphics::render::embedded::EmbeddedColorSpace::EncodedUnorm`.
 @fragment
 fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
-    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos, false);
     if (color.a <= 0.0) {
         discard;
     }
@@ -532,7 +579,17 @@ fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_slug_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
-    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos, false);
+    let a = color.a * clip_mask_coverage(in.pos.xy);
+    if (a <= 0.0) {
+        discard;
+    }
+    return vec4<f32>(color.rgb, a);
+}
+
+@fragment
+fn fs_slug_text_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos, true);
     let a = color.a * clip_mask_coverage(in.pos.xy);
     if (a <= 0.0) {
         discard;
@@ -542,7 +599,7 @@ fn fs_slug_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_slug_encode_srgb_clip_masked(in: VsOut) -> @location(0) vec4<f32> {
-    let color = slug_color(load_glyph(in.glyph_index), in.font_pos);
+    let color = slug_color(load_glyph(in.glyph_index), in.font_pos, false);
     let a = color.a * clip_mask_coverage(in.pos.xy);
     if (a <= 0.0) {
         discard;

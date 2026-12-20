@@ -51,6 +51,7 @@ impl<'a> SlugDrawList<'a> {
             self.device,
             self.queue,
             self.dpr,
+            true,
             glyphs.iter().map(|g| (g, None)),
         )?;
         Some(self.push(batch))

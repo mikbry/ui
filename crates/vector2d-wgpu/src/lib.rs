@@ -308,6 +308,7 @@ fn pack_path_paints(paints: &[PathPaint], dpr: f32) -> geometry::Batch {
     geometry::Batch::pack(
         placed.iter().map(|(glyph, paint)| (glyph, paint.as_ref())),
         dpr,
+        false,
         None,
     )
 }
@@ -370,6 +371,14 @@ pub(crate) struct GpuGlyph {
     opacity: f32,
 }
 
+/// Bit of `GpuGlyph::fill_rule` (and `slug.wgsl`'s `TEXT_COVERAGE_FLAG`) that
+/// marks a text glyph. Bit 0 stays the winding rule. Only the `fs_slug_text*`
+/// fragment entry points read it: they reshape the coverage of a marked glyph
+/// for a target that blends in linear light. Glyphs prepared by
+/// [`SlugAdapter::prepare`] and `SlugDrawList::glyphs` carry it; vector paths
+/// and strokes never do.
+pub(crate) const TEXT_COVERAGE_FLAG: u32 = 2;
+
 /// Map a [`FillRule`] to the `u32` code `slug.wgsl`'s `Glyph.fill_rule` and
 /// `calc_coverage` expect: `0` for non-zero, `1` for even-odd. `FillRule` is
 /// `#[non_exhaustive]`; a rule this crate doesn't yet know how to rasterize
@@ -393,7 +402,7 @@ pub(crate) struct GpuViewport {
 
 #[cfg(test)]
 fn pack(glyphs: &[PlacedSlugGlyph], dpr: f32) -> geometry::Batch {
-    geometry::Batch::pack(glyphs.iter().map(|glyph| (glyph, None)), dpr, None)
+    geometry::Batch::pack(glyphs.iter().map(|glyph| (glyph, None)), dpr, true, None)
 }
 
 impl GpuGlyph {
@@ -641,11 +650,13 @@ impl SlugAdapter {
             geometry: Mutex::default(),
             quadratic: OnceLock::new(),
             quadratic_config: match fragment_entry_point {
-                "fs_slug" | "fs_slug_encode_srgb" => Some(quadratic_stroke::Config {
-                    format: target_format,
-                    sample_count,
-                    encode_srgb: fragment_entry_point == "fs_slug_encode_srgb",
-                }),
+                "fs_slug" | "fs_slug_text" | "fs_slug_encode_srgb" => {
+                    Some(quadratic_stroke::Config {
+                        format: target_format,
+                        sample_count,
+                        encode_srgb: fragment_entry_point == "fs_slug_encode_srgb",
+                    })
+                }
                 _ => None,
             },
         }
@@ -746,6 +757,7 @@ impl SlugAdapter {
             device,
             queue,
             device_pixel_ratio,
+            true,
             glyphs.iter().map(|g| (g, None)),
         );
         self.prepare_batch(device, viewport_px, batch)
@@ -791,6 +803,7 @@ impl SlugAdapter {
             device,
             queue,
             device_pixel_ratio,
+            false,
             placed.iter().map(|(glyph, paint)| (glyph, paint.as_ref())),
         );
         self.prepare_batch(device, viewport_px, batch)
@@ -857,6 +870,7 @@ impl SlugAdapter {
             device,
             queue,
             device_pixel_ratio,
+            false,
             placed.iter().map(|(glyph, paint)| (glyph, paint.as_ref())),
         )
     }
@@ -1837,9 +1851,33 @@ mod tests {
     #[test]
     fn pack_encodes_the_blob_fill_rule_into_the_gpu_glyph() {
         let nz = pack(&[placed(triangle_blob_with_fill(FillRule::NonZero))], 1.0);
-        assert_eq!(nz.glyphs[0].fill_rule, 0);
+        assert_eq!(nz.glyphs[0].fill_rule & !TEXT_COVERAGE_FLAG, 0);
         let eo = pack(&[placed(triangle_blob_with_fill(FillRule::EvenOdd))], 1.0);
-        assert_eq!(eo.glyphs[0].fill_rule, 1);
+        assert_eq!(eo.glyphs[0].fill_rule & !TEXT_COVERAGE_FLAG, 1);
+    }
+
+    #[test]
+    fn text_glyphs_carry_the_text_flag_and_paths_do_not() {
+        let glyph = placed(triangle_blob_with_fill(FillRule::NonZero));
+        let text = pack(std::slice::from_ref(&glyph), 1.0);
+        assert_eq!(
+            text.glyphs[0].fill_rule & TEXT_COVERAGE_FLAG,
+            TEXT_COVERAGE_FLAG
+        );
+
+        let raw = geometry::Batch::pack([(&glyph, None)].into_iter(), 1.0, false, None);
+        assert_eq!(raw.glyphs[0].fill_rule & TEXT_COVERAGE_FLAG, 0);
+
+        // The flag is the only difference: placement, dilated quad and every
+        // other field are identical, so the curve moves no glyph and widens
+        // no outline.
+        let mut flagless = text.glyphs[0];
+        flagless.fill_rule &= !TEXT_COVERAGE_FLAG;
+        assert_eq!(flagless, raw.glyphs[0]);
+
+        let paths = pack_path_paints(&[PathPaint::Fill(fill_triangle())], 1.0);
+        assert_eq!(paths.glyphs.len(), 1);
+        assert_eq!(paths.glyphs[0].fill_rule & TEXT_COVERAGE_FLAG, 0);
     }
 
     #[test]
