@@ -18,7 +18,7 @@ def grouped_spinner(session):
 
 
 def spinner(session):
-    session.expect("Feedback", "Spinner", "Loading...", "Saving changes (deliberately broken)")
+    session.expect("Feedback", "Spinner", "Loading...", "Saving changes...")
     session.resize(40, 16, "Loading...", "Saving changes...")
     session.resize(12, 16, "Loading", "Saving", absent=("Loading...",))
     assert not session.read(timeout=0.25), session.text

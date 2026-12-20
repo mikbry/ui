@@ -24,7 +24,7 @@ export async function checkKbd({ evaluate, send, origin }) {
       window.trusted = false;
       entry.addEventListener('click', event => { window.trusted = event.isTrusted; });
       trigger.focus()`);
-    assert.equal(await evaluate('trigger.textContent.trim()'), 'Components (deliberately broken)');
+    assert.equal(await evaluate('trigger.textContent.trim()'), 'Components');
     await key('Enter', 13);
     for (let i = 0; i < 3; i++) await key('Tab', 9);
     assert(await evaluate('document.activeElement === entry'), 'Kbd link at ' + width);
