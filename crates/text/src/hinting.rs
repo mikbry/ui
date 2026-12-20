@@ -64,7 +64,7 @@ use crate::system::HintingMode;
 /// (device pixels per font design unit — e.g. `font_size_px / units_per_em`)
 /// under `mode`. Equivalent to [`hint_outline_with_zones`] with `zones:
 /// None` — every mode but `Autohint` ignores zones entirely, so this is the
-/// right entry point for every caller except `mikui-vector2d`'s own
+/// right entry point for every caller except `mikui-vector`'s own
 /// `sfnt_bridge::extract_slug_glyph` (one crate up — see this crate's own
 /// "own the stack"/layering docs), which has a real [`BlueZones`] on hand
 /// for `Autohint` and calls [`hint_outline_with_zones`] directly instead.

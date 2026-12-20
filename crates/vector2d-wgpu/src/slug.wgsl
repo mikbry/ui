@@ -5,7 +5,7 @@
 // horizontal band the sample row falls in *and* the vertical band the sample
 // column falls in, and accumulates anti-aliased coverage by casting one
 // horizontal ray and one vertical ray through those bands' quadratic curve
-// records. This honours the #65 / mikui-vector2d band contract: band
+// records. This honours the #65 / mikui-vector band contract: band
 // membership and ordering are consumed as produced, never recomputed.
 //
 // The dual-ray weighted-coverage combination (root eligibility via the
@@ -30,7 +30,7 @@ struct Viewport {
 };
 
 // A quadratic curve record `(p0, p1, p2)` in font units, y-up. A straight line
-// arrives with the duplicated-endpoint sentinel `p1 == p2` (see mikui-vector2d).
+// arrives with the duplicated-endpoint sentinel `p1 == p2` (see mikui-vector).
 struct Curve {
     p0: vec2<f32>,
     p1: vec2<f32>,

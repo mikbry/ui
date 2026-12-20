@@ -9,14 +9,14 @@
 use std::sync::Arc;
 
 use mikui_text::{CompositeTextSystem, LayoutSpec, TextSystem};
-use mikui_vector2d::{
+use mikui_vector::{
     glyph_outline_to_path, Affine2Fixed, Fixed16_16, FontId, OpenTypeTag, OutlineKey,
     SlugBlobCache, SlugConfig, SlugGlyphKey, TextRenderClass, VariationAxis, VariationSettings,
     VectorPath,
 };
 
 // The Abel fixture is owned by the `mikui-text` crate's test tree; this slice
-// consumes it through `mikui-vector2d`'s public re-exports.
+// consumes it through `mikui-vector`'s public re-exports.
 const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
 
 fn registered() -> (CompositeTextSystem, FontId, u32) {

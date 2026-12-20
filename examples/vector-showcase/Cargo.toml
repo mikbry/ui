@@ -10,7 +10,7 @@ mikui-graphics = { path = "../../crates/graphics" }
 # Path-construction types for the vector column (`VectorPath`/`Stroke`/
 # `PathCommand`). Optional: a feature-off build never names a vector type,
 # matching the `slug`-off fallback's zero-API-break contract.
-mikui-vector2d = { path = "../../crates/vector2d", optional = true }
+mikui-vector = { path = "../../crates/vector", optional = true }
 mikui-svg = { path = "../../crates/svg", optional = true }
 mikui-vector2d-wgpu = { path = "../../crates/vector2d-wgpu", optional = true }
 wgpu = { workspace = true, optional = true }
@@ -24,7 +24,7 @@ winit = { workspace = true, optional = true }
 # coverage pipeline this example draws through.
 slug = [
     "mikui-graphics/slug",
-    "dep:mikui-vector2d",
+    "dep:mikui-vector",
     "dep:mikui-svg",
     "dep:mikui-vector2d-wgpu",
     "dep:wgpu",

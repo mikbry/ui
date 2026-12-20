@@ -5,7 +5,7 @@ use std::sync::Arc;
 use mikui_graphics::components::{caret_for_x, word_click_byte_at_x};
 use mikui_graphics::{place_slug_run, Color, Point, Rect, Size, WgpuTheme};
 use mikui_text::{CompositeTextSystem, FontId, LayoutSpec, TextRenderClass, TextSystem};
-use mikui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector::{SlugBlobCache, SlugConfig};
 
 #[test]
 fn secondary_cff_runs_reach_slug_cache_and_caret_byte_mapping() {

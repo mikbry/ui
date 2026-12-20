@@ -1,13 +1,13 @@
 //! Integration test (#201, extended by #326): a single representative SVG
 //! exercising every element and attribute in the sanitized subset, proving
-//! it lowers to drawable `mikui-vector2d` geometry end-to-end — without a
+//! it lowers to drawable `mikui-vector` geometry end-to-end — without a
 //! GPU, matching `examples/vector-showcase`'s own `vector_path_contains`
 //! style of correctness check (point containment via `encode_vector_path`'s
 //! curve records), since no renderer in this workspace can shade a gradient
 //! yet.
 
 use mikui_svg::{parse_svg, Color, Paint};
-use mikui_vector2d::{encode_vector_path, stroke_to_fill, FillRule, SlugConfig, SlugCurve, Vec2};
+use mikui_vector::{encode_vector_path, stroke_to_fill, FillRule, SlugConfig, SlugCurve, Vec2};
 
 const SUBSET_SAMPLE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
     <defs>
@@ -156,7 +156,7 @@ fn representative_sample_parses_and_every_shape_lowers_to_drawable_geometry() {
 /// nested, same-winding squares): a point between them crosses exactly one
 /// boundary edge (odd ⇒ filled), a point inside the hole crosses both
 /// (even ⇒ unfilled).
-fn vector_path_contains(outline: &mikui_vector2d::SlugGlyph, p: Vec2) -> bool {
+fn vector_path_contains(outline: &mikui_vector::SlugGlyph, p: Vec2) -> bool {
     let mut crossings = 0u32;
     for c in &outline.curves {
         let (a, b) = (c.p0, c.p2);
@@ -177,7 +177,7 @@ fn group_transform_places_the_rect_fill_where_expected() {
     // `MoveTo` at its local top-left corner (0, 0) (pre-translate), which
     // must therefore land at on-screen SVG (10, 10) once the group
     // transform is applied.
-    use mikui_vector2d::PathCommand;
+    use mikui_vector::PathCommand;
 
     let doc = parse_svg(SUBSET_SAMPLE).unwrap();
     let rect = &doc.shapes[0];

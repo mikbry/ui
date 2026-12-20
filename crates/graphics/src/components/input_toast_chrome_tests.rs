@@ -440,7 +440,7 @@ fn input_toast_chrome_radius_and_minimum_or_collapsed_insets_have_independent_ge
             let (actual, old) = input_pair(rect(8.0, 8.0, 48.0, 24.0), style, None);
             #[cfg(feature = "slug")]
             {
-                use mikui_vector2d::{PathCommand, Vec2};
+                use mikui_vector::{PathCommand, Vec2};
                 let Primitive::VectorPathWithBorder {
                     fill,
                     border,

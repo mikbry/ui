@@ -60,7 +60,7 @@ def commands(mode):
                 yield ["cargo", action, "--locked", *args, "--all-targets",
                        *(["--", "-D", "warnings"] if action == "clippy" else [])]
         for package in ("mikui-core", "mikui-runtime", "mikui-text", "mikui-web",
-                        "mikui-console", "mikui-vector2d", "mikui-vector2d-wgpu"):
+                        "mikui-console", "mikui-vector", "mikui-vector2d-wgpu"):
             yield ["cargo", "test", "--locked", "-p", package, "--all-features"]
         yield ["cargo", "test", "--locked", "-p", "mikui-graphics", "--all-features", "--no-run"]
         for features in (None, "web", "console", "wgpu", "wgpu,slug"):

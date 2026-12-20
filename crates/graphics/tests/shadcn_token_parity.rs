@@ -180,7 +180,7 @@ fn paint_badge(t: &WgpuTheme, variant: BadgeVariant) -> (Rect, f32, Text) {
             );
             // Read the outer contour's top-left tangent, not the theme token:
             // a hard-coded or incorrectly clamped painted radius must fail.
-            let Some(mikui_vector2d::PathCommand::MoveTo(tangent)) = path.path.commands.first()
+            let Some(mikui_vector::PathCommand::MoveTo(tangent)) = path.path.commands.first()
             else {
                 panic!("badge outer contour starts with MoveTo")
             };

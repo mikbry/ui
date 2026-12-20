@@ -150,7 +150,7 @@ pub(crate) fn preflight_runs(
     measured: &mikui_text::TextLayout,
 ) -> Result<(Vec<mikui_text::LayoutRun>, [f32; 4]), LatinTextError> {
     use mikui_text::{Affine2Fixed, TextSystem};
-    use mikui_vector2d::{extract_slug_glyph, SlugBlobCache, SlugConfig, SlugGlyphKey};
+    use mikui_vector::{extract_slug_glyph, SlugBlobCache, SlugConfig, SlugGlyphKey};
     let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
     let mut paint_runs = measured.runs.clone();
     let mut ink = [

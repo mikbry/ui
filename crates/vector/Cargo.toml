@@ -1,5 +1,5 @@
 [package]
-name = "mikui-vector2d"
+name = "mikui-vector"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

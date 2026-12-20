@@ -7799,7 +7799,7 @@ mod tests {
     #[test]
     fn button_measurement_honors_the_selected_slug_font_not_bitmap_metrics() {
         use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.
@@ -7919,7 +7919,7 @@ mod tests {
     fn bold_only_config_with_no_regular_face_measures_and_paints_consistently() {
         use mikui_runtime::style::ResolvedStyle;
         use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.
@@ -8217,7 +8217,7 @@ mod tests {
     fn toggle_label_survives_real_tessellation_without_ellipsis_fallback() {
         use mikui_core::components::{Mikui as CoreMikui, Toggle};
         use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         const LATO: &[u8] =
             include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
@@ -8303,7 +8303,7 @@ mod tests {
     fn textarea_line_survives_real_tessellation_without_ellipsis_fallback() {
         use mikui_core::components::{Mikui as CoreMikui, Textarea};
         use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         const LATO: &[u8] =
             include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
@@ -10264,7 +10264,7 @@ mod tests {
                             ),
                             fill: theme.tokens.border,
                             corner_radii: CornerRadii::all(match path.path.commands[0] {
-                                mikui_vector2d::PathCommand::MoveTo(point) => point.x,
+                                mikui_vector::PathCommand::MoveTo(point) => point.x,
                                 _ => panic!("thumb starts at its rounded tangent"),
                             }),
                             stroke: None,
@@ -10426,7 +10426,7 @@ mod tests {
                             ),
                             fill: theme.tokens.border,
                             corner_radii: CornerRadii::all(match path.path.commands[0] {
-                                mikui_vector2d::PathCommand::MoveTo(point) => point.x,
+                                mikui_vector::PathCommand::MoveTo(point) => point.x,
                                 _ => panic!("thumb starts at its rounded tangent"),
                             }),
                             stroke: None,
