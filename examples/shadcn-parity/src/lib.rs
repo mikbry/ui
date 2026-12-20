@@ -800,7 +800,7 @@ pub fn input_groups_with_max_w(harness: bool, step: u32) -> View {
 /// #276: the page-margin wrapper for one native per-component capture
 /// (`wgpu-screenshot`'s `shadcn-parity-screenshot --component <id>`),
 /// built from the same shared recipe builders the DOM pane and the
-/// aggregate canvas use. Only `input-group` is wired so far; any other id
+/// aggregate canvas use. Only `input` and `input-group` are wired so far; any other id
 /// returns `None` so the caller can report it as unsupported instead of
 /// silently rendering something else.
 #[cfg(any(test, feature = "native-screenshot"))]
@@ -811,6 +811,7 @@ pub fn native_component_root(
     max_w_step: u32,
 ) -> Option<View> {
     let rows = match component {
+        "input" => inputs(harness),
         "input-group" => input_groups_with_max_w(harness, max_w_step),
         _ => return None,
     };
@@ -1834,7 +1835,9 @@ mod tests {
     fn native_component_root_wraps_the_input_group_recipe_and_rejects_unknown_ids() {
         use mikui_core::layout::Direction;
         assert!(super::native_component_root("input-group", true, Direction::Ltr, 80).is_some());
+        assert!(super::native_component_root("input", true, Direction::Ltr, 80).is_some());
         assert!(super::native_component_root("button", true, Direction::Ltr, 80).is_none());
+        assert!(super::native_component_root("", true, Direction::Ltr, 80).is_none());
         let core = mikui_core::components::Mikui::new()
             .child(super::native_component_root("input-group", true, Direction::Ltr, 80).unwrap());
         let groups = core
