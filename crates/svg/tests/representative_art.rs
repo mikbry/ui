@@ -6,8 +6,8 @@
 //! curve records), since no renderer in this workspace can shade a gradient
 //! yet.
 
+use mikui_svg::{parse_svg, Color, Paint};
 use mikui_vector2d::{encode_vector_path, stroke_to_fill, FillRule, SlugConfig, SlugCurve, Vec2};
-use mikui_vector2d_svg::{parse_svg, Color, Paint};
 
 const SUBSET_SAMPLE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
     <defs>

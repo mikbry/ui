@@ -524,7 +524,7 @@ fn default_icon_fallback() -> char {
 /// Payload for an `Icon` element (#1199).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IconProps {
-    /// The SVG document text, in the subset `mikui-vector2d-svg` accepts.
+    /// The SVG document text, in the subset `mikui-svg` accepts.
     pub source: String,
     /// Side of the square box in logical pixels. The source's viewBox is
     /// scaled to fit it, preserving aspect ratio, centred.

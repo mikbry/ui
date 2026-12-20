@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! # mikui-vector2d-svg — sanitized-subset SVG parser + `mikui-vector2d` lowering
+//! # mikui-svg — sanitized-subset SVG parser + `mikui-vector2d` lowering
 //!
 //! Renders host-supplied vector art (icons, portraits, ...) through
 //! [`mikui_vector2d`], limited to a deliberately small, explicit SVG subset

@@ -1,9 +1,9 @@
 use mikui_runtime::{AppTree, ClassParseError, ColorRole, IconProps, NodeId, StyleClass};
 
 // Re-exported so a caller building an `Icon` does not need a direct
-// `mikui-runtime` or `mikui-vector2d-svg` dependency just to name these types.
+// `mikui-runtime` or `mikui-svg` dependency just to name these types.
 pub use mikui_runtime::{IconColor, IconLabel};
-pub use mikui_vector2d_svg::SvgError;
+pub use mikui_svg::SvgError;
 
 /// Source of the status icon: a filled circle in a 16-unit box, painted with
 /// the colour the element resolves (`currentColor`).
@@ -84,7 +84,7 @@ pub struct Icon {
 }
 
 impl Icon {
-    /// Build from SVG source in the subset `mikui-vector2d-svg` accepts. The
+    /// Build from SVG source in the subset `mikui-svg` accepts. The
     /// source is parsed once here, so anything outside the subset fails at
     /// construction rather than surfacing at render time. The author must
     /// choose `label`: [`IconLabel::Decorative`] or [`IconLabel::Named`].
@@ -93,7 +93,7 @@ impl Icon {
     /// ([`IconColor::Text`]) and the Console fallback glyph is `'•'`.
     pub fn svg(source: impl Into<String>, label: IconLabel) -> Result<Self, SvgError> {
         let source = source.into();
-        mikui_vector2d_svg::parse_svg(&source)?;
+        mikui_svg::parse_svg(&source)?;
         Ok(Self {
             class: String::new(),
             props: Some(IconProps {
@@ -335,8 +335,8 @@ mod tests {
 
     #[test]
     fn the_status_sources_parse() {
-        assert!(mikui_vector2d_svg::parse_svg(STATUS_SVG).is_ok());
-        assert!(mikui_vector2d_svg::parse_svg(STATUS_HALO_SVG).is_ok());
+        assert!(mikui_svg::parse_svg(STATUS_SVG).is_ok());
+        assert!(mikui_svg::parse_svg(STATUS_HALO_SVG).is_ok());
     }
 
     #[test]
