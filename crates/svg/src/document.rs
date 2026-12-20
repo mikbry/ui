@@ -74,6 +74,8 @@ use crate::paint::{parse_paint_ref, Paint, PaintRef};
 use crate::path_data::parse_path_data;
 use crate::transform::{compose, parse_transform_list};
 
+pub use mikui_vector::{Document, Shape, ViewBox};
+
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /// Anti-DoS cap on total XML node count (`roxmltree::ParsingOptions::nodes_limit`).
@@ -87,45 +89,6 @@ const MAX_XML_NODES: u32 = 100_000;
 /// that is one long `<g><g><g>...` chain needs its own explicit limit.
 /// 256 comfortably exceeds any plausible authored nesting.
 const MAX_NESTING_DEPTH: u32 = 256;
-
-/// A parsed, render-ready sanitized-subset document.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Document {
-    /// The root `<svg>` element's declared size/viewBox, if any — carried
-    /// through for a host's own placement math; this crate applies no
-    /// implicit viewBox→viewport scale itself (no `preserveAspectRatio`
-    /// support, see the module docs).
-    pub width: Option<f32>,
-    pub height: Option<f32>,
-    pub view_box: Option<ViewBox>,
-    /// Every renderable shape, in document order. A shape inside `<defs>`
-    /// is validated but never appears here.
-    pub shapes: Vec<Shape>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ViewBox {
-    pub min_x: f32,
-    pub min_y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-
-/// One lowered, paintable shape. Geometry is already in `mikui-vector`'s
-/// y-up convention — see the crate-level y-flip note in [`crate::transform`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct Shape {
-    /// The centerline exactly as authored — use this (with `stroke`) to
-    /// stroke the shape. An open subpath (no `Z`) stays open here.
-    pub path: VectorPath,
-    pub fill: Option<Paint>,
-    /// `path`'s geometry with every open subpath implicitly closed for area
-    /// computation, per SVG's "closed for filling, open for stroking" rule.
-    /// `Some` exactly when `fill` is `Some`; use this one (never `path`) to
-    /// fill the shape.
-    pub fill_path: Option<VectorPath>,
-    pub stroke: Option<(Stroke, Paint)>,
-}
 
 /// Parse a sanitized-subset SVG document.
 pub fn parse_svg(xml: &str) -> Result<Document, SvgError> {

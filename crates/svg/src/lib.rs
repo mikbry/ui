@@ -41,8 +41,11 @@
 //!
 //! ## What this crate does not do
 //!
-//! This crate parses and resolves [`gradient::Gradient`] data. Rendering is
-//! handled by consumers such as `mikui_vector2d_wgpu::svg_path_paints`.
+//! This crate only *parses* (XML walk, allowlist, value parsers). The data
+//! types it produces — [`Color`], [`Gradient`], [`Paint`], [`Document`],
+//! [`Shape`], [`ViewBox`] — live in `mikui-vector` (#1250) and are re-exported
+//! here at their old paths. Rendering is handled by consumers such as
+//! `mikui_vector2d_wgpu::svg_path_paints`.
 
 pub mod arc;
 pub mod color;

@@ -2,7 +2,7 @@
 //! current colour, or a gradient reference.
 
 use crate::color::Color;
-use crate::gradient::Gradient;
+pub use mikui_vector::Paint;
 
 /// A `fill`/`stroke` attribute value before gradient references are
 /// resolved against the document's `<defs>`.
@@ -17,21 +17,6 @@ pub enum PaintRef {
     /// [`crate::document`]; an unknown `id` is a typed
     /// [`crate::SvgError::UnknownPaintReference`].
     GradientRef(String),
-}
-
-/// A fully-resolved paint, ready to hand to a renderer.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Paint {
-    Solid(Color),
-    /// `currentColor` (#1198). The parser does not guess a colour (the `color`
-    /// attribute is outside the subset); the renderer supplies it. `opacity`
-    /// is the element's accumulated group/element `opacity` in `[0, 1]`, which
-    /// the renderer multiplies into the colour's alpha — the same folding
-    /// [`Paint::Solid`] gets at parse time.
-    CurrentColor {
-        opacity: f32,
-    },
-    Gradient(Gradient),
 }
 
 /// Parse a `fill`/`stroke` presentation-attribute value: `none`, a color
