@@ -127,6 +127,7 @@ fn fs_stroke(in: Vertex) -> @location(0) vec4f {
 @fragment
 fn fs_stroke_srgb(in: Vertex) -> @location(0) vec4f {
     let c = uniforms.color.rgb;
+    // Mirrors mikui_color::linear_to_srgb (inline, on `c`) (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` (crates/vector2d-wgpu/tests/colour_transfer_pin.rs) and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
     let rgb = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
     return vec4f(rgb, uniforms.color.a * coverage(in.point));
 }

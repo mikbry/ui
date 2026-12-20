@@ -218,6 +218,7 @@ fn fs_shadow_clip_masked(input: VertexOutput) -> @location(0) vec4<f32> {
 // linear -> sRGB OETF, matching `ui_triangles.wgsl`'s own `linear_to_srgb`
 // (duplicated here rather than shared — each `.wgsl` file in this crate is
 // its own self-contained `include_str!` unit).
+// Mirrors mikui_color::linear_to_srgb (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let cutoff = c <= vec3<f32>(0.0031308);
     let lo = c * 12.92;

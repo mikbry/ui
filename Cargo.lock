@@ -3233,6 +3233,7 @@ name = "mikui-vector2d-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
+ "mikui-color",
  "mikui-vector2d",
  "mikui-vector2d-svg",
  "wgpu",

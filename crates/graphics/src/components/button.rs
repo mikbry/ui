@@ -89,46 +89,40 @@ pub(crate) const DISABLED_ALPHA_FACTOR: f32 = 0.45;
 /// renderer fed directly into its own linear-light blend.
 pub(crate) const DISABLED_CSS_ALPHA_FACTOR: f32 = 0.5;
 
-/// Which space resolving a layer's real, *enabled*-looking painted
-/// appearance (and the ambient-backdrop cascade feeding it) must blend in —
-/// the same space, and the same raw alpha, the render pipeline actually
-/// painting this element already uses when it paints the element enabled
-/// (#506 review round 8, correcting round 7's "sRGB unconditionally" claim,
-/// which was wrong for native). This does NOT govern `disabled_dim`'s
-/// separate, final group-opacity lerp, which always runs in
-/// [`SrgbDirect`](Self::SrgbDirect) regardless of this type (#506 review
-/// round 10) — see `disabled_dim`'s own doc for why that step is a
-/// document-level CSS semantic, not a pipeline-specific rendering detail.
-///
-/// A disabled-state bake's painted-appearance step (and the ambient-backdrop
-/// cascade, `WgpuRenderCtx::current_background`, threaded through
-/// `render_card`/`render_view`) must reproduce what's *really visible* at a
-/// point in the paint order, not a space this renderer picks independently
-/// of how that point actually gets painted. Two real paint pipelines
-/// disagree on that space in this codebase: this renderer's own native GPU
-/// blend (ADR 0006) composites in physically-correct linear light with the
-/// raw alpha as given — [`Linear`](Self::Linear); CSS/browser alpha
-/// compositing (and so the embedded/web canvas path's `EncodedUnorm`
-/// target, #506 review round 7's own ground truth) never linearizes —
-/// [`SrgbDirect`](Self::SrgbDirect). Baking a layer's real, enabled
-/// appearance with the wrong one produces a real, visible mismatch: a
-/// 50%-opaque white layer over black bakes to `128/255` under `SrgbDirect`
-/// but genuinely displays at `~188/255` wherever the paint pipeline is
-/// actually `Linear` — round 7's mistake was assuming the former is always
-/// "the CSS-correct answer," when a `Linear` pipeline's own real, enabled
-/// paint of that same layer is `~188/255`, not `128/255`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlendSpace {
-    /// This renderer's own physically-correct linear-light GPU blend (ADR
-    /// 0006) — every native `WgpuApp` mode (windowed, host-embedding,
-    /// windowless capture), and `components::button_with`'s own
-    /// context-free default (it has no renderer to ask).
-    Linear,
-    /// Direct sRGB-encoded blending, never linearized — CSS/browser alpha
-    /// compositing's own convention, and so the embedded/web canvas path's
-    /// `EncodedUnorm` target.
-    SrgbDirect,
-}
+// `BlendSpace` lives in `mikui-color` (renderer-neutral); this crate keeps
+// the type at its old path. The Graphics-specific notes that used to be its
+// doc:
+//
+// Which space resolving a layer's real, *enabled*-looking painted
+// appearance (and the ambient-backdrop cascade feeding it) must blend in —
+// the same space, and the same raw alpha, the render pipeline actually
+// painting this element already uses when it paints the element enabled
+// (#506 review round 8, correcting round 7's "sRGB unconditionally" claim,
+// which was wrong for native). This does NOT govern `disabled_dim`'s
+// separate, final group-opacity lerp, which always runs in
+// [`SrgbDirect`](Self::SrgbDirect) regardless of this type (#506 review
+// round 10) — see `disabled_dim`'s own doc for why that step is a
+// document-level CSS semantic, not a pipeline-specific rendering detail.
+//
+// A disabled-state bake's painted-appearance step (and the ambient-backdrop
+// cascade, `WgpuRenderCtx::current_background`, threaded through
+// `render_card`/`render_view`) must reproduce what's *really visible* at a
+// point in the paint order, not a space this renderer picks independently
+// of how that point actually gets painted. Two real paint pipelines
+// disagree on that space in this codebase: this renderer's own native GPU
+// blend (ADR 0006) composites in physically-correct linear light with the
+// raw alpha as given — [`Linear`](Self::Linear); CSS/browser alpha
+// compositing (and so the embedded/web canvas path's `EncodedUnorm`
+// target, #506 review round 7's own ground truth) never linearizes —
+// [`SrgbDirect`](Self::SrgbDirect). Baking a layer's real, enabled
+// appearance with the wrong one produces a real, visible mismatch: a
+// 50%-opaque white layer over black bakes to `128/255` under `SrgbDirect`
+// but genuinely displays at `~188/255` wherever the paint pipeline is
+// actually `Linear` — round 7's mistake was assuming the former is always
+// "the CSS-correct answer," when a `Linear` pipeline's own real, enabled
+// paint of that same layer is `~188/255`, not `128/255`.
+//erive(Debug, Clone, Copy, PartialEq, Eq)]
+pub use mikui_color::BlendSpace;
 
 /// One channel of `fg` (alpha `fg_a`) blended over one channel of `bg`
 /// (alpha `bg_a`), in `space`, given the pair's already-computed Porter-Duff

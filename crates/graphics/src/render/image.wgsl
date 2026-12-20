@@ -109,6 +109,7 @@ fn fs_image(input: VertexOutput) -> @location(0) vec4<f32> {
 
 // linear -> sRGB OETF, matching `ui_triangles.wgsl`'s own `linear_to_srgb`
 // (and `present.wgsl`'s/`types::linear_to_srgb`) component-wise.
+// Mirrors mikui_color::linear_to_srgb (crates/color/src/srgb.rs); pinned by `wgsl_transfer_copies_match_mikui_color` and `wgsl_transfer_copies_agree_with_mikui_color_on_the_gpu` (crates/graphics/src/render/colour_transfer_pin.rs).
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let cutoff = c <= vec3<f32>(0.0031308);
     let lo = c * 12.92;
