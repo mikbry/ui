@@ -44,7 +44,8 @@ def run(executable, destination, fresh=False):
 
     def read(first=2):
         result = bytearray()
-        deadline = time.monotonic() + 10
+        # Leave a drain window after a slow first frame.
+        deadline = time.monotonic() + max(10, first + 5)
         while time.monotonic() < deadline:
             ready, _, _ = select.select([fd], [], [], 0.2 if result else first)
             if not ready:

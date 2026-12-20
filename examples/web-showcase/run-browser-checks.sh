@@ -17,6 +17,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 cd "$root" || exit 1
 logs="${BROWSER_LOGS:-$root/target/browser-check-logs}"
+# Start empty: the CI cache restores target/, and stale logs must not be uploaded.
+[ -z "${BROWSER_LOGS:-}" ] && rm -rf "$logs"
 mkdir -p "$logs"
 
 if [ "${BROWSER_SKIP_BUILD:-0}" != 1 ]; then

@@ -1655,7 +1655,8 @@ jobs:
   browser-scripts:
     name: browser-scripts
     needs: changes
-    if: ${{ needs.changes.outputs.code != 'false' && needs.changes.outputs.scripts != 'false' }}
+    # Gated on the label alone: an opted-in PR runs them whatever paths it touches.
+    if: ${{ needs.changes.outputs.scripts != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1711,7 +1712,8 @@ jobs:
   terminal-scripts:
     name: terminal-scripts
     needs: changes
-    if: ${{ needs.changes.outputs.code != 'false' && needs.changes.outputs.scripts != 'false' }}
+    # Gated on the label alone: an opted-in PR runs them whatever paths it touches.
+    if: ${{ needs.changes.outputs.scripts != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

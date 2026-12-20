@@ -16,6 +16,8 @@ root="$(cd "$here/../../.." && pwd)"
 cd "$root" || exit 1
 profile_dir="${CARGO_TARGET_DIR:-$root/target}/debug"
 artifacts="${PTY_ARTIFACTS:-$root/target/pty-artifacts}"
+# Start empty: the CI cache restores target/, and stale reports must not be uploaded.
+[ -z "${PTY_ARTIFACTS:-}" ] && rm -rf "$artifacts"
 
 if [ "${PTY_SKIP_BUILD:-0}" != 1 ]; then
   cargo build --locked -p mikui-console --examples || exit 1

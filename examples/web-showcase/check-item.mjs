@@ -14,9 +14,11 @@ export async function checkItem({ evaluate, send, origin }) {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...args });
   };
   const click = async target => {
-    const point = await evaluate(`(() => {
+    const point = await evaluate(`(async () => {
       const el = ${target};
       el.scrollIntoView({block:'center', behavior:'instant'});
+      // Let the scroll reach a rendered frame so input hit testing uses it.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const {x,y,width,height} = el.getBoundingClientRect();
       return { x:x+width/2, y:y+height/2 };
     })()`);
@@ -130,7 +132,7 @@ export async function checkItem({ evaluate, send, origin }) {
       rows[0].querySelector('[data-slot=item-content]').getBoundingClientRect().bottom`);
     assert.equal(stacked, width < 768);
   }
-  // The status updates after the click is handled; wait for it (bounded), then compare.
+  // Give the status a moment to show the click (bounded), then compare.
   const reportAfterClick = async expected => {
     const until = Date.now() + 2000;
     while (await evaluate('report()') !== expected && Date.now() < until) await delay(25);
