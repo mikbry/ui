@@ -12,6 +12,12 @@
 //
 // Run `./build.sh` first (wasm pkg/ + compiled dist/shadcn.css). Usage:
 //   node compare-computed-styles.mjs
+//
+// #1208: `--mode release|discovery` (default `discovery`). Release mode fails
+// (exit 1, naming the component) when a requested component has no
+// measurement: a planned component without fixture targets, or a component
+// whose targets captured nothing in a full run. Discovery mode keeps the
+// `unverified-only` report and exit 0.
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -23,7 +29,7 @@ import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildScenarios, comboKey, commandLine, deriveUnverified, incompleteResult, incompleteVerification, isStampedCandidate, supersede, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, RUN_MODES, unverifiedOutcome, componentsWithoutMeasurements, withRetry, buildCandidate, buildScenarios, comboKey, commandLine, deriveUnverified, incompleteResult, incompleteVerification, isStampedCandidate, supersede, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES, KNOWN_GAP_VALUE_SCOPES } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, safeToolingIdentity, sha256, referenceFontIdentity, REFERENCE_FONTS } from './provenance.mjs';
 
@@ -202,6 +208,12 @@ if (!Object.hasOwn(REFERENCE_FONTS, referenceFont)) {
   console.error(`--reference-font must be one of ${Object.keys(REFERENCE_FONTS).join(', ')}, got ${JSON.stringify(referenceFont)}`);
   process.exit(2);
 }
+const modeIdx = process.argv.indexOf('--mode');
+const runMode = modeIdx !== -1 ? process.argv[modeIdx + 1] : 'discovery';
+if (!RUN_MODES.includes(runMode)) {
+  console.error(`--mode must be one of ${RUN_MODES.join(', ')}, got ${JSON.stringify(runMode)}`);
+  process.exit(2);
+}
 const componentArg = process.argv.indexOf('--component');
 // #276: classify `--component` before the server starts or Chrome opens.
 // Aliases (`text-field` -> `input`, ...) live in compare-lib.mjs.
@@ -228,10 +240,12 @@ if (componentArg !== -1) {
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: null },
       command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${resolution.component} --report <path>`,
     });
-    result.run = { invocationId, outcome: 'unverified-only', exitCode: 0, component: resolution.component };
+    const verdict = unverifiedOutcome(runMode, resolution.component);
+    result.run = { invocationId, outcome: verdict.outcome, exitCode: verdict.exitCode, component: resolution.component, mode: runMode };
     if (reportPath) await finalize(reportPath, result);
-    console.log(`${resolution.component}: no fixture targets yet; reported as unverified (no browser run).`);
-    process.exit(0);
+    if (verdict.exitCode !== 0) console.error(verdict.message);
+    else console.log(verdict.message);
+    process.exit(verdict.exitCode);
   }
   componentFilter = resolution.component;
 } else {
@@ -544,6 +558,12 @@ try {
   if (unknown.length > 0) {
     console.log(`\n${unknown.length} NEW mismatch(es) (not in known-gaps.mjs) found across ${Object.keys(reports).length} (theme, width, focus) combinations.`);
   }
+  // #1208: release mode fails a component that captured no measurement at all.
+  const unmeasured = runMode === 'release' ? componentsWithoutMeasurements(reports, targets) : [];
+  if (unmeasured.length > 0) {
+    console.error(`\nrelease mode: no measurement for component(s): ${unmeasured.join(', ')}`);
+    process.exitCode = 1;
+  }
   if (unknown.length > 0 || staleKeys.length > 0) {
     // A stale entry fails the build too, not just a new mismatch — same
     // "fail loud, no silent drift" discipline as the repo's cbindgen/
@@ -583,7 +603,7 @@ try {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
       scenarios, themes: measuredThemes, valueScopes: KNOWN_GAP_VALUE_SCOPES, scopeContext: { candidate: isStampedCandidate(candidate, CANDIDATE_PRODUCTION_TREES) },
-      run: { invocationId, outputs: { captures: captureOutput, export: exportPath ?? null }, outcome: unknown.length > 0 ? 'new-mismatches' : staleKeys.length > 0 ? 'stale-known-gaps' : 'clean', exitCode: unknown.length > 0 || staleKeys.length > 0 ? 1 : 0, newMismatches: unknown.length, staleKeys, staleChecked: staleCheck, component: componentFilter }, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
+      run: { invocationId, outputs: { captures: captureOutput, export: exportPath ?? null }, outcome: unknown.length > 0 ? 'new-mismatches' : staleKeys.length > 0 ? 'stale-known-gaps' : unmeasured.length > 0 ? 'release-unmeasured' : 'clean', exitCode: unknown.length > 0 || staleKeys.length > 0 || unmeasured.length > 0 ? 1 : 0, mode: runMode, unmeasured, newMismatches: unknown.length, staleKeys, staleChecked: staleCheck, component: componentFilter }, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
       unverified: deriveUnverified(componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED, { scenarios, measuredThemes, allThemes: themes }),
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion, font: { mode: referenceFont, family: REFERENCE_FONTS[referenceFont].family, release: REFERENCE_FONTS[referenceFont].release ?? null, files: refFontNow.files } },

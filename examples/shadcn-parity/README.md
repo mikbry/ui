@@ -1045,7 +1045,11 @@ node examples/shadcn-parity/compare-computed-styles.mjs --component input-group 
 
 `--component` accepts `button`, `input` (alias `text-field`), `input-group`,
 `card`, `scroll` (alias `scroll-area`), `badge` and `toggle` (alias
-`toggle-group`); omit it to compare everything. The id is checked before the
+`toggle-group`); omit it to compare everything. `--mode release|discovery`
+(default `discovery`) decides what a component without a measurement means:
+discovery keeps the unverified-only result and exit 0; release exits 1 and
+names the component (a planned page such as `chart` or `popover`, or a
+component whose targets captured nothing in a full run). CI runs release mode. The id is checked before the
 server starts or Chrome opens: an unknown id exits 2 at once and lists the
 supported and planned ids; a known Catalogue page without a fixture (for
 example `popover`) writes an unverified-only result (no rows, one
