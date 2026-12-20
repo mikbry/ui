@@ -826,15 +826,19 @@ const ICON_CROSS_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 /// token. Every renderer draws it from this same tree: vector paths on
 /// Graphics, an inline `<svg>` on Web, the fallback glyph on Console.
 pub fn icon_section() -> Card {
-    let named = Icon::svg(ICON_CHECK_SVG, IconLabel::Named("Saved".into()))
-        .expect("the check mark is inside the SVG subset")
-        .size(24)
-        .fallback('\u{2713}');
-    let decorative = Icon::svg(ICON_CROSS_SVG, IconLabel::Decorative)
-        .expect("the cross is inside the SVG subset")
-        .size(16)
-        .role(mikui_core::style::ColorRole::Destructive)
-        .fallback('x');
+    let named = Icon::from_document(
+        mikui_svg::icon_document(ICON_CHECK_SVG).expect("the check mark is inside the SVG subset"),
+        IconLabel::Named("Saved".into()),
+    )
+    .size(24)
+    .fallback('\u{2713}');
+    let decorative = Icon::from_document(
+        mikui_svg::icon_document(ICON_CROSS_SVG).expect("the cross is inside the SVG subset"),
+        IconLabel::Decorative,
+    )
+    .size(16)
+    .role(mikui_core::style::ColorRole::Destructive)
+    .fallback('x');
     Card::new()
         .class("p-6")
         .child(section_heading(

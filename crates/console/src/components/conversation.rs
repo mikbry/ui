@@ -158,13 +158,10 @@ mod tests {
     /// in the icon's colour, with no spacer.
     #[test]
     fn an_attachment_icon_is_a_compact_row_without_a_spacer() {
-        use mikui_core::components::{icon::fixture::CHECK_SVG, Icon, IconLabel};
+        use mikui_core::components::{icon::fixture::check_document, Icon, IconLabel};
         let app = Mikui::new().child(
-            Attachment::new("Report").icon(
-                Icon::svg(CHECK_SVG, IconLabel::Decorative)
-                    .unwrap()
-                    .size(16),
-            ),
+            Attachment::new("Report")
+                .icon(Icon::from_document(check_document(), IconLabel::Decorative).size(16)),
         );
         let mut lines = vec![];
         let mut controls = vec![];

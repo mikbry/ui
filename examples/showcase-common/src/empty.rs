@@ -27,7 +27,10 @@ pub fn previews() -> View {
         )
         .child(
             Empty::new("No mentions")
-                .icon(Icon::svg(AT_SVG, IconLabel::Decorative).unwrap())
+                .icon(Icon::from_document(
+                    mikui_svg::icon_document(AT_SVG).unwrap(),
+                    IconLabel::Decorative,
+                ))
                 .description("Mentions will appear here.")
                 .class("bg-card border"),
         )

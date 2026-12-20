@@ -1575,7 +1575,7 @@ mod tests {
         use mikui_runtime::{IconColor, IconLabel, IconProps, StyleClass};
 
         let icon = |label| IconProps {
-            source: String::new(),
+            image: mikui_runtime::IconImage::Status { halo: false },
             size: 16,
             color: IconColor::Text,
             label,

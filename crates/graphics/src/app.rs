@@ -9857,7 +9857,10 @@ mod tests {
         let pressed = Rc::clone(&calls);
         let core = CoreMikui::new().child(
             Empty::new("No files")
-                .icon(Icon::svg(plus, IconLabel::Decorative).unwrap())
+                .icon(Icon::from_document(
+                    mikui_svg::parse_svg(plus).unwrap(),
+                    IconLabel::Decorative,
+                ))
                 .description("Add a file")
                 .content(Text::new("Local folder"))
                 .action(Button::new("New").on_press(move || pressed.set(pressed.get() + 1)))

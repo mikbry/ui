@@ -1,18 +1,20 @@
-use mikui_runtime::{AppTree, ClassParseError, ColorRole, IconProps, NodeId, StyleClass};
+use mikui_runtime::{
+    AppTree, ClassParseError, ColorRole, IconDocument, IconImage, IconProps, NodeId, StyleClass,
+};
+use mikui_vector::Document;
 
 // Re-exported so a caller building an `Icon` does not need a direct
-// `mikui-runtime` or `mikui-svg` dependency just to name these types.
+// `mikui-runtime` dependency just to name these types.
 pub use mikui_runtime::{IconColor, IconLabel};
-pub use mikui_svg::SvgError;
 
-/// Source of the status icon: a filled circle in a 16-unit box, painted with
-/// the colour the element resolves (`currentColor`).
-const STATUS_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="currentColor"/></svg>"#;
-
-/// Source of the status icon with a halo: the same circle (radius 8) in a
-/// 24-unit box, behind an outer circle of 1.5 times its radius painted at 35 %
-/// opacity.
-const STATUS_HALO_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="currentColor" opacity="0.35"/><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>"#;
+/// The circles of a status icon, outermost first, as
+/// `(diameter as a fraction of the icon's side, opacity)`, or `None` when
+/// `image` is not a status icon.
+///
+/// For renderers that draw the status icon without a vector lane (Graphics
+/// without the `slug` feature draws each circle as a fully rounded quad).
+#[doc(hidden)]
+pub use mikui_runtime::status_circles;
 
 /// Side of the status icon in logical pixels: the diameter of the small status
 /// dot of the default theme.
@@ -21,23 +23,6 @@ const STATUS_SIZE: u32 = 6;
 /// Side of the status icon with a halo: the halo is 1.5 times the dot, so the
 /// inner circle keeps the diameter of [`STATUS_SIZE`].
 const STATUS_HALO_SIZE: u32 = 9;
-
-/// The circles of a status icon source, outermost first, as
-/// `(diameter as a fraction of the icon's side, opacity)`, or `None` when
-/// `source` is not one of the status icon sources.
-///
-/// For renderers that draw the status icon without a vector lane (Graphics
-/// without the `slug` feature draws each circle as a fully rounded quad).
-#[doc(hidden)]
-pub fn status_circles(source: &str) -> Option<&'static [(f32, f32)]> {
-    if source == STATUS_SVG {
-        Some(&[(1.0, 1.0)])
-    } else if source == STATUS_HALO_SVG {
-        Some(&[(1.0, 0.35), (2.0 / 3.0, 1.0)])
-    } else {
-        None
-    }
-}
 
 /// The state a status icon (see [`Icon::status`]) shows. Each state is a
 /// colour token; what a state means in a given product is decided by the
@@ -69,49 +54,54 @@ impl IconStatus {
 
 use super::{Component, LowerToTree, LoweringRegistry};
 
-/// Cross-platform `Icon` element (#1199): a square vector icon built from SVG
-/// source, with a size, a colour and an accessible name (or "decorative").
+/// Cross-platform `Icon` element (#1199): a square vector icon built from
+/// `mikui-vector` data, with a size, a colour and an accessible name (or
+/// "decorative"). This crate parses no SVG (#1250): an application turns SVG
+/// source or a file into a [`Document`] with `mikui-svg` and passes it to
+/// [`Icon::from_document`].
 ///
 /// Every renderer implements it from the same tree: Graphics draws vector
 /// paths, Web an inline `<svg>`, Console one fallback glyph. See ADR 0015 for
 /// the promotion process this follows (a leaf, like [`super::Image`]).
 ///
 /// Icons by name need a bundled set and are not part of this element: the
-/// source is always supplied by the caller.
+/// vector data is always supplied by the caller (the status icons excepted,
+/// which are built from paths in this crate's dependencies).
 pub struct Icon {
     class: String,
     props: Option<IconProps>,
 }
 
 impl Icon {
-    /// Build from SVG source in the subset `mikui-svg` accepts. The
-    /// source is parsed once here, so anything outside the subset fails at
-    /// construction rather than surfacing at render time. The author must
-    /// choose `label`: [`IconLabel::Decorative`] or [`IconLabel::Named`].
+    /// Build from vector data. Infallible: the data is already parsed, so
+    /// there is no source text to reject. The author must choose `label`:
+    /// [`IconLabel::Decorative`] or [`IconLabel::Named`].
     ///
     /// The default size is 16 logical pixels, the colour follows the text
     /// ([`IconColor::Text`]) and the Console fallback glyph is `'•'`.
-    pub fn svg(source: impl Into<String>, label: IconLabel) -> Result<Self, SvgError> {
-        let source = source.into();
-        mikui_svg::parse_svg(&source)?;
-        Ok(Self {
+    pub fn from_document(document: Document, label: IconLabel) -> Self {
+        Self::from_image(IconImage::Document(IconDocument::new(document)), label)
+    }
+
+    fn from_image(image: IconImage, label: IconLabel) -> Self {
+        Self {
             class: String::new(),
             props: Some(IconProps {
-                source,
+                image,
                 size: 16,
                 color: IconColor::Text,
                 label,
                 fallback: '\u{2022}',
             }),
-        })
+        }
     }
 
     /// A status icon: a filled circle painted with the colour token of
     /// `status`, 6 logical pixels wide, with `'\u{25CF}'` as the Console
-    /// fallback glyph. The source is crate-owned, so this cannot fail. The
-    /// usual setters (`size`, `fallback`, `class`) still apply.
+    /// fallback glyph. It is typed data ([`IconImage::Status`]), so this
+    /// cannot fail. The usual setters (`size`, `fallback`, `class`) still apply.
     pub fn status(status: IconStatus, label: IconLabel) -> Self {
-        Self::status_from(STATUS_SVG, STATUS_SIZE, status, label)
+        Self::status_from(false, STATUS_SIZE, status, label)
     }
 
     /// [`Icon::status`] with a halo: a ring at 1.5 times the circle's diameter,
@@ -119,13 +109,14 @@ impl Icon {
     /// logical pixels, so the circle itself keeps the diameter of
     /// [`Icon::status`].
     pub fn status_with_halo(status: IconStatus, label: IconLabel) -> Self {
-        Self::status_from(STATUS_HALO_SVG, STATUS_HALO_SIZE, status, label)
+        Self::status_from(true, STATUS_HALO_SIZE, status, label)
     }
 
-    fn status_from(source: &str, size: u32, status: IconStatus, label: IconLabel) -> Self {
-        let mut icon = Self::svg(source, label).expect("the status icon source is in the subset");
-        icon = icon.size(size).role(status.role()).fallback('\u{25CF}');
-        icon
+    fn status_from(halo: bool, size: u32, status: IconStatus, label: IconLabel) -> Self {
+        Self::from_image(IconImage::Status { halo }, label)
+            .size(size)
+            .role(status.role())
+            .fallback('\u{25CF}')
     }
 
     fn props_mut(&mut self) -> &mut IconProps {
@@ -195,11 +186,82 @@ pub mod fixture {
     use super::{Icon, IconLabel, IconStatus};
     use crate::components::{Mikui, Text, View};
     use mikui_runtime::ColorRole;
+    use mikui_vector::{
+        Affine2, Bounds, Document, FillRule, LineCap, LineJoin, Paint, PathCommand, Shape, Stroke,
+        Vec2, VectorPath, ViewBox,
+    };
+
+    /// A square stroked-icon document built directly from paths: a `view`-unit
+    /// box, one shape holding `subpaths` as open polylines (points in the
+    /// y-down space an icon is drawn in; stored y-up, as `mikui-svg` stores
+    /// them), stroked with `currentColor`, `width` wide, round caps and joins.
+    /// No fill.
+    pub fn stroked_document(view: f32, width: f32, subpaths: &[&[(f32, f32)]]) -> Document {
+        let mut commands = Vec::new();
+        let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
+        let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for subpath in subpaths {
+            for (index, &(x, y)) in subpath.iter().enumerate() {
+                let point = Vec2::new(x, -y);
+                min_x = min_x.min(point.x);
+                min_y = min_y.min(point.y);
+                max_x = max_x.max(point.x);
+                max_y = max_y.max(point.y);
+                commands.push(if index == 0 {
+                    PathCommand::MoveTo(point)
+                } else {
+                    PathCommand::LineTo(point)
+                });
+            }
+        }
+        let mut stroke = Stroke::new(width);
+        stroke.cap = LineCap::Round;
+        stroke.join = LineJoin::Round;
+        Document {
+            width: None,
+            height: None,
+            view_box: Some(ViewBox {
+                min_x: 0.0,
+                min_y: 0.0,
+                width: view,
+                height: view,
+            }),
+            shapes: vec![Shape {
+                path: VectorPath {
+                    commands,
+                    fill: FillRule::NonZero,
+                    // The y-flip of the identity: `-0.0` entries.
+                    transform: Affine2 {
+                        a: 1.0,
+                        b: -0.0,
+                        c: -0.0,
+                        d: 1.0,
+                        tx: 0.0,
+                        ty: -0.0,
+                    },
+                    bounds: Bounds::new(Vec2::new(min_x, min_y), Vec2::new(max_x, max_y)),
+                },
+                fill: None,
+                fill_path: None,
+                stroke: Some((stroke, Paint::CurrentColor { opacity: 1.0 })),
+            }],
+        }
+    }
 
     /// A 24-unit stroked check mark, `stroke="currentColor"`, round caps and joins.
-    pub const CHECK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
-    /// A 24-unit stroked cross, same style as [`CHECK_SVG`].
-    pub const CROSS_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>"#;
+    pub fn check_document() -> Document {
+        stroked_document(24.0, 2.0, &[&[(20.0, 6.0), (9.0, 17.0), (4.0, 12.0)]])
+    }
+
+    /// A 24-unit stroked cross, same style as [`check_document`].
+    pub fn cross_document() -> Document {
+        stroked_document(
+            24.0,
+            2.0,
+            &[&[(18.0, 6.0), (6.0, 18.0)], &[(6.0, 6.0), (18.0, 18.0)]],
+        )
+    }
+
     /// The accessible name of the fixture's named icon.
     pub const NAMED: &str = "Saved";
     /// The side, in logical pixels, of the fixture's named icon.
@@ -209,13 +271,11 @@ pub mod fixture {
 
     /// The shared acceptance-1 tree: `View(Text, named Icon, decorative Icon)`.
     pub fn icon_fixture_tree() -> Mikui {
-        let named = Icon::svg(CHECK_SVG, IconLabel::Named(NAMED.into()))
-            .expect("fixture svg is in the subset")
+        let named = Icon::from_document(check_document(), IconLabel::Named(NAMED.into()))
             .size(NAMED_SIZE)
             .fallback('\u{2713}')
             .class("mikui-fixture-named");
-        let decorative = Icon::svg(CROSS_SVG, IconLabel::Decorative)
-            .expect("fixture svg is in the subset")
+        let decorative = Icon::from_document(cross_document(), IconLabel::Decorative)
             .size(DECORATIVE_SIZE)
             .role(ColorRole::Destructive)
             .fallback('x')
@@ -272,37 +332,47 @@ mod tests {
         icon.clone()
     }
 
-    #[test]
-    fn the_subset_check_and_cross_sources_parse() {
-        assert!(Icon::svg(CHECK_SVG, IconLabel::Decorative).is_ok());
-        assert!(Icon::svg(CROSS_SVG, IconLabel::Decorative).is_ok());
+    fn check_image() -> IconImage {
+        IconImage::Document(IconDocument::new(check_document()))
     }
 
     #[test]
-    fn acceptance_1_icon_svg_rejects_a_source_outside_the_subset_with_the_typed_error() {
-        let script = r#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#;
-        assert!(matches!(
-            Icon::svg(script, IconLabel::Decorative),
-            Err(SvgError::UnsupportedElement(name)) if name == "script"
-        ));
-        assert!(matches!(
-            Icon::svg("not xml", IconLabel::Decorative),
-            Err(SvgError::Xml(_))
-        ));
+    fn the_check_and_cross_documents_are_stroked_with_the_current_colour() {
+        for document in [check_document(), cross_document()] {
+            let icon = Icon::from_document(document.clone(), IconLabel::Decorative);
+            assert!(icon.props.is_some());
+            let shape = &document.shapes[0];
+            assert!(shape.fill.is_none() && shape.stroke.is_some());
+            assert!(matches!(
+                shape.stroke,
+                Some((_, mikui_vector::Paint::CurrentColor { opacity })) if opacity == 1.0
+            ));
+        }
+    }
+
+    #[test]
+    fn icon_from_document_takes_any_document_without_parsing() {
+        let empty = Document {
+            width: None,
+            height: None,
+            view_box: None,
+            shapes: vec![],
+        };
+        let app = Mikui::new().child(Icon::from_document(empty.clone(), IconLabel::Decorative));
+        assert_eq!(first_icon(&app).image, IconImage::Document(empty.into()));
     }
 
     #[test]
     fn icon_lowers_to_an_icon_element_carrying_its_props_and_class() {
         let app = Mikui::new().child(
-            Icon::svg(CHECK_SVG, IconLabel::Named("Done".into()))
-                .unwrap()
+            Icon::from_document(check_document(), IconLabel::Named("Done".into()))
                 .size(20)
                 .role(ColorRole::MutedForeground)
                 .fallback('v')
                 .class("mt-1"),
         );
         let icon = first_icon(&app);
-        assert_eq!(icon.source, CHECK_SVG);
+        assert_eq!(icon.image, check_image());
         assert_eq!(icon.size, 20);
         assert_eq!(icon.color, IconColor::Role(ColorRole::MutedForeground));
         assert_eq!(icon.label, IconLabel::Named("Done".into()));
@@ -316,7 +386,7 @@ mod tests {
 
     #[test]
     fn icon_defaults_follow_the_text_colour_with_a_bullet_fallback() {
-        let app = Mikui::new().child(Icon::svg(CHECK_SVG, IconLabel::Decorative).unwrap());
+        let app = Mikui::new().child(Icon::from_document(check_document(), IconLabel::Decorative));
         let icon = first_icon(&app);
         assert_eq!(icon.color, IconColor::Text);
         assert_eq!(icon.fallback, '\u{2022}');
@@ -324,19 +394,28 @@ mod tests {
     }
 
     #[test]
-    fn status_circles_describe_the_status_sources_and_nothing_else() {
-        assert_eq!(status_circles(STATUS_SVG), Some(&[(1.0, 1.0)][..]));
+    fn status_circles_describe_the_status_images_and_nothing_else() {
         assert_eq!(
-            status_circles(STATUS_HALO_SVG),
+            status_circles(&IconImage::Status { halo: false }),
+            Some(&[(1.0, 1.0)][..])
+        );
+        assert_eq!(
+            status_circles(&IconImage::Status { halo: true }),
             Some(&[(1.0, 0.35), (2.0 / 3.0, 1.0)][..])
         );
-        assert_eq!(status_circles(fixture::CHECK_SVG), None);
+        assert_eq!(status_circles(&check_image()), None);
     }
 
     #[test]
-    fn the_status_sources_parse() {
-        assert!(mikui_svg::parse_svg(STATUS_SVG).is_ok());
-        assert!(mikui_svg::parse_svg(STATUS_HALO_SVG).is_ok());
+    fn the_status_documents_hold_one_circle_and_a_halo_with_a_circle() {
+        let plain = mikui_runtime::status_document(false);
+        let halo = mikui_runtime::status_document(true);
+        assert_eq!(plain.shapes.len(), 1);
+        assert_eq!(halo.shapes.len(), 2);
+        assert!(plain.shapes.iter().chain(&halo.shapes).all(|shape| {
+            shape.stroke.is_none()
+                && matches!(shape.fill, Some(mikui_vector::Paint::CurrentColor { .. }))
+        }));
     }
 
     #[test]
@@ -352,7 +431,7 @@ mod tests {
             assert_eq!(icon.color, IconColor::Role(role), "{status:?}");
             assert_eq!(icon.size, 6);
             assert_eq!(icon.fallback, '\u{25CF}');
-            assert_eq!(icon.source, STATUS_SVG);
+            assert_eq!(icon.image, IconImage::Status { halo: false });
         }
     }
 
@@ -364,7 +443,7 @@ mod tests {
                 .class("mt-1"),
         );
         let icon = first_icon(&app);
-        assert_eq!(icon.source, STATUS_HALO_SVG);
+        assert_eq!(icon.image, IconImage::Status { halo: true });
         assert_eq!(icon.size, 9);
         assert_eq!(icon.color, IconColor::Role(ColorRole::Warning));
         assert_eq!(icon.fallback, 'o');

@@ -12,6 +12,8 @@ license.workspace = true
 # wgpu` opt-out meaningful at every layer instead of just this one.
 mikui = { path = "../../crates/mikui", default-features = false }
 mikui-core = { path = "../../crates/core" }
+# An application turns its SVG icons into `mikui-vector` data; `mikui-core` parses none (#1250).
+mikui-svg = { path = "../../crates/svg" }
 
 # Optional web dependencies
 wasm-bindgen = { workspace = true, optional = true }

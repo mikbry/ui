@@ -10,8 +10,8 @@ description = "Shared component, event, state, theme, and layout contracts for m
 thiserror = { workspace = true }
 mikui-text = { path = "../text" }
 mikui-runtime = { path = "../runtime" }
-# `components::Icon` parses its SVG source once at construction (#1199).
-mikui-svg = { path = "../svg" }
+# `components::Icon` takes parsed `mikui-vector` data (#1250); core parses no SVG.
+mikui-vector = { path = "../vector" }
 serde = { workspace = true, optional = true }
 # Real (non-dev) dependency: `components::MenuList` lowers through the
 # `NodeKind::Custom` extension slot, whose `props` field is a

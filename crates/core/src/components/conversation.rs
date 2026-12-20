@@ -594,7 +594,11 @@ mod tests {
         );
     }
 
-    const FILE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/></svg>"#;
+    fn file_image() -> mikui_runtime::IconImage {
+        mikui_runtime::IconImage::Document(
+            crate::components::icon::fixture::check_document().into(),
+        )
+    }
 
     fn icon_slots(app: &Mikui) -> Vec<(Slot, bool)> {
         app.tree()
@@ -618,12 +622,12 @@ mod tests {
                 .child(
                     Marker::new("Today").icon(Icon::status(IconStatus::Ok, IconLabel::Decorative)),
                 )
-                .child(
-                    AttachmentGroup::new().child(
-                        Attachment::new("Report")
-                            .icon(Icon::svg(FILE_SVG, IconLabel::Named("File".into())).unwrap()),
+                .child(AttachmentGroup::new().child(Attachment::new("Report").icon(
+                    Icon::from_document(
+                        crate::components::icon::fixture::check_document(),
+                        IconLabel::Named("File".into()),
                     ),
-                ),
+                ))),
         );
         assert_eq!(
             icon_slots(&app),
@@ -659,7 +663,7 @@ mod tests {
         assert!(matches!(tile.kind, NodeKind::View(_)));
         assert!(matches!(
             &tree.get(tile.children[0]).unwrap().kind,
-            NodeKind::Icon(i) if i.source == FILE_SVG
+            NodeKind::Icon(i) if i.image == file_image()
         ));
         let names: Vec<_> = tree
             .nodes()

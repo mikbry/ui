@@ -52,21 +52,21 @@ fn acceptance_1_the_fixture_tree_shows_each_icons_fallback_glyph_in_one_cell() {
 
 #[test]
 fn acceptance_1_an_icon_without_a_fallback_shows_the_bullet() {
-    let svg = mikui_core::components::icon::fixture::CHECK_SVG;
-    let app = Mikui::new().child(View::new().child(Icon::svg(svg, IconLabel::Decorative).unwrap()));
+    let document = mikui_core::components::icon::fixture::check_document();
+    let app =
+        Mikui::new().child(View::new().child(Icon::from_document(document, IconLabel::Decorative)));
     assert_eq!(rows(&lines_of(&app)), [("\u{2022}".to_string(), None)]);
 }
 
 #[test]
 fn acceptance_3_an_icon_with_no_colour_has_the_foreground_text_has_at_its_place() {
-    let svg = mikui_core::components::icon::fixture::CHECK_SVG;
     for class in ["", "text-muted-foreground"] {
-        let app = Mikui::new().child(
-            View::new()
-                .class(class)
-                .child(Text::new("label"))
-                .child(Icon::svg(svg, IconLabel::Decorative).unwrap()),
-        );
+        let app = Mikui::new().child(View::new().class(class).child(Text::new("label")).child(
+            Icon::from_document(
+                mikui_core::components::icon::fixture::check_document(),
+                IconLabel::Decorative,
+            ),
+        ));
         let rows = rows(&lines_of(&app));
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].1, rows[1].1, "class {class:?}");

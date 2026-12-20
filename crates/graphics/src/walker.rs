@@ -6370,7 +6370,10 @@ mod tests {
                         .child(
                             Attachment::new(&long)
                                 .description("2 KB")
-                                .icon(Icon::svg(file, IconLabel::Decorative).unwrap())
+                                .icon(Icon::from_document(
+                                    mikui_svg::parse_svg(file).unwrap(),
+                                    IconLabel::Decorative,
+                                ))
                                 .on_open(|| {})
                                 .action(Button::new("Save").on_press(|| {})),
                         ),

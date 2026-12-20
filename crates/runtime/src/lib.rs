@@ -60,6 +60,7 @@ pub mod actions;
 pub mod animation;
 pub mod conversation;
 pub mod diff;
+pub mod icon;
 pub mod interact;
 pub mod props;
 pub mod rich_text;
@@ -76,6 +77,7 @@ pub use animation::{
     reduced_motion, set_reduced_motion, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
 };
 pub use diff::{diff_keyed, DiffOp};
+pub use icon::{status_circles, status_document, IconDocument, IconImage};
 pub use props::{
     ButtonVariant, ButtonVariantParseError, ImageFit, ImageFitParseError, ImageFormat,
     TableCellKind, TableCellKindParseError, TableSectionKind, TableSectionKindParseError,

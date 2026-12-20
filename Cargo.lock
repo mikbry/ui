@@ -3117,8 +3117,8 @@ dependencies = [
  "mikui-a11y",
  "mikui-layout",
  "mikui-runtime",
- "mikui-svg",
  "mikui-text",
+ "mikui-vector",
  "png 0.17.16",
  "serde",
  "serde_json",
@@ -3190,6 +3190,7 @@ dependencies = [
 name = "mikui-runtime"
 version = "0.10.0"
 dependencies = [
+ "mikui-vector",
  "serde",
  "serde_json",
 ]
@@ -3206,6 +3207,8 @@ dependencies = [
 name = "mikui-svg"
 version = "0.10.0"
 dependencies = [
+ "mikui-core",
+ "mikui-runtime",
  "mikui-vector",
  "roxmltree",
  "thiserror 1.0.69",
@@ -4495,6 +4498,7 @@ dependencies = [
  "mikui",
  "mikui-core",
  "mikui-runtime",
+ "mikui-svg",
  "wasm-bindgen",
  "web-sys",
 ]

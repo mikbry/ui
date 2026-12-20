@@ -43,10 +43,10 @@ pub fn conversation() -> View {
                         AttachmentGroup::new()
                             .child(
                                 Attachment::new("Route.pdf")
-                                    .icon(
-                                        Icon::svg(FILE_SVG, IconLabel::Named("PDF".into()))
-                                            .unwrap(),
-                                    )
+                                    .icon(Icon::from_document(
+                                        mikui_svg::icon_document(FILE_SVG).unwrap(),
+                                        IconLabel::Named("PDF".into()),
+                                    ))
                                     .description("2 pages")
                                     .on_open(|| selected("Opened Route.pdf"))
                                     .action(
@@ -109,10 +109,10 @@ pub fn conversation() -> View {
                             )
                             .child(
                                 Attachment::new("Notes.txt")
-                                    .icon(
-                                        Icon::svg(ALERT_SVG, IconLabel::Named("Error".into()))
-                                            .unwrap(),
-                                    )
+                                    .icon(Icon::from_document(
+                                        mikui_svg::icon_document(ALERT_SVG).unwrap(),
+                                        IconLabel::Named("Error".into()),
+                                    ))
                                     .description("Unavailable")
                                     .state(AttachmentState::Error)
                                     .size(AttachmentSize::Xs)

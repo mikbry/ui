@@ -1,17 +1,20 @@
-//! The Graphics renderer's `Icon` element (#1199): the SVG source becomes
-//! vector-path primitives in the scene, drawn on the same `slug` lane as every
-//! other vector path.
+//! The Graphics renderer's `Icon` element (#1199): the icon's vector data
+//! becomes vector-path primitives in the scene, drawn on the same `slug` lane
+//! as every other vector path.
 //!
 //! The lane exists only under the `slug` feature. Without it [`render_icon`]
 //! draws the status icons (`Icon::status`, `Icon::status_with_halo`) as fully
 //! rounded quads, one per circle, and pushes no primitive for any other icon.
 //!
-//! A source that does not parse (a tree built with
-//! `AppTree::push_icon_unchecked`) draws nothing; it never panics.
+//! The renderer parses nothing (#1250): an `Icon` carries a
+//! `mikui_vector::Document` (or the typed status icon, whose document is
+//! `mikui_runtime::status_document`). The layers built from a document are
+//! cached on the document's `Arc` pointer, so a tree that is walked every
+//! frame builds them once.
 //!
 //! Gradient paints are not drawn: an icon takes one colour, from the text or a
-//! token. A paint that is `currentColor` in the file takes that colour; a
-//! literal colour in the file keeps the file's colour.
+//! token. A paint that is `currentColor` in the document takes that colour; a
+//! literal colour keeps its colour.
 
 use mikui_runtime::{IconColor, IconProps, Node};
 
@@ -22,24 +25,29 @@ use crate::types::Rect;
 #[cfg(feature = "slug")]
 use {
     crate::types::{Color, PlacedVectorPath},
-    mikui_vector2d_wgpu::{Stroke, VectorPath},
+    mikui_runtime::IconImage,
+    mikui_vector::{Document, Stroke, VectorPath},
     std::collections::HashMap,
     std::sync::{Arc, Mutex, OnceLock},
 };
 
-/// How many distinct sources the parse cache keeps before it starts over.
+/// How many distinct documents the layer cache keeps before it starts over.
 #[cfg(feature = "slug")]
-const PARSE_CACHE_LIMIT: usize = 256;
+const LAYER_CACHE_LIMIT: usize = 256;
 
-/// How many times a source was parsed, for the cache test.
+// How many times a document's layers were built on this thread, for the cache
+// test. Per thread, so icon tests running in parallel do not count into it
+// (`build_layers` runs on the thread that calls `layers_of`).
 #[cfg(all(feature = "slug", test))]
-static PARSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The paint of one layer, before the node's colour is known.
 #[cfg(feature = "slug")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum LayerPaint {
-    /// A literal colour in the file (straight-alpha sRGB).
+    /// A literal colour in the document (straight-alpha sRGB).
     Solid(Color),
     /// `currentColor`, with the element's accumulated opacity.
     Current { opacity: f32 },
@@ -54,23 +62,22 @@ struct Layer {
     paint: LayerPaint,
 }
 
-/// A parsed source: its layers and the box they are drawn in.
+/// A document's layers and the box they are drawn in.
 #[cfg(feature = "slug")]
 #[derive(Debug)]
-struct ParsedIcon {
-    /// `(min_x, min_y, width, height)` in source units.
+struct IconLayers {
+    /// `(min_x, min_y, width, height)` in document units.
     view_box: (f32, f32, f32, f32),
     layers: Vec<Layer>,
 }
 
 #[cfg(feature = "slug")]
-fn parse_icon(source: &str) -> Option<ParsedIcon> {
-    use mikui_svg::Paint;
+fn build_layers(document: &Document) -> IconLayers {
+    use mikui_vector::Paint;
 
     #[cfg(test)]
-    PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    BUILDS.with(|builds| builds.set(builds.get() + 1));
 
-    let document = mikui_svg::parse_svg(source).ok()?;
     let view_box = match (document.view_box, document.width, document.height) {
         (Some(v), _, _) => (v.min_x, v.min_y, v.width, v.height),
         (None, Some(w), Some(h)) => (0.0, 0.0, w, h),
@@ -102,29 +109,56 @@ fn parse_icon(source: &str) -> Option<ParsedIcon> {
             }
         }
     }
-    Some(ParsedIcon { view_box, layers })
+    IconLayers { view_box, layers }
 }
 
-/// The parsed form of `source`, parsed once per distinct source string.
+/// A cached document: the `Arc` is held so its address cannot be reused by
+/// another document while the entry lives.
 #[cfg(feature = "slug")]
-fn parsed(source: &str) -> Option<Arc<ParsedIcon>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<ParsedIcon>>>>> = OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(hit) = cache.get(source) {
-        return hit.clone();
-    }
-    if cache.len() >= PARSE_CACHE_LIMIT {
-        cache.clear();
-    }
-    let icon = parse_icon(source).map(Arc::new);
-    cache.insert(source.to_owned(), icon.clone());
-    icon
+struct CacheEntry {
+    _document: Arc<Document>,
+    layers: Arc<IconLayers>,
 }
 
-/// Renders [`mikui_runtime::NodeKind::Icon`]: scales the source's viewBox to
+/// The layers of `image`, built once per distinct document.
+#[cfg(feature = "slug")]
+fn layers_of(image: &IconImage) -> Arc<IconLayers> {
+    match image {
+        IconImage::Status { halo } => {
+            static STATUS: [OnceLock<Arc<IconLayers>>; 2] = [OnceLock::new(), OnceLock::new()];
+            Arc::clone(
+                STATUS[usize::from(*halo)]
+                    .get_or_init(|| Arc::new(build_layers(&mikui_runtime::status_document(*halo)))),
+            )
+        }
+        IconImage::Document(document) => {
+            static CACHE: OnceLock<Mutex<HashMap<usize, CacheEntry>>> = OnceLock::new();
+            let shared = document.shared();
+            let key = Arc::as_ptr(shared) as usize;
+            let mut cache = CACHE
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(hit) = cache.get(&key) {
+                return Arc::clone(&hit.layers);
+            }
+            if cache.len() >= LAYER_CACHE_LIMIT {
+                cache.clear();
+            }
+            let layers = Arc::new(build_layers(document.document()));
+            cache.insert(
+                key,
+                CacheEntry {
+                    _document: Arc::clone(shared),
+                    layers: Arc::clone(&layers),
+                },
+            );
+            layers
+        }
+    }
+}
+
+/// Renders [`mikui_runtime::NodeKind::Icon`]: scales the document's viewBox to
 /// fit the node's square box, preserving aspect ratio and centring it, then
 /// pushes one vector-path primitive per fill and per stroke.
 ///
@@ -150,11 +184,9 @@ pub(super) fn render_icon(
         IconColor::Role(role) => color_role_foreground(role, ctx.theme),
     };
     #[cfg(feature = "slug")]
-    if let Some(parsed) = parsed(&icon.source) {
-        push_layers(ctx, &parsed, rect, current);
-    }
+    push_layers(ctx, &layers_of(&icon.image), rect, current);
     #[cfg(not(feature = "slug"))]
-    if let Some(circles) = mikui_core::components::icon::status_circles(&icon.source) {
+    if let Some(circles) = mikui_runtime::status_circles(&icon.image) {
         push_status_quads(ctx, circles, rect, current);
     }
     layouts.push(NodeLayout {
@@ -193,7 +225,7 @@ fn push_status_quads(
 }
 
 #[cfg(feature = "slug")]
-fn push_layers(ctx: &mut WgpuRenderCtx<'_>, parsed: &ParsedIcon, rect: Rect, current: Color) {
+fn push_layers(ctx: &mut WgpuRenderCtx<'_>, parsed: &IconLayers, rect: Rect, current: Color) {
     let (min_x, min_y, vb_w, vb_h) = parsed.view_box;
     let side = rect.size.width.min(rect.size.height);
     // No viewBox and no size: one source unit is one logical pixel.
@@ -234,7 +266,7 @@ pub(super) mod tests {
     use std::collections::HashMap;
 
     use mikui_core::components::icon::fixture::{
-        icon_fixture_tree, status_icon_fixture_tree, CHECK_SVG, DECORATIVE_SIZE, NAMED_SIZE,
+        check_document, icon_fixture_tree, status_icon_fixture_tree, DECORATIVE_SIZE, NAMED_SIZE,
     };
     use mikui_core::components::{Icon, IconLabel, IconStatus, Mikui, Text, View};
     use mikui_runtime::{ColorRole, IconColor, IconProps, NodeKind, StyleClass};
@@ -398,11 +430,8 @@ pub(super) mod tests {
         use mikui_core::components::{Attachment, AttachmentGroup};
         let core = Mikui::new().child(
             AttachmentGroup::new().child(
-                Attachment::new("Report").icon(
-                    Icon::svg(CHECK_SVG, IconLabel::Decorative)
-                        .unwrap()
-                        .size(16),
-                ),
+                Attachment::new("Report")
+                    .icon(Icon::from_document(check_document(), IconLabel::Decorative).size(16)),
             ),
         );
         let out = walk_with(&core, WgpuTheme::light());
@@ -465,8 +494,7 @@ pub(super) mod tests {
             let core = Mikui::new().child(
                 AttachmentGroup::new().child(
                     Attachment::new("Report").state(state).icon(
-                        Icon::svg(CHECK_SVG, IconLabel::Decorative)
-                            .unwrap()
+                        Icon::from_document(check_document(), IconLabel::Decorative)
                             .size(16)
                             .class(class),
                     ),
@@ -576,8 +604,7 @@ pub(super) mod tests {
     }
 
     fn icon(color: IconColor) -> Icon {
-        Icon::svg(CHECK_SVG, IconLabel::Decorative)
-            .unwrap()
+        Icon::from_document(check_document(), IconLabel::Decorative)
             .size(24)
             .color(color)
     }
@@ -632,7 +659,10 @@ pub(super) mod tests {
     #[test]
     fn a_literal_colour_in_the_file_keeps_the_files_colour() {
         let source = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z" fill="#ff0000"/></svg>"##;
-        let core = Mikui::new().child(Icon::svg(source, IconLabel::Decorative).unwrap());
+        let core = Mikui::new().child(Icon::from_document(
+            mikui_svg::parse_svg(source).unwrap(),
+            IconLabel::Decorative,
+        ));
         let out = walk_with(&core, WgpuTheme::light());
         let paths = vector_paths(&out);
         assert_eq!(paths[0].fill_color, Some(Color::rgba(1.0, 0.0, 0.0, 1.0)));
@@ -640,13 +670,21 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_source_that_does_not_parse_draws_nothing_and_does_not_panic() {
+    fn a_document_without_shapes_draws_nothing_and_does_not_panic() {
         let mut app_tree = mikui_runtime::AppTree::new();
         let root = app_tree.root();
         let id = app_tree.push_icon_unchecked(
             root,
             IconProps {
-                source: "<svg><script/></svg>".into(),
+                image: IconImage::Document(
+                    mikui_vector::Document {
+                        width: None,
+                        height: None,
+                        view_box: None,
+                        shapes: vec![],
+                    }
+                    .into(),
+                ),
                 size: 20,
                 color: IconColor::Text,
                 label: IconLabel::Decorative,
@@ -661,13 +699,32 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_parse_cache_returns_the_same_parse_for_the_same_source() {
+    fn the_layer_cache_returns_the_same_layers_for_the_same_document() {
         let source = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 31 31"><path d="M1 1h5" stroke="currentColor"/></svg>"#;
-        let first = parsed(source).expect("parses");
-        let second = parsed(source).expect("cached");
+        let image = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
+        let builds = BUILDS.with(std::cell::Cell::get);
+        let first = layers_of(&image);
+        // Another test building icons meanwhile (the suite runs in parallel)
+        // does not count into this test's builds.
+        std::thread::spawn(move || {
+            let elsewhere = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
+            layers_of(&elsewhere);
+        })
+        .join()
+        .unwrap();
+        let second = layers_of(&image.clone());
         assert!(Arc::ptr_eq(&first, &second));
-        assert!(parsed("not svg").is_none());
-        assert!(parsed("not svg").is_none(), "a failure is cached too");
+        assert_eq!(
+            BUILDS.with(std::cell::Cell::get) - builds,
+            1,
+            "built once for a document and its clone"
+        );
+        // An equal document at another address is its own entry.
+        let other = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
+        assert!(!Arc::ptr_eq(&first, &layers_of(&other)));
+        // The status icons are built once, whatever the node.
+        let status = IconImage::Status { halo: true };
+        assert!(Arc::ptr_eq(&layers_of(&status), &layers_of(&status)));
     }
 }
 
