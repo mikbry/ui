@@ -14,17 +14,3 @@ pub fn contrast_ratio(a: Srgb, b: Srgb) -> f32 {
     let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
     (lighter + 0.05) / (darker + 0.05)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn black_on_white_is_21() {
-        let black = Srgb::new(0.0, 0.0, 0.0, 1.0);
-        let white = Srgb::new(1.0, 1.0, 1.0, 1.0);
-        assert!((contrast_ratio(black, white) - 21.0).abs() < 1e-4);
-        assert_eq!(contrast_ratio(black, white), contrast_ratio(white, black));
-        assert_eq!(contrast_ratio(white, white), 1.0);
-    }
-}

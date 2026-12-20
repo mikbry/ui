@@ -672,6 +672,10 @@ mod precision_gpu;
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod precision_opaque_gpu;
 
+// Pins every WGSL copy of the sRGB transfer to `mikui-color` (#1242).
+#[cfg(test)]
+mod colour_transfer_pin;
+
 // #464: exercise the real embedded dispatcher before exposing a storage opt-in.
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod precision_embedded_gpu;

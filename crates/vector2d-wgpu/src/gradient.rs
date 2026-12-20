@@ -97,13 +97,8 @@ pub fn svg_path_paints_with_color(
 }
 
 fn linear_rgba(color: Color) -> [f32; 4] {
-    let linear = |c: f32| {
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
+    // SVG solid paints are decoded without clamping their input.
+    let linear = mikui_color::srgb_to_linear_unclamped;
     [linear(color.r), linear(color.g), linear(color.b), color.a]
 }
 
@@ -433,6 +428,36 @@ mod tests {
                 .map(f32::from_bits)
                 .collect();
             assert_eq!(stops, [0.5, 1.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 0.25]);
+        }
+    }
+
+    /// The decoder `linear_rgba` replaced, verbatim: it never clamped.
+    fn old_linear(c: f32) -> f32 {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    #[test]
+    fn linear_rgba_matches_the_old_decoder_bit_for_bit() {
+        let same = |a: f32, b: f32| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+        let inputs =
+            (0..=255u8)
+                .map(|b| f32::from(b) / 255.0)
+                .chain([-1.0, -0.01, 1.01, 2.0, f32::NAN]);
+        for c in inputs {
+            let out = linear_rgba(Color {
+                r: c,
+                g: c,
+                b: c,
+                a: 0.25,
+            });
+            assert!(same(out[0], old_linear(c)), "{c}");
+            assert!(same(out[1], old_linear(c)), "{c}");
+            assert!(same(out[2], old_linear(c)), "{c}");
+            assert_eq!(out[3], 0.25);
         }
     }
 }
