@@ -35,9 +35,13 @@ use {
 #[cfg(feature = "slug")]
 const LAYER_CACHE_LIMIT: usize = 256;
 
-/// How many times a document's layers were built, for the cache test.
+// How many times a document's layers were built on this thread, for the cache
+// test. Per thread, so icon tests running in parallel do not count into it
+// (`build_layers` runs on the thread that calls `layers_of`).
 #[cfg(all(feature = "slug", test))]
-static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The paint of one layer, before the node's colour is known.
 #[cfg(feature = "slug")]
@@ -72,7 +76,7 @@ fn build_layers(document: &Document) -> IconLayers {
     use mikui_vector::Paint;
 
     #[cfg(test)]
-    BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    BUILDS.with(|builds| builds.set(builds.get() + 1));
 
     let view_box = match (document.view_box, document.width, document.height) {
         (Some(v), _, _) => (v.min_x, v.min_y, v.width, v.height),
@@ -698,12 +702,20 @@ pub(super) mod tests {
     fn the_layer_cache_returns_the_same_layers_for_the_same_document() {
         let source = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 31 31"><path d="M1 1h5" stroke="currentColor"/></svg>"#;
         let image = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
-        let builds = BUILDS.load(std::sync::atomic::Ordering::Relaxed);
+        let builds = BUILDS.with(std::cell::Cell::get);
         let first = layers_of(&image);
+        // Another test building icons meanwhile (the suite runs in parallel)
+        // does not count into this test's builds.
+        std::thread::spawn(move || {
+            let elsewhere = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
+            layers_of(&elsewhere);
+        })
+        .join()
+        .unwrap();
         let second = layers_of(&image.clone());
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(
-            BUILDS.load(std::sync::atomic::Ordering::Relaxed) - builds,
+            BUILDS.with(std::cell::Cell::get) - builds,
             1,
             "built once for a document and its clone"
         );
