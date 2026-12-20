@@ -27,6 +27,9 @@
 //! - [`HIGH_CONTRAST_COLORS`] — semantic sRGB bytes from the shipped optional
 //!   DOM palette, drift-tested against that recipe. Backends retain their
 //!   own component-state alpha and compositing.
+//! - [`CardRecipe`] / [`card`] — the first per-component recipe (#1270): the
+//!   Card's radius and `shadow-sm` layers as plain spec data, read by a
+//!   renderer's own resolve step (no blend-space or blur correction here).
 //! - [`SurfaceMaterial`] — a reserved, currently-unused extensibility slot
 //!   for future platform-adaptive surface work (not wired to anything yet).
 //!
@@ -44,10 +47,12 @@
 //!   (Liquid Glass, native `Dialog`/`Menu` chrome) — a separate, later
 //!   initiative; [`SurfaceMaterial`] only reserves the slot.
 
+mod card;
 mod contrast;
 mod material;
 mod tokens;
 
+pub use card::{card, CardRecipe, ShadowLayer};
 pub use contrast::HIGH_CONTRAST_COLORS;
 pub use material::SurfaceMaterial;
 pub use mikui_color::Oklch;

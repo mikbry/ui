@@ -309,7 +309,13 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
         }
         KindSnapshot::Card => {
             let hovered = ctx.interaction.hovered_node == Some(node.id);
-            let (style, foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
+            let (style, foreground) = resolve_card_colors(
+                ctx.theme,
+                &node.resolved,
+                hovered,
+                ambient.background,
+                ctx.interaction.blend_space,
+            );
             ambient.foreground = foreground;
             ambient.background = card_ambient_background(
                 style.fill,
@@ -357,7 +363,13 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
         }
         KindSnapshot::Card => {
             let hovered = ctx.interaction.hovered_node == Some(node.id);
-            let (style, _foreground) = resolve_card_colors(ctx.theme, &node.resolved, hovered);
+            let (style, _foreground) = resolve_card_colors(
+                ctx.theme,
+                &node.resolved,
+                hovered,
+                saved_background,
+                ctx.interaction.blend_space,
+            );
             node.theme = Some(ResolvedTheme {
                 fill: Some(to_rgba(style.fill)),
                 border: Some(to_rgba(style.stroke)),

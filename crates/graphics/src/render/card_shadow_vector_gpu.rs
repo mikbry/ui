@@ -300,9 +300,10 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     // #516: two layers now — each must individually stay well inside the
     // #430 overtune ceiling (`expand_amount` 5.5px, `effective_alpha`
     // 0.21), not just their sum. `effective_alpha`'s own ceiling is pinned
-    // tighter than that overtune value (today's real per-layer value is
-    // `0.1 * 0.6 = 0.06`) so this guard still actually catches a
-    // regression rather than only the original #430 value itself.
+    // tighter than that overtune value (#1270: the Card now paints the CSS
+    // `0.1` per layer; it was `0.1 * 0.6 = 0.06`) so this guard still
+    // actually catches a regression rather than only the original #430
+    // value itself.
     let mut max_expand_amount = 0.0_f32;
     for shadow in &shadows {
         let expand_amount = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.7;
@@ -315,7 +316,7 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
         max_expand_amount = max_expand_amount.max(expand_amount);
         let effective_alpha = shadow.color.a * 0.6;
         assert!(
-            effective_alpha < 0.1,
+            effective_alpha < 0.11,
             "card_shadow's effective alpha regressed toward #430's pre-#507 \
              overtune of 0.21 (now {effective_alpha}) — see theme.rs's \
              card_shadow doc comment"
