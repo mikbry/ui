@@ -16,7 +16,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use mikui_vector2d::Vec2;
+use mikui_vector::Vec2;
 use mikui_vector2d_wgpu::{
     BandRange, FillRule, GlyphBounds, PlacedSlugGlyph, SlugAdapter, SlugCurve, SlugGlyph,
 };

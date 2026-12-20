@@ -2,7 +2,7 @@ use super::*;
 use crate as backend;
 use crate::types::{FontWeight, Primitive, Rect};
 use mikui_text::{HintingMode, TextRenderClass};
-use mikui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector::{SlugBlobCache, SlugConfig};
 
 #[path = "../examples/plain_font/fixture.rs"]
 mod fixture;

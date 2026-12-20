@@ -109,8 +109,8 @@ fn progress_chrome_preserves_exact_bitmap_primitives_and_vertex_bytes() {
 }
 
 #[cfg(feature = "slug")]
-fn assert_contour(commands: &[mikui_vector2d::PathCommand], width: f32, height: f32, radius: f32) {
-    use mikui_vector2d::{PathCommand, Vec2};
+fn assert_contour(commands: &[mikui_vector::PathCommand], width: f32, height: f32, radius: f32) {
+    use mikui_vector::{PathCommand, Vec2};
     assert_eq!(commands.len(), 10);
     let points = [
         (radius, 0.0),
@@ -152,7 +152,7 @@ fn assert_contour(commands: &[mikui_vector2d::PathCommand], width: f32, height: 
 #[test]
 #[cfg(feature = "slug")]
 fn progress_slug_track_and_fill_have_independent_effective_radii_and_inset_border() {
-    use mikui_vector2d::{PathCommand, Vec2};
+    use mikui_vector::{PathCommand, Vec2};
     for (bounds, track_limit) in [
         (rect(48.0, 24.0), 12.0),
         (rect(24.0, 48.0), 12.0),
@@ -267,7 +267,7 @@ fn progress_current_degenerate_and_nonfinite_geometry_fallback_is_preserved() {
 #[test]
 #[cfg(feature = "slug")]
 fn progress_current_nonfinite_style_clamps_and_nan_fraction_remain_unchanged() {
-    use mikui_vector2d::{PathCommand, Vec2};
+    use mikui_vector::{PathCommand, Vec2};
     for (radius, effective) in [
         (f32::NAN, 0.0),
         (f32::NEG_INFINITY, 0.0),

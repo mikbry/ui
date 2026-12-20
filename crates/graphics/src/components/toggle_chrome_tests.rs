@@ -95,7 +95,7 @@ fn toggle_chrome_preserves_regions_and_legacy_geometry() {
                 }
                 #[cfg(feature = "slug")]
                 for (actual, expected) in actual.primitives.iter().zip(&legacy.primitives).skip(1) {
-                    use mikui_vector2d::{Affine2, Bounds, FillRule, PathCommand, Vec2};
+                    use mikui_vector::{Affine2, Bounds, FillRule, PathCommand, Vec2};
                     let Primitive::Quad(expected) = expected else {
                         unreachable!()
                     };

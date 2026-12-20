@@ -38,7 +38,7 @@ mikui-graphics = { path = "../../crates/graphics", optional = true, default-feat
 # `CompositeTextSystem` + register the face passed into
 # `mikui_web::canvas::mount` below.
 mikui-text = { path = "../../crates/text", optional = true }
-mikui-vector2d = { path = "../../crates/vector2d", optional = true }
+mikui-vector = { path = "../../crates/vector", optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 
 [features]
@@ -54,7 +54,7 @@ webgpu-canvas = [
     "dep:mikui-graphics",
     "mikui-graphics/slug",
     "dep:mikui-text",
-    "dep:mikui-vector2d",
+    "dep:mikui-vector",
     "dep:wasm-bindgen-futures",
 ]
 # #542: compiles `card()`/`buttons()`/`inputs()`/`scroll_area()`/
@@ -86,4 +86,4 @@ mikui-layout = { path = "../../crates/layout" }
 mikui-conformance = { path = "../../crates/conformance" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-mikui-vector2d = { path = "../../crates/vector2d" }
+mikui-vector = { path = "../../crates/vector" }

@@ -108,7 +108,7 @@ fn tooltip_chrome_preserves_text_and_legacy_triangles() {
 #[test]
 #[cfg(feature = "slug")]
 fn tooltip_chrome_uses_the_effective_radius() {
-    use mikui_vector2d::{PathCommand, Vec2};
+    use mikui_vector::{PathCommand, Vec2};
 
     // Explicit expectations, independent of rounded_chrome/Card's clamp.
     // Exercise both choices of the shorter side, plus a square.

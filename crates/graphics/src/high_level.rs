@@ -10,7 +10,7 @@
 //!
 //! [`Mikui::with_scene`] is the **retained low-level escape hatch** for
 //! renderer tests, custom HUDs, headless tessellation demos, and future
-//! direct-GPU work (Slug glyph rendering, mikui-vector2d primitives).
+//! direct-GPU work (Slug glyph rendering, mikui-vector primitives).
 //! Both surfaces — declarative `Mikui::new` and low-level `with_scene` —
 //! coexist as documented public API. See ADR 0006 §"`with_scene` as
 //! the retained low-level escape hatch".
@@ -42,7 +42,7 @@ use crate::{Scene, Size, WgpuApp};
 /// - **Low-level escape hatch** — `Mikui::with_scene(scene).run()`. Hands
 ///   a pre-built `Scene` to the renderer unchanged. The right surface
 ///   for renderer tests, custom HUDs, headless tessellation demos, and
-///   future direct-GPU work (Slug glyph rendering, mikui-vector2d
+///   future direct-GPU work (Slug glyph rendering, mikui-vector
 ///   primitives). See ADR 0006.
 pub struct Mikui {
     app: WgpuApp,
@@ -404,7 +404,7 @@ impl Mikui {
     ///
     /// This is the **low-level escape hatch** for renderer tests, custom
     /// HUDs, headless tessellation demos, and future direct-GPU
-    /// experiments (Slug glyph rendering, mikui-vector2d primitives).
+    /// experiments (Slug glyph rendering, mikui-vector primitives).
     /// For typical declarative UI, use [`Mikui::new`] and build a runtime
     /// tree via [`Component`]s instead.
     ///

@@ -23,7 +23,7 @@ license.workspace = true
 # *default-off* path stops being covered by that one leg). `.github/
 # workflows/ci.yml` pins that lost coverage back with a dedicated
 # `mikui-graphics-default` test leg + a default-features `mikui-graphics` clippy line.
-slug = ["mikui-graphics/slug", "dep:mikui-vector2d"]
+slug = ["mikui-graphics/slug", "dep:mikui-vector"]
 default = ["slug"]
 # Native window and child lease for the immediate HUD, selected before winit starts.
 appkit-accessibility = ["dep:mikui-native"]
@@ -54,8 +54,8 @@ mikui-graphics = { path = "../../crates/graphics", default-features = false, fea
 mikui-text = { path = "../../crates/text" }
 # Only for the `#[cfg(test)]` CPU proof that HUD text actually routes through
 # the Slug lane (`SlugBlobCache`/`SlugConfig`) — optional, forwarded by `slug`
-# above, same as `examples/text`'s own `mikui-vector2d` dependency.
-mikui-vector2d = { path = "../../crates/vector2d", optional = true }
+# above, same as `examples/text`'s own `mikui-vector` dependency.
+mikui-vector = { path = "../../crates/vector", optional = true }
 # `mikui_core::headless::MenuList` — the pause overlay's keyboard-navigable
 # menu list (#255); this crate's render functions have no menu-list atom of
 # their own (mikui-graphics's components layer only draws it), so the headless

@@ -13,7 +13,7 @@ use mikui_text::{
     HintingMode, LayoutGlyph, LayoutRun, LayoutSpec, OutlineKey, SfntFace, TextAlign, TextEngine,
     TextError, TextRenderClass, TextSystem,
 };
-use mikui_vector2d::{extract_slug_glyph, SlugBlobCache, SlugConfig, SlugGlyphKey};
+use mikui_vector::{extract_slug_glyph, SlugBlobCache, SlugConfig, SlugGlyphKey};
 
 const SOURCE: &str = "é e\u{301} é\u{301} ";
 const SIZE: f32 = 40.0;

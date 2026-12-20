@@ -2,10 +2,10 @@
 //! transform semantics (#304). Same dual gate as [`super::slug_gpu`]
 //! (`gpu-tests` + `slug`, #106's Vulkan/Lavapipe harness).
 //!
-//! `mikui-vector2d`'s `encode_vector_path` carries [`VectorPath::fill`] and
+//! `mikui-vector`'s `encode_vector_path` carries [`VectorPath::fill`] and
 //! applies [`VectorPath::transform`], but the actual non-zero-vs-even-odd
 //! rasterization decision happens in `slug.wgsl`'s `calc_coverage` — nothing
-//! in `mikui-vector2d` itself ever rasterizes a pixel (see that crate's own
+//! in `mikui-vector` itself ever rasterizes a pixel (see that crate's own
 //! `encode::tests::nested_same_winding_contours_still_encode_as_two_full_contours`,
 //! which only proves the geometry and `fill_rule` tag survive encoding).
 //! These tests are the actual pixel-level regression the issue asks for:
@@ -15,7 +15,7 @@
 //! - a path-local transform moves the rendered ink to the transformed
 //!   position, not the authored one.
 
-use mikui_vector2d::Affine2;
+use mikui_vector::Affine2;
 use mikui_vector2d_wgpu::{
     Bounds, FillRule, PathCommand, PlacedVectorPath, SlugAdapter, Vec2, VectorPath,
 };

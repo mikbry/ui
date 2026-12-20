@@ -306,7 +306,7 @@ fn input_toast_gpu_ordered_full_rgba_matrix_both_text_lanes_and_scopes() {
                 Some(&states()[5]),
             );
             let mut cache =
-                mikui_vector2d::SlugBlobCache::new(mikui_vector2d::SlugConfig::new(16, 16, 1));
+                mikui_vector::SlugBlobCache::new(mikui_vector::SlugConfig::new(16, 16, 1));
             let expanded = crate::slug_text::expand_slug_text(
                 &probe.primitives,
                 Some(font),

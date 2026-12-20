@@ -6,9 +6,9 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Sanitized-subset SVG parser + mikui-vector2d lowering: roxmltree for XML, hand-written value parsers for numbers/path-data/transform/color (no svgtypes, no usvg)"
+description = "Sanitized-subset SVG parser + mikui-vector lowering: roxmltree for XML, hand-written value parsers for numbers/path-data/transform/color (no svgtypes, no usvg)"
 
 [dependencies]
 thiserror = { workspace = true }
 roxmltree = { workspace = true }
-mikui-vector2d = { path = "../vector2d" }
+mikui-vector = { path = "../vector" }

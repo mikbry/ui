@@ -103,7 +103,7 @@ fn assert_scene(actual: &Scene, expected: &Scene) {
     #[cfg(feature = "slug")]
     {
         use super::super::card::{rounded_rect_border_path, rounded_rect_path};
-        use mikui_vector2d::{Affine2, Bounds, FillRule, Vec2};
+        use mikui_vector::{Affine2, Bounds, FillRule, Vec2};
         let mut actual = actual.primitives.iter();
         for expected in &expected.primitives {
             let Primitive::Quad(quad) = expected else {

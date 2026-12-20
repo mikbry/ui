@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use mikui_vector2d::{BandRange, FillRule, GlyphBounds, SlugCurve, SlugGlyph, Vec2};
+use mikui_vector::{BandRange, FillRule, GlyphBounds, SlugCurve, SlugGlyph, Vec2};
 use mikui_vector2d_wgpu::{PlacedSlugGlyph, SlugAdapter};
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};
@@ -78,7 +78,7 @@ fn read_band_table(bytes: &[u8], cursor: &mut usize) -> (Vec<BandRange>, Vec<u32
 /// method's own docs), so there is nothing to read here either. These are
 /// committed, read-only reference-adapter goldens, always non-zero glyph
 /// outlines, so `fill_rule` is stamped `NonZero` directly. Deliberately
-/// test-local rather than a `from_le_bytes` addition to `mikui-vector2d`'s
+/// test-local rather than a `from_le_bytes` addition to `mikui-vector`'s
 /// public API, which is frozen for this mission.
 fn read_glyph(path: &Path) -> SlugGlyph {
     let bytes = fs::read(path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));

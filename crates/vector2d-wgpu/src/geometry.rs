@@ -3,7 +3,7 @@ use std::mem::{size_of, size_of_val};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use mikui_vector2d::VectorPathKey;
+use mikui_vector::VectorPathKey;
 
 use super::{
     encode_path, pad_one, storage_buffer, GpuBand, GpuCurve, GpuGlyph, GpuViewport, LineCap,

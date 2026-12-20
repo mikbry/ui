@@ -204,7 +204,7 @@ fn scrollbar_exact_bitmap_or_independently_routed_track_and_thumb() {
 
 #[cfg(feature = "slug")]
 fn assert_path(primitive: &Primitive, quad: &Quad) {
-    use mikui_vector2d::{Affine2, Bounds, FillRule, PathCommand as C, Vec2 as V};
+    use mikui_vector::{Affine2, Bounds, FillRule, PathCommand as C, Vec2 as V};
     let Primitive::VectorPath(path) = primitive else {
         panic!("visible supported path: {primitive:?}")
     };

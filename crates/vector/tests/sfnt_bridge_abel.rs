@@ -6,13 +6,13 @@
 use std::sync::Arc;
 
 use mikui_text::SfntError;
-use mikui_vector2d::{
+use mikui_vector::{
     extract_slug_glyph, Affine2Fixed, FontId, FontIdAllocator, HintingMode, SfntFace,
     SlugBlobCache, SlugConfig, SlugGlyphKey, SlugHintSpec, TextExtractionError, VariationSettings,
 };
 
 // The Abel fixture is owned by the `mikui-text` crate's test tree; this suite
-// consumes it through `mikui-vector2d`'s public re-exports, the same pattern
+// consumes it through `mikui-vector`'s public re-exports, the same pattern
 // `tests/slug_slice.rs` (#67) already uses.
 const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
 
@@ -272,7 +272,7 @@ fn unhinted_key_takes_the_exact_pre_261_path() {
     let via_bridge = extract_slug_glyph(&mut bridge_cache, key.clone(), &face).unwrap();
 
     let outline = face.glyph_outline(gid).unwrap();
-    let path = mikui_vector2d::glyph_outline_to_path(&outline);
+    let path = mikui_vector::glyph_outline_to_path(&outline);
     let mut reference_cache = cache();
     let reference = reference_cache
         .encode_with_units_per_em(key, &path, face.units_per_em() as f32)

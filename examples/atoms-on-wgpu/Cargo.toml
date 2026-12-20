@@ -9,11 +9,11 @@ license.workspace = true
 [features]
 # Forward the Slug vector-glyph lane (#66) down to the wgpu backend. Default
 # off — the demo stays bitmap-only and v0.9.3-compatible unless built with
-# `--features slug`. `dep:mikui-vector2d` (#165) mirrors `host-embed-wgpu`'s
+# `--features slug`. `dep:mikui-vector` (#165) mirrors `host-embed-wgpu`'s
 # identical feature line: only `mod tests`' own `#[cfg(feature = "slug")]`
 # Slug-lane regression test needs `SlugBlobCache`/`SlugConfig` directly, so
 # it rides the same forward rather than becoming its own feature.
-slug = ["mikui-graphics/slug", "dep:mikui-vector2d"]
+slug = ["mikui-graphics/slug", "dep:mikui-vector"]
 # A real window/adapter is required; ordinary workspace tests stay displayless.
 worker-wake-test = []
 
@@ -38,8 +38,8 @@ serde_json = { workspace = true }
 mikui-text = { path = "../../crates/text" }
 # Only for `mod tests`' own `#[cfg(feature = "slug")]` regression test
 # (`SlugBlobCache`/`SlugConfig`) — optional, forwarded by `slug` above, same
-# as `examples/host-embed-wgpu`'s own identical `mikui-vector2d` dependency.
-mikui-vector2d = { path = "../../crates/vector2d", optional = true }
+# as `examples/host-embed-wgpu`'s own identical `mikui-vector` dependency.
+mikui-vector = { path = "../../crates/vector", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = { workspace = true }

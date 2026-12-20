@@ -4117,7 +4117,7 @@ mod tests {
     fn hud_text_routes_through_the_slug_lane_with_lato_medium() {
         use mikui_graphics::slug_text::expand_slug_text;
         use mikui_text::{LayoutSpec, TextSystem};
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         let app = HostApp::new();
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));

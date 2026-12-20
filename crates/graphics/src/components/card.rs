@@ -253,7 +253,7 @@ const KAPPA: f32 = 0.552_284_8;
 /// zero-size case every segment, to a zero-length no-op — this doubles as
 /// both the square-corner case and the fully-degenerate "no contour at all"
 /// case with no special-casing (the encoder drops a degenerate segment on
-/// its own, see `mikui_vector2d::encode::flatten_path_curves`).
+/// its own, see `mikui_vector::encode::flatten_path_curves`).
 #[cfg(feature = "slug")]
 fn rounded_rect_contour(width: f32, height: f32, radius: f32, offset: Vec2) -> Vec<PathCommand> {
     let width = width.max(0.0);

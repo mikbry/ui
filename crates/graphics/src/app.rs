@@ -14186,7 +14186,7 @@ mod tests {
         use mikui_core::components::{Button, Card, Mikui as CoreMikui, Text};
         use mikui_runtime::{ButtonVariant, TextVariant};
         use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only fixture,
         // never bundled into this crate's shipped (non-test) code; mirrors

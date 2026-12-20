@@ -61,7 +61,7 @@ fn build_scene() -> mikui_graphics::Scene {
         place_slug_run, Color, FontFaceId, FontWeight, Point, Rect, Scene, Size, Text, TextAlign,
         TextStyle,
     };
-    use mikui_vector2d::{SlugBlobCache, SlugConfig};
+    use mikui_vector::{SlugBlobCache, SlugConfig};
 
     let mut sys = CompositeTextSystem::new();
     let id = sys

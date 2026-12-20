@@ -133,7 +133,7 @@ impl WgpuRenderable for CheckboxPaint {
 }
 
 fn reference_check(scene: &mut mikui_graphics::Scene, rect: Rect, color: Color) {
-    use mikui_vector2d::{Bounds, FillRule, LineCap, LineJoin, PathCommand, Vec2, VectorPath};
+    use mikui_vector::{Bounds, FillRule, LineCap, LineJoin, PathCommand, Vec2, VectorPath};
     use std::sync::{Arc, OnceLock};
     // lucide-react 0.468.0: <path d="M20 6 9 17l-5-5"/>, viewBox 0 0 24 24,
     // stroke-width=2, round caps/joins. Y-up path, centered 14px SVG box.
@@ -151,7 +151,7 @@ fn reference_check(scene: &mut mikui_graphics::Scene, rect: Rect, color: Color) 
     });
     scene.vector_path(mikui_graphics::PlacedVectorPath {
         path: path.clone(),
-        stroke: Some(mikui_vector2d::Stroke {
+        stroke: Some(mikui_vector::Stroke {
             width_px: 2.0,
             cap: LineCap::Round,
             join: LineJoin::Round,
@@ -360,20 +360,20 @@ mod tests {
                                 assert_eq!(marker.scale_px_per_unit, 14.0 / 24.0);
                                 let stroke = marker.stroke.as_ref().unwrap();
                                 assert_eq!(stroke.width_px, 2.0);
-                                assert_eq!(stroke.cap, mikui_vector2d::LineCap::Round);
-                                assert_eq!(stroke.join, mikui_vector2d::LineJoin::Round);
+                                assert_eq!(stroke.cap, mikui_vector::LineCap::Round);
+                                assert_eq!(stroke.join, mikui_vector::LineJoin::Round);
                                 assert_eq!(
                                     marker.path.commands,
                                     vec![
-                                        mikui_vector2d::PathCommand::MoveTo(
-                                            mikui_vector2d::Vec2::new(20.0, -6.0)
-                                        ),
-                                        mikui_vector2d::PathCommand::LineTo(
-                                            mikui_vector2d::Vec2::new(9.0, -17.0)
-                                        ),
-                                        mikui_vector2d::PathCommand::LineTo(
-                                            mikui_vector2d::Vec2::new(4.0, -12.0)
-                                        ),
+                                        mikui_vector::PathCommand::MoveTo(mikui_vector::Vec2::new(
+                                            20.0, -6.0
+                                        )),
+                                        mikui_vector::PathCommand::LineTo(mikui_vector::Vec2::new(
+                                            9.0, -17.0
+                                        )),
+                                        mikui_vector::PathCommand::LineTo(mikui_vector::Vec2::new(
+                                            4.0, -12.0
+                                        )),
                                     ]
                                 );
                                 assert_eq!(quads.len(), 1 + usize::from(keyboard));

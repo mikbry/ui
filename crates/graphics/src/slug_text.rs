@@ -4,7 +4,7 @@
 //! primitives when a Slug-registered face is selected.
 //!
 //! This is the seam between the text system and the GPU: `mikui-text` produces
-//! resolved outlines (font units, y-up) and `mikui-vector2d` encodes them into
+//! resolved outlines (font units, y-up) and `mikui-vector` encodes them into
 //! size-independent Slug blobs; [`place_slug_run`] places each glyph at its
 //! screen-pixel pen position and hands the renderer a [`PlacedSlugGlyph`] it
 //! can push into a [`Scene`](crate::Scene) as a
@@ -28,7 +28,7 @@ use mikui_text::{
     hint_outline, Affine2Fixed, FontId, HintingMode, LayoutRun, LayoutSpec, OutlineKey,
     TextRenderClass, TextSystem, VariationSettings,
 };
-use mikui_vector2d::{extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugGlyphKey};
+use mikui_vector::{extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugGlyphKey};
 use mikui_vector2d_wgpu::PlacedSlugGlyph;
 
 use crate::tessellation::map_align;
@@ -36,7 +36,7 @@ use crate::types::{Color, Point, Primitive, Rect, Size, Text, TextAlign, TextSty
 
 /// One glyph within a Slug-class run whose extraction into a
 /// [`PlacedSlugGlyph`] failed — the SFNT-to-Slug bridge
-/// (`mikui_vector2d::TextExtractionError`) named a composite glyph, a
+/// (`mikui_vector::TextExtractionError`) named a composite glyph, a
 /// non-quadratic curve, or missing outline data. The caller degrades this
 /// specific glyph to the bitmap lane (#171 Part B.2's fallible per-glyph
 /// fallback); every other glyph in the run still renders through Slug.
@@ -648,7 +648,7 @@ mod tests {
         normalize_bitmap_char, CompositeTextSystem, FontQuery, GlyphCacheKey, GlyphFormat,
         GlyphImage, LayoutGlyph, LayoutSpec, SfntFace, TextError,
     };
-    use mikui_vector2d::SlugConfig;
+    use mikui_vector::SlugConfig;
 
     const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
     /// The repo's *other* bundled font — alongside [`ABEL`], used wherever a
@@ -758,7 +758,7 @@ mod tests {
     fn a_glyph_id_extraction_failure_degrades_to_bitmap_fallback_not_a_dropped_glyph() {
         // Force a typed `TextExtractionError` deterministically (an
         // out-of-`u16`-range glyph id, exactly like
-        // `mikui-vector2d`'s own `sfnt_bridge` test suite) rather than relying
+        // `mikui-vector`'s own `sfnt_bridge` test suite) rather than relying
         // on an exotic composite-glyph fixture. Before #171 this glyph was
         // silently dropped (`continue`); it must now surface as a bitmap
         // fallback candidate instead.
@@ -1714,7 +1714,7 @@ mod tests {
     /// exactly those glyphs, reproducing — on the bundled, embeddable Abel
     /// fixture — the same outline-extraction failure a review caught with a
     /// real font whose ellipsis/dot glyph was, at the time, a composite
-    /// outline `mikui-vector2d`'s SFNT-to-Slug bridge rejected outright
+    /// outline `mikui-vector`'s SFNT-to-Slug bridge rejected outright
     /// (that font can't be bundled here; #660 later added composite-glyph
     /// decoding for the common explicit-offset shape, so this specific
     /// failure mode is now narrower than "any composite outline" — but

@@ -358,8 +358,8 @@ mod tests {
         let [PathPaint::Stroke(stroke)] = paints.as_slice() else {
             panic!("expected one stroke");
         };
-        assert_eq!(stroke.stroke.cap, mikui_vector2d::LineCap::Round);
-        assert_eq!(stroke.stroke.join, mikui_vector2d::LineJoin::Round);
+        assert_eq!(stroke.stroke.cap, mikui_vector::LineCap::Round);
+        assert_eq!(stroke.stroke.join, mikui_vector::LineJoin::Round);
         assert_eq!(stroke.color, linear_rgba(Color { a: 0.5, ..color }));
         // The unparameterised entry point resolves to opaque black * opacity.
         let black_paints = svg_path_paints(&doc.shapes, [0.0; 2], 1.0);

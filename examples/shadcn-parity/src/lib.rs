@@ -2846,7 +2846,7 @@ mod tests {
             WalkOutput, WgpuRendererRegistry, WgpuTheme,
         };
         use mikui_text::{CompositeTextSystem, FontId};
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
         use std::collections::HashMap;
 
         // Lato (Google Fonts, SIL Open Font License 1.1) — the same

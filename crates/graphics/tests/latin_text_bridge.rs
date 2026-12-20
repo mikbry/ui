@@ -110,7 +110,7 @@ mod shaped {
     use super::*;
     use mikui_graphics::{slug_text::place_slug_run, Primitive, Scene};
     use mikui_text::{GlyphFormat, LayoutGlyph, LayoutRun, TextLayout, TextRenderClass};
-    use mikui_vector2d::{SlugBlobCache, SlugConfig};
+    use mikui_vector::{SlugBlobCache, SlugConfig};
 
     fn rows(oracle: &str) -> Vec<[i32; 6]> {
         oracle

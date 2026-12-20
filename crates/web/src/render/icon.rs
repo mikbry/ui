@@ -24,7 +24,7 @@
 
 use mikui_runtime::{ColorRole, IconColor, IconLabel, IconProps, Node};
 use mikui_svg::{Document as SvgDocument, Paint};
-use mikui_vector2d::{FillRule, LineCap, LineJoin, PathCommand, VectorPath};
+use mikui_vector::{FillRule, LineCap, LineJoin, PathCommand, VectorPath};
 use wasm_bindgen::JsValue;
 use web_sys::{Document, Element};
 
@@ -161,13 +161,13 @@ fn paint_value(paint: &Paint) -> Option<(String, f32)> {
 }
 
 /// The `d` attribute for `path`, back in the source's own y-down user space:
-/// the parser flips y into `mikui-vector2d`'s y-up space and carries the
+/// the parser flips y into `mikui-vector`'s y-up space and carries the
 /// accumulated transform in `path.transform`, so both are undone here.
 /// `None` for an empty or non-finite path.
 fn path_data(path: &VectorPath) -> Option<String> {
     use std::fmt::Write;
 
-    let at = |p: mikui_vector2d::Vec2| {
+    let at = |p: mikui_vector::Vec2| {
         let q = path.transform.transform_point(p);
         (q.x, -q.y)
     };

@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use mikui_text::{CompositeTextSystem, FontId, LayoutSpec, TextRenderClass, TextSystem};
-use mikui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector::{SlugBlobCache, SlugConfig};
 use mikui_vector2d_wgpu::{PlacedSlugGlyph, SlugAdapter};
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};

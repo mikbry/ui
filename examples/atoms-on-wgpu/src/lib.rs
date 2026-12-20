@@ -253,7 +253,7 @@ mod tests {
     fn title_text_routes_through_the_slug_lane_once_a_slug_font_is_selected() {
         use mikui_graphics::slug_text::expand_slug_text;
         use mikui_graphics::Primitive;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector::{SlugBlobCache, SlugConfig};
 
         let (text_system, font_id) = slug_text_system();
         let core = CoreMikui::with_tree(build_tree());
