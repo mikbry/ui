@@ -1,8 +1,8 @@
 //! Stroked icon files (#1198): `stroke-linecap`, `stroke-linejoin` and
 //! `currentColor`.
 
+use mikui_svg::{parse_svg, Paint, SvgError};
 use mikui_vector2d::{LineCap, LineJoin};
-use mikui_vector2d_svg::{parse_svg, Paint, SvgError};
 
 const NS: &str = r#"xmlns="http://www.w3.org/2000/svg""#;
 

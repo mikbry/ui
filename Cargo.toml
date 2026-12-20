@@ -10,7 +10,7 @@ members = [
     "crates/a11y",             # Backend-neutral accessibility tree over AppTree + mikui-layout (#68)
     "crates/vector2d",         # Backend-neutral 2D paths/curves + Slug glyph encoder (Sprint 7)
     "crates/vector2d-wgpu",      # Native WGPU adapter for Slug glyph blobs (Sprint 7, #66)
-    "crates/vector2d-svg",      # Sanitized-subset SVG parser + mikui-vector2d lowering (#201)
+    "crates/svg",      # Sanitized-subset SVG parser + mikui-vector2d lowering (#201)
     "crates/graphics",             # WGPU-facing scene primitives and declarative builders
     "crates/conformance",      # Shared pin-oracle/extract/gen-tests/track-gaps harness (#591)
     "crates/hud",              # Second-class, host-reusable HUD plumbing (ADR 0013, #290)
@@ -77,7 +77,7 @@ default-members = [
     "crates/layout",
     "crates/a11y",
     "crates/vector2d",
-    "crates/vector2d-svg",
+    "crates/svg",
     "crates/graphics",
     "crates/conformance",
     "crates/hud",

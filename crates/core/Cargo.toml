@@ -11,7 +11,7 @@ thiserror = { workspace = true }
 mikui-text = { path = "../text" }
 mikui-runtime = { path = "../runtime" }
 # `components::Icon` parses its SVG source once at construction (#1199).
-mikui-vector2d-svg = { path = "../vector2d-svg" }
+mikui-svg = { path = "../svg" }
 serde = { workspace = true, optional = true }
 # Real (non-dev) dependency: `components::MenuList` lowers through the
 # `NodeKind::Custom` extension slot, whose `props` field is a

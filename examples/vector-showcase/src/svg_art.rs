@@ -1,6 +1,6 @@
 use mikui_graphics::types::{ImageSource, PlacedImage};
 use mikui_graphics::{Color, CornerRadii, Mikui, Point, Rect, Size, WgpuApp};
-use mikui_vector2d_svg::{parse_svg, Document};
+use mikui_svg::{parse_svg, Document};
 use mikui_vector2d_wgpu::{svg_path_paints, SlugAdapter};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -147,7 +147,7 @@ fn draw_svg(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_vector2d_svg::GradientKind;
+    use mikui_svg::GradientKind;
     use mikui_vector2d_wgpu::PathPaint;
 
     #[test]

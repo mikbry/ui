@@ -12,7 +12,7 @@ mikui-runtime = { path = "../runtime" }
 # `render::icon` builds an inline `<svg>` from the parsed shapes of an `Icon`
 # element (#1199); the source text itself never reaches a browser parser.
 mikui-vector2d = { path = "../vector2d" }
-mikui-vector2d-svg = { path = "../vector2d-svg" }
+mikui-svg = { path = "../svg" }
 # Table (#274 review round 8) column-width negotiation routed through the
 # shared layout engine (F1) — see `measure.rs`'s own doc comment.
 mikui-layout = { path = "../layout" }
