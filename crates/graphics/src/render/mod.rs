@@ -578,7 +578,7 @@ mod image;
 /// [`embedded::EmbeddedRenderer`] (the wasm32 `mikui-web` `webgpu-canvas`
 /// host) wire it in, so a shadow renders identically everywhere rather
 /// than only in the standalone winit-owned renderer.
-mod shadow;
+pub(crate) mod shadow;
 
 /// Surfaceless offscreen renderer + readback harness (#106). Gated behind the
 /// `offscreen` feature (implied by `gpu-tests`, see that feature's own doc in

@@ -20,6 +20,9 @@ use wgpu::util::DeviceExt;
 use crate::tessellation::clamp_corner_radii;
 use crate::types::{ActiveTransform, Point, Primitive, Rect, Shadow};
 
+/// The painter's linear falloff width per unit of `Shadow::blur_radius`.
+pub(crate) const BLUR_EXTENT_PER_RADIUS: f32 = 0.7;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct ShadowVertex {
@@ -134,7 +137,7 @@ pub(crate) fn shadow_vertices(
     // 2`) is the value that actually reproduces shadcn's falloff *depth*
     // on that real screenshot; the three per-corner-safe probe columns
     // sampled (card center and both edges) agreed to within a byte.
-    let blur_extent = shadow.blur_radius.max(0.0) * 0.7;
+    let blur_extent = shadow.blur_radius.max(0.0) * BLUR_EXTENT_PER_RADIUS;
     // Past the falloff's own outer edge (`s == w + aa * 0.5` in
     // `shadow.wgsl`) so its analytic-AA fringe is never cut off by the
     // drawn quad's own boundary. `aa` there is `shadow.wgsl`'s own

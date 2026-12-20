@@ -673,8 +673,6 @@ const KNOWN_GAPS: &[Gap] = &[
         reason: "button_style's Outline arm floors the radius at radius_relaxed (10px) via `.max(..)`; shadcn's outline button is rounded-md (8px)." },
     Gap { id: "input-default.radius", theme_px: 6.0, shadcn_px: 8.0,
         reason: "InputStyle::corner_radius resolves radius_compact (6px); shadcn's Input is rounded-md (8px = radius_card)." },
-    Gap { id: "card.radius", theme_px: 8.0, shadcn_px: 14.0,
-        reason: "CardStyle::corner_radius is radius_card (8px); shadcn's Card is rounded-xl (14px = radius_panel)." },
     Gap { id: "badge-default.radius", theme_px: 6.0, shadcn_px: 11.0,
         reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (computed 3.35544e+07px, effective 11px = half the 22px height, a pill); compared by effective radius." },
     Gap { id: "badge-default.inset-x", theme_px: 8.7, shadcn_px: 9.0,

@@ -37,6 +37,20 @@ use crate::types::PlacedVectorPath;
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 
+/// Maps a CSS `box-shadow` blur and spread onto the shadow painter's falloff
+/// (#1270). CSS blurs with a Gaussian of standard deviation `blur / 2`
+/// centred on the (spread) edge; the painter ramps linearly from full alpha
+/// at its edge to zero over `blur_radius * BLUR_EXTENT_PER_RADIUS`. A ramp
+/// with the Gaussian's own slope at the edge is `sigma * sqrt(2 pi)` wide,
+/// and centring it on the CSS edge moves the painter's edge in by half that.
+/// Feeding the CSS numbers straight through starts the ramp at the edge, so
+/// the shadow reads too dark right next to the card and too wide.
+fn painter_falloff(css_blur: f32, css_spread: f32) -> (f32, f32) {
+    use crate::render::shadow::BLUR_EXTENT_PER_RADIUS;
+    let ramp = css_blur.max(0.0) / 2.0 * (2.0 * std::f32::consts::PI).sqrt();
+    (ramp / BLUR_EXTENT_PER_RADIUS, css_spread - ramp / 2.0)
+}
+
 /// Card chrome — rounded rect with fill, stroke, and an optional elevation
 /// shadow (#415, `style.shadow`). The shadcn "Card" primitive (minus the
 /// typography slot). Use this for inline list rows and inspector row
@@ -55,12 +69,19 @@ pub fn card(scene: &mut Scene, rect: Rect, style: CardStyle) {
     // composites to the same result regardless of which is drawn first).
     if let Some(layers) = style.shadow {
         for shadow in layers {
+            // The dark theme's tonal overlay (#442) is not a CSS shadow: it
+            // keeps its own calibrated falloff.
+            let (blur_radius, spread) = if crate::theme::is_css_shadow_layer(&shadow) {
+                painter_falloff(shadow.blur_radius, shadow.spread)
+            } else {
+                (shadow.blur_radius, shadow.spread)
+            };
             emit_shadow(
                 scene,
                 Shadow {
                     rect,
-                    blur_radius: shadow.blur_radius,
-                    spread: shadow.spread,
+                    blur_radius,
+                    spread,
                     color: shadow.color,
                     corner_radii: CornerRadii::all(style.corner_radius),
                     offset_x: shadow.offset_x,
@@ -428,6 +449,17 @@ fn build_rounded_rect_border_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1270: the painter's linear ramp has the Gaussian's slope at the edge
+    /// and is centred on the CSS edge: a 3px blur is `1.5 * sqrt(2 pi)` wide.
+    #[test]
+    fn painter_falloff_centres_a_gaussian_slope_ramp_on_the_css_edge() {
+        let (blur, spread) = painter_falloff(3.0, 0.0);
+        let width = blur * crate::render::shadow::BLUR_EXTENT_PER_RADIUS;
+        assert!((width - 1.5 * (2.0 * std::f32::consts::PI).sqrt()).abs() < 1e-5);
+        assert!((spread + width / 2.0).abs() < 1e-5);
+        assert_eq!(painter_falloff(0.0, -1.0), (0.0, -1.0));
+    }
     use crate::theme::WgpuTheme;
     use crate::types::{Point, Primitive, Size};
 
