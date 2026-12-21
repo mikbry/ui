@@ -101,7 +101,11 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     if geometry.full_width {
         style.set_property("width", "100%")?;
     }
-    if !geometry.full_width && !geometry.fill {
+    if let Some(width) = tree.presentation::<mikui_style::element::IntrinsicWidth>(id) {
+        // Empty surfaces cannot be measured from text. Keep their intrinsic
+        // width available even to hosts without the optional stylesheet.
+        style.set_property("width", &format!("{}px", width.0))?;
+    } else if !geometry.full_width && !geometry.fill {
         if let Some(width) = mikui_layout::explicit_width_px(&node.resolved) {
             // Supply a default in the component layer so responsive utility
             // rules remain free to override the width at their breakpoint.

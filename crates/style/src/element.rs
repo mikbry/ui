@@ -104,6 +104,10 @@ pub struct DashedBorder {
     pub radius: f32,
 }
 
+/// An intrinsic inline size for surfaces without measurable content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntrinsicWidth(pub u32);
+
 /// Preferred paragraph rhythm and wrapping on hosts with a text layout engine.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paragraph {

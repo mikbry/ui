@@ -207,3 +207,22 @@ fn responsive_width_utilities_can_override_field_group_width() {
     drop(mount);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn empty_slots_have_intrinsic_width_without_optional_css() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    host.set_attribute("style", "width:96px").unwrap();
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app.child(InputOtp::new(4).display_slots()).mount().unwrap();
+    let container = mount
+        .root()
+        .query_selector("[data-slot=input-otp-container]")
+        .unwrap()
+        .unwrap();
+    assert_eq!(container.get_bounding_client_rect().width(), 128.0);
+    drop(mount);
+    host.remove();
+}
