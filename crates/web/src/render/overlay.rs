@@ -387,9 +387,12 @@ impl Panel {
         Ok(())
     }
 
-    fn measure_height(&self, tree: &AppTree, layer: &mut Layer) -> Result<(), JsValue> {
+    fn measure_height(
+        &self,
+        tree: &AppTree,
+        layer: &mut Layer,
+    ) -> Result<Option<(Element, i32)>, JsValue> {
         let style = self.element.style();
-        style.set_property("width", &format!("{}px", layer.rect.width))?;
         // Expanding a constrained scroll viewport to measure its contents
         // clamps its scroll offset back to zero. A frameless viewport with
         // one body can report that body's height without expanding at all.
@@ -405,6 +408,13 @@ impl Panel {
             let body = viewport.first_element_child()?;
             Some((viewport, body))
         });
+        // Widening can make the body fit the old height for one layout pass.
+        // Save its position before changing width, then let the final box
+        // clamp that position to the actual scroll range.
+        let saved = body
+            .as_ref()
+            .map(|(viewport, _)| (viewport.clone(), viewport.scroll_top()));
+        style.set_property("width", &format!("{}px", layer.rect.width))?;
         let height = if let Some((viewport, body)) = body {
             let panel_height = self.element.get_bounding_client_rect().height();
             let viewport_height = viewport.get_bounding_client_rect().height();
@@ -414,7 +424,7 @@ impl Panel {
             self.element.get_bounding_client_rect().height()
         };
         layer.rect.height = layer.rect.height.min(height as f32);
-        Ok(())
+        Ok(saved)
     }
 
     fn set_layer(&self, tree: &AppTree, layer: Layer) -> Result<(), JsValue> {
@@ -1085,6 +1095,7 @@ impl Mount {
                 panel.show(layer.modal)?;
             }
             if let Ok(tree) = self.owner.try_borrow() {
+                let mut saved_scroll = None;
                 if overlay::anchored(&tree, layer.panel) {
                     let requested = layer.rect;
                     let frame = viewport(&self.router.document);
@@ -1095,15 +1106,20 @@ impl Mount {
                             // changes wrapping and can clamp its scroll offset.
                             overlay::place(&tree, &mut layer, frame, anchor);
                             layer.rect.height = requested.height;
-                            panel.measure_height(&tree, &mut layer)?;
+                            saved_scroll = panel.measure_height(&tree, &mut layer)?;
                             layer.rect.width = requested.width;
                         }
                         overlay::place(&tree, &mut layer, frame, anchor);
                     } else if auto_height {
-                        panel.measure_height(&tree, &mut layer)?;
+                        saved_scroll = panel.measure_height(&tree, &mut layer)?;
                     }
                 }
                 panel.set_layer(&tree, layer)?;
+                if let Some((viewport, top)) = saved_scroll {
+                    if viewport.scroll_top() != top {
+                        viewport.set_scroll_top(top);
+                    }
+                }
             }
             if shown {
                 self.router.update(self, layer);

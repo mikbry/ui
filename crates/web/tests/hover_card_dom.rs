@@ -232,6 +232,26 @@ async fn tall_preview_without_heading_uses_trigger_name_and_scrolls_to_its_actio
         action.get_bounding_client_rect().bottom()
             <= viewport.get_bounding_client_rect().bottom() + 1.0
     );
+    // Model a narrow, tall viewport immediately before a wider, shorter
+    // resize. At the final width the old height would fit the whole body.
+    let old_height = viewport.scroll_height() + 80;
+    let style = panel.style();
+    style.set_property("max-height", "none").unwrap();
+    style.set_property("width", "112px").unwrap();
+    style
+        .set_property("height", &format!("{old_height}px"))
+        .unwrap();
+    assert!(viewport.scroll_height() > old_height);
+    viewport.set_scroll_top(80);
+    assert_eq!(viewport.scroll_top(), 80);
+    web_sys::window()
+        .unwrap()
+        .dispatch_event(&web_sys::Event::new("resize").unwrap())
+        .unwrap();
+    sleep_ms(70).await;
+    assert!(panel.client_width() > 112);
+    assert!(viewport.client_height() < old_height);
+    assert_eq!(viewport.scroll_top(), 80);
     drop(mount);
     host.remove();
 }
