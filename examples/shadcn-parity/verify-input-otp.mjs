@@ -161,7 +161,7 @@ async function verify(cdp, host, language) {
   await click('separator');
   if (gpu) {
     // Exercise the real asynchronous platform paste route without reading the system clipboard.
-    await read(`Object.defineProperty(navigator.clipboard,'readText',{value:async ()=>'715203'})`);
+    await read(`Object.defineProperty(navigator.clipboard,'readText',{value:async ()=>'71\\r\\n5203'})`);
     await key('v',86,process.platform === 'darwin' ? 4 : 2);
   } else {
     await cdp.send('Input.insertText',{text:'715203'});

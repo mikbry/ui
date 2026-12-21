@@ -356,6 +356,9 @@ export function collectSources() {
         rust['Input OTP API'] = excerpt('crates/core/src/components/input_otp.rs', /^pub struct InputOtp /, /^impl Component for InputOtp/, -1);
         rust['Slot composition and updates'] = excerpt('crates/core/src/components/input_otp/slots.rs');
         rust['Headless editor'] = excerpt('crates/core/src/headless/input_otp.rs', /^use |^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+        rust['Single-line paste'] = fn('crates/core/src/headless/text_edit.rs', 'strip_line_breaks');
+        rust['WebGPU keyboard'] = fn('crates/web/src/canvas.rs', 'apply_focused_text_field_key');
+        rust['WebGPU paste'] = fn('crates/web/src/canvas.rs', 'paste_into_focused_text_field');
         rust.Recipe = excerpt('crates/style/src/input_otp.rs');
         rust['Editor projection'] = excerpt('crates/core/src/components/view_input.rs', /^pub struct EditorProjection /, /^#\[derive\(Clone, Copy\)\]/, -2);
         rust['DOM slot bindings'] = fn('crates/web/src/render/live_view.rs', 'wire_editor');

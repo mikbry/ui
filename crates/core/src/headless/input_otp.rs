@@ -194,14 +194,15 @@ impl InputOtp {
         self.value().len() != before
     }
 
-    /// Paste plain text into the editor. The retained prefix of the pasted
-    /// text must match the pattern for the edit to be accepted.
+    /// Strip line breaks as in the single-line editor, then validate the
+    /// part of the paste that fits without displacing existing characters.
     pub fn apply_paste(&mut self, text: &str) -> InputOtpEdit {
         let selected = self
             .selection()
             .map_or(0, |range| self.value()[range].chars().count());
         let available = self.length - self.value().chars().count() + selected;
-        let text = &text[..slot_offset(text, available)];
+        let text = super::text_edit::strip_line_breaks(text);
+        let text = &text[..slot_offset(&text, available)];
         if !text.chars().all(|ch| self.pattern.accepts(ch)) {
             return InputOtpEdit::default();
         }
@@ -280,6 +281,16 @@ mod tests {
         assert!(!otp.apply_edit("", 0, None).completed);
         assert!(otp.apply_edit("9876", 4, None).completed);
         assert!(!otp.apply_edit("9876", 4, None).completed);
+    }
+
+    #[test]
+    fn single_line_paste_strips_line_breaks_before_bounding_and_validation() {
+        let mut otp = InputOtp::new(4);
+        assert!(otp.apply_paste("12\r\n34").completed);
+        assert_eq!(otp.value(), "1234");
+        otp.place_caret(1);
+        assert!(otp.apply_paste("\n89").value_changed);
+        assert_eq!(otp.value(), "1834");
     }
 
     #[test]

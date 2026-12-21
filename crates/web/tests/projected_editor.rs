@@ -190,8 +190,20 @@ fn responsive_width_utilities_can_override_field_group_width() {
         .unwrap()
         .dyn_into::<HtmlElement>()
         .unwrap();
-    assert_eq!(group.style().get_property_value("width").unwrap(), "");
-    assert!(group.class_name().contains("md:w-80"));
+    let defaults = document().create_element("style").unwrap();
+    defaults.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().head().unwrap().append_child(&defaults).unwrap();
+    assert_eq!(group.get_bounding_client_rect().width(), 192.0);
+
+    let utilities = document().create_element("style").unwrap();
+    utilities.set_text_content(Some(
+        r"@media (min-width: 1px) { .md\:w-80 { width: 320px } }",
+    ));
+    document().head().unwrap().append_child(&utilities).unwrap();
+    assert_eq!(group.get_bounding_client_rect().width(), 320.0);
+    utilities.remove();
+    assert_eq!(group.get_bounding_client_rect().width(), 192.0);
+    defaults.remove();
     drop(mount);
     host.remove();
 }

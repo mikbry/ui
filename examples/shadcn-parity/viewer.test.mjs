@@ -275,6 +275,10 @@ test('Input OTP sources expose joined slots, editing and example composition', (
     assert.ok(!rust.pattern && !rust.separator, id + ' excludes unrelated examples with the same names as builder methods');
     assert.match(sources[rust['Slot composition and updates']].code, /input-otp-slot/);
     assert.match(sources[rust['Headless editor']].code, /pub enum InputOtpPattern/);
+    assert.match(sources[rust['Single-line paste']].code, /fn strip_line_breaks/);
+    for (const section of ['WebGPU keyboard', 'WebGPU paste']) {
+      assert.match(sources[rust[section]].code, /EditorProjection::edit/);
+    }
     assert.ok(rust.Recipe && rust['DOM editor'] && rust['WebGPU editor']);
   }
 });
