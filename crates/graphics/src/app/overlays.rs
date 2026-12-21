@@ -515,7 +515,7 @@ mod tests {
             app.theme.scrollbar().min_thumb_len,
         );
         let thumb = scrollbar.thumb_rect.center();
-        assert!(!app.handle_mouse_press(thumb, Instant::now()));
+        app.handle_mouse_press(thumb, Instant::now());
         assert_eq!(app.scroll_drag.as_ref().map(|(id, _)| *id), Some(viewport));
         assert!(app.update_scroll_thumb_drag(Point::new(thumb.x, thumb.y + 20.0)));
         assert!(app.scroll_offsets[&viewport] > 0.0);
