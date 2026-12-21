@@ -130,7 +130,7 @@ test('documented pages cover the pinned upstream examples in their original orde
 test('example sources separate headless transitions from style recipes and runtime storage', () => {
   const { sources, examples } = collectSources();
   const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty']) {
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty', 'field']) {
     const module = component.replaceAll('-', '_');
     for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
       const row = examples[component + '/' + id];
@@ -188,6 +188,27 @@ test('Dropdown Menu shows the actual recipes, routing and reference for every ro
     assert.match(sources[rust['DOM anchor']].code, /overlay::place/);
     assert.ok(sources[ref.Example].path.endsWith('/dropdown-menu-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/dropdown-menu' + (id === 'rtl' ? '-rtl' : '') + '.tsx'));
+  }
+});
+
+test('Field exposes the composition, recipe and real bindings for every pinned example', () => {
+  const {sources,examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_field.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe)\(|\.class\("(?!w-full flex flex-col items-center")/);
+  for (const {id} of readJson('./viewer-field-rows.json')) {
+    const {rust,ref} = examples['field/' + id];
+    assert.match(sources[rust['Field parts']].code, /impl LowerToTree for Field/);
+    assert.ok(sources[ref.Example].path.endsWith('/field-' + id + '.tsx'));
+    if (['demo','rtl'].includes(id)) {
+      assert.match(sources[rust['Checkout form']].code, /checkout-exp-month/);
+      assert.match(sources[rust.options].code, /Select/);
+      assert.ok(sources[ref.select].path.endsWith('/select.tsx'));
+    }
+    if (id === 'slider') {
+      assert.match(sources[rust['Range behavior']].code, /fn drag/);
+      assert.match(sources[rust['Range input']].code, /ViewEvent::Drag/);
+      assert.match(sources[ref.slider].code, /SliderPrimitive.Thumb/);
+    }
   }
 });
 

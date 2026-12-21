@@ -1744,6 +1744,13 @@ fn layout_subtree_inner(
         return layout_avatar(tree, measure, node);
     }
     let custom_insets = custom_container_insets(node, measure);
+    let fill_width = || {
+        let geometry = view_geometry::for_node(tree, id);
+        geometry.full_width.then(|| {
+            let limit = geometry.max_width.map_or(f32::INFINITY, |px| px as f32);
+            avail_width.clamp(0.0, limit)
+        })
+    };
     match &node.kind {
         // #274 review round 3: a `Table`'s cells need their column widths
         // negotiated *once*, across every row, not independently per row
@@ -1767,16 +1774,19 @@ fn layout_subtree_inner(
             force_height,
         ),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
+            let fill = fill_width();
             let m = measure.measure_custom(
                 type_name,
                 props,
                 &node.resolved,
-                Some(avail_width.max(0.0)),
+                Some(fill.unwrap_or_else(|| avail_width.max(0.0))),
             );
             // Field controls can have a preferred width wider than their
             // column. Constrain both paint and hit-testing to the allocation.
             let mut size = m.size;
-            if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
+            if let Some(width) = fill {
+                size.width = width;
+            } else if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
                 size.width = size.width.min(avail_width.max(0.0));
             }
             ComputedNode::leaf(size)
@@ -1885,14 +1895,15 @@ fn layout_subtree_inner(
             button
         }
         NodeKind::TextField(f) => {
+            let fill = fill_width();
             let m = measure.measure_text_field(
                 &f.value,
                 &f.placeholder,
                 &node.resolved,
-                Some(avail_width.max(0.0)),
+                Some(fill.unwrap_or_else(|| avail_width.max(0.0))),
             );
             ComputedNode::leaf(Size::new(
-                m.size.width,
+                fill.unwrap_or(m.size.width),
                 explicit_height_px(&node.resolved).unwrap_or(m.size.height),
             ))
         }
@@ -2152,16 +2163,22 @@ fn layout_container(
         })
     };
 
-    // A responsive Field follows its allocated width, even in a narrow
-    // preview pane within a much wider viewport.
-    let dir = if matches!(
-        tree.field_slot(node.id),
-        Some(mikui_runtime::FieldSlot::Field {
-            orientation: mikui_runtime::FieldOrientation::Responsive,
-            ..
-        })
-    ) {
-        if inner_width >= 448.0 {
+    // Older Field snapshots can retain the slot without the layout presentation.
+    let responsive_width = tree
+        .presentation::<mikui_runtime::view_geometry::ResponsiveRow>(node.id)
+        .map(|responsive| responsive.min_width as f32)
+        .or_else(|| {
+            matches!(
+                tree.field_slot(node.id),
+                Some(mikui_runtime::FieldSlot::Field {
+                    orientation: mikui_runtime::FieldOrientation::Responsive,
+                    ..
+                })
+            )
+            .then_some(448.0)
+        });
+    let dir = if let Some(min_width) = responsive_width {
+        if inner_width >= min_width {
             Direction::Row
         } else {
             Direction::Column
@@ -2818,7 +2835,7 @@ fn resolve_table_column_widths(
                 is_view: true,
                 shrink_to_zero: false,
                 shrink_0: false,
-                flex_grow: plan.grow[j],
+                grow: u16::from(plan.grow[j]),
                 mt_auto: false,
                 mx_auto: false,
             }
@@ -3057,7 +3074,7 @@ struct ChildPlan {
     /// `layout_row_children`'s `line_min` computation checks this flag
     /// ahead of `shrink_to_zero` rather than folding it into that one bool.
     shrink_0: bool,
-    flex_grow: bool,
+    grow: u16,
     mt_auto: bool,
     mx_auto: bool,
 }
@@ -3085,7 +3102,14 @@ fn plan_children(
                         child.class.conversation(),
                         Some(Slot::AttachmentMedia { .. } | Slot::AttachmentActions)
                     ),
-                flex_grow: style.flex_grow || view_geometry::for_node(tree, id).fill,
+                grow: {
+                    let geometry = view_geometry::for_node(tree, id);
+                    if geometry.fill {
+                        geometry.grow.unwrap_or(1)
+                    } else {
+                        u16::from(style.flex_grow)
+                    }
+                },
                 mt_auto: style.mt_auto,
                 mx_auto: style.mx_auto,
             }
@@ -3095,7 +3119,7 @@ fn plan_children(
 
 /// Distribute `free` pixels of main-axis space across `basis`, growing
 /// (positive `free`) or shrinking (negative `free`) in place. Growth splits
-/// evenly across every `flex-grow` child, never raising `basis[i]` above the
+/// by each child’s grow weight, never raising `basis[i]` above the
 /// matching `max[i]` — the row (width) axis's `max-w-*` clamp (#380 review
 /// follow-up; the column/height axis has no max-height scale, so its caller
 /// passes `f32::INFINITY` for every child, making this a no-op there).
@@ -3117,13 +3141,12 @@ fn plan_children(
 /// rather than overlap.
 ///
 /// Both directions iterate the same way: each round splits the *remaining*
-/// free space proportionally (shrink) or evenly (grow) across children that
+/// free space by basis (shrink) or weight (grow) across children that
 /// still have room, clamps any child that would cross its floor/ceiling, and
 /// feeds whatever that clamping couldn't place into the next round across
 /// the children still with room. This is the standard CSS flex algorithm's
 /// clamping loop, simplified for this engine's single-pass-per-line usage
-/// (no `flex-shrink`/`flex-grow` weights beyond basis size for shrink, equal
-/// weight for grow). Growth clamped by `max` and redistributed to the
+/// (shrink weights follow basis size). Growth clamped by `max` and redistributed to the
 /// remaining growers this way is what keeps a `flex-1 max-w-*` sibling's
 /// unused space from becoming a dead gap next to it (#380 review
 /// follow-up) — the caller's own positioning pass trusts `basis` as each
@@ -3145,7 +3168,7 @@ fn distribute_main_axis(
         let growers: Vec<usize> = children
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.flex_grow)
+            .filter(|(_, c)| c.grow > 0)
             .map(|(i, _)| i)
             .collect();
         if growers.is_empty() {
@@ -3162,11 +3185,13 @@ fn distribute_main_axis(
             if active.is_empty() || remaining <= 0.0 {
                 break;
             }
-            let share = remaining / active.len() as f32;
+            let total: f32 = active.iter().map(|&i| f32::from(children[i].grow)).sum();
+            let unit = remaining / total;
             let mut used_this_round = 0.0_f32;
             let mut any_clamped = false;
             for &i in &active {
                 let available = max[i] - basis[i];
+                let share = unit * f32::from(children[i].grow);
                 let growth = share.min(available);
                 basis[i] += growth;
                 used_this_round += growth;

@@ -1,12 +1,17 @@
 //! Form composition over ordinary Views, Labels and controls. Only controls
 //! with an accessible label target on all three backends are accepted.
 
+use mikui_runtime::view_geometry::{ElementAttributes, ResponsiveRow, ViewGeometry};
 pub use mikui_runtime::FieldOrientation;
-use mikui_runtime::{AppTree, ClassParseError, FieldSlot, NodeId, NodeKind, TextVariant};
+use mikui_runtime::{
+    AppTree, ButtonVariant, ClassParseError, FieldSlot, NodeId, NodeKind, TextVariant,
+};
+use mikui_style::field::field as field_recipe;
+pub use mikui_style::field::FieldWidth;
 
 use super::{
-    Checkbox, Component, Label, LowerToTree, LoweringRegistry, RadioGroup, Select, Separator,
-    TextField, Textarea,
+    Button, ButtonSize, Checkbox, Component, Label, LowerToTree, LoweringRegistry, RadioGroup,
+    Select, Separator, Slider, TextField, Textarea, Toggle,
 };
 
 /// A supported control with its original state and callbacks. The renderer
@@ -17,6 +22,8 @@ pub enum FieldControl {
     Textarea(Textarea),
     Select(Select),
     RadioGroup(RadioGroup),
+    Toggle(Toggle),
+    Slider(Slider),
 }
 
 impl From<TextField> for FieldControl {
@@ -49,6 +56,18 @@ impl From<RadioGroup> for FieldControl {
     }
 }
 
+impl From<Toggle> for FieldControl {
+    fn from(value: Toggle) -> Self {
+        Self::Toggle(value)
+    }
+}
+
+impl From<Slider> for FieldControl {
+    fn from(value: Slider) -> Self {
+        Self::Slider(value)
+    }
+}
+
 /// A labelled input with optional supporting text and validation messages.
 /// A supplied control ID is preserved. Omit it for an automatic association.
 ///
@@ -65,13 +84,17 @@ pub struct Field {
     label: String,
     control: FieldControl,
     orientation: FieldOrientation,
-    description: String,
+    description: Description,
+    description_before_control: bool,
     errors: Vec<String>,
     invalid: bool,
     required: bool,
     disabled: bool,
     checkbox_card: bool,
+    normal_label: bool,
     label_classes: String,
+    class: String,
+    width: Option<FieldWidth>,
 }
 
 impl Field {
@@ -80,13 +103,17 @@ impl Field {
             label: label.into(),
             control: control.into(),
             orientation: FieldOrientation::default(),
-            description: String::new(),
+            description: Description::default(),
+            description_before_control: false,
             errors: Vec::new(),
             invalid: false,
             required: false,
             disabled: false,
             checkbox_card: false,
+            normal_label: false,
             label_classes: String::new(),
+            class: String::new(),
+            width: None,
         }
     }
 
@@ -100,6 +127,22 @@ impl Field {
         self
     }
 
+    /// Use normal-weight text for the label.
+    pub fn normal_label(mut self) -> Self {
+        self.normal_label = true;
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    pub fn width(mut self, width: FieldWidth) -> Self {
+        self.width = Some(width);
+        self
+    }
+
     /// Make the whole field label a padded, clickable option. Applies to a checkbox.
     pub fn checkbox_card(mut self) -> Self {
         self.checkbox_card = true;
@@ -107,7 +150,24 @@ impl Field {
     }
 
     pub fn description(mut self, description: impl Into<String>) -> Self {
-        self.description = description.into();
+        self.description = Description::text(description);
+        self
+    }
+
+    /// Show help before the control in source and reading order.
+    pub fn description_before_control(mut self) -> Self {
+        self.description_before_control = true;
+        self
+    }
+
+    /// Display a link alongside the help text.
+    pub fn description_link(
+        mut self,
+        prefix: impl Into<String>,
+        label: impl Into<String>,
+        href: impl Into<String>,
+    ) -> Self {
+        self.description = Description::link(prefix, label, href);
         self
     }
 
@@ -139,6 +199,81 @@ impl Field {
     }
 }
 
+#[derive(Default)]
+struct Description {
+    text: String,
+    link: Option<Button>,
+}
+
+impl Description {
+    fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            link: None,
+        }
+    }
+
+    fn link(prefix: impl Into<String>, label: impl Into<String>, href: impl Into<String>) -> Self {
+        Self {
+            text: prefix.into(),
+            link: Some(
+                Button::new(label)
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Inline)
+                    .link(href),
+            ),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.link.is_none()
+    }
+
+    fn lower(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<(), ClassParseError> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let style = field_recipe();
+        let text = std::mem::take(&mut self.text);
+        if let Some(link) = &mut self.link {
+            let row = tree.push_view(parent, style.description_with_link)?;
+            let prefix = if text.trim().is_empty() {
+                None
+            } else {
+                Some(tree.push_text(row, text, TextVariant::Body, style.description)?)
+            };
+            let link = link.lower_to_tree(tree, row, registry)?;
+            mark(tree, prefix.unwrap_or(link), FieldSlot::Description);
+        } else {
+            let id = tree.push_text(parent, text, TextVariant::Body, style.description)?;
+            mark(tree, id, FieldSlot::Description);
+        }
+        Ok(())
+    }
+}
+
+fn field_geometry(width: Option<FieldWidth>, class: &str) -> ViewGeometry {
+    ViewGeometry {
+        max_width: width.map(FieldWidth::max_width),
+        full_width: width.is_some() && !has_width_override(class),
+        ..Default::default()
+    }
+}
+
+fn has_width_override(class: &str) -> bool {
+    class.split_whitespace().any(|token| {
+        token
+            .rsplit(':')
+            .next()
+            .is_some_and(|utility| utility.starts_with("w-"))
+    })
+}
+
 fn mark(tree: &mut AppTree, id: NodeId, part: FieldSlot) {
     tree.set_field_slot(id, part);
 }
@@ -166,11 +301,32 @@ fn normalize_errors(errors: impl IntoIterator<Item = impl Into<String>>) -> Vec<
     kept
 }
 
-fn label_class(invalid: bool) -> &'static str {
-    if invalid {
-        "text-sm font-medium text-destructive"
-    } else {
-        "text-sm font-medium text-foreground"
+#[derive(Clone, Debug, Default, PartialEq)]
+struct LabelStyle {
+    normal: bool,
+    classes: String,
+}
+
+impl LabelStyle {
+    fn apply(
+        &self,
+        tree: &mut AppTree,
+        label: NodeId,
+        invalid: bool,
+    ) -> Result<(), ClassParseError> {
+        let class = format!(
+            "{} {}",
+            field_recipe().label(invalid, self.normal),
+            self.classes
+        );
+        tree.set_class(label, class.trim_end())?;
+        if self.normal {
+            tree.set_presentation(
+                label,
+                ElementAttributes(vec![("data-weight", "normal".into())]),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -182,7 +338,7 @@ fn lower_messages(
     errors: &[String],
 ) -> Result<(), ClassParseError> {
     let messages = if errors.len() > 1 {
-        view(tree, error, "flex flex-col gap-1", FieldSlot::ErrorList)?
+        view(tree, error, field_recipe().error, FieldSlot::ErrorList)?
     } else {
         error
     };
@@ -191,7 +347,7 @@ fn lower_messages(
             messages,
             message.clone(),
             TextVariant::Body,
-            "text-sm text-destructive",
+            field_recipe().message,
         )?;
         mark(tree, text, FieldSlot::Message);
     }
@@ -212,65 +368,123 @@ impl LowerToTree for Field {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let style = field_recipe();
         let grouped = matches!(self.control, FieldControl::RadioGroup(_));
         let leading = matches!(self.control, FieldControl::Checkbox(_))
             && self.orientation != FieldOrientation::Vertical;
         let checkbox_card =
             self.checkbox_card && matches!(&self.control, FieldControl::Checkbox(_));
+        let externally_named = matches!(
+            self.control,
+            FieldControl::Toggle(_) | FieldControl::Slider(_)
+        );
+        let stretches = matches!(
+            self.control,
+            FieldControl::Input(_) | FieldControl::Select(_) | FieldControl::Textarea(_)
+        );
+        let responsive_columns = stretches && self.orientation == FieldOrientation::Responsive;
         let control: &mut dyn LowerToTree = match &mut self.control {
             FieldControl::Input(c) => c,
             FieldControl::Checkbox(c) => c,
             FieldControl::Textarea(c) => c,
             FieldControl::Select(c) => c,
             FieldControl::RadioGroup(c) => c,
+            FieldControl::Toggle(c) => c,
+            FieldControl::Slider(c) => c,
         };
         let orientation = self.orientation;
-        let class = match orientation {
-            FieldOrientation::Vertical => "flex flex-col gap-3",
-            FieldOrientation::Horizontal | FieldOrientation::Responsive => "flex gap-3",
+        let parts = match orientation {
+            FieldOrientation::Vertical => style.field_vertical,
+            FieldOrientation::Horizontal if self.description.is_empty() => style.field_centered,
+            FieldOrientation::Horizontal | FieldOrientation::Responsive => style.field,
         };
-        let field = if checkbox_card {
-            tree.push_view(parent, format!("{class} field-option p-2"))?
-        } else {
-            tree.push_view(parent, class)?
-        };
+        let option = if checkbox_card { style.option } else { "" };
+        let class = format!("{parts} {option} {}", self.class);
+        let field = tree.push_view(parent, class.trim_end())?;
+        if orientation == FieldOrientation::Responsive {
+            tree.set_presentation(
+                field,
+                ResponsiveRow {
+                    min_width: style.responsive_min_width,
+                },
+            );
+        }
+        let mut geometry = field_geometry(self.width, &self.class);
+        geometry.padding = checkbox_card.then_some(style.option_padding);
+        if geometry != ViewGeometry::default() {
+            tree.set_presentation(field, geometry);
+        }
         let supplied = control.id().filter(|s| !s.trim().is_empty());
         let automatic_id = supplied.is_none();
         let id = supplied
             .map(str::to_owned)
             .unwrap_or_else(|| field_id(field));
-        // A horizontal checkbox leads its caption. Other controls follow
-        // their label, with supporting text below the control.
+        let accessible_name = externally_named.then(|| self.label.clone());
         let mut label = Label::new(std::mem::take(&mut self.label));
         if !grouped && !checkbox_card {
             label = label.for_id(&id);
         }
-        let content_class = if orientation == FieldOrientation::Vertical {
-            "flex flex-col gap-2"
-        } else {
-            "flex flex-col flex-1 gap-2"
+        let content_view = |tree: &mut AppTree| -> Result<NodeId, ClassParseError> {
+            let content = view(tree, field, style.content, FieldSlot::Content)?;
+            tree.set_presentation(
+                content,
+                ViewGeometry {
+                    gap: Some(style.content_gap),
+                    fill: responsive_columns,
+                    grow: responsive_columns.then_some(style.responsive_label_grow),
+                    ..Default::default()
+                },
+            );
+            Ok(content)
         };
         let (content, caption, target) = if leading {
             let target = control.lower_to_tree(tree, field, registry)?;
-            let content = view(tree, field, content_class, FieldSlot::Content)?;
+            let content = content_view(tree)?;
+            let caption = label.lower_to_tree(tree, content, registry)?;
+            self.description.lower(tree, content, registry)?;
+            (content, caption, target)
+        } else if orientation == FieldOrientation::Responsive
+            || (orientation == FieldOrientation::Horizontal && !self.description.is_empty())
+        {
+            let content = content_view(tree)?;
+            let caption = label.lower_to_tree(tree, content, registry)?;
+            self.description.lower(tree, content, registry)?;
             (
                 content,
-                label.lower_to_tree(tree, content, registry)?,
-                target,
+                caption,
+                control.lower_to_tree(tree, field, registry)?,
             )
-        } else {
+        } else if orientation == FieldOrientation::Vertical && self.description_before_control {
             let caption = label.lower_to_tree(tree, field, registry)?;
-            let content = view(tree, field, content_class, FieldSlot::Content)?;
+            self.description.lower(tree, field, registry)?;
+            let content = content_view(tree)?;
             (
                 content,
                 caption,
                 control.lower_to_tree(tree, content, registry)?,
             )
+        } else {
+            let caption = label.lower_to_tree(tree, field, registry)?;
+            let content = content_view(tree)?;
+            let target = control.lower_to_tree(tree, content, registry)?;
+            self.description.lower(tree, content, registry)?;
+            (content, caption, target)
         };
+        if stretches && !has_width_override(tree.get(target).expect("just lowered").class.raw()) {
+            tree.set_presentation(
+                target,
+                ViewGeometry {
+                    full_width: true,
+                    fill: responsive_columns,
+                    ..Default::default()
+                },
+            );
+        }
 
         // Store effective flags on the leaf and the inherited constraint on the wrapper.
         // Selection, editing and callback ownership stay with that leaf.
         let mut disabled = self.disabled;
+        let mut required = self.required;
         // The control's own flag is caller state: clearing messages restores it.
         let mut declared_invalid = self.invalid;
         let messages = !self.errors.is_empty();
@@ -279,6 +493,8 @@ impl LowerToTree for Field {
             NodeKind::TextField(input) => {
                 input.id = Some(id);
                 input.disabled |= disabled;
+                required |= input.required;
+                input.required = required;
                 declared_invalid |= input.invalid;
                 invalid = declared_invalid || messages;
                 input.invalid = invalid;
@@ -291,6 +507,9 @@ impl LowerToTree for Field {
                 props["id"] = id.into();
                 props["disabled"] = disabled.into();
                 props["invalid"] = invalid.into();
+                if let Some(name) = accessible_name {
+                    props["name"] = name.into();
+                }
             }
             _ => unreachable!("Field controls lower to a single input or custom leaf"),
         }
@@ -304,26 +523,21 @@ impl LowerToTree for Field {
                 disabled: self.disabled,
                 invalid,
                 declared_invalid,
-                required: self.required,
+                required,
             },
         );
         mark(tree, caption, FieldSlot::Label);
-        let class = format!("{} {}", label_class(invalid), self.label_classes);
-        tree.set_class(caption, class.trim_end())?;
+        let label_style = LabelStyle {
+            normal: self.normal_label,
+            classes: std::mem::take(&mut self.label_classes),
+        };
+        label_style.apply(tree, caption, invalid)?;
+        tree.set_binding(caption, label_style);
         if disabled {
-            tree.set_opacity(caption, 0.5);
-        }
-        if !self.description.trim().is_empty() {
-            let help = tree.push_text(
-                content,
-                std::mem::take(&mut self.description),
-                TextVariant::Body,
-                "text-sm text-muted-foreground",
-            )?;
-            mark(tree, help, FieldSlot::Description);
+            tree.set_opacity(caption, style.disabled_opacity);
         }
         if !self.errors.is_empty() {
-            let error = view(tree, content, "flex flex-col gap-1", FieldSlot::Error)?;
+            let error = view(tree, content, style.error, FieldSlot::Error)?;
             lower_messages(tree, error, &self.errors)?;
         }
         Ok(field)
@@ -335,12 +549,18 @@ impl LowerToTree for Field {
 pub struct FieldGroup {
     items: Vec<GroupItem>,
     class: String,
+    width: Option<FieldWidth>,
+    compact: bool,
+    orientation: FieldOrientation,
+    columns: bool,
     retired: mikui_runtime::tree::Retired,
 }
 
 enum GroupItem {
     Field(Box<Field>),
-    Set(FieldSet),
+    Set(Box<FieldSet>),
+    Group(Box<FieldGroup>),
+    Content(Box<dyn Component>),
     Title(String),
     Separator,
 }
@@ -360,8 +580,46 @@ impl FieldGroup {
         self
     }
 
+    /// Append ordinary form content, such as a submit button or a choice group.
+    pub fn content(mut self, component: impl Component + 'static) -> Self {
+        self.items.push(GroupItem::Content(Box::new(component)));
+        self
+    }
+
+    pub fn group(mut self, group: FieldGroup) -> Self {
+        self.items.push(GroupItem::Group(Box::new(group)));
+        self
+    }
+
+    pub fn width(mut self, width: FieldWidth) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    pub fn orientation(mut self, orientation: FieldOrientation) -> Self {
+        self.orientation = orientation;
+        self.columns = false;
+        self
+    }
+
+    pub fn horizontal(self) -> Self {
+        self.orientation(FieldOrientation::Horizontal)
+    }
+
+    /// Give the direct children equal inline widths in a row.
+    pub fn columns(mut self) -> Self {
+        self.orientation = FieldOrientation::Horizontal;
+        self.columns = true;
+        self
+    }
+
     pub fn set(mut self, set: FieldSet) -> Self {
-        self.items.push(GroupItem::Set(set));
+        self.items.push(GroupItem::Set(Box::new(set)));
         self
     }
 
@@ -382,18 +640,55 @@ impl FieldGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
         disabled: bool,
+        nested: bool,
     ) -> Result<NodeId, ClassParseError> {
-        let gap = if self
+        let style = field_recipe();
+        let class = match self.orientation {
+            FieldOrientation::Horizontal if self.columns => style.group_columns,
+            FieldOrientation::Horizontal | FieldOrientation::Responsive => style.group_horizontal,
+            FieldOrientation::Vertical if self.compact => style.group_compact,
+            FieldOrientation::Vertical if nested => style.group_nested,
+            FieldOrientation::Vertical => style.group,
+        };
+        let has_gap_override = self
             .class
             .split_whitespace()
-            .any(|token| token.starts_with("gap-"))
-        {
-            ""
+            .any(|token| token.starts_with("gap-"));
+        let class = if has_gap_override {
+            let layout = class
+                .split_whitespace()
+                .filter(|token| !token.starts_with("gap-"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{layout} {}", self.class)
         } else {
-            "gap-7"
+            format!("{class} {}", self.class)
         };
-        let class = format!("flex flex-col {gap} {}", self.class);
         let group = view(tree, parent, class.trim_end(), FieldSlot::Group)?;
+        if self.orientation == FieldOrientation::Responsive {
+            tree.set_presentation(
+                group,
+                ElementAttributes(vec![("data-orientation", "responsive".into())]),
+            );
+            tree.set_presentation(
+                group,
+                ResponsiveRow {
+                    min_width: style.responsive_min_width,
+                },
+            );
+        }
+        let mut geometry = field_geometry(self.width, &self.class);
+        geometry.equal_children = self.columns;
+        if self.orientation == FieldOrientation::Horizontal && !has_gap_override {
+            geometry.gap = Some(if self.columns {
+                style.group_columns_gap
+            } else {
+                style.group_horizontal_gap
+            });
+        }
+        if geometry != ViewGeometry::default() {
+            tree.set_presentation(group, geometry);
+        }
         let tree = &mut *self.retired.scope(tree);
         for item in &mut self.items {
             match item {
@@ -405,25 +700,38 @@ impl FieldGroup {
                     set.disabled |= disabled;
                     set.lower_to_tree(tree, group, registry)?;
                 }
+                GroupItem::Group(items) => {
+                    items.lower(tree, group, registry, disabled, true)?;
+                }
+                GroupItem::Content(component) => {
+                    registry.lower(&mut **component, tree, group)?;
+                }
                 GroupItem::Title(title) => {
                     let node = tree.push_text(
                         group,
                         std::mem::take(title),
                         TextVariant::Body,
-                        "font-medium text-sm",
+                        style.title,
                     )?;
                     mark(tree, node, FieldSlot::Title);
                     if disabled {
-                        tree.set_opacity(node, 0.5);
+                        tree.set_opacity(node, style.disabled_opacity);
                     }
                 }
                 GroupItem::Separator => {
                     let node = Separator::new().lower_to_tree(tree, group, registry)?;
                     mark(tree, node, FieldSlot::Separator);
+                    tree.set_presentation(
+                        node,
+                        ViewGeometry {
+                            full_width: true,
+                            ..Default::default()
+                        },
+                    );
                 }
             }
         }
-        self.items.clear();
+        tree.retire(std::mem::take(&mut self.items));
         Ok(group)
     }
 }
@@ -437,32 +745,60 @@ impl LowerToTree for FieldGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        self.lower(tree, parent, registry, false)
+        self.lower(tree, parent, registry, false, false)
     }
 }
 
 /// A group named by a legend. Disabled state cascades through nested sets.
 pub struct FieldSet {
     legend: String,
-    description: String,
+    description: Description,
     group: FieldGroup,
     disabled: bool,
     compact: bool,
+    class: String,
+    width: Option<FieldWidth>,
 }
 
 impl FieldSet {
     pub fn new(legend: impl Into<String>, group: FieldGroup) -> Self {
         Self {
             legend: legend.into(),
-            description: String::new(),
+            description: Description::default(),
             group,
             disabled: false,
             compact: false,
+            class: String::new(),
+            width: None,
         }
     }
 
+    pub fn without_legend(group: FieldGroup) -> Self {
+        Self::new("", group)
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    pub fn width(mut self, width: FieldWidth) -> Self {
+        self.width = Some(width);
+        self
+    }
+
     pub fn description(mut self, text: impl Into<String>) -> Self {
-        self.description = text.into();
+        self.description = Description::text(text);
+        self
+    }
+
+    pub fn description_link(
+        mut self,
+        prefix: impl Into<String>,
+        label: impl Into<String>,
+        href: impl Into<String>,
+    ) -> Self {
+        self.description = Description::link(prefix, label, href);
         self
     }
 
@@ -487,42 +823,47 @@ impl LowerToTree for FieldSet {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let style = field_recipe();
+        let class = if self.compact || self.group.compact {
+            style.set_compact
+        } else {
+            style.set
+        };
+        let class = format!("{class} {}", self.class);
         let set = view(
             tree,
             parent,
-            "flex flex-col gap-3",
+            class.trim_end(),
             FieldSlot::Set {
                 disabled: self.disabled,
             },
         )?;
-        let class = if self.compact {
-            "font-medium text-sm"
-        } else {
-            "font-medium"
-        };
-        let legend = tree.push_text(
-            set,
-            std::mem::take(&mut self.legend),
-            TextVariant::Body,
-            class,
-        )?;
-        mark(
-            tree,
-            legend,
-            FieldSlot::Legend {
-                compact: self.compact,
-            },
-        );
-        if !self.description.is_empty() {
-            let description = tree.push_text(
-                set,
-                std::mem::take(&mut self.description),
-                TextVariant::Body,
-                "text-sm text-muted-foreground",
-            )?;
-            mark(tree, description, FieldSlot::Description);
+        let geometry = field_geometry(self.width, &self.class);
+        if geometry != ViewGeometry::default() {
+            tree.set_presentation(set, geometry);
         }
-        self.group.lower(tree, set, registry, self.disabled)?;
+        if !self.legend.is_empty() {
+            let legend = tree.push_text(
+                set,
+                std::mem::take(&mut self.legend),
+                TextVariant::Body,
+                if self.compact {
+                    style.legend_compact
+                } else {
+                    style.legend
+                },
+            )?;
+            mark(
+                tree,
+                legend,
+                FieldSlot::Legend {
+                    compact: self.compact,
+                },
+            );
+        }
+        self.description.lower(tree, set, registry)?;
+        self.group
+            .lower(tree, set, registry, self.disabled, false)?;
         Ok(set)
     }
 }
@@ -718,7 +1059,6 @@ pub fn set_field_errors(
         attached_to: None,
     };
     if !canonical {
-        const CLASS: &str = "flex flex-col gap-1";
         match (error, errors.is_empty()) {
             (Some(error), true) => {
                 update.removed = subtree(tree, error);
@@ -737,7 +1077,8 @@ pub fn set_field_errors(
                 update.attached_to = Some(error);
             }
             (None, false) => {
-                let error = view(tree, content, CLASS, FieldSlot::Error).expect("static class");
+                let error = view(tree, content, field_recipe().error, FieldSlot::Error)
+                    .expect("static class");
                 lower_messages(tree, error, &errors).expect("static classes");
                 update.error = Some(error);
                 update.attached = vec![error];
@@ -758,7 +1099,10 @@ pub fn set_field_errors(
         }
         _ => {}
     }
-    tree.set_class(label, label_class(invalid))
+    tree.binding::<LabelStyle>(label)
+        .cloned()
+        .unwrap_or_default()
+        .apply(tree, label, invalid)
         .expect("static class");
     tree.set_field_slot(
         field,
@@ -805,6 +1149,116 @@ mod tests {
             .collect();
         assert_eq!(fields.len(), 1);
         fields[0]
+    }
+
+    #[test]
+    fn responsive_content_keeps_help_with_the_label_and_a_control_after_it() {
+        let app = Mikui::new().child(
+            Field::new("Name", TextField::new("").id("name"))
+                .orientation(FieldOrientation::Responsive)
+                .description("Your full name"),
+        );
+        let tree = app.tree();
+        let root = only_field(tree);
+        let content = field_part(tree, root, FieldSlot::Content).unwrap();
+        let control = field_part(tree, root, FieldSlot::Control).unwrap();
+        let label = field_part(tree, root, FieldSlot::Label).unwrap();
+        let help = field_part(tree, root, FieldSlot::Description).unwrap();
+        assert_eq!(tree.get(root).unwrap().children, [content, control]);
+        assert_eq!(tree.get(content).unwrap().children, [label, help]);
+    }
+
+    #[test]
+    fn early_help_and_typed_widths_preserve_caller_widths_and_error_targets() {
+        let mut app = Mikui::new().child(
+            Field::new("Password", TextField::new("").id("password"))
+                .class("w-64")
+                .width(FieldWidth::Xs)
+                .description("At least 8 characters")
+                .description_before_control(),
+        );
+        let tree = app.tree_mut();
+        let root = only_field(tree);
+        let geometry = tree.presentation::<ViewGeometry>(root).unwrap();
+        assert_eq!(geometry.max_width, Some(320));
+        assert!(!geometry.full_width);
+        assert_eq!(tree.get(root).unwrap().resolved.width, Some(64));
+        let [label, help, content] = tree.get(root).unwrap().children.as_slice() else {
+            panic!("expected a caption, help, and control container");
+        };
+        assert_eq!(tree.field_slot(*label), Some(FieldSlot::Label));
+        assert_eq!(tree.field_slot(*help), Some(FieldSlot::Description));
+        let content = *content;
+        let update = set_field_errors(tree, root, ["Enter a password"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.attached_to, Some(content));
+    }
+
+    #[test]
+    fn a_field_switch_keeps_its_caption_and_regular_weight_after_validation() {
+        let mut app = Mikui::new().child(
+            Field::new("Notifications", Toggle::new().checked(false))
+                .orientation(FieldOrientation::Horizontal)
+                .normal_label(),
+        );
+        let tree = app.tree_mut();
+        let field = only_field(tree);
+        let control = field_part(tree, field, FieldSlot::Control).unwrap();
+        let label = field_part(tree, field, FieldSlot::Label).unwrap();
+        assert!(!tree.get(label).unwrap().resolved.font_medium);
+        let NodeKind::Custom { props, .. } = &tree.get(control).unwrap().kind else {
+            panic!("expected a switch");
+        };
+        let NodeKind::Text(caption) = &tree.get(label).unwrap().kind else {
+            panic!("expected a label");
+        };
+        assert_eq!(props["name"], "Notifications");
+        assert_eq!(caption.for_id.as_deref(), props["id"].as_str());
+        set_field_errors(tree, field, ["Confirm your choice"]).unwrap();
+        assert!(!tree.get(label).unwrap().resolved.font_medium);
+        assert!(label_invalid(tree));
+        crate::components::toggle::activate(tree, control);
+        assert!(matches!(
+            &tree.get(control).unwrap().kind,
+            NodeKind::Custom { props, .. } if props["checked"] == true
+        ));
+    }
+
+    #[test]
+    fn grouped_columns_and_description_link_lower_to_ordinary_elements() {
+        let app = Mikui::new().child(
+            FieldSet::new(
+                "Profile",
+                FieldGroup::new().group(
+                    FieldGroup::new()
+                        .columns()
+                        .child(Field::new("City", TextField::new("")))
+                        .child(Field::new("Region", TextField::new(""))),
+                ),
+            )
+            .width(FieldWidth::Sm)
+            .description_link("Settings", "Learn more", "/help"),
+        );
+        let tree = app.tree();
+        let set = parts(tree, FieldSlot::Set { disabled: false })[0];
+        let geometry = tree.presentation::<ViewGeometry>(set).unwrap();
+        assert_eq!(geometry.max_width, Some(384));
+        assert!(geometry.full_width);
+        let columns = parts(tree, FieldSlot::Group)[1];
+        assert!(
+            tree.presentation::<ViewGeometry>(columns)
+                .unwrap()
+                .equal_children
+        );
+        let description = parts(tree, FieldSlot::Description)[0];
+        let row = tree.get(description).unwrap().parent.unwrap();
+        let link = tree.get(row).unwrap().children[1];
+        assert!(matches!(
+            &tree.get(link).unwrap().kind,
+            NodeKind::Button(button) if button.details.as_ref()
+                .is_some_and(|details| details.href.as_deref() == Some("/help"))
+        ));
     }
 
     fn texts(tree: &AppTree, slot: FieldSlot) -> Vec<String> {

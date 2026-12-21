@@ -195,3 +195,17 @@ inset, and reserves additional row space for the RTL selector.
 The reference language provider accepts the same initial `?lang=he`, `?lang=ar`
 and `?lang=en` as the Mik/ui panes. Without an explicit selection it starts
 in Arabic. The reference selector remains interactive.
+
+## Field
+
+The thirteen [Field examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/field.mdx)
+use the pinned React sources under the upstream [MIT license](LICENSE.md).
+The examples use the [Base Nova Field](https://ui.shadcn.com/r/styles/base-nova/field.json),
+[Radio Group](https://ui.shadcn.com/r/styles/base-nova/radio-group.json),
+[Slider](https://ui.shadcn.com/r/styles/base-nova/slider.json), and
+[Switch](https://ui.shadcn.com/r/styles/base-nova/switch.json) recipes.
+The Responsive Layout sample switches orientation using the original container
+queries. The RTL sample uses the shared language selector, the pinned English,
+Arabic, and Hebrew translations, and logical alignment for descriptions and
+selects. Forms preserve browser validation and keep successful submission inside
+the preview.

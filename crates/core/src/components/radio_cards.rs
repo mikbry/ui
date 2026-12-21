@@ -143,6 +143,7 @@ impl LowerToTree for RadioCards {
                 focus,
                 outputs,
                 interval: None,
+                drag_surface: None,
                 swipe_surface: None,
                 observe_children: root,
                 projected_width: None,

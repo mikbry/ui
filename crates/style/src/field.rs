@@ -1,0 +1,93 @@
+//! Spacing and typography for ordinary elements in a form field.
+
+/// Maximum inline size for a field or a collection of fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldWidth {
+    Xs,
+    Sm,
+    Md,
+    Lg,
+}
+
+impl FieldWidth {
+    pub fn max_width(self) -> u32 {
+        match self {
+            Self::Xs => 320,
+            Self::Sm => 384,
+            Self::Md => 448,
+            Self::Lg => 512,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldRecipe {
+    pub field: &'static str,
+    pub field_vertical: &'static str,
+    pub field_centered: &'static str,
+    pub option: &'static str,
+    pub option_padding: u32,
+    pub content: &'static str,
+    pub content_gap: u32,
+    pub responsive_min_width: u32,
+    pub responsive_label_grow: u16,
+    pub description: &'static str,
+    pub description_with_link: &'static str,
+    pub title: &'static str,
+    pub legend: &'static str,
+    pub legend_compact: &'static str,
+    pub set: &'static str,
+    pub set_compact: &'static str,
+    pub group: &'static str,
+    pub group_nested: &'static str,
+    pub group_compact: &'static str,
+    pub group_horizontal: &'static str,
+    pub group_horizontal_gap: u32,
+    pub group_columns: &'static str,
+    pub group_columns_gap: u32,
+    pub error: &'static str,
+    pub message: &'static str,
+    pub disabled_opacity: f32,
+}
+
+impl FieldRecipe {
+    pub fn label(self, invalid: bool, normal: bool) -> &'static str {
+        match (invalid, normal) {
+            (false, false) => "text-sm font-medium text-foreground",
+            (false, true) => "text-sm text-foreground",
+            (true, false) => "text-sm font-medium text-destructive",
+            (true, true) => "text-sm text-destructive",
+        }
+    }
+}
+
+pub fn field() -> FieldRecipe {
+    FieldRecipe {
+        field: "flex gap-2",
+        field_vertical: "flex flex-col gap-2",
+        field_centered: "flex items-center gap-2",
+        option: "field-option",
+        option_padding: 10,
+        content: "flex flex-col flex-1",
+        content_gap: 2,
+        responsive_min_width: 448,
+        responsive_label_grow: 2,
+        description: "text-sm text-muted-foreground",
+        description_with_link: "flex flex-wrap items-center gap-1",
+        title: "text-sm font-medium",
+        legend: "text-base font-medium",
+        legend_compact: "text-sm font-medium",
+        set: "flex flex-col gap-4",
+        set_compact: "flex flex-col gap-3",
+        group: "flex flex-col gap-5",
+        group_nested: "flex flex-col gap-4",
+        group_compact: "flex flex-col gap-3",
+        group_horizontal: "flex items-center gap-2",
+        group_horizontal_gap: 8,
+        group_columns: "flex gap-4",
+        group_columns_gap: 16,
+        error: "flex flex-col gap-1",
+        message: "text-sm text-destructive",
+        disabled_opacity: 0.5,
+    }
+}

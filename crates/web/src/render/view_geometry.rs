@@ -29,8 +29,15 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         return Ok(());
     };
     let style = super::table_element_style(element)?;
-    if matches!(node.kind, mikui_runtime::NodeKind::Button(_)) && geometry.full_width {
-        return style.set_property("width", "100%");
+    if geometry.fill {
+        style.set_property("flex", &format!("{} 1 0px", geometry.grow.unwrap_or(1)))?;
+        style.set_property("min-width", "var(--mikui-flex-min, 0px)")?;
+    }
+    if !matches!(node.kind, mikui_runtime::NodeKind::View(_)) {
+        if geometry.full_width {
+            style.set_property("width", "100%")?;
+        }
+        return Ok(());
     }
     for (property, value) in [
         ("max-width", geometry.max_width),
@@ -65,10 +72,6 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     }
     if geometry.equal_children {
         element.set_attribute("data-equal-children", "")?;
-    }
-    if geometry.fill {
-        style.set_property("flex", "1 1 0")?;
-        style.set_property("min-width", "0")?;
     }
     if geometry.clip {
         style.set_property("overflow", "hidden")?;

@@ -1,0 +1,285 @@
+//! A labelled range composed from ordinary text and interactive views.
+use crate::{
+    components::{
+        view_input::{ViewEvent, ViewInput},
+        Component, LowerToTree, LoweringRegistry,
+    },
+    headless::range_slider::RangeSlider as Model,
+};
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, ViewGeometry},
+    AppTree, ClassParseError, NodeId, TextVariant,
+};
+use mikui_style::slider as style;
+
+type Description = fn([f32; 2]) -> String;
+
+pub struct RangeSlider {
+    label: String,
+    values: [f32; 2],
+    min: f32,
+    max: f32,
+    step: f32,
+    description: Option<Description>,
+}
+
+impl RangeSlider {
+    pub fn new(label: impl Into<String>, values: [f32; 2]) -> Self {
+        Self {
+            label: label.into(),
+            values,
+            min: 0.,
+            max: 100.,
+            step: 1.,
+            description: None,
+        }
+    }
+    pub fn min(mut self, min: f32) -> Self {
+        self.min = min;
+        self
+    }
+    pub fn max(mut self, max: f32) -> Self {
+        self.max = max;
+        self
+    }
+    pub fn step(mut self, step: f32) -> Self {
+        self.step = step;
+        self
+    }
+    pub fn description(mut self, format: Description) -> Self {
+        self.description = Some(format);
+        self
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Parts {
+    model: Model,
+    bars: [NodeId; 3],
+    handles: [NodeId; 2],
+    label: String,
+    output: Option<NodeId>,
+}
+#[derive(Clone, Copy)]
+struct Format(Description);
+impl PartialEq for Format {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+impl Component for RangeSlider {}
+impl LowerToTree for RangeSlider {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let root = tree.push_view(parent, style::GROUP)?;
+        let model = Model::new(self.min, self.max, self.step, self.values);
+        tree.set_presentation(
+            root,
+            ElementAttributes(vec![
+                ("role", "group".into()),
+                ("aria-label", self.label.clone()),
+            ]),
+        );
+        tree.push_text(root, self.label.clone(), TextVariant::Body, style::TITLE)?;
+        let output = if let Some(format) = self.description {
+            let text = tree.push_text(
+                root,
+                format(model.values()),
+                TextVariant::Body,
+                style::DESCRIPTION,
+            )?;
+            tree.set_binding(text, Format(format));
+            Some(text)
+        } else {
+            None
+        };
+        let track = tree.push_view(root, style::TRACK)?;
+        tree.set_presentation(
+            track,
+            ElementAttributes(vec![
+                ("data-slot", "slider-track".into()),
+                ("tabindex", "-1".into()),
+            ]),
+        );
+        let first = tree.push_view(track, style::BAR)?;
+        let left = tree.push_view(track, style::THUMB)?;
+        let middle = tree.push_view(track, style::BAR)?;
+        let right = tree.push_view(track, style::THUMB)?;
+        let last = tree.push_view(track, style::BAR)?;
+        let parts = Parts {
+            model,
+            bars: [first, middle, last],
+            handles: [left, right],
+            label: self.label.clone(),
+            output,
+        };
+        for bar in parts.bars {
+            tree.set_presentation(bar, style::bar(bar == middle));
+        }
+        for handle in parts.handles {
+            tree.set_presentation(handle, style::thumb());
+        }
+        project(tree, &parts);
+        let controls = vec![track, left, right];
+        let outputs = parts
+            .bars
+            .into_iter()
+            .chain(parts.handles)
+            .chain(output)
+            .collect();
+        tree.set_binding(root, parts);
+        tree.set_binding(
+            root,
+            ViewInput {
+                controls: controls.clone(),
+                interactive: controls,
+                outputs,
+                focus: None,
+                interval: None,
+                drag_surface: Some(track),
+                swipe_surface: None,
+                observe_children: track,
+                projected_width: None,
+                projected_children: vec![],
+                handle: input,
+            },
+        );
+        Ok(root)
+    }
+}
+
+fn project(tree: &mut AppTree, parts: &Parts) {
+    let [low, high] = parts.model.values();
+    let [min, max] = parts.model.bounds();
+    let [start, end] = parts
+        .model
+        .fractions()
+        .map(|f| (f * u16::MAX as f32).round() as u16);
+    for (bar, grow) in parts
+        .bars
+        .into_iter()
+        .zip([start, end - start, u16::MAX - end])
+    {
+        tree.set_presentation(
+            bar,
+            ViewGeometry {
+                fill: true,
+                grow: Some(grow),
+                ..Default::default()
+            },
+        );
+    }
+    for (id, (name, value, lower, upper)) in parts
+        .handles
+        .into_iter()
+        .zip([("minimum", low, min, high), ("maximum", high, low, max)])
+    {
+        tree.set_presentation(
+            id,
+            ElementAttributes(vec![
+                ("role", "slider".into()),
+                ("tabindex", "0".into()),
+                ("data-slot", "slider-thumb".into()),
+                ("aria-label", format!("{} {name}", parts.label)),
+                ("aria-valuemin", lower.to_string()),
+                ("aria-valuemax", upper.to_string()),
+                ("aria-valuenow", value.to_string()),
+            ]),
+        );
+    }
+    if let Some(output) = parts.output {
+        if let Some(&Format(format)) = tree.binding::<Format>(output) {
+            tree.set_text(output, &format([low, high]));
+        }
+    }
+}
+
+fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool {
+    let Some(mut parts) = tree.binding::<Parts>(root).cloned() else {
+        return false;
+    };
+    let Some(mut binding) = tree.binding::<ViewInput>(root).cloned() else {
+        return false;
+    };
+    match event {
+        ViewEvent::Drag {
+            surface,
+            fraction,
+            start,
+        } if binding.drag_surface == Some(surface) => parts.model.drag(fraction, start),
+        ViewEvent::Key(id, key) => {
+            let Some(index) = parts.handles.iter().position(|&handle| handle == id) else {
+                return false;
+            };
+            if !parts.model.key(index, key) {
+                return false;
+            }
+        }
+        _ => return false,
+    }
+    binding.focus = Some(parts.handles[parts.model.active()]);
+    project(tree, &parts);
+    tree.set_binding(root, parts);
+    tree.set_binding(root, binding);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::Mikui;
+    use mikui_runtime::NodeKind;
+    #[test]
+    fn labelled_range_updates_text_semantics_and_weights() {
+        let mut app = Mikui::new()
+            .child(RangeSlider::new("Size", [20., 80.]).description(|[a, b]| format!("{a}-{b}")));
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let parts = tree.binding::<Parts>(root).unwrap().clone();
+        let surface = tree
+            .binding::<ViewInput>(root)
+            .unwrap()
+            .drag_surface
+            .unwrap();
+        assert!(ViewInput::dispatch(
+            tree,
+            root,
+            ViewEvent::Drag {
+                surface,
+                fraction: 0.6,
+                start: true
+            },
+            320.
+        ));
+        assert_eq!(
+            ViewInput::focus_target(tree, surface),
+            Some(parts.handles[1])
+        );
+        assert!(ViewInput::dispatch(
+            tree,
+            root,
+            ViewEvent::Key(parts.handles[0], "ArrowRight"),
+            320.
+        ));
+        assert!(
+            matches!(&tree.get(parts.output.unwrap()).unwrap().kind,NodeKind::Text(t) if t.content=="21-60")
+        );
+        assert!(tree
+            .presentation::<ElementAttributes>(parts.handles[0])
+            .unwrap()
+            .0
+            .contains(&("aria-valuemax", "60".into())));
+        assert_eq!(
+            parts
+                .bars
+                .map(|id| tree.presentation::<ViewGeometry>(id).unwrap().grow.unwrap())
+                .into_iter()
+                .sum::<u16>(),
+            u16::MAX
+        );
+    }
+}

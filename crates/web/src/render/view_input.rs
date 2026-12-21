@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Element, Event, KeyboardEvent, PointerEvent};
+use web_sys::{Element, Event, KeyboardEvent, MouseEvent, PointerEvent};
 
 use super::{
     live_view::{descendant, Output},
@@ -41,7 +41,12 @@ impl Projection {
             if let Err(err) = self.sync(&self.owner.borrow()) {
                 web_sys::console::error_1(&err);
             }
-            if let ViewEvent::Activate(control) | ViewEvent::Key(control, _) = action {
+            if let ViewEvent::Activate(control)
+            | ViewEvent::Key(control, _)
+            | ViewEvent::Drag {
+                surface: control, ..
+            } = action
+            {
                 let target = {
                     let tree = self.owner.borrow();
                     ViewInput::focus_target(&tree, control)
@@ -50,12 +55,94 @@ impl Projection {
                 if let Some(element) =
                     target.and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
                 {
-                    let _ = element.focus();
+                    if !element.matches(":focus").unwrap_or(false) {
+                        let _ = element.focus();
+                    }
                 }
             }
         }
         changed
     }
+}
+
+fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> Result<(), JsValue> {
+    let style = super::table_element_style(track)?;
+    style.set_property("user-select", "none")?;
+    style.set_property("touch-action", "pan-y")?;
+    let active = Rc::new(Cell::new(None));
+    for kind in [
+        "pointerdown",
+        "pointermove",
+        "pointerup",
+        "pointercancel",
+        "lostpointercapture",
+        "pointerleave",
+    ] {
+        let p = projection.clone();
+        let active = active.clone();
+        let element = track.clone();
+        let pointer = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
+            let id = event.pointer_id();
+            let start = kind == "pointerdown";
+            if start {
+                if event.default_prevented()
+                    || !event.is_primary()
+                    || event.button() != 0
+                    || active.get().is_some()
+                {
+                    return;
+                }
+            } else if active.get() != Some(id) {
+                return;
+            }
+            if kind == "pointerleave" && element.has_pointer_capture(id) {
+                return;
+            }
+            if matches!(
+                kind,
+                "pointercancel" | "lostpointercapture" | "pointerleave"
+            ) || (kind == "pointermove" && event.buttons() & 1 == 0)
+            {
+                active.set(None);
+                let _ = element.release_pointer_capture(id);
+                return;
+            }
+            if kind == "pointerup" {
+                active.set(None);
+                let _ = element.release_pointer_capture(id);
+            }
+            let rect = element.get_bounding_client_rect();
+            if rect.width() <= 0.0 {
+                return;
+            }
+            let fraction =
+                ((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0) as f32;
+            if p.change(ViewEvent::Drag {
+                surface,
+                fraction,
+                start,
+            }) && start
+            {
+                active.set(Some(id));
+                let _ = element.set_pointer_capture(id);
+                event.prevent_default();
+            }
+        });
+        listen_for_element(&projection.root, track, kind, false, pointer)?;
+    }
+    let element = track.clone();
+    let blur = Closure::<dyn FnMut(Event)>::new(move |_| {
+        if let Some(id) = active.take() {
+            let _ = element.release_pointer_capture(id);
+        }
+    });
+    listen_for_element(
+        &projection.root,
+        &crate::utils::window(),
+        "blur",
+        false,
+        blur,
+    )
 }
 
 pub(super) fn wire(
@@ -96,10 +183,21 @@ pub(super) fn wire(
         }
     });
     window.request_animation_frame(initial.unchecked_ref())?;
+    let drag = input.drag_surface.map(find).transpose()?;
     for &control in &input.controls {
         let element = find(control)?;
+        let drags = drag
+            .as_ref()
+            .is_some_and(|track| track.contains(Some(&element)));
         let projection = p.clone();
-        let listener = Closure::<dyn FnMut(Event)>::new(move |_| {
+        let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            if drags
+                && event
+                    .dyn_ref::<MouseEvent>()
+                    .is_some_and(|click| click.detail() > 0)
+            {
+                return;
+            }
             projection.change(ViewEvent::Activate(control));
         });
         listen_for_element(root, &element, "click", false, listener)?;
@@ -117,6 +215,9 @@ pub(super) fn wire(
             }
         });
         listen_for_element(root, &element, "keydown", false, key)?;
+    }
+    if let Some((track, surface)) = drag.as_ref().zip(input.drag_surface) {
+        wire_drag(&p, track, surface)?;
     }
     if let Some(surface) = input.swipe_surface {
         let track = find(surface)?;

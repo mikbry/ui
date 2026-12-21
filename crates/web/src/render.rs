@@ -351,7 +351,8 @@ pub(crate) fn sync_field_messages(field: &Element, invalid: bool) -> Result<(), 
     } else {
         field.remove_attribute("data-invalid")?;
     }
-    let Some(input) = field.query_selector("[data-slot=field-control]")? else {
+    let Some(input) = field.query_selector("[data-slot=field-control],[data-field-control]")?
+    else {
         return Ok(());
     };
     if invalid {
@@ -2141,7 +2142,9 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             if required {
                 element.set_attribute("data-required", "true")?;
             }
-            if let Some(input) = element.query_selector("[data-slot=field-control]")? {
+            if let Some(input) =
+                element.query_selector("[data-slot=field-control],[data-field-control]")?
+            {
                 if required {
                     input.set_attribute("aria-required", "true")?;
                 }
@@ -2188,7 +2191,23 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             "field-error"
         }
         FieldSlot::Separator => "field-separator",
-        FieldSlot::Control => "field-control",
+        FieldSlot::Control => {
+            // Preserve a wrapped control's own slots. Its label and
+            // validation attributes must target the native input.
+            if let Some(control) =
+                element.query_selector(":scope > input, :scope > select, :scope > textarea")?
+            {
+                if !element.id().is_empty() {
+                    control.set_id(&element.id());
+                    element.remove_attribute("id")?;
+                }
+                if control.has_attribute("data-slot") {
+                    return control.set_attribute("data-field-control", "");
+                }
+                return control.set_attribute("data-slot", "field-control");
+            }
+            "field-control"
+        }
         FieldSlot::ErrorList | FieldSlot::Message => return Ok(()),
     };
     element.set_attribute("data-slot", name)
@@ -3039,6 +3058,9 @@ fn render_toggle(
         .dyn_into::<web_sys::HtmlInputElement>()?;
     input.set_type("checkbox");
     input.set_class_name("toggle-input");
+    if let Some(id) = props.get("id").and_then(|v| v.as_str()) {
+        input.set_id(id);
+    }
     input.set_checked(checked);
     input.set_disabled(disabled);
     // shadcn's `Switch` is semantically a switch, not a plain checkbox.

@@ -620,6 +620,8 @@ struct CanvasApp {
     input_intervals: Vec<view_input::Interval>,
     live_views: Vec<NodeId>,
     swipe_start: Option<(NodeId, Point, i32)>,
+    view_drag: Option<view_input::Drag>,
+    cancelled_view_pointer: Option<i32>,
     browser_dialogs: HashMap<NodeId, Rc<crate::dialog::WebDialog>>,
     browser_date_pickers: HashMap<NodeId, attachment::BrowserDatePicker>,
 }
@@ -1545,6 +1547,18 @@ impl CanvasApp {
     /// failure there is exactly this shape), so the drag is settled right
     /// here instead of left dangling.
     fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
+        if self.view_drag.is_some() {
+            if self.drag_pointer_id == Some(pointer_id) {
+                self.pointer.update_cursor_raw(x, y);
+                if buttons & 1 == 0 {
+                    self.finish_view_drag(true);
+                } else if let Some(point) = self.pointer.cursor_logical(self.device_pixel_ratio) {
+                    self.move_view_drag(point);
+                }
+                self.rebuild_and_render();
+            }
+            return;
+        }
         // #385: fed unconditionally so its own latched cursor position is
         // never stale the instant a dialog opens. The gate below also
         // honors the outcome itself, not just `is_open()` (review round 2)
@@ -1662,6 +1676,12 @@ impl CanvasApp {
     /// [`CanvasApp::drag_pointer_id`]'s own doc) and for multi-pointer
     /// isolation below.
     fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32, touch: bool) {
+        if self.view_drag.is_some() {
+            return;
+        }
+        if self.cancelled_view_pointer == Some(pointer_id) {
+            self.cancelled_view_pointer = None;
+        }
         // #446 follow-up (codex review): multi-pointer isolation — a
         // second simultaneous pointer (multi-touch, pen+touch) must not
         // hijack a drag some other pointer already owns. Neither
@@ -1830,6 +1850,10 @@ impl CanvasApp {
             self.pointer.cancel();
             None
         };
+        if armed.is_some_and(|hit| self.begin_view_drag(hit, cursor, pointer_id)) {
+            self.rebuild_and_render();
+            return;
+        }
         let now = now_ms();
         let click_count = self.text_field_click_count(armed, cursor, now);
         // #574: a 2nd/3rd press within the double-click interval/radius of
@@ -1970,6 +1994,21 @@ impl CanvasApp {
     /// B's release regardless of how the two pointers' releases
     /// interleave.
     fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+        if self.cancelled_view_pointer == Some(pointer_id) {
+            self.cancelled_view_pointer = None;
+            return;
+        }
+        if self.view_drag.is_some() {
+            if self.drag_pointer_id == Some(pointer_id) {
+                self.pointer.update_cursor_raw(x, y);
+                if let Some(point) = self.pointer.cursor_logical(self.device_pixel_ratio) {
+                    self.move_view_drag(point);
+                }
+                self.finish_view_drag(false);
+                self.rebuild_and_render();
+            }
+            return;
+        }
         if self.context_touch_pointer == Some(pointer_id) {
             self.context_touch_pointer = None;
             return;
@@ -3127,6 +3166,7 @@ impl CanvasApp {
         }
 
         if key == Key::Escape {
+            let view_drag_cancelled = self.finish_view_drag(true);
             // #446 follow-up (codex review): Escape must also cancel an
             // in-progress text-field drag-selection (and the press-to-arm
             // state it rode in on) — matching the native `WgpuApp`'s own
@@ -3149,7 +3189,10 @@ impl CanvasApp {
             // #580/#598: Escape also cancels an in-progress `Slider`
             // drag, same rationale as the text-field case above.
             let slider_drag_cancelled = self.slider_drag.take().is_some();
-            let drag_cancelled = text_drag_cancelled || gesture_cancelled || slider_drag_cancelled;
+            let drag_cancelled = view_drag_cancelled
+                || text_drag_cancelled
+                || gesture_cancelled
+                || slider_drag_cancelled;
             if let Some(pointer_id) = self.drag_pointer_id.take() {
                 // #446 follow-up (codex review): release the capture
                 // `on_pointer_down` set for this drag — Escape cancels
@@ -3735,6 +3778,7 @@ impl CanvasApp {
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
+        self.finish_view_drag(true);
         // #385: mirrors `InputRouter::route`'s own `WindowEvent::Focused(false)`
         // arm — cancels any gesture `confirm_dialog` has armed against its
         // own OK/Cancel, same reasoning `route_focus_lost`'s own doc gives
@@ -3827,6 +3871,15 @@ impl CanvasApp {
     /// is pre-existing canvas-path behavior outside the dialog's own
     /// scope, not something this round touches.
     fn on_pointer_leave(&mut self, pointer_id: i32) {
+        if self.view_drag.is_some() {
+            if self.drag_pointer_id == Some(pointer_id)
+                && !self.canvas.has_pointer_capture(pointer_id)
+            {
+                self.finish_view_drag(true);
+                self.rebuild_and_render();
+            }
+            return;
+        }
         // #385: mirrors `InputRouter::route`'s own `WindowEvent::CursorLeft`
         // arm on `self.pointer` just below — stops a dialog-armed click
         // from firing on a stray re-entry/release, without disturbing
@@ -3946,6 +3999,10 @@ impl CanvasApp {
     /// authoritative backstop for exactly this gap, same role
     /// `on_pointer_cancel` already plays for cancellation.
     fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
+        if self.drag_pointer_id == Some(pointer_id) && self.finish_view_drag(true) {
+            self.rebuild_and_render();
+            return;
+        }
         if self.overlay.cancel(pointer_id) {
             self.clear_overlay_press();
             self.rebuild_and_render();
@@ -3985,6 +4042,10 @@ impl CanvasApp {
     /// `on_pointer_down`/`on_pointer_up`) — a second pointer's own
     /// cancellation must not disturb a gesture some other pointer owns.
     fn on_pointer_cancel(&mut self, pointer_id: i32) {
+        if self.drag_pointer_id == Some(pointer_id) && self.finish_view_drag(true) {
+            self.rebuild_and_render();
+            return;
+        }
         if self.context_touch_pointer == Some(pointer_id) {
             self.context_touch_pointer = None;
             return;
@@ -7224,6 +7285,8 @@ pub async fn mount_with_render_mode(
         input_intervals: Vec::new(),
         live_views: Vec::new(),
         swipe_start: None,
+        view_drag: None,
+        cancelled_view_pointer: None,
         browser_dialogs: HashMap::new(),
         browser_date_pickers: HashMap::new(),
     };

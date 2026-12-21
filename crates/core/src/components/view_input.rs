@@ -9,7 +9,16 @@ use std::time::Duration;
 pub enum ViewEvent<'a> {
     Activate(NodeId),
     Key(NodeId, &'a str),
-    Swipe { dx: f32, dy: f32 },
+    /// Continuous pointer position across a view, normalized to its inline bounds.
+    Drag {
+        surface: NodeId,
+        fraction: f32,
+        start: bool,
+    },
+    Swipe {
+        dx: f32,
+        dy: f32,
+    },
     Resize,
     Tick,
 }
@@ -21,6 +30,7 @@ pub struct ViewInput {
     /// retain their own focus and keyboard behavior.
     pub interactive: Vec<NodeId>,
     pub(crate) focus: Option<NodeId>,
+    pub drag_surface: Option<NodeId>,
     pub swipe_surface: Option<NodeId>,
     pub outputs: Vec<NodeId>,
     pub interval: Option<Duration>,
@@ -39,6 +49,7 @@ impl PartialEq for ViewInput {
         self.controls == other.controls
             && self.interactive == other.interactive
             && self.focus == other.focus
+            && self.drag_surface == other.drag_surface
             && self.swipe_surface == other.swipe_surface
             && self.outputs == other.outputs
             && self.interval == other.interval

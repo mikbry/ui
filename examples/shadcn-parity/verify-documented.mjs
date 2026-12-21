@@ -7,6 +7,7 @@ import {documented} from './viewer.mjs';
 
 const additional = new Map([
   ['button', ['button-canvas']],
+  ['field', ['field', 'field-slider']],
   ['code-block', ['code-block', 'code-block-reference']],
 ]);
 for (const id of documented) {

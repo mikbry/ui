@@ -166,8 +166,11 @@
   :where([data-slot="field-group"]) {
     gap: 1.75rem;
   }
-  :where([data-slot="field-legend"]) { margin-bottom: 0.75rem; font-weight: 500; }
+  :where([data-slot="field-legend"]) { margin: 0; padding: 0; font-weight: 500; }
+  :where([data-slot="field-legend"][data-variant="legend"]) { font-size: 1rem; }
+  :where([data-slot="field-legend"] + [data-slot="field-description"]) { margin-block: -0.5rem 0; }
   :where([data-slot="field-label"]) { font-size: 0.875rem; font-weight: 500; }
+  :where([data-slot="field-label"][data-weight="normal"]) { font-weight: 400; }
   :where([data-slot="field-content"]) { flex: 1 1 auto; gap: 0.5rem; }
   :where([data-slot="field-description"], [data-slot="field-error"]) {
     font-size: 0.875rem;
@@ -180,15 +183,15 @@
   /* Indent from the logical start so an RTL scope mirrors the list. */
   :where([data-slot="field-error"] ul) { list-style: disc; padding-inline-start: 1rem; }
   :where([data-slot="field"] p) { margin: 0; }
-  :where([data-slot="field-control"]:is(input[type="text"], textarea, select)) {
+  :where([data-slot="field-control"]:is(input[type="text"], input[type="password"], textarea, select)) {
     width: 100%; min-width: 0; box-sizing: border-box;
   }
-  :where([data-slot="field-control"][aria-invalid="true"]) {
+  :where([data-slot="field-control"][aria-invalid="true"], [data-field-control][aria-invalid="true"]) {
     border-color: var(--destructive);
   }
   :where([data-slot="field"], [data-slot="field-legend"]) { overflow-wrap: anywhere; }
   :where([data-slot="field"][data-orientation="horizontal"]) { flex-direction: row; }
-  :where([data-slot="field"][data-orientation="responsive"]) {
+  :where([data-slot="field"][data-orientation="responsive"], [data-slot="field-group"][data-orientation="responsive"]) {
     flex-flow: row wrap;
   }
   /* A percentage basis keeps the content's intrinsic contribution when
@@ -196,7 +199,13 @@
      a line break. Below 28rem the minimum takes the entire line. */
   :where([data-slot="field"][data-orientation="responsive"] > [data-slot="field-content"]) {
     flex-basis: 0%;
-    min-inline-size: clamp(0px, round(up, 28rem - 100%, 28rem), 100%);
+  }
+  :where([data-slot="field"][data-orientation="responsive"] > [data-slot="field-control"]) {
+    width: auto;
+  }
+  :where(:is([data-slot="field"], [data-slot="field-group"])[data-orientation="responsive"] > *) {
+    --mikui-flex-min: clamp(0px, round(up, 28rem - 100%, 28rem), 100%);
+    min-inline-size: var(--mikui-flex-min);
   }
 
   :where(.mikui-menubar) {
@@ -1260,7 +1269,8 @@
     width: 100%;
     min-width: 0;
     height: 2.25rem;
-    padding: .5rem 2.25rem .5rem .75rem;
+    padding-block: .5rem;
+    padding-inline: .75rem 2.25rem;
     background-color: transparent;
     font-size: .875rem;
     box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
@@ -1278,7 +1288,7 @@
   :where([data-slot="native-select-icon"]) {
     position: absolute;
     top: 50%;
-    right: .875rem;
+    inset-inline-end: .875rem;
     width: 1rem;
     height: 1rem;
     transform: translateY(-50%);

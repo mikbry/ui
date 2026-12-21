@@ -71,6 +71,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn filling_views_split_remaining_space_by_weight_after_fixed_children() {
+        use mikui_runtime::view_geometry::ViewGeometry;
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "w-80 flex").unwrap();
+        let fixed = tree.push_view(row, "w-4 shrink-0").unwrap();
+        let ids = [0, 1, 3].map(|weight| {
+            let id = tree.push_view(row, "h-2").unwrap();
+            tree.set_presentation(
+                id,
+                ViewGeometry {
+                    fill: true,
+                    grow: Some(weight),
+                    ..Default::default()
+                },
+            );
+            id
+        });
+        let layout = compute_layout(&tree, Size::new(360., 100.), &FakeMeasure::new());
+        assert_eq!(layout.get(fixed).unwrap().size.width, 16.);
+        assert_eq!(
+            ids.map(|id| layout.get(id).unwrap().size.width),
+            [0., 76., 228.]
+        );
+    }
+
+    #[test]
     fn full_width_button_uses_the_columns_inner_width() {
         use mikui_runtime::view_geometry::ViewGeometry;
 
@@ -99,6 +125,46 @@ mod tests {
         assert_eq!(wide.size.width, 160.0);
         assert_eq!(wide.size.height, natural.size.height);
         assert!(natural.size.width < wide.size.width);
+    }
+
+    #[test]
+    fn responsive_row_uses_its_own_width_and_children_can_fill_their_slots() {
+        use mikui_runtime::view_geometry::{ResponsiveRow, ViewGeometry};
+
+        let mut tree = AppTree::new();
+        let group = tree.push_view(tree.root(), "flex w-80").unwrap();
+        let label = tree.push_view(group, "h-5").unwrap();
+        let leaf = tree
+            .push_custom(group, "measured", serde_json::Value::Null, "")
+            .unwrap();
+        tree.set_presentation(group, ResponsiveRow { min_width: 400 });
+        tree.set_presentation(
+            label,
+            ViewGeometry {
+                fill: true,
+                grow: Some(2),
+                ..ViewGeometry::default()
+            },
+        );
+        tree.set_presentation(
+            leaf,
+            ViewGeometry {
+                fill: true,
+                full_width: true,
+                ..ViewGeometry::default()
+            },
+        );
+
+        let measure = FakeMeasure::new();
+        let viewport = Size::new(720.0, 100.0);
+        let narrow = compute_layout(&tree, viewport, &measure);
+        assert_eq!(narrow.get(leaf).unwrap().origin, Point::new(0.0, 20.0));
+        assert_eq!(narrow.get(leaf).unwrap().size.width, 320.0);
+
+        tree.set_class(group, "flex w-120").unwrap();
+        let wide = compute_layout(&tree, viewport, &measure);
+        assert_eq!(wide.get(leaf).unwrap().origin, Point::new(320.0, 0.0));
+        assert_eq!(wide.get(leaf).unwrap().size.width, 160.0);
     }
 
     #[test]

@@ -1,3 +1,6 @@
+mod range;
+pub use range::RangeSlider;
+
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 

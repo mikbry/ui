@@ -76,6 +76,8 @@ mod viewer_empty;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_empty_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_field;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
@@ -1633,7 +1635,7 @@ mod canvas_demo {
                     let node = tree.get(layout.node)?;
                     let (kind, text) = match &node.kind {
                         NodeKind::Text(t) => ("text", t.content.as_str()),
-                        NodeKind::TextField(f) => ("input", f.value.as_str()),
+                        NodeKind::TextField(f) => ("input", if f.kind == mikui_runtime::TextFieldKind::Password { "" } else { f.value.as_str() }),
                         NodeKind::Button(b) => ("button", b.label.as_str()),
                         NodeKind::Image(_) => ("image", ""),
                         _ => return None,
@@ -1643,6 +1645,43 @@ mod canvas_demo {
                         "width":r.size.width,"height":r.size.height}))
                 }).collect::<Vec<_>>();
                 serde_json::Value::Array(elements).to_string()
+            })
+        })
+    }
+
+    /// Live control state and measured hit targets for WebGPU input tests.
+    /// Keep password values out of the inspection output.
+    #[wasm_bindgen]
+    pub fn debug_example_controls() -> String {
+        use mikui_runtime::{view_geometry::ElementAttributes, NodeKind};
+        use serde_json::json;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas)=slot.as_ref() else { return "[]".into() };
+            canvas.inspect(|tree,layouts|{
+                let items=layouts.iter().filter_map(|layout|{
+                    let node=tree.get(layout.node)?;
+                    let (kind,mut data)=match &node.kind {
+                        NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder})),
+                        NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
+                            "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
+                            "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
+                        })),
+                        NodeKind::View(_)=>{
+                            let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
+                            let attr=|name|attributes.iter().find(|(k,_)|*k==name).map(|(_,v)|v.as_str());
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked")}))
+                        }
+                        _=>return None,
+                    };
+                    let r=layout.rect;
+                    data["kind"]=json!(kind);
+                    data["x"]=json!(r.origin.x);
+                    data["y"]=json!(r.origin.y);
+                    data["width"]=json!(r.size.width);
+                    data["height"]=json!(r.size.height);
+                    Some(data)
+                }).collect::<Vec<_>>();
+                json!(items).to_string()
             })
         })
     }
@@ -2101,6 +2140,7 @@ mod canvas_demo {
                     | "drawer"
                     | "dropdown-menu"
                     | "empty"
+                    | "field"
                     | "data-table"
                     | "command"
                     | "combobox"

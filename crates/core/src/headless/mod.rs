@@ -20,6 +20,7 @@ pub mod navigation_menu;
 pub mod pagination;
 pub mod progress;
 pub mod radio_group;
+pub mod range_slider;
 pub mod resizable;
 pub mod segmented_select;
 pub mod select;

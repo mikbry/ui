@@ -1631,14 +1631,17 @@ impl DomBindings {
                     })
             );
             let controls_only = node.children.iter().all(|child| {
-                !matches!(
-                    tree.get(*child).map(|node| &node.kind),
-                    Some(NodeKind::Custom { type_name, .. })
-                        if !matches!(
-                            type_name.as_str(),
-                            "checkbox" | "radio_group" | "select" | "textarea"
-                        ) && type_name != ToastViewport::TYPE_NAME
-                )
+                // Lowered field controls each have one registered DOM root,
+                // even when a native control is inside a wrapper.
+                tree.field_slot(*child) == Some(FieldSlot::Control)
+                    || !matches!(
+                        tree.get(*child).map(|node| &node.kind),
+                        Some(NodeKind::Custom { type_name, .. })
+                            if !matches!(
+                                type_name.as_str(),
+                                "checkbox" | "radio_group" | "select" | "textarea"
+                            ) && type_name != ToastViewport::TYPE_NAME
+                    )
             });
             if !ordinary || !controls_only {
                 return Err(DomUpdateError::UnsupportedScope(current));
@@ -1790,7 +1793,7 @@ fn write_field_update(
         }
     }
     let control = field
-        .query_selector("[data-slot=field-control]")
+        .query_selector("[data-slot=field-control],[data-field-control]")
         .map_err(DomUpdateError::Dom)?;
     let label = field
         .query_selector("[data-slot=field-label]")

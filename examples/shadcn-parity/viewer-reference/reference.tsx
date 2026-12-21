@@ -51,6 +51,8 @@ import { drawerExamples } from "./drawer-examples"
 import drawerRows from "../viewer-drawer-rows.json"
 import { emptyExamples } from "./empty-examples"
 import emptyRows from "../viewer-empty-rows.json"
+import { fieldExamples } from "./field-examples"
+import fieldRows from "../viewer-field-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -232,6 +234,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["dropdown-menu", { rows: dropdownMenuRows, examples: dropdownMenuExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["drawer", { rows: drawerRows, examples: drawerExamples }],
   ["empty", { rows: emptyRows, examples: emptyExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["field", { rows: fieldRows, examples: fieldExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],

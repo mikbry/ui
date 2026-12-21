@@ -192,7 +192,7 @@ pub use separator::*;
 pub use skeleton::*;
 pub use slider::{
     decrement, increment, jump_to_max, jump_to_min, page_decrement, page_increment, set_fraction,
-    set_value, Slider,
+    set_value, RangeSlider, Slider,
 };
 pub use spinner::Spinner;
 pub use table::*;
@@ -328,6 +328,7 @@ impl LoweringRegistry {
         reg.register::<chart::ChartTooltip>();
         reg.register::<Checkbox>();
         reg.register::<Slider>();
+        reg.register::<RangeSlider>();
         reg.register::<SegmentedSelect>();
         reg.register::<RadioCards>();
         reg.register::<RadioGroup>();

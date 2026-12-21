@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the Drawer, Dropdown Menu and Empty increments. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the Drawer, Dropdown Menu, Empty and Field increments. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -31,7 +31,15 @@ The width presets, elevations and highlighted surfaces in `crates/style/src/drop
 
 Move the ordinary element composition and named parts in `crates/core/src/components/empty.rs` to Basic and the values in `crates/style/src/empty.rs` to Kit. The state belongs to the supplied controls. The 48 px size extends `crates/core/src/components/avatar.rs` and the passive shortcut uses the existing Kbd through `crates/core/src/components/input_group.rs`. Capture both before moving their current renderer defaults. The legacy input row in `crates/layout/src/flex/input_group.rs` now measures nonshrinking leaves using normal subtree measurement. Replace its remaining class-specific layout with ordinary composition when migrating Input Group. Keep `DashedBorder` in Style and reuse the rounded-stroke renderer in `crates/graphics/src/walker/dashed_border.rs`.
 
+## Field and range selection
+
+Keep the existing Field API and its validation updates in `crates/core/src/components/field.rs` while migrating slot composition to Basic. Move `crates/style/src/{field,slider,choice}.rs` to Kit. Preserve the existing role and description associations for wrapped inputs. The DOM path still uses `apply_field_part`, opt-in CSS, and the existing FieldSlot compatibility path. Layout retains a fallback for older responsive Field trees. New rows use allocated width and generic weighted flex sizing.
+
+The two-handle range keeps ordered endpoints, snapping and keyboard movement in `crates/core/src/headless/range_slider.rs`. Its labels, handles and bars in `crates/core/src/components/slider/range.rs` use ordinary elements. Preserve normalized pointer input and focus routing through ViewInput. Existing single-value Slider, Toggle, Select, Textarea and RadioGroup still use custom leaves. The Field examples add no new branded selection methods.
+
 ## Stable comparison inputs
+
+Keep the [13 Field IDs](viewer-field-rows.json), named checkout inputs, and the two slider handles. Verify the form and range scripts when moving controls, including narrow and wide layouts, both writing directions and pointer capture loss.
 
 Keep the [seven Empty row IDs](viewer-empty-rows.json), upstream frame height and local avatar assets. Verify accessible links, editor input, and RTL reading order with `verify-empty.mjs`.
 

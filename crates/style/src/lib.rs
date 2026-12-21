@@ -54,8 +54,10 @@ pub mod drawer;
 pub mod dropdown_menu;
 pub mod element;
 pub mod empty;
+pub mod field;
 mod material;
 pub mod recipe;
+pub mod slider;
 mod tokens;
 
 pub use card::{card, CardRecipe, ShadowLayer};

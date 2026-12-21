@@ -1,0 +1,15 @@
+[
+  {"id": "demo", "label": "Preview", "height": 964},
+  {"id": "input", "label": "Input", "height": 304},
+  {"id": "textarea", "label": "Textarea", "height": 256},
+  {"id": "select", "label": "Select", "height": 216},
+  {"id": "slider", "label": "Slider", "height": 176},
+  {"id": "fieldset", "label": "Fieldset", "height": 488},
+  {"id": "checkbox", "label": "Checkbox", "height": 520},
+  {"id": "radio", "label": "Radio", "height": 292},
+  {"id": "switch", "label": "Switch", "height": 116},
+  {"id": "choice-card", "label": "Choice Card", "height": 384},
+  {"id": "group", "label": "Group", "height": 420},
+  {"id": "rtl", "label": "RTL", "height": 1040},
+  {"id": "responsive", "label": "Responsive", "height": 360}
+]

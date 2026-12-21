@@ -13,10 +13,19 @@ pub struct ViewGeometry {
     pub equal_children: bool,
     /// Grow within a flex parent from a zero main-axis basis.
     pub fill: bool,
+    /// Relative share of spare main-axis space for a filling view. Defaults to one.
+    pub grow: Option<u16>,
     /// Use the available inline width up to the maximum width.
     pub full_width: bool,
     /// Clip content to the view bounds independently of input handling.
     pub clip: bool,
+}
+
+/// Lay out the children as a row once the allocated inner width reaches the threshold.
+/// Narrower allocations stack the children in source order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResponsiveRow {
+    pub min_width: u32,
 }
 
 /// Semantic and part attributes projected with the element that owns them.

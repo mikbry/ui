@@ -264,6 +264,44 @@ export function collectSources() {
           rust['SVG wrapper'] = fn(button,'svg_source');
         }
       }
+      if (component === 'field') {
+        const checkout = id === 'demo' || id === 'rtl';
+        const controls = {
+          input: ['input', 'fieldset', 'responsive'], textarea: ['textarea'], select: ['select'],
+          checkbox: ['group', 'checkbox'], 'radio-group': ['radio', 'choice-card'],
+          switch: ['switch'], slider: ['slider'], button: ['responsive'],
+        };
+        for (const [part, ids] of Object.entries(controls)) {
+          if (!ids.includes(id) && !(checkout && ['input','select','checkbox','button','textarea'].includes(part))) continue;
+          ref[part] = tsx('ui/' + part + (id === 'rtl' && part === 'button' ? '-rtl' : ''));
+          const api = ({input: 'text_field', switch: 'toggle', 'radio-group': id === 'choice-card' ? 'radio_cards' : 'radio_group'})[part] ?? part;
+          if (part !== 'slider') rust[part] = excerpt('crates/core/src/components/' + api + '.rs');
+        }
+        if (checkout) {
+          rust['Checkout form'] = fn(module, 'checkout');
+          rust['Checkout data'] = excerpt(module, /^struct CheckoutCopy/, /^fn input_control/, -2);
+        }
+        for (const helper of ['input_control', 'checkbox_row', 'action_row', 'options']) {
+          if ([rust.Example, rust['Checkout form']].some(key => sources[key]?.code.includes(helper + '('))) {
+            rust[helper] = fn(module, helper);
+          }
+        }
+        if (id === 'rtl') {
+          rust['Language selection'] = fn(rtl, 'localized');
+          ref['Language selector'] = tsx('language-selector');
+        }
+        if (id === 'slider') {
+          rust['Range input'] = excerpt('crates/core/src/components/slider/range.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+          rust['Range behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+          rust['Slider recipe'] = excerpt('crates/style/src/slider.rs');
+        }
+        if (id === 'choice-card') rust['Choice recipe'] = excerpt('crates/style/src/choice.rs');
+        rust['Field parts'] = excerpt('crates/core/src/components/field.rs', /^/, /^#\[cfg\(test\)\]/, -1);
+        rust['Field recipe'] = excerpt('crates/style/src/field.rs');
+        rust['DOM associations'] = fn('crates/web/src/render.rs', 'apply_field_part');
+        rust['DOM field styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="field-set"/, /^  :where\(\.mikui-menubar/, -2);
+        ref['Reference frame'] = tsx('field-examples');
+      }
       if (component === 'empty') {
         rust['Empty API and parts'] = excerpt('crates/core/src/components/empty.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
         rust['Empty recipe'] = excerpt('crates/style/src/empty.rs');

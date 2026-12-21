@@ -203,7 +203,106 @@ impl Drop for Interval {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Drag {
+    root: NodeId,
+    surface: NodeId,
+}
+
 impl CanvasApp {
+    pub(super) fn begin_view_drag(&mut self, hit: NodeId, point: Point, pointer: i32) -> bool {
+        let tree = self.core.tree();
+        let Some(root) = ViewInput::owner(tree, hit, false) else {
+            return false;
+        };
+        let Some(surface) = tree
+            .binding::<ViewInput>(root)
+            .and_then(|input| input.drag_surface)
+        else {
+            return false;
+        };
+        if !mikui_core::components::overlay::contains(tree, surface, hit) {
+            return false;
+        }
+        let drag = Drag { root, surface };
+        if !self.dispatch_view_drag(drag, point, true) {
+            return false;
+        }
+        self.view_drag = Some(drag);
+        self.drag_pointer_id = Some(pointer);
+        self.swipe_start = None;
+        self.handle_text_field_focus_click(None);
+        let _ = self.canvas.set_pointer_capture(pointer);
+        let _ = self.canvas.focus();
+        true
+    }
+
+    pub(super) fn move_view_drag(&mut self, point: Point) {
+        if let Some(drag) = self.view_drag {
+            self.dispatch_view_drag(drag, point, false);
+        }
+    }
+
+    pub(super) fn finish_view_drag(&mut self, cancelled: bool) -> bool {
+        if self.view_drag.take().is_none() {
+            return false;
+        }
+        self.pointer.cancel();
+        self.pointer_press_active = false;
+        if let Some(pointer) = self.drag_pointer_id.take() {
+            if cancelled {
+                self.cancelled_view_pointer = Some(pointer);
+            }
+            let _ = self.canvas.release_pointer_capture(pointer);
+        }
+        true
+    }
+
+    fn dispatch_view_drag(&mut self, drag: Drag, point: Point, start: bool) -> bool {
+        let tree = self.core.tree();
+        if self.confirm_dialog.is_open()
+            || !is_interactive(tree, drag.surface)
+            || !self.overlay_node_allowed(drag.surface)
+            || tree.is_hidden_at_viewport(drag.surface, self.logical_size.0)
+            || tree
+                .binding::<ViewInput>(drag.root)
+                .and_then(|input| input.drag_surface)
+                != Some(drag.surface)
+        {
+            return false;
+        }
+        let Some(surface) = self.hit_tests.iter().find(|hit| hit.node == drag.surface) else {
+            return false;
+        };
+        if surface.rect.size.width <= 0.0 {
+            return false;
+        }
+        let inline = surface
+            .transform
+            .and_then(|m| m.inverse())
+            .map_or(point, |transform| transform.apply(point))
+            .x;
+        let fraction = ((inline - surface.rect.origin.x) / surface.rect.size.width).clamp(0.0, 1.0);
+        let handled = ViewInput::dispatch(
+            self.core.tree_mut(),
+            drag.root,
+            ViewEvent::Drag {
+                surface: drag.surface,
+                fraction,
+                start,
+            },
+            self.logical_size.0,
+        );
+        if handled {
+            if let Some(target) = ViewInput::focus_target(self.core.tree(), drag.surface)
+                .filter(|&id| self.overlay_node_allowed(id) && is_interactive(self.core.tree(), id))
+            {
+                self.set_focused_node(Some(target));
+            }
+        }
+        handled
+    }
+
     pub(super) fn begin_swipe(&mut self, point: Point, pointer: i32) {
         self.swipe_start = self.layouts.iter().rev().find_map(|layout| {
             if !rect_contains(layout.rect, point) || !self.overlay_hit_allowed(layout.node, point) {
