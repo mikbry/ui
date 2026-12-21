@@ -135,10 +135,10 @@ export function collectSources() {
         continue;
       }
       const rust = { Example: fn(module, name) };
-      const alias = { 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
+      const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -262,6 +262,31 @@ export function collectSources() {
           rust['Lucide paths'] = excerpt(fixture + 'src/viewer_dropdown_icons.rs');
           rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs','document');
           rust['SVG wrapper'] = fn(button,'svg_source');
+        }
+      }
+      if (component === 'hover-card') {
+        rust['Trigger and delays'] = fn(module, 'hover_card');
+        rust['Button helper'] = fn(button, 'button');
+        rust['Hover Card API'] = excerpt('crates/core/src/components/hover_card.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
+        rust['Timing'] = excerpt('crates/core/src/headless/preview.rs');
+        rust['Timed anchors'] = excerpt('crates/core/src/components/overlay/hover.rs');
+        rust['DOM preview events'] = excerpt('crates/web/src/render/overlay.rs', /^    fn wire_hover/, /^    fn dismiss_hover/, -1);
+        rust['WebGPU preview events'] = excerpt('crates/web/src/canvas/overlay.rs', /^    fn timed_target/, /^    pub\(super\) fn cancel_timed_anchors/, -1);
+        rust['Placement'] = excerpt('crates/core/src/components/overlay/anchor.rs');
+        rust['Hover Card recipe'] = excerpt('crates/style/src/hover_card.rs');
+        ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
+        ref['Reference frame'] = tsx('hover-card-examples');
+        if (id === 'demo' || id === 'basic') {
+          rust.Profile = fn(module, 'profile');
+        } else {
+          rust['Physical and logical sides'] = excerpt(module, /^const SIDES/, /^fn sides/, -2);
+          rust['Trigger layout'] = fn(module, 'trigger_row');
+        }
+        if (id === 'rtl') {
+          rust['Language selection'] = fn(rtl, 'localized');
+          rust.Products = excerpt(module, /^struct ProductCopy/, /^fn trigger_row/, -2);
+          rust['Product sides'] = excerpt(module, /^fn product_sides/, /^}$/);
+          ref['Language selector'] = tsx('language-selector');
         }
       }
       if (component === 'field') {

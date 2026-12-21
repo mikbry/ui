@@ -130,7 +130,7 @@ test('documented pages cover the pinned upstream examples in their original orde
 test('example sources separate headless transitions from style recipes and runtime storage', () => {
   const { sources, examples } = collectSources();
   const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty', 'field']) {
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card']) {
     const module = component.replaceAll('-', '_');
     for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
       const row = examples[component + '/' + id];
@@ -189,6 +189,17 @@ test('Dropdown Menu shows the actual recipes, routing and reference for every ro
     assert.ok(sources[ref.Example].path.endsWith('/dropdown-menu-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/dropdown-menu' + (id === 'rtl' ? '-rtl' : '') + '.tsx'));
   }
+});
+
+test('Hover Card repeats the pinned profile and exposes physical and logical sides', () => {
+  const {sources,examples} = collectSources();
+  const preview=examples['hover-card/demo'];
+  assert.equal(preview.ref.Example,examples['hover-card/basic'].ref.Example);
+  assert.match(sources[preview.rust.Profile].code, /@nextjs/);
+  const rtl=examples['hover-card/rtl'];
+  assert.match(sources[rtl.rust['Physical and logical sides']].code, /InlineStart/);
+  assert.match(sources[rtl.rust.Timing].code, /open_delay/);
+  assert.match(sources[rtl.ref.Example].code, /inline-start/);
 });
 
 test('Field exposes the composition, recipe and real bindings for every pinned example', () => {

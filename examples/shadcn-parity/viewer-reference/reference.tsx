@@ -53,6 +53,8 @@ import { emptyExamples } from "./empty-examples"
 import emptyRows from "../viewer-empty-rows.json"
 import { fieldExamples } from "./field-examples"
 import fieldRows from "../viewer-field-rows.json"
+import { hoverCardExamples } from "./hover-card-examples"
+import hoverCardRows from "../viewer-hover-card-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -235,6 +237,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["drawer", { rows: drawerRows, examples: drawerExamples }],
   ["empty", { rows: emptyRows, examples: emptyExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["field", { rows: fieldRows, examples: fieldExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["hover-card", { rows: hoverCardRows, examples: hoverCardExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -285,7 +288,7 @@ const component = documented.has(requested) || previews.has(requested) ? request
 const rows = documented.get(component)
 const root = document.querySelector<HTMLElement>("[data-viewer-content]")!
 document.documentElement.dataset.component = component
-if (rows) root.dataset.rowLayout = component === "button" || component === "empty" ? "center" : "start"
+if (rows) root.dataset.rowLayout = ["button", "empty", "hover-card"].includes(component) ? "center" : "start"
 if (component === "chart") document.body.classList.add("theme-blue")
 if (component === "attachment" || component === "bubble" || component === "code-block" || component === "drawer") {
   document.body.classList.add("theme-blue")

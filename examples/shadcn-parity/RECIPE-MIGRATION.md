@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the Drawer, Dropdown Menu, Empty and Field increments. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the Drawer, Dropdown Menu, Empty, Field and Hover Card increments. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -20,6 +20,10 @@ This inventory tracks the published baseline `8788c78a1` and the Drawer, Dropdow
 - **Kit** can take concrete recipes from `crates/style/src/{accordion,alert,badge,button,card,carousel,code_block,collapsible,data_table,drawer,dropdown_menu,empty,choice}.rs`. Keep generic tokens, paint, shadow layers, stroke and panel geometry fields in Style. Capture the current outputs before each move.
 - **Runtime** owns opaque binding lifetimes and generic element properties. Preserve deferred drops and rollback in `crates/runtime/src/tree.rs`. The two markers in `view_geometry.rs` describe separate layout and frame suppression. Layout consumes those properties without component knowledge.
 - **Hosts** translate input through `crates/web/src/{canvas,render}/view_input.rs` and `overlay.rs`. Core computes the active layers and focus targets. Graphics consumes bounds for layout, drawing and hits in `crates/graphics/src/walker/fixed_layers.rs`. Recheck modal, non-modal and nested surfaces on every change.
+
+## Timed previews
+
+Keep visibility, delays and Escape suppression in `crates/core/src/headless/preview.rs`. Preserve the existing text-only API. The rich trigger and panel in `crates/core/src/components/hover_card.rs` can move to Basic with the reusable anchoring logic in `components/overlay/{hover,anchor}.rs`. Keep browser clock scheduling, focus and pointer events in the web adapters. Move the recipe in `crates/style/src/hover_card.rs` to Kit. Preserve the [four example IDs](viewer-hover-card-rows.json) and the repeated profile example. Recheck logical sides and the handoff from trigger to panel with [the Chrome runner](verify-hover-card.mjs).
 
 ## Anchored menus
 

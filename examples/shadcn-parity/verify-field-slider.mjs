@@ -18,12 +18,12 @@ async function verify(cdp, host) {
       ? `import('./pkg-canvas/shadcn_parity.js').then(m => {
           const canvas = document.querySelector('#mikui-canvas').getBoundingClientRect();
           return JSON.parse(m.debug_example_controls()).filter(e => e.kind === 'slider').map(e => ({
-            value: Number(e.value), x: canvas.x + e.x + e.width / 2, y: canvas.y + e.y + e.height / 2,
+            width:e.width, value: Number(e.value), x: canvas.x + e.x + e.width / 2, y: canvas.y + e.y + e.height / 2,
           }));
         })`
       : `[...document.querySelectorAll('${range} [data-slot=slider-thumb]')].map(e => {
           const {x, y, width, height} = e.getBoundingClientRect();
-          return {value: Number(e.getAttribute('aria-valuenow') ?? e.querySelector('input').value),
+          return {width, value: Number(e.getAttribute('aria-valuenow') ?? e.querySelector('input').value),
             x: x + width / 2, y: y + height / 2};
         })`);
     assert.equal(items.length, 2, `${host} range handles`);
@@ -75,7 +75,10 @@ async function verify(cdp, host) {
   const [minimum, upper] = await handles();
   await press(minimum);
   assert.equal(await focused(), 0, `${host} pointer focuses the minimum`);
-  const middle = {x: (minimum.x + upper.x) / 2, y: minimum.y + 60};
+  // On a split flex track, the lower thumb stops before the second
+  // handle. Use half its available travel, measured from the controls.
+  const reserved = host === 'reference' ? 0 : upper.width;
+  const middle = {x: (minimum.x + upper.x - reserved) / 2, y: minimum.y + 60};
   await mouse('mouseMoved', middle, true);
   await mouse('mouseReleased', middle, false);
   const [moved, other] = await values();
@@ -103,6 +106,22 @@ async function verify(cdp, host) {
     await mouse('mouseReleased', middle, false);
     assert.deepEqual(await values(), held, `${host} ignores movement and release after losing capture`);
     assert.equal(await focused(), 0, `${host} retains focus after losing capture`);
+    await key('Home',36);
+    await key('Tab',9);
+    await key('Home',36);
+    assert.deepEqual(await values(),[0,0],host+' endpoints coincide');
+    const [lower]=await handles();
+    await press(lower);
+    await mouse('mouseMoved',middle,true);
+    assert.deepEqual(await values(),[0,0],host+' lower handle cannot move the upper one');
+    await key('Tab',9);
+    await key('End',35);
+    assert.deepEqual(await values(),[0,1000],host+' keyboard can move the other handle');
+    await mouse('mouseMoved',middle,true);
+    await mouse('mouseReleased',middle,false);
+    const [low,high]=await values();
+    assert.ok(low>=580 && low<=610 && high===1000,host+' drag retains its original handle');
+
   }
   console.log(`Verified Field price range in ${host}`);
 }

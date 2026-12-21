@@ -257,3 +257,56 @@ fn tab_dismisses_a_menu_whose_only_item_is_disabled() {
     drop(mount);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn scrolling_a_menu_keeps_focus_available_for_navigation() {
+    let (host, app) = host_app();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().head().unwrap().append_child(&style).unwrap();
+    let mount = app
+        .child(
+            DropdownMenu::new(Button::new("Options"))
+                .entries((0..80).map(|row| MenuEntry::new(format!("Item {row}")))),
+        )
+        .mount()
+        .unwrap();
+    let trigger = element(&mount, TRIGGER);
+    let menu = element(&mount, MENU);
+    let first = element(&mount, "[aria-label='Item 0']");
+    let last = element(&mount, "[aria-label='Item 79']");
+    let scroller = element(&mount, "[data-slot=dropdown-menu-content] .scroll-area");
+    trigger.click();
+    assert_eq!(
+        document().active_element().unwrap(),
+        Element::from(first.clone())
+    );
+
+    scroller.set_scroll_top(scroller.scroll_height());
+    assert!(first.get_bounding_client_rect().bottom() < scroller.get_bounding_client_rect().top());
+    // Keydown can reach the old focused element before the browser delivers scroll.
+    assert!(keydown(&first, "ArrowDown", false).default_prevented());
+    let focused = document().active_element().unwrap();
+    assert_ne!(focused, Element::from(first.clone()));
+    assert!(menu.contains(Some(&focused)));
+    assert!(keydown(&focused.dyn_into().unwrap(), "End", false).default_prevented());
+    assert_eq!(
+        document().active_element().unwrap(),
+        Element::from(last.clone())
+    );
+
+    scroller.set_scroll_top(0);
+    scroller
+        .dispatch_event(&Event::new("scroll").unwrap())
+        .unwrap();
+    assert_eq!(
+        document().active_element().unwrap(),
+        Element::from(first.clone())
+    );
+    assert!(keydown(&first, "Escape", false).default_prevented());
+    assert!(!menu.matches(":popover-open").unwrap());
+    assert_eq!(document().active_element().unwrap(), Element::from(trigger));
+    drop(mount);
+    style.remove();
+    host.remove();
+}

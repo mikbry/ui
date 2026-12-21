@@ -1,6 +1,6 @@
 //! Anchor geometry and input for floating Views. Hosts supply measured bounds.
 use super::{Binding, Bounds, Control, Edge, Layer};
-use mikui_runtime::{view_geometry::OutOfFlow, ActionId, AppTree, NodeId};
+use mikui_runtime::{view_geometry::OutOfFlow, ActionId, AppTree, Direction, NodeId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input<'a> {
@@ -35,6 +35,26 @@ pub(crate) struct AnchorSpec {
     pub radius: f32,
     pub outputs: Vec<NodeId>,
     pub focus: Option<NodeId>,
+    pub placement: Option<AnchorPlacement>,
+}
+
+/// Preferred placement of an anchored surface relative to its trigger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnchorSide {
+    Left,
+    Top,
+    #[default]
+    Bottom,
+    Right,
+    InlineStart,
+    InlineEnd,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AnchorPlacement {
+    pub side: AnchorSide,
+    pub align_offset: f32,
+    pub auto_height: bool,
 }
 
 impl AnchorSpec {
@@ -97,6 +117,13 @@ pub(crate) fn bind_route(tree: &mut AppTree, target: NodeId, owner: NodeId, hand
 pub fn anchored(tree: &AppTree, panel: NodeId) -> bool {
     tree.binding::<AnchorSpec>(panel).is_some()
 }
+
+/// Measure this panel's preferred height from its ordinary child elements.
+pub fn anchor_auto_height(tree: &AppTree, panel: NodeId) -> bool {
+    tree.binding::<AnchorSpec>(panel)
+        .and_then(|spec| spec.placement)
+        .is_some_and(|placement| placement.auto_height)
+}
 pub fn routed(tree: &AppTree, target: NodeId) -> bool {
     tree.binding::<Route>(target).is_some()
 }
@@ -118,17 +145,18 @@ pub fn reconcile_anchors(
         if (anchored(tree, panel) && !panel_visible(panel))
             || removed
                 .iter()
-                .any(|&(_, parent)| super::contains(tree, parent, trigger))
+                .any(|&(_, _, parent)| super::contains(tree, parent, trigger))
         {
-            removed.push((entry.node, panel));
+            removed.push((entry.node, trigger, panel));
         }
     }
     if removed.is_empty() {
         return false;
     }
     let mut stack = stack.clone();
-    for (root, panel) in removed {
+    for (root, trigger, panel) in removed {
         stack.remove(root);
+        super::hover::suppress(tree, trigger);
         super::super::view::set_visible(tree, panel, false);
     }
     tree.set_binding(tree.root(), stack);
@@ -190,6 +218,11 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
         return;
     };
     let frame = super::inset_bounds(viewport, s.inset);
+    if let Some(placement) = s.placement {
+        let rtl = tree.direction(layer.trigger) == Direction::Rtl;
+        place_centered(&mut layer.rect, frame, trigger, placement, s.gap, rtl);
+        return;
+    }
     let rect = &mut layer.rect;
     let left = trigger.x - rect.width - s.gap;
     let right = trigger.x + trigger.width + s.gap;
@@ -214,4 +247,72 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
     };
     rect.x = x.clamp(frame.x, frame.x + (frame.width - rect.width).max(0.));
     rect.y = y.clamp(frame.y, frame.y + (frame.height - rect.height).max(0.));
+}
+
+fn place_centered(
+    rect: &mut Bounds,
+    frame: Bounds,
+    trigger: Bounds,
+    placement: AnchorPlacement,
+    gap: f32,
+    rtl: bool,
+) {
+    use AnchorSide::*;
+
+    let side = match placement.side {
+        InlineStart if rtl => Right,
+        InlineEnd if rtl => Left,
+        InlineStart => Left,
+        InlineEnd => Right,
+        side => side,
+    };
+    let spaces = match side {
+        Left | Right => (
+            trigger.x - frame.x - gap,
+            frame.x + frame.width - trigger.x - trigger.width - gap,
+        ),
+        _ => (
+            trigger.y - frame.y - gap,
+            frame.y + frame.height - trigger.y - trigger.height - gap,
+        ),
+    };
+    let before = matches!(side, Left | Top);
+    let horizontal = matches!(side, Left | Right);
+    let preferred = if before { spaces.0 } else { spaces.1 };
+    let opposite = if before { spaces.1 } else { spaces.0 };
+    let needed = if horizontal { rect.width } else { rect.height };
+    let flip = preferred < needed && opposite > preferred;
+    let available = if flip { opposite } else { preferred }.max(0.0);
+    let before = before ^ flip;
+
+    if horizontal {
+        rect.width = rect.width.min(available);
+        rect.height = rect.height.min(frame.height);
+        rect.x = if before {
+            trigger.x - gap - rect.width
+        } else {
+            trigger.x + trigger.width + gap
+        };
+        rect.y = trigger.y + (trigger.height - rect.height) * 0.5 + placement.align_offset;
+    } else {
+        rect.height = rect.height.min(available);
+        rect.width = rect.width.min(frame.width);
+        rect.y = if before {
+            trigger.y - gap - rect.height
+        } else {
+            trigger.y + trigger.height + gap
+        };
+        let cross = if rtl {
+            -placement.align_offset
+        } else {
+            placement.align_offset
+        };
+        rect.x = trigger.x + (trigger.width - rect.width) * 0.5 + cross;
+    }
+    rect.x = rect
+        .x
+        .clamp(frame.x, frame.x + (frame.width - rect.width).max(0.0));
+    rect.y = rect
+        .y
+        .clamp(frame.y, frame.y + (frame.height - rect.height).max(0.0));
 }

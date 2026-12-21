@@ -209,3 +209,13 @@ queries. The RTL sample uses the shared language selector, the pinned English,
 Arabic, and Hebrew translations, and logical alignment for descriptions and
 selects. Forms preserve browser validation and keep successful submission inside
 the preview.
+
+## Hover Card
+
+The four [Hover Card examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/hover-card.mdx)
+use the pinned React sources under the upstream [MIT license](LICENSE.md) and
+the [Base Nova Hover Card recipe](https://ui.shadcn.com/r/styles/base-nova/hover-card.json).
+Preview and Basic use the same component, as in the pinned documentation.
+The viewer centers the triggers in the comparison rows and keeps the original
+delays, sides, and alignment. The RTL example uses the shared language selector
+with the original English, Arabic, and Hebrew translations.

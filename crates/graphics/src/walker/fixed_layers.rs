@@ -21,6 +21,8 @@ pub(super) fn place(
     viewport: Rect,
     layout: &mikui_layout::LayoutResult,
     scroll: &HashMap<NodeId, ScrollAreaViewport>,
+    measure: &dyn mikui_layout::LeafMeasure,
+    viewport_width: f32,
 ) -> bool {
     use mikui_runtime::view_geometry::OutOfFlow;
 
@@ -48,8 +50,26 @@ pub(super) fn place(
     if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
         return false;
     }
+    let requested = layer.rect;
+    let panel = layer.panel;
+    let auto_height = overlay::anchor_auto_height(tree, panel);
+    let height_at = |width| {
+        mikui_layout::measure_fixed_height(tree, measure, viewport_width, panel, width)
+            .min(requested.height)
+    };
+    if auto_height {
+        layer.rect.height = height_at(requested.width);
+    }
     overlay::place(tree, layer, bounds(viewport), bounds(anchor));
-    true
+    if auto_height && layer.rect.width > 0.0 && layer.rect.width != requested.width {
+        // A left or right placement may constrain the width and wrap content.
+        layer.rect = Bounds {
+            height: height_at(layer.rect.width),
+            ..requested
+        };
+        overlay::place(tree, layer, bounds(viewport), bounds(anchor));
+    }
+    layer.rect.width > 0.0 && layer.rect.height > 0.0
 }
 
 pub(super) fn layout_rect(bounds: Bounds) -> mikui_layout::Rect {
@@ -219,8 +239,82 @@ pub(super) fn paint(
 mod tests {
     use super::*;
     use mikui_core::components::{
-        icon::fixture, Button, DropdownMenu, MenuEntry, Mikui, ScrollArea, View,
+        hover_card::{HoverCard, HoverCardSide},
+        icon::fixture,
+        Button, DropdownMenu, MenuEntry, Mikui, ScrollArea, View,
     };
+
+    #[test]
+    fn intrinsic_fixed_panel_measures_again_after_side_fit_narrows_it() {
+        let mut core = Mikui::new().child(
+            View::new().class("w-80 p-4 flex flex-col items-center").child(
+                HoverCard::with_trigger(Button::new("More"))
+                    .side(HoverCardSide::Right)
+                    .heading("Preview")
+                    .content("Words in this preview wrap onto multiple lines when its width is restricted by the window.")
+                    .open_delay(std::time::Duration::ZERO),
+            ),
+        );
+        let tree = core.tree_mut();
+        let row = tree.get(tree.root()).unwrap().children[0];
+        let root = tree.get(row).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(tree, root).unwrap();
+        let body = tree.get(panel).unwrap().children[1];
+        let size = Size::new(320.0, 360.0);
+        let visible = Rect::new(Point::new(0.0, 0.0), size);
+        assert!(
+            overlay::update_hover_anchor(
+                tree,
+                trigger,
+                true,
+                std::time::Duration::ZERO,
+                bounds(visible)
+            )
+            .0
+        );
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text = mikui_text::BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: size,
+            theme: WgpuTheme::default(),
+            text_system: &text,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let (output, _) =
+            walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible).unwrap();
+        let rect = |id| {
+            output
+                .layouts
+                .iter()
+                .find(|frame| frame.node == id)
+                .unwrap()
+                .rect
+        };
+        let panel_rect = rect(panel);
+        let body_rect = rect(body);
+        let trigger_rect = rect(trigger);
+        assert!(panel_rect.size.width < 256.0);
+        assert!(body_rect.size.height > 40.0);
+        assert!((panel_rect.height_end() - body_rect.height_end() - 10.0).abs() < 0.1);
+        assert!(panel_rect.intersect(trigger_rect).size.width <= 0.0);
+        assert_eq!(
+            crate::pointer::hit_test(&output.hit_tests, trigger_rect.center())
+                .unwrap()
+                .node,
+            trigger
+        );
+    }
 
     #[test]
     fn anchored_layers_follow_scrolled_triggers_and_publish_one_hit_per_row() {

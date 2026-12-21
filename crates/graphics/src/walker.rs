@@ -3253,6 +3253,8 @@ fn walk_app_tree_inner_with_snapshot(
             visible,
             &layout_result,
             &scroll_viewports,
+            &registered_measure,
+            options.viewport.width,
         ) {
             continue;
         }

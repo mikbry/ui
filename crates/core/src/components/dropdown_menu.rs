@@ -317,6 +317,7 @@ impl Build<'_> {
         }
         let model = Menu::new(items, self.rtl);
         let spec = AnchorSpec {
+            placement: None,
             nested,
             end,
             rtl: self.rtl,

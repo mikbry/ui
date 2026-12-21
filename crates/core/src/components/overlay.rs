@@ -9,10 +9,17 @@ use crate::{
 use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 use mikui_style::element::PanelRecipe;
 mod anchor;
+mod hover;
 pub use anchor::{
-    anchored, outputs, place, reconcile_anchors, route, route_deferred, routed, Input,
+    anchor_auto_height, anchored, outputs, place, reconcile_anchors, route, route_deferred, routed,
+    AnchorSide, Input,
 };
-pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorSpec};
+pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorPlacement, AnchorSpec};
+pub(crate) use hover::bind_hover_anchor;
+pub use hover::{
+    dismiss_hover_anchor, hover_anchor, hover_panel, hover_trigger_for, hover_triggers,
+    update_hover_anchor,
+};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bounds {
@@ -245,7 +252,10 @@ pub fn reconcile(tree: &mut AppTree, viewport: Bounds) -> bool {
     for root in roots {
         if !visible(tree, root, viewport) {
             next.remove(root);
-            if let Some(panel) = tree.binding::<Binding>(root).map(|b| b.panel) {
+            if let Some((trigger, panel)) =
+                tree.binding::<Binding>(root).map(|b| (b.trigger, b.panel))
+            {
+                hover::suppress(tree, trigger);
                 super::view::set_visible(tree, panel, false);
             }
         }
@@ -261,7 +271,7 @@ pub fn navigation_panel(tree: &AppTree) -> Option<NodeId> {
         .rev()
         .find_map(|entry| {
             let (_, panel) = parts(tree, entry.node)?;
-            (entry.modal || anchored(tree, panel)).then_some(panel)
+            (entry.modal || (anchored(tree, panel) && !hover_panel(tree, panel))).then_some(panel)
         })
 }
 
@@ -306,6 +316,9 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
 
 /// Returns the requested focus target if this button participates in a transition.
 pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
+    if hover_anchor(tree, control) {
+        return None;
+    }
     if routed(tree, control) {
         return route(tree, control, Input::Activate, viewport);
     }
@@ -343,6 +356,10 @@ pub(crate) fn open_control(
         return None;
     }
     let entry = layer(tree, root, viewport)?;
+    if !hover_anchor(tree, control) {
+        hover::dismiss_unrelated(tree, control);
+        stack = self::stack(tree);
+    }
     let r = entry.rect;
     stack.push(OverlayEntry {
         node: root,
@@ -372,6 +389,7 @@ pub fn dismiss(tree: &mut AppTree, outside: bool) -> Option<NodeId> {
         let top = stack.pop()?;
         let (control, panel) = parts(tree, top.node)?;
         trigger = control;
+        hover::suppress(tree, control);
         super::view::set_visible(tree, panel, false);
         if !outside || !tree.binding::<AnchorSpec>(panel).is_some_and(|s| s.nested) {
             break;

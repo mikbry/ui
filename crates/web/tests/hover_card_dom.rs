@@ -4,7 +4,7 @@
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
-use mikui_core::components::{HoverCard, Mikui as CoreMikui};
+use mikui_core::components::{Button, HoverCard, Mikui as CoreMikui};
 use mikui_runtime::{AppTree, NodeId};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -53,6 +53,111 @@ fn trigger_node_id(tree: &Rc<RefCell<AppTree>>) -> NodeId {
     let root = tree_ref.root();
     let wrapper_id = tree_ref.get(root).unwrap().children[0];
     tree_ref.get(wrapper_id).unwrap().children[0]
+}
+
+fn mount_rich_preview() -> (mikui_web::DomMount, web_sys::HtmlElement) {
+    let host = element(r#"<div id="app"></div>"#);
+    let app = mikui_web::prelude::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app
+        .child(
+            HoverCard::with_trigger(Button::new("Product"))
+                .open_delay(Duration::from_millis(30))
+                .close_delay(Duration::from_millis(30))
+                .heading("Details")
+                .child(Button::new("View product").on_press(|| {})),
+        )
+        .mount()
+        .unwrap();
+    (mount, host)
+}
+
+fn preview_element(mount: &mikui_web::DomMount, selector: &str) -> web_sys::HtmlElement {
+    mount
+        .root()
+        .query_selector(selector)
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap()
+}
+
+fn mouse_boundary(target: &web_sys::HtmlElement, name: &str) {
+    let window = document().default_view().unwrap();
+    let constructor: js_sys::Function = js_sys::Reflect::get(&window, &"PointerEvent".into())
+        .unwrap()
+        .unchecked_into();
+    let options = js_sys::Object::new();
+    js_sys::Reflect::set(&options, &"pointerType".into(), &"mouse".into()).unwrap();
+    let event =
+        js_sys::Reflect::construct(&constructor, &js_sys::Array::of2(&name.into(), &options))
+            .unwrap()
+            .unchecked_into();
+    target.dispatch_event(&event).unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn rich_preview_uses_hover_delay_and_remains_open_across_its_interactive_content() {
+    let (mount, host) = mount_rich_preview();
+    let trigger = preview_element(&mount, "[data-slot=hover-card-trigger]");
+    let panel = preview_element(&mount, "[data-slot=hover-card-content]");
+    let button = preview_element(&mount, "[data-slot=hover-card-content] button");
+    mouse_boundary(&trigger, "pointerenter");
+    assert!(!panel.matches(":popover-open").unwrap());
+    mouse_boundary(&trigger, "pointerleave");
+    sleep_ms(70).await;
+    assert!(!panel.matches(":popover-open").unwrap());
+
+    mouse_boundary(&trigger, "pointerenter");
+    sleep_ms(70).await;
+    assert!(panel.matches(":popover-open").unwrap());
+    let height = panel.get_bounding_client_rect().height();
+    assert!(
+        (20.0..140.0).contains(&height),
+        "intrinsic height: {height}"
+    );
+    mouse_boundary(&trigger, "pointerleave");
+    mouse_boundary(&panel, "pointerenter");
+    sleep_ms(70).await;
+    assert!(panel.matches(":popover-open").unwrap());
+    button.focus().unwrap();
+    mouse_boundary(&panel, "pointerleave");
+    sleep_ms(70).await;
+    assert!(panel.matches(":popover-open").unwrap());
+    button.blur().unwrap();
+    assert!(panel.matches(":popover-open").unwrap());
+    sleep_ms(70).await;
+    assert!(!panel.matches(":popover-open").unwrap());
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn rich_preview_opens_for_keyboard_focus_and_escape_suppresses_reopening() {
+    let (mount, host) = mount_rich_preview();
+    let trigger = preview_element(&mount, "[data-slot=hover-card-trigger]");
+    let panel = preview_element(&mount, "[data-slot=hover-card-content]");
+    trigger.focus().unwrap();
+    sleep_ms(70).await;
+    assert!(panel.matches(":popover-open").unwrap());
+    assert_eq!(
+        document().active_element().unwrap(),
+        web_sys::Element::from(trigger.clone())
+    );
+    trigger.dispatch_event(&escape_event()).unwrap();
+    assert!(!panel.matches(":popover-open").unwrap());
+    sleep_ms(70).await;
+    assert!(!panel.matches(":popover-open").unwrap());
+    assert_eq!(
+        document().active_element().unwrap(),
+        web_sys::Element::from(trigger.clone())
+    );
+    trigger.blur().unwrap();
+    trigger.focus().unwrap();
+    sleep_ms(70).await;
+    assert!(panel.matches(":popover-open").unwrap());
+    drop(mount);
+    host.remove();
 }
 
 async fn sleep_ms(ms: i32) {

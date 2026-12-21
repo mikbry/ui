@@ -10,8 +10,8 @@ use mikui_style::field::field as field_recipe;
 pub use mikui_style::field::FieldWidth;
 
 use super::{
-    Button, ButtonSize, Checkbox, Component, Label, LowerToTree, LoweringRegistry, RadioGroup,
-    Select, Separator, Slider, TextField, Textarea, Toggle,
+    Button, ButtonSize, Checkbox, Component, Label, LowerToTree, LoweringRegistry, RadioCards,
+    RadioGroup, RangeSlider, Select, Separator, Slider, Text, TextField, Textarea, Toggle,
 };
 
 /// A supported control with its original state and callbacks. The renderer
@@ -556,11 +556,77 @@ pub struct FieldGroup {
     retired: mikui_runtime::tree::Retired,
 }
 
+/// Additional form content that can honor a disabled enclosing FieldSet.
+pub trait FieldContent: Component + Sized {
+    /// Apply disabled semantics to all interactive controls owned by this content.
+    fn disabled_by_fieldset(self) -> Self;
+}
+
+macro_rules! disabled_field_content {
+    ($($control:ty),+ $(,)?) => {
+        $(
+            impl FieldContent for $control {
+                fn disabled_by_fieldset(self) -> Self {
+                    self.disabled(true)
+                }
+            }
+        )+
+    };
+}
+
+disabled_field_content!(
+    Button,
+    Checkbox,
+    RadioCards,
+    RadioGroup,
+    RangeSlider,
+    Select,
+    Slider,
+    TextField,
+    Textarea,
+    Toggle,
+);
+
+impl FieldContent for Text {
+    fn disabled_by_fieldset(self) -> Self {
+        self
+    }
+}
+
+trait LowerFieldContent {
+    fn lower_field_content(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+        disabled: bool,
+    ) -> Result<NodeId, ClassParseError>;
+}
+
+impl<T: FieldContent> LowerFieldContent for Option<T> {
+    fn lower_field_content(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+        disabled: bool,
+    ) -> Result<NodeId, ClassParseError> {
+        if disabled {
+            *self = self.take().map(FieldContent::disabled_by_fieldset);
+        }
+        registry.lower(
+            self.as_mut().expect("field content is present"),
+            tree,
+            parent,
+        )
+    }
+}
+
 enum GroupItem {
     Field(Box<Field>),
     Set(Box<FieldSet>),
     Group(Box<FieldGroup>),
-    Content(Box<dyn Component>),
+    Content(Box<dyn LowerFieldContent>),
     Title(String),
     Separator,
 }
@@ -580,9 +646,10 @@ impl FieldGroup {
         self
     }
 
-    /// Append ordinary form content, such as a submit button or a choice group.
-    pub fn content(mut self, component: impl Component + 'static) -> Self {
-        self.items.push(GroupItem::Content(Box::new(component)));
+    /// Append content that inherits the FieldSet's disabled state.
+    pub fn content(mut self, component: impl FieldContent + 'static) -> Self {
+        self.items
+            .push(GroupItem::Content(Box::new(Some(component))));
         self
     }
 
@@ -704,7 +771,7 @@ impl FieldGroup {
                     items.lower(tree, group, registry, disabled, true)?;
                 }
                 GroupItem::Content(component) => {
-                    registry.lower(&mut **component, tree, group)?;
+                    component.lower_field_content(tree, group, registry, disabled)?;
                 }
                 GroupItem::Title(title) => {
                     let node = tree.push_text(
@@ -1817,5 +1884,81 @@ mod tests {
         assert_eq!(Rc::strong_count(&calls), 1);
         assert!(actions.iter().all(|&id| !tree.actions().contains(id)));
         assert!(tree.actions().contains(unrelated));
+    }
+
+    #[test]
+    fn disabled_sets_propagate_to_additional_content_without_losing_values() {
+        use super::super::view_input::ViewInput;
+
+        let app = Mikui::new()
+            .child(
+                FieldSet::new(
+                    "Locked",
+                    FieldGroup::new().group(
+                        FieldGroup::new()
+                            .content(Button::new("Submit").on_press(|| {}))
+                            .content(RadioGroup::new().option("Monthly").option("Yearly"))
+                            .content(
+                                RadioCards::new("Compute")
+                                    .option("Cluster", "Run on a cluster")
+                                    .option("Local", "Run locally")
+                                    .selected(1),
+                            )
+                            .content(RangeSlider::new("Budget", [20.0, 80.0])),
+                    ),
+                )
+                .disabled(true),
+            )
+            .child(FieldSet::new(
+                "Available",
+                FieldGroup::new()
+                    .content(Button::new("Submit separately"))
+                    .content(Button::new("Disabled explicitly").disabled(true)),
+            ));
+
+        let tree = app.tree();
+        let mut buttons = Vec::new();
+        let mut radio_groups = Vec::new();
+        let mut sliders = Vec::new();
+        let mut radios = Vec::new();
+        for node in tree.nodes() {
+            match &node.kind {
+                NodeKind::Button(button) => buttons.push((button.label.as_str(), button.disabled)),
+                NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
+                    radio_groups.push(props["disabled"].as_bool().unwrap());
+                }
+                _ => {}
+            }
+            let Some(attributes) = tree.presentation::<ElementAttributes>(node.id) else {
+                continue;
+            };
+            let get = |key| {
+                attributes
+                    .0
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.as_str())
+            };
+            match get("role") {
+                Some("slider") => sliders.push(get("aria-valuenow").unwrap()),
+                Some("radio") => radios.push(get("aria-checked").unwrap()),
+                _ => continue,
+            }
+            assert_eq!(get("aria-disabled"), Some("true"));
+            assert_eq!(get("tabindex"), Some("-1"));
+            assert!(ViewInput::owner(tree, node.id, false).is_none());
+            assert!(!ViewInput::interactive(tree, node.id));
+        }
+        assert_eq!(
+            buttons,
+            [
+                ("Submit", true),
+                ("Submit separately", false),
+                ("Disabled explicitly", true)
+            ],
+        );
+        assert_eq!(sliders, ["20", "80"]);
+        assert_eq!(radios, ["false", "true"]);
+        assert_eq!(radio_groups, [true]);
     }
 }

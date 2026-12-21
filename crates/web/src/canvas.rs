@@ -3794,10 +3794,12 @@ impl CanvasApp {
             let _ = self.canvas.release_pointer_capture(pointer);
         }
         let menu_closed = self.dropdowns.close();
+        let preview_closed = self.cancel_timed_anchors();
         let anchored_closed = self.close_anchored_overlays_on_blur();
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node)
             || menu_closed
             || anchored_closed
+            || preview_closed
         {
             // #457: no fade to animate into idle chrome on a canvas blur.
             self.focus_ring_fade_anchor_ms = None;
@@ -4544,6 +4546,7 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
                         .any(|token| token == "command-option")
                     && mikui_core::components::calendar::is_tab_stop(node)
                     && (b.on_press.is_some()
+                        || mikui_core::components::overlay::hover_anchor(tree, node.id)
                         || b.details
                             .as_ref()
                             .is_some_and(|details| details.href.is_some())
@@ -7722,6 +7725,7 @@ fn wire_listeners(
     };
     app.borrow_mut().live_views = live_views;
     view_input::start(app);
+    overlay::start_clock(app);
     start_caret_blink_timer(app);
     // #457 review follow-up: no always-on timer for the focus-ring fade —
     // `CanvasApp::arm_focus_ring_fade_frame` schedules its own

@@ -3,9 +3,10 @@
 //! sequential focus and the native controls inside each View.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use js_sys::WeakMap;
@@ -14,8 +15,8 @@ use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId, NodeKind}
 use mikui_style::element::Surface;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
-    Document, Element, Event, EventTarget, HtmlDialogElement, HtmlElement, HtmlInputElement,
-    KeyboardEvent, MouseEvent, PointerEvent,
+    Document, Element, Event, EventTarget, FocusEvent, HtmlDialogElement, HtmlElement,
+    HtmlInputElement, KeyboardEvent, MouseEvent, PointerEvent, Window,
 };
 
 use super::windowed::{keep_listener, listen_for_element, AttachedListener};
@@ -270,17 +271,76 @@ fn attribute_names(tree: &AppTree, id: NodeId) -> Vec<&'static str> {
 struct Panel {
     trigger: HtmlElement,
     element: HtmlDialogElement,
+    hover: Option<TimedAnchor>,
+}
+
+struct TimedAnchor {
+    trigger: NodeId,
+    window: Window,
+    over_trigger: Cell<bool>,
+    over_panel: Cell<bool>,
+    focused: Cell<bool>,
+    timeout: Cell<Option<i32>>,
+    tick: OnceCell<Closure<dyn FnMut()>>,
+}
+
+impl TimedAnchor {
+    fn new(trigger: NodeId, window: Window) -> Self {
+        Self {
+            trigger,
+            window,
+            over_trigger: Cell::new(false),
+            over_panel: Cell::new(false),
+            focused: Cell::new(false),
+            timeout: Cell::new(None),
+            tick: OnceCell::new(),
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.over_trigger.get() || self.over_panel.get() || self.focused.get()
+    }
+
+    fn schedule(&self, delay: Option<Duration>) -> Result<(), JsValue> {
+        if let Some(timeout) = self.timeout.take() {
+            self.window.clear_timeout_with_handle(timeout);
+        }
+        if let Some((delay, tick)) = delay.zip(self.tick.get()) {
+            let milliseconds = (delay.as_secs_f64() * 1000.0).ceil() as i32;
+            self.timeout.set(Some(
+                self.window
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(
+                        tick.as_ref().unchecked_ref(),
+                        milliseconds,
+                    )?,
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TimedAnchor {
+    fn drop(&mut self) {
+        if let Some(timeout) = self.timeout.take() {
+            self.window.clear_timeout_with_handle(timeout);
+        }
+    }
 }
 
 impl Panel {
-    fn new(trigger: Element, element: Element, name: String) -> Result<Self, JsValue> {
+    fn new(
+        trigger: Element,
+        element: Element,
+        name: String,
+        hover: Option<TimedAnchor>,
+    ) -> Result<Self, JsValue> {
         let trigger: HtmlElement = trigger.unchecked_into();
         let element: HtmlDialogElement = element.unchecked_into();
         if element.id().is_empty() {
             element.set_id(&name);
         }
         trigger.set_attribute("aria-controls", &element.id())?;
-        if !trigger.has_attribute("aria-haspopup") {
+        if hover.is_none() && !trigger.has_attribute("aria-haspopup") {
             trigger.set_attribute("aria-haspopup", "dialog")?;
         }
         trigger.set_attribute("aria-expanded", "false")?;
@@ -289,15 +349,35 @@ impl Panel {
             element.set_attribute("tabindex", "-1")?;
         }
         super::set_hidden_display(element.as_ref(), true)?;
-        Ok(Self { trigger, element })
+        Ok(Self {
+            trigger,
+            element,
+            hover,
+        })
     }
 
-    fn set_layer(&self, tree: &AppTree, layer: Layer) -> Result<(), JsValue> {
+    fn reveal(&self, tree: &AppTree, id: NodeId) -> Result<(), JsValue> {
         let element: &Element = self.element.as_ref();
         if self.element.has_attribute("hidden") {
             super::set_hidden_display(element, false)?;
-            super::view_geometry::project(tree, layer.panel, element)?;
+            super::view_geometry::project(tree, id, element)?;
         }
+        Ok(())
+    }
+
+    fn measure_height(&self, layer: &mut Layer) -> Result<(), JsValue> {
+        let style = self.element.style();
+        style.set_property("width", &format!("{}px", layer.rect.width))?;
+        style.set_property("height", "auto")?;
+        layer.rect.height = layer
+            .rect
+            .height
+            .min(self.element.get_bounding_client_rect().height() as f32);
+        Ok(())
+    }
+
+    fn set_layer(&self, tree: &AppTree, layer: Layer) -> Result<(), JsValue> {
+        self.reveal(tree, layer.panel)?;
         let style = self.element.style();
         for (name, value) in [
             ("left", layer.rect.x),
@@ -348,11 +428,24 @@ impl Panel {
             self.element.show_modal()
         } else {
             self.element.set_attribute("popover", "manual")?;
-            self.element.show_popover()
+            // A dialog shown as a popover still runs native autofocus.
+            // Timed panels must leave the current focus alone on opening.
+            let restore_interaction = self.hover.is_some() && !self.element.has_attribute("inert");
+            if restore_interaction {
+                self.element.set_attribute("inert", "")?;
+            }
+            let shown = self.element.show_popover();
+            if restore_interaction {
+                self.element.remove_attribute("inert")?;
+            }
+            shown
         }
     }
 
     fn hide(&self) -> Result<(), JsValue> {
+        if let Some(hover) = &self.hover {
+            hover.over_panel.set(false);
+        }
         super::set_hidden_display(self.element.as_ref(), true)?;
         if self.element.open() {
             self.element.close();
@@ -404,9 +497,18 @@ impl Mount {
                 panel.index(),
                 panel.generation()
             );
+            let hover = owner
+                .try_borrow()
+                .is_ok_and(|tree| overlay::hover_anchor(&tree, trigger))
+                .then(|| {
+                    document
+                        .default_view()
+                        .map(|window| TimedAnchor::new(trigger, window))
+                })
+                .flatten();
             panels.insert(
                 panel,
-                Panel::new(trigger_el.clone(), panel_el.clone(), name)?,
+                Panel::new(trigger_el.clone(), panel_el.clone(), name, hover)?,
             );
         }
         if panels.is_empty() {
@@ -537,6 +639,9 @@ impl Mount {
         }
 
         for (&id, panel) in &mount.panels {
+            if panel.hover.is_some() {
+                mount.wire_hover(id, panel)?;
+            }
             for name in ["cancel", "close"] {
                 let weak = Rc::downgrade(&mount);
                 listen_for_element(
@@ -598,16 +703,155 @@ impl Mount {
         Ok(())
     }
 
+    fn wire_hover(self: &Rc<Self>, id: NodeId, panel: &Panel) -> Result<(), JsValue> {
+        let Some(hover) = &panel.hover else {
+            return Ok(());
+        };
+        let weak = Rc::downgrade(self);
+        let _ = hover.tick.set(Closure::new(move || {
+            if let Some(mount) = weak.upgrade() {
+                log_error(mount.update_hover(id));
+            }
+        }));
+        for (element, is_panel) in [
+            (panel.trigger.as_ref(), false),
+            (panel.element.as_ref(), true),
+        ] {
+            for name in ["pointerenter", "pointerleave"] {
+                let weak = Rc::downgrade(self);
+                listen_for_element(
+                    &self.root,
+                    element,
+                    name,
+                    false,
+                    Closure::<dyn Fn(PointerEvent)>::new(move |event: PointerEvent| {
+                        if event.pointer_type() != "mouse" {
+                            return;
+                        }
+                        let Some(mount) = weak.upgrade() else { return };
+                        let Some(hover) = &mount.panels[&id].hover else {
+                            return;
+                        };
+                        let over = if is_panel {
+                            &hover.over_panel
+                        } else {
+                            &hover.over_trigger
+                        };
+                        let entered = name == "pointerenter";
+                        if over.replace(entered) != entered {
+                            log_error(mount.update_hover(id));
+                        }
+                    }),
+                )?;
+            }
+            for name in ["focusin", "focusout"] {
+                let weak = Rc::downgrade(self);
+                listen_for_element(
+                    &self.root,
+                    element,
+                    name,
+                    false,
+                    Closure::<dyn Fn(FocusEvent)>::new(move |event: FocusEvent| {
+                        let Some(mount) = weak.upgrade() else { return };
+                        let panel = &mount.panels[&id];
+                        let Some(hover) = &panel.hover else { return };
+                        let focused = if name == "focusin" {
+                            is_panel || panel.trigger.matches(":focus-visible").unwrap_or(false)
+                        } else {
+                            hover.focused.get()
+                                && event
+                                    .related_target()
+                                    .and_then(|target| target.dyn_into::<Element>().ok())
+                                    .is_some_and(|target| {
+                                        super::shadow_including_contains(&panel.trigger, &target)
+                                            || super::shadow_including_contains(
+                                                &panel.element,
+                                                &target,
+                                            )
+                                    })
+                        };
+                        if hover.focused.replace(focused) != focused {
+                            log_error(mount.update_hover(id));
+                        }
+                    }),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn update_hover(self: &Rc<Self>, id: NodeId) -> Result<(), JsValue> {
+        if self.projecting.get() || !self.root.is_connected() {
+            return Ok(());
+        }
+        let panel = &self.panels[&id];
+        let Some(hover) = &panel.hover else {
+            return Ok(());
+        };
+        let Some(performance) = hover.window.performance() else {
+            return Ok(());
+        };
+        let frame = viewport(&self.router.document);
+        let active = hover.active()
+            && focusable(&panel.trigger)
+            && visible_anchor(&panel.trigger, frame).is_some()
+            && self
+                .router
+                .top_matching(|layer| layer.modal)
+                .is_none_or(|(mount, layer)| {
+                    super::shadow_including_contains(
+                        &mount.panels[&layer.panel].element,
+                        &panel.trigger,
+                    )
+                });
+        let (changed, delay) = {
+            let Ok(mut tree) = self.owner.try_borrow_mut() else {
+                return Ok(());
+            };
+            overlay::update_hover_anchor(
+                &mut tree,
+                hover.trigger,
+                active,
+                Duration::from_secs_f64(performance.now() * 0.001),
+                frame,
+            )
+        };
+        hover.schedule(delay)?;
+        if changed {
+            self.router.refresh_owner(&self.owner, false)?;
+        }
+        Ok(())
+    }
+
+    fn dismiss_hover(self: &Rc<Self>, id: NodeId) -> Result<(), JsValue> {
+        let Some(hover) = &self.panels[&id].hover else {
+            return Ok(());
+        };
+        let changed = self
+            .owner
+            .try_borrow_mut()
+            .is_ok_and(|mut tree| overlay::dismiss_hover_anchor(&mut tree, hover.trigger));
+        hover.schedule(None)?;
+        if changed {
+            self.router.refresh_owner(&self.owner, false)?;
+            self.update_hover(id)?;
+        }
+        Ok(())
+    }
+
     fn control(&self, event: &Event) -> Option<NodeId> {
         event.composed_path().iter().find_map(|target| {
             let target = target.dyn_into::<js_sys::Object>().ok()?;
-            let value = self.controls.get(&target);
-            let identity = value.dyn_into::<js_sys::Array>().ok()?;
-            Some(NodeId::from_raw(
-                identity.get(0).as_f64()? as u32,
-                identity.get(1).as_f64()? as u32,
-            ))
+            self.element_control(&target)
         })
+    }
+
+    fn element_control(&self, target: &js_sys::Object) -> Option<NodeId> {
+        let identity = self.controls.get(target).dyn_into::<js_sys::Array>().ok()?;
+        Some(NodeId::from_raw(
+            identity.get(0).as_f64()? as u32,
+            identity.get(1).as_f64()? as u32,
+        ))
     }
 
     fn input(self: &Rc<Self>, event: &Event, input: Input<'_>) -> Result<bool, JsValue> {
@@ -623,7 +867,31 @@ impl Mount {
         {
             return Ok(false);
         }
-        let Some(control) = self.control(event) else {
+        let navigates = matches!(
+            input,
+            Input::Key(
+                "ArrowUp"
+                    | "ArrowDown"
+                    | "ArrowLeft"
+                    | "ArrowRight"
+                    | "Home"
+                    | "End"
+                    | "Escape"
+                    | "Tab"
+            )
+        );
+        let Some(mut control) = self.control(event).or_else(|| {
+            let (mount, layer) = self.router.top()?;
+            let panel = &mount.panels[&layer.panel].element;
+            if navigates
+                && Rc::ptr_eq(self, &mount)
+                && event.composed_path().get(0) == *panel.unchecked_ref::<JsValue>()
+            {
+                layer.focus
+            } else {
+                None
+            }
+        }) else {
             return Ok(false);
         };
         let frame = viewport(&self.router.document);
@@ -641,7 +909,19 @@ impl Mount {
                 .get(&control)
                 .is_none_or(|element| visible_anchor(element, frame).is_none())
             {
-                return Ok(true);
+                if !navigates {
+                    return Ok(true);
+                }
+                if let Some(focused) = focused_element(&self.root)
+                    .and_then(|element| self.element_control(element.unchecked_ref()))
+                    .filter(|&id| {
+                        self.owner
+                            .try_borrow()
+                            .is_ok_and(|tree| overlay::routed(&tree, id))
+                    })
+                {
+                    control = focused;
+                }
             }
         }
         let mut actions = Vec::new();
@@ -752,22 +1032,49 @@ impl Mount {
         for &layer in &desired {
             let mut layer = layer;
             let panel = &self.panels[&layer.panel];
+            let shown = previous.contains(&layer.panel) && self.router.is_shown(self, layer.panel);
+            let auto_height = self
+                .owner
+                .try_borrow()
+                .is_ok_and(|tree| overlay::anchor_auto_height(&tree, layer.panel));
+            if auto_height && !shown {
+                if let Ok(tree) = self.owner.try_borrow() {
+                    panel.reveal(&tree, layer.panel)?;
+                }
+                panel.show(layer.modal)?;
+            }
             if let Ok(tree) = self.owner.try_borrow() {
                 if overlay::anchored(&tree, layer.panel) {
+                    let requested = layer.rect;
+                    if auto_height {
+                        panel.measure_height(&mut layer)?;
+                    }
                     let frame = viewport(&self.router.document);
                     if let Some(anchor) = visible_anchor(panel.trigger.as_ref(), frame) {
                         overlay::place(&tree, &mut layer, frame, anchor);
+                        if auto_height && layer.rect.width < requested.width {
+                            // Side placement can narrow the panel. Measure the
+                            // wrapped content before recomputing its alignment.
+                            layer.rect.height = requested.height;
+                            panel.measure_height(&mut layer)?;
+                            layer.rect.width = requested.width;
+                            overlay::place(&tree, &mut layer, frame, anchor);
+                        }
                     }
                 }
                 panel.set_layer(&tree, layer)?;
             }
-            if previous.contains(&layer.panel) && self.router.is_shown(self, layer.panel) {
+            if shown {
                 self.router.update(self, layer);
                 continue;
             }
-            panel.show(layer.modal)?;
+            if !auto_height {
+                panel.show(layer.modal)?;
+            }
             self.router.push(self, layer);
-            focus = Some(layer.focus.unwrap_or(layer.panel));
+            if panel.hover.is_none() {
+                focus = Some(layer.focus.unwrap_or(layer.panel));
+            }
         }
         self.shown
             .replace(desired.iter().map(|layer| layer.panel).collect());
@@ -1041,39 +1348,12 @@ impl Router {
         for mount in &mounts {
             mount.refresh(&desired, initialize)?;
         }
-        if let Some(lost) = focus_lost {
-            let target = owner.try_borrow().ok().and_then(|tree| {
-                let parent = desired
-                    .iter()
-                    .rfind(|layer| overlay::contains(&tree, layer.panel, lost.trigger))?;
-                let visible = |id| {
-                    mounts.iter().any(|mount| {
-                        mount.elements.get(&id).is_some_and(|element| {
-                            element.dyn_ref::<HtmlElement>().is_some_and(focusable)
-                                && visible_anchor(element, frame).is_some()
-                        })
-                    })
-                };
-                Some(
-                    parent
-                        .focus
-                        .filter(|&id| visible(id))
-                        .or_else(|| {
-                            overlay::outputs(&tree, parent.root)
-                                .iter()
-                                .copied()
-                                .find(|&id| {
-                                    overlay::contains(&tree, parent.panel, id)
-                                        && overlay::routed(&tree, id)
-                                        && visible(id)
-                                })
-                        })
-                        .unwrap_or(parent.panel),
-                )
-            });
-            if let Some(target) = target {
-                self.focus(owner, target);
-            }
+        let recovery = owner
+            .try_borrow()
+            .ok()
+            .and_then(|tree| recover_anchor_focus(&tree, &mounts, &desired, focus_lost, frame));
+        if let Some(target) = recovery {
+            self.focus(owner, target);
         }
         if let Some((old_mount, layer)) = old_modal.filter(|_| reconciled) {
             if !self.is_shown(&old_mount, layer.panel) {
@@ -1117,6 +1397,60 @@ impl Router {
             }
         }
     }
+}
+
+fn recover_anchor_focus(
+    tree: &AppTree,
+    mounts: &[Rc<Mount>],
+    layers: &[Layer],
+    lost: Option<Layer>,
+    frame: Bounds,
+) -> Option<NodeId> {
+    let element = |id| mounts.iter().find_map(|mount| mount.elements.get(&id));
+    let parent = if let Some(lost) = lost {
+        layers
+            .iter()
+            .rfind(|layer| overlay::contains(tree, layer.panel, lost.trigger))?
+    } else {
+        layers.iter().rev().find(|layer| {
+            let Some(active) = element(layer.panel).and_then(focused_element) else {
+                return false;
+            };
+            overlay::outputs(tree, layer.root)
+                .iter()
+                .copied()
+                .any(|id| {
+                    overlay::contains(tree, layer.panel, id)
+                        && overlay::routed(tree, id)
+                        && element(id).is_some_and(|row| {
+                            super::shadow_including_contains(row, &active)
+                                && visible_anchor(row, frame).is_none()
+                        })
+                })
+        })?
+    };
+    let visible = |id| {
+        element(id).is_some_and(|element| {
+            element.dyn_ref::<HtmlElement>().is_some_and(focusable)
+                && visible_anchor(element, frame).is_some()
+        })
+    };
+    Some(
+        parent
+            .focus
+            .filter(|&id| visible(id))
+            .or_else(|| {
+                overlay::outputs(tree, parent.root)
+                    .iter()
+                    .copied()
+                    .find(|&id| {
+                        overlay::contains(tree, parent.panel, id)
+                            && overlay::routed(tree, id)
+                            && visible(id)
+                    })
+            })
+            .unwrap_or(parent.panel),
+    )
 }
 
 impl Drop for Router {
@@ -1201,7 +1535,11 @@ impl Router {
         if key.key() == "Escape" && !key.shift_key() {
             event.prevent_default();
             if !key.repeat() {
-                log_error(mount.dismiss(false, true));
+                if mount.panels[&layer.panel].hover.is_some() {
+                    log_error(mount.dismiss_hover(layer.panel));
+                } else {
+                    log_error(mount.dismiss(false, true));
+                }
             }
         } else if key.key() == "Tab" {
             // A panel with no enabled row receives focus directly. There is
@@ -1273,7 +1611,11 @@ impl Router {
                 event.prevent_default();
             }
             if layer.dismiss_outside {
-                log_error(mount.dismiss(true, layer.modal));
+                if panel.hover.is_some() {
+                    log_error(mount.dismiss_hover(layer.panel));
+                } else {
+                    log_error(mount.dismiss(true, layer.modal));
+                }
             }
             return;
         }

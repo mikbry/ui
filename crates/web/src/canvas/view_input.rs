@@ -283,11 +283,13 @@ impl CanvasApp {
             .map_or(point, |transform| transform.apply(point))
             .x;
         let fraction = ((inline - surface.rect.origin.x) / surface.rect.size.width).clamp(0.0, 1.0);
+        let width = surface.rect.size.width;
         let handled = ViewInput::dispatch(
             self.core.tree_mut(),
             drag.root,
             ViewEvent::Drag {
                 surface: drag.surface,
+                width,
                 fraction,
                 start,
             },

@@ -1,6 +1,7 @@
 //! Appearance of a labelled range and its ordinary track and thumb views.
 use crate::element::{Paint, Surface};
 
+pub const DISABLED_OPACITY: f32 = 0.5;
 pub const GROUP: &str = "flex flex-col gap-3 w-full max-w-80";
 pub const TITLE: &str = "text-sm font-medium";
 pub const DESCRIPTION: &str = "text-sm text-muted-foreground";

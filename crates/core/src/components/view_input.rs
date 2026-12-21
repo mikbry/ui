@@ -13,6 +13,7 @@ pub enum ViewEvent<'a> {
     Drag {
         surface: NodeId,
         fraction: f32,
+        width: f32,
         start: bool,
     },
     Swipe {

@@ -6,7 +6,7 @@ use mikui_core::components::overlay::{self, Bounds, Layer};
 use mikui_graphics::types::{rect_contains_rounded, CornerRadii};
 use mikui_graphics::{hit_test, HitTestEntry, NodeLayout, Point, Rect, ScrollState, Size};
 use mikui_runtime::{tree_access_semantics, AccessRole, AppTree, NodeId, NodeKind};
-use std::collections::HashSet;
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 use wasm_bindgen::{closure::Closure, JsCast};
 
 #[derive(Default)]
@@ -19,6 +19,108 @@ pub(super) struct Input {
     touch_action: Option<(String, String)>,
     restore_trigger: Option<NodeId>,
     hovered_control: Option<NodeId>,
+    clock: Option<Wakeup>,
+}
+
+/// One cancellable browser wakeup per canvas. The transition and its
+/// deadline belong to Core. An idle canvas has no running timer.
+struct Wakeup {
+    window: web_sys::Window,
+    callback: Closure<dyn FnMut()>,
+    escape: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+    handle: Option<i32>,
+    last_target: Option<NodeId>,
+}
+
+impl Wakeup {
+    fn schedule(&mut self, delay: Option<Duration>) {
+        if let Some(handle) = self.handle.take() {
+            self.window.clear_timeout_with_handle(handle);
+        }
+        if let Some(delay) = delay {
+            let ms = (delay.as_secs_f64() * 1000.)
+                .ceil()
+                .clamp(1., i32::MAX as f64) as i32;
+            self.handle = self
+                .window
+                .set_timeout_with_callback_and_timeout_and_arguments_0(
+                    self.callback.as_ref().unchecked_ref(),
+                    ms,
+                )
+                .ok();
+        }
+    }
+}
+
+impl Drop for Wakeup {
+    fn drop(&mut self) {
+        self.schedule(None);
+        let _ = self
+            .window
+            .remove_event_listener_with_callback("keydown", self.escape.as_ref().unchecked_ref());
+    }
+}
+
+pub(super) fn start_clock(app: &Rc<RefCell<CanvasApp>>) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let weak = Rc::downgrade(app);
+    let callback = Closure::<dyn FnMut()>::new(move || {
+        let Some(owner) = weak.upgrade() else {
+            return;
+        };
+        CanvasApp::update(&owner, |app| {
+            if app.canvas.is_connected() {
+                app.rebuild_and_render();
+            }
+        });
+    });
+    // Pointer hover can open a preview before the canvas acquires focus.
+    // Listen only for unhandled Escape in this window. A focused canvas
+    // routes the key through its existing overlay stack first.
+    let weak = Rc::downgrade(app);
+    let escape =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |event: web_sys::KeyboardEvent| {
+            if event.default_prevented()
+                || event.key() != "Escape"
+                || event.repeat()
+                || event.is_composing()
+                || event.alt_key()
+                || event.ctrl_key()
+                || event.meta_key()
+            {
+                return;
+            }
+            let Some(owner) = weak.upgrade() else {
+                return;
+            };
+            let Ok(host) = owner.try_borrow() else {
+                return;
+            };
+            let Some(top) = host.overlay.top() else {
+                return;
+            };
+            if !host.canvas.is_connected() || !overlay::hover_anchor(host.core.tree(), top.trigger)
+            {
+                return;
+            }
+            drop(host);
+            CanvasApp::update(&owner, |app| {
+                if overlay::dismiss_hover_anchor(app.core.tree_mut(), top.trigger) {
+                    event.prevent_default();
+                    app.rebuild_and_render();
+                }
+            });
+        });
+    let _ = window.add_event_listener_with_callback("keydown", escape.as_ref().unchecked_ref());
+    app.borrow_mut().overlay.clock = Some(Wakeup {
+        window,
+        callback,
+        escape,
+        handle: None,
+        last_target: None,
+    });
 }
 
 struct Gesture {
@@ -139,7 +241,8 @@ impl Input {
         width: f32,
     ) -> bool {
         if let Some(removed) = self.layers.iter().find(|old| {
-            !layers.iter().any(|layer| layer.root == old.root)
+            !overlay::hover_anchor(tree, old.trigger)
+                && !layers.iter().any(|layer| layer.root == old.root)
                 && focused.is_none_or(|id| {
                     tree.get(id).is_none()
                         || tree.is_hidden_at_viewport(id, width)
@@ -358,6 +461,88 @@ impl Input {
 }
 
 impl CanvasApp {
+    fn timed_target(&self) -> Option<NodeId> {
+        let tree = self.core.tree();
+        let cursor = self.pointer.cursor_logical(self.device_pixel_ratio)?;
+        if let Some(index) = self.overlay.at(cursor) {
+            let panel = self.overlay.layers[index].panel;
+            if let Some(trigger) = overlay::hover_trigger_for(tree, panel) {
+                return Some(trigger);
+            }
+        }
+        let id = hit_test(&self.hit_tests, cursor)?.node;
+        if !self.overlay_hit_allowed(id, cursor) {
+            return None;
+        }
+        overlay::hover_trigger_for(tree, id)
+    }
+
+    fn refresh_timed_anchors(&mut self) {
+        let Some(clock) = &self.overlay.clock else {
+            return;
+        };
+        let previous = clock.last_target;
+        let tree = self.core.tree();
+        let target = self.timed_target().or_else(|| {
+            self.focused_node
+                .and_then(|id| overlay::hover_trigger_for(tree, id))
+        });
+        // Deliver leave before enter. A pending close still needs wakeups
+        // while its layer remains visible. No full tree scan on redraw.
+        let mut triggers = Vec::new();
+        for trigger in previous
+            .into_iter()
+            .chain(self.overlay.layers.iter().map(|l| l.trigger))
+            .chain(target)
+        {
+            if overlay::hover_anchor(tree, trigger) && !triggers.contains(&trigger) {
+                triggers.push(trigger);
+            }
+        }
+        let clock = self.overlay.clock.as_mut().unwrap();
+        clock.last_target = target;
+        if triggers.is_empty() {
+            clock.schedule(None);
+            return;
+        }
+        let now = Duration::from_secs_f64(super::now_ms() / 1000.);
+        let viewport = self.visible_viewport();
+        let mut next = None;
+        for trigger in triggers {
+            let active = Some(trigger) == target
+                && !self.confirm_dialog.is_open()
+                && self.overlay_node_allowed(trigger)
+                && self
+                    .layouts
+                    .iter()
+                    .any(|l| l.node == trigger && is_visible(l.rect.intersect(viewport)));
+            let (_, delay) = overlay::update_hover_anchor(
+                self.core.tree_mut(),
+                trigger,
+                active,
+                now,
+                bounds(viewport),
+            );
+            next = next.into_iter().chain(delay).min();
+        }
+        if let Some(clock) = &mut self.overlay.clock {
+            clock.schedule(next);
+        }
+    }
+
+    pub(super) fn cancel_timed_anchors(&mut self) -> bool {
+        if let Some(clock) = &mut self.overlay.clock {
+            clock.schedule(None);
+            // Keep the previous target until the blur redraw delivers its
+            // inactive transition. This clears Escape suppression on leave.
+        }
+        let mut changed = false;
+        for trigger in overlay::hover_triggers(self.core.tree()) {
+            changed |= overlay::dismiss_hover_anchor(self.core.tree_mut(), trigger);
+        }
+        changed
+    }
+
     /// Share the visible CSS-pixel viewport, including its canvas-local
     /// offset, between core input and Graphics layout.
     pub(super) fn refresh_overlay_layers(&mut self) -> Option<Rect> {
@@ -365,6 +550,7 @@ impl CanvasApp {
             Point::new(0.0, 0.0),
             Size::new(self.logical_size.0, self.logical_size.1),
         );
+        self.refresh_timed_anchors();
         overlay::reconcile(self.core.tree_mut(), bounds(full));
         let mut layers = overlay::layers(self.core.tree(), bounds(full));
         let visible = (!layers.is_empty()).then(|| self.visible_viewport());
@@ -641,7 +827,10 @@ impl CanvasApp {
         let hit = hit_test(&self.hit_tests, point).map(|hit| hit.node);
         let outside = self.overlay.is_outside(self.core.tree(), point, hit);
         if outside && layer.dismiss_outside {
-            if let Some(focus) = overlay::dismiss(self.core.tree_mut(), true) {
+            if overlay::hover_anchor(self.core.tree(), layer.trigger) {
+                overlay::dismiss_hover_anchor(self.core.tree_mut(), layer.trigger);
+                self.rebuild_and_render();
+            } else if let Some(focus) = overlay::dismiss(self.core.tree_mut(), true) {
                 self.focus_overlay_target(focus);
                 self.rebuild_and_render();
             }
@@ -797,6 +986,17 @@ impl CanvasApp {
     pub(super) fn escape_overlay(&mut self, repeat: bool) -> bool {
         if repeat {
             return self.overlay.escape_held || self.overlay.top().is_some();
+        }
+        if let Some(trigger) = self
+            .overlay
+            .top()
+            .map(|layer| layer.trigger)
+            .filter(|&id| overlay::hover_anchor(self.core.tree(), id))
+        {
+            overlay::dismiss_hover_anchor(self.core.tree_mut(), trigger);
+            self.overlay.escape_held = true;
+            self.rebuild_and_render();
+            return true;
         }
         let Some(focus) = overlay::dismiss(self.core.tree_mut(), false) else {
             return false;

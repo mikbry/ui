@@ -55,8 +55,8 @@ pub mod measure;
 
 pub use flex::{
     compute_layout, compute_layout_with_viewport, compute_windowed_layout, explicit_height_px,
-    explicit_width_px, leaf_padding_px, table_column_widths, table_outer_width,
-    windowed_content_height, LayoutResult, WIDTH_RECOVERY_EPSILON_PX,
+    explicit_width_px, leaf_padding_px, measure_fixed_height, table_column_widths,
+    table_outer_width, windowed_content_height, LayoutResult, WIDTH_RECOVERY_EPSILON_PX,
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
@@ -94,6 +94,19 @@ mod tests {
             ids.map(|id| layout.get(id).unwrap().size.width),
             [0., 76., 228.]
         );
+    }
+
+    #[test]
+    fn responsive_width_stretches_until_the_first_matching_breakpoint() {
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "w-96 flex flex-col items-center")
+            .unwrap();
+        let child = tree.push_view(column, "w-full sm:w-64 md:w-72").unwrap();
+        for (viewport, width) in [(480., 384.), (640., 256.), (800., 288.)] {
+            let layout = compute_layout(&tree, Size::new(viewport, 200.), &FakeMeasure::new());
+            assert_eq!(layout.get(child).unwrap().size.width, width);
+        }
     }
 
     #[test]

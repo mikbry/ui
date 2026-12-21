@@ -9,6 +9,8 @@ use super::{
 pub struct RangeSlider {
     endpoints: [SliderState; 2],
     active: usize,
+    captured: usize,
+    grab_offset: f32,
 }
 
 impl RangeSlider {
@@ -28,6 +30,8 @@ impl RangeSlider {
         Self {
             endpoints,
             active: 0,
+            captured: 0,
+            grab_offset: 0.,
         }
     }
     pub fn values(&self) -> [f32; 2] {
@@ -58,15 +62,28 @@ impl RangeSlider {
             slider.value().max(lo)
         };
     }
-    pub fn drag(&mut self, fraction: f32, start: bool) {
-        if !fraction.is_finite() {
+    /// Handle extents and pointer positions are fractions of the entire track.
+    /// Two handles occupy fixed space, so even coincident values have distinct centers.
+    pub fn drag(&mut self, fraction: f32, handle_fraction: f32, start: bool) {
+        if !fraction.is_finite() || !(0.0..0.5).contains(&handle_fraction) {
             return;
         }
+        let travel = 1.0 - 2.0 * handle_fraction;
+        let origin = |index: usize| (index as f32 + 0.5) * handle_fraction;
         if start {
             let [lo, hi] = self.fractions();
-            self.active = usize::from(fraction >= (lo + hi) * 0.5);
+            let centers = [origin(0) + lo * travel, origin(1) + hi * travel];
+            self.captured = usize::from(fraction >= (centers[0] + centers[1]) * 0.5);
+            let delta = fraction - centers[self.captured];
+            self.grab_offset = if delta.abs() <= handle_fraction * 0.5 {
+                delta
+            } else {
+                0.
+            };
         }
-        self.update(|slider| slider.set_fraction(fraction));
+        self.active = self.captured;
+        let value = (fraction - origin(self.captured) - self.grab_offset) / travel;
+        self.update(|slider| slider.set_fraction(value));
     }
     pub fn key(&mut self, endpoint: usize, key: &str) -> bool {
         if endpoint > 1
@@ -94,13 +111,27 @@ impl RangeSlider {
 mod tests {
     use super::*;
     #[test]
+    fn coincident_endpoints_and_interleaved_keys_preserve_drag_ownership() {
+        let mut range = RangeSlider::new(0., 100., 1., [0., 0.]);
+        range.drag(0.02, 0.04, true);
+        assert_eq!(range.active(), 0);
+        range.drag(0.6, 0.04, false);
+        assert_eq!(range.values(), [0., 0.]);
+        assert!(range.key(1, "End"));
+        range.drag(0.48, 0.04, false);
+        assert_eq!(range.values(), [50., 100.]);
+        range.drag(0.97, 0.04, true);
+        assert_eq!(range.values(), [50., 100.]);
+        assert_eq!(range.active(), 1);
+    }
+    #[test]
     fn drag_preserves_identity_and_keys_respect_other_endpoint() {
         let mut range = RangeSlider::new(0., 1000., 10., [800., 200.]);
-        range.drag(0.334, true);
+        range.drag(0.334, 0., true);
         assert_eq!(range.values(), [330., 800.]);
-        range.drag(1., false);
+        range.drag(1., 0., false);
         assert_eq!(range.values(), [800., 800.]);
-        range.drag(0.5, false);
+        range.drag(0.5, 0., false);
         assert_eq!(range.values(), [500., 800.]);
         assert!(range.key(1, "Home"));
         assert_eq!(range.values(), [500., 500.]);

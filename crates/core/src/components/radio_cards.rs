@@ -24,6 +24,7 @@ pub struct RadioCards {
     selected: usize,
     name: String,
     on_change: Option<Rc<dyn Fn(usize)>>,
+    disabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +64,10 @@ impl RadioCards {
         self.selected = index;
         self
     }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
     pub fn on_change(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_change = Some(Rc::new(callback));
         self
@@ -83,6 +88,7 @@ impl LowerToTree for RadioCards {
             ElementAttributes(vec![
                 ("role", "radiogroup".into()),
                 ("aria-label", self.name.clone()),
+                ("aria-disabled", self.disabled.to_string()),
             ]),
         );
         let mut items = Vec::new();
@@ -132,15 +138,18 @@ impl LowerToTree for RadioCards {
             .iter()
             .flat_map(|item| [item.control, item.mark])
             .collect();
-        let focus = controls.get(self.selected).or(controls.first()).copied();
-        project(tree, &items, focus);
+        let selected = controls.get(self.selected).or(controls.first()).copied();
+        project(tree, &items, selected, self.disabled);
+        if self.disabled {
+            return Ok(root);
+        }
         tree.set_binding(root, Items(items));
         tree.set_binding(
             root,
             ViewInput {
                 interactive: controls.clone(),
                 controls,
-                focus,
+                focus: selected,
                 outputs,
                 interval: None,
                 drag_surface: None,
@@ -155,9 +164,9 @@ impl LowerToTree for RadioCards {
     }
 }
 
-fn project(tree: &mut AppTree, items: &[Item], focus: Option<NodeId>) {
+fn project(tree: &mut AppTree, items: &[Item], selected: Option<NodeId>, disabled: bool) {
     for item in items {
-        let checked = focus == Some(item.control);
+        let checked = selected == Some(item.control);
         let style = choice(checked);
         tree.set_presentation(item.control, style.card);
         tree.set_presentation(item.mark, style.mark);
@@ -167,7 +176,11 @@ fn project(tree: &mut AppTree, items: &[Item], focus: Option<NodeId>) {
                 ("role", "radio".into()),
                 ("aria-label", item.label.clone()),
                 ("aria-checked", checked.to_string()),
-                ("tabindex", if checked { "0" } else { "-1" }.into()),
+                ("aria-disabled", disabled.to_string()),
+                (
+                    "tabindex",
+                    if checked && !disabled { "0" } else { "-1" }.into(),
+                ),
             ]),
         );
     }
@@ -210,7 +223,7 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
     let item = &items.0[model.selected().unwrap_or_default()];
     if binding.focus != Some(item.control) {
         binding.focus = Some(item.control);
-        project(tree, &items.0, binding.focus);
+        project(tree, &items.0, binding.focus, false);
         tree.set_binding(root, binding);
         if !matches!(event, ViewEvent::Resize) {
             if let Some(action) = item.action {

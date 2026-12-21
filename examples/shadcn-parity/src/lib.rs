@@ -78,6 +78,8 @@ mod viewer_empty_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_field;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_hover_card;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
@@ -1688,6 +1690,11 @@ mod canvas_demo {
 
     #[wasm_bindgen]
     pub fn debug_dropdown_menus() -> String {
+        debug_anchored_overlays()
+    }
+
+    #[wasm_bindgen]
+    pub fn debug_anchored_overlays() -> String {
         use mikui_core::components::overlay::{self, Bounds};
         use mikui_runtime::{view_geometry::ElementAttributes, NodeKind};
         use serde_json::json;
@@ -2141,6 +2148,7 @@ mod canvas_demo {
                     | "dropdown-menu"
                     | "empty"
                     | "field"
+                    | "hover-card"
                     | "data-table"
                     | "command"
                     | "combobox"

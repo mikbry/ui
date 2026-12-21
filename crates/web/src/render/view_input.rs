@@ -119,6 +119,7 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
                 ((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0) as f32;
             if p.change(ViewEvent::Drag {
                 surface,
+                width: rect.width() as f32,
                 fraction,
                 start,
             }) && start

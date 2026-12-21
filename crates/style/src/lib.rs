@@ -55,6 +55,7 @@ pub mod dropdown_menu;
 pub mod element;
 pub mod empty;
 pub mod field;
+pub mod hover_card;
 mod material;
 pub mod recipe;
 pub mod slider;

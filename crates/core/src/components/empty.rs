@@ -173,7 +173,17 @@ impl LowerToTree for Empty {
                 .next()
                 .is_some_and(|utility| utility.starts_with("w-"))
         });
-        let class = format!("{} {}", recipe.root, self.class);
+        // Keep the unprefixed utility in the cascade when the caller
+        // changes width only at a breakpoint.
+        let has_base_width = self
+            .class
+            .split_whitespace()
+            .any(|token| token.starts_with("w-"));
+        let class = if !use_default_width && !has_base_width {
+            format!("{} {} {}", recipe.root, recipe.stretch, self.class)
+        } else {
+            format!("{} {}", recipe.root, self.class)
+        };
 
         // A later child can fail after media or content registered handlers.
         self.retired.edit(tree, |draft| {

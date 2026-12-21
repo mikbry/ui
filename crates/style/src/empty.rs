@@ -4,6 +4,7 @@ use crate::element::{DashedBorder, Paint, Paragraph, Surface};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EmptyRecipe {
+    pub stretch: &'static str,
     pub root: &'static str,
     pub header: &'static str,
     pub media: &'static str,
@@ -27,6 +28,7 @@ pub struct EmptyRecipe {
 pub fn empty() -> EmptyRecipe {
     let radius = 14.0;
     EmptyRecipe {
+        stretch: "w-full",
         root: "flex flex-1 flex-col items-center justify-center gap-4 rounded-lg p-6 text-center",
         header: "flex flex-col items-center gap-2 max-w-96",
         media: "flex items-center justify-center shrink-0 mb-2",

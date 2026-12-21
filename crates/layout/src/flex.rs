@@ -660,6 +660,29 @@ pub fn compute_layout(tree: &AppTree, viewport: Size, measure: &dyn LeafMeasure)
     compute_layout_with_viewport(tree, viewport, viewport.width, measure)
 }
 
+/// Intrinsic height of a fixed subtree at a definite width. A caller can use
+/// this before supplying its final, viewport-constrained rectangle.
+pub fn measure_fixed_height(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    root: NodeId,
+    width: f32,
+) -> f32 {
+    layout_subtree_inner(
+        tree,
+        measure,
+        viewport_width,
+        root,
+        width,
+        None,
+        true,
+        false,
+    )
+    .size
+    .height
+}
+
 /// Same as [`compute_layout`], except the root's own available width
 /// (`root.width`, narrows as layout descends into children) and the real
 /// viewport width (`viewport_width`, threaded unchanged into every `sm:`/
@@ -1315,7 +1338,8 @@ fn natural_width(
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
         | NodeKind::Custom { .. } => {
-            let style = &node.resolved;
+            let resolved = node.resolved.at_viewport(viewport_width);
+            let style = resolved.as_ref();
             // An explicit `w-*` (#380) is this box's basis outright — same
             // as an explicit `h-*` on the column/height axis, it replaces
             // the content-derived sum below rather than feeding into it.
@@ -1407,7 +1431,8 @@ fn column_child_min_width_contribution(
     id: NodeId,
 ) -> f32 {
     if let Some(node) = tree.get(id).filter(|node| is_container(node, measure)) {
-        let style = &node.resolved;
+        let resolved = node.resolved.at_viewport(viewport_width);
+        let style = resolved.as_ref();
         if let Some(w) = explicit_width_px(style) {
             return match max_width_px(style) {
                 Some(max) => w.min(max),
@@ -1511,7 +1536,8 @@ fn min_content_width(
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
         | NodeKind::Custom { .. } => {
-            let style = &node.resolved;
+            let resolved = node.resolved.at_viewport(viewport_width);
+            let style = resolved.as_ref();
             // #513 review round 11: same ScrollArea border-inset widening
             // as `natural_width`'s matching arm — a ScrollArea's shrink
             // floor must leave room for its own border too.
@@ -2044,7 +2070,8 @@ fn layout_container(
     force_height: bool,
     custom_insets: Option<Insets>,
 ) -> ComputedNode {
-    let style = &node.resolved;
+    let resolved = node.resolved.at_viewport(viewport_width);
+    let style = resolved.as_ref();
     let fixed = force_width && force_height && is_out_of_flow(tree, node.id);
     let geometry = view_geometry::for_node(tree, node.id);
     let scroll_area_inset = scroll_area_inset_px(node, measure);

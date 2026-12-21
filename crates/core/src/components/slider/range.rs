@@ -20,6 +20,7 @@ pub struct RangeSlider {
     min: f32,
     max: f32,
     step: f32,
+    disabled: bool,
     description: Option<Description>,
 }
 
@@ -32,6 +33,7 @@ impl RangeSlider {
             max: 100.,
             step: 1.,
             description: None,
+            disabled: false,
         }
     }
     pub fn min(mut self, min: f32) -> Self {
@@ -46,6 +48,10 @@ impl RangeSlider {
         self.step = step;
         self
     }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
     pub fn description(mut self, format: Description) -> Self {
         self.description = Some(format);
         self
@@ -55,6 +61,7 @@ impl RangeSlider {
 #[derive(Clone, PartialEq)]
 struct Parts {
     model: Model,
+    disabled: bool,
     bars: [NodeId; 3],
     handles: [NodeId; 2],
     label: String,
@@ -112,6 +119,7 @@ impl LowerToTree for RangeSlider {
         let last = tree.push_view(track, style::BAR)?;
         let parts = Parts {
             model,
+            disabled: self.disabled,
             bars: [first, middle, last],
             handles: [left, right],
             label: self.label.clone(),
@@ -124,6 +132,10 @@ impl LowerToTree for RangeSlider {
             tree.set_presentation(handle, style::thumb());
         }
         project(tree, &parts);
+        if self.disabled {
+            tree.set_opacity(root, style::DISABLED_OPACITY);
+            return Ok(root);
+        }
         let controls = vec![track, left, right];
         let outputs = parts
             .bars
@@ -182,7 +194,8 @@ fn project(tree: &mut AppTree, parts: &Parts) {
             id,
             ElementAttributes(vec![
                 ("role", "slider".into()),
-                ("tabindex", "0".into()),
+                ("tabindex", if parts.disabled { "-1" } else { "0" }.into()),
+                ("aria-disabled", parts.disabled.to_string()),
                 ("data-slot", "slider-thumb".into()),
                 ("aria-label", format!("{} {name}", parts.label)),
                 ("aria-valuemin", lower.to_string()),
@@ -209,8 +222,13 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
         ViewEvent::Drag {
             surface,
             fraction,
+            width,
             start,
-        } if binding.drag_surface == Some(surface) => parts.model.drag(fraction, start),
+        } if binding.drag_surface == Some(surface) => {
+            parts
+                .model
+                .drag(fraction, 2. * style::thumb().radius / width, start)
+        }
         ViewEvent::Key(id, key) => {
             let Some(index) = parts.handles.iter().position(|&handle| handle == id) else {
                 return false;
@@ -250,7 +268,8 @@ mod tests {
             root,
             ViewEvent::Drag {
                 surface,
-                fraction: 0.6,
+                width: 324.,
+                fraction: (18. + 0.6 * 300.) / 324.,
                 start: true
             },
             320.

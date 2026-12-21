@@ -117,29 +117,10 @@
 //! the general twin of `WgpuTheme::input_for_viewport`'s width-conditional
 //! resolution, generalized from Input to any node.
 //!
-//! Kept to the same small field set [`StateStyle`] uses for state variants
-//! — only [`ResponsiveOverride::hidden`] and
-//! [`ResponsiveOverride::flex_column`], the two properties the codebase
-//! actually gates on a breakpoint today (`hidden sm:block` on the showcase
-//! header's subtitle, `flex-col sm:flex-row` on its footer — both in
-//! `examples/showcase-common/src/lib.rs`) — rather than a full nested
-//! `ResolvedStyle`. Each field is `Option<bool>`, not a plain `bool`: a
-//! responsive variant must be able to *clear* a base utility (`sm:block`
-//! turns `hidden` back off at/above `sm:`), not just set one the way a
-//! `hover:` color swap does, so `None` ("this breakpoint doesn't mention
-//! the property") has to stay distinguishable from an explicit
-//! `Some(false)`.
-//!
-//! `mikui_layout::flex` (the one consumer of `ResolvedStyle::hidden`/
-//! `flex_column` outside a backend's own paint step) threads a
-//! `viewport_width` through its recursive layout pass and calls
-//! [`ResolvedStyle::at_viewport`] at the two sites that read either field
-//! — `is_visible` and `direction` — so hidden/visible and row/column
-//! decisions agree with whatever width the box was actually laid out
-//! against, mirroring #437's "layout and paint must agree" discipline for
-//! `Input`'s font size. `mikui-graphics`'s own paint-time `node.resolved.hidden`
-//! check in `walker.rs` resolves against the same `ctx.viewport_width`
-//! #437 already threaded through for `Input`.
+//! Breakpoints can override visibility, flex direction and numeric container
+//! width. Each property is optional so a later tier can keep an earlier value.
+//! Layout resolves these properties using the same viewport for intrinsic
+//! measurement and final placement. Graphics uses it for visibility too.
 //!
 //! `mikui-console` has no real pixel viewport (a terminal's "width" is a
 //! column count the showcase's breakpoints were never designed against),
@@ -268,10 +249,12 @@ pub const BREAKPOINT_MD_PX: f32 = 768.0;
 /// Structural override applied by an `sm:`/`md:` width-conditional variant
 /// on top of a node's base [`ResolvedStyle`] (#473) — see this module's
 /// `## sm:/md: responsive variants` doc section for why the field set is
-/// this small and why each field is `Option<bool>` rather than a plain
-/// `bool`.
+/// this small and why each field is optional.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct ResponsiveOverride {
+    /// Numeric container width in the same units as the base width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
     /// `sm:hidden` (`Some(true)`) or a visible display utility like
     /// `sm:block` (`Some(false)`) — read by `mikui_layout::flex::is_visible`
     /// and `mikui-graphics`'s own paint-time hidden check.
@@ -285,6 +268,9 @@ impl ResponsiveOverride {
     /// Apply this override's `Some` fields onto `out`, leaving any `None`
     /// field of `self` untouched on `out`.
     fn apply(&self, out: &mut ResolvedStyle) {
+        if let Some(width) = self.width {
+            out.width = Some(width);
+        }
         if let Some(hidden) = self.hidden {
             out.hidden = hidden;
         }
@@ -776,8 +762,13 @@ fn apply_responsive_variant(
     slot: &mut Option<ResponsiveOverride>,
     unknown_count: &mut u32,
 ) {
+    if let Some(width) = scale_suffix(rest, "w-") {
+        slot.get_or_insert_with(ResponsiveOverride::default).width = Some(width);
+        return;
+    }
     let delta = match rest {
         "hidden" => ResponsiveOverride {
+            width: None,
             hidden: Some(true),
             flex_column: None,
         },
@@ -789,14 +780,17 @@ fn apply_responsive_variant(
         // recognised — same "ship what's used" discipline `JUSTIFY_VALUES`
         // follows.
         "block" => ResponsiveOverride {
+            width: None,
             hidden: Some(false),
             flex_column: None,
         },
         "flex-row" => ResponsiveOverride {
+            width: None,
             hidden: None,
             flex_column: Some(false),
         },
         "flex-col" => ResponsiveOverride {
+            width: None,
             hidden: None,
             flex_column: Some(true),
         },
@@ -1214,6 +1208,7 @@ mod tests {
         assert_eq!(
             r.sm,
             Some(ResponsiveOverride {
+                width: None,
                 hidden: Some(false),
                 flex_column: None,
             })
@@ -1240,6 +1235,7 @@ mod tests {
         assert_eq!(
             r.sm,
             Some(ResponsiveOverride {
+                width: None,
                 hidden: None,
                 flex_column: Some(false),
             })
