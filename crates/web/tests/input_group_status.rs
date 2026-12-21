@@ -77,9 +77,20 @@ fn status_addon_respects_nested_button_focus() {
         .create_element_ns(Some("http://www.w3.org/2000/svg"), "svg")
         .unwrap();
     message.append_child(&icon).unwrap();
+    message.focus().unwrap();
+    for attribute in [None, Some("true"), Some("false")] {
+        if let Some(value) = attribute {
+            icon.set_attribute("contenteditable", value).unwrap();
+        }
+        let click = MouseEvent::new_with_mouse_event_init_dict("click", &options).unwrap();
+        icon.dispatch_event(&click).unwrap();
+        assert!(message.matches(":focus").unwrap());
+    }
+    message.set_content_editable("false");
     let click = MouseEvent::new_with_mouse_event_init_dict("click", &options).unwrap();
     icon.dispatch_event(&click).unwrap();
-    assert!(button.matches(":focus").unwrap());
+    assert!(get("input").matches(":focus").unwrap());
+    button.focus().unwrap();
     get("p[data-slot=input-group-addon]").click();
     assert!(get("input").matches(":focus").unwrap());
     root.remove();

@@ -450,14 +450,11 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
             };
             // Static text also gets tabindex=-1 from the generic ARIA pass.
             let interactive = "button, input, textarea, select, a[href], label, summary, [tabindex]:not([tabindex='-1']), [role=button], [role=link]";
-            // Find the editing host even for SVG icons inside rich text.
-            if target
-                .closest("[contenteditable]")
-                .ok()
-                .flatten()
-                .and_then(|host| host.dyn_into::<web_sys::HtmlElement>().ok())
-                .is_some_and(|html| html.is_content_editable())
-            {
+            // Only HTML elements expose the effective inherited editing state.
+            // Skip SVG and other foreign elements even if they carry attributes.
+            let html = std::iter::successors(Some(target.clone()), |node| node.parent_element())
+                .find_map(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+            if html.is_some_and(|element| element.is_content_editable()) {
                 return false;
             }
             match target.closest(interactive) {
