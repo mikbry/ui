@@ -251,3 +251,22 @@ provides the real input, selection, pattern matching, and paste behavior. The
 RTL example uses the shared language selector and the original translations.
 The Form example composes the pinned Card, Field, and Button recipes. Its
 352 px intrinsic card extends beyond a 320 px preview pane.
+
+## Item
+
+The eleven [Item examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/item.mdx)
+use the pinned React sources under the upstream [MIT license](LICENSE.md).
+The reference expands the Base Item recipe with the Nova utilities and uses
+logical text alignment for the English, Arabic, and Hebrew previews. Base UI's
+render prop produces real anchors with the original fragment and new-tab
+targets. The dropdown uses the shared Base Nova menu.
+
+The examples use the existing local GitHub avatars. Native images load the
+original header photos and music artwork from `assets/item/`, shared with the
+Mik/ui examples. The [Unsplash](https://unsplash.com/license) photos use lossless
+WebP encoding.
+
+- `v0-1.5-sm.webp` is the [Valeria Reverdo photo](https://images.unsplash.com/photo-1650804068570-7fb2e3dbf888).
+- `v0-1.5-lg.webp` is the [Michael Oeser photo](https://images.unsplash.com/photo-1610280777472-54133d004c8c).
+- `v0-2.0-mini.webp` is the [Cherry Laithang photo](https://images.unsplash.com/photo-1602146057681-08560aee8cde).
+- The three covers are the original Vercel avatar responses for [Midnight City Lights](https://avatar.vercel.sh/Midnight%20City%20Lights), [Coffee Shop Conversations](https://avatar.vercel.sh/Coffee%20Shop%20Conversations), and [Digital Rain](https://avatar.vercel.sh/Digital%20Rain).

@@ -1895,12 +1895,16 @@ fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), Do
     Ok(())
 }
 
-// A projected editor owns the native value and its visible output together.
+// Projected editors and container links own their child text and its semantics.
 // Ordinary leaf and list writes cannot update either half independently.
 fn check_unprojected(tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
     let mut current = Some(id);
     while let Some(node) = current {
-        if tree.binding::<EditorProjection>(node).is_some() {
+        if tree.binding::<EditorProjection>(node).is_some()
+            || tree
+                .binding::<mikui_core::headless::link::Link>(node)
+                .is_some()
+        {
             return Err(DomUpdateError::UnsupportedScope(node));
         }
         current = tree.get(node).and_then(|n| n.parent);
@@ -1923,6 +1927,9 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
         };
         if !supported
             || tree.binding::<EditorProjection>(id).is_some()
+            || tree
+                .binding::<mikui_core::headless::link::Link>(id)
+                .is_some()
             || matches!(form::role(tree, id), Some(Role::Scope(_)))
             || count > 256
             || depth > 32

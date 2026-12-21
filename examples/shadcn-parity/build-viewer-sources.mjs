@@ -138,7 +138,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -383,6 +383,68 @@ export function collectSources() {
           rust['Resend glyph'] = excerpt(fixture + 'src/viewer_empty_icons.rs', /^pub.*const REFRESH:/, /;$/);
           ref.Card = tsx('ui/card');
           ref.Button = tsx('ui/button');
+        }
+      }
+      if (component === 'item') {
+        rust['Item API and parts'] = excerpt('crates/core/src/components/item.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Item recipe'] = excerpt('crates/style/src/item.rs');
+        rust['Nested controls'] = fn('crates/core/src/components/view_input.rs', 'contains_control');
+        if (id === 'dropdown') rust['Menu recipe'] = excerpt('crates/style/src/dropdown_menu.rs');
+        ref['Reference frame'] = tsx('item-examples');
+        const glyphs = {
+          demo: ['CHEVRON_RIGHT', 'BADGE_CHECK'],
+          variant: ['INBOX'],
+          size: ['INBOX'],
+          icon: ['SHIELD_ALERT'],
+          avatar: ['PLUS'],
+          group: ['PLUS'],
+          link: ['CHEVRON_RIGHT', 'EXTERNAL_LINK'],
+          dropdown: ['CHEVRON_DOWN'],
+          rtl: ['CHEVRON_RIGHT', 'BADGE_CHECK'],
+        };
+        for (const glyph of glyphs[id] ?? []) {
+          const path = glyph === 'PLUS' ? button : glyph === 'BADGE_CHECK' ? fixture + 'src/viewer_icons.rs' : module;
+          rust[glyph] = excerpt(path, new RegExp('^(?:pub.* )?const ' + glyph + ':'), /;$/);
+        }
+        if (glyphs[id]) {
+          rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs', 'document');
+          rust['SVG wrapper'] = fn(button, 'svg_source');
+        }
+        if (['demo', 'rtl'].includes(id)) {
+          rust['Preview text'] = excerpt(module, /^struct Copy/, /^fn glyph/, -2);
+        }
+        if (['demo', 'avatar', 'icon', 'group', 'dropdown', 'rtl'].includes(id)) {
+          rust['Button API'] = buttonParts['Button API'];
+          ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
+        }
+        if (['avatar', 'group', 'dropdown'].includes(id)) {
+          rust['Portraits'] = excerpt(module, /^const SHADCN:/, /^const SONGS:/, -2);
+          rust['Avatar API'] = excerpt('crates/core/src/components/avatar.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          ref.Avatar = tsx('ui/avatar');
+        }
+        if (id === 'avatar') {
+          rust['Avatar group recipe'] = excerpt('crates/style/src/avatar.rs');
+        }
+        if (id === 'image') {
+          rust['Cover art'] = excerpt(module, /^const SONGS:/, /^\];/);
+        }
+        if (id === 'header') {
+          rust['Model photos'] = excerpt(module, /^const MODELS:/, /^\];/);
+        }
+        if (['image', 'header', 'avatar', 'group', 'dropdown'].includes(id)) {
+          rust['Image API'] = excerpt('crates/core/src/components/image.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        }
+        if (['demo', 'image', 'link', 'rtl'].includes(id)) {
+          rust['Link semantics'] = excerpt('crates/core/src/headless/link.rs');
+          rust['Retained link'] = fn('crates/core/src/components/view_input.rs', 'link_view');
+          rust['DOM navigation'] = fn('crates/web/src/render.rs', 'set_safe_href');
+          rust['Canvas navigation'] = fn('crates/web/src/canvas_links.rs', 'control_link');
+        }
+        if (id === 'dropdown') {
+          rust['Dropdown Menu'] = excerpt('crates/core/src/components/dropdown_menu.rs');
+          rust['Menu input'] = excerpt('crates/core/src/components/dropdown_menu/input.rs');
+          rust['Headless menu'] = excerpt('crates/core/src/headless/menu.rs');
+          ref.Menu = tsx('ui/dropdown-menu');
         }
       }
       if (component === 'hover-card') {

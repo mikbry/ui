@@ -30,7 +30,13 @@ pub(super) fn is_interactive(tree: &AppTree, id: NodeId) -> bool {
 
 pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
     is_interactive(tree, id)
-        && attribute_ref(tree, id, "tabindex").is_some_and(|value| value.trim() == "0")
+        && attribute_ref(tree, id, "tabindex").map_or_else(
+            || {
+                tree.binding::<mikui_core::headless::link::Link>(id)
+                    .is_some()
+            },
+            |value| value.trim() == "0",
+        )
 }
 
 /// Views are drawn before their children, while their layout entries are
@@ -387,7 +393,17 @@ pub(super) fn start(app: &Rc<RefCell<CanvasApp>>) {
         let host = app.borrow();
         let tree = host.core.tree();
         tree.nodes()
-            .filter_map(|node| Some((node.id, tree.binding::<ViewInput>(node.id)?.interval)))
+            .filter_map(|node| {
+                let input = tree.binding::<ViewInput>(node.id);
+                if input.is_none()
+                    && tree
+                        .binding::<mikui_core::headless::link::Link>(node.id)
+                        .is_none()
+                {
+                    return None;
+                }
+                Some((node.id, input.and_then(|input| input.interval)))
+            })
             .collect::<Vec<_>>()
     };
     for (id, interval) in inputs {

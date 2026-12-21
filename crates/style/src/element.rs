@@ -23,6 +23,10 @@ pub struct Surface {
     pub stroke: Option<(Paint, f32)>,
 }
 
+/// Alternate surface fill when the pointer is over the element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverFill(pub Paint);
+
 /// Independent inline edges on a joined surface, in logical order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InlineRadii {

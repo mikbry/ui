@@ -2,8 +2,60 @@
 //! The platform supplies events and the viewport width. Core chooses which
 //! events it consumes and which elements need to be updated.
 
-use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId};
+use mikui_runtime::{view_geometry::ElementAttributes, AccessRole, AppTree, NodeId};
 use std::time::Duration;
+
+/// Structural content with its own element semantics. It must not acquire
+/// a synthetic focus stop from a host's default accessibility projection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Passive;
+
+/// Block text without paragraph or heading semantics.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BlockText;
+
+pub(crate) fn contains_control(tree: &AppTree, root: NodeId) -> bool {
+    let mut pending = tree
+        .get(root)
+        .into_iter()
+        .flat_map(|node| node.children.iter().copied())
+        .collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.get(id) else { continue };
+        let semantics = mikui_runtime::tree_access_semantics(tree, node);
+        // An interactive container cannot wrap another control, even if it is disabled.
+        if matches!(
+            semantics.role,
+            AccessRole::Button
+                | AccessRole::Link
+                | AccessRole::TextField
+                | AccessRole::Textarea
+                | AccessRole::Checkbox(_)
+                | AccessRole::Slider
+                | AccessRole::ToggleButton(_)
+                | AccessRole::Radio(_)
+                | AccessRole::ComboBox
+                | AccessRole::RadioGroup
+        ) || semantics.focusable
+            || !semantics.actions.is_empty()
+            || ViewInput::interactive(tree, id)
+        {
+            return true;
+        }
+        pending.extend(node.children.iter().copied());
+    }
+    false
+}
+
+/// Let a native link own activation of a view with passive content.
+pub(crate) fn link_view(tree: &mut AppTree, root: NodeId, name: &str, href: &str, new_tab: bool) {
+    crate::headless::link::Link {
+        name: name.into(),
+        href: href.into(),
+        new_tab,
+    }
+    .bind(tree, root);
+}
 
 /// A non-interactive element that transfers a completed click to an editor.
 /// Keep its own hit identity so the initial press never starts a caret drag.
@@ -171,6 +223,12 @@ impl ViewInput {
     }
 
     pub fn interactive(tree: &AppTree, target: NodeId) -> bool {
+        if tree
+            .binding::<crate::headless::link::Link>(target)
+            .is_some()
+        {
+            return !tree.inherits_disabled(target);
+        }
         if super::overlay::routed(tree, target)
             && matches!(
                 tree.get(target).map(|n| &n.kind),

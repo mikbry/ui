@@ -209,6 +209,18 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
                 ..Default::default()
             }
         }
+        _ if matches!(node.kind, NodeKind::View(_)) => {
+            let mut view = tree
+                .presentation::<AccessSemantics>(node.id)
+                .cloned()
+                .unwrap_or_else(|| access_semantics(node));
+            if tree.inherits_disabled(node.id) && view.focusable {
+                view.disabled = true;
+                view.focusable = false;
+                view.actions.clear();
+            }
+            view
+        }
         _ => access_semantics(node),
     };
     if semantics.role != AccessRole::Generic {

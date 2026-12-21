@@ -88,6 +88,8 @@ mod viewer_input_group;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_input_otp;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_item;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -2178,6 +2180,7 @@ mod canvas_demo {
                     | "input"
                     | "input-group"
                     | "input-otp"
+                    | "item"
                     | "data-table"
                     | "command"
                     | "combobox"

@@ -44,6 +44,14 @@ pub struct MenuRecipe {
     pub danger_highlight: Surface,
 }
 impl MenuRecipe {
+    /// Reserve two lines and vertical padding for a composed menu label.
+    pub fn row_height(&self, composed: bool) -> u32 {
+        if composed {
+            self.item_height.saturating_add(14)
+        } else {
+            self.item_height
+        }
+    }
     pub fn width(&self, width: MenuWidth) -> u32 {
         self.widths[width as usize]
     }

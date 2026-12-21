@@ -124,6 +124,7 @@ impl AvatarGroupCount {
 #[derive(Default)]
 pub struct AvatarGroup {
     avatars: Vec<Avatar>,
+    compact_limit: Option<usize>,
     count: Option<AvatarGroupCount>,
     class: String,
 }
@@ -131,6 +132,13 @@ pub struct AvatarGroup {
 impl AvatarGroup {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Keep the last avatars visible on compact screens. The count, if
+    /// supplied, is independent of the number of visible portraits.
+    pub fn compact_limit(mut self, limit: usize) -> Self {
+        self.compact_limit = Some(limit);
+        self
     }
 
     pub fn avatar(mut self, avatar: Avatar) -> Self {
@@ -160,7 +168,8 @@ impl LowerToTree for AvatarGroup {
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
         let mut group =
-            View::new().class(format!("avatar-group flex items-center -space-x-2 {class}"));
+            View::new().class(format!("{} {class}", mikui_style::avatar::group().class));
+        let portraits = self.avatars.len();
         let mut size = None;
         for avatar in self.avatars.drain(..) {
             let avatar_size = avatar.size.unwrap_or_default();
@@ -170,8 +179,58 @@ impl LowerToTree for AvatarGroup {
         if let Some(count) = self.count.take() {
             group = group.child(count.view(size.unwrap_or_default()));
         }
-        group.lower_to_tree(tree, parent, registry)
+        let id = group.lower_to_tree(tree, parent, registry)?;
+        if let Some(limit) = self.compact_limit {
+            let leading = portraits.saturating_sub(limit);
+            if leading > 0 {
+                let outputs = tree.get(id).expect("just mounted").children[..leading].to_vec();
+                tree.set_binding(
+                    id,
+                    super::view_input::ViewInput {
+                        controls: Vec::new(),
+                        interactive: Vec::new(),
+                        focus: None,
+                        drag_surface: None,
+                        swipe_surface: None,
+                        outputs,
+                        interval: None,
+                        projected_width: None,
+                        observe_children: id,
+                        projected_children: Vec::new(),
+                        handle: resize_group,
+                    },
+                );
+            }
+        }
+        Ok(id)
     }
+}
+
+fn resize_group(
+    tree: &mut AppTree,
+    id: NodeId,
+    event: super::view_input::ViewEvent<'_>,
+    width: f32,
+) -> bool {
+    if !matches!(event, super::view_input::ViewEvent::Resize) {
+        return false;
+    }
+    let Some(input) = tree.binding::<super::view_input::ViewInput>(id) else {
+        return false;
+    };
+    for portrait in input.outputs.clone() {
+        if tree
+            .get(portrait)
+            .is_some_and(|node| node.parent == Some(id))
+        {
+            super::view::set_visible(
+                tree,
+                portrait,
+                width >= mikui_style::avatar::group().expand_at,
+            );
+        }
+    }
+    true
 }
 
 fn avatar_class(size: AvatarSize, extra: &str) -> String {

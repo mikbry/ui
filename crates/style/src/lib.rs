@@ -41,6 +41,7 @@
 
 pub mod accordion;
 pub mod alert;
+pub mod avatar;
 pub mod badge;
 pub mod button;
 mod card;
@@ -58,6 +59,7 @@ pub mod field;
 pub mod hover_card;
 pub mod input_group;
 pub mod input_otp;
+pub mod item;
 mod material;
 pub mod recipe;
 pub mod slider;

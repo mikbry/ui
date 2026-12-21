@@ -46,7 +46,14 @@ pub(super) fn dashed_border(
 
 pub(super) fn surface(el: &Element, style: &Surface) -> Result<(), JsValue> {
     let css = el.unchecked_ref::<HtmlElement>().style();
-    css.set_property("background", &paint(style.fill))?;
+    if el.has_attribute("data-mikui-hover-fill") {
+        css.set_property(
+            "background",
+            &format!("var(--mikui-active-fill, {})", paint(style.fill)),
+        )?;
+    } else {
+        css.set_property("background", &paint(style.fill))?;
+    }
     if let Some((color, width)) = style.stroke {
         css.set_property(
             "box-shadow",

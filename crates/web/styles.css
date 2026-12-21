@@ -268,6 +268,12 @@
     opacity: 0.5;
   }
 
+  :where(a[data-mikui-hover-fill]) { color: inherit; text-decoration: none; }
+  :where([data-mikui-hover-fill]) { --mikui-active-fill: initial; }
+  :where([data-mikui-hover-fill]:hover:not([aria-disabled="true"])) {
+    --mikui-active-fill: var(--mikui-hover-fill);
+  }
+
   :where([data-mikui-view-width]) {
     width: var(--mikui-view-width);
   }
@@ -1810,8 +1816,8 @@
     overflow-wrap: anywhere;
   }
   :where(.mikui-item[data-size="sm"]) { padding-block: .75rem; gap: .625rem; }
-  :where(.mikui-item[data-variant="outline"]) { border-color: var(--border, oklch(0.922 0 0)); }
-  :where(.mikui-item[data-variant="muted"]) {
+  :where(.mikui-item[data-variant="outline"]:not([data-mikui-hover-fill])) { border-color: var(--border, oklch(0.922 0 0)); }
+  :where(.mikui-item[data-variant="muted"]:not([data-mikui-hover-fill])) {
     background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
   }
   :where(.mikui-item.flex-col) { align-items: stretch; }
@@ -1848,7 +1854,7 @@
     overflow: hidden;
   }
   :where(.mikui-item-actions) { flex-wrap: wrap; align-items: center; gap: .5rem; }
-  :where(.mikui-item-actions button.btn) { min-height: 2rem; padding-inline: .75rem; }
+  :where(.mikui-item-actions button.btn:not([data-size])) { min-height: 2rem; padding-inline: .75rem; }
   :where(.mikui-item-actions button:focus-visible) {
     outline: 2px solid var(--ring, oklch(0.708 0 0));
     outline-offset: 2px;
@@ -2492,7 +2498,7 @@
   :where(.avatar-badge-monochrome) { filter: grayscale(1); }
   :where([data-slot="avatar-group"]) { display: inline-flex; align-items: center; }
   :where([data-slot="avatar-group"] > .avatar-shaped) { box-shadow: 0 0 0 2px var(--background, oklch(1 0 0)); }
-  :where([data-slot="avatar-group"] > .avatar-shaped + .avatar-shaped) { margin-inline-start: -.5rem; }
+  :where([data-slot="avatar-group"] > .avatar-shaped:not([hidden]) + .avatar-shaped) { margin-inline-start: -.5rem; }
   :where(.btn[data-size]:has(> [data-slot="avatar"])) {
     min-inline-size: var(--mikui-button-avatar-size, var(--button-height));
     min-block-size: var(--mikui-button-avatar-size, var(--button-height));

@@ -58,7 +58,6 @@ pub(crate) mod element_presentation;
 pub(crate) mod file_input;
 mod hover_card;
 pub(crate) mod icon;
-mod item;
 mod live_view;
 mod menubar;
 mod overlay;
@@ -509,7 +508,9 @@ fn render_node(
                     _ => None,
                 });
             let form_role = mikui_core::headless::form::role(tree, id);
+            let link = tree.binding::<mikui_core::headless::link::Link>(id);
             let tag = match tree.field_slot(node.id) {
+                _ if link.is_some() => "a",
                 _ if matches!(form_role, Some(mikui_core::headless::form::Role::Scope(_))) => {
                     "form"
                 }
@@ -524,6 +525,21 @@ fn render_node(
                 _ => breadcrumb.map_or("div", |(tag, _)| tag),
             };
             let el = document.create_element(tag)?;
+            if let Some(link) = link {
+                let anchor = el
+                    .dyn_ref::<web_sys::HtmlAnchorElement>()
+                    .expect("created anchor");
+                anchor.set_attribute("aria-label", &link.name)?;
+                if tree.inherits_disabled(id) {
+                    anchor.set_attribute("aria-disabled", "true")?;
+                } else {
+                    set_safe_href(anchor, &link.href)?;
+                }
+                if link.new_tab {
+                    anchor.set_target("_blank");
+                    anchor.set_rel("noopener noreferrer");
+                }
+            }
             if let Some(mikui_core::headless::form::Role::Scope(action)) = form_role {
                 let owner = Rc::clone(owner);
                 let submit = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -543,6 +559,11 @@ fn render_node(
                     }
                 }) as Box<dyn Fn(_)>);
                 windowed::listen_for_element(&el, &el, "submit", false, submit)?;
+            }
+            if let Some(hover) = tree.presentation::<mikui_style::element::HoverFill>(id) {
+                el.set_attribute("data-mikui-hover-fill", "")?;
+                table_element_style(&el)?
+                    .set_property("--mikui-hover-fill", &element_presentation::paint(hover.0))?;
             }
             if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
                 element_presentation::surface(&el, surface)?;
@@ -760,7 +781,12 @@ fn render_node(
                 {
                     "li"
                 }
-                _ if node.class.raw().starts_with("mikui-item-title ") => "div",
+                _ if tree
+                    .presentation::<mikui_core::components::view_input::BlockText>(id)
+                    .is_some() =>
+                {
+                    "div"
+                }
                 _ => match t.variant {
                     TextVariant::Heading1 => "h1",
                     TextVariant::Heading2 => "h2",
@@ -1364,7 +1390,11 @@ fn render_node(
             }
         }
     }
-    if !item::project(tree, node, &element)? && apply_generic_aria {
+    if apply_generic_aria
+        && tree
+            .presentation::<mikui_core::components::view_input::Passive>(id)
+            .is_none()
+    {
         apply_aria_attributes(tree, &element, node)?;
     }
     if class_has_token(node.class.raw(), "command-panel") {
@@ -2113,7 +2143,12 @@ fn apply_aria_attributes(
     if matches!(&node.kind, NodeKind::Text(t) if t.variant.heading_level().is_some()) {
         return Ok(());
     }
-    if element.tag_name() == "A" && matches!(&node.kind, NodeKind::Button(_)) {
+    if element.tag_name() == "A"
+        && (matches!(&node.kind, NodeKind::Button(_))
+            || tree
+                .binding::<mikui_core::headless::link::Link>(node.id)
+                .is_some())
+    {
         // Keep the native link role and Tab behavior of the anchor.
         if let NodeKind::Button(button) = &node.kind {
             if let Some(name) = button

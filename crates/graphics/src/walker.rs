@@ -4500,7 +4500,10 @@ fn render_view(
                 stroke: None,
             });
         }
-        let fill = preformatted::color(surface.fill, ctx.theme);
+        let hover = tree
+            .presentation::<mikui_style::element::HoverFill>(node.id)
+            .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id));
+        let fill = preformatted::color(hover.map_or(surface.fill, |value| value.0), ctx.theme);
         ctx.scene.quad(Quad {
             rect,
             fill: crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space),

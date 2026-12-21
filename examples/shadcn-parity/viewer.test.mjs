@@ -282,3 +282,28 @@ test('Input OTP sources expose joined slots, editing and example composition', (
     assert.ok(rust.Recipe && rust['DOM editor'] && rust['WebGPU editor']);
   }
 });
+
+test('Item source exposes the real recipes, retained links, assets and dropdown menu', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_item.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation|on_press)\(|mikui_style::|set_property\(/);
+  const rows = readJson('./viewer-item-rows.json');
+  assert.equal(rows.length, 11);
+  for (const {id} of rows) {
+    const {rust, ref} = examples['item/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/item-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/item.tsx'));
+    assert.ok(sources[rust['Item recipe']].path.endsWith('/style/src/item.rs'));
+    if (['demo', 'image', 'link', 'rtl'].includes(id)) {
+      assert.match(sources[rust['Retained link']].code, /Link/);
+      assert.match(sources[rust['Canvas navigation']].code, /control_link/);
+    }
+  }
+  const avatar = examples['item/avatar'].rust;
+  assert.match(sources[avatar['Avatar group recipe']].code, /expand_at/);
+  const header = examples['item/header'].rust;
+  assert.equal((sources[header['Model photos']].code.match(/\.webp"/g) ?? []).length, 3);
+  const dropdown = examples['item/dropdown'].rust;
+  assert.match(sources[dropdown.Example].code, /MenuEntry::new\(name\)\.content\(/);
+  assert.match(sources[dropdown['Dropdown Menu']].code, /pub fn content\(/);
+});

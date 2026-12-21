@@ -66,6 +66,7 @@ pub struct MenuEntry {
     danger: bool,
     shortcut: Option<String>,
     icon: Option<Icon>,
+    content: Option<Box<dyn Component>>,
     children: Vec<Self>,
     width: MenuWidth,
     action: Option<Rc<dyn Fn()>>,
@@ -84,6 +85,7 @@ impl MenuEntry {
             danger: false,
             shortcut: None,
             icon: None,
+            content: None,
             children: vec![],
             width: MenuWidth::Default,
             action: None,
@@ -101,6 +103,13 @@ impl MenuEntry {
             part: Part::Separator,
             ..Self::new("")
         }
+    }
+    /// Replace the visual label with passive, two-line content. The entry
+    /// keeps its label for accessible naming and typeahead, and owns focus.
+    /// Content with nested controls falls back to the original label.
+    pub fn content(mut self, content: impl Component + 'static) -> Self {
+        self.content = Some(Box::new(content));
+        self
     }
     pub fn shortcut(mut self, value: impl Into<String>) -> Self {
         self.shortcut = Some(value.into());
@@ -305,13 +314,14 @@ impl Build<'_> {
                     height += style.label_height;
                 }
                 Part::Item => {
-                    let row = self.row(viewport, entry)?;
+                    let row_height = style.row_height(entry.content.is_some());
+                    let row = self.row(viewport, entry, row_height)?;
                     overlay::bind_route(self.tree, row.control, root, input::handle);
                     outputs.push(row.control);
                     outputs.extend(row.mark);
                     rows.push(row);
                     items.push(entry.item.clone());
-                    height += style.item_height;
+                    height += row_height;
                 }
             }
         }
@@ -354,7 +364,12 @@ impl Build<'_> {
             },
         );
     }
-    fn row(&mut self, panel: NodeId, entry: &mut MenuEntry) -> Result<Row, ClassParseError> {
+    fn row(
+        &mut self,
+        panel: NodeId,
+        entry: &mut MenuEntry,
+        height: u32,
+    ) -> Result<Row, ClassParseError> {
         let style = self.recipe;
         let branch = if entry.item.kind == Kind::Branch {
             Some(self.tree.push_view(panel, style.branch)?)
@@ -362,7 +377,7 @@ impl Build<'_> {
             None
         };
         let control = self.tree.push_view(branch.unwrap_or(panel), style.row)?;
-        self.box_size(control, style.item_height, style.inline_padding);
+        self.box_size(control, height, style.inline_padding);
         if let Some(icon) = entry.icon.take() {
             let icon = if entry.danger {
                 icon.role(mikui_runtime::ColorRole::Destructive)
@@ -387,8 +402,21 @@ impl Build<'_> {
         } else {
             style.action
         };
-        self.tree
-            .push_text(label, &entry.item.label, TextVariant::Body, class)?;
+        let composed = if let Some(content) = &mut entry.content {
+            let child = self.registry.lower(&mut **content, self.tree, label)?;
+            if super::view_input::contains_control(self.tree, label) {
+                self.tree.remove_node(child);
+                false
+            } else {
+                true
+            }
+        } else {
+            false
+        };
+        if !composed {
+            self.tree
+                .push_text(label, &entry.item.label, TextVariant::Body, class)?;
+        }
         if let Some(key) = &entry.shortcut {
             self.tree
                 .push_text(control, key, TextVariant::Body, style.shortcut)?;

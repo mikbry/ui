@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the Drawer, Dropdown Menu, Empty, Field and Hover Card increments. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through Item. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -52,6 +52,14 @@ Move the concrete group recipe in `crates/style/src/input_group.rs` to Kit along
 The [10 documented rows](viewer-input-otp-rows.json) use a single editing element. Keep pattern acceptance, selection, editing and completion in `crates/core/src/headless/input_otp.rs`. Move the projected slot, group, separator and caption composition in `crates/core/src/components/input_otp/slots.rs` to Basic. Move `crates/style/src/input_otp.rs` to Kit. Preserve the ordinary inline corner and outline values in Style. The existing branded calls listed above are unchanged.
 
 The browser uses `crates/web/src/render/live_view.rs` for native selection and composition events. WebGPU uses the same Core projections through `crates/web/src/canvas.rs`. Preserve the callback boundary after the tree borrow. The limited retained DOM API cannot insert a projected editor or patch its input and visible output independently. The older constructor without slot options still serves callers using the original custom node in Graphics, Console and Web. Migrate those callers only after those hosts can refresh the shared outputs and deliver callbacks. Keep the old standalone fixture and the one-time-code autocomplete semantics covered.
+
+## Item and composed menu entries
+
+Keep link behavior in `crates/core/src/headless/link.rs`. Keep named parts, passive content validation, link binding and responsive group visibility in `crates/core/src/components/{item,view_input,avatar,dropdown_menu}.rs`. These are the shared building blocks for Basic. Preserve native anchor navigation and hit order when moving the Web projections. The runtime reads generic element semantics and stores no Item state.
+
+Move the Item, portrait group and menu recipes from `crates/style/src/{item,avatar,dropdown_menu}.rs` into Kit during extraction. Keep hover paint and surfaces neutral. The Web adapter no longer dispatches on Item class names for semantics. Retire fallback rules in `crates/web/styles.css` and the Console checks for `mikui-item` and `mikui-item-title` in `crates/console/src/components.rs` once they consume shared parts. The seven viewer files listed under Design selection still contain 17 direct branded method calls. Item adds none.
+
+Preserve the [11 Item IDs](viewer-item-rows.json) and use [the Chrome script](verify-item.mjs) plus `node examples/dialog-dom/check.mjs --item` for responsive wrapping, focus and native links. Keep the local image attribution and upstream source in the reference.
 
 ## Stable comparison inputs
 

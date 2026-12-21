@@ -1,0 +1,13 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 344},
+  {"id": "variant", "label": "Variant", "frame": "center", "height": 408},
+  {"id": "size", "label": "Size", "frame": "center", "height": 408},
+  {"id": "icon", "label": "Icon", "frame": "center", "height": 344},
+  {"id": "avatar", "label": "Avatar", "frame": "center", "height": 344},
+  {"id": "image", "label": "Image", "frame": "center", "height": 344},
+  {"id": "group", "label": "Group", "frame": "center", "height": 408},
+  {"id": "header", "label": "Header", "frame": "center", "height": 408},
+  {"id": "link", "label": "Link", "frame": "center", "height": 344},
+  {"id": "dropdown", "label": "Dropdown", "frame": "center", "height": 344},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 344}
+]

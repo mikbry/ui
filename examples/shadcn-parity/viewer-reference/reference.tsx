@@ -61,6 +61,8 @@ import { inputGroupExamples } from "./input-group-examples"
 import inputGroupRows from "../viewer-input-group-rows.json"
 import { inputOtpExamples } from "./input-otp-examples"
 import inputOtpRows from "../viewer-input-otp-rows.json"
+import { itemExamples } from "./item-examples"
+import itemRows from "../viewer-item-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -247,6 +249,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["input", { rows: inputRows, examples: inputExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["input-group", { rows: inputGroupRows, examples: inputGroupExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["input-otp", { rows: inputOtpRows, examples: inputOtpExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["item", { rows: itemRows, examples: itemExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -297,7 +300,7 @@ const component = documented.has(requested) || previews.has(requested) ? request
 const rows = documented.get(component)
 const root = document.querySelector<HTMLElement>("[data-viewer-content]")!
 document.documentElement.dataset.component = component
-if (rows) root.dataset.rowLayout = ["button", "empty", "hover-card", "input", "input-group", "input-otp"].includes(component) ? "center" : "start"
+if (rows) root.dataset.rowLayout = ["button", "empty", "hover-card", "input", "input-group", "input-otp", "item"].includes(component) ? "center" : "start"
 if (component === "chart") document.body.classList.add("theme-blue")
 if (component === "attachment" || component === "bubble" || component === "code-block" || component === "drawer") {
   document.body.classList.add("theme-blue")

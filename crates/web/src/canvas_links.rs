@@ -35,6 +35,15 @@ pub(super) struct Link<'a> {
 
 pub(super) fn control_link(tree: &AppTree, id: NodeId) -> Option<Link<'_>> {
     match &tree.get(id)?.kind {
+        NodeKind::View(_) => {
+            let link = tree.binding::<mikui_core::headless::link::Link>(id)?;
+            Some(Link {
+                href: &link.href,
+                name: &link.name,
+                new_tab: link.new_tab,
+                disabled: tree.inherits_disabled(id),
+            })
+        }
         NodeKind::Button(button) => {
             let details = button.details.as_ref()?;
             Some(Link {
