@@ -207,12 +207,10 @@ impl Collapsible {
         layout: Box<dyn Component>,
         class: &str,
     ) -> Result<NodeId, ClassParseError> {
-        let appearance = match (self.highlight_open, self.open) {
-            (true, true) => "collapsible-highlight collapsible-highlight-open",
-            (true, false) => "collapsible-highlight",
-            _ => "",
-        };
-        let root = tree.push_view(parent, format!("collapsible-composed {appearance} {class}"))?;
+        let root = tree.push_view(
+            parent,
+            mikui_style::collapsible::collapsible(self.highlight_open, self.open, class),
+        )?;
         registry.lower_boxed(layout, &mut self.retired.scope(tree), root)?;
         let mut pending = tree.get(root).expect("new disclosure").children.clone();
         let mut trigger = None;
@@ -254,6 +252,7 @@ impl Collapsible {
             props["panel"] = serde_json::json!(panel);
             if self.highlight_open {
                 props["highlight_root"] = serde_json::json!(root);
+                props["base_class"] = serde_json::json!(class);
             }
             props["on_toggle_action"] = serde_json::json!(action);
             tree.set_custom_props(trigger, &props);

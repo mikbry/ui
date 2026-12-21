@@ -1,4 +1,4 @@
-//! Renderer-independent code, token roles, wrapped lines and scroll limits.
+//! Source, syntax roles and transitions for a code display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineVariant {
     #[default]
@@ -119,146 +119,82 @@ pub struct CodeContent {
     pub title: String,
     pub lines: Vec<CodeLine>,
     pub first: Option<usize>,
-    pub small: bool,
-    pub destructive: bool,
     pub wrap: bool,
     pub copy: Option<String>,
-    pub actions: Vec<CodeAction>,
-    pub max_height: Option<usize>,
-    pub expanded_height: Option<usize>,
     pub expanded: bool,
-    pub scroll: [usize; 2],
     pub revealed: Option<usize>,
 }
 
-pub struct CodeMetrics {
-    pub header: f32,
-    pub padding: f32,
-    pub gutter: f32,
-    pub line_height: f32,
-    pub cell: f32,
-    pub font_size: f32,
-    pub body: f32,
-    pub height: f32,
-    pub columns: usize,
-    pub overflow: [usize; 2],
-}
-
 impl CodeContent {
-    pub fn metrics(&self, width: f32) -> CodeMetrics {
-        let padding = if self.small { 12.0 } else { 16.0 };
-        let font_size = if self.small { 12.0 } else { 14.0 };
-        let cell = font_size * 0.60;
-        let line_height = font_size * 1.625;
-        let header = if self.title.is_empty() {
-            0.0
-        } else {
-            padding * 0.5 + 20.0
-        };
-        let expandable = self.actions.contains(&CodeAction::Expand);
-        let footer = if expandable {
-            24.0 + padding / 2.0
-        } else {
-            0.0
-        };
-        let gutter = self.first.map_or(0.0, |first| {
-            (first
-                .saturating_add(self.lines.len())
-                .to_string()
-                .len()
-                .max(3) as f32
-                + 2.0)
-                * cell
-        });
-        let viewport = (width - 2.0 * padding - gutter).max(cell);
-        let columns = if self.wrap {
-            (viewport / cell).floor() as usize
-        } else {
-            usize::MAX
-        };
-        let mut rows = 0;
-        let mut longest = 0;
-        let mut remaining = self.revealed.unwrap_or(usize::MAX);
-        for line in &self.lines {
-            if remaining == 0 {
-                break;
-            }
-            let count = line
-                .spans
-                .iter()
-                .map(|(_, s)| s.chars().count())
-                .sum::<usize>()
-                .min(remaining);
-            longest = longest.max(count);
-            rows += count.max(1).div_ceil(columns);
-            remaining = remaining.saturating_sub(count + 1);
-        }
-        let natural = line_height * rows.max(1) as f32;
-        let limit = if self.expanded {
-            self.expanded_height
-        } else {
-            self.max_height
-        };
-        let body = limit.map_or(natural, |h| {
-            natural.min((h as f32 - 2.0 * padding).max(line_height))
-        });
-        let overflow = [
-            if self.wrap {
-                0
-            } else {
-                (longest as f32 * cell - viewport).ceil() as usize
-            },
-            if expandable && !self.expanded {
-                0
-            } else {
-                (natural - body).ceil() as usize
-            },
-        ];
-        CodeMetrics {
-            header,
-            padding,
-            gutter,
-            line_height,
-            cell,
-            font_size,
-            body,
-            height: header + body + footer + 2.0 * padding,
-            columns,
-            overflow,
+    pub fn source(&self) -> String {
+        self.lines
+            .iter()
+            .map(CodeLine::text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub fn value(&self) -> String {
+        self.copy.clone().unwrap_or_else(|| self.source())
+    }
+
+    pub fn activate(&mut self, action: CodeAction) {
+        match action {
+            CodeAction::Wrap => self.wrap = !self.wrap,
+            CodeAction::Expand => self.expanded = !self.expanded,
+            CodeAction::Replay => self.revealed = Some(0),
+            CodeAction::Copy | CodeAction::Download => {}
         }
     }
-    pub fn value(&self) -> String {
-        self.copy.clone().unwrap_or_else(|| {
-            self.lines
-                .iter()
-                .map(CodeLine::text)
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
+
+    pub fn advance(&mut self, step: usize) -> bool {
+        let Some(visible) = self.revealed else {
+            return false;
+        };
+        let next = visible.saturating_add(step);
+        let full = self
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|(_, text)| text.chars().count())
+                    .sum::<usize>()
+                    + 1
+            })
+            .sum::<usize>();
+        self.revealed = (next < full).then_some(next);
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn tokenization_preserves_input_and_strips_only_ansi_styling() {
-        let text = "if (n) return \"✔\\\"\"; // a < b";
-        assert_eq!(CodeLine::parse(text, "ts").text(), text);
+        let source = "if (n) return \"✔\\\"\"; // a < b";
+        assert_eq!(CodeLine::parse(source, "ts").text(), source);
         let result = CodeLine::parse("\x1b[31mfailed\x1b[0m", "ansi");
         assert_eq!(result.spans, [(Tone::Error, "failed".to_owned())]);
     }
+
     #[test]
-    fn wrapping_changes_height_and_scroll_limits() {
-        let mut value = CodeContent {
-            lines: vec![CodeLine::parse(&"x".repeat(80), "")],
+    fn replay_and_view_changes_preserve_the_source() {
+        let mut content = CodeContent {
+            lines: vec![CodeLine::parse("one", "text")],
             ..Default::default()
         };
-        let narrow = value.metrics(160.0);
-        assert!(narrow.overflow[0] > 0);
-        value.wrap = true;
-        let wrapped = value.metrics(160.0);
-        assert!(wrapped.body > narrow.body);
-        assert_eq!(wrapped.overflow, [0, 0]);
+        content.activate(CodeAction::Wrap);
+        content.activate(CodeAction::Expand);
+        content.activate(CodeAction::Replay);
+        assert!(content.wrap && content.expanded);
+        assert_eq!(content.revealed, Some(0));
+        assert!(content.advance(2));
+        assert_eq!(content.revealed, Some(2));
+        assert!(content.advance(2));
+        assert_eq!(content.revealed, None);
+        assert_eq!(content.value(), "one");
     }
 }

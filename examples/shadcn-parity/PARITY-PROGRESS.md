@@ -16,6 +16,14 @@ VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
 
 Open `/tmp/parity-viewer/coverage.json` for the latest per-page renderer status and missing example names. A passing load and matching source order only establish that an example is present. Verify behavior, visual differences, narrow layouts, theme switching and keyboard navigation before closing a gap. Keep the original capture fixture, computed-style comparisons and WebGPU smoke tests passing.
 
+## Architecture and review
+
+Read [ADR 0018](../../docs/architecture/0018-vocabulary-and-layers.md) and [ADR 0014](../../docs/architecture/0014-mkui-layout-backend-neutral-flex-engine.md) before adding a page. Keep headless transitions and semantics in core, put each recipe in `mikui-style`, and lower named parts to ordinary elements. Runtime handles node lifetimes, local bindings and element properties. It must remain independent of the components using those bindings. Check both the recipe and the behavior in the source inspector. Keep layout independent of core and style. Avoid adding renderer dispatch by component name.
+
+The first independent review of #1280 requested changes. The sidebar intentionally follows the newer requirement for alphabetical upstream pages with Button Group inside Button. Added coverage for hidden Collapsible labels and native focus in both stacked and wide layouts. Verify the complete inventory before requesting final approval.
+
+Carousel, Code Block and Data Table now keep their models in core. Carousel still has browser input and timer adapters. Code Block uses an in-flow header for untitled actions. Clipboard and download commands are connected in the browser. Native and console command support needs separate verification. Continue checking other components for direct renderer decisions before moving on.
+
 ## Current batch
 
 The 24 pages from Accordion through Direction have 194 row descriptors. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.

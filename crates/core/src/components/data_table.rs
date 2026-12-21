@@ -4,13 +4,45 @@ use super::{
     Button, ButtonSize, Component, LowerToTree, LoweringRegistry, Table, TableRow, Text, TextField,
     View,
 };
+pub use crate::headless::TableAction;
 use crate::headless::{ButtonVariant, DataTable, DataTableRow};
-pub use mikui_runtime::data_table::{TableAction, TableController};
-use mikui_runtime::{
-    data_table::{Row, TableBinding},
-    AppTree, ClassParseError, NodeId, NodeKind,
-};
-use std::collections::HashSet;
+use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
+use mikui_style::data_table::data_table;
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableController(Rc<RefCell<Vec<TableAction>>>);
+
+impl TableController {
+    pub fn request(&self, action: TableAction) {
+        self.0.borrow_mut().push(action);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub node: NodeId,
+    pub key: String,
+    pub identity: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableBinding {
+    pub controller: TableController,
+    pub table: NodeId,
+    pub body: NodeId,
+    pub model: DataTable<Row>,
+    pub filter: NodeId,
+    pub summary: NodeId,
+    pub summary_format: String,
+    pub empty: NodeId,
+    pub previous: NodeId,
+    pub next: NodeId,
+}
+
+pub fn binding(tree: &AppTree, root: NodeId) -> Option<&TableBinding> {
+    tree.binding(root)
+}
 
 impl DataTableRow for Row {
     fn id(&self) -> &str {
@@ -42,11 +74,11 @@ impl DataTableView {
     ) -> Self {
         Self {
             controls: View::new()
-                .class("w-full flex items-center gap-2 py-4")
+                .class(data_table().controls)
                 .child(query)
                 .child(columns),
             table: Table::new()
-                .class("border rounded-lg")
+                .class(data_table().table)
                 .header(header.padded()),
             source: Vec::new(),
             controller,
@@ -68,8 +100,13 @@ impl DataTableView {
         self.page_size = count.max(1);
         self
     }
+    /// Add a row with a stable identity. Empty or duplicate IDs are ignored.
     pub fn row(mut self, identity: &str, key: &str, row: TableRow) -> Self {
-        self.source.push((identity.into(), key.into()));
+        let identity = identity.to_owned();
+        if identity.is_empty() || self.source.iter().any(|(id, _)| id == &identity) {
+            return self;
+        }
+        self.source.push((identity, key.into()));
         self.table = self.table.row(row.padded());
         self
     }
@@ -83,10 +120,10 @@ impl LowerToTree for DataTableView {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let root = tree.push_view(parent, "w-full flex flex-col")?;
+        let root = tree.push_view(parent, data_table().root)?;
         let controls = self.controls.lower_to_tree(tree, root, registry)?;
         let filter = tree.get(controls).unwrap().children[0];
-        let frame = tree.push_view(root, "w-full overflow-x-auto")?;
+        let frame = tree.push_view(root, data_table().viewport)?;
         let table = self.table.lower_to_tree(tree, frame, registry)?;
         let body = tree
             .get(table)
@@ -106,11 +143,11 @@ impl LowerToTree for DataTableView {
             })
             .collect();
         let empty = Text::new(&self.empty)
-            .class("w-full text-center py-4 text-sm")
+            .class(data_table().empty)
             .lower_to_tree(tree, root, registry)?;
-        let footer = tree.push_view(root, "w-full flex items-center gap-2 py-4")?;
+        let footer = tree.push_view(root, data_table().controls)?;
         let summary = Text::new("")
-            .class("flex-1 text-sm text-muted-foreground")
+            .class(data_table().summary)
             .lower_to_tree(tree, footer, registry)?;
         let page = |text: &str, action| {
             let controller = self.controller.clone();
@@ -122,25 +159,25 @@ impl LowerToTree for DataTableView {
         let previous =
             page(&self.previous, TableAction::Previous).lower_to_tree(tree, footer, registry)?;
         let next = page(&self.next, TableAction::Next).lower_to_tree(tree, footer, registry)?;
-        tree.set_data_table(
+        tree.set_binding(
             root,
             TableBinding {
                 controller: self.controller.clone(),
                 table,
                 body,
-                rows,
+                model: DataTable::new(rows, self.page_size)
+                    .expect("row identities and page size checked by builder"),
                 filter,
                 summary,
                 summary_format: self.summary.clone(),
                 empty,
                 previous,
                 next,
-                page: 1,
-                page_size: self.page_size,
-                ascending: None,
-                query: String::new(),
-                hidden: Vec::new(),
             },
+        );
+        tree.set_binding(
+            root,
+            super::ViewUpdate::new(sync, vec![table, empty, summary, previous, next]),
         );
         sync(tree, root);
         Ok(root)
@@ -172,52 +209,37 @@ fn disable(tree: &mut AppTree, id: NodeId, disabled: bool) {
 
 /// Apply pending changes before layout, preserving selection across filters.
 pub fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
-    let mut binding = tree.data_table(root)?.clone();
+    let mut binding = binding(tree, root)?.clone();
     let NodeKind::TextField(query) = &tree.get(binding.filter)?.kind else {
         return None;
     };
-    if binding.query != query.value {
-        binding.page = 1;
-        binding.query.clone_from(&query.value);
+    let model = &mut binding.model;
+    // Capture changes on the page the user actually edited before switching
+    // pages. The model retains the selection when a row is filtered out.
+    let checks = model
+        .visible()
+        .map(|row| {
+            (
+                row.identity.clone(),
+                super::checkbox::table_row_selected(tree, row.node),
+            )
+        })
+        .collect::<Vec<_>>();
+    for (identity, selected) in checks {
+        model.set_selected(&identity, selected);
     }
-    match binding.controller.take() {
-        Some(TableAction::Sort) => {
-            binding.ascending = Some(binding.ascending != Some(true));
-            binding.page = 1;
-        }
-        Some(TableAction::Previous) => binding.page = binding.page.saturating_sub(1).max(1),
-        Some(TableAction::Next) => binding.page = binding.page.saturating_add(1),
-        Some(TableAction::Column(index, shown)) => {
-            binding.hidden.retain(|&i| i != index);
-            if !shown {
-                binding.hidden.push(index);
-            }
-        }
-        None => {}
-    }
-    let mut model = DataTable::new(binding.rows.clone(), binding.page_size)?;
-    model.set_filter(&binding.query);
-    if let Some(ascending) = binding.ascending {
-        model.toggle_sort();
-        if !ascending {
-            model.toggle_sort();
-        }
-    }
-    model.set_page(binding.page.min(model.pages()).max(1));
-    binding.page = model.page();
-    for row in &binding.rows {
-        if super::checkbox::table_row_selected(tree, row.node) {
-            model.set_selected(&row.identity, true);
-        }
+    model.set_filter(&query.value);
+    for action in binding.controller.0.take() {
+        model.apply(action);
     }
     let visible = model.visible().map(|row| row.node).collect::<HashSet<_>>();
-    if !binding.rows.is_empty() {
+    if !model.rows().is_empty() {
         let order = model
             .visible()
             .map(|r| r.node)
             .chain(
-                binding
-                    .rows
+                model
+                    .rows()
                     .iter()
                     .map(|r| r.node)
                     .filter(|n| !visible.contains(n)),
@@ -227,10 +249,10 @@ pub fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
     }
     let header = tree.get(binding.table)?.children.first().copied()?;
     let heading = tree.get(header)?.children.first().copied()?;
-    for row in binding.rows.iter().map(|r| r.node).chain([heading]) {
+    for row in model.rows().iter().map(|r| r.node).chain([heading]) {
         hide(tree, row, row != heading && !visible.contains(&row));
         for (index, cell) in tree.get(row)?.children.clone().into_iter().enumerate() {
-            hide(tree, cell, binding.hidden.contains(&index));
+            hide(tree, cell, model.hidden_columns().contains(&index));
         }
     }
     let (selected, total) = model.filtered_counts();
@@ -240,9 +262,9 @@ pub fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
         .replace("{total}", &total.to_string());
     tree.set_text(binding.summary, &summary);
     hide(tree, binding.empty, total != 0);
-    disable(tree, binding.previous, binding.page <= 1);
-    disable(tree, binding.next, binding.page >= model.pages());
+    disable(tree, binding.previous, model.page() <= 1);
+    disable(tree, binding.next, model.page() >= model.pages());
     super::checkbox::sync_table_selection(tree, binding.table);
-    tree.set_data_table(root, binding);
+    tree.set_binding(root, binding);
     Some(())
 }

@@ -1108,7 +1108,7 @@ fn measure_node_text(
 ) -> crate::Measured {
     match tree.rich_text(id) {
         Some(rich) => measure.measure_rich_text(rich, text.variant, style, width),
-        None => measure.measure_text_node(id, text, style, width),
+        None => measure.measure_text_leaf(tree, id, text, style, width),
     }
 }
 
@@ -1639,33 +1639,6 @@ fn layout_subtree_inner(
     } else {
         avail_width
     };
-    if let Some(code) = tree.code_block(id) {
-        let width = avail_width.max(0.0);
-        let metrics = code.metrics(width);
-        let mut root = ComputedNode::leaf(Size::new(width, metrics.height));
-        let mut end = width - metrics.padding + 4.0;
-        for (&button, action) in node.children.iter().zip(&code.actions).rev() {
-            let child = layout_subtree(tree, measure, viewport_width, button, width, None);
-            let pos = if *action == mikui_runtime::code_block::CodeAction::Expand {
-                Point::new(
-                    (width - child.size.width) / 2.0,
-                    metrics.height - metrics.padding - child.size.height,
-                )
-            } else {
-                end -= child.size.width + 4.0;
-                Point::new(
-                    end,
-                    (metrics.padding + 10.0 - child.size.height / 2.0).max(0.0),
-                )
-            };
-            root.children.push((button, pos, child));
-        }
-        root.children.reverse();
-        return root;
-    }
-    if let Some(state) = tree.carousel(id) {
-        return carousel::layout(tree, measure, viewport_width, node, avail_width, state);
-    }
     if matches!(
         node.class.conversation(),
         Some(Slot::AttachmentMedia { .. })
@@ -1976,45 +1949,33 @@ fn layout_container(
     custom_insets: Option<Insets>,
 ) -> ComputedNode {
     let style = &node.resolved;
+    let geometry = view_geometry::for_node(tree, node.id);
     let scroll_area_inset = scroll_area_inset_px(node, measure);
-    let mut pad_x = padding_x_px(style) + scroll_area_inset;
+    let mut pad_x = geometry
+        .padding
+        .map_or_else(|| padding_x_px(style), |px| px as f32)
+        + scroll_area_inset;
     if node.class.conversation().is_some() {
         pad_x = pad_x.min(avail_width.max(0.0) / 2.0);
     }
     let block_padding = |explicit: Option<u32>| {
         explicit.map_or_else(
-            || padding_y_px(style),
+            || {
+                geometry
+                    .padding
+                    .map_or_else(|| padding_y_px(style), |px| px as f32)
+            },
             |value| value as f32 * TAILWIND_UNIT_PX,
         ) + scroll_area_inset
     };
     let padding_top = block_padding(style.padding_top);
     let padding_bottom = block_padding(style.padding_bottom);
     let mut insets = custom_insets.unwrap_or_default();
-    if matches!(node.kind, NodeKind::View(_)) {
-        let class = node.class.raw();
-        if class
-            .split_whitespace()
-            .any(|token| token == "accordion-bordered")
-        {
-            // Space for the enclosing hairline so item dividers meet its inner edge.
-            insets = Insets {
-                left: 1.0,
-                top: 1.0,
-                right: 1.0,
-                bottom: 1.0,
-            };
-        } else if class
-            .split_whitespace()
-            .any(|token| token == "accordion-content")
-        {
-            insets.bottom += 10.0;
-            if class
-                .split_whitespace()
-                .any(|token| token == "accordion-divider")
-            {
-                insets.bottom += 1.0;
-            }
-        }
+    if let Some(extra) = tree.presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id) {
+        insets.left += extra.inline;
+        insets.right += extra.inline;
+        insets.top += extra.top;
+        insets.bottom += extra.bottom;
     }
     let content_offset = Point::new(pad_x + insets.left, padding_top + insets.top);
     let horizontal_padding = content_offset.x + (pad_x + insets.right);
@@ -2034,7 +1995,11 @@ fn layout_container(
     } else {
         explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
     };
-    if let Some(max) = max_width_px(style) {
+    if let Some(max) = geometry
+        .max_width
+        .map(|px| px as f32)
+        .or_else(|| max_width_px(style))
+    {
         box_width = box_width.min(max);
     }
     let inner_width = (box_width - horizontal_padding).max(0.0);
@@ -2084,7 +2049,10 @@ fn layout_container(
     // `avail_height` must win outright over `explicit` instead of the
     // other way around; everything downstream (the budget this box hands
     // its own children below) then derives from that forced size too.
-    let explicit = explicit_height_px(style);
+    let explicit = geometry
+        .height
+        .map(|px| px as f32)
+        .or_else(|| explicit_height_px(style));
     let definite_target = if force_height {
         avail_height
     } else {
@@ -2137,56 +2105,68 @@ fn layout_container(
     } else {
         None
     };
-    let (mut children, mut content_height) = match dir {
-        Direction::Row => {
-            // An explicit `h-*` is a definite cross size for a *single*
-            // wrapped line — align-items (stretch or center) resolves
-            // against it instead of the content-derived line height, which
-            // is what makes `items-center` on an `h-16` row actually center
-            // within the full 64px band. Distributing an explicit height
-            // across several wrapped lines (`align-content`) is not
-            // implemented (untested by the showcase token set, which never
-            // combines `h-*` with `flex-wrap`); with more than one line
-            // this falls back to content-derived per-line heights.
-            //
-            // `force_height` (#341 round 3) is the same exception as
-            // `definite_target` above, applied here too: when
-            // `layout_column_children`'s re-resolve pass has already
-            // decided this row-direction box's own final height (e.g. a
-            // row-flex `ScrollArea.h-16` shrunk to 36px by a sibling), the
-            // forced `avail_height` must win over `explicit` for the
-            // row's own cross-axis stretch budget too — otherwise a
-            // `flex-1` child inside it stretches against the stale 64px
-            // even though the row's own box correctly shrank to 36px
-            // (`definite_target`, used below for `own_height`, already
-            // gets this right; only this children-facing override didn't).
-            let cross_override = if force_height {
-                avail_height.map(|h| (h - vertical_padding).max(0.0))
-            } else {
-                explicit.map(|h| (h - vertical_padding).max(0.0))
-            };
-            let (children, size) = layout_row_children(
-                tree,
-                measure,
-                viewport_width,
-                node,
-                inner_width,
-                cross_override,
-            );
-            (children, size.height)
-        }
-        Direction::Column => {
-            let budget = definite_target.map(|h| (h - vertical_padding).max(0.0));
-            let (children, size) = layout_column_children(
-                tree,
-                measure,
-                viewport_width,
-                node,
-                inner_width,
-                budget,
-                attachment_actions,
-            );
-            (children, size.height)
+    let (mut children, mut content_height) = if geometry.equal_children {
+        view_geometry::equal_children(
+            tree,
+            measure,
+            viewport_width,
+            node,
+            dir,
+            inner_width,
+            definite_target.map(|h| (h - vertical_padding).max(0.0)),
+        )
+    } else {
+        match dir {
+            Direction::Row => {
+                // An explicit `h-*` is a definite cross size for a *single*
+                // wrapped line — align-items (stretch or center) resolves
+                // against it instead of the content-derived line height, which
+                // is what makes `items-center` on an `h-16` row actually center
+                // within the full 64px band. Distributing an explicit height
+                // across several wrapped lines (`align-content`) is not
+                // implemented (untested by the showcase token set, which never
+                // combines `h-*` with `flex-wrap`); with more than one line
+                // this falls back to content-derived per-line heights.
+                //
+                // `force_height` (#341 round 3) is the same exception as
+                // `definite_target` above, applied here too: when
+                // `layout_column_children`'s re-resolve pass has already
+                // decided this row-direction box's own final height (e.g. a
+                // row-flex `ScrollArea.h-16` shrunk to 36px by a sibling), the
+                // forced `avail_height` must win over `explicit` for the
+                // row's own cross-axis stretch budget too — otherwise a
+                // `flex-1` child inside it stretches against the stale 64px
+                // even though the row's own box correctly shrank to 36px
+                // (`definite_target`, used below for `own_height`, already
+                // gets this right; only this children-facing override didn't).
+                let cross_override = if force_height {
+                    avail_height.map(|h| (h - vertical_padding).max(0.0))
+                } else {
+                    explicit.map(|h| (h - vertical_padding).max(0.0))
+                };
+                let (children, size) = layout_row_children(
+                    tree,
+                    measure,
+                    viewport_width,
+                    node,
+                    inner_width,
+                    cross_override,
+                );
+                (children, size.height)
+            }
+            Direction::Column => {
+                let budget = definite_target.map(|h| (h - vertical_padding).max(0.0));
+                let (children, size) = layout_column_children(
+                    tree,
+                    measure,
+                    viewport_width,
+                    node,
+                    inner_width,
+                    budget,
+                    attachment_actions,
+                );
+                (children, size.height)
+            }
         }
     };
 
@@ -3012,7 +2992,7 @@ fn plan_children(
                         child.class.conversation(),
                         Some(Slot::AttachmentMedia { .. } | Slot::AttachmentActions)
                     ),
-                flex_grow: style.flex_grow,
+                flex_grow: style.flex_grow || view_geometry::for_node(tree, id).fill,
                 mt_auto: style.mt_auto,
                 mx_auto: style.mx_auto,
             }
@@ -3168,7 +3148,9 @@ fn layout_column_children(
     overlay: Option<NodeId>,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
-    let gap = column_gap_px(style);
+    let gap = view_geometry::for_node(tree, node.id)
+        .gap
+        .map_or_else(|| column_gap_px(style), |px| px as f32);
     let align_mode = align(style);
     let mut plans = plan_children(tree, measure, viewport_width, node);
     if let Some(overlay) = overlay {
@@ -3185,8 +3167,8 @@ fn layout_column_children(
         .iter()
         .map(|p| {
             let child = tree.get(p.id).expect("visible child");
-            if tree.carousel(p.id).is_some()
-                || matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
+            if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
+                || view_geometry::for_node(tree, p.id).full_width
                 || child
                     .class
                     .raw()
@@ -3405,7 +3387,10 @@ fn layout_row_children(
     cross_override: Option<f32>,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
-    let gap = gap_px(style, Direction::Row);
+    let geometry = view_geometry::for_node(tree, node.id);
+    let gap = geometry
+        .gap
+        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
     let align_mode = align(style);
     let plans = plan_children(tree, measure, viewport_width, node);
 
@@ -3416,6 +3401,9 @@ fn layout_row_children(
     let basis: Vec<f32> = plans
         .iter()
         .map(|p| {
+            if view_geometry::for_node(tree, p.id).fill {
+                return 0.0;
+            }
             let child = tree.get(p.id).expect("visible child");
             if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
                 // Radix's wrapper has width:100%, including as a row item.
@@ -3635,5 +3623,5 @@ fn layout_row_children(
     (out, Size::new(inner_width, line_top))
 }
 
-#[path = "flex_carousel.rs"]
-mod carousel;
+#[path = "flex_view_geometry.rs"]
+mod view_geometry;

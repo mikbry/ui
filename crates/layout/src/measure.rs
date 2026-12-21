@@ -52,6 +52,18 @@ pub trait LeafMeasure {
 
     /// Measure a specific plain Text node. Backends with prepared geometry
     /// can match its node ID. Other backends use their normal text metrics.
+    fn measure_text_leaf(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        id: mikui_runtime::NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let _ = tree;
+        self.measure_text_node(id, text, style, max_width_px)
+    }
+
     fn measure_text_node(
         &self,
         _id: NodeId,

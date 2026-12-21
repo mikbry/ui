@@ -96,9 +96,8 @@ pub(super) fn paint_button(
             .details
             .as_ref()
             .and_then(|details| details.size)
-            .unwrap_or_default()
-            .metrics()
-            .icon;
+            .unwrap_or_default();
+        let size = mikui_style::button::button(size.as_str()).icon;
         let icon = super::icon::build_svg(document, size, indicator.document())?;
         icon.set_attribute("aria-hidden", "true")?;
         icon.set_attribute("data-icon", "inline-start")?;

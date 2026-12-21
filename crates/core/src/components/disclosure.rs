@@ -259,13 +259,10 @@ pub(crate) fn push_disclosure_trigger(
         props["accordion_divider"] = json!(appearance.divider);
         props["accordion_inset"] = json!(appearance.inset);
         trigger_tokens.push("accordion-trigger");
-        content_tokens.push("accordion-content w-full");
+        content_tokens.push(mikui_style::accordion::accordion(appearance.inset).panel);
         if appearance.divider {
             trigger_tokens.push("accordion-divider");
             content_tokens.push("accordion-divider");
-        }
-        if appearance.inset {
-            content_tokens.push("px-4");
         }
     }
     if !trigger.open {
@@ -346,21 +343,20 @@ pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<Action
         if props["composed"] == true {
             let panel = content_id_of(tree, id)?;
             let highlight = serde_json::from_value::<NodeId>(props["highlight_root"].clone()).ok();
+            let appearance = highlight.map(|root| {
+                (
+                    root,
+                    mikui_style::collapsible::collapsible(
+                        true,
+                        !state.open,
+                        props["base_class"].as_str().unwrap_or_default(),
+                    ),
+                )
+            });
             write_disclosure_open(tree, id, !state.open);
             set_disclosure_content_open(tree, panel, !state.open);
-            if let Some(root) = highlight {
-                if let Some(node) = tree.get(root) {
-                    let mut classes: Vec<&str> = node
-                        .class
-                        .raw()
-                        .split_whitespace()
-                        .filter(|&token| token != "collapsible-highlight-open")
-                        .collect();
-                    if !state.open {
-                        classes.push("collapsible-highlight-open");
-                    }
-                    let _ = tree.set_class(root, &classes.join(" "));
-                }
+            if let Some((root, class)) = appearance {
+                let _ = tree.set_class(root, &class);
             }
             return Some(state.on_toggle_action);
         }

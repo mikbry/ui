@@ -1310,7 +1310,9 @@ jobs:
           examples/shadcn-parity/build.sh
       - name: Verify the component sidebar and Base UI Button viewer
         env:
-          CHROME_EXTRA_ARGS: --no-sandbox --disable-gpu
+          # This check dispatches mouse hover. Headless Linux can report no
+          # pointing device, which disables the upstream hover media query.
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-gpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: |
           node --test examples/shadcn-parity/viewer.test.mjs
           node examples/shadcn-parity/verify-viewer.mjs

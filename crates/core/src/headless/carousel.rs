@@ -1,6 +1,5 @@
-//! Manual single-slide navigation. No timers, gestures or host focus management.
-//! Hosts project only the selected slide and its focusable descendants. Route
-//! keys from the navigation surface itself; descendant editing keys bypass it.
+//! Navigation, responsive selection bounds, and autoplay decisions.
+//! Hosts provide input and timer ticks and project the visible slides.
 use super::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::{event::Event, state::State};
 
@@ -35,73 +34,78 @@ pub enum CarouselEvent {
 }
 impl Event for CarouselEvent {}
 
-pub struct Carousel {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Model {
     state: CarouselState,
-    on_change: Option<Box<dyn Fn(Option<usize>)>>,
+    autoplay: Option<std::time::Duration>,
+    stopped: bool,
 }
-impl Carousel {
-    pub fn builder() -> CarouselBuilder {
-        CarouselBuilder::default()
+
+impl Model {
+    pub(crate) fn new(
+        count: usize,
+        selected: usize,
+        looping: bool,
+        orientation: CarouselOrientation,
+        disabled: bool,
+    ) -> Self {
+        Self {
+            state: CarouselState {
+                selected: (count > 0).then(|| selected.min(count - 1)),
+                slide_count: count,
+                looping,
+                orientation,
+                disabled,
+                focused: false,
+            },
+            autoplay: None,
+            stopped: false,
+        }
     }
-    /// Swap the change callback, returning the previous one. Hosts that must
-    /// notify after releasing their own state (the browser projections) take
-    /// the callback out and re-deliver its values once that state is released.
-    pub fn replace_on_change(
-        &mut self,
-        handler: Option<Box<dyn Fn(Option<usize>)>>,
-    ) -> Option<Box<dyn Fn(Option<usize>)>> {
-        std::mem::replace(&mut self.on_change, handler)
-    }
-    pub fn selected(&self) -> Option<usize> {
+
+    pub(crate) fn selected(&self) -> Option<usize> {
         self.state.selected
     }
-    pub fn slide_count(&self) -> usize {
-        self.state.slide_count
+
+    pub(crate) fn orientation(&self) -> CarouselOrientation {
+        self.state.orientation
     }
-    pub fn is_disabled(&self) -> bool {
-        self.state.disabled
+
+    pub(crate) fn set_autoplay(&mut self, delay: Option<std::time::Duration>) {
+        self.autoplay = delay;
     }
-    pub fn set_disabled(&mut self, disabled: bool) {
-        self.state.disabled = disabled;
+
+    pub(crate) fn autoplay_delay(&self) -> Option<std::time::Duration> {
+        self.autoplay
     }
-    pub fn can_next(&self) -> bool {
+
+    pub(crate) fn can_next(&self) -> bool {
         !self.state.disabled
             && self.state.selected.is_some_and(|i| {
                 self.state.slide_count > 1 && (self.state.looping || i < self.state.slide_count - 1)
             })
     }
-    pub fn can_previous(&self) -> bool {
+
+    pub(crate) fn can_previous(&self) -> bool {
         !self.state.disabled
             && self
                 .state
                 .selected
                 .is_some_and(|i| self.state.slide_count > 1 && (self.state.looping || i > 0))
     }
-    fn update(&mut self, selected: Option<usize>) {
-        if self.state.selected != selected {
-            self.state.selected = selected;
-            if let Some(handler) = &self.on_change {
-                handler(selected);
-            }
-        }
-    }
-    /// Preserve selection when possible, clamp after removal. Structural
-    /// updates also work while disabled. Notify only when selection changes.
-    pub fn set_slide_count(&mut self, count: usize) {
+
+    pub(crate) fn set_slide_count(&mut self, count: usize) {
+        self.state.selected = (count > 0).then(|| self.selected().unwrap_or(0).min(count - 1));
         self.state.slide_count = count;
-        self.update(if count == 0 {
-            None
-        } else {
-            Some(self.selected().unwrap_or(0).min(count - 1))
-        });
     }
-    /// Clamp an out-of-range request to the last slide.
-    pub fn select(&mut self, index: usize) {
+
+    pub(crate) fn select(&mut self, index: usize) {
         if !self.state.disabled && self.state.slide_count > 0 {
-            self.update(Some(index.min(self.state.slide_count - 1)));
+            self.state.selected = Some(index.min(self.state.slide_count - 1));
         }
     }
-    pub fn next(&mut self) {
+
+    pub(crate) fn next(&mut self) {
         if self.can_next() {
             let i = self.selected().unwrap();
             self.select(if i == self.state.slide_count - 1 {
@@ -111,7 +115,8 @@ impl Carousel {
             });
         }
     }
-    pub fn previous(&mut self) {
+
+    pub(crate) fn previous(&mut self) {
         if self.can_previous() {
             let i = self.selected().unwrap();
             self.select(if i == 0 {
@@ -121,13 +126,51 @@ impl Carousel {
             });
         }
     }
-    /// Recognized keys are consumed even at a clamped boundary. Tab, activation
-    /// keys and the other axis remain host-owned. Requires navigation focus.
-    pub fn navigation_key(&mut self, key: &str) -> bool {
-        if !self.is_focused() || self.state.disabled || self.selected().is_none() {
+
+    pub(crate) fn stop_autoplay(&mut self) {
+        self.stopped = true;
+    }
+
+    pub(crate) fn tick(&mut self) -> bool {
+        if self.stopped
+            || self.autoplay.is_none()
+            || self.state.slide_count < 2
+            || self.state.disabled
+        {
+            return false;
+        }
+        if self.can_next() {
+            self.next();
+        } else {
+            self.select(0);
+        }
+        true
+    }
+
+    pub(crate) fn swipe(&mut self, dx: f32, dy: f32, rtl: bool) -> bool {
+        let delta = match self.orientation() {
+            CarouselOrientation::Vertical => dy,
+            CarouselOrientation::Horizontal if rtl => -dx,
+            CarouselOrientation::Horizontal => dx,
+        };
+        if !delta.is_finite() || delta.abs() < 24.0 {
+            return false;
+        }
+        if delta < 0.0 {
+            self.next();
+        } else {
+            self.previous();
+        }
+        true
+    }
+
+    pub(crate) fn navigation_key(&mut self, key: &str, rtl: bool) -> bool {
+        if self.state.disabled || self.selected().is_none() {
             return false;
         }
         match (self.state.orientation, key) {
+            (CarouselOrientation::Horizontal, "ArrowRight") if rtl => self.previous(),
+            (CarouselOrientation::Horizontal, "ArrowLeft") if rtl => self.next(),
             (CarouselOrientation::Horizontal, "ArrowRight")
             | (CarouselOrientation::Vertical, "ArrowDown") => self.next(),
             (CarouselOrientation::Horizontal, "ArrowLeft")
@@ -139,6 +182,71 @@ impl Carousel {
         true
     }
 }
+
+pub struct Carousel {
+    model: Model,
+    on_change: Option<Box<dyn Fn(Option<usize>)>>,
+}
+impl Carousel {
+    pub fn builder() -> CarouselBuilder {
+        CarouselBuilder::default()
+    }
+    /// Swap the change callback, returning the previous one. Hosts that must
+    /// notify after releasing their own state may temporarily take it out.
+    pub fn replace_on_change(
+        &mut self,
+        handler: Option<Box<dyn Fn(Option<usize>)>>,
+    ) -> Option<Box<dyn Fn(Option<usize>)>> {
+        std::mem::replace(&mut self.on_change, handler)
+    }
+    pub fn selected(&self) -> Option<usize> {
+        self.model.selected()
+    }
+    pub fn slide_count(&self) -> usize {
+        self.model.state.slide_count
+    }
+    pub fn is_disabled(&self) -> bool {
+        self.model.state.disabled
+    }
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.model.state.disabled = disabled;
+    }
+    pub fn can_next(&self) -> bool {
+        self.model.can_next()
+    }
+    pub fn can_previous(&self) -> bool {
+        self.model.can_previous()
+    }
+    fn apply<T>(&mut self, action: impl FnOnce(&mut Model) -> T) -> T {
+        let before = self.model.selected();
+        let result = action(&mut self.model);
+        let selected = self.model.selected();
+        if before != selected {
+            if let Some(handler) = &self.on_change {
+                handler(selected);
+            }
+        }
+        result
+    }
+    /// Preserve selection when possible, clamp after removal even when disabled.
+    pub fn set_slide_count(&mut self, count: usize) {
+        self.apply(|model| model.set_slide_count(count));
+    }
+    /// Clamp an out-of-range request to the last slide.
+    pub fn select(&mut self, index: usize) {
+        self.apply(|model| model.select(index));
+    }
+    pub fn next(&mut self) {
+        self.apply(Model::next);
+    }
+    pub fn previous(&mut self) {
+        self.apply(Model::previous);
+    }
+    /// Consume navigation keys even at a boundary, given navigation focus.
+    pub fn navigation_key(&mut self, key: &str) -> bool {
+        self.is_focused() && self.apply(|model| model.navigation_key(key, false))
+    }
+}
 impl HeadlessComponent for Carousel {
     type State = CarouselState;
     type Event = CarouselEvent;
@@ -146,7 +254,7 @@ impl HeadlessComponent for Carousel {
         Self::builder().build()
     }
     fn state(&self) -> &CarouselState {
-        &self.state
+        &self.model.state
     }
     fn handle_event(&mut self, event: CarouselEvent) {
         match event {
@@ -161,13 +269,13 @@ impl HeadlessComponent for Carousel {
 }
 impl Focusable for Carousel {
     fn focus(&mut self) {
-        self.state.focused = true;
+        self.model.state.focused = true;
     }
     fn blur(&mut self) {
-        self.state.focused = false;
+        self.model.state.focused = false;
     }
     fn is_focused(&self) -> bool {
-        self.state.focused
+        self.model.state.focused
     }
 }
 impl KeyboardInteractable for Carousel {
@@ -216,18 +324,13 @@ impl CarouselBuilder {
     }
     pub fn build(self) -> Carousel {
         Carousel {
-            state: CarouselState {
-                selected: if self.slide_count == 0 {
-                    None
-                } else {
-                    Some(self.selected.min(self.slide_count - 1))
-                },
-                slide_count: self.slide_count,
-                looping: self.looping,
-                orientation: self.orientation,
-                disabled: self.disabled,
-                focused: false,
-            },
+            model: Model::new(
+                self.slide_count,
+                self.selected,
+                self.looping,
+                self.orientation,
+                self.disabled,
+            ),
             on_change: self.on_change,
         }
     }

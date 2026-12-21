@@ -347,7 +347,7 @@ pub(super) fn wheel_event(owner: &Rc<RefCell<CanvasApp>>, event: &WheelEvent) ->
         } else {
             dx
         };
-        if app.scroll_code(cursor, horizontal, if event.shift_key() { 0.0 } else { dy }) {
+        if app.scroll_preformatted(cursor, horizontal, if event.shift_key() { 0.0 } else { dy }) {
             return true;
         }
         if horizontal != 0.0 && (event.shift_key() || dx.abs() >= dy.abs()) {

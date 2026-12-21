@@ -78,6 +78,34 @@ impl LowerToTree for View {
     }
 }
 
+/// A retained view can update existing elements in response to local input.
+/// The renderer forwards changes and projects these element IDs. The update
+/// function and any state transitions remain in core.
+#[derive(Clone, Debug)]
+pub struct ViewUpdate {
+    apply: fn(&mut AppTree, NodeId) -> Option<()>,
+    outputs: Vec<NodeId>,
+}
+
+impl PartialEq for ViewUpdate {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.apply, other.apply) && self.outputs == other.outputs
+    }
+}
+
+impl ViewUpdate {
+    pub(crate) fn new(apply: fn(&mut AppTree, NodeId) -> Option<()>, outputs: Vec<NodeId>) -> Self {
+        Self { apply, outputs }
+    }
+    pub fn outputs(&self) -> &[NodeId] {
+        &self.outputs
+    }
+    pub fn refresh(tree: &mut AppTree, id: NodeId) -> Option<()> {
+        let apply = tree.binding::<Self>(id)?.apply;
+        apply(tree, id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

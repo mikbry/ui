@@ -21,33 +21,19 @@ pub(crate) fn paint_alert_container(
     props: &serde_json::Value,
 ) {
     let tokens = &ctx.theme.tokens;
-    let palette = props
-        .get("palette")
-        .and_then(mikui_runtime::AlertPalette::from_wire);
-    let (fill, foreground, border) = if let Some(palette) = palette {
-        let surface = tokens.surface;
-        let dark = surface.r * 0.2126 + surface.g * 0.7152 + surface.b * 0.0722 < 0.5;
-        let colors = if dark { palette.dark } else { palette.light };
-        let rgb = |[r, g, b]: [u8; 3]| {
-            Color::rgba(
-                f32::from(r) / 255.0,
-                f32::from(g) / 255.0,
-                f32::from(b) / 255.0,
-                1.0,
-            )
-        };
-        (
-            rgb(colors.background),
-            rgb(colors.foreground),
-            rgb(colors.border),
-        )
-    } else {
-        let foreground = match props.get("variant").and_then(|value| value.as_str()) {
-            Some("destructive") => tokens.destructive,
-            _ => tokens.surface_foreground,
-        };
-        (tokens.card_fill, foreground, tokens.border)
-    };
+    let palette = props.get("palette").and_then(|value| {
+        serde_json::from_value::<mikui_style::alert::AlertPalette>(value.clone()).ok()
+    });
+    let surface = tokens.surface;
+    let dark = surface.r * 0.2126 + surface.g * 0.7152 + surface.b * 0.0722 < 0.5;
+    let variant = props["variant"].as_str().unwrap_or("default");
+    let recipe = mikui_style::alert::alert(variant, dark, palette);
+    let resolve = |color| crate::theme::recipe_color(color, tokens);
+    let (fill, foreground, border) = (
+        resolve(recipe.fill),
+        resolve(recipe.text),
+        resolve(recipe.stroke),
+    );
 
     let size = ctx.resolved_size.unwrap_or(Size::new(0.0, 0.0));
     ctx.scene.quad(Quad {
@@ -56,7 +42,7 @@ pub(crate) fn paint_alert_container(
         corner_radii: CornerRadii::all(tokens.spacing.radius_relaxed),
         stroke: Some(Stroke {
             color: border,
-            width: 1.0,
+            width: recipe.border as f32,
         }),
     });
     ctx.current_foreground = foreground;
@@ -218,7 +204,7 @@ mod tests {
             .into_iter()
             .find(|quad| quad.rect == rect(alert))
             .unwrap();
-        let [red, green, blue] = mikui_runtime::AlertPalette::WARNING.dark.background;
+        let [red, green, blue] = mikui_style::alert::AlertPalette::WARNING.dark.background;
         assert_eq!(
             chrome.fill,
             Color::rgb(

@@ -254,7 +254,7 @@ pub(super) fn canvas_menus(
     let mut menus = Vec::new();
     for (index, binding) in tree
         .nodes()
-        .filter_map(|n| tree.data_table(n.id))
+        .filter_map(|n| mikui_core::components::data_table::binding(tree, n.id))
         .enumerate()
     {
         let language = if index == 0 {
@@ -262,7 +262,7 @@ pub(super) fn canvas_menus(
         } else {
             super::viewer_rtl::language_code()
         };
-        for row in &binding.rows {
+        for row in binding.model.rows() {
             let action = tree
                 .get(row.node)
                 .and_then(|n| n.children.last())
@@ -319,4 +319,34 @@ fn localized_action_menus_skip_the_heading() {
         assert!(actions.items()[0].is_disabled());
         assert_eq!(actions.items()[1].label(), labels(language).copy_payment_id);
     }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+pub(super) fn debug_data_tables(canvas: &mikui_web::canvas::CanvasHandle) -> String {
+    use mikui_runtime::NodeKind;
+    use serde_json::json;
+    canvas.inspect(|tree, layouts| {
+        let center = |id| {
+            layouts.iter().find(|l| l.node == id).map(|layout| {
+                let p = layout.rect.center();
+                json!({"x":p.x,"y":p.y})
+            })
+        };
+        let result=tree.nodes().filter_map(|node|{
+            let data=mikui_core::components::data_table::binding(tree, node.id)?;
+            let sort=tree.get(data.table)?.children.first().and_then(|id|tree.get(*id))?.children.first().and_then(|id|tree.get(*id))?
+                .children.iter().filter_map(|id|tree.get(*id)).flat_map(|cell|cell.children.iter()).find(|id|tree.get(**id).is_some_and(|node|matches!(node.kind,NodeKind::Button(_))));
+            let NodeKind::Text(summary)=&tree.get(data.summary)?.kind else{return None};
+            let rows=tree.get(data.body)?.children.iter().filter_map(|id|{
+                let row=tree.get(*id)?;
+                if row.resolved.hidden {return None;}
+                let key=&data.model.rows().iter().find(|r|r.node==*id)?.key;
+                let cells=row.children.iter().filter_map(|&id|tree.get(id)).flat_map(|cell|cell.children.iter()).copied().collect::<Vec<_>>();
+                Some(json!({"key":key,"select":cells.first().and_then(|id|center(*id)),"action":cells.last().and_then(|id|center(*id))}))
+            }).collect::<Vec<_>>();
+            Some(json!({"rows":rows,"query":data.model.filter(),"filter":center(data.filter),"sort":sort.and_then(|id|center(*id)),
+                "summary":summary.content,"hidden":data.model.hidden_columns()}))
+        }).collect::<Vec<_>>();
+        serde_json::to_string(&result).unwrap()
+    })
 }

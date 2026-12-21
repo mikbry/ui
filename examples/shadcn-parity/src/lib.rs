@@ -1668,10 +1668,8 @@ mod canvas_demo {
     #[wasm_bindgen]
     pub fn debug_data_tables() -> String {
         CANVAS_HANDLE.with_borrow(|slot| {
-            slot.as_ref().map_or_else(
-                || "[]".into(),
-                mikui_web::canvas::CanvasHandle::debug_data_tables,
-            )
+            slot.as_ref()
+                .map_or_else(|| "[]".into(), super::viewer_data_table::debug_data_tables)
         })
     }
 
@@ -1679,10 +1677,8 @@ mod canvas_demo {
     #[wasm_bindgen]
     pub fn debug_code_blocks() -> String {
         CANVAS_HANDLE.with_borrow(|slot| {
-            slot.as_ref().map_or_else(
-                || "[]".into(),
-                mikui_web::canvas::CanvasHandle::debug_code_blocks,
-            )
+            slot.as_ref()
+                .map_or_else(|| "[]".into(), super::viewer_code_block::debug_canvas)
         })
     }
 

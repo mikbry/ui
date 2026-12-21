@@ -126,3 +126,24 @@ test('documented pages cover the pinned upstream examples in their original orde
     assert.deepEqual(used, pages[component], component);
   }
 });
+
+test('example sources separate headless transitions from style recipes and runtime storage', () => {
+  const { sources, examples } = collectSources();
+  const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table']) {
+    const module = component.replaceAll('-', '_');
+    for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
+      const row = examples[component + '/' + id];
+      const paths = Object.values(row.rust).map(key => sources[key].path);
+      assert.ok(paths.includes('crates/style/src/' + module + '.rs'), component + '/' + id);
+      if (['accordion', 'carousel', 'code-block', 'data-table'].includes(component)) {
+        const model = 'crates/core/src/headless/' + module + '.rs';
+        assert.ok(paths.includes(model), component + '/' + id);
+        assert.doesNotMatch(read(model), /mikui_style::|mikui_(graphics|web|layout)::|\.class\("/);
+      }
+    }
+  }
+  for (const file of ['crates/runtime/src/lib.rs', 'crates/runtime/src/tree.rs', 'crates/runtime/src/props.rs', 'crates/layout/src/flex.rs']) {
+    assert.doesNotMatch(read(file), /\b(?:carousel|code_block|data_table|CarouselState|CodeContent|TableBinding|ButtonMetrics|AlertPalette|BadgePalette)\b/, file);
+  }
+});

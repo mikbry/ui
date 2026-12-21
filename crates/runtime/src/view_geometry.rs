@@ -1,0 +1,31 @@
+//! Optional sizing and flex geometry for ordinary View nodes.
+
+/// Pixel values for layouts that cannot be expressed by the class scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewGeometry {
+    pub max_width: Option<u32>,
+    pub height: Option<u32>,
+    pub gap: Option<u32>,
+    pub padding: Option<u32>,
+    /// Allocate the available main axis evenly among visible children.
+    pub equal_children: bool,
+    /// Grow within a flex parent from a zero main-axis basis.
+    pub fill: bool,
+    /// Use the available inline width up to the maximum width.
+    pub full_width: bool,
+    /// Contain content and allow native panning along the cross axis.
+    pub clip: bool,
+}
+
+/// Semantic and part attributes projected with the element that owns them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ElementAttributes(pub Vec<(&'static str, String)>);
+
+/// Extra space occupied by borders or other decorations inside a View.
+/// Layout adds this to the element's normal padding before sizing children.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContentInsets {
+    pub inline: f32,
+    pub top: f32,
+    pub bottom: f32,
+}

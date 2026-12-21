@@ -312,7 +312,7 @@ mod tests {
             .filter_map(|node| {
                 if let NodeKind::Button(props) = &node.kind {
                     let details = props.details.as_ref().unwrap();
-                    if details.size.unwrap().metrics().square {
+                    if matches!(details.size, Some(IconXs | IconSm | Icon | IconLg)) {
                         assert_eq!(details.accessible_name.as_deref(), Some("Submit"));
                         assert!(details.leading_icon.is_some());
                     }
@@ -383,10 +383,17 @@ mod tests {
             }
             for node in tree.nodes() {
                 if let NodeKind::Button(props) = &node.kind {
-                    let metrics = props.details.as_ref().unwrap().size.unwrap().metrics();
+                    let size = props.details.as_ref().unwrap().size.unwrap();
+                    let height = match size {
+                        ButtonSize::Inline => 20.0,
+                        Xs | IconXs => 24.0,
+                        Sm | IconSm => 28.0,
+                        Lg | IconLg => 36.0,
+                        _ => 32.0,
+                    };
                     let bounds = rect(node.id);
-                    assert_eq!(bounds.size.height, metrics.height as f32, "{}", props.label);
-                    if metrics.square {
+                    assert_eq!(bounds.size.height, height, "{}", props.label);
+                    if matches!(size, IconXs | IconSm | Icon | IconLg) {
                         assert_eq!(bounds.size.width, bounds.size.height);
                     }
                     assert!(

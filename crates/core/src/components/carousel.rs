@@ -1,31 +1,44 @@
-//! Retained carousel with ordinary child controls and a shared headless model.
+//! Lower a Carousel into ordinary Views, Buttons and Text.
 use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
-use crate::headless::{Carousel as Model, CarouselOrientation, Focusable};
+use crate::headless::{carousel::Model, CarouselOrientation};
 use mikui_runtime::{
-    carousel::CarouselState, AppTree, ClassParseError, Direction, NodeId, NodeKind,
+    view_geometry::{ElementAttributes, ViewGeometry},
+    AppTree, ClassParseError, Direction, NodeId, NodeKind,
 };
+use mikui_style::carousel::{carousel, CarouselRecipe};
+use std::time::Duration;
 
 pub struct Carousel {
-    options: CarouselState,
+    label: String,
+    orientation: CarouselOrientation,
+    visible: [usize; 2],
+    looping: bool,
+    counter: bool,
+    autoplay: Option<Duration>,
+    recipe: CarouselRecipe,
     previous: Button,
     next: Button,
     slides: Vec<Box<dyn Component>>,
-    retired: mikui_runtime::tree::Retired,
 }
 
 impl Carousel {
     pub fn new(previous: Button, next: Button) -> Self {
         Self {
-            options: CarouselState::default(),
+            label: "Carousel".into(),
+            orientation: CarouselOrientation::Horizontal,
+            visible: [1, 1],
+            looping: false,
+            counter: false,
+            autoplay: None,
+            recipe: carousel(),
             previous,
             next,
             slides: Vec::new(),
-            retired: Default::default(),
         }
     }
 
     pub fn label(mut self, name: impl Into<String>) -> Self {
-        self.options.label = name.into();
+        self.label = name.into();
         self
     }
 
@@ -35,44 +48,46 @@ impl Carousel {
     }
 
     pub fn orientation(mut self, axis: CarouselOrientation) -> Self {
-        self.options.vertical = axis == CarouselOrientation::Vertical;
+        self.orientation = axis;
         self
     }
 
     /// Number of slides per viewport below and above the large breakpoint.
     pub fn visible(mut self, normal: usize, large: usize) -> Self {
-        self.options.visible = normal.max(1);
-        self.options.wide_visible = large.max(1);
+        self.visible = [normal.max(1), large.max(1)];
         self
     }
 
     pub fn gap(mut self, px: u16) -> Self {
-        self.options.gap = px;
+        self.recipe.gap = px;
         self
     }
 
     pub fn inset(mut self, px: u16) -> Self {
-        self.options.inset = px;
+        self.recipe.inset = px;
         self
     }
 
     pub fn compact_width(mut self, px: u16) -> Self {
-        self.options.compact_width = px;
+        self.recipe.compact_width = px;
         self
     }
 
     pub fn looping(mut self, value: bool) -> Self {
-        self.options.looping = value;
+        self.looping = value;
         self
     }
 
     pub fn counter(mut self, value: bool) -> Self {
-        self.options.counter = value;
+        self.counter = value;
         self
     }
 
-    pub fn autoplay(mut self, delay: std::time::Duration) -> Self {
-        self.options.autoplay_ms = Some(delay.as_millis().clamp(1, i32::MAX as u128) as u32);
+    pub fn autoplay(mut self, delay: Duration) -> Self {
+        self.autoplay = Some(delay.clamp(
+            Duration::from_millis(1),
+            Duration::from_millis(i32::MAX as u64),
+        ));
         self
     }
 }
@@ -85,20 +100,133 @@ impl LowerToTree for Carousel {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let root = tree.push_view(parent, "")?;
-        self.previous.lower_to_tree(tree, root, registry)?;
-        let track = tree.push_view(root, "")?;
-        registry.lower_children(&mut self.slides, &mut self.retired.scope(tree), track)?;
-        self.next.lower_to_tree(tree, root, registry)?;
-        if self.options.counter {
-            Text::new("")
-                .class("text-center text-sm text-muted-foreground")
-                .lower_to_tree(tree, root, registry)?;
+        let vertical = self.orientation == CarouselOrientation::Vertical;
+        let root = tree.push_view(parent, "flex flex-col items-center")?;
+        let controls = tree.push_view(
+            root,
+            if vertical {
+                "flex flex-col items-center"
+            } else {
+                "flex items-center"
+            },
+        )?;
+        let previous = self.previous.lower_to_tree(tree, controls, registry)?;
+        let track = tree.push_view(controls, if vertical { "flex flex-col" } else { "flex" })?;
+        let count = self.slides.len();
+        for (index, child) in self.slides.drain(..).enumerate() {
+            let item = tree.push_view(track, "flex flex-col")?;
+            registry.lower_boxed(child, tree, item)?;
+            if vertical {
+                tree.set_presentation(
+                    item,
+                    ViewGeometry {
+                        equal_children: true,
+                        ..ViewGeometry::default()
+                    },
+                );
+            }
+            tree.set_presentation(
+                item,
+                ElementAttributes(vec![
+                    ("role", "group".into()),
+                    ("aria-roledescription", "slide".into()),
+                    ("aria-label", format!("{} of {count}", index + 1)),
+                ]),
+            );
         }
-        tree.set_carousel(root, std::mem::take(&mut self.options));
+        let next = self.next.lower_to_tree(tree, controls, registry)?;
+        let caption = if self.counter {
+            let caption = Text::new("")
+                .class(self.recipe.caption_class)
+                .lower_to_tree(tree, root, registry)?;
+            tree.set_presentation(
+                caption,
+                ElementAttributes(vec![("aria-live", "polite".into())]),
+            );
+            Some(caption)
+        } else {
+            None
+        };
+        for (id, slot) in [
+            (previous, "carousel-previous"),
+            (track, "carousel-content"),
+            (next, "carousel-next"),
+        ] {
+            tree.set_presentation(id, ElementAttributes(vec![("data-slot", slot.into())]));
+        }
+        tree.set_presentation(
+            controls,
+            ViewGeometry {
+                gap: Some(u32::from(self.recipe.control_gap)),
+                full_width: true,
+                ..ViewGeometry::default()
+            },
+        );
+        tree.set_presentation(
+            track,
+            ViewGeometry {
+                height: vertical.then_some(u32::from(self.recipe.vertical_height)),
+                gap: Some(u32::from(self.recipe.gap) + 2 * u32::from(self.recipe.inset)),
+                padding: Some(u32::from(self.recipe.inset)),
+                equal_children: true,
+                fill: !vertical,
+                full_width: vertical,
+                clip: true,
+                ..ViewGeometry::default()
+            },
+        );
+        let mut model = Model::new(count, 0, self.looping, self.orientation, false);
+        model.set_autoplay(self.autoplay);
+        tree.set_binding(
+            root,
+            Binding {
+                model,
+                label: self.label.clone(),
+                parts: Parts {
+                    previous,
+                    controls,
+                    track,
+                    next,
+                    caption,
+                },
+                recipe: self.recipe,
+                visible: self.visible,
+            },
+        );
         navigate(tree, root, Navigation::Resize, 0.0);
         Ok(root)
     }
+}
+
+/// Mounted element IDs for platform input routing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parts {
+    pub previous: NodeId,
+    pub controls: NodeId,
+    pub track: NodeId,
+    pub next: NodeId,
+    pub caption: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Binding {
+    model: Model,
+    label: String,
+    parts: Parts,
+    recipe: CarouselRecipe,
+    visible: [usize; 2],
+}
+
+pub fn parts(tree: &AppTree, root: NodeId) -> Option<Parts> {
+    Some(tree.binding::<Binding>(root)?.parts)
+}
+
+pub fn selection(tree: &AppTree, root: NodeId) -> Option<usize> {
+    tree.binding::<Binding>(root)?.model.selected()
+}
+
+pub fn autoplay_delay(tree: &AppTree, root: NodeId) -> Option<Duration> {
+    tree.binding::<Binding>(root)?.model.autoplay_delay()
 }
 
 #[derive(Clone, Copy)]
@@ -106,92 +234,123 @@ pub enum Navigation<'a> {
     Previous,
     Next,
     Key(&'a str),
+    Swipe { dx: f32, dy: f32 },
     Resize,
     Autoplay,
 }
 
+fn controls_root(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    let controls = tree.get(id)?.parent?;
+    let root = tree.get(controls)?.parent?;
+    (parts(tree, root)?.controls == controls).then_some(root)
+}
+
+pub fn root_for_track(tree: &AppTree, track: NodeId) -> Option<NodeId> {
+    let root = controls_root(tree, track)?;
+    (parts(tree, root)?.track == track).then_some(root)
+}
+
 pub fn trigger(tree: &AppTree, id: NodeId) -> Option<(NodeId, Navigation<'static>)> {
-    let root = tree.get(id)?.parent?;
-    tree.carousel(root)?;
-    let children = &tree.get(root)?.children;
-    if children.first() == Some(&id) {
-        Some((root, Navigation::Previous))
-    } else if children.get(2) == Some(&id) {
-        Some((root, Navigation::Next))
+    let root = controls_root(tree, id)?;
+    let controls = parts(tree, root)?;
+    let navigation = if controls.previous == id {
+        Navigation::Previous
+    } else if controls.next == id {
+        Navigation::Next
     } else {
-        None
-    }
+        return None;
+    };
+    Some((root, navigation))
 }
 
 pub fn navigate(tree: &mut AppTree, root: NodeId, action: Navigation<'_>, viewport: f32) -> bool {
-    let Some(mut state) = tree.carousel(root).cloned() else {
+    let Some(mut binding) = tree.binding::<Binding>(root).cloned() else {
         return false;
     };
-    let Some([previous, track, next, rest @ ..]) = tree.get(root).map(|n| n.children.as_slice())
-    else {
+    let parts = binding.parts;
+    let Some(slides) = tree.get(parts.track).map(|track| track.children.clone()) else {
         return false;
     };
-    let (previous, next, caption) = (*previous, *next, rest.first().copied());
-    let Some(count) = tree.get(*track).map(|n| n.children.len()) else {
-        return false;
+    let vertical = binding.model.orientation() == CarouselOrientation::Vertical;
+    let requested = binding.visible[usize::from(viewport >= 1024.0)];
+    let visible = slides.len().min(requested);
+    let stops = slides.len().saturating_sub(visible) + usize::from(!slides.is_empty());
+    binding.model.set_slide_count(stops);
+    let rtl = tree.direction(root) == Direction::Rtl;
+    let model = &mut binding.model;
+    let consumed = match action {
+        Navigation::Previous => {
+            model.previous();
+            true
+        }
+        Navigation::Next => {
+            model.next();
+            true
+        }
+        Navigation::Key(key) => model.navigation_key(key, rtl),
+        Navigation::Swipe { dx, dy } => model.swipe(dx, dy, rtl),
+        Navigation::Autoplay => model.tick(),
+        Navigation::Resize => true,
     };
-    let stops = count.saturating_sub(state.visible_count(viewport, count)) + usize::from(count > 0);
-    let mut model = Model::builder()
-        .slide_count(stops)
-        .selected(state.first(viewport, count))
-        .looping(state.looping)
-        .orientation(if state.vertical {
-            CarouselOrientation::Vertical
+    if !consumed {
+        return false;
+    }
+    if !matches!(action, Navigation::Autoplay | Navigation::Resize) {
+        model.stop_autoplay();
+    }
+
+    let first = model.selected().unwrap_or_default();
+    for (index, id) in slides.into_iter().enumerate() {
+        let class = if (first..first + visible).contains(&index) {
+            "flex flex-col"
         } else {
-            CarouselOrientation::Horizontal
-        })
-        .build();
-    match action {
-        Navigation::Previous => model.previous(),
-        Navigation::Next => model.next(),
-        Navigation::Key(key) => {
-            model.focus();
-            let key = match (tree.direction(root), key) {
-                (Direction::Rtl, "ArrowLeft") => "ArrowRight",
-                (Direction::Rtl, "ArrowRight") => "ArrowLeft",
-                _ => key,
-            };
-            if !model.navigation_key(key) {
-                return false;
-            }
-        }
-        Navigation::Autoplay => {
-            if state.stopped || state.autoplay_ms.is_none() || stops < 2 {
-                return false;
-            }
-            if model.can_next() {
-                model.next()
-            } else {
-                model.select(0)
-            }
-        }
-        Navigation::Resize => {}
+            "hidden flex flex-col"
+        };
+        tree.set_class(id, class).expect("constant slide classes");
     }
-    if !matches!(action, Navigation::Resize | Navigation::Autoplay) && state.autoplay_ms.is_some() {
-        state.stopped = true;
-    }
-    state.selected = model.selected().unwrap_or_default();
-    for (id, disabled) in [(previous, !model.can_previous()), (next, !model.can_next())] {
+    for (id, disabled) in [
+        (parts.previous, !model.can_previous()),
+        (parts.next, !model.can_next()),
+    ] {
         if let Some(NodeKind::Button(props)) = tree.get(id).map(|node| &node.kind) {
             let label = props.label.clone();
             tree.set_button_state(id, &label, disabled);
         }
     }
-    if let Some(id) = caption {
+    if let Some(id) = parts.caption {
         tree.set_text(
             id,
-            &format!(
-                "Slide {} of {stops}",
-                usize::from(stops > 0) + state.selected
-            ),
+            &format!("Slide {} of {stops}", usize::from(stops > 0) + first),
         );
     }
-    tree.set_carousel(root, state);
+    tree.set_presentation(
+        root,
+        ElementAttributes(vec![
+            ("role", "region".into()),
+            ("aria-roledescription", "carousel".into()),
+            ("aria-label", binding.label.clone()),
+            ("data-slot", "carousel".into()),
+            (
+                "data-orientation",
+                if vertical { "vertical" } else { "horizontal" }.into(),
+            ),
+            ("data-selected", first.to_string()),
+        ]),
+    );
+    tree.set_presentation(
+        root,
+        ViewGeometry {
+            max_width: Some(
+                binding
+                    .recipe
+                    .frame_width(viewport, vertical, binding.visible[0] > 1),
+            ),
+            gap: Some(u32::from(binding.recipe.caption_gap)),
+            full_width: true,
+            ..ViewGeometry::default()
+        },
+    );
+    tree.set_binding(root, binding);
     true
 }
 
@@ -201,23 +360,121 @@ mod tests {
     use crate::components::Mikui;
 
     #[test]
+    fn slide_geometry_respects_zoom_independent_pixels_and_logical_order() {
+        use crate::components::{Card, View};
+        use mikui_layout::{compute_layout, LeafMeasure, Measured, Size};
+        use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
+
+        struct Measure;
+        impl LeafMeasure for Measure {
+            fn measure_text(
+                &self,
+                _: &str,
+                _: TextVariant,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                Measured::new(18.0, 20.0)
+            }
+            fn measure_button(
+                &self,
+                _: &str,
+                _: ButtonVariant,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                Measured::new(28.0, 28.0)
+            }
+            fn measure_text_field(
+                &self,
+                _: &str,
+                _: &str,
+                _: &ResolvedStyle,
+                _: Option<f32>,
+            ) -> Measured {
+                unreachable!()
+            }
+        }
+        let carousel = |axis| {
+            (0..3).fold(
+                Carousel::new(Button::new("Previous"), Button::new("Next"))
+                    .orientation(axis)
+                    .visible(2, 2)
+                    .gap(4)
+                    .inset(1),
+                |carousel, _| carousel.slide(Card::new().class("h-12")),
+            )
+        };
+        let app = Mikui::new().child(
+            View::new()
+                .direction(Direction::Rtl)
+                .child(carousel(CarouselOrientation::Horizontal))
+                .child(carousel(CarouselOrientation::Vertical)),
+        );
+        let tree = app.tree();
+        let wrapper = tree.get(tree.root()).unwrap().children[0];
+        let roots = &tree.get(wrapper).unwrap().children;
+        let layout = compute_layout(tree, Size::new(320.0, 800.0), &Measure);
+        for (&root, vertical) in roots.iter().zip([false, true]) {
+            let parts = parts(tree, root).unwrap();
+            let slides = &tree.get(parts.track).unwrap().children;
+            let track = layout.get(parts.track).unwrap();
+            let first = layout.get(slides[0]).unwrap();
+            let second = layout.get(slides[1]).unwrap();
+            assert!(layout.get(slides[2]).is_none());
+            if vertical {
+                assert_eq!(track.size.height, 270.0);
+                assert_eq!(first.size.height, 131.0);
+                assert_eq!(second.origin.y - first.origin.y, 137.0);
+                assert_eq!(
+                    layout
+                        .get(tree.get(slides[0]).unwrap().children[0])
+                        .unwrap()
+                        .size
+                        .height,
+                    131.0
+                );
+            } else {
+                assert_eq!(track.size.width, 192.0);
+                assert_eq!(first.size.width, 92.0);
+                assert_eq!(first.origin.x - second.origin.x, 98.0);
+                assert!(
+                    layout.get(parts.previous).unwrap().origin.x
+                        > layout.get(parts.next).unwrap().origin.x
+                );
+            }
+        }
+    }
+
+    #[test]
     fn visible_stops_resize_and_manual_navigation_stops_autoplay() {
         let carousel = (0..5).fold(
             Carousel::new(Button::new("Previous"), Button::new("Next"))
                 .visible(2, 3)
                 .counter(true)
-                .autoplay(std::time::Duration::from_secs(2)),
+                .autoplay(Duration::from_secs(2)),
             |carousel, i| carousel.slide(Text::new(i.to_string())),
         );
         let mut app = Mikui::new().child(carousel);
         let tree = app.tree_mut();
         let root = tree.get(tree.root()).unwrap().children[0];
+        let parts = parts(tree, root).unwrap();
+        let visible = |tree: &AppTree, width| {
+            tree.get(parts.track)
+                .unwrap()
+                .children
+                .iter()
+                .filter(|&&id| !tree.is_hidden_at_viewport(id, width))
+                .count()
+        };
+        assert_eq!(visible(tree, 320.0), 2);
         assert!(navigate(tree, root, Navigation::Autoplay, 320.0));
-        assert_eq!(tree.carousel(root).unwrap().selected, 1);
+        assert_eq!(selection(tree, root), Some(1));
         assert!(navigate(tree, root, Navigation::Key("End"), 320.0));
-        assert_eq!(tree.carousel(root).unwrap().selected, 3);
+        assert_eq!(selection(tree, root), Some(3));
         assert!(!navigate(tree, root, Navigation::Autoplay, 320.0));
         assert!(navigate(tree, root, Navigation::Resize, 1200.0));
-        assert_eq!(tree.carousel(root).unwrap().selected, 2);
+        assert_eq!(selection(tree, root), Some(2));
+        assert_eq!(visible(tree, 1200.0), 3);
     }
 }

@@ -2,12 +2,13 @@ use mikui_runtime::{
     AppTree, ClassParseError, IconColor, IconDocument, IconImage, IconLabel, IconProps, NodeId,
     StyleClass,
 };
+use mikui_style::alert::{alert, default_palette};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry, Text};
 use crate::layout::Direction;
 
-pub use mikui_runtime::{AlertColors, AlertPalette};
+pub use mikui_style::alert::{AlertColors, AlertPalette};
 
 /// Semantic tone of an [`Alert`].
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -121,19 +122,19 @@ impl LowerToTree for Alert {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
-        let palette = self
-            .palette
-            .or_else(|| (self.variant == AlertVariant::Warning).then_some(AlertPalette::WARNING));
+        let variant = self.variant.as_wire_str();
+        let palette = self.palette.or_else(|| default_palette(variant));
+        let recipe = alert(variant, false, palette);
         let mut props = json!({
             "title": self.title,
             "description": self.description,
-            "variant": self.variant.as_wire_str(),
+            "variant": variant,
         });
         if let Some(palette) = palette {
             props["palette"] = json!(palette);
         }
         let root = tree.push_custom(parent, "alert", props, class)?;
-        let row = tree.push_view(root, "alert-content flex gap-2")?;
+        let row = tree.push_view(root, format!("alert-content {}", recipe.row_class))?;
         if let Some(direction) = self.direction {
             tree.set_direction(row, Some(direction));
         }
@@ -142,7 +143,7 @@ impl LowerToTree for Alert {
                 row,
                 IconProps {
                     image: IconImage::Document(document),
-                    size: 16,
+                    size: recipe.icon_size,
                     color: IconColor::Text,
                     label: IconLabel::Decorative,
                     fallback: '•',
@@ -150,22 +151,15 @@ impl LowerToTree for Alert {
                 StyleClass::from_str("alert-icon shrink-0"),
             );
         }
-        let copy = tree.push_view(row, "alert-copy flex-1 flex flex-col gap-0.5")?;
+        let copy = tree.push_view(row, format!("alert-copy {}", recipe.copy_class))?;
         Text::new(&self.title)
-            .class("alert-title text-sm font-medium")
+            .class(format!("alert-title {}", recipe.title_class))
             .lower_to_tree(tree, copy, registry)?;
         if !self.description.is_empty() {
-            let class = if self.variant == AlertVariant::Destructive {
-                "alert-description text-sm"
-            } else {
-                "alert-description text-sm text-muted-foreground"
-            };
             let description = Text::new(&self.description)
-                .class(class)
+                .class(format!("alert-description {}", recipe.description_class))
                 .lower_to_tree(tree, copy, registry)?;
-            if self.variant == AlertVariant::Destructive {
-                tree.set_opacity(description, 0.9);
-            }
+            tree.set_opacity(description, recipe.description_opacity);
         }
         if let Some(action) = self.action.take() {
             let slot = tree.push_view(row, "alert-action shrink-0")?;

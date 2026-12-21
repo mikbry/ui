@@ -169,18 +169,29 @@ impl LowerToTree for Checkbox {
                 })
             });
 
-            json!({
+            let mut props = json!({
                 "checked": checked,
                 "indeterminate": indeterminate,
                 "disabled": disabled,
                 "id": html_id,
-                "invalid": self.invalid,
-                "nova": self.nova,
-                "a11y": self.name.take().map(|name| json!({"name": name})),
-                "table_selection": self.table_role,
                 "on_check_action": on_check_action,
                 "on_uncheck_action": on_uncheck_action,
-            })
+            });
+            // An explicit accessibility hint opts out of retained native
+            // control updates, even when the value is null.
+            if let Some(name) = self.name.take() {
+                props["a11y"] = json!({"name": name});
+            }
+            if self.invalid {
+                props["invalid"] = json!(true);
+            }
+            if self.nova {
+                props["nova"] = json!(true);
+            }
+            if let Some(role) = self.table_role {
+                props["table_selection"] = json!(role);
+            }
+            props
         })
     }
 }

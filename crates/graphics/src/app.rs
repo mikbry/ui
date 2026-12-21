@@ -2220,6 +2220,7 @@ impl WgpuApp {
                             }
                         },
                         WalkPaint {
+                            text_offsets: None,
                             preedit,
                             menubars,
                             popovers: Some(&self.popovers),

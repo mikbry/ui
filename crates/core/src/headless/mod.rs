@@ -5,6 +5,7 @@ mod calendar_month;
 pub mod carousel;
 pub mod chart;
 pub mod checkbox;
+pub mod code_block;
 pub mod combobox;
 pub mod data_table;
 pub mod date_picker;

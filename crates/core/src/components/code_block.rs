@@ -1,13 +1,26 @@
 //! Selectable source, terminal output or diffs with ordinary Button controls.
-use super::{Button, ButtonSize, Component, LowerToTree, LoweringRegistry};
+use super::{
+    element_command::{Animation, ButtonState, CommandResult, Effect, ElementCommand},
+    Button, ButtonSize, Component, LowerToTree, LoweringRegistry,
+};
+pub use crate::headless::code_block::{CodeAction, CodeContent, CodeLine, LineVariant, Tone};
 use crate::headless::ButtonVariant;
-pub use mikui_runtime::code_block::{CodeAction, CodeContent, CodeLine, LineVariant, Tone};
-use mikui_runtime::{AppTree, ClassParseError, NodeId};
+use mikui_runtime::{
+    view_geometry::ElementAttributes, AppTree, ClassParseError, Direction, NodeId, TextVariant,
+};
+use mikui_style::{
+    code_block::{code_block, CodeBlockRecipe},
+    element::{PreformattedText, TextRow, TextRun},
+};
 
 #[derive(Default)]
 pub struct CodeBlock {
     content: CodeContent,
-    controls: Vec<Button>,
+    controls: Vec<(CodeAction, Button)>,
+    small: bool,
+    destructive: bool,
+    max_height: Option<usize>,
+    expanded_height: Option<usize>,
     class: String,
 }
 
@@ -36,11 +49,11 @@ impl CodeBlock {
         self
     }
     pub fn small(mut self, small: bool) -> Self {
-        self.content.small = small;
+        self.small = small;
         self
     }
     pub fn destructive(mut self, destructive: bool) -> Self {
-        self.content.destructive = destructive;
+        self.destructive = destructive;
         self
     }
     pub fn wrap(mut self, wrap: bool) -> Self {
@@ -61,7 +74,7 @@ impl CodeBlock {
         self
     }
     pub fn max_height(mut self, height: usize) -> Self {
-        self.content.max_height = Some(height);
+        self.max_height = Some(height);
         self
     }
     pub fn copy_value(mut self, text: impl Into<String>) -> Self {
@@ -69,13 +82,12 @@ impl CodeBlock {
         self
     }
     pub fn action(mut self, action: CodeAction, button: Button) -> Self {
-        self.content.actions.push(action);
-        self.controls.push(button.on_press(|| {}));
+        self.controls.push((action, button.on_press(|| {})));
         self
     }
     pub fn show_more(mut self, collapsed: usize, expanded: Option<usize>) -> Self {
-        self.content.max_height = Some(collapsed);
-        self.content.expanded_height = expanded;
+        self.max_height = Some(collapsed);
+        self.expanded_height = expanded;
         self.action(
             CodeAction::Expand,
             Button::new("Show more")
@@ -92,25 +104,231 @@ impl LowerToTree for CodeBlock {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let id = tree.push_view(parent, format!("w-full {}", self.class))?;
-        for button in &mut self.controls {
-            button.lower_to_tree(tree, id, registry)?;
+        let root = tree.push_view(parent, format!("w-full flex flex-col {}", self.class))?;
+        let recipe = code_block(self.small, self.destructive);
+        tree.set_presentation(root, recipe.surface);
+        part(tree, root, "code-block", true);
+
+        let mut controls = Vec::new();
+        if !self.content.title.is_empty()
+            || self
+                .controls
+                .iter()
+                .any(|(action, _)| *action != CodeAction::Expand)
+        {
+            let pad = recipe.padding / 4;
+            let top = if self.content.title.is_empty() {
+                recipe.action_padding_top / 4
+            } else {
+                pad
+            };
+            let header = tree.push_view(
+                root,
+                format!("flex flex-row w-full items-center justify-between px-{pad} pt-{top}"),
+            )?;
+            part(tree, header, "code-block-header", false);
+            if self.content.title.is_empty() {
+                tree.push_view(header, "flex-1")?;
+            } else {
+                let title = tree.push_text(
+                    header,
+                    &self.content.title,
+                    TextVariant::Body,
+                    if self.small { "text-xs" } else { "text-sm" },
+                )?;
+                part(tree, title, "code-block-title", false);
+            }
+            let actions = tree.push_view(header, "flex flex-row items-center gap-1")?;
+            part(tree, actions, "code-block-actions", false);
+            for (action, button) in &mut self.controls {
+                if *action != CodeAction::Expand {
+                    controls.push((*action, button.lower_to_tree(tree, actions, registry)?));
+                }
+            }
         }
-        tree.set_code_block(id, std::mem::take(&mut self.content));
-        Ok(id)
+
+        let body = tree.push_text(root, self.content.source(), TextVariant::Code, "w-full")?;
+        tree.set_direction(body, Some(Direction::Ltr));
+        part(tree, body, "code-block-content", false);
+        if self.controls.iter().any(|(a, _)| *a == CodeAction::Expand) {
+            let footer = tree.push_view(
+                root,
+                format!(
+                    "flex flex-row w-full justify-center pb-{}",
+                    recipe.padding / 4
+                ),
+            )?;
+            part(tree, footer, "code-block-footer", false);
+            for (action, button) in &mut self.controls {
+                if *action == CodeAction::Expand {
+                    controls.push((*action, button.lower_to_tree(tree, footer, registry)?));
+                }
+            }
+        }
+
+        let mounted = CodeBlockMount {
+            state: std::mem::take(&mut self.content),
+            recipe,
+            body,
+            controls,
+            max_height: self.max_height,
+            expanded_height: self.expanded_height,
+        };
+        for &(action, id) in &mounted.controls {
+            tree.set_binding(
+                id,
+                ElementCommand {
+                    owner: root,
+                    invoke: activate,
+                },
+            );
+            mounted.update_button(tree, action, id);
+        }
+        mounted.project(tree);
+        tree.set_binding(root, mounted);
+        Ok(root)
     }
 }
 
-/// Apply a real control action. Clipboard and file access belong to the host.
-pub fn activate(tree: &mut AppTree, button: NodeId) -> Option<(NodeId, CodeAction)> {
-    let id = tree.get(button)?.parent?;
-    let mut state = tree.code_block(id)?.clone();
-    let index = tree.get(id)?.children.iter().position(|&n| n == button)?;
-    let action = *state.actions.get(index)?;
-    match action {
-        CodeAction::Wrap => state.wrap = !state.wrap,
-        CodeAction::Expand => {
-            state.expanded = !state.expanded;
+fn part(tree: &mut AppTree, id: NodeId, name: &'static str, scope: bool) {
+    let mut attributes = vec![("data-slot", name.into())];
+    if scope {
+        attributes.push(("data-visual-scope", String::new()));
+    }
+    tree.set_presentation(id, ElementAttributes(attributes));
+}
+
+#[doc(hidden)]
+#[derive(Clone, PartialEq)]
+pub struct CodeBlockMount {
+    pub state: CodeContent,
+    pub body: NodeId,
+    pub controls: Vec<(CodeAction, NodeId)>,
+    recipe: CodeBlockRecipe,
+    max_height: Option<usize>,
+    expanded_height: Option<usize>,
+}
+
+impl CodeBlockMount {
+    fn project(&self, tree: &mut AppTree) {
+        let state = &self.state;
+        let recipe = self.recipe;
+        let mut remaining = state.revealed.unwrap_or(usize::MAX);
+        let mut rows = Vec::new();
+        for (index, line) in state.lines.iter().enumerate() {
+            if remaining == 0 {
+                break;
+            }
+            let mut runs = Vec::new();
+            for (tone, text) in &line.spans {
+                if remaining == 0 {
+                    break;
+                }
+                let text = text.chars().take(remaining).collect::<String>();
+                remaining = remaining.saturating_sub(text.chars().count());
+                let color = match tone {
+                    Tone::Plain => recipe.text,
+                    Tone::Muted => recipe.muted,
+                    Tone::Error => recipe.error,
+                    Tone::Keyword => recipe.keyword,
+                    Tone::String => recipe.string,
+                    Tone::Number => recipe.number,
+                    Tone::Function => recipe.function,
+                };
+                runs.push(TextRun { text, color });
+            }
+            remaining = remaining.saturating_sub(1);
+            let label = state.first.map(|start| start.saturating_add(index));
+            let mut gutter: Vec<_> = label
+                .map(|value| TextRun {
+                    text: format!("{value}  "),
+                    color: recipe.muted,
+                })
+                .into_iter()
+                .collect();
+            let fill = match line.variant {
+                LineVariant::Default => None,
+                LineVariant::Highlighted => Some(recipe.highlight),
+                LineVariant::Added | LineVariant::Removed => {
+                    let added = line.variant == LineVariant::Added;
+                    gutter.push(TextRun {
+                        text: if added { "+" } else { "−" }.into(),
+                        color: if added { recipe.text } else { recipe.error },
+                    });
+                    Some(if added {
+                        recipe.highlight
+                    } else {
+                        recipe.removed
+                    })
+                }
+            };
+            rows.push(TextRow {
+                runs,
+                gutter,
+                fill,
+                label,
+            });
+        }
+        let max_height = if state.expanded {
+            self.expanded_height
+        } else {
+            self.max_height
+        };
+        let expandable = self.controls.iter().any(|(a, _)| *a == CodeAction::Expand);
+        let line_digits = state.first.map_or(0, |first| {
+            first
+                .saturating_add(state.lines.len())
+                .to_string()
+                .len()
+                .max(3)
+                + 2
+        });
+        let gutter = line_digits as f32 * recipe.cell;
+        tree.set_presentation(
+            self.body,
+            PreformattedText {
+                rows,
+                row_part: Some("code-block-line"),
+                font_size: recipe.font_size,
+                line_height: recipe.line_height,
+                cell: recipe.cell,
+                padding: recipe.padding as f32,
+                padding_top: match (
+                    state.title.is_empty(),
+                    self.controls.iter().any(|(a, _)| *a != CodeAction::Expand),
+                ) {
+                    (true, true) => 0.0,
+                    (false, _) => recipe.padding as f32 / 2.0,
+                    (true, false) => recipe.padding as f32,
+                },
+                padding_bottom: if expandable {
+                    recipe.padding as f32 / 2.0
+                } else {
+                    recipe.padding as f32
+                },
+                gutter,
+                wrap: state.wrap,
+                max_height: max_height.map(|height| height as f32),
+                vertical_scroll: !expandable || state.expanded,
+            },
+        );
+    }
+
+    fn update_button(&self, tree: &mut AppTree, action: CodeAction, button: NodeId) {
+        let state = &self.state;
+        let expanded = (action == CodeAction::Expand).then_some(state.expanded);
+        let pressed = (action == CodeAction::Wrap).then_some(state.wrap);
+        if expanded.is_some() || pressed.is_some() {
+            tree.set_presentation(
+                button,
+                ButtonState {
+                    controls: self.body,
+                    expanded,
+                    pressed,
+                },
+            );
+        }
+        if action == CodeAction::Expand {
             tree.set_button_label(
                 button,
                 if state.expanded {
@@ -120,37 +338,69 @@ pub fn activate(tree: &mut AppTree, button: NodeId) -> Option<(NodeId, CodeActio
                 },
             );
         }
-        CodeAction::Replay => state.revealed = Some(0),
-        CodeAction::Copy | CodeAction::Download => return Some((id, action)),
     }
-    state.scroll = [0, 0];
-    tree.set_code_block(id, state);
-    Some((id, action))
 }
 
-pub fn advance(tree: &mut AppTree, id: NodeId, step: usize) -> bool {
-    let Some(block) = tree.code_block(id) else {
+fn activate(tree: &mut AppTree, root: NodeId, button: NodeId) -> Option<CommandResult> {
+    let mut mount = tree.binding::<CodeBlockMount>(root)?.clone();
+    let action = mount.controls.iter().find(|(_, id)| *id == button)?.0;
+    let effect = match action {
+        CodeAction::Copy => Effect::Copy(mount.state.value()),
+        CodeAction::Download => Effect::Download {
+            name: mount
+                .state
+                .title
+                .rsplit('/')
+                .next()
+                .filter(|name| !name.is_empty())
+                .unwrap_or("output.txt")
+                .into(),
+            text: mount.state.value(),
+        },
+        _ => {
+            mount.state.activate(action);
+            mount.update_button(tree, action, button);
+            mount.project(tree);
+            let body = mount.body;
+            tree.set_binding(root, mount);
+            let effect = if action == CodeAction::Replay {
+                Effect::Animate(Animation {
+                    owner: root,
+                    target: body,
+                    step: advance,
+                })
+            } else {
+                Effect::None
+            };
+            return Some(CommandResult {
+                changed: Some(body),
+                effect,
+            });
+        }
+    };
+    Some(CommandResult {
+        changed: None,
+        effect,
+    })
+}
+
+fn advance(tree: &mut AppTree, root: NodeId) -> bool {
+    let Some(mut mount) = tree.binding::<CodeBlockMount>(root).cloned() else {
         return false;
     };
-    let Some(n) = block.revealed else {
+    if !mount.state.advance(3) {
         return false;
-    };
-    let mut block = block.clone();
-    let next = n.saturating_add(step);
-    let len = block
-        .lines
-        .iter()
-        .map(|l| l.text().chars().count() + 1)
-        .sum::<usize>();
-    block.revealed = (next < len).then_some(next);
-    tree.set_code_block(id, block);
+    }
+    mount.project(tree);
+    tree.set_binding(root, mount);
     true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::Mikui;
+    use crate::components::{element_command, Mikui};
+
     #[test]
     fn expanding_changes_limits_without_truncating_the_source() {
         let text = "a\nb\nc\nd\ne";
@@ -158,17 +408,33 @@ mod tests {
         let id = app
             .tree()
             .nodes()
-            .find(|n| app.tree().code_block(n.id).is_some())
+            .find(|n| app.tree().binding::<CodeBlockMount>(n.id).is_some())
             .unwrap()
             .id;
-        let button = app.tree().get(id).unwrap().children[0];
-        let before = app.tree().code_block(id).unwrap().metrics(200.0);
-        assert_eq!(
-            activate(app.tree_mut(), button),
-            Some((id, CodeAction::Expand))
+        let mounted = app.tree().binding::<CodeBlockMount>(id).unwrap();
+        let body = mounted.body;
+        let button = mounted.controls[0].1;
+        let before = app
+            .tree()
+            .presentation::<PreformattedText>(body)
+            .unwrap()
+            .max_height;
+        assert!(element_command::dispatch(app.tree_mut(), button).is_some());
+        assert!(
+            app.tree()
+                .presentation::<PreformattedText>(body)
+                .unwrap()
+                .max_height
+                .is_none()
+                && before == Some(64.0)
         );
-        let block = app.tree().code_block(id).unwrap();
-        assert!(block.metrics(200.0).height > before.height);
-        assert_eq!(block.value(), text);
+        assert_eq!(
+            app.tree()
+                .binding::<CodeBlockMount>(id)
+                .unwrap()
+                .state
+                .value(),
+            text
+        );
     }
 }

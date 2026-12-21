@@ -21,6 +21,18 @@ pub enum ButtonVariant {
 }
 
 impl ButtonVariant {
+    /// Stable token for this visual variant.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Secondary => "secondary",
+            Self::Destructive => "destructive",
+            Self::Outline => "outline",
+            Self::Ghost => "ghost",
+            Self::Link => "link",
+        }
+    }
+
     /// Stable integer code used by C / Python FFI to identify a variant.
     /// Order is **load-bearing** — the C header exposes the same numbers as
     /// `MIKUI_BUTTON_PRIMARY` … `MIKUI_BUTTON_LINK`. Do not reorder.
@@ -59,8 +71,8 @@ impl std::fmt::Display for ButtonVariantParseError {
 
 impl std::error::Error for ButtonVariantParseError {}
 
-/// Physical size of a Button with explicit sizing. Text sizes fit their
-/// content, while icon sizes reserve a square.
+/// Size selector for the Button element. Bindings and snapshots use the
+/// stable selector while style recipes resolve it to physical dimensions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
@@ -79,30 +91,6 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    /// Default metrics for an explicitly sized control, in logical pixels.
-    pub fn metrics(self) -> ButtonMetrics {
-        let (height, font_size, icon, gap, padding, icon_padding, square) = match self {
-            Self::Inline => (20, 14.0, 14, 4, 0, 0, false),
-            Self::Xs => (24, 12.0, 12, 4, 8, 6, false),
-            Self::Sm => (28, 12.8, 14, 4, 10, 6, false),
-            Self::Default => (32, 14.0, 16, 6, 10, 8, false),
-            Self::Lg => (36, 14.0, 16, 6, 10, 8, false),
-            Self::IconXs => (24, 12.0, 12, 0, 0, 0, true),
-            Self::IconSm => (28, 14.0, 16, 0, 0, 0, true),
-            Self::Icon => (32, 14.0, 16, 0, 0, 0, true),
-            Self::IconLg => (36, 14.0, 16, 0, 0, 0, true),
-        };
-        ButtonMetrics {
-            height,
-            font_size,
-            icon,
-            gap,
-            padding,
-            icon_padding,
-            square,
-        }
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Inline => "inline",
@@ -118,18 +106,6 @@ impl ButtonSize {
     }
 }
 
-/// The intrinsic dimensions of a sized button.
-#[derive(Clone, Copy, Debug)]
-pub struct ButtonMetrics {
-    pub height: u32,
-    pub font_size: f32,
-    pub icon: u32,
-    pub gap: u32,
-    pub padding: u32,
-    pub icon_padding: u32,
-    pub square: bool,
-}
-
 /// Where a button adornment appears in inline flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -138,8 +114,7 @@ pub enum ButtonIconPosition {
     End,
 }
 
-/// Optional appearance and content of a button. Keeping this optional lets
-/// plain buttons continue to use an application's existing theme metrics.
+/// Optional content and presentation inputs for the Button element.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ButtonDetails {
     pub size: Option<ButtonSize>,
@@ -149,6 +124,7 @@ pub struct ButtonDetails {
     pub end_text: Option<String>,
     pub leading_icon: Option<crate::IconDocument>,
     pub trailing_icon: Option<crate::IconDocument>,
+    /// Where to draw the busy indicator. Activation uses the element's disabled flag.
     pub loading: Option<ButtonIconPosition>,
     pub href: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -156,10 +132,8 @@ pub struct ButtonDetails {
 }
 
 impl ButtonDetails {
-    /// Selects the sized recipe. Adornments use the default size when the
-    /// caller does not specify one.
-    pub fn uses_sized_recipe(&self) -> bool {
-        self.size.is_some() || self.has_start() || self.has_end()
+    pub fn has_adornments(&self) -> bool {
+        self.has_start() || self.has_end()
     }
 
     pub fn has_start(&self) -> bool {
@@ -169,93 +143,6 @@ impl ButtonDetails {
     pub fn has_end(&self) -> bool {
         self.trailing_icon.is_some() || self.loading == Some(ButtonIconPosition::End)
     }
-}
-
-/// Opaque sRGB background and text colors for a Badge.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct BadgeColors {
-    pub background: [u8; 3],
-    pub foreground: [u8; 3],
-}
-
-/// Custom Badge colors for light and dark themes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct BadgePalette {
-    pub light: BadgeColors,
-    pub dark: BadgeColors,
-}
-
-impl BadgePalette {
-    /// Tailwind sRGB palette equivalents (50/700 in light, 950/300 in dark).
-    pub const BLUE: Self = Self::new(
-        [239, 246, 255],
-        [20, 71, 230],
-        [22, 36, 86],
-        [142, 197, 255],
-    );
-    pub const GREEN: Self = Self::new([240, 253, 244], [0, 130, 54], [3, 46, 21], [123, 241, 168]);
-    pub const SKY: Self = Self::new([240, 249, 255], [0, 105, 168], [5, 47, 74], [116, 212, 255]);
-    pub const PURPLE: Self = Self::new(
-        [250, 245, 255],
-        [130, 0, 219],
-        [60, 3, 102],
-        [218, 178, 255],
-    );
-    pub const RED: Self = Self::new([254, 242, 242], [193, 0, 7], [70, 8, 9], [255, 162, 162]);
-
-    pub const fn new(
-        light_background: [u8; 3],
-        light_foreground: [u8; 3],
-        dark_background: [u8; 3],
-        dark_foreground: [u8; 3],
-    ) -> Self {
-        Self {
-            light: BadgeColors {
-                background: light_background,
-                foreground: light_foreground,
-            },
-            dark: BadgeColors {
-                background: dark_background,
-                foreground: dark_foreground,
-            },
-        }
-    }
-}
-
-/// Opaque sRGB colors for an inline Alert.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AlertColors {
-    pub background: [u8; 3],
-    pub foreground: [u8; 3],
-    pub border: [u8; 3],
-}
-
-/// Light and dark colors for a custom Alert tone.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AlertPalette {
-    pub light: AlertColors,
-    pub dark: AlertColors,
-}
-
-impl AlertPalette {
-    /// Decode the palette stored on an Alert node.
-    pub fn from_wire(value: &serde_json::Value) -> Option<Self> {
-        Self::deserialize(value).ok()
-    }
-
-    /// An amber tone for warnings that need attention without implying an error.
-    pub const WARNING: Self = Self {
-        light: AlertColors {
-            background: [255, 251, 235],
-            foreground: [120, 53, 15],
-            border: [253, 230, 138],
-        },
-        dark: AlertColors {
-            background: [69, 26, 3],
-            foreground: [255, 251, 235],
-            border: [120, 53, 15],
-        },
-    };
 }
 
 /// Semantic role of a text node.

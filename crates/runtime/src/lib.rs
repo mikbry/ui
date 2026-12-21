@@ -58,10 +58,7 @@
 
 pub mod actions;
 pub mod animation;
-pub mod carousel;
-pub mod code_block;
 pub mod conversation;
-pub mod data_table;
 pub mod diff;
 pub mod icon;
 pub mod interact;
@@ -70,6 +67,7 @@ pub mod rich_text;
 pub mod semantics;
 pub mod style;
 pub mod tree;
+pub mod view_geometry;
 
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
@@ -82,10 +80,9 @@ pub use animation::{
 pub use diff::{diff_keyed, DiffOp};
 pub use icon::{status_circles, status_document, IconDocument, IconImage};
 pub use props::{
-    AlertColors, AlertPalette, BadgeColors, BadgePalette, ButtonDetails, ButtonIconPosition,
-    ButtonMetrics, ButtonSize, ButtonVariant, ButtonVariantParseError, ImageFit,
-    ImageFitParseError, ImageFormat, TableCellKind, TableCellKindParseError, TableSectionKind,
-    TableSectionKindParseError, TextVariant, TextVariantParseError,
+    ButtonDetails, ButtonIconPosition, ButtonSize, ButtonVariant, ButtonVariantParseError,
+    ImageFit, ImageFitParseError, ImageFormat, TableCellKind, TableCellKindParseError,
+    TableSectionKind, TableSectionKindParseError, TextVariant, TextVariantParseError,
 };
 pub use semantics::{
     access_semantics, custom_has_explicit_access_hint, tree_access_semantics, AccessAction,

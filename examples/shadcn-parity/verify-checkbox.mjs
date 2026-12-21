@@ -71,6 +71,9 @@ async function verifyCanvas(cdp) {
   for (let count = 0; count < 17 && (await focus()).center[1] < tableTop; count++) {
     await press(cdp, 'Tab', 9);
   }
+  // The keyboard-scrollable viewport precedes the select-all checkbox.
+  assert.equal((await focus()).name, 'Horizontal scroll');
+  await press(cdp, 'Tab', 9);
   const header = await focus();
   assert.ok(header.center[1] > tableTop && header.center[1] < tableTop + 100);
   assert.match(header.name, /^Checkbox: unchecked/);

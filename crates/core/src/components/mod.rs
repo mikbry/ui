@@ -62,6 +62,8 @@ pub mod data_table;
 pub mod dialog;
 pub mod direction;
 pub mod disclosure;
+#[doc(hidden)]
+pub mod element_command;
 pub mod empty;
 pub mod field;
 pub mod hover_card;

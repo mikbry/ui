@@ -632,3 +632,24 @@ fn markdown() -> View {
  .child(replay(copy(CodeBlock::highlighted(source,"tsx").title("tsx"))))
  .child(words("Pass the debounced value to your fetch instead of the raw input."))
 }
+
+#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+pub(super) fn debug_canvas(handle: &mikui_web::canvas::CanvasHandle) -> String {
+    use mikui_core::components::code_block::CodeBlockMount;
+    handle.inspect(|tree, layouts| {
+        let blocks = layouts.iter().filter_map(|layout| {
+            let block = tree.binding::<CodeBlockMount>(layout.node)?;
+            let controls = block.controls.iter().filter_map(|(action, id)| {
+                let rect = layouts.iter().find(|item| item.node == *id)?.rect;
+                Some(serde_json::json!({"action": format!("{action:?}"), "x": rect.center().x, "y": rect.center().y}))
+            }).collect::<Vec<_>>();
+            let block_body = layouts.iter().find(|item| item.node == block.body)?;
+            let rect = layout.rect;
+            let scroll = handle.text_scroll_offset(block_body.node);
+            Some(serde_json::json!({"title":block.state.title,"start":block.state.first,"lines":block.state.lines.len(),
+              "wrap":block.state.wrap,"expanded":block.state.expanded,"controls":controls,"x":rect.origin.x,"y":rect.origin.y,
+              "width":rect.size.width,"height":rect.size.height,"scroll":scroll,"revealed":block.state.revealed}))
+        }).collect::<Vec<_>>();
+        serde_json::to_string(&blocks).unwrap()
+    })
+}

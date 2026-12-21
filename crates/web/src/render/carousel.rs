@@ -1,5 +1,6 @@
-use mikui_core::components::carousel::{navigate, Navigation};
-use mikui_runtime::{AppTree, Direction, NodeId};
+//! Translate browser input into the shared Carousel's navigation events.
+use mikui_core::components::carousel::{autoplay_delay, navigate, parts, Navigation};
+use mikui_runtime::{AppTree, NodeId};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -7,11 +8,15 @@ use std::{
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Element, Event, KeyboardEvent, PointerEvent};
 
-use super::windowed::{keep_listener, listen_for_element, on_row_dispose};
+use super::{
+    live_view::{descendant, Output},
+    windowed::{keep_listener, listen_for_element, on_row_dispose},
+};
 
 struct Projection {
     owner: Rc<RefCell<AppTree>>,
     id: NodeId,
+    outputs: Vec<Output>,
     root: Element,
     track: Element,
     back: Element,
@@ -21,54 +26,8 @@ struct Projection {
 
 impl Projection {
     fn sync(&self, tree: &AppTree) -> Result<(), JsValue> {
-        let Some(options) = tree.carousel(self.id) else {
-            return Ok(());
-        };
-        let viewport = crate::utils::window()
-            .inner_width()?
-            .as_f64()
-            .unwrap_or_default() as f32;
-        let items = self.track.children();
-        let count = items.length() as usize;
-        let visible = options.visible_count(viewport, count);
-        let first = options.first(viewport, count);
-        let width = options.track_width(viewport, f32::MAX);
-        let axis = if options.vertical {
-            "vertical"
-        } else {
-            "horizontal"
-        };
-        self.root.set_attribute("data-orientation", axis)?;
-        self.root
-            .set_attribute("data-selected", &first.to_string())?;
-        let style = self.root.unchecked_ref::<web_sys::HtmlElement>().style();
-        style.set_property("--carousel-width", &format!("{width}px"))?;
-        style.set_property("--carousel-gap", &format!("{}px", options.gap))?;
-        style.set_property("--carousel-inset", &format!("{}px", options.inset))?;
-        for index in 0..count {
-            let item = items.item(index as u32).unwrap();
-            item.set_attribute("role", "group")?;
-            item.set_attribute("aria-roledescription", "slide")?;
-            item.set_attribute("aria-label", &format!("{} of {count}", index + 1))?;
-            super::set_hidden_display(&item, !(first..first + visible).contains(&index))?;
-        }
-        let last = count.saturating_sub(visible);
-        for (button, boundary) in [(&self.back, first == 0), (&self.next, first == last)] {
-            if last == 0 || (!options.looping && boundary) {
-                button.set_attribute("disabled", "")?;
-            } else {
-                button.remove_attribute("disabled")?;
-            }
-        }
-        if options.counter {
-            if let Some(output) = self.next.next_element_sibling() {
-                output.set_attribute("aria-live", "polite")?;
-                output.set_text_content(Some(&format!(
-                    "Slide {} of {}",
-                    first + usize::from(count > 0),
-                    last + usize::from(count > 0)
-                )));
-            }
+        for output in &self.outputs {
+            output.sync(tree)?;
         }
         Ok(())
     }
@@ -95,33 +54,45 @@ pub(super) fn wire(
     owner: &Rc<RefCell<AppTree>>,
     id: NodeId,
 ) -> Result<(), JsValue> {
-    let Some(state) = tree.carousel(id) else {
+    let Some(parts) = parts(tree, id) else {
         return Ok(());
     };
-    let children = root.children();
-    let get = |i| {
-        children
-            .item(i)
-            .ok_or_else(|| JsValue::from_str("Carousel child missing"))
+    let find = |target| {
+        descendant(tree, id, root, target).ok_or_else(|| JsValue::from_str("Carousel part missing"))
     };
+    let outputs = [id, parts.previous, parts.next]
+        .into_iter()
+        .chain(parts.caption)
+        .chain(
+            tree.get(parts.track)
+                .into_iter()
+                .flat_map(|node| node.children.iter().copied()),
+        )
+        .map(|target| {
+            Output::mount(tree, id, root, target)
+                .ok_or_else(|| JsValue::from_str("Carousel output missing"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let p = Rc::new(Projection {
         root: root.clone(),
         owner: owner.clone(),
         id,
+        outputs,
         start: Cell::new(None),
-        back: get(0)?,
-        track: get(1)?,
-        next: get(2)?,
+        back: find(parts.previous)?,
+        track: find(parts.track)?,
+        next: find(parts.next)?,
     });
-    root.set_attribute("role", "region")?;
-    root.set_attribute("aria-roledescription", "carousel")?;
-    root.set_attribute("aria-label", &state.label)?;
-    root.set_attribute("data-slot", "carousel")?;
-    p.back.set_attribute("data-slot", "carousel-previous")?;
-    p.next.set_attribute("data-slot", "carousel-next")?;
-    p.track.set_attribute("data-slot", "carousel-content")?;
-    p.sync(tree)?;
     let window = crate::utils::window();
+    // Initial rendering holds an immutable tree borrow. Synchronize its
+    // responsive stop count once that borrow has returned to the browser.
+    let projection = p.clone();
+    let initial = Closure::once_into_js(move || {
+        if projection.root.is_connected() {
+            projection.change(Navigation::Resize);
+        }
+    });
+    window.request_animation_frame(initial.unchecked_ref())?;
     for (element, action) in [(&p.back, Navigation::Previous), (&p.next, Navigation::Next)] {
         let projection = p.clone();
         let listener = Closure::<dyn FnMut(Event)>::new(move |_| {
@@ -145,7 +116,6 @@ pub(super) fn wire(
     listen_for_element(root, root, "keydown", false, key)?;
     for kind in ["pointerdown", "pointerup", "pointercancel"] {
         let projection = p.clone();
-        let vertical = state.vertical;
         let pointer = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
             if !event.is_primary() {
                 return;
@@ -161,21 +131,10 @@ pub(super) fn wire(
             let Some((id, x, y)) = projection.start.take() else {
                 return;
             };
-            if kind == "pointercancel" || event.pointer_id() != id {
-                return;
-            }
-            let delta = if vertical {
-                event.client_y() - y
-            } else if projection.owner.borrow().direction(projection.id) == Direction::Rtl {
-                x - event.client_x()
-            } else {
-                event.client_x() - x
-            };
-            if delta.abs() >= 24 {
-                projection.change(if delta < 0 {
-                    Navigation::Next
-                } else {
-                    Navigation::Previous
+            if kind != "pointercancel" && event.pointer_id() == id {
+                projection.change(Navigation::Swipe {
+                    dx: (event.client_x() - x) as f32,
+                    dy: (event.client_y() - y) as f32,
                 });
             }
         });
@@ -186,7 +145,7 @@ pub(super) fn wire(
         projection.change(Navigation::Resize);
     });
     listen_for_element(root, &window, "resize", false, resize)?;
-    if let Some(delay) = state.autoplay_ms {
+    if let Some(delay) = autoplay_delay(tree, id) {
         let timer = Closure::<dyn FnMut()>::new(move || {
             if p.root.is_connected() && !p.root.matches(":hover, :focus-within").unwrap_or(false) {
                 p.change(Navigation::Autoplay);
@@ -194,7 +153,7 @@ pub(super) fn wire(
         });
         let handle = window.set_interval_with_callback_and_timeout_and_arguments_0(
             timer.as_ref().unchecked_ref(),
-            delay as i32,
+            delay.as_millis() as i32,
         )?;
         keep_listener(timer);
         on_row_dispose(move || window.clear_interval_with_handle(handle));

@@ -131,7 +131,15 @@ Generic -
             ComboBox - disabled
           Generic -
             Generic -
+              Generic -
+                Generic -
+                  StaticText "Heads up!"
+                  StaticText "You can add components to your app using the cli."
             Generic -
+              Generic -
+                Generic -
+                  StaticText "Error"
+                  StaticText "Your session has expired. Please log in again."
           Generic -
             Generic -
             Generic -

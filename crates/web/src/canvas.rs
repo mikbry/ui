@@ -154,7 +154,7 @@ use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
 use mikui_graphics::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport,
-    walk_app_tree_windowed_with_overlays, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
+    walk_app_tree_windowed_with_presentation, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
     HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Primitive, Rect, Scene,
     ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
@@ -168,11 +168,10 @@ use web_sys::HtmlCanvasElement;
 mod attachment;
 mod calendar;
 mod carousel;
-mod code_block;
 mod combobox;
-mod data_table;
 #[path = "canvas/dropdown.rs"]
 mod dropdown;
+mod element_presentation;
 #[path = "canvas_links.rs"]
 mod links;
 pub use dropdown::{CanvasDropdown, CanvasDropdownItem};
@@ -301,6 +300,7 @@ struct CanvasApp {
     hit_tests: Vec<HitTestEntry>,
     links: links::CanvasLinks,
     scroll_offsets: HashMap<NodeId, f32>,
+    text_offsets: HashMap<NodeId, [f32; 2]>,
     scroll_areas: Vec<(NodeId, Rect)>,
     /// Each live `ScrollArea`'s last-rebuild content length (#416), from
     /// `WalkOutput::scroll_content_lens` — mirrors `WgpuApp::
@@ -615,7 +615,7 @@ struct CanvasApp {
     popovers: mikui_core::components::popover::Popovers,
     dismissed_tooltip: Option<NodeId>,
     carousels: Vec<NodeId>,
-    data_tables: Vec<NodeId>,
+    live_views: Vec<NodeId>,
     slide_drag: Option<(NodeId, Point, i32)>,
     browser_dialogs: HashMap<NodeId, Rc<crate::dialog::WebDialog>>,
     browser_date_pickers: HashMap<NodeId, attachment::BrowserDatePicker>,
@@ -909,8 +909,8 @@ impl CanvasApp {
 
     fn rebuild_scene(&mut self) -> Option<(Scene, CanvasRenderMode)> {
         self.dropdowns.sync_contexts(self.core.tree());
-        for &root in &self.data_tables {
-            mikui_core::components::data_table::sync(self.core.tree_mut(), root);
+        for &root in &self.live_views {
+            mikui_core::components::ViewUpdate::refresh(self.core.tree_mut(), root);
         }
         if self.logical_size.0 <= 0.0 || self.logical_size.1 <= 0.0 {
             return None;
@@ -1069,6 +1069,8 @@ impl CanvasApp {
             },
         };
         self.popovers.reconcile(self.core.tree());
+        self.text_offsets
+            .retain(|&id, _| self.core.tree().get(id).is_some());
         let modal_viewport = if self.popovers.top().is_none()
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
         {
@@ -1077,13 +1079,14 @@ impl CanvasApp {
             self.visible_viewport()
         };
         let output = loop {
-            match walk_app_tree_windowed_with_overlays(
+            match walk_app_tree_windowed_with_presentation(
                 &mut self.retired.scope(self.core.tree_mut()),
                 &self.registry,
                 &options,
                 modal_viewport,
                 Some(&self.popovers),
                 self.dismissed_tooltip,
+                Some(&self.text_offsets),
             ) {
                 Ok((output, _)) => {
                     // Linear group opacity is native-only. Walk again in the
@@ -2093,7 +2096,7 @@ impl CanvasApp {
             // #582 round 4: a click on a disclosure trigger (`Collapsible`/
             // `AccordionItem`) toggles it, same ordering as the
             // `AlertDialog` open/close calls just above.
-            self.code_control(click.node);
+            self.element_command(click.node);
             self.carousel_control(click.node, None);
             self.toggle_disclosure_if_trigger(click.node);
         }
@@ -3468,7 +3471,7 @@ impl CanvasApp {
             self.fire_action_id(action);
             self.open_browser_dialog(id);
             self.open_browser_date_picker(id);
-            self.code_control(id);
+            self.element_command(id);
             self.carousel_control(id, None);
             self.dropdowns.toggle(id);
             self.toggle_popover(id);
@@ -6459,6 +6462,7 @@ impl CanvasHandle {
             }
             NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
             NodeKind::ScrollArea(_) => "ScrollArea".into(),
+            NodeKind::View(_) if node.class.scrolls_horizontally() => "Horizontal scroll".into(),
             NodeKind::Custom { type_name, props } => match type_name.as_str() {
                 "command_query" => {
                     format!("Command: {}", props["query"].as_str().unwrap_or_default())
@@ -6887,6 +6891,7 @@ pub async fn mount_with_render_mode(
         hit_tests: Vec::new(),
         links: links::CanvasLinks::default(),
         scroll_offsets: HashMap::new(),
+        text_offsets: HashMap::new(),
         scroll_areas: Vec::new(),
         scroll_content_lens: HashMap::new(),
         scroll_viewports: HashMap::new(),
@@ -6934,7 +6939,7 @@ pub async fn mount_with_render_mode(
         popovers: mikui_core::components::popover::Popovers::default(),
         dismissed_tooltip: None,
         carousels: Vec::new(),
-        data_tables: Vec::new(),
+        live_views: Vec::new(),
         slide_drag: None,
         browser_dialogs: HashMap::new(),
         browser_date_pickers: HashMap::new(),
@@ -7346,15 +7351,18 @@ fn wire_listeners(
         }
     }
 
-    let tables = {
+    let live_views = {
         let host = app.borrow();
         let tree = host.core.tree();
         tree.nodes()
-            .filter(|n| tree.data_table(n.id).is_some())
+            .filter(|n| {
+                tree.binding::<mikui_core::components::ViewUpdate>(n.id)
+                    .is_some()
+            })
             .map(|n| n.id)
             .collect()
     };
-    app.borrow_mut().data_tables = tables;
+    app.borrow_mut().live_views = live_views;
     carousel::start(app);
     start_caret_blink_timer(app);
     // #457 review follow-up: no always-on timer for the focus-ring fade —

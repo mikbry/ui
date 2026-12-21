@@ -1,19 +1,11 @@
 #![forbid(unsafe_code)]
-//! # mikui-style — shared color-token catalog
+//! # mikui-style — shared tokens and component recipes
 //!
-//! `mikui-core` deliberately stays colorless by design (see
-//! `crates/core/src/theme.rs`'s own doc comment): it describes themes as
-//! abstract values (`ThemeMode`, `ColorTheme`), leaving the translation into
-//! platform-specific colors to each backend. Today that leaves no shared
-//! layer between that abstract enum and each color-capable renderer's own
-//! from-scratch palette — `mikui-graphics` has its own `WgpuTheme` token table,
-//! `mikui-web` has its own CSS variables, and a future `mikui-metal` (or any
-//! other GPU backend) would have to invent a third copy, or wrongly depend
-//! on `mikui-graphics` just to reuse its numbers.
-//!
-//! `mikui-style` is that shared layer, sitting conceptually between
-//! `mikui-core`'s abstract enums and each color-capable renderer — not a
-//! dependency of either, so a future `mikui-metal` can depend on it alone.
+//! Component lowering uses recipes here. Headless logic stays independent
+//! of them. A recipe resolves a component's appearance into plain data for
+//! its elements. Renderers translate these values into their own primitives
+//! or platform properties. This crate has no dependency on core, the runtime
+//! or a renderer.
 //! It owns these shared style values:
 //!
 //! - [`Oklch`] (defined in `mikui-color`, re-exported here) + [`ColorTokens`] — the literal oklch numbers from shadcn/ui's
@@ -47,9 +39,19 @@
 //!   (Liquid Glass, native `Dialog`/`Menu` chrome) — a separate, later
 //!   initiative; [`SurfaceMaterial`] only reserves the slot.
 
+pub mod accordion;
+pub mod alert;
+pub mod badge;
+pub mod button;
 mod card;
+pub mod carousel;
+pub mod code_block;
+pub mod collapsible;
 mod contrast;
+pub mod data_table;
+pub mod element;
 mod material;
+pub mod recipe;
 mod tokens;
 
 pub use card::{card, CardRecipe, ShadowLayer};

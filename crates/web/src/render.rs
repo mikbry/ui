@@ -50,22 +50,24 @@ mod avatar;
 mod calendar;
 mod carousel;
 mod chart;
-pub(crate) mod code_block;
 mod combobox;
 mod composed_disclosure;
 mod context_menu;
 mod conversation;
-mod data_table;
 mod dialog;
+pub(crate) mod element_presentation;
 mod hover_card;
 pub(crate) mod icon;
 mod item;
+mod live_view;
 mod menubar;
 mod popover;
 mod popup;
 mod progress;
+mod recipe;
 mod rich_context_menu;
 mod toggle_group;
+mod view_geometry;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -476,6 +478,9 @@ fn render_node(
                 _ => breadcrumb.map_or("div", |(tag, _)| tag),
             };
             let el = document.create_element(tag)?;
+            if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
+                element_presentation::surface(&el, surface)?;
+            }
             if let Some((_, slot)) = breadcrumb {
                 el.set_attribute("data-slot", slot)?;
                 match slot {
@@ -516,7 +521,19 @@ fn render_node(
             let accordion = class_has_token(node.class.raw(), "accordion");
             if accordion {
                 el.set_attribute("data-slot", "accordion")?;
-                if class_has_token(node.class.raw(), "accordion-bordered") {
+                let bordered = class_has_token(node.class.raw(), "accordion-bordered");
+                let recipe = mikui_style::accordion::accordion(bordered);
+                let style = table_element_style(&el)?;
+                for (property, value) in [
+                    ("--accordion-border", recipe.border),
+                    ("--accordion-inset", recipe.inset),
+                    ("--accordion-padding", recipe.padding),
+                    ("--accordion-font", recipe.font_size),
+                    ("--accordion-line", recipe.line_height),
+                ] {
+                    style.set_property(property, &format!("{value}px"))?;
+                }
+                if bordered {
                     el.set_attribute("data-bordered", "")?;
                 }
             }
@@ -599,8 +616,7 @@ fn render_node(
             // rather than inside `render_tabs` itself.
             wire_tabs_panel_aria(&el);
             dialog::wire(document, tree, owner, node, &el)?;
-            code_block::wire(&el, tree, owner, id)?;
-            data_table::wire(&el, tree, owner, id)?;
+            live_view::wire(&el, tree, owner, id)?;
             carousel::wire(&el, tree, owner, id)?;
             if let Some(parts) = node
                 .children
@@ -660,7 +676,9 @@ fn render_node(
             el
         }
         NodeKind::Text(t) => {
+            let pre = tree.presentation::<mikui_style::element::PreformattedText>(id);
             let tag = match tree.field_slot(node.id) {
+                _ if pre.is_some() => "pre",
                 Some(FieldSlot::Legend { .. }) => "legend",
                 Some(FieldSlot::Title) => "div",
                 Some(FieldSlot::Label) if t.for_id.is_none() => "span",
@@ -687,7 +705,15 @@ fn render_node(
             if let Some(for_id) = &t.for_id {
                 el.set_attribute("for", for_id)?;
             }
-            if let Some(text) = tree.rich_text(id) {
+            if let Some(text) = pre {
+                element_presentation::render_text(
+                    document,
+                    &el,
+                    id,
+                    Rc::as_ptr(owner) as usize,
+                    text,
+                )?;
+            } else if let Some(text) = tree.rich_text(id) {
                 render_inline_text(document, &el, text)?;
             } else {
                 el.set_text_content(Some(&t.content));
@@ -1375,6 +1401,7 @@ fn render_node(
         element.set_attribute("style", &style)?;
         ensure_transformable_box(document, &element, &node.transform)?;
     }
+    view_geometry::project(tree, id, &element)?;
     crate::live_update::record_node(owner, id, &element);
     Ok(element)
 }
@@ -2611,28 +2638,51 @@ fn render_badge(
         el.set_class_name(&class);
         el.set_attribute("data-slot", "badge")?;
         el.set_attribute("data-variant", variant_class.trim_start_matches("badge-"))?;
-        if let Ok(palette) =
-            serde_json::from_value::<mikui_runtime::BadgePalette>(props["palette"].clone())
-        {
-            let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
-            for (scheme, colors) in [("light", palette.light), ("dark", palette.dark)] {
-                for (role, [red, green, blue]) in [
-                    ("background", colors.background),
-                    ("foreground", colors.foreground),
-                ] {
-                    style.set_property(
-                        &format!("--badge-{scheme}-{role}"),
-                        &format!("rgb({red} {green} {blue})"),
-                    )?;
-                }
-            }
-        }
+        let palette =
+            serde_json::from_value::<mikui_style::badge::BadgePalette>(props["palette"].clone())
+                .ok();
+        let metrics = mikui_style::badge::badge();
+        let variant = variant_class.trim_start_matches("badge-");
+        let linked = props["href"].is_string();
         let details =
             serde_json::from_value::<mikui_runtime::ButtonDetails>(props["details"].clone())
                 .unwrap_or_default();
-        add_button_adornment(document, &el, &details, Start, 12)?;
+        let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
+        for (name, value) in [
+            ("height", metrics.height),
+            ("gap", metrics.gap),
+            ("border-width", metrics.border),
+            ("pad-start", metrics.padding_for(details.has_start())),
+            ("pad-end", metrics.padding_for(details.has_end())),
+            ("font-size", metrics.font_size),
+            ("line-height", metrics.line_height),
+            ("icon-size", metrics.icon),
+            ("focus-width", metrics.focus_width),
+            ("underline-offset", metrics.underline_offset),
+        ] {
+            style.set_property(&format!("--badge-{name}"), &format!("{value}px"))?;
+        }
+        for (scheme, dark) in [("light", false), ("dark", true)] {
+            let paint = metrics.paint(variant, dark, linked, false, palette);
+            let hover = metrics.paint(variant, dark, linked, true, palette);
+            for (name, color) in [
+                ("background", paint.fill),
+                ("foreground", paint.text),
+                ("border", paint.border),
+                ("hover-background", hover.fill),
+                ("hover-foreground", hover.text),
+                ("ring", paint.ring),
+            ] {
+                recipe::set_color(&style, &format!("--badge-{scheme}-{name}"), color, dark)?;
+            }
+            style.set_property(
+                "--badge-hover-decoration",
+                if hover.underline { "underline" } else { "none" },
+            )?;
+        }
+        add_button_adornment(document, &el, &details, Start, metrics.icon)?;
         el.append_child(&document.create_text_node(label))?;
-        add_button_adornment(document, &el, &details, End, 12)?;
+        add_button_adornment(document, &el, &details, End, metrics.icon)?;
         return Ok(el);
     }
 
@@ -2667,22 +2717,42 @@ fn render_alert(
     el.set_attribute("data-slot", "alert")?;
     el.set_attribute("role", "alert")?;
 
-    if let Some(palette) = props
-        .get("palette")
-        .and_then(mikui_runtime::AlertPalette::from_wire)
-    {
-        let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
-        for (scheme, colors) in [("light", palette.light), ("dark", palette.dark)] {
-            for (role, [red, green, blue]) in [
-                ("background", colors.background),
-                ("foreground", colors.foreground),
-                ("border", colors.border),
-            ] {
-                style.set_property(
-                    &format!("--alert-{scheme}-{role}"),
-                    &format!("rgb({red} {green} {blue})"),
-                )?;
-            }
+    let palette =
+        serde_json::from_value::<mikui_style::alert::AlertPalette>(props["palette"].clone()).ok();
+    let variant = variant_class.trim_start_matches("alert-");
+    let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
+    let metrics = mikui_style::alert::alert(variant, false, palette);
+    for (name, value) in [
+        ("padding-x", metrics.padding_x),
+        ("padding-y", metrics.padding_y),
+        ("border-width", metrics.border),
+        ("row-gap", metrics.row_gap),
+        ("copy-gap", metrics.copy_gap),
+        ("font-size", metrics.font_size),
+        ("line-height", metrics.line_height),
+        ("icon-offset", metrics.icon_offset_y),
+    ] {
+        style.set_property(&format!("--alert-{name}"), &format!("{value}px"))?;
+    }
+    style.set_property("--alert-title-weight", &metrics.title_weight.to_string())?;
+    style.set_property(
+        "--alert-description-opacity",
+        &metrics.description_opacity.to_string(),
+    )?;
+    for (scheme, dark) in [("light", false), ("dark", true)] {
+        let colors = mikui_style::alert::alert(variant, dark, palette);
+        let description_property = format!("--alert-{scheme}-description-color");
+        if let Some(color) = colors.description_color {
+            recipe::set_color(&style, &description_property, color, dark)?;
+        } else {
+            style.set_property(&description_property, "currentColor")?;
+        }
+        for (name, color) in [
+            ("background", colors.fill),
+            ("foreground", colors.text),
+            ("border", colors.stroke),
+        ] {
+            recipe::set_color(&style, &format!("--alert-{scheme}-{name}"), color, dark)?;
         }
     }
 
@@ -3202,6 +3272,11 @@ fn sync_table_checkboxes(tree: &AppTree, source: NodeId, input: &web_sys::HtmlIn
     let Ok(Some(table_element)) = input.closest("table") else {
         return;
     };
+    sync_selection_inputs(tree, table, &table_element);
+}
+
+fn sync_selection_inputs(tree: &AppTree, table: NodeId, table_element: &Element) {
+    use mikui_core::components::checkbox::selection_table;
     let Ok(inputs) = table_element.query_selector_all("input[data-mikui-checkbox-node]") else {
         return;
     };
@@ -6121,13 +6196,14 @@ fn accordion_chevron_path(open: bool) -> &'static str {
 
 fn accordion_trigger_icon(document: &Document, open: bool) -> Result<Element, JsValue> {
     const SVG_NS: &str = "http://www.w3.org/2000/svg";
+    let size = mikui_style::accordion::accordion(false).icon.to_string();
     let icon = document.create_element_ns(Some(SVG_NS), "svg")?;
     for (name, value) in [
         ("data-slot", "accordion-trigger-icon"),
         ("aria-hidden", "true"),
         ("focusable", "false"),
-        ("width", "16"),
-        ("height", "16"),
+        ("width", size.as_str()),
+        ("height", size.as_str()),
         ("viewBox", "0 0 24 24"),
         ("fill", "none"),
         ("stroke", "currentColor"),
@@ -6438,6 +6514,7 @@ fn render_button(
     }
 
     paint_button_content(document, &button, node, b)?;
+    element_presentation::button_state(&button, tree, node.id, Rc::as_ptr(owner) as usize)?;
 
     let retained = crate::live_update::record_button(owner, tree, node);
     // An owned Button can be enabled later, so install its listener once.
@@ -6472,6 +6549,14 @@ fn render_button(
                     }
                 }
                 fire_action(&owner, action_idx, action_gen);
+                if let Some(button) = event
+                    .current_target()
+                    .and_then(|target| target.dyn_into::<Element>().ok())
+                {
+                    if let Err(error) = element_presentation::dispatch(owner.clone(), id, &button) {
+                        web_sys::console::error_1(&error);
+                    }
+                }
             }) as Box<dyn Fn(_)>);
             button.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
             windowed::keep_event_listener(&button, "click", onclick);
@@ -6514,30 +6599,22 @@ fn paint_button_content(
     if details.loading.is_some() {
         element.set_attribute("aria-busy", "true")?;
     }
-    let size = details.size.unwrap_or_default();
-    let metrics = size.metrics();
-    if details.uses_sized_recipe() {
-        element.set_attribute("data-size", size.as_str())?;
-        let padding = |has_icon| {
-            if has_icon {
-                metrics.icon_padding
-            } else {
-                metrics.padding
-            }
-        };
-        let (start, end) = (padding(details.has_start()), padding(details.has_end()));
-        element.set_attribute("style", &format!(
-            "--button-height:{}px;--button-font-size:{}px;--button-gap:{}px;--button-pad-start:{start}px;--button-pad-end:{end}px",
-            metrics.height, metrics.font_size, metrics.gap
-        ))?;
+    let explicit_size = details.size.map(mikui_runtime::ButtonSize::as_str);
+    let metrics = mikui_style::button::sized(explicit_size, details.has_adornments());
+    if let Some(metrics) = metrics {
+        let size = explicit_size.unwrap_or("default");
+        element.set_attribute("data-size", size)?;
+        apply_sized_button_style(element, b.variant, size, metrics, details)?;
     }
+    // Adornments select a sized recipe even without an explicit size.
+    let icon_size = metrics.map_or(0, |metrics| metrics.icon);
     if details.has_start() {
         add_button_adornment(
             document,
             element,
             details,
             mikui_runtime::ButtonIconPosition::Start,
-            metrics.icon,
+            icon_size,
         )?;
     }
     if !b.label.is_empty() {
@@ -6556,8 +6633,86 @@ fn paint_button_content(
             element,
             details,
             mikui_runtime::ButtonIconPosition::End,
-            metrics.icon,
+            icon_size,
         )?;
+    }
+    Ok(())
+}
+
+fn apply_sized_button_style(
+    element: &Element,
+    variant: ButtonVariant,
+    size: &str,
+    metrics: mikui_style::button::ButtonMetrics,
+    details: &mikui_runtime::ButtonDetails,
+) -> Result<(), JsValue> {
+    use mikui_style::button;
+
+    let style = element.unchecked_ref::<web_sys::HtmlElement>().style();
+    for (name, value) in [
+        ("height", metrics.height as f32),
+        ("font-size", metrics.font_size),
+        ("line-height", metrics.line_height),
+        ("gap", metrics.gap as f32),
+        ("pad-start", metrics.padding_for(details.has_start()) as f32),
+        ("pad-end", metrics.padding_for(details.has_end()) as f32),
+        ("border-width", metrics.border as f32),
+        ("pressed-offset", button::ACTIVE_OFFSET as f32),
+        ("focus-width", button::FOCUS_WIDTH as f32),
+        ("underline-offset", button::UNDERLINE_OFFSET as f32),
+    ] {
+        style.set_property(&format!("--button-{name}"), &format!("{value}px"))?;
+    }
+    style.set_property("--button-font-weight", &metrics.font_weight.to_string())?;
+    style.set_property(
+        "--button-disabled-opacity",
+        &button::DISABLED_OPACITY.to_string(),
+    )?;
+    if metrics.square {
+        style.set_property("--button-width", "var(--button-height)")?;
+    } else {
+        style.remove_property("--button-width")?;
+    }
+    if let Some(cap) = metrics.radius_cap {
+        style.set_property(
+            "--button-radius",
+            &format!("min(var(--radius-md, 6px), {cap}px)"),
+        )?;
+    } else {
+        style.remove_property("--button-radius")?;
+    }
+
+    let inline = size == "inline";
+    let decoration = if button::colors(variant.as_str(), false, inline).underline_on_hover {
+        "underline"
+    } else {
+        "none"
+    };
+    style.set_property("--button-hover-decoration", decoration)?;
+    for (scheme, dark) in [("light", false), ("dark", true)] {
+        let colors = button::colors(variant.as_str(), dark, inline);
+        for (name, color) in [
+            ("fill", colors.idle.fill),
+            ("text", colors.idle.text),
+            ("border", colors.idle.border),
+            ("hover-fill", colors.hover.fill),
+            ("hover-text", colors.hover.text),
+            ("focus-border", colors.focus_border),
+            ("focus-ring", colors.focus_ring),
+        ] {
+            recipe::set_color(&style, &format!("--button-{scheme}-{name}"), color, dark)?;
+        }
+        for (name, color) in [
+            ("expanded-fill", colors.expanded.map(|paint| paint.fill)),
+            ("expanded-text", colors.expanded.map(|paint| paint.text)),
+        ] {
+            let property = format!("--button-{scheme}-{name}");
+            if let Some(color) = color {
+                recipe::set_color(&style, &property, color, dark)?;
+            } else {
+                style.remove_property(&property)?;
+            }
+        }
     }
     Ok(())
 }

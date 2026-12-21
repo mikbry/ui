@@ -38,11 +38,18 @@ export function collectSources() {
     'Shared theme and fonts': excerpt(fixture + 'tokens.css'),
     'WebGPU theme': fn(fixture + 'src/lib.rs', 'canvas_theme'),
   };
+  const recipe = {
+    'Shared recipe colors': excerpt('crates/style/src/recipe.rs'),
+    'DOM color resolution': excerpt('crates/web/src/render/recipe.rs'),
+    'WebGPU color resolution': fn('crates/graphics/src/theme.rs', 'recipe_color'),
+  };
   const buttonParts = {
+    ...recipe,
     'Row layout': fn(button, 'row'),
     'Button API': excerpt('crates/core/src/components/button.rs', /^use /, /^impl Component for Button/),
     'Sizing rules': excerpt('crates/runtime/src/props.rs', /^impl ButtonDetails /, /^}/),
-    'Size metrics': excerpt('crates/runtime/src/props.rs', /^impl ButtonSize /, /^}/),
+    'Size metrics': excerpt('crates/style/src/button.rs'),
+    'Element options': excerpt('crates/runtime/src/props.rs', /^impl ButtonSize /, /^}/),
     'DOM renderer': fn('crates/web/src/render.rs', 'render_button'),
     'DOM content': fn('crates/web/src/render.rs', 'paint_button_content'),
     'DOM styles': excerpt('crates/web/styles.css', /^  :where\(\.btn\[data-size\]\) \{/, /^}/, -1),
@@ -150,6 +157,8 @@ export function collectSources() {
           rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_alert');
           rust['DOM styles'] = excerpt('crates/web/styles.css', /^  :where\(\.alert\) \{/, /^}/, -1);
           rust['WebGPU renderer'] = fn('crates/graphics/src/components/alert.rs', 'paint_alert_container');
+          Object.assign(rust, recipe);
+          rust['Alert recipe'] = excerpt('crates/style/src/alert.rs');
           rust['Alert API'] = excerpt('crates/core/src/components/alert.rs', /^impl Alert /, /^}$/);
         }
         if (id === 'rtl' || id === 'basic' && component === 'alert-dialog') rust['Preview helper'] = fn(module, 'demo');
@@ -180,15 +189,17 @@ export function collectSources() {
         rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/checkbox.rs');
       }
       if (component === 'code-block') {
-        rust['DOM styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="code-block"\]\) \{/, /^}/, -1);
-        rust['Canvas input'] = excerpt('crates/web/src/canvas/code_block.rs');
-        ref['Syntax highlighting'] = excerpt(reference + 'use-highlighted-code.ts');
         rust['Code Block API'] = excerpt('crates/core/src/components/code_block.rs');
-        rust['Code layout and syntax'] = excerpt('crates/runtime/src/code_block.rs');
-        rust['DOM renderer'] = excerpt('crates/web/src/render/code_block.rs');
-        rust['WebGPU renderer'] = excerpt('crates/graphics/src/walker/code_block.rs');
+        rust['Headless behavior and syntax'] = excerpt('crates/core/src/headless/code_block.rs');
+        rust['Code Block recipe'] = excerpt('crates/style/src/code_block.rs');
+        rust['Text and surface properties'] = excerpt('crates/style/src/element.rs');
+        rust['DOM renderer'] = excerpt('crates/web/src/render/element_presentation.rs');
+        rust['Canvas input'] = excerpt('crates/web/src/canvas/element_presentation.rs');
+        rust['WebGPU text'] = excerpt('crates/graphics/src/walker/preformatted.rs');
+        ref['Syntax highlighting'] = excerpt(reference + 'use-highlighted-code.ts');
       }
       if (component === 'collapsible') {
+        rust['Collapsible recipe'] = excerpt('crates/style/src/collapsible.rs');
         rust['Collapsible API'] = excerpt('crates/core/src/components/collapsible.rs');
         rust['Toggle behavior'] = fn('crates/core/src/components/disclosure.rs', 'toggle_disclosure');
         rust['DOM trigger'] = fn('crates/web/src/render.rs', 'render_disclosure_trigger');
@@ -213,7 +224,8 @@ export function collectSources() {
         rust['Payments'] = excerpt(module, /^const PAYMENTS/, /^\];/);
         rust['Table API'] = excerpt('crates/core/src/components/data_table.rs');
         rust['Data model'] = excerpt('crates/core/src/headless/data_table.rs');
-        rust['DOM projection'] = excerpt('crates/web/src/render/data_table.rs');
+        rust['Table recipe'] = excerpt('crates/style/src/data_table.rs');
+        rust['DOM projection'] = excerpt('crates/web/src/render/live_view.rs');
         rust['Row menu'] = fn(module, 'menu');
         rust['DOM menus'] = fn(module, 'mount_menus');
         rust['Canvas menus'] = fn(module, 'canvas_menus');
@@ -249,10 +261,11 @@ export function collectSources() {
       }
       if (component === 'carousel') {
         rust['Carousel API'] = excerpt('crates/core/src/components/carousel.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['Responsive settings'] = excerpt('crates/runtime/src/carousel.rs');
+        rust['Headless navigation'] = excerpt('crates/core/src/headless/carousel.rs');
+        rust['Carousel recipe'] = excerpt('crates/style/src/carousel.rs');
         rust['DOM projection'] = excerpt('crates/web/src/render/carousel.rs');
         rust['Canvas input'] = excerpt('crates/web/src/canvas/carousel.rs');
-        rust['WebGPU layout'] = excerpt('crates/layout/src/flex_carousel.rs');
+        rust['WebGPU layout'] = excerpt('crates/layout/src/flex_view_geometry.rs');
         ref.Card = tsx('ui/card');
         ref.Button = tsx('ui/button');
       }
@@ -282,6 +295,9 @@ export function collectSources() {
         rust['WebGPU links'] = buttonParts['WebGPU renderer'];
       }
       if (component === 'badge') {
+        Object.assign(rust, recipe);
+        rust['Badge painting'] = excerpt('crates/graphics/src/components/badge_nova.rs');
+        rust['Badge recipe'] = excerpt('crates/style/src/badge.rs');
         rust['Badge API'] = excerpt('crates/core/src/components/badge.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_badge');
         rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/badge.rs');
@@ -318,6 +334,8 @@ export function collectSources() {
       }
       if (component === 'accordion') {
         rust['Accordion items'] = fn(module, 'questions');
+        rust['Accordion recipe'] = excerpt('crates/style/src/accordion.rs');
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/accordion.rs');
         rust['Accordion API'] = excerpt('crates/core/src/components/accordion.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['Toggle behavior'] = fn('crates/core/src/components/disclosure.rs', 'toggle_disclosure');
         rust['DOM trigger'] = fn('crates/web/src/render.rs', 'render_disclosure_trigger');

@@ -22,6 +22,38 @@ use crate::types::{
 };
 use mikui_style::{ColorTokens, Oklch};
 
+/// Resolve a recipe color against the active Graphics token overrides.
+pub(crate) fn recipe_color(paint: mikui_style::recipe::Color, tokens: &ThemeTokens) -> Color {
+    use mikui_style::recipe::{Color as Paint, Token};
+
+    let token = |role| match role {
+        Token::Background => tokens.surface,
+        Token::Foreground | Token::CardForeground => tokens.surface_foreground,
+        Token::Card => tokens.card_fill,
+        Token::Primary => tokens.primary,
+        Token::PrimaryForeground => tokens.primary_foreground,
+        Token::Secondary => tokens.secondary,
+        Token::SecondaryForeground => tokens.secondary_foreground,
+        Token::Muted => tokens.muted,
+        Token::MutedForeground => tokens.muted_foreground,
+        Token::Border => tokens.border,
+        Token::Input => tokens.input,
+        Token::Destructive => tokens.destructive,
+        Token::Ring => tokens.primary_ring,
+    };
+    match paint {
+        Paint::Transparent => Color::TRANSPARENT,
+        Paint::Token(role) => token(role),
+        Paint::Tint(role, alpha) => token(role).multiply_alpha(alpha),
+        Paint::Mix(base, other, amount) => token(base).lerp(token(other), amount),
+        Paint::Srgb([r, g, b]) => Color::from_srgb(
+            f32::from(r) / 255.0,
+            f32::from(g) / 255.0,
+            f32::from(b) / 255.0,
+        ),
+    }
+}
+
 /// A deliberate CSS fill match, resolved for its actual target/backdrop.
 /// Used by the built-in neutral CSS fills (#452), not arbitrary authored
 /// materials. Custom chromatic colors retain the helper's approximation.

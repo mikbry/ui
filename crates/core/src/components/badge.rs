@@ -1,6 +1,6 @@
 use mikui_runtime::{AppTree, ButtonDetails, ButtonIconPosition, ClassParseError, NodeId};
 
-pub use mikui_runtime::{BadgeColors, BadgePalette};
+pub use mikui_style::badge::{BadgeColors, BadgePalette};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};

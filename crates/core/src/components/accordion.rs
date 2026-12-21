@@ -142,12 +142,8 @@ impl LowerToTree for Accordion {
     ) -> Result<NodeId, ClassParseError> {
         let tree = &mut *self.retired.scope(tree);
         let custom_class = std::mem::take(&mut self.class);
-        let chrome = if self.bordered {
-            "accordion-bordered border rounded-lg"
-        } else {
-            ""
-        };
-        let class = ["accordion flex flex-col w-full", chrome, &custom_class]
+        let recipe = mikui_style::accordion::accordion(self.bordered);
+        let class = [recipe.root, &custom_class]
             .into_iter()
             .filter(|class| !class.is_empty())
             .collect::<Vec<_>>()
@@ -166,6 +162,16 @@ impl LowerToTree for Accordion {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
+        if self.bordered {
+            tree.set_presentation(
+                wrapper_id,
+                mikui_runtime::view_geometry::ContentInsets {
+                    inline: recipe.border,
+                    top: recipe.border,
+                    bottom: recipe.border,
+                },
+            );
+        }
 
         // Shared across every item's own registered action — each one,
         // when fired, reads *and* writes this same mirror through
@@ -215,6 +221,18 @@ impl LowerToTree for Accordion {
                 },
             )?;
 
+            tree.set_presentation(
+                content_id,
+                mikui_runtime::view_geometry::ContentInsets {
+                    bottom: recipe.padding
+                        + if index + 1 < item_count {
+                            recipe.border
+                        } else {
+                            0.0
+                        },
+                    ..Default::default()
+                },
+            );
             registry.lower_children(&mut item.content, tree, content_id)?;
         }
         items.clear();

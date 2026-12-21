@@ -605,22 +605,23 @@ pub mod builtins {
             let variant = badge_variant(props.get("variant").and_then(|v| v.as_str()));
             if props["nova"] == true {
                 use crate::components::badge_nova as badge;
+                let recipe = mikui_style::badge::badge();
                 let size = ctx.resolved_size.unwrap_or_else(|| {
                     let details = badge::details(props);
                     let width = crate::components::measure_label_width(
                         ctx.text_system,
                         ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
-                        badge::FONT_SIZE,
-                        badge::LINE_HEIGHT,
+                        recipe.font_size as f32,
+                        recipe.line_height as f32,
                         label,
                     );
                     Size::new(
                         (width + badge::chrome_width(&details)).ceil(),
-                        badge::HEIGHT,
+                        recipe.height as f32,
                     )
                 });
                 let rect = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size);
-                badge::paint(ctx, node, props, rect, label, variant);
+                badge::paint(ctx, node, props, rect, label);
                 return Ok(WgpuRenderOutcome::ChildrenHandled);
             }
             let size = badge_size(props.get("size").and_then(|v| v.as_str()));
@@ -715,11 +716,14 @@ pub mod builtins {
         }
 
         fn container_insets(&self, node: &Node, _: &serde_json::Value) -> Option<Insets> {
+            let recipe = mikui_style::alert::alert("default", false, None);
+            let x = (recipe.padding_x + recipe.border) as f32;
+            let y = (recipe.padding_y + recipe.border) as f32;
             (!node.children.is_empty()).then_some(Insets {
-                left: 11.0,
-                right: 11.0,
-                top: 9.0,
-                bottom: 9.0,
+                left: x,
+                right: x,
+                top: y,
+                bottom: y,
             })
         }
 

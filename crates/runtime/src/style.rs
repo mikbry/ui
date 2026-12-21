@@ -671,7 +671,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "border-b" => out.border_bottom = true,
         "border-t" => out.border_top = true,
         "rounded-lg" => out.rounded_lg = true,
-        "bg-muted" | "collapsible-highlight-open" => out.background = Some(ColorRole::Muted),
+        "bg-muted" => out.background = Some(ColorRole::Muted),
         "bg-muted/50" => out.background = Some(ColorRole::MutedHalf),
         "bg-transparent" => out.background = Some(ColorRole::Transparent),
         // Structural markers consumed by the DOM and terminal projections.

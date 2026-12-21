@@ -156,12 +156,13 @@ pub(crate) mod menubar;
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
 mod cache_probe;
-mod code_block;
 mod conversation;
 #[cfg(test)]
 mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
+mod preformatted;
+pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
 /// second review round 3). The innermost ancestor's own entry lands
@@ -586,6 +587,7 @@ pub(crate) struct PreeditPaint<'a> {
 
 #[derive(Default)]
 pub(crate) struct WalkPaint<'a> {
+    pub text_offsets: Option<&'a HashMap<NodeId, [f32; 2]>>,
     pub popovers: Option<&'a mikui_core::components::popover::Popovers>,
     pub modal_viewport: Option<Rect>,
     pub dismissed_tooltip: Option<NodeId>,
@@ -1051,14 +1053,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        let Some(details) = button
+        let Some(parts) = button
             .details
             .as_deref()
-            .filter(|details| details.uses_sized_recipe())
+            .and_then(|details| SizedButton::new(details, &button.label, self))
         else {
             return self.measure_button(&button.label, button.variant, style, max_width_px);
         };
-        let parts = SizedButton::new(details, &button.label, self);
         Measured::new(parts.width, parts.metrics.height as f32)
     }
 
@@ -1304,19 +1305,20 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         }
         if type_name == "badge" && props["nova"] == true {
             use crate::components::badge_nova as badge;
+            let recipe = mikui_style::badge::badge();
             let details = badge::details(props);
             let label = props["label"].as_str().unwrap_or("badge");
             let measured = self.measure_sized_text(
                 label,
-                badge::FONT_SIZE,
-                badge::LINE_HEIGHT,
+                recipe.font_size as f32,
+                recipe.line_height as f32,
                 TextAlign::Start,
                 None,
                 FontWeight::Medium,
             );
             return Measured::new(
                 (measured.size.width + badge::chrome_width(&details)).ceil(),
-                badge::HEIGHT,
+                recipe.height as f32,
             );
         }
 
@@ -1842,6 +1844,21 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             .measure_text(content, variant, style, max_width_px)
     }
 
+    fn measure_text_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        if let Some(text) = tree.presentation::<mikui_style::element::PreformattedText>(id) {
+            let metrics = preformatted::viewport(text, max_width_px);
+            return Measured::new(metrics.width, metrics.height);
+        }
+        self.measure_text_node(id, text, style, max_width_px)
+    }
+
     fn measure_text_node(
         &self,
         id: NodeId,
@@ -2182,6 +2199,27 @@ pub fn walk_app_tree_windowed_with_overlays(
     popovers: Option<&mikui_core::components::popover::Popovers>,
     dismissed_tooltip: Option<NodeId>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_windowed_with_presentation(
+        tree,
+        registry,
+        options,
+        visible,
+        popovers,
+        dismissed_tooltip,
+        None,
+    )
+}
+
+/// Walk an embedded viewport with its current Text element scroll offsets.
+pub fn walk_app_tree_windowed_with_presentation(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    visible: Rect,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    dismissed_tooltip: Option<NodeId>,
+    text_offsets: Option<&HashMap<NodeId, [f32; 2]>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_windowed_with_snapshot(
         tree,
         registry,
@@ -2189,6 +2227,7 @@ pub fn walk_app_tree_windowed_with_overlays(
         None,
         false,
         WalkPaint {
+            text_offsets,
             modal_viewport: Some(visible),
             popovers,
             dismissed_tooltip,
@@ -2232,6 +2271,7 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
         cache,
         supports_disabled_layers,
         WalkPaint {
+            text_offsets: None,
             popovers: None,
             modal_viewport: None,
             dismissed_tooltip: None,
@@ -3022,6 +3062,7 @@ fn paint_alert_dialog(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, footer: Option<f3
 }
 
 struct WalkLayout<'a> {
+    text_offsets: Option<&'a HashMap<NodeId, [f32; 2]>>,
     geometry: &'a mikui_layout::LayoutResult,
     text_measure: &'a WgpuLeafMeasure<'a>,
     labels: Option<&'a PreparedLabels<'a>>,
@@ -3055,6 +3096,7 @@ fn walk_app_tree_inner(
         cache,
         supports_disabled_layers,
         WalkPaint {
+            text_offsets: None,
             popovers: None,
             modal_viewport: None,
             dismissed_tooltip: None,
@@ -3085,6 +3127,7 @@ fn walk_app_tree_inner_with_snapshot(
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
     WalkPaint {
+        text_offsets,
         popovers,
         modal_viewport,
         dismissed_tooltip,
@@ -3280,6 +3323,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &mut ctx,
                 &WalkLayout {
                     geometry: &layout_result,
+                    text_offsets,
                     text_measure: &measure,
                     labels,
                 },
@@ -3315,6 +3359,7 @@ fn walk_app_tree_inner_with_snapshot(
                     &mut ctx,
                     &WalkLayout {
                         geometry: &layout_result,
+                        text_offsets,
                         text_measure: &measure,
                         labels,
                     },
@@ -3434,6 +3479,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &mut ctx,
                 &WalkLayout {
                     geometry: &layout_result,
+                    text_offsets,
                     text_measure: &measure,
                     labels,
                 },
@@ -3487,6 +3533,7 @@ fn walk_app_tree_inner_with_snapshot(
                     &mut ctx,
                     &WalkLayout {
                         geometry: &layout_result,
+                        text_offsets,
                         text_measure: &measure,
                         labels,
                     },
@@ -4275,8 +4322,13 @@ fn render_view(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
-    if let Some(block) = tree.code_block(node.id) {
-        code_block::paint(ctx, rect, block);
+    if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(node.id) {
+        ctx.scene.quad(Quad {
+            rect,
+            fill: preformatted::color(surface.fill, ctx.theme),
+            corner_radii: CornerRadii::all(surface.radius),
+            stroke: None,
+        });
     }
     crate::components::checkbox_field_option(ctx, node, rect);
     conversation::container(ctx, node, layout, rect);
@@ -4380,17 +4432,6 @@ fn render_view(
     let grouped = matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
     let mut paint_order;
     let mut children = node.children.as_slice();
-    // Only the active slide window belongs to the track. Other children
-    // have no layout and must stay outside the fallback flow painter.
-    if let Some(parent) = node.parent {
-        if let Some(state) = tree.carousel(parent) {
-            if tree.get(parent).and_then(|n| n.children.get(1)) == Some(&node.id) {
-                let first = state.first(ctx.viewport_width, children.len());
-                let count = state.visible_count(ctx.viewport_width, children.len());
-                children = &children[first..(first + count).min(children.len())];
-            }
-        }
-    }
     if grouped {
         if let Some(index) = ctx
             .focused_node
@@ -4402,8 +4443,12 @@ fn render_view(
         }
     }
     let attachment_group = conversation::is_attachment_group(node);
+    let clip = attachment_group
+        || tree
+            .presentation::<mikui_runtime::view_geometry::ViewGeometry>(node.id)
+            .is_some_and(|geometry| geometry.clip);
     let first_hit = ctx.hits.len();
-    if attachment_group {
+    if clip {
         ctx.scene.push_clip(rect);
     }
     let walked = walk_children(
@@ -4413,15 +4458,22 @@ fn render_view(
         layout,
         rect.origin.x,
         layouts,
-        if grouped || group || attachment_group {
+        if grouped || group || clip {
             None
         } else {
             cache
         },
         stats,
     );
-    if attachment_group {
+    if clip {
         ctx.scene.pop_clip();
+        if !attachment_group {
+            for hit in &mut ctx.hits[first_hit..] {
+                hit.clip_rect = Some(hit.clip_rect.map_or(rect, |inner| rect.intersect(inner)));
+            }
+        }
+    }
+    if attachment_group {
         conversation::finish_attachment_group(ctx, node, rect, first_hit);
     }
     walked?;
@@ -5542,6 +5594,22 @@ fn render_text(
     layout: &WalkLayout<'_>,
     layouts: &mut Vec<NodeLayout>,
 ) {
+    if let Some(text) = ctx
+        .tree
+        .presentation::<mikui_style::element::PreformattedText>(node.id)
+    {
+        let offset = layout
+            .text_offsets
+            .and_then(|offsets| offsets.get(&node.id))
+            .copied()
+            .unwrap_or_default();
+        preformatted::paint(ctx, rect, text, offset);
+        layouts.push(NodeLayout {
+            node: node.id,
+            rect,
+        });
+        return;
+    }
     let style = &node.resolved;
     let font_size = text_font_size_px(text.variant, style);
     let line_height = leading_none_line_height_px(font_size, style);
@@ -5849,53 +5917,46 @@ pub(crate) fn button_colors(
     // `composite_over` below rather than assuming one.
     let mut style =
         theme.button_style_for_blend_space(variant, size, input.blend_space, input.backdrop);
-    // Explicit sizes and adornments opt into the sized recipe. Plain
-    // buttons use the existing theme recipe.
     if sized {
+        let variant = match variant {
+            ThemeButtonVariant::Default => "primary",
+            ThemeButtonVariant::Secondary => "secondary",
+            ThemeButtonVariant::Destructive => "destructive",
+            ThemeButtonVariant::Outline => "outline",
+            ThemeButtonVariant::Ghost => "ghost",
+            ThemeButtonVariant::Link => "link",
+        };
         let tokens = &theme.tokens;
-        let dark = tokens.input_idle_fill_opacity;
-        match variant {
-            ThemeButtonVariant::Default => {
-                style.active_fill = crate::theme::css_neutral_fill(
-                    tokens.primary.with_alpha(0.8),
-                    input.backdrop,
-                    input.blend_space,
-                );
+        let mix = tokens.input_idle_fill_opacity;
+        let light = mikui_style::button::colors(variant, false, false);
+        let dark = mikui_style::button::colors(variant, true, false);
+        let resolve = |light, dark| {
+            crate::theme::recipe_color(light, tokens)
+                .lerp(crate::theme::recipe_color(dark, tokens), mix)
+        };
+        let fill = |light, dark| {
+            let paint = resolve(light, dark);
+            if variant == "destructive" {
+                composite_over(paint, input.backdrop, BlendSpace::SrgbDirect)
+            } else {
+                crate::theme::css_neutral_fill(paint, input.backdrop, input.blend_space)
             }
-            ThemeButtonVariant::Outline => {
-                // Nova uses bg-clip-padding. The border sits directly over the backdrop.
-                let border = tokens.border.lerp(tokens.input, dark);
-                style.idle_stroke =
-                    crate::theme::css_neutral_fill(border, input.backdrop, input.blend_space);
-                style.active_stroke = style.idle_stroke;
-            }
-            ThemeButtonVariant::Ghost => {
-                style.idle_fill = Color::TRANSPARENT;
-                style.idle_label = tokens.surface_foreground;
-            }
-            ThemeButtonVariant::Destructive => {
-                let danger = tokens.destructive.with_alpha(1.0);
-                let tint = |alpha| {
-                    composite_over(
-                        danger.with_alpha(alpha),
-                        input.backdrop,
-                        BlendSpace::SrgbDirect,
-                    )
-                };
-                style.idle_fill = tint(0.1 + 0.1 * dark);
-                style.active_fill = tint(0.2 + 0.1 * dark);
-                style.idle_label = danger;
-                style.active_label = danger;
-                style.focus_ring_color = danger.with_alpha(0.2 + 0.2 * dark);
-            }
-            ThemeButtonVariant::Secondary => {
-                style.idle_fill = tokens.secondary.with_alpha(1.0);
-                style.idle_label = tokens.secondary_foreground;
-                style.active_label = style.idle_label;
-                style.active_fill = style.idle_fill.lerp(tokens.surface_foreground, 0.05);
-            }
-            ThemeButtonVariant::Link => {}
+        };
+        let border = |light, dark| {
+            crate::theme::css_neutral_fill(resolve(light, dark), input.backdrop, input.blend_space)
+        };
+        // Keep application-level overrides for the primary idle appearance.
+        if variant != "primary" {
+            style.idle_fill = fill(light.idle.fill, dark.idle.fill);
+            style.idle_label = resolve(light.idle.text, dark.idle.text);
         }
+        style.active_fill = fill(light.hover.fill, dark.hover.fill);
+        if variant != "primary" {
+            style.active_label = resolve(light.hover.text, dark.hover.text);
+        }
+        style.idle_stroke = border(light.idle.border, dark.idle.border);
+        style.active_stroke = border(light.hover.border, dark.hover.border);
+        style.focus_ring_color = resolve(light.focus_border, dark.focus_border);
     }
     if grouped {
         style.corner_radius = (theme.tokens.spacing.radius_relaxed - 5.0).max(0.0);
@@ -5993,7 +6054,7 @@ pub(crate) fn button_colors(
             style.idle_stroke,
             style.idle_label,
         ),
-        (true, ThemeButtonVariant::Ghost) => (
+        (true, ThemeButtonVariant::Ghost) if !sized || grouped => (
             crate::theme::css_neutral_fill(
                 theme
                     .tokens
@@ -6037,7 +6098,7 @@ pub(crate) fn button_colors(
 
 /// Intrinsic content dimensions used for both measuring and painting.
 struct SizedButton {
-    metrics: mikui_runtime::ButtonMetrics,
+    metrics: mikui_style::button::ButtonMetrics,
     width: f32,
     label_width: f32,
     start: f32,
@@ -6050,9 +6111,9 @@ impl SizedButton {
         details: &mikui_runtime::ButtonDetails,
         label: &str,
         measure: &WgpuLeafMeasure<'_>,
-    ) -> Self {
-        let metrics = details.size.unwrap_or_default().metrics();
-        let inline = details.size == Some(mikui_runtime::ButtonSize::Inline);
+    ) -> Option<Self> {
+        let size = details.size.map(mikui_runtime::ButtonSize::as_str);
+        let metrics = mikui_style::button::sized(size, details.has_adornments())?;
         let label_width = if label.is_empty() {
             0.0
         } else {
@@ -6060,10 +6121,10 @@ impl SizedButton {
                 .measure_sized_text(
                     label,
                     metrics.font_size,
-                    (metrics.font_size * 1.4).ceil(),
+                    metrics.line_height,
                     TextAlign::Start,
                     None,
-                    if inline {
+                    if metrics.font_weight == 400 {
                         FontWeight::Regular
                     } else {
                         FontWeight::Medium
@@ -6080,29 +6141,22 @@ impl SizedButton {
         let adornment = metrics.icon as f32 + gap;
         let start = if details.has_start() { adornment } else { 0.0 };
         let end = if details.has_end() { adornment } else { 0.0 };
-        let pad = |has_icon| {
-            if has_icon {
-                metrics.icon_padding
-            } else {
-                metrics.padding
-            }
-        };
-        let padding_start = pad(details.has_start()) as f32;
-        let padding_end = pad(details.has_end()) as f32;
+        let padding_start = metrics.padding_for(details.has_start()) as f32;
+        let padding_end = metrics.padding_for(details.has_end()) as f32;
         let width = if metrics.square {
             metrics.height as f32
         } else {
-            let border = if inline { 0.0 } else { 2.0 };
+            let border = (2 * metrics.border) as f32;
             border + label_width + start + end + padding_start + padding_end
         };
-        Self {
+        Some(Self {
             metrics,
             width,
             label_width,
             start,
             end,
             inline_bias: (padding_start - padding_end) / 2.0,
-        }
+        })
     }
 
     fn adornment_rect(&self, x: f32, rect: Rect) -> Rect {
@@ -6144,9 +6198,7 @@ fn render_button(
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let details = button.details.as_deref();
-    let sized = details
-        .filter(|details| details.uses_sized_recipe())
-        .map(|details| SizedButton::new(details, &button.label, measure));
+    let sized = details.and_then(|details| SizedButton::new(details, &button.label, measure));
     let (
         mut style,
         mut fill,
@@ -6172,18 +6224,14 @@ fn render_button(
         sized.is_some(),
     );
     if let Some(parts) = &sized {
-        let size = details.and_then(|d| d.size).unwrap_or_default();
-        style.corner_radius = match size {
-            mikui_runtime::ButtonSize::Xs | mikui_runtime::ButtonSize::IconXs => {
-                theme.tokens.spacing.radius_card.min(10.0)
-            }
-            mikui_runtime::ButtonSize::Sm | mikui_runtime::ButtonSize::IconSm => {
-                theme.tokens.spacing.radius_card.min(12.0)
-            }
-            _ => theme.tokens.spacing.radius_relaxed,
-        };
+        style.corner_radius = parts
+            .metrics
+            .radius_cap
+            .map_or(theme.tokens.spacing.radius_relaxed, |cap| {
+                theme.tokens.spacing.radius_card.min(cap as f32)
+            });
         style.label_style.font_size_px = parts.metrics.font_size;
-        style.label_style.line_height_px = (parts.metrics.font_size * 1.4).ceil();
+        style.label_style.line_height_px = parts.metrics.line_height;
     }
     if details.is_some_and(|d| d.rounded) {
         style.corner_radius = rect.size.height / 2.0;
@@ -6235,7 +6283,7 @@ fn render_button(
     let hit_rect = rect;
     let mut rect = rect;
     if !button.disabled && sized.is_some() && ctx.armed_node == Some(node.id) {
-        rect.origin.y += 1.0;
+        rect.origin.y += mikui_style::button::ACTIVE_OFFSET as f32;
     }
 
     // #533: a disabled button on a pipeline with layer support paints its *enabled*-look
@@ -6358,11 +6406,13 @@ fn render_button(
     // (`rect` + 1px), silently losing whatever glyph ink actually spilled
     // further than that.
     let text_color = if inline && !button.disabled && button.variant == ButtonVariant::Link {
-        if ctx.hovered_node == Some(node.id) {
-            theme.tokens.surface_foreground
+        let colors = mikui_style::button::colors("link", false, true);
+        let paint = if ctx.hovered_node == Some(node.id) {
+            colors.hover
         } else {
-            theme.tokens.muted_foreground
-        }
+            colors.idle
+        };
+        crate::theme::recipe_color(paint.text, &theme.tokens)
     } else {
         text_color
     };
@@ -6441,7 +6491,17 @@ fn render_button(
             ctx.scene,
             rect,
             corner_radii,
-            style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            if sized.is_some() {
+                let dark = theme.tokens.input_idle_fill_opacity;
+                let variant = button.variant.as_str();
+                let ring = |dark| {
+                    let paint = mikui_style::button::colors(variant, dark, inline);
+                    crate::theme::recipe_color(paint.focus_ring, &theme.tokens)
+                };
+                ring(false).lerp(ring(true), dark)
+            } else {
+                style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA)
+            },
         );
     }
 

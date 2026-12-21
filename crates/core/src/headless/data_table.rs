@@ -1,7 +1,15 @@
-//! Single-column Data Table recipe. The model owns the source order and
+//! Single-column Data Table model. The model owns the source order and
 //! selection, independent of the lifetime or position of rendered rows.
 
 use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableAction {
+    Sort,
+    Previous,
+    Next,
+    Column(usize, bool),
+}
 
 /// Supply an immutable, unique ID and the text column to filter and sort.
 pub trait DataTableRow {
@@ -31,7 +39,7 @@ pub enum PageSelection {
 
 /// Filter by case-insensitive substring, then stably sort and page matches.
 /// Changing the filter or sort returns to page one without clearing selection.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataTable<R> {
     rows: Vec<R>,
     keys: Vec<String>,
@@ -41,6 +49,7 @@ pub struct DataTable<R> {
     page: usize,
     page_size: usize,
     selected: BTreeSet<String>,
+    hidden_columns: BTreeSet<usize>,
 }
 
 impl<R: DataTableRow> DataTable<R> {
@@ -63,7 +72,35 @@ impl<R: DataTableRow> DataTable<R> {
             page: 1,
             page_size,
             selected: BTreeSet::new(),
+            hidden_columns: BTreeSet::new(),
         })
+    }
+
+    /// Stable source order, independent of filters or pagination.
+    pub fn rows(&self) -> &[R] {
+        &self.rows
+    }
+
+    pub fn hidden_columns(&self) -> &BTreeSet<usize> {
+        &self.hidden_columns
+    }
+
+    pub fn apply(&mut self, action: TableAction) {
+        match action {
+            TableAction::Sort => self.toggle_sort(),
+            TableAction::Previous => {
+                self.set_page(self.page.saturating_sub(1));
+            }
+            TableAction::Next => {
+                self.set_page(self.page.saturating_add(1));
+            }
+            TableAction::Column(index, true) => {
+                self.hidden_columns.remove(&index);
+            }
+            TableAction::Column(index, false) => {
+                self.hidden_columns.insert(index);
+            }
+        }
     }
 
     pub fn filter(&self) -> &str {

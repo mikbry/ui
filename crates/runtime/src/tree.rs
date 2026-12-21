@@ -668,14 +668,27 @@ pub struct AppTree {
     focused_text_field: Option<NodeId>,
 }
 
+// Keep local bindings and resolved presentation independent. Most elements
+// need neither. Values are shared across draft snapshots until replaced.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AttachmentKind {
+    Binding,
+    Presentation,
+}
+
+#[derive(Clone, Debug)]
+struct Attachment {
+    kind: AttachmentKind,
+    value: std::rc::Rc<dyn std::any::Any>,
+}
+
 #[derive(Clone, Debug)]
 struct Slot {
     generation: u32,
     node: Option<Node>,
     field: Option<FieldSlot>,
-    carousel: Option<Box<crate::carousel::CarouselState>>,
-    code_block: Option<Box<crate::code_block::CodeContent>>,
-    data_table: Option<Box<crate::data_table::TableBinding>>,
+    // Only nodes with local bindings or resolved element properties allocate.
+    attachments: Vec<Attachment>,
     // Keep scope metadata out of the exhaustive public ViewProps.
     direction: Option<Direction>,
     rich_text: Option<Box<crate::rich_text::RichText>>,
@@ -1087,43 +1100,64 @@ impl AppTree {
         slot.node.as_ref()
     }
 
-    /// Carousel presentation and current position belong to the live view.
-    pub fn carousel(&self, id: NodeId) -> Option<&crate::carousel::CarouselState> {
+    /// Look up a local binding on a live node. Its type and behavior belong
+    /// to the lowering layer. Like local actions it is never serialized.
+    pub fn binding<T: 'static>(&self, id: NodeId) -> Option<&T> {
+        self.attachment(id, AttachmentKind::Binding)
+    }
+
+    /// Replace the lowering layer's binding of type T. Staged edits share
+    /// immutable values and replace them on write.
+    pub fn set_binding<T: PartialEq + 'static>(&mut self, id: NodeId, value: T) {
+        self.set_attachment(id, AttachmentKind::Binding, value);
+    }
+
+    /// Read resolved element properties independently of the local bindings.
+    pub fn presentation<T: 'static>(&self, id: NodeId) -> Option<&T> {
+        self.attachment(id, AttachmentKind::Presentation)
+    }
+
+    /// Replace this type of element properties, dirtying its subtree once
+    /// when the resolved value changes.
+    pub fn set_presentation<T: PartialEq + 'static>(&mut self, id: NodeId, value: T) {
+        self.set_attachment(id, AttachmentKind::Presentation, value);
+    }
+
+    fn attachment<T: 'static>(&self, id: NodeId, kind: AttachmentKind) -> Option<&T> {
         self.get(id)?;
-        self.nodes[id.index as usize].carousel.as_deref()
+        self.nodes[id.index as usize]
+            .attachments
+            .iter()
+            .filter(|item| item.kind == kind)
+            .find_map(|item| item.value.downcast_ref())
     }
 
-    pub fn set_carousel(&mut self, id: NodeId, state: crate::carousel::CarouselState) {
-        if self.get(id).is_some() && self.carousel(id) != Some(&state) {
-            self.nodes[id.index as usize].carousel = Some(Box::new(state));
-            self.touch(id);
+    fn set_attachment<T: PartialEq + 'static>(
+        &mut self,
+        id: NodeId,
+        kind: AttachmentKind,
+        value: T,
+    ) {
+        if self.get(id).is_none() {
+            return;
         }
-    }
-
-    /// Code lines and scroll position belong to the live view.
-    pub fn code_block(&self, id: NodeId) -> Option<&crate::code_block::CodeContent> {
-        self.get(id)?;
-        self.nodes[id.index as usize].code_block.as_deref()
-    }
-
-    pub fn set_code_block(&mut self, id: NodeId, state: crate::code_block::CodeContent) {
-        if self.get(id).is_some() && self.code_block(id) != Some(&state) {
-            self.nodes[id.index as usize].code_block = Some(Box::new(state));
-            self.touch(id);
+        let items = &mut self.nodes[id.index as usize].attachments;
+        if let Some(item) = items
+            .iter_mut()
+            .find(|item| item.kind == kind && item.value.is::<T>())
+        {
+            if item.value.downcast_ref() == Some(&value) {
+                return;
+            }
+            let old = std::mem::replace(&mut item.value, std::rc::Rc::new(value));
+            self.retire(old);
+        } else {
+            items.push(Attachment {
+                kind,
+                value: std::rc::Rc::new(value),
+            });
         }
-    }
-
-    /// Table controls and row identities belong to the live view.
-    pub fn data_table(&self, id: NodeId) -> Option<&crate::data_table::TableBinding> {
-        self.get(id)?;
-        self.nodes[id.index as usize].data_table.as_deref()
-    }
-
-    pub fn set_data_table(&mut self, id: NodeId, state: crate::data_table::TableBinding) {
-        if self.get(id).is_some() && self.data_table(id) != Some(&state) {
-            self.nodes[id.index as usize].data_table = Some(Box::new(state));
-            self.touch(id);
-        }
+        self.touch(id);
     }
 
     /// Composition belongs to the allocation, outside the public node and snapshot schemas.
@@ -2227,13 +2261,14 @@ impl AppTree {
         slot.node = None;
         slot.rich_text = None;
         slot.field = None;
-        slot.carousel = None;
-        slot.code_block = None;
-        slot.data_table = None;
+        let attachments = std::mem::take(&mut slot.attachments);
         slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
+        if !attachments.is_empty() {
+            self.retire(attachments);
+        }
         Some(node)
     }
 
@@ -2264,9 +2299,7 @@ impl AppTree {
             self.nodes.push(Slot {
                 generation: 0,
                 field: None,
-                carousel: None,
-                code_block: None,
-                data_table: None,
+                attachments: Vec::new(),
                 rich_text: None,
                 direction: None,
                 node: Some(Node {

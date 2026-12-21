@@ -156,6 +156,7 @@ async function verifyProductionButtons(cdp) {
 }
 
 async function verifyButtonStates(cdp) {
+  assert.ok(await evaluate(cdp, "matchMedia('(hover: hover)').matches"), 'Button hover needs a mouse-capable browser');
   const selector = '[data-example=outline] button';
   for (const pane of [0, 1]) {
     const read = expression => evaluate(cdp, `(el => ${expression})(document.querySelectorAll('iframe')[${pane}].contentDocument.querySelector('${selector}'))`);

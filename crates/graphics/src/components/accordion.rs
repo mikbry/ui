@@ -12,17 +12,16 @@ use crate::walker::HitTestEntry;
 
 use super::button::{disabled_dim, emit_focus_ring, FOCUS_RING_HALO_ALPHA};
 
-pub(crate) const FONT_SIZE: f32 = 14.0;
-pub(crate) const LINE_HEIGHT: f32 = 20.0;
-const VERTICAL_INSET: f32 = 11.0;
-const ICON_SIZE: f32 = 16.0;
+use mikui_style::accordion::accordion;
+
+pub(crate) const FONT_SIZE: f32 = accordion(false).font_size;
+pub(crate) const LINE_HEIGHT: f32 = accordion(false).line_height;
+const VERTICAL_INSET: f32 = accordion(false).padding + accordion(false).border;
+const ICON_SIZE: f32 = accordion(false).icon;
 
 fn inline_inset(props: &Value) -> f32 {
-    if props["accordion_inset"] == true {
-        17.0
-    } else {
-        1.0
-    }
+    let recipe = accordion(props["accordion_inset"] == true);
+    recipe.inset + recipe.border
 }
 
 pub(crate) fn inline_space(props: &Value) -> f32 {

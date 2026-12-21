@@ -3117,6 +3117,7 @@ dependencies = [
  "mikui-a11y",
  "mikui-layout",
  "mikui-runtime",
+ "mikui-style",
  "mikui-text",
  "mikui-vector",
  "png 0.17.16",
@@ -3201,6 +3202,7 @@ version = "0.10.0"
 dependencies = [
  "mikui-color",
  "mikui-conformance",
+ "serde",
 ]
 
 [[package]]

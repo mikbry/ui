@@ -52,6 +52,11 @@ async function verify(cdp,gpu) {
   }
   assert.equal((await blocks('start-line'))[0].start,995);
   assert.deepEqual((await blocks('wrap')).map(b=>b.wrap),[false,true]);
+  await cdp.send('Browser.grantPermissions', {
+    origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+  });
+  await click('demo','Copy');
+  assert.match(await read('navigator.clipboard.readText()'), /^import \{ streamText \} from "ai"/);
   await click('demo','Wrap');
   assert.equal((await blocks('demo'))[0].wrap,true);
   await click('demo','Wrap');
