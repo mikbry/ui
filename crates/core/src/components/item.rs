@@ -624,7 +624,6 @@ impl ItemGroup {
             let parent = if item.link.is_some() {
                 let wrapper = tree.push_view(row, recipe.linked_item)?;
                 tree.set_presentation(wrapper, Passive);
-                tree.set_presentation(wrapper, ViewGeometry::default());
                 wrapper
             } else {
                 row

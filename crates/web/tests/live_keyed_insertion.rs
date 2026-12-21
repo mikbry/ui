@@ -471,14 +471,20 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
     let states = js_sys::eval(
         r#"(() => {
         const node = document.querySelector('[data-resize-probe]');
+        const rules = document.createElement('style');
+        rules.textContent = '[data-resize-probe] {display:flex} [data-resize-probe][data-host-hidden] {display:none}';
+        document.head.appendChild(rules);
         const saved = Object.getOwnPropertyDescriptor(window, 'innerWidth');
         try {
-            return [320, 640, 767, 768, 700].map(width => {
+            return [320, 640, 767, 768, 700, 768, 640].map(width => {
+                node.toggleAttribute('data-host-hidden', width === 700);
                 Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
                 window.dispatchEvent(new Event('resize'));
                 return getComputedStyle(node).display;
             }).join(',');
         } finally {
+            rules.remove();
+            node.removeAttribute('data-host-hidden');
             if (saved) Object.defineProperty(window, 'innerWidth', saved);
             else delete window.innerWidth;
             window.dispatchEvent(new Event('resize'));
@@ -488,7 +494,7 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
     .unwrap();
     assert_eq!(
         states.as_string().as_deref(),
-        Some("none,flex,flex,none,flex")
+        Some("none,flex,flex,none,none,none,flex")
     );
     drop(mount);
     host.remove();
