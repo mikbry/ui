@@ -67,6 +67,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// Icons by name need a bundled set and are not part of this element: the
 /// vector data is always supplied by the caller (the status icons excepted,
 /// which are built from paths in this crate's dependencies).
+#[derive(Clone)]
 pub struct Icon {
     class: String,
     props: Option<IconProps>,

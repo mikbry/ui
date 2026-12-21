@@ -86,6 +86,8 @@ mod viewer_input;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_input_group;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_input_otp;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1692,7 +1694,7 @@ mod canvas_demo {
                         NodeKind::View(_)=>{
                             let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
                             let attr=|name|attributes.iter().find(|(k,_)|*k==name).map(|(_,v)|v.as_str());
-                            (attr("role").or_else(||attr("data-slot"))?,json!({"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked")}))
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
                         }
                         _=>return None,
                     };
@@ -2175,6 +2177,7 @@ mod canvas_demo {
                     | "hover-card"
                     | "input"
                     | "input-group"
+                    | "input-otp"
                     | "data-table"
                     | "command"
                     | "combobox"

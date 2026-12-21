@@ -12,6 +12,22 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
             element.set_attribute(name, value)?;
         }
     }
+    if let Some(radii) = tree.presentation::<mikui_style::element::InlineRadii>(id) {
+        let style = super::table_element_style(element)?;
+        for (edge, radius) in [("start", radii.start), ("end", radii.end)] {
+            for side in ["start", "end"] {
+                style.set_property(
+                    &format!("border-{side}-{edge}-radius"),
+                    &format!("{radius}px"),
+                )?;
+            }
+        }
+    }
+    if let Some(outline) = tree.presentation::<mikui_style::element::Outline>(id) {
+        let color = super::element_presentation::paint(outline.color);
+        super::table_element_style(element)?
+            .set_property("outline", &format!("{}px solid {color}", outline.width))?;
+    }
     if let Some(sizing) = tree.presentation::<TextContentHeight>(id) {
         let explicit = tree
             .get(id)
@@ -79,8 +95,16 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     if node.resolved.items_center {
         style.set_property("align-items", "center")?;
     }
+    if node.resolved.justify_between {
+        style.set_property("justify-content", "space-between")?;
+    }
     if geometry.full_width {
         style.set_property("width", "100%")?;
+    }
+    if !geometry.full_width && !geometry.fill {
+        if let Some(width) = mikui_layout::explicit_width_px(&node.resolved) {
+            style.set_property("width", &format!("{width}px"))?;
+        }
     }
     if geometry.equal_children {
         element.set_attribute("data-equal-children", "")?;

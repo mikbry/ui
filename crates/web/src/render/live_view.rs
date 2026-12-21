@@ -1,8 +1,12 @@
 //! Reproject changed elements after a retained view processes browser input.
-use mikui_core::components::ViewUpdate;
+use mikui_core::components::{view_input::EditorProjection, ViewUpdate};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
-use wasm_bindgen::{closure::Closure, JsValue};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Element, Event};
 
 // A view's own wrappers render in child order. Resolve each output once
@@ -120,6 +124,9 @@ pub(super) fn wire(
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| JsValue::from_str("Missing retained view output"))?;
     let outputs = Rc::new(outputs);
+    if let Some(projected) = tree.binding::<EditorProjection>(id) {
+        return wire_editor(root, tree, owner, id, projected, outputs);
+    }
     for name in ["input", "change", "click"] {
         let owner = owner.clone();
         let outputs = outputs.clone();
@@ -134,6 +141,136 @@ pub(super) fn wire(
             }
         });
         super::windowed::listen_for_element(root, root, name, false, listener)?;
+    }
+    Ok(())
+}
+
+/// A projected editor keeps one native input for focus, IME, clipboard,
+/// selection and autofill. Its sibling elements display the accepted value.
+fn wire_editor(
+    root: &Element,
+    tree: &AppTree,
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    projected: &EditorProjection,
+    outputs: Rc<Vec<Output>>,
+) -> Result<(), JsValue> {
+    use super::{
+        byte_offset_to_utf16_offset, windowed::listen_for_element, InputSelection, NativeTextField,
+    };
+    let find = |target| {
+        descendant(tree, id, root, target)
+            .ok_or_else(|| JsValue::from_str("Missing projected editor element"))
+    };
+    let editor = projected.editor;
+    let input = find(editor)?.dyn_into::<web_sys::HtmlInputElement>()?;
+    let surface = find(projected.surface)?;
+    super::table_element_style(&surface)?.set_property("position", "relative")?;
+    let style = input.style();
+    for (property, value) in [
+        ("position", "absolute"),
+        ("inset", "0"),
+        ("opacity", "0"),
+        ("width", "100%"),
+        ("height", "100%"),
+        ("min-width", "0"),
+        ("min-height", "0"),
+        ("pointer-events", "none"),
+    ] {
+        style.set_property(property, value)?;
+    }
+
+    let native = NativeTextField::new(&crate::utils::document())?;
+    let sync = {
+        let input = input.clone();
+        let owner = owner.clone();
+        Rc::new(move || -> Result<(), JsValue> {
+            let Ok(mut tree) = owner.try_borrow_mut() else {
+                return Ok(());
+            };
+            if ViewUpdate::refresh(&mut tree, id).is_none() {
+                return Ok(());
+            }
+            for output in outputs.iter() {
+                output.sync(&tree)?;
+            }
+            let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
+                return Ok(());
+            };
+            if native.read_value(&input)? != field.value {
+                native.write_value(&input, &field.value)?;
+            }
+            let utf16 = |offset| byte_offset_to_utf16_offset(&field.value, offset) as u32;
+            let caret = utf16(field.caret);
+            let anchor = field.anchor.map(utf16).unwrap_or(caret);
+            let selection = InputSelection {
+                start: caret.min(anchor),
+                end: caret.max(anchor),
+                direction: if anchor > caret {
+                    "backward"
+                } else {
+                    "forward"
+                }
+                .into(),
+            };
+            if !native.read_selection(&input)?.matches(&selection) {
+                native.write_selection(&input, &selection)?;
+            }
+            let callback = EditorProjection::take_notification(&tree, id);
+            drop(tree);
+            if let Some(notify) = callback {
+                notify();
+            }
+            Ok(())
+        })
+    };
+    let composing = Rc::new(Cell::new(false));
+    for name in [
+        "input",
+        "focus",
+        "blur",
+        "selectionchange",
+        "keyup",
+        "mouseup",
+        "compositionstart",
+        "compositionend",
+    ] {
+        let sync = sync.clone();
+        let composing = composing.clone();
+        let handler = Closure::<dyn FnMut(Event)>::new(move |_| {
+            match name {
+                "compositionstart" => composing.set(true),
+                "compositionend" | "blur" => composing.set(false),
+                _ => {}
+            }
+            if !composing.get() {
+                if let Err(e) = sync() {
+                    web_sys::console::error_1(&e);
+                }
+            }
+        });
+        listen_for_element(root, &input, name, false, handler)?;
+    }
+    for &label in &projected.labels {
+        let target = find(label)?;
+        let down = Closure::<dyn FnMut(Event)>::new(|event: Event| event.prevent_default());
+        listen_for_element(root, &target, "mousedown", false, down)?;
+        let owner = owner.clone();
+        let input = input.clone();
+        let sync = sync.clone();
+        let click = Closure::<dyn FnMut(Event)>::new(move |_| {
+            if input.disabled() {
+                return;
+            }
+            let _ = input.focus();
+            let Ok(tree) = owner.try_borrow() else { return };
+            EditorProjection::activate(&tree, editor, label);
+            drop(tree);
+            if let Err(e) = sync() {
+                web_sys::console::error_1(&e);
+            }
+        });
+        listen_for_element(root, &target, "click", false, click)?;
     }
     Ok(())
 }

@@ -23,6 +23,20 @@ pub struct Surface {
     pub stroke: Option<(Paint, f32)>,
 }
 
+/// Independent inline edges on a joined surface, in logical order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InlineRadii {
+    pub start: f32,
+    pub end: f32,
+}
+
+/// An outer ring that does not change the layout bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    pub color: Paint,
+    pub width: f32,
+}
+
 /// A corner radius override that keeps the element's existing fill and stroke.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CornerRadius(pub f32);

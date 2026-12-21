@@ -1,0 +1,167 @@
+#![cfg(target_arch = "wasm32")]
+
+use mikui_core::components::{input_otp::InputOtpPattern, InputOtp};
+use mikui_runtime::NodeKind;
+use mikui_web::{utils::document, Mikui};
+use std::{cell::RefCell, rc::Rc};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_test::*;
+use web_sys::{Event, HtmlElement, HtmlInputElement};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn native_edit(input: &HtmlInputElement, value: &str, caret: u32) {
+    input.set_value(value);
+    input.set_selection_range(caret, caret).unwrap();
+    input.dispatch_event(&Event::new("input").unwrap()).unwrap();
+}
+
+#[wasm_bindgen_test]
+fn projected_editor_restores_rejected_edits_and_emits_committed_changes() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let (changes, completions) = (events.clone(), events.clone());
+    let mount = app
+        .child(
+            InputOtp::new(4)
+                .display_slots()
+                .pattern(InputOtpPattern::Digits)
+                .accessible_name("Verification code")
+                .on_change(move |value| changes.borrow_mut().push(format!("change {value}")))
+                .on_complete(move || completions.borrow_mut().push("complete".to_owned())),
+        )
+        .mount()
+        .unwrap();
+    let editor: HtmlInputElement = mount
+        .root()
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    let slots = mount
+        .root()
+        .query_selector_all("[data-slot=input-otp-slot]")
+        .unwrap();
+    assert_eq!(
+        mount.root().query_selector_all("input").unwrap().length(),
+        1
+    );
+    assert_eq!(slots.length(), 4);
+    assert_eq!(editor.tab_index(), 0);
+    assert_eq!(editor.closest("[aria-hidden=true]").unwrap(), None);
+    assert_eq!(
+        editor.get_attribute("aria-label").as_deref(),
+        Some("Verification code")
+    );
+    assert_eq!(
+        editor.get_attribute("autocomplete").as_deref(),
+        Some("one-time-code")
+    );
+    assert_eq!(editor.pattern(), "[0-9]*");
+    let slot = |index| {
+        slots
+            .item(index)
+            .unwrap()
+            .dyn_into::<HtmlElement>()
+            .unwrap()
+    };
+    assert_eq!(slot(0).tab_index(), -1);
+    assert!(slot(0).closest("[aria-hidden=true]").unwrap().is_some());
+    let active_slots = || {
+        mount
+            .root()
+            .query_selector_all("[data-active=true]")
+            .unwrap()
+            .length()
+    };
+    assert_eq!(active_slots(), 0);
+
+    slot(0).click();
+    assert!(editor.matches(":focus").unwrap());
+    assert_eq!(
+        slot(0).get_attribute("data-active").as_deref(),
+        Some("true")
+    );
+    native_edit(&editor, "12", 2);
+    assert_eq!(&*events.borrow(), &["change 12"]);
+    assert_eq!(slot(0).text_content().as_deref(), Some("1"));
+    assert_eq!(slot(1).text_content().as_deref(), Some("2"));
+
+    editor
+        .set_selection_range_with_direction(0, 1, "backward")
+        .unwrap();
+    editor
+        .dispatch_event(&Event::new("selectionchange").unwrap())
+        .unwrap();
+    native_edit(&editor, "A234", 4);
+    assert_eq!(editor.value(), "12");
+    assert_eq!(editor.selection_start().unwrap(), Some(0));
+    assert_eq!(editor.selection_end().unwrap(), Some(1));
+    assert_eq!(
+        editor.selection_direction().unwrap().as_deref(),
+        Some("backward")
+    );
+    assert_eq!(&*events.borrow(), &["change 12"]);
+    assert_eq!(
+        slot(0).get_attribute("data-active").as_deref(),
+        Some("true")
+    );
+
+    native_edit(&editor, "1234", 4);
+    native_edit(&editor, "1234", 4);
+    editor.blur().unwrap();
+    assert!(!editor.matches(":focus").unwrap());
+    assert_eq!(active_slots(), 0);
+    assert_eq!(editor.value(), "1234");
+    assert_eq!(slot(3).text_content().as_deref(), Some("4"));
+    assert_eq!(&*events.borrow(), &["change 12", "change 1234", "complete"]);
+    {
+        let tree = mount.tree();
+        let field = tree
+            .nodes()
+            .find_map(|node| match &node.kind {
+                NodeKind::TextField(field) => Some(field),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(field.value, "1234");
+        assert_eq!(tree.focused_text_field(), None);
+    }
+
+    let (root, field, text) = {
+        let tree = mount.tree();
+        let find = |is_field| {
+            tree.nodes()
+                .find(|node| match node.kind {
+                    NodeKind::TextField(_) => is_field,
+                    NodeKind::Text(_) => !is_field,
+                    _ => false,
+                })
+                .unwrap()
+                .id
+        };
+        (tree.root(), find(true), find(false))
+    };
+    assert!(mount
+        .insert_child(root, None, InputOtp::new(4).display_slots())
+        .is_err());
+    assert!(mount.set_text(field, "fake").is_err());
+    assert!(mount.set_text(text, "fake").is_err());
+    assert!(mount
+        .set_text_field_state(field, "0000", "", false)
+        .is_err());
+    assert_eq!(editor.value(), "1234");
+    assert_eq!(slot(0).text_content().as_deref(), Some("1"));
+    drop(mount);
+    assert!(!editor.is_connected());
+    native_edit(&editor, "5", 1);
+    assert_eq!(&*events.borrow(), &["change 12", "change 1234", "complete"]);
+    assert_eq!(slot(0).text_content().as_deref(), Some("1"));
+    host.remove();
+}

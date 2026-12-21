@@ -47,6 +47,12 @@ Keep validation order and submit ownership in `crates/core/src/headless/form.rs`
 
 Move the concrete group recipe in `crates/style/src/input_group.rs` to Kit alongside Field and the textarea sizing defaults. Preserve the existing joined-edge and group layout behavior in `crates/graphics/src/walker/{button_group,input_group}.rs`, `crates/layout/src/flex/input_group.rs` and `crates/web/styles.css` until equivalent generic geometry and paint are available. These are legacy dependencies. Input and Input Group introduce no branded builder methods.
 
+## Input OTP
+
+The [10 documented rows](viewer-input-otp-rows.json) use a single editing element. Keep pattern acceptance, selection, editing and completion in `crates/core/src/headless/input_otp.rs`. Move the projected slot, group, separator and caption composition in `crates/core/src/components/input_otp/slots.rs` to Basic. Move `crates/style/src/input_otp.rs` to Kit. Preserve the ordinary inline corner and outline values in Style. The existing branded calls listed above are unchanged.
+
+The browser uses `crates/web/src/render/live_view.rs` for native selection and composition events. WebGPU uses the same Core projections through `crates/web/src/canvas.rs`. Preserve the callback boundary after the tree borrow. The limited retained DOM API cannot insert a projected editor or patch its input and visible output independently. The older constructor without slot options still serves callers using the original custom node in Graphics, Console and Web. Migrate those callers only after those hosts can refresh the shared outputs and deliver callbacks. Keep the old standalone fixture and the one-time-code autocomplete semantics covered.
+
 ## Stable comparison inputs
 
 Keep the [15 Input row IDs](viewer-input-rows.json) and [14 Input Group row IDs](viewer-input-group-rows.json). Compare actual native file selection across redraws, validation focus order, async feedback for overlapping copy requests and RTL add-on placement. Check the joined input with both pointer and keyboard.

@@ -260,3 +260,20 @@ test('Input and Input Group expose the editors, recipes and behavior behind ever
   assert.match(sources[examples['input/file'].rust['Canvas file picker']].code,/HtmlInputElement/);
   assert.match(sources[examples['input/form'].rust['Implicit submission']].code,/form::implicit/);
 });
+
+test('Input OTP sources expose joined slots, editing and example composition', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_input_otp.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
+  const rows = readJson('./viewer-input-otp-rows.json');
+  assert.equal(rows.length, 10);
+  for (const {id} of rows) {
+    const {rust, ref} = examples['input-otp/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/input-otp-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/input-otp.tsx'));
+    assert.match(sources[rust.otp].code, /\.display_slots\(\)/);
+    assert.match(sources[rust['Slot composition and updates']].code, /input-otp-slot/);
+    assert.match(sources[rust['Headless editor']].code, /pub enum InputOtpPattern/);
+    assert.ok(rust.Recipe && rust['DOM editor'] && rust['WebGPU editor']);
+  }
+});

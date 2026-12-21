@@ -32,6 +32,7 @@ pub(super) fn scene(id: &str) -> View {
         "hover-card" => return super::viewer_hover_card::examples(),
         "input" => return super::viewer_input::examples(),
         "input-group" => return super::viewer_input_group::examples(),
+        "input-otp" => return super::viewer_input_otp::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
@@ -47,7 +48,6 @@ pub(super) fn scene(id: &str) -> View {
     let root = View::new().class("flex flex-col p-6");
     match id {
         // Reuse the standalone fixture rows now exposed by the docs sidebar.
-        "input-otp" => root.child(super::input_otps(false)),
         "label" => root.child(super::labels(false)),
         "pagination" => root.child(super::paginations(false)),
         "switch" => root.child(super::toggles(false)),

@@ -8,7 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, HtmlElement};
 
-fn paint(value: Paint) -> String {
+pub(super) fn paint(value: Paint) -> String {
     match value {
         Paint::Primary=>"var(--primary)".into(),
         Paint::Background=>"var(--background)".into(),

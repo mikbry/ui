@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::view_geometry::ViewGeometry;
 use mikui_runtime::{
     ActionId, AppTree, ButtonDetails, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass,
 };
@@ -16,6 +17,7 @@ pub struct Button {
     variant: ButtonVariant,
     on_press: Option<Rc<dyn Fn()>>,
     disabled: bool,
+    full_width: bool,
     submit: bool,
     command: Option<element_command::ButtonCommand>,
     feedback_icon: Option<(ButtonIconPosition, mikui_runtime::IconDocument)>,
@@ -31,6 +33,7 @@ impl Button {
             variant: ButtonVariant::Primary,
             on_press: None,
             disabled: false,
+            full_width: false,
             submit: false,
             command: None,
             feedback_icon: None,
@@ -55,6 +58,12 @@ impl Button {
     /// Use explicit text or icon button dimensions.
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.details().size = Some(size);
+        self
+    }
+
+    /// Fill the available inline width while keeping the button's chosen size.
+    pub fn full_width(mut self, full_width: bool) -> Self {
+        self.full_width = full_width;
         self
     }
 
@@ -261,6 +270,15 @@ impl LowerToTree for Button {
         let id = tree.push_button_with_disabled_unchecked(
             parent, content, variant, style, action_id, disabled,
         );
+        if self.full_width {
+            tree.set_presentation(
+                id,
+                ViewGeometry {
+                    full_width: true,
+                    ..Default::default()
+                },
+            );
+        }
         if submit {
             tree.set_binding(id, crate::headless::form::Role::Submit);
         }

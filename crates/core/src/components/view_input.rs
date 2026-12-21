@@ -15,6 +15,72 @@ pub fn editor_target(tree: &AppTree, id: NodeId) -> Option<NodeId> {
     tree.get(target).map(|node| node.id)
 }
 
+/// A single real text editor whose presentation is projected onto sibling
+/// elements. A label can additionally place the caret at a logical position.
+/// Hosts forward element events and dispatch callbacks after releasing borrows.
+#[derive(Clone)]
+pub struct EditorProjection {
+    pub editor: NodeId,
+    pub surface: NodeId,
+    pub labels: Vec<NodeId>,
+    pending: std::rc::Rc<PendingEditor>,
+}
+
+#[derive(Default)]
+struct PendingEditor {
+    position: std::cell::Cell<Option<usize>>,
+    notify: std::cell::Cell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl PartialEq for EditorProjection {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.pending, &other.pending)
+    }
+}
+
+impl EditorProjection {
+    pub(crate) fn bind(
+        tree: &mut AppTree,
+        root: NodeId,
+        surface: NodeId,
+        editor: NodeId,
+        labels: Vec<NodeId>,
+    ) {
+        for &label in &labels {
+            tree.set_binding(label, EditorLabel(editor));
+        }
+        let projection = Self {
+            editor,
+            surface,
+            labels,
+            pending: Default::default(),
+        };
+        tree.set_binding(editor, projection.clone());
+        tree.set_binding(root, projection);
+    }
+
+    pub fn activate(tree: &AppTree, editor: NodeId, label: NodeId) {
+        if let Some(projection) = tree.binding::<Self>(editor) {
+            projection
+                .pending
+                .position
+                .set(projection.labels.iter().position(|&id| id == label));
+        }
+    }
+
+    pub(crate) fn take_position(&self) -> Option<usize> {
+        self.pending.position.take()
+    }
+
+    pub(crate) fn notify(&self, action: impl FnOnce() + 'static) {
+        self.pending.notify.set(Some(Box::new(action)));
+    }
+
+    pub fn take_notification(tree: &AppTree, root: NodeId) -> Option<Box<dyn FnOnce()>> {
+        tree.binding::<Self>(root)?.pending.notify.take()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum ViewEvent<'a> {
     Activate(NodeId),

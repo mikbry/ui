@@ -4467,11 +4467,44 @@ fn render_view(
         ctx.hits,
     );
     if let Some(surface) = surface {
+        let radii = tree
+            .presentation::<mikui_style::element::InlineRadii>(node.id)
+            .map(|r| {
+                let (left, right) = if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
+                    (r.end, r.start)
+                } else {
+                    (r.start, r.end)
+                };
+                CornerRadii {
+                    top_left: left,
+                    bottom_left: left,
+                    top_right: right,
+                    bottom_right: right,
+                }
+            })
+            .unwrap_or_else(|| CornerRadii::all(surface.radius));
+        if let Some(outline) = tree
+            .presentation::<mikui_style::element::Outline>(node.id)
+            .filter(|o| o.width > 0.0)
+        {
+            let outer = |r: f32| r + outline.width;
+            ctx.scene.quad(Quad {
+                rect: rect.expand(outline.width),
+                fill: preformatted::color(outline.color, ctx.theme),
+                corner_radii: CornerRadii {
+                    top_left: outer(radii.top_left),
+                    bottom_left: outer(radii.bottom_left),
+                    top_right: outer(radii.top_right),
+                    bottom_right: outer(radii.bottom_right),
+                },
+                stroke: None,
+            });
+        }
         let fill = preformatted::color(surface.fill, ctx.theme);
         ctx.scene.quad(Quad {
             rect,
             fill: crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space),
-            corner_radii: CornerRadii::all(surface.radius),
+            corner_radii: radii,
             stroke: surface.stroke.map(|(color, width)| crate::types::Stroke {
                 color: crate::theme::stroke_for_blend_space(
                     preformatted::color(color, ctx.theme),

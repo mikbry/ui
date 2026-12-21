@@ -239,3 +239,15 @@ The reference packages the pinned `react-textarea-autosize` and clipboard hook
 locally. The connection popover uses its native icon button as the trigger, and
 the favorite button exposes its pressed state. The original RTL translations
 use the shared language selector and logical inline spacing.
+
+## Input OTP
+
+The ten [Input OTP examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/input-otp.mdx)
+use the pinned React sources under the upstream [MIT license](LICENSE.md).
+The recipe expands the pinned Base classes with the pinned Nova style and uses
+Lucide's Minus icon. Logical slot borders and corners follow the active
+direction. `input-otp` is locked locally at the upstream version `1.4.2` and
+provides the real input, selection, pattern matching, and paste behavior. The
+RTL example uses the shared language selector and the original translations.
+The Form example composes the pinned Card, Field, and Button recipes. Its
+352 px intrinsic card extends beyond a 320 px preview pane.

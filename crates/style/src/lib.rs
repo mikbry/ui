@@ -57,6 +57,7 @@ pub mod empty;
 pub mod field;
 pub mod hover_card;
 pub mod input_group;
+pub mod input_otp;
 mod material;
 pub mod recipe;
 pub mod slider;

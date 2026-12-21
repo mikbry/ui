@@ -630,8 +630,16 @@ pub struct FieldGroup {
     width: Option<FieldWidth>,
     compact: bool,
     orientation: FieldOrientation,
-    columns: bool,
+    row: GroupRow,
     retired: mikui_runtime::tree::Retired,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum GroupRow {
+    #[default]
+    Start,
+    Between,
+    Columns,
 }
 
 enum GroupItem {
@@ -641,6 +649,7 @@ enum GroupItem {
     Editor(TextField),
     Content(Box<dyn Component>),
     Title(String),
+    Description(Box<Description>),
     Separator,
 }
 
@@ -688,7 +697,7 @@ impl FieldGroup {
 
     pub fn orientation(mut self, orientation: FieldOrientation) -> Self {
         self.orientation = orientation;
-        self.columns = false;
+        self.row = GroupRow::Start;
         self
     }
 
@@ -696,10 +705,17 @@ impl FieldGroup {
         self.orientation(FieldOrientation::Horizontal)
     }
 
+    /// Arrange children horizontally, spreading any extra space between them.
+    pub fn between(mut self) -> Self {
+        self.orientation = FieldOrientation::Horizontal;
+        self.row = GroupRow::Between;
+        self
+    }
+
     /// Give the direct children equal inline widths in a row.
     pub fn columns(mut self) -> Self {
         self.orientation = FieldOrientation::Horizontal;
-        self.columns = true;
+        self.row = GroupRow::Columns;
         self
     }
 
@@ -711,6 +727,20 @@ impl FieldGroup {
     /// A non-label heading, distinct from a control's clickable caption.
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.items.push(GroupItem::Title(title.into()));
+        self
+    }
+
+    /// Append explanatory copy with an inline link.
+    pub fn description_link(
+        mut self,
+        prefix: impl Into<String>,
+        label: impl Into<String>,
+        href: impl Into<String>,
+    ) -> Self {
+        self.items
+            .push(GroupItem::Description(Box::new(Description::link(
+                prefix, label, href,
+            ))));
         self
     }
 
@@ -729,7 +759,8 @@ impl FieldGroup {
     ) -> Result<NodeId, ClassParseError> {
         let style = field_recipe();
         let class = match self.orientation {
-            FieldOrientation::Horizontal if self.columns => style.group_columns,
+            FieldOrientation::Horizontal if self.row == GroupRow::Columns => style.group_columns,
+            FieldOrientation::Horizontal if self.row == GroupRow::Between => style.group_between,
             FieldOrientation::Horizontal | FieldOrientation::Responsive => style.group_horizontal,
             FieldOrientation::Vertical if self.compact => style.group_compact,
             FieldOrientation::Vertical if nested => style.group_nested,
@@ -764,9 +795,15 @@ impl FieldGroup {
             );
         }
         let mut geometry = field_geometry(self.width, &self.class);
-        geometry.equal_children = self.columns;
+        // A bounded group fills the remaining main axis in a horizontal
+        // container, even when its children have shorter intrinsic labels.
+        geometry.fill = geometry.full_width
+            && tree
+                .get(parent)
+                .is_some_and(|node| node.resolved.flex && !node.resolved.flex_column);
+        geometry.equal_children = self.row == GroupRow::Columns;
         if self.orientation == FieldOrientation::Horizontal && !has_gap_override {
-            geometry.gap = Some(if self.columns {
+            geometry.gap = Some(if self.row == GroupRow::Columns {
                 style.group_columns_gap
             } else {
                 style.group_horizontal_gap
@@ -821,6 +858,12 @@ impl FieldGroup {
                         tree.set_opacity(node, style.disabled_opacity);
                     }
                 }
+                GroupItem::Description(description) => {
+                    if disabled {
+                        description.link = description.link.take().map(|link| link.disabled(true));
+                    }
+                    description.lower(tree, group, registry)?;
+                }
                 GroupItem::Separator => {
                     let node = Separator::new().lower_to_tree(tree, group, registry)?;
                     mark(tree, node, FieldSlot::Separator);
@@ -834,8 +877,41 @@ impl FieldGroup {
                 }
             }
         }
+        // Resolve labels once, after nested groups and their editors exist.
+        // Canvas consumes the same association as native label[for].
+        if !nested {
+            bind_editor_labels(tree, group);
+        }
         tree.retire(std::mem::take(&mut self.items));
         Ok(group)
+    }
+}
+
+fn bind_editor_labels(tree: &mut AppTree, group: NodeId) {
+    use super::view_input::EditorLabel;
+    let mut editors = std::collections::HashMap::new();
+    let mut labels = Vec::new();
+    for id in subtree(tree, group) {
+        match tree.get(id).map(|node| &node.kind) {
+            Some(NodeKind::TextField(field)) => {
+                if let Some(name) = field.id.as_deref().filter(|name| !name.is_empty()) {
+                    editors.entry(name).or_insert(id);
+                }
+            }
+            Some(NodeKind::Text(text)) => {
+                if let Some(name) = &text.for_id {
+                    labels.push((id, name.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let bindings: Vec<_> = labels
+        .into_iter()
+        .filter_map(|(id, name)| editors.get(name).map(|&editor| (id, editor)))
+        .collect();
+    for (id, editor) in bindings {
+        tree.set_binding(id, EditorLabel(editor));
     }
 }
 

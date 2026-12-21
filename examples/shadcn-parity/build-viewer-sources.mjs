@@ -138,7 +138,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -350,6 +350,36 @@ export function collectSources() {
             ref.Button = tsx('ui/button');
           }
           if (id === 'input-group') rust['Info icon'] = excerpt(fixture + 'src/viewer_icons.rs', /^pub.*const INFO/, /;$/);
+        }
+      }
+      if (component === 'input-otp') {
+        rust['Input OTP API'] = excerpt('crates/core/src/components/input_otp.rs', /^pub struct InputOtp /, /^impl Component for InputOtp/, -1);
+        rust['Slot composition and updates'] = excerpt('crates/core/src/components/input_otp/slots.rs');
+        rust['Headless editor'] = excerpt('crates/core/src/headless/input_otp.rs', /^use |^\/\/!/, /^#\[cfg\(test\)\]/, -1);
+        rust.Recipe = excerpt('crates/style/src/input_otp.rs');
+        rust['Editor projection'] = excerpt('crates/core/src/components/view_input.rs', /^pub struct EditorProjection /, /^#\[derive\(Clone, Copy\)\]/, -2);
+        rust['DOM slot bindings'] = fn('crates/web/src/render/live_view.rs', 'wire_editor');
+        rust['DOM editor'] = fn('crates/web/src/render.rs', 'render_text_field');
+        rust['WebGPU editor'] = fn('crates/graphics/src/walker.rs', 'render_text_field');
+        ref['Reference frame'] = tsx('input-otp-examples');
+        if (['separator', 'disabled', 'invalid', 'alphanumeric', 'form'].includes(id)) {
+          rust['Separator glyph'] = excerpt(module, /^const MINUS:/, /;$/);
+          rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs', 'document');
+          rust['SVG wrapper'] = fn(button, 'svg_source');
+        }
+        if (['pattern', 'form', 'rtl'].includes(id)) {
+          rust.Label = excerpt('crates/core/src/components/label.rs', /^pub struct Label /, /^#\[cfg\(test\)\]/, -1);
+          rust.Field = excerpt('crates/style/src/field.rs');
+          ref.Field = tsx(id === 'rtl' ? 'ui/field-rtl' : 'ui/field');
+        }
+        if (id === 'form') {
+          rust.Card = excerpt('crates/core/src/components/card.rs', /^pub enum CardSize /, /^#\[cfg\(test\)\]/, -1);
+          rust['Field groups'] = excerpt('crates/core/src/components/field.rs', /^pub struct FieldGroup /, /^impl Component for FieldGroup/, -1);
+          rust['Button API'] = buttonParts['Button API'];
+          rust['Icon helper'] = fn(button, 'with_icon');
+          rust['Resend glyph'] = excerpt(fixture + 'src/viewer_empty_icons.rs', /^pub.*const REFRESH:/, /;$/);
+          ref.Card = tsx('ui/card');
+          ref.Button = tsx('ui/button');
         }
       }
       if (component === 'hover-card') {

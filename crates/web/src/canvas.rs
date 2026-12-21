@@ -671,11 +671,25 @@ impl CanvasApp {
     // All event paths that can rebuild a scene share this boundary. A walk
     // may run more than once (e.g. direct blend fallback) within one borrow.
     fn update<R>(owner: &RefCell<Self>, operation: impl FnOnce(&mut Self) -> R) -> R {
-        Retired::with_borrow(owner, |app, retired| {
+        let (result, notifications) = Retired::with_borrow(owner, |app, retired| {
             let result = operation(app);
             *retired = std::mem::take(&mut app.retired);
-            result
-        })
+            let notifications = app
+                .live_views
+                .iter()
+                .filter_map(|&root| {
+                    mikui_core::components::view_input::EditorProjection::take_notification(
+                        app.core.tree(),
+                        root,
+                    )
+                })
+                .collect::<Vec<_>>();
+            (result, notifications)
+        });
+        for notify in notifications {
+            notify();
+        }
+        result
     }
 
     /// Pixel line height for a wheel "notch" — same constant the native
@@ -2209,6 +2223,13 @@ impl CanvasApp {
             return None;
         }
         self.handle_text_field_focus_click(focus_target);
+        if let (Some(target), Some(hit)) = (editor, click) {
+            mikui_core::components::view_input::EditorProjection::activate(
+                self.core.tree(),
+                target,
+                hit.node,
+            );
+        }
         if let Some(editor) = focus_target.filter(|&editor| pressed_node == Some(editor)) {
             self.comboboxes.open(self.core.tree_mut(), editor);
         }

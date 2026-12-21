@@ -9,6 +9,7 @@
 
 use crate::render::{NativeCheckbox, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
+use mikui_core::components::view_input::EditorProjection;
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, FieldSlot, NodeId, NodeKind};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -534,6 +535,7 @@ impl DomMount {
             })
             .ok_or_else(|| JsValue::from_str("Text update target is no longer mounted"))?;
         self.dom.check_surface(tree.root())?;
+        check_unprojected(&tree, id)?;
         check_plain_payload(element, &text.content, id)?;
         let changed = tree.set_text(id, content);
         if changed {
@@ -565,6 +567,7 @@ impl DomMount {
         if !node.children.is_empty() || tree.rich_text(id).is_some() {
             return Err(DomUpdateError::UnsupportedScope(id));
         }
+        check_unprojected(&tree, id)?;
         if crate::render::class_has_token(node.class.raw(), "hidden")
             != crate::render::class_has_token(class, "hidden")
         {
@@ -685,6 +688,8 @@ impl DomMount {
     /// A rejected write restores identifiable focus when possible, including
     /// through the field's shadow ancestry and other accessible roots. If
     /// focus moves during recovery, the tree reflects the final native focus.
+    /// A projected editor must be edited through its own input, so it
+    /// rejects ordinary leaf writes before changing its native value.
     /// The browser owns active composition. Host value replacements and
     /// disabling may interrupt it.
     /// Release any `tree()` read guard before calling.
@@ -703,6 +708,7 @@ impl DomMount {
         let NodeKind::TextField(props) = &node.kind else {
             return Err(DomUpdateError::UnsupportedScope(id));
         };
+        check_unprojected(&tree, id)?;
         let (input, native) = self.dom.check_text_field_binding(&tree, id, props)?;
         let normalized;
         let value = if value.contains(['\r', '\n']) {
@@ -977,8 +983,8 @@ impl DomMount {
     /// append with `None`. Uses the normal component lowering and DOM builder.
     ///
     /// The closed set is ordinary View, plain leaf Text (including Label),
-    /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. A Form
-    /// scope belongs to the mounted tree. Other shapes return
+    /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. Form
+    /// scopes and projected editors belong to the initial mount. Other shapes return
     /// `UnsupportedInsertion`. Parent/anchor generations, the
     /// original mount surface and all live scope bindings validate first.
     /// No surviving element moves. Failed construction/attachment leaves the
@@ -1386,6 +1392,7 @@ impl DomMount {
 
     fn preflight(&self, tree: &AppTree, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
         self.dom.check_surface(tree.root())?;
+        check_unprojected(tree, parent)?;
         let targets = self.dom.targets.borrow();
         let node = tree
             .get(parent)
@@ -1888,6 +1895,19 @@ fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), Do
     Ok(())
 }
 
+// A projected editor owns the native value and its visible output together.
+// Ordinary leaf and list writes cannot update either half independently.
+fn check_unprojected(tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
+    let mut current = Some(id);
+    while let Some(node) = current {
+        if tree.binding::<EditorProjection>(node).is_some() {
+            return Err(DomUpdateError::UnsupportedScope(node));
+        }
+        current = tree.get(node).and_then(|n| n.parent);
+    }
+    Ok(())
+}
+
 fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
     use mikui_core::headless::form::{self, Role};
     let mut pending = vec![(root, 1)];
@@ -1902,6 +1922,7 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
             _ => false,
         };
         if !supported
+            || tree.binding::<EditorProjection>(id).is_some()
             || matches!(form::role(tree, id), Some(Role::Scope(_)))
             || count > 256
             || depth > 32
