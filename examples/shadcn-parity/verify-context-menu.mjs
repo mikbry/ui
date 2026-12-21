@@ -129,9 +129,10 @@ async function verify(cdp, host) {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{x: touch.x + touch.width / 2, y: touch.y + touch.height / 2}] });
   await delay(850);
+  assert.ok((await menu()).open, `${host} opens on touch hold`);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await delay(120);
-  assert.ok((await menu()).open, `${host} opens on touch hold`);
+  assert.ok((await menu()).open, `${host} keeps the menu open when touch ends`);
   console.log('Verified Context Menu', host);
 }
 

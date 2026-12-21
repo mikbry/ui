@@ -237,6 +237,7 @@ export function collectSources() {
         ref.Button = tsx('ui/button');
       }
       if (component === 'date-picker') {
+        rust['Picker bindings'] = excerpt(module, /^mod host /);
         rust['Date Picker API'] = excerpt('crates/web/src/date_picker.rs');
         rust['Calendar API'] = excerpt('crates/core/src/components/calendar.rs');
         ref.Popover = tsx('ui/popover');

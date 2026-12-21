@@ -454,6 +454,14 @@ async fn the_portal_carries_the_triggers_computed_direction_including_a_nested_o
         .append_child(&nested)
         .expect("move the trigger into the LTR override");
     hover(&nested).await;
+    // The opening delay advances on animation frames. A headless browser
+    // can deliver the timer before it schedules the next frame.
+    for _ in 0..20 {
+        if portal().is_some() {
+            break;
+        }
+        sleep_ms(20).await;
+    }
     assert_eq!(portal().expect("portal").dir(), "ltr");
     retire(&nested).await;
     scope.remove();

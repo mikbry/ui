@@ -258,7 +258,7 @@ mod host {
     #[cfg(feature = "webgpu-canvas")]
     use mikui_runtime::NodeKind;
     use mikui_web::{
-        date_picker::{WebDatePicker, WebDatePickerLayer},
+        date_picker::{DatePickerAlign, WebDatePicker, WebDatePickerLayer},
         render, WebRendererRegistry,
     };
     use std::{cell::RefCell, rc::Rc};
@@ -416,11 +416,18 @@ mod host {
                 .ok_or_else(|| JsValue::from_str("Date Picker document body unavailable"))?
                 .append_child(&picker.element())?;
         }
-        let slots = picker.popup_element();
-        slots.style().set_property("padding", "0")?;
-        slots
-            .style()
-            .set_property("background", "var(--popover,var(--background))")?;
+        let (align, gap) = match example {
+            Example::Input => (DatePickerAlign::End, 10.0),
+            Example::Natural => (DatePickerAlign::End, 8.0),
+            _ => (DatePickerAlign::Start, 4.0),
+        };
+        picker.set_placement(align, gap)?;
+        if matches!(
+            locale(example),
+            CalendarLocale::Arabic | CalendarLocale::Hebrew
+        ) {
+            picker.popup_element().set_dir("rtl");
+        }
         let (tree, _) = Mikui::new().child(build_calendar(example)).into_parts();
         let owner = Rc::new(RefCell::new(tree));
         let root = owner.borrow().get(owner.borrow().root()).unwrap().children[0];
@@ -525,6 +532,9 @@ mod host {
                         } else {
                             label_target.set_text_content(Some(value));
                         }
+                        if label_target.has_attribute("aria-label") {
+                            let _ = label_target.set_attribute("aria-label", value);
+                        }
                     }
                 }
                 if let Some((note, summary)) = note.zip(summary.as_ref()) {
@@ -548,6 +558,8 @@ mod host {
                                 && !event.alt_key()
                                 && !event.ctrl_key()
                                 && !event.meta_key()
+                                && !event.shift_key()
+                                && !event.is_composing()
                         })
                     {
                         event.prevent_default();

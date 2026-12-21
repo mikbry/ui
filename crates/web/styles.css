@@ -1882,7 +1882,7 @@
     padding-inline: .375rem;
     border-radius: var(--radius-md, .375rem);
     cursor: default;
-    outline: none;
+    outline: 2px solid transparent;
     user-select: none;
   }
   :where([data-slot="dropdown-item"] > [data-dropdown-icon]) { flex: none; pointer-events: none; }
@@ -2435,7 +2435,7 @@
   :where(.badge-nova[data-variant="link"]) { --badge-foreground: var(--primary); text-underline-offset: 4px; }
   :where(.badge-nova[data-variant="link"]:hover) { text-decoration: underline; }
   :where(a.badge-nova:focus-visible) {
-    outline: none;
+    outline: 2px solid transparent;
     border-color: var(--ring);
     box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
   }

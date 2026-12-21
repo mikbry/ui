@@ -3584,13 +3584,7 @@ fn walk_children(
         {
             continue;
         }
-        let rect = if node.class.conversation()
-            == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger)
-        {
-            node.parent.and_then(|id| node_rect(layout.geometry, id))
-        } else {
-            node_rect(layout.geometry, node.id)
-        };
+        let rect = node_rect(layout.geometry, node.id);
         if rect.is_none()
             && crate::components::navigation_menu::retained::props(
                 node,

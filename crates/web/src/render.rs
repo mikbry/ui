@@ -1670,7 +1670,7 @@ pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
     });
 }
 
-fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Document)> {
+pub(crate) fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Document)> {
     let mut view = document.default_view();
     std::iter::from_fn(move || {
         // frameElement is absent at the top level and across origin boundaries.
@@ -1679,6 +1679,78 @@ fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Docum
         view = document.default_view();
         Some((frame, document))
     })
+}
+
+/// Intersect the configured viewport with the window and its same-origin
+/// embedding clips. Return coordinates local to the requested origin.
+pub(crate) fn clipped_viewport(
+    mut current: Option<web_sys::Window>,
+    (mut offset_x, mut offset_y): (f64, f64),
+    (width, height): (f64, f64),
+) -> mikui_core::geometry::Rect {
+    use mikui_core::geometry::{Point, Rect, Size};
+
+    let mut visible = (0.0_f64, 0.0_f64, width, height);
+    // Each same-origin iframe has its own client coordinate system.
+    // Intersect its viewport, then the scroll clips surrounding the iframe.
+    for _ in 0..16 {
+        let Some(window) = current.take() else { break };
+        let width = window
+            .inner_width()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::MAX);
+        let height = window
+            .inner_height()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::MAX);
+        visible.0 = visible.0.max(-offset_x);
+        visible.1 = visible.1.max(-offset_y);
+        visible.2 = visible.2.min(width - offset_x);
+        visible.3 = visible.3.min(height - offset_y);
+        let Some(frame) = window.frame_element().ok().flatten() else {
+            break;
+        };
+        let outer = frame.owner_document().and_then(|doc| doc.default_view());
+        let frame_rect = frame.get_bounding_client_rect();
+        offset_x += frame_rect.left() + f64::from(frame.client_left());
+        offset_y += frame_rect.top() + f64::from(frame.client_top());
+        if let Some(window) = &outer {
+            let mut ancestor = frame.parent_element();
+            while let Some(element) = ancestor {
+                ancestor = element.parent_element();
+                let Some(style) = window.get_computed_style(&element).ok().flatten() else {
+                    continue;
+                };
+                let clip_x = style.get_property_value("overflow-x").is_ok_and(|value| {
+                    matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
+                });
+                let clip_y = style.get_property_value("overflow-y").is_ok_and(|value| {
+                    matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
+                });
+                let bounds = element.get_bounding_client_rect();
+                if clip_x {
+                    let x = bounds.left() + f64::from(element.client_left()) - offset_x;
+                    visible.0 = visible.0.max(x);
+                    visible.2 = visible.2.min(x + f64::from(element.client_width()));
+                }
+                if clip_y {
+                    let y = bounds.top() + f64::from(element.client_top()) - offset_y;
+                    visible.1 = visible.1.max(y);
+                    visible.3 = visible.3.min(y + f64::from(element.client_height()));
+                }
+            }
+        }
+        current = outer;
+    }
+    Rect::new(
+        Point::new(visible.0 as f32, visible.1 as f32),
+        Size::new(
+            (visible.2 - visible.0).max(0.0) as f32,
+            (visible.3 - visible.1).max(0.0) as f32,
+        ),
+    )
 }
 
 fn shadow_host(root: &Node) -> Option<Node> {

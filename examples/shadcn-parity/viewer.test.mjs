@@ -93,6 +93,12 @@ test('source excerpts are exact slices of the build inputs, including each Butto
       assert.ok(sources[row.ref.Example].code.length);
     }
   }
+  for (const { id } of readJson('./viewer-date-picker-rows.json')) {
+    const { rust } = examples['date-picker/' + id];
+    const bindings = sources[rust['Picker bindings']].code;
+    assert.match(bindings, /fn mount_pickers\(/);
+    assert.match(bindings, /fn mount_canvas_pickers\(/);
+  }
   for (const [id, { rust, ref }] of Object.entries(examples)) {
     if (!id.includes('/')) assert.ok(sources[rust.Example].code.includes('"' + id + '" =>'));
     for (const key of [...Object.values(rust), ...Object.values(ref)]) assert.ok(sources[key], key);

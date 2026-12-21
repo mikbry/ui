@@ -610,6 +610,7 @@ struct CanvasApp {
     confirm_dialog_pointer_id: Option<i32>,
     dropdowns: dropdown::Dropdowns,
     context_long_press: Option<crate::long_press::LongPress>,
+    context_touch_pointer: Option<i32>,
     comboboxes: combobox::Comboboxes,
     popovers: mikui_core::components::popover::Popovers,
     dismissed_tooltip: Option<NodeId>,
@@ -1466,74 +1467,14 @@ impl CanvasApp {
     /// this module).
     fn visible_viewport(&self) -> Rect {
         let rect = self.canvas.get_bounding_client_rect();
-        let mut offset_x = rect.left();
-        let mut offset_y = rect.top();
-        let mut visible = (
-            0.0_f64,
-            0.0_f64,
-            self.logical_size.0 as f64,
-            self.logical_size.1 as f64,
+        let visible = crate::render::clipped_viewport(
+            web_sys::window(),
+            (rect.left(), rect.top()),
+            (self.logical_size.0 as f64, self.logical_size.1 as f64),
         );
-        let mut current = web_sys::window();
-        // Each same-origin iframe has its own client coordinate system.
-        // Intersect its viewport, then the scroll clips surrounding the iframe.
-        for _ in 0..16 {
-            let Some(window) = current.take() else { break };
-            let width = window
-                .inner_width()
-                .ok()
-                .and_then(|v| v.as_f64())
-                .unwrap_or(f64::MAX);
-            let height = window
-                .inner_height()
-                .ok()
-                .and_then(|v| v.as_f64())
-                .unwrap_or(f64::MAX);
-            visible.0 = visible.0.max(-offset_x);
-            visible.1 = visible.1.max(-offset_y);
-            visible.2 = visible.2.min(width - offset_x);
-            visible.3 = visible.3.min(height - offset_y);
-            let Some(frame) = window.frame_element().ok().flatten() else {
-                break;
-            };
-            let outer = frame.owner_document().and_then(|doc| doc.default_view());
-            let frame_rect = frame.get_bounding_client_rect();
-            offset_x += frame_rect.left() + f64::from(frame.client_left());
-            offset_y += frame_rect.top() + f64::from(frame.client_top());
-            if let Some(window) = &outer {
-                let mut ancestor = frame.parent_element();
-                while let Some(element) = ancestor {
-                    ancestor = element.parent_element();
-                    let Some(style) = window.get_computed_style(&element).ok().flatten() else {
-                        continue;
-                    };
-                    let clip_x = style.get_property_value("overflow-x").is_ok_and(|value| {
-                        matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
-                    });
-                    let clip_y = style.get_property_value("overflow-y").is_ok_and(|value| {
-                        matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
-                    });
-                    let bounds = element.get_bounding_client_rect();
-                    if clip_x {
-                        let x = bounds.left() + f64::from(element.client_left()) - offset_x;
-                        visible.0 = visible.0.max(x);
-                        visible.2 = visible.2.min(x + f64::from(element.client_width()));
-                    }
-                    if clip_y {
-                        let y = bounds.top() + f64::from(element.client_top()) - offset_y;
-                        visible.1 = visible.1.max(y);
-                        visible.3 = visible.3.min(y + f64::from(element.client_height()));
-                    }
-                }
-            }
-            current = outer;
-        }
         Rect::new(
-            Point::new(visible.0 as f32, visible.1 as f32),
-            Size::new(
-                (visible.2 - visible.0).max(0.0) as f32,
-                (visible.3 - visible.1).max(0.0) as f32,
-            ),
+            Point::new(visible.origin.x, visible.origin.y),
+            Size::new(visible.size.width, visible.size.height),
         )
     }
 
@@ -1947,6 +1888,10 @@ impl CanvasApp {
     /// B's release regardless of how the two pointers' releases
     /// interleave.
     fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+        if self.context_touch_pointer == Some(pointer_id) {
+            self.context_touch_pointer = None;
+            return;
+        }
         // #385: same gate as `on_pointer_down`'s own — see that call
         // site's comment.
         let dialog_was_open = self.confirm_dialog.is_open();
@@ -2940,6 +2885,9 @@ impl CanvasApp {
             && !event.alt_key()
             && !event.ctrl_key()
             && !event.meta_key()
+            && !event.shift_key()
+            && !event.is_composing()
+            && !event.repeat()
             && self.open_date_picker_for_focused_input()
         {
             event.prevent_default();
@@ -3790,6 +3738,10 @@ impl CanvasApp {
     /// `on_pointer_down`/`on_pointer_up`) — a second pointer's own
     /// cancellation must not disturb a gesture some other pointer owns.
     fn on_pointer_cancel(&mut self, pointer_id: i32) {
+        if self.context_touch_pointer == Some(pointer_id) {
+            self.context_touch_pointer = None;
+            return;
+        }
         self.comboboxes.cancel(pointer_id);
         if self.slide_drag.is_some_and(|(_, _, id)| id == pointer_id) {
             self.slide_drag = None;
@@ -6977,6 +6929,7 @@ pub async fn mount_with_render_mode(
         confirm_dialog_pointer_id: None,
         dropdowns: dropdown::Dropdowns::default(),
         context_long_press: None,
+        context_touch_pointer: None,
         comboboxes: combobox::Comboboxes::default(),
         popovers: mikui_core::components::popover::Popovers::default(),
         dismissed_tooltip: None,
@@ -7038,7 +6991,7 @@ pub async fn mount_with_render_mode(
             )
             .is_some_and(|hit| app.dropdowns.is_context(hit.node))
         },
-        move |x, y| {
+        move |x, y, pointer_id| {
             let Some(app) = write.upgrade() else { return };
             CanvasApp::update(&app, |app| {
                 let origin = app.canvas.get_bounding_client_rect();
@@ -7046,7 +6999,9 @@ pub async fn mount_with_render_mode(
                 app.pointer.cancel();
                 app.pointer_press_active = false;
                 app.armed_pointer_id = None;
-                app.on_context_menu(cursor);
+                if app.on_context_menu(cursor) {
+                    app.context_touch_pointer = Some(pointer_id);
+                }
             });
         },
     )

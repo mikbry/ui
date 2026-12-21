@@ -2248,6 +2248,23 @@ fn layout_container(
         .max_height
         .map_or(height, |limit| height.min(limit as f32 * TAILWIND_UNIT_PX));
 
+    // A whole-file trigger is out of flow but needs a real layout frame
+    // for focus, hit testing and accessibility, including inside scroll areas.
+    if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
+        for &id in &node.children {
+            if tree.get(id).is_some_and(|child| {
+                child.class.conversation() == Some(Slot::AttachmentTrigger)
+                    && !child.resolved.at_viewport(viewport_width).hidden
+            }) {
+                children.push((
+                    id,
+                    Point::new(0.0, 0.0),
+                    ComputedNode::leaf(Size::new(box_width, own_height)),
+                ));
+            }
+        }
+    }
+
     ComputedNode {
         size: Size::new(box_width, own_height),
         children,

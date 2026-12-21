@@ -52,7 +52,9 @@ impl Image {
     /// luminance). Keep the alpha channel and encode once for all backends.
     pub fn from_monochrome(bytes: &[u8], brightness: f32) -> Result<Self, ImageDecodeError> {
         let mut pixels = decode_rgba8(bytes, sniff_format(bytes)?)?;
-        for rgba in pixels.rgba.as_chunks_mut::<4>().0 {
+        // Slice::as_chunks requires Rust 1.88. The workspace supports 1.87.
+        #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+        for rgba in pixels.rgba.chunks_exact_mut(4) {
             let gray = 0.2126 * f32::from(rgba[0])
                 + 0.7152 * f32::from(rgba[1])
                 + 0.0722 * f32::from(rgba[2]);

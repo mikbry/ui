@@ -122,7 +122,7 @@ fn write_disclosure_open(tree: &mut AppTree, id: NodeId, open: bool) -> bool {
 }
 
 /// `trigger_id`'s content `View` — its only sibling, pushed right after it
-/// by [`push_disclosure_trigger`]. Same fixed-adjacency shape as
+/// by `push_disclosure_trigger`. Same fixed-adjacency shape as
 /// [`super::context_menu`]'s own `content_id_of`.
 pub fn content_id_of(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
     if let NodeKind::Custom { props, .. } = &tree.get(trigger_id)?.kind {

@@ -25,6 +25,7 @@ pub struct TextField {
     invalid: bool,
     kind: TextFieldKind,
     required: bool,
+    read_only: bool,
     id: Option<String>,
 }
 
@@ -38,6 +39,7 @@ impl TextField {
             invalid: false,
             kind: TextFieldKind::Text,
             required: false,
+            read_only: false,
             id: None,
         }
     }
@@ -66,15 +68,7 @@ impl TextField {
 
     /// Keep the value selectable while suppressing user edits.
     pub fn read_only(mut self, read_only: bool) -> Self {
-        let mut tokens: Vec<_> = self
-            .class
-            .split_whitespace()
-            .filter(|&token| token != "readonly")
-            .collect();
-        if read_only {
-            tokens.push("readonly");
-        }
-        self.class = tokens.join(" ");
+        self.read_only = read_only;
         self
     }
 
@@ -140,7 +134,13 @@ impl LowerToTree for TextField {
     ) -> Result<NodeId, ClassParseError> {
         let value = std::mem::take(&mut self.value);
         let placeholder = std::mem::take(&mut self.placeholder);
-        let class = std::mem::take(&mut self.class);
+        let mut class = std::mem::take(&mut self.class);
+        if self.read_only && !class.split_whitespace().any(|token| token == "readonly") {
+            if !class.is_empty() {
+                class.push(' ');
+            }
+            class.push_str("readonly");
+        }
         let disabled = self.disabled;
         let invalid = self.invalid;
         let id = self.id.take();
@@ -203,6 +203,16 @@ mod tests {
             panic!("expected a TextField node")
         };
         assert_eq!(props.id, None);
+    }
+
+    #[test]
+    fn read_only_field_accepts_selection_after_setting_classes() {
+        let mut app = Mikui::new().child(TextField::new("share").read_only(true).class("w-full"));
+        let tree = app.tree_mut();
+        let field = tree.get(tree.root()).unwrap().children[0];
+
+        assert!(tree.set_text_field_value(field, "share", 2, Some(0)));
+        assert!(!tree.set_text_field_value(field, "edit", 4, None));
     }
 
     #[test]

@@ -1,7 +1,11 @@
 //! Owned nonmodal Date Picker, composed with [`crate::calendar::WebCalendar`].
 //! One layer per document; share its OverlayStack with surrounding overlays.
 //! Keep owners alive while mounted. No shared walker/reconciliation hooks.
-use crate::{calendar::WebCalendar, deferred::Deferred};
+use crate::{
+    calendar::WebCalendar,
+    deferred::Deferred,
+    render::{clipped_viewport, embedding_frames},
+};
 use mikui_core::{
     geometry::{Point, Rect, Size},
     headless::{Calendar, CalendarDate, CalendarRange, DatePicker},
@@ -114,14 +118,21 @@ impl WebDatePickerLayer {
                 .borrow_mut()
                 .push((target, name, callback, true));
         }
-        for (target, name, capture) in [
+        let mut events = vec![
             (document.clone().into(), "keydown", false),
             (document.clone().into(), "pointerdown", true),
             (document.clone().into(), "focusin", true),
             (document.clone().into(), "scroll", true),
             (window.clone().into(), "resize", false),
             (window.into(), "blur", false),
-        ] {
+        ];
+        for (_, parent) in embedding_frames(document) {
+            if let Some(window) = parent.default_view() {
+                events.push((window.into(), "resize", false));
+            }
+            events.push((parent.into(), "scroll", true));
+        }
+        for (target, name, capture) in events {
             let weak = Rc::downgrade(&layer);
             let callback = Closure::wrap(Box::new(move |event: Event| {
                 let Some(layer) = weak.upgrade() else { return };
@@ -246,7 +257,18 @@ struct Projection {
     custom_content: Option<HtmlElement>,
     preserve_trigger: bool,
     return_focus: Option<Rc<dyn Fn()>>,
+    align: DatePickerAlign,
+    gap: f32,
 }
+
+/// Horizontal alignment of the popup against its anchor.
+#[derive(Clone, Copy)]
+pub enum DatePickerAlign {
+    Start,
+    Center,
+    End,
+}
+
 impl Projection {
     fn live(&self) -> bool {
         self.root.is_connected()
@@ -275,31 +297,51 @@ impl Projection {
             return Ok(());
         }
         let r = self.trigger.get_bounding_client_rect();
-        let content = self.popup.get_bounding_client_rect();
-        let viewport = self
+        let document = &self.layer.document;
+        let client = self
             .layer
             .document
             .document_element()
             .ok_or_else(|| JsValue::from_str("Missing viewport"))?;
-        let rect = place_anchored(
+        let viewport = clipped_viewport(
+            document.default_view(),
+            (0.0, 0.0),
+            (
+                f64::from(client.client_width()),
+                f64::from(client.client_height()),
+            ),
+        );
+        let style = self.popup.style();
+        style.set_property("max-width", &format!("{}px", viewport.size.width))?;
+        style.set_property("max-height", &format!("{}px", viewport.size.height))?;
+        let content = self.popup.get_bounding_client_rect();
+        let rtl = self.popup.matches(":dir(rtl)")?;
+        let (x, width) = match (self.align, rtl) {
+            (DatePickerAlign::Start, false) | (DatePickerAlign::End, true) => {
+                (r.left(), content.width())
+            }
+            (DatePickerAlign::End, false) | (DatePickerAlign::Start, true) => {
+                (r.right() - content.width(), content.width())
+            }
+            (DatePickerAlign::Center, _) => (r.left(), r.width()),
+        };
+        let mut rect = place_anchored(
             Anchor::Element(Rect::new(
-                Point::new(r.x() as f32, r.y() as f32),
-                Size::new(r.width() as f32, r.height() as f32),
+                Point::new(
+                    x as f32 - viewport.origin.x,
+                    r.y() as f32 - viewport.origin.y,
+                ),
+                Size::new(width as f32, r.height() as f32),
             )),
             Size::new(content.width() as f32, content.height() as f32),
             Side::Bottom,
-            4.0,
-            Size::new(
-                viewport.client_width() as f32,
-                viewport.client_height() as f32,
-            ),
+            self.gap,
+            viewport.size,
         );
-        self.popup
-            .style()
-            .set_property("left", &format!("{}px", rect.origin.x))?;
-        self.popup
-            .style()
-            .set_property("top", &format!("{}px", rect.origin.y))?;
+        rect.origin.x += viewport.origin.x;
+        rect.origin.y += viewport.origin.y;
+        style.set_property("left", &format!("{}px", rect.origin.x))?;
+        style.set_property("top", &format!("{}px", rect.origin.y))?;
         if self.layer.stack.borrow().top_node() == Some(self.node) {
             self.layer.stack.borrow_mut().set_top_rect(rect);
         }
@@ -463,6 +505,8 @@ impl WebDatePicker {
             custom_content: None,
             preserve_trigger: false,
             return_focus: None,
+            align: DatePickerAlign::Center,
+            gap: 4.0,
         }));
         let weak = Rc::downgrade(&projection);
         let notify = projection.borrow().calendar.notifier();
@@ -561,6 +605,14 @@ impl WebDatePicker {
         self.projection.borrow().trigger.clone()
     }
 
+    /// Align the panel to the trigger and specify its distance in CSS pixels.
+    pub fn set_placement(&self, align: DatePickerAlign, gap: f32) -> Result<(), JsValue> {
+        let mut p = self.projection.borrow_mut();
+        p.align = align;
+        p.gap = gap.max(0.0);
+        p.place()
+    }
+
     /// Keep anchoring and dismissal while projecting a richer Calendar panel.
     pub fn set_calendar_content(&self, content: HtmlElement) -> Result<(), JsValue> {
         let mut p = self.projection.borrow_mut();
@@ -569,6 +621,9 @@ impl WebDatePicker {
         }
         p.calendar.element().set_hidden(true);
         p.clear.set_hidden(true);
+        let style = p.popup.style();
+        style.set_property("padding", "0")?;
+        style.set_property("background", "var(--popover,var(--background))")?;
         p.popup.append_child(&content)?;
         p.custom_content = Some(content);
         p.place()

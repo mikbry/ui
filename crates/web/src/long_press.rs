@@ -25,7 +25,7 @@ impl LongPress {
     pub(crate) fn new(
         target: EventTarget,
         allowed: impl Fn(f64, f64) -> bool + 'static,
-        open: impl Fn(f64, f64) + 'static,
+        open: impl Fn(f64, f64, i32) + 'static,
     ) -> Result<Self, JsValue> {
         let pending: Rc<RefCell<Option<Touch>>> = Rc::default();
         let sequence = Rc::new(std::cell::Cell::new(0_u32));
@@ -53,8 +53,9 @@ impl LongPress {
             };
             let id = sequence.get().wrapping_add(1);
             sequence.set(id);
+            let pointer = event.pointer_id();
             *gesture.borrow_mut() = Some(Touch {
-                id: event.pointer_id(),
+                id: pointer,
                 x,
                 y,
                 sequence: id,
@@ -71,7 +72,7 @@ impl LongPress {
                     .is_some_and(|touch| touch.sequence == id);
                 if valid {
                     gesture.borrow_mut().take();
-                    open(x, y);
+                    open(x, y, pointer);
                 }
             });
             let _ = window

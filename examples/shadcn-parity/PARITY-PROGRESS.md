@@ -2,7 +2,7 @@
 
 ## How to resume
 
-Use the Miky CLI to inspect issue #1279 and its open draft PR. Work in the existing branch `issue-1279-parity-sidebar-button`. Use Sol for implementation and request an independent review of the PR head after substantive updates. Preserve unrelated edits. Keep the draft open while coverage is incomplete.
+Use the Miky CLI to inspect issue #1279 and [draft PR #1280](https://github.com/mikbry/ui/pull/1280). Work in the existing branch `issue-1279-parity-sidebar-button`. Use Sol for implementation and request an independent review of the PR head after substantive updates. Preserve unrelated edits. Keep the draft open while coverage is incomplete.
 
 The sidebar follows the 65 pinned documentation pages. [viewer-examples.json](viewer-examples.json) has 491 example names in documentation order. [viewer.mjs](viewer.mjs) exports the list of pages with individual rows. Run these checks from the repository root.
 
@@ -20,10 +20,11 @@ Open `/tmp/parity-viewer/coverage.json` for the latest per-page renderer status 
 
 The 24 pages from Accordion through Direction have 194 row descriptors. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.
 
-- Chrome interaction checks have run on Accordion, Alert Dialog, Attachment, Avatar, Breadcrumb, Bubble, Button, Calendar, Card, Carousel, Chart, Checkbox, Code Block, Collapsible, Combobox, Data Table and Direction. Static checks in the viewer cover Alert, Badge and Aspect Ratio. Recheck all after changes to shared components.
-- Finish Command, Context Menu, Date Picker and Dialog verification. Drawer reference imports are prepared. The next pages are Drawer, Dropdown Menu, Empty and Field. Follow the remaining order in the pinned inventory.
-- Attachment uses a browser-hosted dialog in the canvas pane. Verify touch dragging and loading shimmer. Bubble uses a monochrome emoji fallback. Calendar uses editable text for time on canvas. Carousel snaps without Embla easing.
-- Code Block uses Rust tokenization instead of the reference's Shiki grammars. Check token colors, material icons, copied feedback, wrapped lines, code selection, horizontal scrolling, and the complete multi-block streaming and Markdown replay sequences. Preserve offline operation.
+- Chrome interaction checks have run on Accordion, Alert Dialog, Attachment, Avatar, Breadcrumb, Bubble, Button, Calendar, Card, Carousel, Chart, Checkbox, Code Block, Collapsible, Combobox, Command, Context Menu, Data Table, Date Picker, Dialog and Direction. Static checks in the viewer cover Alert, Badge and Aspect Ratio. Recheck all after changes to shared components.
+- Drawer reference imports are prepared. The next pages are Drawer, Dropdown Menu, Empty and Field. Follow the remaining order in the pinned inventory.
+- Attachment uses a browser-hosted dialog in the canvas pane. Verify touch dragging and loading shimmer. Bubble uses a monochrome emoji fallback. Calendar uses editable text for time on canvas and its outer border is missing. Carousel snaps without Embla easing.
+- Code Block uses Rust tokenization instead of the reference's Shiki grammars. Check token colors, title icons, copied feedback, wrapped lines, code selection, horizontal scrolling, and the complete multi-block streaming and Markdown replay sequences. Preserve offline operation.
+- Command uses substring matching. Compare fuzzy ranking against cmdk. Command dialogs and Date Picker calendars use the browser host over canvas. Date Picker supports common civil dates and phrases, with an editable text time field in WebGPU. Compare to the full chrono-node grammar.
 - Check time and date parsing, modal focus and dismissal, popover clipping, and direction changes through actual inputs. Review Data Table on narrow screens including keyboard horizontal scrolling, cell widths, column selection and row menus.
 - Before marking a page complete, ensure examples contain no CSS or coordinates added solely to imitate the reference. Put behavior and styling into production components, themes, and renderers. Only shared comparison geometry belongs in the viewer.
 

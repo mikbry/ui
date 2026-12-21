@@ -161,11 +161,14 @@ async function verifyButtonStates(cdp) {
     const read = expression => evaluate(cdp, `(el => ${expression})(document.querySelectorAll('iframe')[${pane}].contentDocument.querySelector('${selector}'))`);
     const color = () => read('getComputedStyle(el).backgroundColor');
     const top = () => read('el.getBoundingClientRect().top');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+    await read("el.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'})");
+    await delay(240);
     const idle = await color();
     const y = await top();
     const point = await moveTo(cdp, pane, selector);
-    await delay(240);
-    assert.notEqual(await color(), idle);
+    await until(cdp, pane, `doc.querySelector('${selector}').matches(':hover') &&
+      doc.defaultView.getComputedStyle(doc.querySelector('${selector}')).backgroundColor !== ${JSON.stringify(idle)}`);
     assert.equal(await read('getComputedStyle(el).cursor'), 'default');
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
     await delay(240);

@@ -299,14 +299,37 @@ impl CanvasDropdown {
                 .collect();
             let side_space = root.origin.x.max(scene.viewport.width - root.width_end()) - 4.0;
             let preferred = context.and_then(|entry| entry.submenu_width).unwrap_or(128) as f32;
-            let child_width = preferred.min(width).min(side_space.max(96.0));
+            let child_width = if context.is_some() {
+                preferred.min(scene.viewport.width)
+            } else {
+                preferred.min(width).min(side_space.max(96.0))
+            };
             let size = dropdown_panel_size(child_width, &options);
-            let row_anchor = Rect::new(
-                Point::new(root.origin.x, rows[owner].origin.y),
-                mikui_graphics::Size::new(root.size.width, size.height),
-            );
-            let side = if rtl { Side::Left } else { Side::Right };
-            let rect = popover_rect(row_anchor, size, side, 4.0, scene.viewport);
+            let rect = if context.is_some() {
+                let row = rows[owner];
+                let row = mikui_core::geometry::Rect::new(
+                    mikui_core::geometry::Point::new(row.origin.x, row.origin.y),
+                    mikui_core::geometry::Size::new(row.size.width, row.size.height),
+                );
+                let viewport =
+                    mikui_core::geometry::Size::new(scene.viewport.width, scene.viewport.height);
+                let rect = context_menu::context_submenu_rect(
+                    row,
+                    mikui_core::geometry::Size::new(size.width, size.height),
+                    viewport,
+                    rtl,
+                );
+                Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y),
+                    mikui_graphics::Size::new(rect.size.width, rect.size.height),
+                )
+            } else {
+                let row_anchor = Rect::new(
+                    Point::new(root.origin.x, rows[owner].origin.y),
+                    mikui_graphics::Size::new(root.size.width, size.height),
+                );
+                popover_rect(row_anchor, size, Side::Right, 4.0, scene.viewport)
+            };
             Some(ChildPanel {
                 owner,
                 rect,

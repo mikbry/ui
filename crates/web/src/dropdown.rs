@@ -240,6 +240,29 @@ impl Popup {
         Ok(rect)
     }
 
+    fn place_context_submenu(
+        &self,
+        anchor: &HtmlElement,
+        viewport: Size,
+        rtl: bool,
+    ) -> Result<(), JsValue> {
+        let row = anchor.get_bounding_client_rect();
+        let content = self.element.get_bounding_client_rect();
+        let row = Rect::new(
+            Point::new(row.x() as f32, row.y() as f32),
+            Size::new(row.width() as f32, row.height() as f32),
+        );
+        let size = Size::new(content.width() as f32, content.height() as f32);
+        let rect = context_menu::context_submenu_rect(row, size, viewport, rtl);
+        self.element
+            .style()
+            .set_property("left", &format!("{}px", rect.origin.x))?;
+        self.element
+            .style()
+            .set_property("top", &format!("{}px", rect.origin.y))?;
+        Ok(())
+    }
+
     fn sync(&self, open: bool, selected: Option<usize>) -> Result<(), JsValue> {
         self.element.set_hidden(!open);
         for (i, row) in self.rows.iter().enumerate() {
@@ -369,8 +392,20 @@ impl Projection {
         };
         self.layer.stack.borrow_mut().set_top_rect(rect);
         if let Some(owner) = self.model.active_submenu() {
-            let side = if rtl { Side::Left } else { Side::Right };
-            self.submenus[&owner].place(&self.popup.rows[owner], side, viewport, false)?;
+            if self.context.is_some() {
+                self.submenus[&owner].place_context_submenu(
+                    &self.popup.rows[owner],
+                    viewport,
+                    rtl,
+                )?;
+            } else {
+                self.submenus[&owner].place(
+                    &self.popup.rows[owner],
+                    Side::Right,
+                    viewport,
+                    false,
+                )?;
+            }
         }
         Ok(())
     }
@@ -890,7 +925,7 @@ impl WebDropdown {
             owner.long_press = Some(crate::long_press::LongPress::new(
                 trigger.into(),
                 move |_, _| allowed.is_connected() && !allowed.has_attribute("disabled"),
-                move |x, y| {
+                move |x, y, _| {
                     if let Some(projection) = weak.upgrade() {
                         Projection::update(&projection, |p| {
                             if let Some(context) = &mut p.context {

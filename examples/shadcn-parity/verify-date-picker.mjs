@@ -89,11 +89,37 @@ async function verify(cdp, host) {
   assert.notEqual(await evaluate(cdp, 'document.getElementById("date-optional").value'), 'Tomorrow');
 }
 
+async function verifyEmbeddedPopup(cdp) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 1180, height: 550, deviceScaleFactor: 1, mobile: false,
+  });
+  const frame = 'document.getElementById("mikui-frame")';
+  await until(cdp, `${frame}.contentDocument?.documentElement.dataset.smoke === 'pass'`);
+  await evaluate(cdp, `(() => {
+    const trigger = ${frame}.contentDocument.querySelector('.date-picker-range');
+    trigger.scrollIntoView({ block: 'center' });
+    trigger.click();
+  })()`);
+  await until(cdp, `(() => {
+    const frame = ${frame};
+    const popup = frame.contentDocument.querySelector('.date-picker-popup:not([hidden])');
+    if (!popup) return false;
+    const frameRect = frame.getBoundingClientRect();
+    const visible = frame.closest('.comparison-scroll').getBoundingClientRect();
+    const box = popup.getBoundingClientRect();
+    return frameRect.y + box.y >= visible.top - 0.5 &&
+      frameRect.y + box.bottom <= visible.bottom + 0.5 &&
+      popup.scrollHeight > popup.clientHeight;
+  })()`);
+}
+
 try {
   for (const [host, path] of Object.entries(hosts)) {
     await withPage(`http://127.0.0.1:${port}/${path}?component=date-picker`, cdp => verify(cdp, host));
     console.log('Verified Date Picker', host);
   }
+  await withPage(`http://127.0.0.1:${port}/index.html?component=date-picker`, verifyEmbeddedPopup);
+  console.log('Verified Date Picker in the comparison viewer');
 } finally {
   closeServer();
 }

@@ -76,6 +76,14 @@ async function verify(cdp, host) {
   if (!gpu) {
     const fields = await read(`Array.from(document.querySelectorAll('${scope('settings')} input'), input => input.offsetHeight > 0)`);
     assert.deepEqual(fields, [true, true, true, true], host);
+    const labels = await read(`Array.from(document.querySelectorAll('${scope('settings')} input'), input => {
+      const label = input.labels[0];
+      if (!label || !label.textContent.trim()) return false;
+      const rect = label.getBoundingClientRect();
+      return rect.height === 1 && (getComputedStyle(label).clip !== 'auto' || getComputedStyle(label).clipPath === 'inset(50%)') && getComputedStyle(label).position === 'absolute'
+        && !label.closest('[aria-hidden=true]');
+    })`);
+    assert.deepEqual(labels, [true, true, true, true], host + ' accessible radius labels');
   }
   await click('components');
   assert.equal((await find('components')).open, true, host);

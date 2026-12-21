@@ -335,7 +335,9 @@ mod tests {
         );
         let group = app.tree().get(wrapper).unwrap();
         assert!(group.resolved.border && group.resolved.rounded_lg);
-        for (index, children) in group.children.as_chunks::<2>().0.iter().enumerate() {
+        // Slice::as_chunks requires Rust 1.88. The workspace supports 1.87.
+        #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+        for (index, children) in group.children.chunks_exact(2).enumerate() {
             let item_trigger = app.tree().get(children[0]).unwrap();
             let panel = app.tree().get(children[1]).unwrap();
             let NodeKind::Custom { props, .. } = &item_trigger.kind else {

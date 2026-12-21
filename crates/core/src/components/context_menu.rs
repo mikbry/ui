@@ -13,8 +13,8 @@ use super::{Button, Component, LowerToTree, LoweringRegistry};
 
 mod entry;
 pub use entry::{
-    context_dropdown, point_menu_rect, read_entries, reset_context_checks, select_context_entry,
-    side_from_props, ContextEntry, ContextEntryKind,
+    context_dropdown, context_submenu_rect, point_menu_rect, read_entries, reset_context_checks,
+    select_context_entry, side_from_props, ContextEntry, ContextEntryKind,
 };
 
 pub const RICH_CONTEXT_TRIGGER: &str = "rich_context_menu_trigger";

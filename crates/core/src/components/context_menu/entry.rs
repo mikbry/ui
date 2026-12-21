@@ -296,6 +296,34 @@ pub fn point_menu_rect(point: Point, size: Size, viewport: Size, side: Side, rtl
     place_anchored(Anchor::Point(point), size, side, 0.0, viewport)
 }
 
+/// Keep a submenu beside its row when it fits. On narrow viewports place
+/// it below that row instead of covering the active branch.
+pub fn context_submenu_rect(row: Rect, size: Size, viewport: Size, rtl: bool) -> Rect {
+    let gap = 4.0;
+    let left = row.origin.x >= size.width + gap;
+    let right = viewport.width - row.origin.x - row.size.width >= size.width + gap;
+    if left || right {
+        let side = if left && (rtl || !right) {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        let aligned = Rect::new(row.origin, Size::new(row.size.width, size.height));
+        place_anchored(Anchor::Element(aligned), size, side, gap, viewport)
+    } else {
+        let start = if rtl {
+            row.origin.x + row.size.width - size.width - 4.0
+        } else {
+            row.origin.x + 4.0
+        };
+        let aligned = Rect::new(
+            Point::new(start, row.origin.y),
+            Size::new(size.width, row.size.height),
+        );
+        place_anchored(Anchor::Element(aligned), size, Side::Bottom, 0.0, viewport)
+    }
+}
+
 pub fn side_from_props(props: &Value) -> Side {
     match props["side"].as_str() {
         Some("top") => Side::Top,

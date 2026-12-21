@@ -1,5 +1,6 @@
 //! Context-menu trigger chrome for a focusable scene surface.
 use mikui_runtime::Node;
+#[cfg(feature = "slug")]
 use mikui_vector::{
     Affine2, Bounds, DashPattern, Document, FillRule, Paint, PathCommand, Shape, Stroke, Vec2,
     VectorPath, ViewBox,
@@ -21,8 +22,24 @@ pub(super) fn paint(
     let theme = ctx.theme;
     let disabled = props["disabled"] == true;
     let radius = theme.tokens.spacing.radius_card;
-    let document = border(rect.size, radius);
-    super::icon::render_document(&document.into(), ctx.scene, rect, theme.tokens.border);
+    #[cfg(feature = "slug")]
+    {
+        let document = border(rect.size, radius);
+        super::icon::render_document(&document.into(), ctx.scene, rect, theme.tokens.border);
+    }
+    // Without vector paths use a solid outline and preserve the hit geometry.
+    #[cfg(not(feature = "slug"))]
+    ctx.scene
+        .primitives
+        .push(crate::Primitive::Quad(crate::Quad {
+            rect,
+            fill: crate::Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(radius),
+            stroke: Some(crate::Stroke {
+                color: theme.tokens.border,
+                width: theme.tokens.spacing.stroke_width_hairline,
+            }),
+        }));
     let focused = ctx.focused_node == Some(node.id) && !disabled;
     if focused {
         crate::components::emit_focus_ring_with_radii(
@@ -64,6 +81,7 @@ pub(super) fn paint(
     });
 }
 
+#[cfg(feature = "slug")]
 fn border(size: Size, radius: f32) -> Document {
     let left = 0.5;
     let top = -0.5;
