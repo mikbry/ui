@@ -443,6 +443,14 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
     for (column, expected) in [(1, [true, false, true]), (2, [false, true, true])] {
         let wrapper = &columns[column];
         let id = wrappers[column];
+        assert_eq!(
+            wrapper
+                .unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value("box-sizing")
+                .unwrap(),
+            "border-box"
+        );
         assert!(
             matches!(mount.insert_child(id, None, Text::new("extra")), Err(DomUpdateError::UnsupportedScope(node)) if node == id)
         );
@@ -472,7 +480,7 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
         r#"(() => {
         const node = document.querySelector('[data-resize-probe]');
         const rules = document.createElement('style');
-        rules.textContent = '[data-resize-probe] {display:flex} [data-resize-probe][data-host-hidden] {display:none}';
+        rules.textContent = '[data-resize-probe] {display:flex;width:100%;padding-inline:12px} [data-resize-probe][data-host-hidden] {display:none}';
         document.head.appendChild(rules);
         const saved = Object.getOwnPropertyDescriptor(window, 'innerWidth');
         try {
@@ -480,6 +488,7 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
                 node.toggleAttribute('data-host-hidden', width === 700);
                 Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
                 window.dispatchEvent(new Event('resize'));
+                if (node.getBoundingClientRect().width > node.parentElement.clientWidth + 1) return 'overflow';
                 return getComputedStyle(node).display;
             }).join(',');
         } finally {

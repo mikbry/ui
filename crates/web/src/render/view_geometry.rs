@@ -52,6 +52,9 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     }
     apply_geometry(tree, id, element)?;
     if let Some(child) = FollowChildVisibility::source(tree, id) {
+        // Keep host padding inside the structural wrapper's allocated width
+        // without overriding its display mode.
+        super::table_element_style(element)?.set_property("box-sizing", "border-box")?;
         // Preserve the wrapper's own display when restoring it after a resize.
         if element.has_attribute("hidden") {
             return Ok(());
