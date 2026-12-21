@@ -99,7 +99,7 @@ fn dom_keeps_file_selection_in_the_native_labelled_control() {
 #[cfg(feature = "webgpu")]
 #[wasm_bindgen_test]
 async fn canvas_focuses_the_native_file_input_and_keeps_selection_across_redraws() {
-    use mikui_core::components::{Button, Mikui};
+    use mikui_core::components::{Button, InputGroup, InputGroupAlign, Mikui};
     use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
     use web_sys::{HtmlCanvasElement, KeyboardEvent, KeyboardEventInit};
 
@@ -111,7 +111,15 @@ async fn canvas_focuses_the_native_file_input_and_keeps_selection_across_redraws
     canvas.style().set_css_text("width:390px;height:220px");
     host.append_child(&canvas).unwrap();
     let core = Mikui::new()
-        .child(picture())
+        .child(
+            Field::new(
+                "Picture",
+                InputGroup::new(TextField::new("").id("picture").kind(TextFieldKind::File))
+                    .class("w-64")
+                    .addon(InputGroupAlign::BlockStart, "Browse for a picture"),
+            )
+            .description("Select a picture to upload."),
+        )
         .child(
             TextField::new("")
                 .id("disabled-file")
@@ -154,6 +162,24 @@ async fn canvas_focuses_the_native_file_input_and_keeps_selection_across_redraws
     assert_eq!(control, input(&host));
     assert_eq!(selected_name(&control).as_deref(), Some("picture.png"));
     assert_eq!(doc.active_element().as_ref(), Some(control.as_ref()));
+
+    control.blur().unwrap();
+    assert_ne!(doc.active_element().as_ref(), Some(control.as_ref()));
+    let addon = handle.inspect(|tree, layouts| {
+        layouts
+            .iter()
+            .find(|layout| {
+                matches!(
+                    &tree.get(layout.node).unwrap().kind,
+                    NodeKind::Text(text) if text.content == "Browse for a picture"
+                )
+            })
+            .unwrap()
+            .rect
+    });
+    click_canvas(&canvas, addon);
+    assert_eq!(doc.active_element().as_ref(), Some(control.as_ref()));
+    assert_eq!(selected_name(&control).as_deref(), Some("picture.png"));
 
     let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
     let focus_event = wasm_bindgen::closure::Closure::once({
@@ -274,26 +300,7 @@ async fn canvas_forms_validate_clipped_file_inputs_without_losing_their_selectio
         assert!(required.hidden());
         assert!(optional.hidden());
     };
-    let submit = || {
-        js_sys::Function::new_with_args(
-            "canvas,x,y",
-            "for (const type of ['pointerdown', 'pointerup']) {
-                canvas.dispatchEvent(new PointerEvent(type, {clientX: x, clientY: y,
-                    pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0}));
-             }",
-        )
-        .call3(
-            &JsValue::UNDEFINED,
-            &canvas,
-            &(canvas.get_bounding_client_rect().left()
-                + f64::from(submit.origin.x + submit.size.width / 2.0))
-            .into(),
-            &(canvas.get_bounding_client_rect().top()
-                + f64::from(submit.origin.y + submit.size.height / 2.0))
-            .into(),
-        )
-        .unwrap();
-    };
+    let submit = || click_canvas(&canvas, submit);
     clip();
     submit();
     assert_eq!(submitted.get(), 0);
@@ -311,4 +318,23 @@ async fn canvas_forms_validate_clipped_file_inputs_without_losing_their_selectio
 
     drop(handle);
     host.remove();
+}
+
+#[cfg(feature = "webgpu")]
+fn click_canvas(canvas: &web_sys::HtmlCanvasElement, rect: mikui_graphics::Rect) {
+    let bounds = canvas.get_bounding_client_rect();
+    js_sys::Function::new_with_args(
+        "canvas,x,y",
+        "for (const type of ['pointerdown', 'pointerup']) {
+            canvas.dispatchEvent(new PointerEvent(type, {clientX: x, clientY: y,
+                pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0}));
+         }",
+    )
+    .call3(
+        &JsValue::UNDEFINED,
+        canvas,
+        &(bounds.left() + f64::from(rect.origin.x + rect.size.width / 2.0)).into(),
+        &(bounds.top() + f64::from(rect.origin.y + rect.size.height / 2.0)).into(),
+    )
+    .unwrap();
 }

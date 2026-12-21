@@ -1998,11 +1998,17 @@ impl CanvasApp {
     /// `armed_pointer_id` still holds `Some(A)` at that point (B's own
     /// ignored press never touched it), so the guard correctly rejects
     /// B's release regardless of how the two pointers' releases
-    /// interleave.
-    fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+    /// interleave. A click on a passive file label returns its native picker
+    /// so the listener can transfer browser focus after releasing the app borrow.
+    fn on_pointer_up(
+        &mut self,
+        x: f64,
+        y: f64,
+        pointer_id: i32,
+    ) -> Option<web_sys::HtmlInputElement> {
         if self.cancelled_view_pointer == Some(pointer_id) {
             self.cancelled_view_pointer = None;
-            return;
+            return None;
         }
         if self.view_drag.is_some() {
             if self.drag_pointer_id == Some(pointer_id) {
@@ -2013,11 +2019,11 @@ impl CanvasApp {
                 self.finish_view_drag(false);
                 self.rebuild_and_render();
             }
-            return;
+            return None;
         }
         if self.context_touch_pointer == Some(pointer_id) {
             self.context_touch_pointer = None;
-            return;
+            return None;
         }
         // #385: same gate as `on_pointer_down`'s own — see that call
         // site's comment.
@@ -2033,7 +2039,7 @@ impl CanvasApp {
             if dialog_was_open {
                 self.rebuild_and_render();
             }
-            return;
+            return None;
         }
         let dialog_outcome = self
             .confirm_dialog
@@ -2054,7 +2060,7 @@ impl CanvasApp {
         let _ = self.canvas.release_pointer_capture(pointer_id);
         if dialog_was_open || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
-            return;
+            return None;
         }
         // #672 round 3 review (adversarial self-review, same class as
         // finding #3): mirrors `on_pointer_down`'s own gate exactly —
@@ -2082,7 +2088,7 @@ impl CanvasApp {
             self.clear_overlay_press();
             self.pointer.update_cursor_raw(x, y);
             self.rebuild_and_render();
-            return;
+            return None;
         }
         if let Some(editor) =
             self.comboboxes
@@ -2094,13 +2100,13 @@ impl CanvasApp {
             }
             let _ = self.canvas.release_pointer_capture(pointer_id);
             self.rebuild_and_render();
-            return;
+            return None;
         }
         if self.dropdowns.pointer_up(precheck_cursor, pointer_id) {
             self.dispatch_context_command();
             self.pointer.update_cursor_raw(x, y);
             self.rebuild_and_render();
-            return;
+            return None;
         }
         if cancel_armed_press_if_alert_dialog_blocks_release(
             self.core.tree(),
@@ -2109,19 +2115,19 @@ impl CanvasApp {
             precheck_cursor,
         ) {
             self.rebuild_and_render();
-            return;
+            return None;
         }
         // #454: `armed_pointer_id`, not `drag_pointer_id` — see this
         // method's own doc for why.
         if !admit_release(self.armed_pointer_id, pointer_id) {
-            return;
+            return None;
         }
         self.pointer_press_active = false;
         if self.finish_overlay_gesture(precheck_cursor, pointer_id) {
             self.swipe_start = None;
             self.pointer.update_cursor_raw(x, y);
             self.rebuild_and_render();
-            return;
+            return None;
         }
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
@@ -2160,9 +2166,7 @@ impl CanvasApp {
             (None, None)
         };
         self.pointer.update_cursor_raw(x, y);
-        let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
-            return;
-        };
+        let cursor = self.pointer.cursor_logical(self.device_pixel_ratio)?;
         let (pressed_node, click) = if hit_test(&self.hit_tests, cursor)
             .is_none_or(|hit| self.overlay_hit_allowed(hit.node, cursor))
         {
@@ -2198,7 +2202,7 @@ impl CanvasApp {
             text_field_release_focus_target(gesture_node.or(drag_node), editor.or(pressed_node));
         if focus_target.is_none() && self.overlay_modal_open() {
             self.rebuild_and_render();
-            return;
+            return None;
         }
         self.handle_text_field_focus_click(focus_target);
         if let Some(editor) = focus_target.filter(|&editor| pressed_node == Some(editor)) {
@@ -2226,7 +2230,9 @@ impl CanvasApp {
             menu_trigger
                 .or(dropdown_trigger)
                 .or(popover_trigger)
-                .or_else(|| within_popover.then_some(pressed_node).flatten())
+                // A passive label transfers both editing and keyboard focus.
+                // Preserve the popover position for the next Tab or Shift+Tab.
+                .or_else(|| within_popover.then_some(focus_target).flatten())
                 .or_else(|| {
                     focus_target.filter(|&id| view_input::is_interactive(self.core.tree(), id))
                 })
@@ -2268,6 +2274,9 @@ impl CanvasApp {
             self.toggle_disclosure_if_trigger(click.node);
         }
         self.rebuild_and_render();
+        editor
+            .filter(|&id| self.focused_node == Some(id))
+            .and_then(|id| self.files.focusable_input(id))
     }
 
     fn automatic_tooltip_trigger(&self) -> Option<NodeId> {
@@ -7560,7 +7569,11 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            CanvasApp::update(&app, |app| app.on_pointer_up(x, y, event.pointer_id()));
+            let file = CanvasApp::update(&app, |app| app.on_pointer_up(x, y, event.pointer_id()));
+            if let Some(input) = file {
+                // The native focus event can synchronously re-enter the app.
+                let _ = input.focus();
+            }
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("pointerup", closure.as_ref().unchecked_ref());

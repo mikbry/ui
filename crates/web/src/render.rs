@@ -436,13 +436,37 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
         };
         addon.set_attribute("data-slot", "input-group-addon")?;
         addon.set_attribute("data-align", align)?;
-        let down = Closure::wrap(
-            Box::new(|event: web_sys::Event| event.prevent_default()) as Box<dyn Fn(_)>
-        );
+        // Status messages can contain independent controls, including
+        // controls added after mount. Only passive clicks label the editor.
+        fn passive(event: &web_sys::Event) -> bool {
+            let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+                return false;
+            };
+            let Some(label) = event
+                .current_target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+            else {
+                return false;
+            };
+            // Static text also gets tabindex=-1 from the generic ARIA pass.
+            let interactive = "button, input, textarea, select, a[href], label, summary, [tabindex]:not([tabindex='-1']), [contenteditable], [role=button], [role=link]";
+            match target.closest(interactive) {
+                Ok(Some(control)) => !label.contains(Some(&control)),
+                Ok(None) => true,
+                Err(_) => false,
+            }
+        }
+        let down = Closure::wrap(Box::new(|event: web_sys::Event| {
+            if passive(&event) {
+                event.prevent_default();
+            }
+        }) as Box<dyn Fn(_)>);
         windowed::listen_for_element(&addon, &addon, "mousedown", false, down)?;
         let target = editor.clone();
-        let click = Closure::wrap(Box::new(move |_: web_sys::Event| {
-            let _ = target.focus();
+        let click = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            if passive(&event) {
+                let _ = target.focus();
+            }
         }) as Box<dyn Fn(_)>);
         windowed::listen_for_element(&addon, &addon, "click", false, click)?;
     }
