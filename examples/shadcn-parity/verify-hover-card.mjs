@@ -127,6 +127,14 @@ async function verify(cdp, host) {
   await key('Escape',27);
   await noPreview();
   await read('document.activeElement.blur()');
+  // Allow the reference exit transition to unmount before re-entering.
+  if (host === 'reference') {
+    for (let attempt=0; attempt<40; attempt++) {
+      if (!await read("document.querySelector('[data-slot=hover-card-content]') !== null")) break;
+      await delay(25);
+    }
+    assert.equal(await read("document.querySelector('[data-slot=hover-card-content]') === null"),true);
+  }
   // A new hover after keyboard dismissal and blur must re-arm the same trigger.
   await hover(demo);
   await preview(profile);
