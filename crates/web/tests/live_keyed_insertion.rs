@@ -380,6 +380,35 @@ fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_
 }
 
 #[wasm_bindgen_test]
+fn passive_item_title_remains_editable_when_an_action_prevents_its_link() {
+    use mikui_core::components::{Item, ItemGroup};
+    let (host, app) = host_app();
+    let mount = app
+        .child(ItemGroup::new().item(Item::new("Old").link("#x").action(Button::new("Edit"))))
+        .mount()
+        .unwrap();
+    let title = mount
+        .tree()
+        .nodes()
+        .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content=="Old"))
+        .unwrap()
+        .id;
+    assert!(mount.set_text(title, "New").unwrap());
+    assert_eq!(
+        mount
+            .root()
+            .query_selector("[data-slot=item-title]")
+            .unwrap()
+            .unwrap()
+            .text_content()
+            .as_deref(),
+        Some("New")
+    );
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
     use mikui_core::components::{Item, ItemGroup};
     let (host, app) = host_app();
@@ -447,7 +476,7 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
             return [320, 640, 767, 768, 700].map(width => {
                 Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
                 window.dispatchEvent(new Event('resize'));
-                return getComputedStyle(node).display === 'none';
+                return getComputedStyle(node).display;
             }).join(',');
         } finally {
             if (saved) Object.defineProperty(window, 'innerWidth', saved);
@@ -459,7 +488,7 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
     .unwrap();
     assert_eq!(
         states.as_string().as_deref(),
-        Some("true,false,false,true,false")
+        Some("none,flex,flex,none,flex")
     );
     drop(mount);
     host.remove();

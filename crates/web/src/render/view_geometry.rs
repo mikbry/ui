@@ -50,7 +50,13 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("flex", "1 1 auto")?;
         style.set_property("overflow-y", "auto")?;
     }
+    apply_geometry(tree, id, element)?;
     if let Some(child) = FollowChildVisibility::source(tree, id) {
+        // Preserve the wrapper's own display when restoring it after a resize.
+        if element.has_attribute("hidden") {
+            return Ok(());
+        }
+        let display = super::table_element_style(element)?.get_property_value("display")?;
         let window = element.owner_document().and_then(|doc| doc.default_view());
         let hidden = child
             .at_viewport(super::viewport_width_px(window.as_ref()))
@@ -66,11 +72,23 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
             let viewport = window.clone();
             let resize = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
                 let width = super::viewport_width_px(Some(&viewport));
-                let _ = super::set_hidden_display(&wrapper, child.at_viewport(width).hidden);
+                let hidden = child.at_viewport(width).hidden;
+                if wrapper.has_attribute("hidden") != hidden {
+                    let _ = super::set_hidden_display(&wrapper, hidden);
+                    if !hidden && !display.is_empty() {
+                        if let Ok(style) = super::table_element_style(&wrapper) {
+                            let _ = style.set_property("display", &display);
+                        }
+                    }
+                }
             });
             super::windowed::listen_for_element(element, &window, "resize", false, resize)?;
         }
     }
+    Ok(())
+}
+
+fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
     let Some(geometry) = tree.presentation::<ViewGeometry>(id) else {
         return Ok(());
     };

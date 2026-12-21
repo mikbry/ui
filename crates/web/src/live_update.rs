@@ -1399,6 +1399,13 @@ impl DomMount {
     fn preflight(&self, tree: &AppTree, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
         self.dom.check_surface(tree.root())?;
         check_unprojected(tree, parent)?;
+        // Only structural edits to the wrapper itself can break its single-child contract.
+        if tree
+            .presentation::<mikui_runtime::view_geometry::FollowChildVisibility>(parent)
+            .is_some()
+        {
+            return Err(DomUpdateError::UnsupportedScope(parent));
+        }
         let targets = self.dom.targets.borrow();
         let node = tree
             .get(parent)
@@ -1906,10 +1913,7 @@ fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), Do
 fn check_unprojected(tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
     let mut current = Some(id);
     while let Some(node) = current {
-        if tree
-            .presentation::<mikui_runtime::view_geometry::FollowChildVisibility>(node)
-            .is_some()
-            || tree.binding::<EditorProjection>(node).is_some()
+        if tree.binding::<EditorProjection>(node).is_some()
             || tree
                 .binding::<mikui_core::headless::link::Link>(node)
                 .is_some()
