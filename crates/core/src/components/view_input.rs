@@ -17,6 +17,10 @@ pub enum ViewEvent<'a> {
 #[derive(Clone)]
 pub struct ViewInput {
     pub controls: Vec<NodeId>,
+    /// Ordinary views that accept activation directly. Native controls
+    /// retain their own focus and keyboard behavior.
+    pub interactive: Vec<NodeId>,
+    pub(crate) focus: Option<NodeId>,
     pub swipe_surface: Option<NodeId>,
     pub outputs: Vec<NodeId>,
     pub interval: Option<Duration>,
@@ -33,6 +37,8 @@ pub struct ViewInput {
 impl PartialEq for ViewInput {
     fn eq(&self, other: &Self) -> bool {
         self.controls == other.controls
+            && self.interactive == other.interactive
+            && self.focus == other.focus
             && self.swipe_surface == other.swipe_surface
             && self.outputs == other.outputs
             && self.interval == other.interval
@@ -44,6 +50,21 @@ impl PartialEq for ViewInput {
 }
 
 impl ViewInput {
+    pub fn interactive(tree: &AppTree, target: NodeId) -> bool {
+        Self::owner(tree, target, false)
+            .and_then(|root| tree.binding::<Self>(root))
+            .is_some_and(|input| input.interactive.contains(&target))
+    }
+
+    /// The current tab stop in an explicitly managed group of views.
+    pub fn focus_target(tree: &AppTree, target: NodeId) -> Option<NodeId> {
+        let root = Self::owner(tree, target, false)?;
+        let input = tree.binding::<Self>(root)?;
+        input
+            .focus
+            .filter(|id| input.interactive.contains(id) && tree.get(*id).is_some())
+    }
+
     fn children<'a>(&self, tree: &'a AppTree) -> &'a [NodeId] {
         tree.get(self.observe_children)
             .map_or(&[], |node| node.children.as_slice())

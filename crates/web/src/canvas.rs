@@ -173,6 +173,7 @@ mod dropdown;
 mod element_presentation;
 #[path = "canvas_links.rs"]
 mod links;
+mod overlay;
 mod view_input;
 pub use dropdown::{CanvasDropdown, CanvasDropdownItem};
 
@@ -282,6 +283,7 @@ struct CanvasApp {
     slug_font_id_medium: Option<FontId>,
     theme: WgpuTheme,
     pointer: PointerState,
+    overlay: overlay::Input,
     /// The [`PointerCursor`] last written to [`CanvasApp::canvas`]'s own
     /// CSS `cursor` style (#445), or `None` before the first write —
     /// tracked so [`CanvasApp::rebuild_and_render`] only calls `web_sys`'s
@@ -917,6 +919,10 @@ impl CanvasApp {
             return None;
         }
         let viewport = Size::new(self.logical_size.0, self.logical_size.1);
+        if !self.input_views.is_empty() {
+            self.resize_input_views();
+        }
+        let overlay_viewport = self.refresh_overlay_layers();
         // #473 review follow-up: this canvas pane walks the tree through
         // the same `walk_app_tree`/`ResolvedStyle::at_viewport` resolution
         // as the native `WgpuApp` (it is not the DOM path — that one gets
@@ -954,9 +960,11 @@ impl CanvasApp {
             self.focus_ring_fade_anchor_ms = None;
             self.disarm_focus_ring_fade_frame();
         }
+        self.reconcile_overlay_focus();
         self.reconcile_keyboard_activation();
-        let editor = self.core.tree().focused_text_field().filter(|_| {
-            !self.confirm_dialog.is_open()
+        let editor = self.core.tree().focused_text_field().filter(|&id| {
+            self.overlay_node_allowed(id)
+                && !self.confirm_dialog.is_open()
                 && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
                     .is_empty()
         });
@@ -969,11 +977,14 @@ impl CanvasApp {
                 self.pointer
                     .hovered(&self.hit_tests, self.device_pixel_ratio)
             })
-            .filter(|_| {
-                !self
-                    .pointer
-                    .cursor_logical(self.device_pixel_ratio)
-                    .is_some_and(|point| self.dropdowns.contains(point))
+            .filter(|&id| {
+                self.overlay_node_allowed(id)
+                    && !self
+                        .pointer
+                        .cursor_logical(self.device_pixel_ratio)
+                        .is_some_and(|point| {
+                            self.dropdowns.contains(point) || !self.overlay_hit_allowed(id, point)
+                        })
             });
         if self
             .dismissed_tooltip
@@ -1072,13 +1083,16 @@ impl CanvasApp {
         self.popovers.reconcile(self.core.tree());
         self.text_offsets
             .retain(|&id, _| self.core.tree().get(id).is_some());
-        let modal_viewport = if self.popovers.top().is_none()
-            && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
-        {
-            Rect::new(Point::new(0.0, 0.0), viewport)
-        } else {
-            self.visible_viewport()
-        };
+        let modal_viewport = overlay_viewport.unwrap_or_else(|| {
+            if self.popovers.top().is_none()
+                && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
+                    .is_empty()
+            {
+                Rect::new(Point::new(0.0, 0.0), viewport)
+            } else {
+                self.visible_viewport()
+            }
+        });
         let output = loop {
             match walk_app_tree_windowed_with_presentation(
                 &mut self.retired.scope(self.core.tree_mut()),
@@ -1113,6 +1127,21 @@ impl CanvasApp {
         };
         let blend_space = options.blend_space;
         self.hit_tests = output.hit_tests;
+        if self.input_views.iter().any(|&id| {
+            self.core
+                .tree()
+                .binding::<mikui_core::components::view_input::ViewInput>(id)
+                .is_some_and(|input| !input.interactive.is_empty())
+        }) {
+            view_input::project_hits(
+                self.core.tree(),
+                &output.layouts,
+                &mut self.hit_tests,
+                &output.scroll_viewports,
+                Rect::new(Point::new(0.0, 0.0), viewport),
+                &self.theme,
+            );
+        }
         // #445 follow-up (codex review): must run against *this* walk's
         // fresh `hit_tests`, not the previous frame's — unlike the native
         // `WgpuApp::update_cursor_icon` call sites (each already gated on
@@ -1128,10 +1157,11 @@ impl CanvasApp {
             .layouts
             .iter()
             .filter(|l| {
-                matches!(
-                    self.core.tree().get(l.node).map(|n| &n.kind),
-                    Some(NodeKind::ScrollArea(_))
-                )
+                self.overlay_node_allowed(l.node)
+                    && matches!(
+                        self.core.tree().get(l.node).map(|n| &n.kind),
+                        Some(NodeKind::ScrollArea(_))
+                    )
             })
             .map(|l| (l.node, l.rect))
             .collect();
@@ -1277,6 +1307,10 @@ impl CanvasApp {
         );
         if self.confirm_dialog.is_open()
             || !mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
+            || self.overlay_modal_open()
+                && self
+                    .focused_node
+                    .is_none_or(|id| !self.overlay_node_allowed(id))
         {
             self.dropdowns.close();
         }
@@ -1302,12 +1336,17 @@ impl CanvasApp {
     /// testable without a real `<canvas>`); this runs on every
     /// `rebuild_and_render`, not just on a real pointer move.
     fn update_cursor_icon(&mut self) {
-        let desired = if self
-            .pointer
-            .cursor_logical(self.device_pixel_ratio)
-            .is_some_and(|point| self.dropdowns.contains(point))
-        {
+        let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
+        let hit = cursor.and_then(|point| hit_test(&self.hit_tests, point));
+        let blocked = cursor.is_some_and(|point| {
+            self.dropdowns.contains(point)
+                || !self.overlay.permits_position(point)
+                || hit.is_some_and(|hit| !self.overlay_hit_allowed(hit.node, point))
+        });
+        let desired = if blocked {
             PointerCursor::Default
+        } else if hit.is_some_and(|hit| view_input::is_interactive(self.core.tree(), hit.node)) {
+            PointerCursor::Pointer
         } else {
             self.pointer
                 .cursor_icon(self.core.tree(), &self.hit_tests, self.device_pixel_ratio)
@@ -1571,13 +1610,16 @@ impl CanvasApp {
                 self.confirm_dialog_pointer_id = None;
             }
         }
+        if buttons == 0 && self.overlay.cancel(pointer_id) {
+            self.clear_overlay_press();
+        }
         self.pointer.update_cursor_raw(x, y);
         if let Some(point) = self.pointer.cursor_logical(self.device_pixel_ratio) {
             self.dropdowns.pointer_move(point);
             if buttons == 0 && self.mouse_input_allowed_given_open_alert_dialog(point) {
-                if let Some(hit) =
-                    hit_test(&self.hit_tests, point).filter(|hit| hit.value_rect.is_none())
-                {
+                if let Some(hit) = hit_test(&self.hit_tests, point).filter(|hit| {
+                    hit.value_rect.is_none() && self.overlay_hit_allowed(hit.node, point)
+                }) {
                     mikui_graphics::chart_point_at(
                         self.core.tree_mut(),
                         hit.node,
@@ -1694,6 +1736,15 @@ impl CanvasApp {
         // run yet to update it for *this* press.
         let scale = self.device_pixel_ratio.max(f64::EPSILON);
         let precheck_cursor = Point::new((x / scale) as f32, (y / scale) as f32);
+        if !self.overlay.accepts_press(pointer_id)
+            || (self.overlay.top().is_some()
+                && self.pointer_press_active
+                && self
+                    .armed_pointer_id
+                    .is_some_and(|owner| owner != pointer_id))
+        {
+            return;
+        }
         if !self.mouse_input_allowed_given_open_alert_dialog(precheck_cursor) {
             if let Some((_, panel)) = self.generic_dialog_bounds() {
                 if !rect_contains(panel, precheck_cursor) {
@@ -1710,11 +1761,18 @@ impl CanvasApp {
             let _ = self.canvas.set_pointer_capture(pointer_id);
             return;
         }
+        if !self.pointer_press_active && self.overlay_outside_press(precheck_cursor, pointer_id) {
+            self.pointer.update_cursor_raw(x, y);
+            self.rebuild_and_render();
+            return;
+        }
         if self.dropdowns.pointer_busy() {
             return;
         }
         if !self.pointer_press_active {
-            let hit_node = hit_test(&self.hit_tests, precheck_cursor).map(|hit| hit.node);
+            let hit_node = hit_test(&self.hit_tests, precheck_cursor)
+                .filter(|hit| self.overlay_hit_allowed(hit.node, precheck_cursor))
+                .map(|hit| hit.node);
             let popover_point =
                 mikui_core::geometry::Point::new(precheck_cursor.x, precheck_cursor.y);
             if self.popovers.outside(popover_point, hit_node) {
@@ -1753,9 +1811,15 @@ impl CanvasApp {
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
-        let armed =
+        let armed = if hit_test(&self.hit_tests, cursor)
+            .is_none_or(|hit| self.overlay_hit_allowed(hit.node, cursor))
+        {
             self.pointer
-                .on_press_with_tree(&self.hit_tests, cursor, Some(self.core.tree()));
+                .on_press_with_tree(&self.hit_tests, cursor, Some(self.core.tree()))
+        } else {
+            self.pointer.cancel();
+            None
+        };
         let now = now_ms();
         let click_count = self.text_field_click_count(armed, cursor, now);
         // #574: a 2nd/3rd press within the double-click interval/radius of
@@ -1812,6 +1876,17 @@ impl CanvasApp {
         // ([`CanvasApp::handle_text_field_focus_click`], extended to
         // admit this node kind) with no extra bookkeeping needed.
         self.place_textarea_caret(armed, cursor);
+        if self.drag_pointer_id.is_none()
+            && self.swipe_start.is_none()
+            && !armed.is_some_and(|id| {
+                matches!(
+                    self.core.tree().get(id).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if type_name == "textarea"
+                )
+            })
+        {
+            self.begin_overlay_swipe(cursor, pointer_id);
+        }
         self.rebuild_and_render();
     }
 
@@ -1828,6 +1903,7 @@ impl CanvasApp {
 
     fn on_context_menu(&mut self, cursor: Point) -> bool {
         if self.confirm_dialog.is_open()
+            || !self.overlay.permits_position(cursor)
             || !self.mouse_input_allowed_given_open_alert_dialog(cursor)
         {
             return true;
@@ -1955,6 +2031,12 @@ impl CanvasApp {
         // now-cleared pressed visual.
         let scale = self.device_pixel_ratio.max(f64::EPSILON);
         let precheck_cursor = Point::new((x / scale) as f32, (y / scale) as f32);
+        if self.overlay.release_backdrop(pointer_id) {
+            self.clear_overlay_press();
+            self.pointer.update_cursor_raw(x, y);
+            self.rebuild_and_render();
+            return;
+        }
         if let Some(editor) =
             self.comboboxes
                 .release(self.core.tree_mut(), precheck_cursor, pointer_id)
@@ -1988,6 +2070,12 @@ impl CanvasApp {
             return;
         }
         self.pointer_press_active = false;
+        if self.end_overlay_swipe(precheck_cursor, pointer_id) {
+            self.swipe_start = None;
+            self.pointer.update_cursor_raw(x, y);
+            self.rebuild_and_render();
+            return;
+        }
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
         // capture which field (if any) was mid-drag BEFORE clearing, so
@@ -2028,9 +2116,15 @@ impl CanvasApp {
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
-        let (pressed_node, click) =
+        let (pressed_node, click) = if hit_test(&self.hit_tests, cursor)
+            .is_none_or(|hit| self.overlay_hit_allowed(hit.node, cursor))
+        {
             self.pointer
-                .on_release_with_tree(&self.hit_tests, cursor, Some(self.core.tree()));
+                .on_release_with_tree(&self.hit_tests, cursor, Some(self.core.tree()))
+        } else {
+            self.pointer.cancel();
+            (None, None)
+        };
         let click = if self.end_swipe(cursor, pointer_id) {
             None
         } else {
@@ -2048,6 +2142,10 @@ impl CanvasApp {
         // `Some` — see `text_field_click_gesture`'s own doc.
         let focus_target =
             text_field_release_focus_target(gesture_node.or(drag_node), pressed_node);
+        if focus_target.is_none() && self.overlay_modal_open() {
+            self.rebuild_and_render();
+            return;
+        }
         self.handle_text_field_focus_click(focus_target);
         if let Some(editor) = focus_target.filter(|&editor| pressed_node == Some(editor)) {
             self.comboboxes.open(self.core.tree_mut(), editor);
@@ -2075,10 +2173,24 @@ impl CanvasApp {
                 .or(dropdown_trigger)
                 .or(popover_trigger)
                 .or_else(|| within_popover.then_some(pressed_node).flatten())
+                .or_else(|| {
+                    focus_target.filter(|&id| view_input::is_interactive(self.core.tree(), id))
+                })
+                .or_else(|| {
+                    focus_target.filter(|&id| {
+                        self.overlay.top().is_some()
+                            && self.overlay_node_allowed(id)
+                            && matches!(
+                                self.core.tree().get(id).map(|node| &node.kind),
+                                Some(NodeKind::Button(button)) if !button.disabled
+                            )
+                    })
+                })
                 .or_else(|| clicked_keyboard_focus(self.core.tree(), focus_target)),
         );
         if let Some(click) = click {
             self.fire_action(click, cursor);
+            self.activate_overlay(click.node);
             self.toggle_popover(click.node);
             if let Some(trigger) = dropdown_trigger {
                 self.dropdowns.toggle(trigger);
@@ -2237,7 +2349,8 @@ impl CanvasApp {
         let tree = self.core.tree();
         let mut order = focus_order(tree, &self.layouts);
         order.retain(|&id| {
-            links::control_link(tree, id).is_none() || self.links.anchor(id).is_some()
+            self.overlay_node_allowed(id)
+                && (links::control_link(tree, id).is_none() || self.links.anchor(id).is_some())
         });
         order
     }
@@ -2246,8 +2359,9 @@ impl CanvasApp {
         let (order, width, gaps) = {
             let app = owner.borrow();
             let order = app.tab_order();
-            let gaps =
+            let mut gaps =
                 mikui_graphics::windowed_tab_gaps(app.core.tree(), &order, current, reverse, false);
+            gaps.retain(|gap| app.overlay_node_allowed(gap.area));
             (order, app.logical_size.0, gaps)
         };
         for mut gap in gaps {
@@ -2292,7 +2406,10 @@ impl CanvasApp {
         if current.is_none() {
             return tab_in_entry(&order, reverse);
         }
-        if tab_escapes_canvas(owner.borrow().core.tree(), &order, current, reverse) {
+        let app = owner.borrow();
+        if !app.overlay_modal_open()
+            && tab_escapes_canvas(app.core.tree(), &order, current, reverse)
+        {
             return None;
         }
         next_tab_focus(&order, current, reverse)
@@ -2309,6 +2426,9 @@ impl CanvasApp {
     /// [`scroll_areas_into_view`]'s existing tests already cover.
     fn ancestor_scroll_areas(&self, target: NodeId) -> Vec<(NodeId, Rect)> {
         ancestor_scroll_areas(self.core.tree(), &self.scroll_areas, target)
+            .into_iter()
+            .filter(|(parent, _)| self.overlay_scroll_parent(target, *parent))
+            .collect()
     }
 
     /// Scroll every ancestor `ScrollArea` of `target`, innermost first,
@@ -2823,14 +2943,23 @@ impl CanvasApp {
         if !event.alt_key()
             && !event.ctrl_key()
             && !event.meta_key()
+            && !event.is_composing()
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
-            && self
-                .focused_node
-                .is_some_and(|node| self.dispatch_view_control(node, Some(&dom_key)))
         {
-            event.prevent_default();
-            self.rebuild_and_render();
-            return None;
+            if let Some(node) = self.focused_node {
+                let held_activation = event.repeat()
+                    && button_activation_key(event).is_some()
+                    && view_input::is_interactive(self.core.tree(), node);
+                if held_activation {
+                    event.prevent_default();
+                    return None;
+                }
+                if self.dispatch_view_control(node, Some(&dom_key)) {
+                    event.prevent_default();
+                    self.rebuild_and_render();
+                    return None;
+                }
+            }
         }
 
         if !event.alt_key()
@@ -3004,6 +3133,13 @@ impl CanvasApp {
                 if let Some(focused) = self.focused_node {
                     self.scroll_into_view(focused);
                 }
+            }
+            if !select_closed
+                && self.popovers.top().is_none()
+                && self.escape_overlay(event.repeat())
+            {
+                event.prevent_default();
+                return None;
             }
             let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
             if blurred {
@@ -3301,6 +3437,21 @@ impl CanvasApp {
         if self.apply_key_to_scroll_area(&key) {
             event.prevent_default();
             self.rebuild_and_render();
+        } else if self.overlay_modal_open()
+            && matches!(
+                key,
+                Key::Space
+                    | Key::Up
+                    | Key::Down
+                    | Key::Left
+                    | Key::Right
+                    | Key::PageUp
+                    | Key::PageDown
+                    | Key::Home
+                    | Key::End
+            )
+        {
+            event.prevent_default();
         }
         None
     }
@@ -3389,7 +3540,7 @@ impl CanvasApp {
 
     fn focused_activation_target(&self) -> Option<NodeId> {
         let id = self.focused_node?;
-        if links::control_link(self.core.tree(), id).is_some() {
+        if !self.overlay_node_allowed(id) || links::control_link(self.core.tree(), id).is_some() {
             return None;
         }
         mikui_graphics::pointer::KeyboardActivation::is_actionable(
@@ -3406,12 +3557,13 @@ impl CanvasApp {
                 .key_pressed_button
                 .as_ref()
                 .is_some_and(|(id, _, press)| {
-                    !press.is_valid(
-                        self.core.tree(),
-                        *id,
-                        self.focused_node,
-                        self.logical_size.0,
-                    )
+                    !self.overlay_node_allowed(*id)
+                        || !press.is_valid(
+                            self.core.tree(),
+                            *id,
+                            self.focused_node,
+                            self.logical_size.0,
+                        )
                 })
         {
             self.key_pressed_button = None;
@@ -3452,6 +3604,10 @@ impl CanvasApp {
             self.key_pressed_button = None;
             return;
         }
+        if event.key() == "Escape" && self.overlay.release_escape() {
+            event.prevent_default();
+            return;
+        }
         let Some((_, armed_key, _)) = self.key_pressed_button.as_ref() else {
             return;
         };
@@ -3462,13 +3618,18 @@ impl CanvasApp {
             return;
         };
         event.prevent_default();
-        if let Some(Some(action)) = press.release(
+        if !self.overlay_node_allowed(id) {
+            self.rebuild_and_render();
+            return;
+        }
+        let activated = press.release(
             self.core.tree_mut(),
             id,
             self.focused_node,
             self.logical_size.0,
             &event.key(),
-        ) {
+        );
+        if let Some(Some(action)) = activated {
             self.fire_action_id(action);
             self.open_browser_dialog(id);
             self.open_browser_date_picker(id);
@@ -3484,6 +3645,9 @@ impl CanvasApp {
             if generic_dialog {
                 self.close_alert_dialog_if_button_is_its_own(id);
             }
+        }
+        if activated.is_some() {
+            self.activate_overlay(id);
         }
         self.rebuild_and_render();
     }
@@ -3518,6 +3682,10 @@ impl CanvasApp {
         // any) owned the gesture this just cancelled no longer does.
         self.confirm_dialog_pointer_id = None;
         self.key_pressed_button = None;
+        if let Some(pointer) = self.overlay.reset() {
+            self.clear_overlay_press();
+            let _ = self.canvas.release_pointer_capture(pointer);
+        }
         let menu_closed = self.dropdowns.close();
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) || menu_closed {
             // #457: no fade to animate into idle chrome on a canvas blur.
@@ -3611,6 +3779,9 @@ impl CanvasApp {
         // `confirm_dialog`'s own hover/cursor-absent state normally.
         if pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
             self.confirm_dialog.route_cursor_left();
+        }
+        if self.overlay.owns(pointer_id) || !self.overlay.accepts_press(pointer_id) {
+            return;
         }
         self.pointer_press_active = false;
         // #446 follow-up (codex review): deliberately does NOT clear
@@ -3707,6 +3878,10 @@ impl CanvasApp {
     /// authoritative backstop for exactly this gap, same role
     /// `on_pointer_cancel` already plays for cancellation.
     fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
+        if self.overlay.cancel(pointer_id) {
+            self.clear_overlay_press();
+            self.rebuild_and_render();
+        }
         if self.dropdowns.cancel_press(pointer_id) {
             self.rebuild_and_render();
         }
@@ -3746,6 +3921,10 @@ impl CanvasApp {
             self.context_touch_pointer = None;
             return;
         }
+        if self.overlay.cancel(pointer_id) {
+            self.clear_overlay_press();
+            self.rebuild_and_render();
+        }
         self.comboboxes.cancel(pointer_id);
         if self.swipe_start.is_some_and(|(_, _, id)| id == pointer_id) {
             self.swipe_start = None;
@@ -3759,6 +3938,11 @@ impl CanvasApp {
         self.confirm_dialog.route_focus_lost();
         self.confirm_dialog_pointer_id = None;
         self.rebuild_and_render();
+    }
+
+    fn clear_overlay_press(&mut self) {
+        self.pointer_press_active = false;
+        self.pointer.cancel();
     }
 
     /// `delta_mode` is `WheelEvent.deltaMode` (`DOM_DELTA_PIXEL` = 0,
@@ -3803,6 +3987,9 @@ impl CanvasApp {
             return false;
         };
         let modal = self.generic_dialog_bounds();
+        if !self.overlay.permits_position(cursor) {
+            return true;
+        }
         if modal.is_some_and(|(_, panel)| !rect_contains(panel, cursor)) {
             return true;
         }
@@ -3816,6 +4003,7 @@ impl CanvasApp {
             .copied()
             .filter(|(id, rect)| {
                 rect_contains(*rect, cursor)
+                    && self.overlay_hit_allowed(*id, cursor)
                     && modal.is_none_or(|(trigger, _)| {
                         mikui_core::components::alert_dialog::trigger_for(self.core.tree(), *id)
                             == Some(trigger)
@@ -3825,7 +4013,7 @@ impl CanvasApp {
                 (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
             })
         else {
-            return modal.is_some();
+            return modal.is_some() || self.overlay_modal_open();
         };
         let before = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
         // `apply_wheel`'s Lines/Pixels arms don't consult `ScrollState`'s own
@@ -3863,7 +4051,7 @@ impl CanvasApp {
         self.scroll_offsets.insert(scroll_id, state.offset());
         self.rebuild_and_render();
         let after = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        modal.is_some() || after != before
+        modal.is_some() || self.overlay_modal_open() || after != before
     }
 
     /// Converts a raw `WheelEvent` delta + its `deltaMode` into a
@@ -4025,6 +4213,10 @@ impl CanvasApp {
             self.focused_node,
             cursor,
         )
+        .filter(|(id, _)| {
+            self.focused_node
+                .is_none_or(|focus| self.overlay_scroll_parent(focus, *id))
+        })
     }
 
     /// `&mut self` wrapper around [`apply_key_to_scroll_area`], resolving
@@ -4238,7 +4430,10 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
                         .split_whitespace()
                         .any(|token| token == "command-list")
             }
-            NodeKind::View(_) if attachment::is_group(&node.class) => !node.children.is_empty(),
+            NodeKind::View(_) => {
+                view_input::is_tab_stop(tree, node.id)
+                    || (attachment::is_group(&node.class) && !node.children.is_empty())
+            }
             // Review (#672 round 4): a closed `AlertDialog`'s trigger
             // was never Tab-reachable at all — see this function's own
             // doc for why only this one `Custom` type name is admitted
@@ -6190,6 +6385,17 @@ impl CanvasHandle {
         })
     }
 
+    /// The visible viewport [x, y, width, height] in canvas-local CSS pixels.
+    pub fn debug_overlay_viewport(&self) -> [f32; 4] {
+        let rect = self.inner.borrow().visible_viewport();
+        [
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        ]
+    }
+
     /// Test/debug state for the mounted automatic tooltip and popover.
     pub fn debug_overlay(&self) -> String {
         let app = self.inner.borrow();
@@ -6463,6 +6669,12 @@ impl CanvasHandle {
             }
             NodeKind::TextField(field) => format!("TextField: {}", field.placeholder),
             NodeKind::ScrollArea(_) => "ScrollArea".into(),
+            NodeKind::View(_) if view_input::is_interactive(app.core.tree(), node.id) => {
+                let tree = app.core.tree();
+                let role = view_input::attribute_ref(tree, node.id, "role").unwrap_or("View");
+                let label = view_input::attribute_ref(tree, node.id, "aria-label").unwrap_or("");
+                format!("{role}: {label}")
+            }
             NodeKind::View(_) if node.class.scrolls_horizontally() => "Horizontal scroll".into(),
             NodeKind::Custom { type_name, props } => match type_name.as_str() {
                 "command_query" => {
@@ -6888,6 +7100,7 @@ pub async fn mount_with_render_mode(
         slug_font_id_medium,
         theme,
         pointer: PointerState::new(),
+        overlay: overlay::Input::default(),
         current_cursor: None,
         hit_tests: Vec::new(),
         links: links::CanvasLinks::default(),
@@ -7200,11 +7413,14 @@ fn wire_listeners(
             let pending = CanvasApp::update(&app, |app| app.on_key_down(&event));
             match pending {
                 Some(PendingKeyOp::Tab) => {
-                    let current = app.borrow().focused_node;
-                    if let Some(target) = CanvasApp::tab_target(&app, current, event.shift_key()) {
-                        if CanvasApp::tab_to(&app, target) {
-                            event.prevent_default();
-                        }
+                    let (current, trapped) = {
+                        let app = app.borrow();
+                        (app.focused_node, app.overlay_modal_open())
+                    };
+                    let moved = CanvasApp::tab_target(&app, current, event.shift_key())
+                        .is_some_and(|target| CanvasApp::tab_to(&app, target));
+                    if moved || trapped {
+                        event.prevent_default();
                     }
                 }
                 Some(PendingKeyOp::Paste { snapshot }) => {
@@ -7234,9 +7450,16 @@ fn wire_listeners(
 
     {
         let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        let closure = Closure::wrap(Box::new(move |event: web_sys::FocusEvent| {
+            if event
+                .related_target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| target.has_attribute("data-mikui-canvas-link"))
+            {
+                return;
+            }
             CanvasApp::update(&app, |app| app.on_canvas_blur());
-        }) as Box<dyn FnMut(web_sys::Event)>);
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
         let _ = canvas.add_event_listener_with_callback("blur", closure.as_ref().unchecked_ref());
         closure.forget();
     }
@@ -7298,23 +7521,23 @@ fn wire_listeners(
         closure.forget();
     }
 
-    // Review round 11, #385: the page scrolling moves which part of this
-    // canvas's own coordinate space is actually visible without the
-    // canvas's own layout box changing size at all — `window`'s own
-    // `resize` event above (and the `ResizeObserver` below) wouldn't
-    // fire for this. Deliberately *not* routed through
-    // `resize_from_current_layout`: that also reconfigures the WebGPU
-    // surface and clamps/re-sets the canvas's own physical pixel
-    // dimensions, none of which changed here and none of which this
-    // crate wants redone on every scroll tick — only
-    // `confirm_dialog`'s own visible-region tracking needs revisiting.
-    if let Some(window) = web_sys::window() {
-        let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            recenter_confirm_dialog_on_scroll(&app);
-        }) as Box<dyn FnMut(web_sys::Event)>);
-        let _ = window.add_event_listener_with_callback("scroll", closure.as_ref().unchecked_ref());
-        closure.forget();
+    if let Some(document) = canvas.owner_document() {
+        let windows = document.default_view().into_iter().chain(
+            crate::render::embedding_frames(&document)
+                .filter_map(|(_, outer)| outer.default_view()),
+        );
+        for window in windows {
+            let app = Rc::clone(app);
+            let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                recenter_overlays_on_scroll(&app);
+            }) as Box<dyn FnMut(web_sys::Event)>);
+            let _ = window.add_event_listener_with_callback_and_bool(
+                "scroll",
+                closure.as_ref().unchecked_ref(),
+                true,
+            );
+            closure.forget();
+        }
     }
 
     // `window`'s own `resize` event (above) fires only when the *browser
@@ -7447,27 +7670,10 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
     });
 }
 
-/// `window`'s own `scroll` listener (review round 11, #385) — revisits
-/// `confirm_dialog`'s own geometry against [`CanvasApp::visible_viewport`]'s
-/// current value without touching anything else `resize_from_current_layout`
-/// above also does (surface reconfigure, canvas pixel dimensions); see that
-/// listener's own doc for why this stays a separate, lighter path.
-///
-/// Review round 12, #385: returns immediately while the dialog is
-/// closed, *before* calling `rebuild_and_render` at all — every mounted
-/// `CanvasApp` installs this listener (one per canvas on the page), and
-/// `window`'s own `scroll` event fires for *any* page scroll, not just
-/// one that happens to matter to this particular canvas. Without this
-/// guard, ordinary page scrolling re-walked and re-rendered every
-/// mounted canvas on every scroll tick regardless of whether any of
-/// them had a dialog open at all — including canvases scrolled
-/// off-screen, wasted layout/GPU work with no observable effect
-/// (`ConfirmDialogController::resize`'s own no-op-while-closed doc only
-/// covers the geometry math, not this function's own unconditional
-/// re-render that used to follow it).
-fn recenter_confirm_dialog_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
+/// Page scroll changes the canvas-local viewport without resizing its surface.
+fn recenter_overlays_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
     CanvasApp::update(app, |app| {
-        if !app.confirm_dialog.is_open() {
+        if !app.confirm_dialog.is_open() && app.overlay.top().is_none() {
             return;
         }
         let viewport = app.visible_viewport();

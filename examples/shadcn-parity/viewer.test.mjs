@@ -130,14 +130,14 @@ test('documented pages cover the pinned upstream examples in their original orde
 test('example sources separate headless transitions from style recipes and runtime storage', () => {
   const { sources, examples } = collectSources();
   const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table']) {
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer']) {
     const module = component.replaceAll('-', '_');
     for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
       const row = examples[component + '/' + id];
       const paths = Object.values(row.rust).map(key => sources[key].path);
       assert.ok(paths.includes('crates/style/src/' + module + '.rs'), component + '/' + id);
-      if (['accordion', 'carousel', 'code-block', 'data-table'].includes(component)) {
-        const model = 'crates/core/src/headless/' + module + '.rs';
+      if (['accordion', 'carousel', 'code-block', 'data-table', 'drawer'].includes(component)) {
+        const model = 'crates/core/src/headless/' + (component === 'drawer' ? 'surface' : module) + '.rs';
         assert.ok(paths.includes(model), component + '/' + id);
         assert.doesNotMatch(read(model), /mikui_style::|mikui_(graphics|web|layout)::|\.class\("/);
       }

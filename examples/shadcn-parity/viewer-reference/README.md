@@ -160,3 +160,12 @@ The eleven [Context Menu examples](https://ui.shadcn.com/docs/components/base/co
 use the [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/context-menu.json).
 Menu rows and labels follow the pinned source. The triggers respond to right click
 and touch hold, and the RTL example uses the shared language selector.
+
+## Drawer
+
+The seven [Drawer examples](https://ui.shadcn.com/docs/components/base/drawer)
+use the pinned React sources with the [Base Rhea recipe](https://ui.shadcn.com/r/styles/base-rhea/drawer.json).
+Imports resolve locally to the Rhea controls and mobile hook. The viewer mounts
+the examples in [documentation order](drawer-examples.tsx), selects the blue
+theme and provides the Sonner toaster for delivery confirmations. The responsive
+profile uses the Rhea Dialog on desktop.

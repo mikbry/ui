@@ -227,7 +227,7 @@ impl DismissOn {
 /// the caller forgot to omit, can sit at any rect, including one that
 /// happens to overlap this entry's. Geometric containment could silently
 /// let such a control fire or gain focus; explicit ownership cannot.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OverlayEntry {
     pub node: NodeId,
     pub rect: Rect,
@@ -259,7 +259,7 @@ pub struct OverlayEntry {
 /// pushed on top correctly suspends the one below it, the same mechanism
 /// `InputRouter`'s dialog stacking already needed, generalized to any
 /// layered surface (dialog, popover, dropdown, select, combobox).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct OverlayStack {
     entries: Vec<OverlayEntry>,
     top_revision: u64,
@@ -301,6 +301,9 @@ pub struct OverlayStack {
 }
 
 impl OverlayStack {
+    pub(crate) fn entries(&self) -> impl DoubleEndedIterator<Item = &OverlayEntry> {
+        self.entries.iter()
+    }
     pub fn new() -> Self {
         Self::default()
     }

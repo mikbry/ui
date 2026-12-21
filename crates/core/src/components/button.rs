@@ -54,8 +54,12 @@ impl Button {
 
     /// Make the corners fully rounded.
     pub fn rounded(mut self, rounded: bool) -> Self {
-        self.details().rounded = rounded;
+        self.set_rounded(rounded);
         self
+    }
+
+    pub(crate) fn set_rounded(&mut self, rounded: bool) {
+        self.details().rounded = rounded;
     }
 
     /// Set an accessible name, for example on an icon-only button.

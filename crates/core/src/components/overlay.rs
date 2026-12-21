@@ -1,0 +1,325 @@
+//! Bind ordinary triggers, floating Views and dismiss controls to a window's
+//! overlay stack. The host supplies the visible viewport and performs focus.
+pub use crate::headless::surface::Edge;
+use crate::{
+    geometry::{Point, Rect, Size},
+    headless::surface::{Position, Release, SnapPoint},
+    overlay::{DismissOn, OverlayEntry, OverlayStack},
+};
+use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
+use mikui_style::element::PanelRecipe;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Layer {
+    pub root: NodeId,
+    pub trigger: NodeId,
+    pub panel: NodeId,
+    pub modal: bool,
+    pub dismiss_outside: bool,
+    pub rect: Bounds,
+    pub backdrop_alpha: f32,
+    pub radius: f32,
+    pub swipe: Option<Edge>,
+    pub focus: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Binding {
+    pub trigger: NodeId,
+    pub panel: NodeId,
+    pub close: Vec<NodeId>,
+    pub modal: bool,
+    pub outside: bool,
+    pub edge: Edge,
+    pub wide: Option<Edge>,
+    pub snaps: Vec<SnapPoint>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Control {
+    Open(NodeId),
+    Close(NodeId),
+}
+
+pub(crate) fn bind(tree: &mut AppTree, root: NodeId, binding: Binding, recipe: PanelRecipe) {
+    tree.set_presentation(binding.panel, OutOfFlow);
+    tree.set_presentation(binding.panel, recipe);
+    tree.set_binding(binding.trigger, Control::Open(root));
+    for &button in &binding.close {
+        tree.set_binding(button, Control::Close(root));
+    }
+    tree.set_binding(root, binding);
+}
+
+pub fn parts(tree: &AppTree, root: NodeId) -> Option<(NodeId, NodeId)> {
+    let b = tree.binding::<Binding>(root)?;
+    tree.get(b.trigger)?;
+    tree.get(b.panel)?;
+    Some((b.trigger, b.panel))
+}
+
+pub fn is_panel(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .and_then(|n| n.parent)
+        .and_then(|root| parts(tree, root))
+        .is_some_and(|(_, panel)| id == panel)
+}
+pub fn is_trigger(tree: &AppTree, id: NodeId) -> bool {
+    matches!(tree.binding::<Control>(id), Some(Control::Open(_)))
+}
+pub fn contains(tree: &AppTree, ancestor: NodeId, node: NodeId) -> bool {
+    tree.get(node).is_some()
+        && std::iter::successors(Some(node), |id| tree.get(*id)?.parent).any(|id| id == ancestor)
+}
+
+fn stack(tree: &AppTree) -> OverlayStack {
+    let mut stack = tree
+        .binding::<OverlayStack>(tree.root())
+        .cloned()
+        .unwrap_or_default();
+    let stale: Vec<_> = stack
+        .entries()
+        .filter(|e| parts(tree, e.node).is_none())
+        .map(|e| e.node)
+        .collect();
+    for root in stale {
+        stack.remove(root);
+    }
+    stack
+}
+
+fn owned(tree: &AppTree, panel: NodeId) -> Vec<NodeId> {
+    let mut controls = Vec::new();
+    let mut pending = vec![panel];
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.get(id) else { continue };
+        if id != panel && (node.resolved.hidden || is_panel(tree, id)) {
+            continue;
+        }
+        let focusable = match &node.kind {
+            NodeKind::Button(props) => !props.disabled,
+            NodeKind::TextField(props) => !props.disabled,
+            NodeKind::Custom { type_name, props } => {
+                matches!(type_name.as_str(), "radio_group" | "checkbox" | "select")
+                    && props["disabled"] != true
+            }
+            NodeKind::View(_) => super::view_input::ViewInput::focus_target(tree, id) == Some(id),
+            _ => false,
+        };
+        if focusable {
+            controls.push(id);
+        }
+        pending.extend(node.children.iter().rev().copied());
+    }
+    controls
+}
+
+fn stops(snaps: &[SnapPoint], available: f32) -> Vec<f32> {
+    let mut values: Vec<_> = snaps.iter().filter_map(|s| s.extent(available)).collect();
+    values.sort_by(f32::total_cmp);
+    values.dedup();
+    values
+}
+
+fn inset_bounds(view: Bounds, inset: f32) -> Bounds {
+    let margin = inset.max(0.).min(view.width.min(view.height) * 0.5);
+    Bounds {
+        x: view.x + margin,
+        y: view.y + margin,
+        width: view.width - 2. * margin,
+        height: view.height - 2. * margin,
+    }
+}
+
+fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
+    let b = tree.binding::<Binding>(root)?;
+    let (trigger, panel) = parts(tree, root)?;
+    let recipe = tree.presentation::<PanelRecipe>(panel)?;
+    let edge = if viewport.width >= recipe.breakpoint {
+        b.wide.unwrap_or(b.edge)
+    } else {
+        b.edge
+    };
+    let side = matches!(edge, Edge::Left | Edge::Right);
+    let center = edge == Edge::Center;
+    let wide_side = viewport.width >= recipe.side_breakpoint;
+    let viewport = if center {
+        viewport
+    } else {
+        inset_bounds(viewport, recipe.inset)
+    };
+    let width = if side {
+        if wide_side {
+            recipe.side_width.min(viewport.width)
+        } else {
+            viewport.width * recipe.narrow_side_fraction
+        }
+    } else if center {
+        recipe
+            .center_width
+            .min((viewport.width - 2. * recipe.center_margin).max(0.))
+    } else {
+        viewport.width
+    };
+    let available = (viewport.height - recipe.max_vertical_gap).max(viewport.height * 0.5);
+    let snaps = stops(&b.snaps, available);
+    let position = tree.binding::<Position>(root).copied().unwrap_or_default();
+    let height = if side {
+        viewport.height
+    } else {
+        snaps
+            .get(position.snap)
+            .or_else(|| snaps.last())
+            .copied()
+            .unwrap_or(recipe.height.min(available))
+    };
+    let x = viewport.x
+        + match edge {
+            Edge::Center => (viewport.width - width) / 2.,
+            Edge::Right => viewport.width - width,
+            _ => 0.,
+        };
+    let y = viewport.y
+        + match edge {
+            Edge::Center => (viewport.height - height) / 2.,
+            Edge::Bottom => viewport.height - height,
+            _ => 0.,
+        };
+    Some(Layer {
+        root,
+        trigger,
+        panel,
+        modal: b.modal,
+        dismiss_outside: b.outside,
+        rect: Bounds {
+            x,
+            y,
+            width,
+            height,
+        },
+        backdrop_alpha: if b.modal { recipe.backdrop_alpha } else { 0. },
+        radius: recipe.radius,
+        swipe: (!center).then_some(edge),
+        focus: owned(tree, panel).first().copied(),
+    })
+}
+
+pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
+    let Some(stack) = tree.binding::<OverlayStack>(tree.root()) else {
+        return Vec::new();
+    };
+    let mut layers: Vec<_> = stack
+        .entries()
+        .filter_map(|entry| layer(tree, entry.node, viewport))
+        .collect();
+    // Reveal an edge of the parent under each nested surface.
+    for index in (1..layers.len()).rev() {
+        let front = layers[index];
+        let back = &mut layers[index - 1];
+        if !contains(tree, back.panel, front.trigger) || back.swipe != front.swipe {
+            continue;
+        }
+        if let Some(recipe) = tree.presentation::<PanelRecipe>(back.panel) {
+            let peek = recipe.stack_offset;
+            match front.swipe {
+                Some(Edge::Right) => back.rect.x = (front.rect.x - peek).max(viewport.x),
+                Some(Edge::Left) => back.rect.x = front.rect.x + peek,
+                Some(Edge::Top) => back.rect.y = front.rect.y + peek,
+                Some(Edge::Bottom) => back.rect.y = (front.rect.y - peek).max(viewport.y),
+                _ => {}
+            }
+        }
+    }
+    layers
+}
+
+/// Returns the requested focus target if this button participates in a transition.
+pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
+    let role = *tree.binding::<Control>(control)?;
+    if !matches!(&tree.get(control)?.kind,NodeKind::Button(button) if !button.disabled)
+        || tree.is_hidden_at_viewport(control, viewport.width)
+    {
+        return None;
+    }
+    let mut stack = stack(tree);
+    if let Some(top) = stack.top() {
+        if top.modal && !contains(tree, parts(tree, top.node)?.1, control) {
+            return None;
+        }
+    }
+    let root = match role {
+        Control::Close(root) => {
+            return if stack.top_node() == Some(root) {
+                dismiss(tree, false)
+            } else {
+                None
+            }
+        }
+        Control::Open(root) => root,
+    };
+    if stack.get(root).is_some() {
+        return None;
+    }
+    let entry = layer(tree, root, viewport)?;
+    let r = entry.rect;
+    stack.push(OverlayEntry {
+        node: root,
+        rect: Rect::new(Point::new(r.x, r.y), Size::new(r.width, r.height)),
+        owned: owned(tree, entry.panel),
+        dismiss: DismissOn {
+            escape: true,
+            outside_press: entry.dismiss_outside,
+            focus_loss: false,
+        },
+        modal: entry.modal,
+        trigger: Some(entry.trigger),
+    });
+    tree.set_binding(tree.root(), stack);
+    tree.set_binding(root, Position::default());
+    super::view::set_visible(tree, entry.panel, true);
+    Some(entry.focus.unwrap_or(entry.panel))
+}
+
+pub fn dismiss(tree: &mut AppTree, outside: bool) -> Option<NodeId> {
+    let mut stack = stack(tree);
+    if outside && !stack.top()?.dismiss.outside_press {
+        return None;
+    }
+    let top = stack.pop()?;
+    let (trigger, panel) = parts(tree, top.node)?;
+    super::view::set_visible(tree, panel, false);
+    tree.set_binding(tree.root(), stack);
+    Some(trigger)
+}
+
+pub fn swipe(tree: &mut AppTree, dx: f32, dy: f32, viewport: Bounds) -> Option<NodeId> {
+    let top = layers(tree, viewport).pop()?;
+    let side = top.swipe?;
+    let b = tree.binding::<Binding>(top.root)?;
+    let recipe = tree.presentation::<PanelRecipe>(top.panel)?;
+    let viewport = inset_bounds(viewport, recipe.inset);
+    let available = (viewport.height - recipe.max_vertical_gap).max(viewport.height * 0.5);
+    let count = stops(&b.snaps, available).len();
+    let extent = if matches!(side, Edge::Left | Edge::Right) {
+        top.rect.width
+    } else {
+        top.rect.height
+    };
+    let pos = tree.binding::<Position>(top.root).copied()?;
+    match pos.release(side, dx, dy, extent, count) {
+        Release::Close => dismiss(tree, false),
+        Release::Stay => None,
+        Release::Move(next) => {
+            tree.set_binding(top.root, next);
+            Some(top.focus.unwrap_or(top.panel))
+        }
+    }
+}

@@ -8,6 +8,8 @@ pub(super) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
     let tokens = &theme.tokens;
     let dark = tokens.surface.r < tokens.surface_foreground.r;
     match paint {
+        Paint::Primary => tokens.primary,
+        Paint::Background => tokens.surface,
         Paint::Foreground => tokens.surface_foreground,
         Paint::MutedForeground => tokens.muted_foreground,
         Paint::Muted => tokens.muted,

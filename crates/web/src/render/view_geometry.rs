@@ -12,6 +12,16 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
             element.set_attribute(name, value)?;
         }
     }
+    if tree
+        .presentation::<mikui_runtime::view_geometry::Frameless>(id)
+        .is_some()
+    {
+        let style = super::table_element_style(element)?;
+        style.set_property("border", "0")?;
+        style.set_property("background", "transparent")?;
+        style.set_property("min-height", "0")?;
+        style.set_property("flex", "1 1 0")?;
+    }
     let Some(geometry) = tree.presentation::<ViewGeometry>(id) else {
         return Ok(());
     };
@@ -19,6 +29,9 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         return Ok(());
     };
     let style = super::table_element_style(element)?;
+    if matches!(node.kind, mikui_runtime::NodeKind::Button(_)) && geometry.full_width {
+        return style.set_property("width", "100%");
+    }
     for (property, value) in [
         ("max-width", geometry.max_width),
         ("height", geometry.height),

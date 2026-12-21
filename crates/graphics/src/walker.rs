@@ -146,6 +146,7 @@ mod avatar;
 mod button_group;
 mod calendar;
 mod context_surface;
+mod fixed_layers;
 pub mod frames;
 pub(crate) mod hover_card;
 pub(crate) mod icon;
@@ -2845,6 +2846,12 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<No
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = tree.get(id).map(|n| n.children.clone()).unwrap_or_default();
     while let Some(next_id) = stack.pop() {
+        if tree
+            .presentation::<mikui_runtime::view_geometry::OutOfFlow>(next_id)
+            .is_some()
+        {
+            continue;
+        }
         out.push(next_id);
         if stop_at_windows && tree.windowed_rows(next_id).is_some() {
             continue;
@@ -3174,15 +3181,25 @@ fn walk_app_tree_inner_with_snapshot(
         labels,
     };
     let mut focused_node = options.focused_node;
-    let (tree, mut layout_result, sidebar_overlay) = match source {
-        WalkTree::Read(tree) => (
-            tree,
-            mikui_layout::compute_layout(tree, viewport, &registered_measure),
-            None,
-        ),
+    let visible = modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
+    let (tree, mut layout_result, sidebar_overlay, layers) = match source {
+        WalkTree::Read(tree) => {
+            let mut layout = mikui_layout::compute_layout(tree, viewport, &registered_measure);
+            let layers = fixed_layers::open(tree, visible);
+            for layer in &layers {
+                layout.insert_fixed(
+                    tree,
+                    &registered_measure,
+                    viewport.width,
+                    layer.panel,
+                    fixed_layers::layout_rect(layer.rect),
+                );
+            }
+            (tree, layout, None, layers)
+        }
         WalkTree::Write(tree) => {
             let overlay = crate::sidebar::overlay(tree, viewport);
-            let layout = mikui_layout::flex::compute_windowed_layout_with_overlay(
+            let mut layout = mikui_layout::flex::compute_windowed_layout_with_overlay(
                 tree,
                 viewport,
                 &registered_measure,
@@ -3190,10 +3207,23 @@ fn walk_app_tree_inner_with_snapshot(
                 overlay,
             )
             .map_err(|error| MikuiError::Rendering(error.to_string()))?;
+            let layers = fixed_layers::open(tree, visible);
+            for layer in &layers {
+                layout
+                    .insert_windowed_fixed(
+                        tree,
+                        &registered_measure,
+                        viewport.width,
+                        options.scroll_offsets,
+                        layer.panel,
+                        fixed_layers::layout_rect(layer.rect),
+                    )
+                    .map_err(|error| MikuiError::Rendering(error.to_string()))?;
+            }
             // Window reconciliation can free the focused row. Paint and
             // capture the same live identity, even when its slot is reused.
             focused_node = focused_node.filter(|&id| tree.get(id).is_some());
-            (&*tree, layout, overlay)
+            (&*tree, layout, overlay, layers)
         }
     };
     crate::components::navigation_menu::retained::place_controls(
@@ -3552,6 +3582,20 @@ fn walk_app_tree_inner_with_snapshot(
                 paint_alert_dialog_link(&mut ctx, trigger, panel, &mut layout_result, &mut layouts);
             }
         }
+        fixed_layers::paint(
+            tree,
+            &layers,
+            visible,
+            &mut ctx,
+            &WalkLayout {
+                geometry: &layout_result,
+                text_offsets,
+                text_measure: &measure,
+                labels,
+            },
+            &mut layouts,
+            &mut stats,
+        )?;
     }
 
     if let Some(snapshot) = snapshot {
@@ -3566,7 +3610,10 @@ fn walk_app_tree_inner_with_snapshot(
                 menubars.is_some(),
                 #[cfg(not(native_shell))]
                 false,
-                sidebar_overlay.map(|(panel, _)| panel),
+                frames::OverlayFrames {
+                    sidebar: sidebar_overlay.map(|(panel, _)| panel),
+                    viewport: visible,
+                },
             ),
             layout: layout_result,
             focused_node,
@@ -3619,7 +3666,10 @@ fn walk_children(
         // pass for a `hidden sm:block` node once the viewport is wide
         // enough to show it — the same "layout and paint must agree"
         // discipline #437 established for `Input`'s font size.
-        if node.resolved.at_viewport(ctx.viewport_width).hidden
+        if tree
+            .presentation::<mikui_runtime::view_geometry::OutOfFlow>(*child_id)
+            .is_some()
+            || node.resolved.at_viewport(ctx.viewport_width).hidden
             || node.class.raw().split_whitespace().any(|token| {
                 matches!(
                     token,
@@ -4327,7 +4377,10 @@ fn render_view(
             rect,
             fill: preformatted::color(surface.fill, ctx.theme),
             corner_radii: CornerRadii::all(surface.radius),
-            stroke: None,
+            stroke: surface.stroke.map(|(color, width)| crate::types::Stroke {
+                color: preformatted::color(color, ctx.theme),
+                width,
+            }),
         });
     }
     crate::components::checkbox_field_option(ctx, node, rect);
@@ -5048,20 +5101,22 @@ fn render_scroll_area(
     // paint-before-children order `render_card` uses for its own chrome,
     // so a transparent-fill box never covers anything this box's own
     // children paint on top of it.
-    let mut container = ctx.theme.scroll_area_container();
-    // #1240: the translucent border over this (transparent-fill) box.
-    container.stroke = crate::theme::stroke_for_blend_space(
-        container.stroke,
-        container.fill,
-        ctx.current_background,
-        ctx.blend_space,
-    );
-    if !node
-        .class
-        .raw()
-        .split_whitespace()
-        .any(|token| token == "command-list")
+    if tree
+        .presentation::<mikui_runtime::view_geometry::Frameless>(node.id)
+        .is_none()
+        && !node
+            .class
+            .raw()
+            .split_whitespace()
+            .any(|token| token == "command-list")
     {
+        let mut container = ctx.theme.scroll_area_container();
+        container.stroke = crate::theme::stroke_for_blend_space(
+            container.stroke,
+            container.fill,
+            ctx.current_background,
+            ctx.blend_space,
+        );
         card(ctx.scene, rect, container);
     }
 
@@ -7467,6 +7522,194 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn element_geometry_full_width_button_paints_and_hits_the_expanded_box() {
+        use mikui_runtime::view_geometry::ViewGeometry;
+
+        let mut core = CoreMikui::new().child(
+            View::new().class("w-48 p-4 flex flex-col").child(
+                Button::new("Apply")
+                    .variant(ButtonVariant::Outline)
+                    .size(mikui_core::components::ButtonSize::Sm)
+                    .rounded(true)
+                    .on_press(|| {}),
+            ),
+        );
+        let tree = core.tree_mut();
+        let column = tree.get(tree.root()).unwrap().children[0];
+        let button = tree.get(column).unwrap().children[0];
+        tree.set_presentation(
+            button,
+            ViewGeometry {
+                full_width: true,
+                ..ViewGeometry::default()
+            },
+        );
+        let out = walk(&core);
+        let rect = out
+            .layouts
+            .iter()
+            .find(|frame| frame.node == button)
+            .unwrap()
+            .rect;
+        assert_eq!(rect.origin.x, 16.0);
+        assert_eq!(rect.size.width, 160.0);
+        assert!(out.scene.primitives.iter().any(|primitive| {
+            matches!(primitive, Primitive::Quad(quad) if quad.rect == rect
+                && quad.corner_radii.top_left == rect.size.height / 2.0)
+        }));
+        let far_edge = Point::new(rect.width_end() - 3.0, rect.center().y);
+        assert_eq!(
+            pointer::hit_test(&out.hit_tests, far_edge).unwrap().node,
+            button
+        );
+    }
+
+    #[test]
+    fn element_geometry_frameless_scroll_area_keeps_its_viewport_and_hits() {
+        use mikui_runtime::view_geometry::Frameless;
+
+        let mut core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-16 flex flex-col gap-4")
+                .child(Button::new("First").on_press(|| {}))
+                .child(Button::new("Second").on_press(|| {}))
+                .child(Button::new("Third").on_press(|| {})),
+        );
+        let tree = core.tree();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        let first = tree.get(area).unwrap().children[0];
+        let third = tree.get(area).unwrap().children[2];
+        let offsets = HashMap::from([(area, 12.0)]);
+        let framed = walk_with_scroll_offsets(&core, &offsets);
+        core.tree_mut().set_presentation(area, Frameless);
+        let frameless = walk_with_scroll_offsets(&core, &offsets);
+
+        let viewport = framed.scroll_viewports[&area];
+        let clip_start = |out: &WalkOutput| {
+            out.scene.primitives.iter().position(|primitive| {
+                matches!(primitive, Primitive::PushClipRounded(rect, _) if *rect == viewport.rect)
+            }).unwrap()
+        };
+        assert!(clip_start(&framed) > 0);
+        assert_eq!(clip_start(&frameless), 0);
+        assert_eq!(frameless.scroll_viewports[&area], viewport);
+        assert_eq!(frameless.scroll_offsets[&area], 12.0);
+        assert_eq!(
+            frameless.scroll_content_lens[&area],
+            framed.scroll_content_lens[&area]
+        );
+        assert_eq!(
+            frameless
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == first)
+                .unwrap()
+                .clip_rect,
+            Some(viewport.rect)
+        );
+        assert!(frameless.hit_tests.iter().all(|hit| hit.node != third));
+    }
+
+    #[test]
+    fn fixed_layers_preserve_viewport_origin_and_only_modal_layers_drop_underlying_hits() {
+        use mikui_core::components::{overlay, Drawer};
+
+        for modal in [false, true] {
+            let mut core = CoreMikui::new().child(
+                ScrollArea::new()
+                    .class("h-32")
+                    .child(Button::new("Outside").on_press(|| {}))
+                    .child(
+                        Drawer::new(Button::new("Open"), "Title")
+                            .modal(modal)
+                            .child(View::new().class("h-128"))
+                            .close(Button::new("Close")),
+                    )
+                    .child(View::new().class("h-48")),
+            );
+            let tree = core.tree_mut();
+            let outer = tree.get(tree.root()).unwrap().children[0];
+            let children = &tree.get(outer).unwrap().children;
+            let (outside, root, tail) = (children[0], children[1], children[2]);
+            let (trigger, panel) = overlay::parts(tree, root).unwrap();
+            let body = tree
+                .get(panel)
+                .unwrap()
+                .children
+                .iter()
+                .copied()
+                .find(|&id| matches!(tree.get(id).unwrap().kind, NodeKind::ScrollArea(_)))
+                .unwrap();
+            let registry = WgpuRendererRegistry::with_defaults();
+            let text_system = BitmapTextSystem::new();
+            let scroll_offsets = HashMap::from([(outer, 12.0), (body, 20.0)]);
+            let options = WalkOptions {
+                viewport: Size::new(500.0, 900.0),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &scroll_offsets,
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            let visible = Rect::new(Point::new(13.0, 100.0), Size::new(460.0, 470.0));
+            let bounds = overlay::Bounds {
+                x: 13.0,
+                y: 100.0,
+                width: 460.0,
+                height: 470.0,
+            };
+            let (closed, _) =
+                walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible).unwrap();
+            let close = overlay::activate(tree, trigger, bounds).unwrap();
+            let layer = overlay::layers(tree, bounds)[0];
+            let (open, _) =
+                walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible).unwrap();
+            let frame = |out: &WalkOutput, id| {
+                out.layouts
+                    .iter()
+                    .find(|frame| frame.node == id)
+                    .unwrap()
+                    .rect
+            };
+            let rect = frame(&open, panel);
+            assert_eq!(rect.origin, Point::new(layer.rect.x, layer.rect.y));
+            assert_eq!(
+                rect.height_end(),
+                visible.height_end() - mikui_style::drawer::drawer().geometry.inset
+            );
+            assert_eq!(frame(&closed, tail), frame(&open, tail));
+            assert_eq!(
+                open.scroll_content_lens[&outer],
+                closed.scroll_content_lens[&outer]
+            );
+            assert_eq!(open.scroll_offsets[&body], 20.0);
+            assert_eq!(
+                open.layouts
+                    .iter()
+                    .filter(|frame| frame.node == panel)
+                    .count(),
+                1
+            );
+            let close_hit = open.hit_tests.iter().find(|hit| hit.node == close).unwrap();
+            assert!(close_hit.rect.height_end() <= rect.height_end());
+            assert_eq!(close_hit.clip_rect, Some(rect));
+            assert!(close_hit.rounded_clip.is_some());
+            assert_eq!(open.hit_tests.iter().any(|hit| hit.node == outside), !modal);
+            assert_eq!(open.scene.primitives.iter().filter(|primitive| {
+                matches!(primitive, Primitive::Quad(quad) if quad.rect == visible && quad.fill.a == layer.backdrop_alpha)
+            }).count(), usize::from(modal));
+        }
     }
 
     #[test]

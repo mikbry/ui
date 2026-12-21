@@ -68,6 +68,8 @@ mod viewer_dialog;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_direction;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_drawer;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
@@ -1312,7 +1314,10 @@ mod web {
         style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
         document.head().unwrap().append_child(&style)?;
         if let Some(id) = super::viewer::selected() {
-            if matches!(id.as_str(), "attachment" | "bubble" | "code-block") {
+            if matches!(
+                id.as_str(),
+                "attachment" | "bubble" | "code-block" | "drawer"
+            ) {
                 document
                     .body()
                     .unwrap()
@@ -1321,7 +1326,7 @@ mod web {
             mikui_web::Mikui::new()?
                 .child(super::viewer::scene(&id))
                 .run()?;
-            if id == "bubble" {
+            if id == "bubble" || id == "drawer" {
                 super::viewer_toast::mount()?;
             } else if id == "button" {
                 super::viewer_button::mount_group_menu()?;
@@ -1449,7 +1454,7 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("attachment" | "bubble" | "code-block")
+        Some("attachment" | "bubble" | "code-block" | "drawer")
     ) {
         theme = theme.with_blue_accent(value == Some("dark"));
     }
@@ -1606,6 +1611,14 @@ mod canvas_demo {
                 String::new,
                 mikui_web::canvas::CanvasHandle::debug_focused_control,
             )
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn debug_drawers() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "{}".into(), super::viewer_drawer::inspect)
         })
     }
 
@@ -2010,6 +2023,7 @@ mod canvas_demo {
                     | "dialog"
                     | "context-menu"
                     | "direction"
+                    | "drawer"
                     | "data-table"
                     | "command"
                     | "combobox"
@@ -2108,7 +2122,7 @@ mod canvas_demo {
         .await
         .map_err(JsValue::from)?;
 
-        if selected.as_deref() == Some("bubble") {
+        if matches!(selected.as_deref(), Some("bubble" | "drawer")) {
             super::viewer_toast::mount()?;
         }
         if let Some(trigger) = avatar_menu {

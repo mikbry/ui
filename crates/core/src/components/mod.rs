@@ -62,6 +62,7 @@ pub mod data_table;
 pub mod dialog;
 pub mod direction;
 pub mod disclosure;
+pub mod drawer;
 #[doc(hidden)]
 pub mod element_command;
 pub mod empty;
@@ -76,9 +77,11 @@ pub mod kbd;
 pub mod label;
 pub mod menu_list;
 pub mod menubar;
+pub mod overlay;
 pub mod pagination;
 pub mod popover;
 pub mod progress;
+pub mod radio_cards;
 pub mod radio_group;
 pub mod scroll_area;
 pub mod segmented_select;
@@ -137,6 +140,7 @@ pub use combobox::Combobox;
 pub use command::*;
 pub use conversation::*;
 pub use dialog::{Dialog, DialogWidth};
+pub use drawer::Drawer;
 // Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
 // share their names with `command`'s own (by design — both are the
 // backend-facing half of the shared `highlighted_button_id` dispatcher,
@@ -177,6 +181,7 @@ pub use menubar::{Menubar, MenubarMenu, MenubarSelection};
 pub use pagination::*;
 pub use popover::Popover;
 pub use progress::Progress;
+pub use radio_cards::RadioCards;
 pub use radio_group::RadioGroup;
 pub use scroll_area::*;
 pub use segmented_select::*;
@@ -322,6 +327,7 @@ impl LoweringRegistry {
         reg.register::<Checkbox>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();
+        reg.register::<RadioCards>();
         reg.register::<RadioGroup>();
         reg.register::<Separator>();
         reg.register::<Item>();
@@ -349,6 +355,7 @@ impl LoweringRegistry {
         reg.register::<HoverCard>();
         reg.register::<AlertDialog>();
         reg.register::<Dialog>();
+        reg.register::<Drawer>();
         reg
     }
 

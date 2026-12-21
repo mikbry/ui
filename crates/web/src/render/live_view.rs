@@ -82,6 +82,9 @@ impl Output {
             }
             _ => {}
         }
+        if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(self.id) {
+            super::element_presentation::surface(&self.el, surface)?;
+        }
         super::view_geometry::project(tree, self.id, &self.el)
     }
 }

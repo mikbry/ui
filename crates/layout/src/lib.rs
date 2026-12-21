@@ -71,6 +71,112 @@ mod tests {
     use super::*;
 
     #[test]
+    fn full_width_button_uses_the_columns_inner_width() {
+        use mikui_runtime::view_geometry::ViewGeometry;
+
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "w-48 p-4 flex flex-col items-center")
+            .unwrap();
+        let wide = tree
+            .push_button(column, "Apply", ButtonVariant::Outline, "", None)
+            .unwrap();
+        let natural = tree
+            .push_button(column, "Apply", ButtonVariant::Outline, "", None)
+            .unwrap();
+        tree.set_presentation(
+            wide,
+            ViewGeometry {
+                full_width: true,
+                ..ViewGeometry::default()
+            },
+        );
+
+        let layout = compute_layout(&tree, Size::new(360.0, 100.0), &FakeMeasure::new());
+        let wide = layout.get(wide).unwrap();
+        let natural = layout.get(natural).unwrap();
+        assert_eq!(wide.origin.x, 16.0);
+        assert_eq!(wide.size.width, 160.0);
+        assert_eq!(wide.size.height, natural.size.height);
+        assert!(natural.size.width < wide.size.width);
+    }
+
+    #[test]
+    fn fixed_overlay_keeps_flow_and_definite_scroll_space_separate() {
+        use mikui_runtime::view_geometry::OutOfFlow;
+
+        let mut tree = AppTree::new();
+        let group = tree.push_view(tree.root(), "flex flex-col gap-2").unwrap();
+        let trigger = tree.push_view(group, "h-4").unwrap();
+        let panel = tree
+            .push_view(group, "flex flex-col gap-2 p-2 max-w-24")
+            .unwrap();
+        let header = tree.push_view(panel, "h-5").unwrap();
+        let area = tree.push_scroll_area(panel, "flex-1").unwrap();
+        let content = tree.push_view(area, "h-96").unwrap();
+        let footer = tree.push_view(panel, "h-5").unwrap();
+        let sibling = tree.push_view(group, "h-4").unwrap();
+        tree.set_presentation(panel, OutOfFlow);
+
+        let viewport = Size::new(340.0, 400.0);
+        let measure = FakeMeasure::new();
+        let mut result = compute_layout(&tree, viewport, &measure);
+        assert!(result.get(panel).is_none());
+        assert!(result.get(content).is_none());
+        assert_eq!(result.get(trigger).unwrap().origin.y, 0.0);
+        assert_eq!(result.get(sibling).unwrap().origin.y, 24.0);
+
+        let bounds = Rect::new(Point::new(19.0, 110.0), Size::new(211.0, 125.0));
+        result.insert_fixed(&tree, &measure, viewport.width, panel, bounds);
+        result.insert_fixed(&tree, &measure, viewport.width, panel, bounds);
+        assert_eq!(result.get(panel), Some(bounds));
+        assert_eq!(result.get(header).unwrap().origin, Point::new(27.0, 118.0));
+        assert_eq!(result.get(area).unwrap().size, Size::new(195.0, 53.0));
+        assert_eq!(result.get(content).unwrap().size.height, 384.0);
+        assert_eq!(result.get(footer).unwrap().bottom(), 227.0);
+        assert_eq!(result.get(sibling).unwrap().origin.y, 24.0);
+        assert_eq!(result.iter().filter(|(id, _)| *id == panel).count(), 1);
+    }
+
+    #[test]
+    fn fixed_overlay_materializes_windowed_rows_after_placing_its_scroll_area() {
+        use mikui_runtime::{view_geometry::OutOfFlow, WindowedRows};
+        use std::{collections::HashMap, num::NonZeroU32};
+
+        let mut tree = AppTree::new();
+        let panel = tree.push_view(tree.root(), "flex flex-col p-2").unwrap();
+        tree.set_presentation(panel, OutOfFlow);
+        let area = tree.push_scroll_area(panel, "flex-1").unwrap();
+        tree.install_windowed_rows(
+            area,
+            WindowedRows {
+                count: 100,
+                row_height: NonZeroU32::new(20).unwrap(),
+            },
+            |tree, row, index| {
+                tree.push_text(row, index.to_string(), TextVariant::Body, "")?;
+                Ok(())
+            },
+        );
+        let viewport = Size::new(320.0, 490.0);
+        let bounds = Rect::new(Point::new(20.0, 160.0), Size::new(240.0, 96.0));
+        let offsets = HashMap::from([(area, 620.0)]);
+        let measure = FakeMeasure::new();
+        let mut result = compute_windowed_layout(&mut tree, viewport, &measure, &offsets).unwrap();
+        assert!(tree.mounted_windowed_rows(area).is_empty());
+        result
+            .insert_windowed_fixed(&mut tree, &measure, viewport.width, &offsets, panel, bounds)
+            .unwrap();
+        assert_eq!(result.get(area).unwrap().size.height, 80.0);
+        let (_, row) = tree
+            .mounted_windowed_rows(area)
+            .iter()
+            .find(|(index, _)| *index == 31)
+            .unwrap();
+        assert_eq!(result.get(*row).unwrap().origin, Point::new(28.0, 788.0));
+    }
+
+    #[test]
     fn fixed_item_media_and_half_step_gap_drive_wrapping() {
         use mikui_runtime::{ImageFit, ImageSource, TextureHandle};
         let mut tree = AppTree::new();

@@ -1,0 +1,1027 @@
+//! Browser projection for ordinary floating Views. Core owns the open stack,
+//! geometry, dismissal and focus targets. The browser owns its top layer,
+//! sequential focus and the native controls inside each View.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
+
+use js_sys::WeakMap;
+use mikui_core::components::overlay::{self, Bounds, Edge, Layer};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use web_sys::{
+    Document, Element, Event, EventTarget, HtmlDialogElement, HtmlElement, HtmlInputElement,
+    KeyboardEvent, MouseEvent, PointerEvent,
+};
+
+use super::windowed::{keep_listener, listen_for_element, AttachedListener};
+use crate::{
+    dialog::{modal_in_path, pointer_point, popup_modal},
+    live_update::focused_element,
+    modal_focus::{focusable, tabbable},
+};
+
+const MARKER: &str = "data-mikui-floating-view";
+const HANDLE: &str = "[data-overlay-swipe-handle]";
+
+thread_local! {
+    static CAPTURE: RefCell<Option<Capture>> = const { RefCell::new(None) };
+    static ROUTERS: RefCell<Vec<Weak<Router>>> = const { RefCell::new(Vec::new()) };
+}
+
+struct Capture {
+    owner: Rc<RefCell<AppTree>>,
+    elements: HashMap<NodeId, Element>,
+}
+
+pub(super) fn capture(
+    tree: &AppTree,
+    owner: &Rc<RefCell<AppTree>>,
+    render: impl FnOnce() -> Result<Element, JsValue>,
+) -> Result<Element, JsValue> {
+    let parts: Vec<_> = tree
+        .nodes()
+        .filter_map(|node| overlay::parts(tree, node.id))
+        .collect();
+    if parts.is_empty() {
+        return render();
+    }
+
+    let previous = CAPTURE.with_borrow_mut(|capture| {
+        capture.replace(Capture {
+            owner: owner.clone(),
+            elements: HashMap::new(),
+        })
+    });
+    let result = render();
+    let captured = CAPTURE.with_borrow_mut(|capture| std::mem::replace(capture, previous));
+    let root = result?;
+    if let Some(captured) = captured {
+        Mount::install(root.clone(), owner.clone(), &parts, captured.elements)?;
+    }
+    Ok(root)
+}
+
+pub(super) fn record(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &Element) {
+    CAPTURE.with_borrow_mut(|capture| {
+        if let Some(capture) = capture
+            .as_mut()
+            .filter(|capture| Rc::ptr_eq(&capture.owner, owner))
+        {
+            capture.elements.insert(id, element.clone());
+        }
+    });
+}
+
+fn overlay_style(document: &Document) -> Result<Element, JsValue> {
+    // Reset only the native top-layer chrome. The panel retains its View
+    // classes, style values, direction, form ownership and descendants.
+    let style = document.create_element("style")?;
+    style.set_text_content(Some(concat!(
+        "@layer mikui-defaults{",
+        ":where(dialog[data-mikui-floating-view]){",
+        "position:fixed;inset:auto;margin:0;padding:0;border:0;",
+        "box-sizing:border-box;min-width:0;min-height:0;max-width:none;max-height:none;",
+        "background:var(--background,Canvas);color:var(--foreground,CanvasText);",
+        "overflow:auto;overscroll-behavior:contain;",
+        "}",
+        ":where(dialog[data-mikui-floating-view])::backdrop{",
+        "background:rgb(0 0 0 / var(--mikui-overlay-backdrop,0));",
+        "}",
+        ":where(dialog[data-mikui-floating-view]:popover-open)::backdrop{pointer-events:none}",
+        ":where(dialog[data-mikui-can-swipe] [data-overlay-swipe-handle]){touch-action:none}",
+        "}",
+    )));
+    Ok(style)
+}
+
+fn viewport(document: &Document) -> Bounds {
+    let size = document.document_element().map_or((0.0, 0.0), |root| {
+        (
+            f64::from(root.client_width()),
+            f64::from(root.client_height()),
+        )
+    });
+    let rect = super::clipped_viewport(document.default_view(), (0.0, 0.0), size);
+    Bounds {
+        x: rect.origin.x,
+        y: rect.origin.y,
+        width: rect.size.width,
+        height: rect.size.height,
+    }
+}
+
+struct Panel {
+    trigger: HtmlElement,
+    element: HtmlDialogElement,
+}
+
+impl Panel {
+    fn new(trigger: Element, element: Element, name: String) -> Result<Self, JsValue> {
+        let trigger: HtmlElement = trigger.unchecked_into();
+        let element: HtmlDialogElement = element.unchecked_into();
+        if element.id().is_empty() {
+            element.set_id(&name);
+        }
+        trigger.set_attribute("aria-controls", &element.id())?;
+        if !trigger.has_attribute("aria-haspopup") {
+            trigger.set_attribute("aria-haspopup", "dialog")?;
+        }
+        trigger.set_attribute("aria-expanded", "false")?;
+        element.set_attribute(MARKER, "")?;
+        if !element.has_attribute("tabindex") {
+            element.set_attribute("tabindex", "-1")?;
+        }
+        super::set_hidden_display(element.as_ref(), true)?;
+        Ok(Self { trigger, element })
+    }
+
+    fn set_layer(&self, tree: &AppTree, layer: Layer) -> Result<(), JsValue> {
+        let element: &Element = self.element.as_ref();
+        if self.element.has_attribute("hidden") {
+            super::set_hidden_display(element, false)?;
+            super::view_geometry::project(tree, layer.panel, element)?;
+        }
+        let style = self.element.style();
+        for (name, value) in [
+            ("left", layer.rect.x),
+            ("top", layer.rect.y),
+            ("width", layer.rect.width),
+            ("height", layer.rect.height),
+            ("border-radius", layer.radius),
+        ] {
+            style.set_property(name, &format!("{value}px"))?;
+        }
+        style.set_property(
+            "--mikui-overlay-backdrop",
+            &layer.backdrop_alpha.clamp(0.0, 1.0).to_string(),
+        )?;
+        if layer.swipe.is_some() {
+            self.element.set_attribute("data-mikui-can-swipe", "")?;
+        } else {
+            self.element.remove_attribute("data-mikui-can-swipe")?;
+        }
+        self.trigger.set_attribute("aria-expanded", "true")?;
+        Ok(())
+    }
+
+    fn show(&self, modal: bool) -> Result<(), JsValue> {
+        if modal {
+            self.element.show_modal()
+        } else {
+            self.element.set_attribute("popover", "manual")?;
+            self.element.show_popover()
+        }
+    }
+
+    fn hide(&self) -> Result<(), JsValue> {
+        super::set_hidden_display(self.element.as_ref(), true)?;
+        if self.element.open() {
+            self.element.close();
+        } else if self.element.matches(":popover-open")? {
+            self.element.hide_popover()?;
+        }
+        self.element.style().remove_property("translate")?;
+        self.trigger.set_attribute("aria-expanded", "false")?;
+        Ok(())
+    }
+}
+
+struct Mount {
+    root: Element,
+    owner: Rc<RefCell<AppTree>>,
+    router: Rc<Router>,
+    elements: HashMap<NodeId, Element>,
+    buttons: WeakMap,
+    panels: HashMap<NodeId, Panel>,
+    shown: RefCell<Vec<NodeId>>,
+    projecting: Cell<bool>,
+    shadow_style: RefCell<Option<Element>>,
+}
+
+impl Mount {
+    fn install(
+        root: Element,
+        owner: Rc<RefCell<AppTree>>,
+        parts: &[(NodeId, NodeId)],
+        elements: HashMap<NodeId, Element>,
+    ) -> Result<(), JsValue> {
+        let document = root
+            .owner_document()
+            .ok_or_else(|| JsValue::from_str("Overlay mount has no document"))?;
+        let router = Router::new(&document)?;
+        let mut panels = HashMap::new();
+        let owner_id = Rc::as_ptr(&owner) as usize;
+        for &(trigger, panel) in parts {
+            let Some(trigger_el) = elements.get(&trigger) else {
+                continue;
+            };
+            let Some(panel_el) = elements.get(&panel) else {
+                continue;
+            };
+            let name = format!(
+                "mikui-overlay-{owner_id}-{}-{}",
+                panel.index(),
+                panel.generation()
+            );
+            panels.insert(
+                panel,
+                Panel::new(trigger_el.clone(), panel_el.clone(), name)?,
+            );
+        }
+        if panels.is_empty() {
+            return Ok(());
+        }
+
+        let buttons = WeakMap::new();
+        if let Ok(tree) = owner.try_borrow() {
+            for (&id, element) in &elements {
+                if matches!(
+                    tree.get(id).map(|node| &node.kind),
+                    Some(NodeKind::Button(_))
+                ) {
+                    let identity = js_sys::Array::of2(&id.index().into(), &id.generation().into());
+                    buttons.set(element.unchecked_ref(), identity.as_ref());
+                }
+            }
+        }
+        let mount = Rc::new(Self {
+            root,
+            owner,
+            router,
+            elements,
+            buttons,
+            panels,
+            shown: RefCell::default(),
+            projecting: Cell::new(false),
+            shadow_style: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&mount);
+        listen_for_element(
+            &mount.root,
+            mount.root.as_ref(),
+            "click",
+            false,
+            Closure::<dyn Fn(Event)>::new(move |event: Event| {
+                if let Some(mount) = weak.upgrade() {
+                    log_error(mount.activate(&event));
+                }
+            }),
+        )?;
+
+        for (&id, panel) in &mount.panels {
+            for name in ["cancel", "close"] {
+                let weak = Rc::downgrade(&mount);
+                listen_for_element(
+                    &mount.root,
+                    panel.element.as_ref(),
+                    name,
+                    false,
+                    Closure::<dyn Fn(Event)>::new(move |event: Event| {
+                        let Some(mount) = weak.upgrade() else { return };
+                        if name == "cancel" {
+                            event.prevent_default();
+                        } else if mount.panels[&id].element.open() {
+                            return;
+                        }
+                        if !mount.projecting.get() && mount.router.is_top(&mount, id) {
+                            log_error(mount.dismiss(false, true));
+                        }
+                    }),
+                )?;
+            }
+            let element = panel.element.clone();
+            listen_for_element(
+                &mount.root,
+                panel.element.as_ref(),
+                "wheel",
+                false,
+                Closure::<dyn Fn(Event)>::new(move |event: Event| {
+                    let Some(mouse) = event.dyn_ref::<MouseEvent>() else {
+                        return;
+                    };
+                    if element.open()
+                        && !inside_rect(
+                            element.as_ref(),
+                            mouse.client_x() as f32,
+                            mouse.client_y() as f32,
+                        )
+                    {
+                        event.prevent_default();
+                    }
+                }),
+            )?;
+        }
+
+        mount.router.mounts.borrow_mut().push(Rc::downgrade(&mount));
+        if let Some(window) = document.default_view() {
+            let weak = Rc::downgrade(&mount);
+            let initialize = Closure::once_into_js(move || {
+                if let Some(mount) = weak.upgrade() {
+                    log_error(mount.refresh(true));
+                }
+            });
+            window.request_animation_frame(initialize.unchecked_ref())?;
+        }
+        keep_listener(mount);
+        Ok(())
+    }
+
+    fn control(&self, event: &Event) -> Option<NodeId> {
+        event.composed_path().iter().find_map(|target| {
+            let target = target.dyn_into::<js_sys::Object>().ok()?;
+            let value = self.buttons.get(&target);
+            let identity = value.dyn_into::<js_sys::Array>().ok()?;
+            Some(NodeId::from_raw(
+                identity.get(0).as_f64()? as u32,
+                identity.get(1).as_f64()? as u32,
+            ))
+        })
+    }
+
+    fn activate(self: &Rc<Self>, event: &Event) -> Result<(), JsValue> {
+        if event.default_prevented() || self.projecting.get() || !self.root.is_connected() {
+            return Ok(());
+        }
+        if self
+            .router
+            .top_matching(|layer| layer.modal)
+            .is_some_and(|(owner, layer)| {
+                !path_has(event, owner.panels[&layer.panel].element.as_ref())
+            })
+        {
+            return Ok(());
+        }
+        let Some(control) = self.control(event) else {
+            return Ok(());
+        };
+        let target = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
+            overlay::activate(&mut tree, control, viewport(&self.router.document))
+        });
+        if let Some(target) = target {
+            self.refresh(false)?;
+            self.focus(target);
+        }
+        Ok(())
+    }
+
+    fn dismiss(self: &Rc<Self>, outside: bool, restore: bool) -> Result<(), JsValue> {
+        let next = self
+            .owner
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut tree| overlay::dismiss(&mut tree, outside));
+        if let Some(next) = next {
+            self.refresh(false)?;
+            if restore {
+                self.focus(next);
+            }
+        }
+        Ok(())
+    }
+
+    fn swipe(self: &Rc<Self>, dx: f32, dy: f32) -> Result<bool, JsValue> {
+        let next = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
+            overlay::swipe(&mut tree, dx, dy, viewport(&self.router.document))
+        });
+        if let Some(next) = next {
+            self.refresh(false)?;
+            self.focus(next);
+        }
+        Ok(next.is_some())
+    }
+
+    fn focus(&self, id: NodeId) {
+        if let Some(element) = self.elements.get(&id) {
+            // A native radio group or other composite can render a wrapper.
+            let element = if element.dyn_ref::<HtmlElement>().is_some_and(tabbable)
+                || element.has_attribute("tabindex")
+            {
+                Some(element.clone().unchecked_into())
+            } else {
+                tab_stops(element).into_iter().next()
+            };
+            if let Some(element) = element.filter(focusable) {
+                let _ = element.focus();
+            }
+        }
+    }
+
+    fn refresh(self: &Rc<Self>, initialize: bool) -> Result<(), JsValue> {
+        if !self.root.is_connected() || self.projecting.replace(true) {
+            return Ok(());
+        }
+        let result = self.project(initialize);
+        self.projecting.set(false);
+        result
+    }
+
+    fn project(self: &Rc<Self>, initialize: bool) -> Result<(), JsValue> {
+        if self.shadow_style.borrow().is_none() {
+            if let Ok(shadow) = self.root.get_root_node().dyn_into::<web_sys::ShadowRoot>() {
+                let style = overlay_style(&self.router.document)?;
+                shadow.append_child(&style)?;
+                self.shadow_style.replace(Some(style));
+            }
+        }
+        let mut desired = match self.owner.try_borrow() {
+            Ok(tree) => overlay::layers(&tree, viewport(&self.router.document)),
+            Err(_) => return Ok(()),
+        };
+        desired.retain(|layer| {
+            self.panels
+                .get(&layer.panel)
+                .is_some_and(|p| p.element.is_connected())
+        });
+        let previous = self.shown.borrow().clone();
+        for &id in previous.iter().rev() {
+            if !desired.iter().any(|layer| layer.panel == id) {
+                self.router.remove(self, id);
+                self.panels[&id].hide()?;
+            }
+        }
+        let mut focus = None;
+        for layer in &desired {
+            let panel = &self.panels[&layer.panel];
+            if let Ok(tree) = self.owner.try_borrow() {
+                panel.set_layer(&tree, *layer)?;
+            }
+            if previous.contains(&layer.panel) && self.router.is_shown(self, layer.panel) {
+                self.router.update(self, *layer);
+                continue;
+            }
+            panel.show(layer.modal)?;
+            self.router.push(self, *layer);
+            focus = Some(layer.focus.unwrap_or(layer.panel));
+        }
+        self.shown
+            .replace(desired.iter().map(|layer| layer.panel).collect());
+        if let Some(focus) = focus.filter(|_| initialize) {
+            self.focus(focus);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Mount {
+    fn drop(&mut self) {
+        for id in self.shown.get_mut().iter().rev() {
+            let _ = self.panels[id].hide();
+        }
+        if let Some(style) = self.shadow_style.get_mut().take() {
+            style.remove();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Projected {
+    mount: Weak<Mount>,
+    layer: Layer,
+}
+
+struct Router {
+    document: Document,
+    mounts: RefCell<Vec<Weak<Mount>>>,
+    layers: RefCell<Vec<Projected>>,
+    guards: RefCell<Vec<AttachedListener>>,
+    drag: RefCell<Option<Drag>>,
+    swallow_click: Cell<Option<i32>>,
+    key_top: WeakMap,
+    style: Element,
+}
+
+impl Router {
+    fn new(document: &Document) -> Result<Rc<Self>, JsValue> {
+        if let Some(existing) = ROUTERS.with_borrow_mut(|routers| {
+            routers.retain(|router| router.strong_count() > 0);
+            routers
+                .iter()
+                .filter_map(Weak::upgrade)
+                .find(|router| &router.document == document)
+        }) {
+            return Ok(existing);
+        }
+        let style = overlay_style(document)?;
+        if let Some(head) = document.head() {
+            head.append_child(&style)?;
+        } else if let Some(root) = document.document_element() {
+            root.append_child(&style)?;
+        }
+        let router = Rc::new(Self {
+            document: document.clone(),
+            mounts: RefCell::default(),
+            layers: RefCell::default(),
+            guards: RefCell::default(),
+            drag: RefCell::default(),
+            swallow_click: Cell::new(None),
+            key_top: WeakMap::new(),
+            style,
+        });
+        let window = document
+            .default_view()
+            .ok_or_else(|| JsValue::from_str("Overlay document has no window"))?;
+        router.listen(window.as_ref(), "keydown", true, |router, event| {
+            if let Some((mount, layer)) = router.top() {
+                let panel = &mount.panels[&layer.panel].element;
+                router.key_top.set(event.unchecked_ref(), panel.as_ref());
+            }
+        })?;
+        router.listen(document.as_ref(), "keydown", false, |router, event| {
+            router.key(event)
+        })?;
+        router.listen(document.as_ref(), "focusin", false, |router, event| {
+            router.guard_focus(event)
+        })?;
+        router.listen(document.as_ref(), "pointerdown", true, |router, event| {
+            router.pointer_down(event)
+        })?;
+        for name in [
+            "pointermove",
+            "pointerup",
+            "pointercancel",
+            "lostpointercapture",
+        ] {
+            router.listen(window.as_ref(), name, true, move |router, event| {
+                router.pointer_drag(name, event)
+            })?;
+        }
+        router.listen(window.as_ref(), "click", true, |router, event| {
+            let Some(id) = router.swallow_click.get() else {
+                return;
+            };
+            let matching = event.dyn_ref::<PointerEvent>().map_or_else(
+                || {
+                    event
+                        .dyn_ref::<MouseEvent>()
+                        .is_some_and(|mouse| mouse.detail() > 0)
+                },
+                |pointer| pointer.pointer_id() == id,
+            );
+            if matching {
+                router.swallow_click.set(None);
+                event.prevent_default();
+                event.stop_immediate_propagation();
+            }
+        })?;
+        router.listen(document.as_ref(), "scroll", true, |router, _| {
+            router.refresh()
+        })?;
+        router.listen(window.as_ref(), "resize", false, |router, _| {
+            router.refresh()
+        })?;
+        for (_, ancestor) in super::embedding_frames(document) {
+            router.listen(ancestor.as_ref(), "scroll", true, |router, _| {
+                router.refresh()
+            })?;
+            if let Some(window) = ancestor.default_view() {
+                router.listen(window.as_ref(), "resize", false, |router, _| {
+                    router.refresh()
+                })?;
+            }
+        }
+        ROUTERS.with_borrow_mut(|routers| routers.push(Rc::downgrade(&router)));
+        Ok(router)
+    }
+
+    fn listen(
+        self: &Rc<Self>,
+        target: &EventTarget,
+        name: &'static str,
+        capture: bool,
+        handler: impl Fn(&Rc<Self>, &Event) + 'static,
+    ) -> Result<(), JsValue> {
+        let weak = Rc::downgrade(self);
+        let closure = Closure::<dyn Fn(Event)>::new(move |event: Event| {
+            if let Some(router) = weak.upgrade() {
+                handler(&router, &event);
+            }
+        });
+        self.guards
+            .borrow_mut()
+            .push(AttachedListener::attach(target, name, capture, closure)?);
+        Ok(())
+    }
+
+    fn top(&self) -> Option<(Rc<Mount>, Layer)> {
+        self.top_matching(|_| true)
+    }
+
+    fn top_matching(&self, filter: impl Fn(&Layer) -> bool) -> Option<(Rc<Mount>, Layer)> {
+        self.layers
+            .borrow()
+            .iter()
+            .rev()
+            .filter(|entry| filter(&entry.layer))
+            .find_map(|entry| {
+                let mount = entry.mount.upgrade()?;
+                mount
+                    .panels
+                    .get(&entry.layer.panel)
+                    .filter(|panel| panel.element.is_connected())?;
+                Some((mount, entry.layer))
+            })
+    }
+
+    fn is_top(&self, mount: &Rc<Mount>, panel: NodeId) -> bool {
+        self.top()
+            .is_some_and(|(owner, layer)| layer.panel == panel && Rc::ptr_eq(&owner, mount))
+    }
+
+    fn is_shown(&self, mount: &Rc<Mount>, id: NodeId) -> bool {
+        self.layers
+            .borrow()
+            .iter()
+            .any(|entry| entry.layer.panel == id && entry.mount.ptr_eq(&Rc::downgrade(mount)))
+    }
+
+    fn push(&self, mount: &Rc<Mount>, layer: Layer) {
+        let mut layers = self.layers.borrow_mut();
+        layers.retain(|entry| entry.mount.strong_count() > 0);
+        layers.push(Projected {
+            mount: Rc::downgrade(mount),
+            layer,
+        });
+    }
+
+    fn update(&self, mount: &Rc<Mount>, layer: Layer) {
+        if let Some(entry) = self.layers.borrow_mut().iter_mut().find(|entry| {
+            entry.layer.panel == layer.panel && entry.mount.ptr_eq(&Rc::downgrade(mount))
+        }) {
+            entry.layer = layer;
+        }
+    }
+
+    fn remove(&self, mount: &Rc<Mount>, id: NodeId) {
+        self.layers
+            .borrow_mut()
+            .retain(|entry| entry.layer.panel != id || !entry.mount.ptr_eq(&Rc::downgrade(mount)));
+    }
+
+    fn refresh(&self) {
+        let mounts: Vec<_> = self
+            .mounts
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        self.mounts
+            .borrow_mut()
+            .retain(|mount| mount.strong_count() > 0);
+        for mount in mounts {
+            if !mount.shown.borrow().is_empty() {
+                log_error(mount.refresh(false));
+            }
+        }
+    }
+}
+
+impl Drop for Router {
+    fn drop(&mut self) {
+        self.style.remove();
+    }
+}
+
+fn inside_rect(panel: &Element, x: f32, y: f32) -> bool {
+    let rect = panel.get_bounding_client_rect();
+    let x = f64::from(x);
+    let y = f64::from(y);
+    x >= rect.left() && x < rect.right() && y >= rect.top() && y < rect.bottom()
+}
+
+fn path_has(event: &Event, element: &Element) -> bool {
+    event
+        .composed_path()
+        .iter()
+        .any(|target| target == *element.unchecked_ref::<JsValue>())
+}
+
+fn log_error(result: Result<(), JsValue>) {
+    if let Err(error) = result {
+        web_sys::console::error_1(&error);
+    }
+}
+
+impl Router {
+    fn accepts(&self, event: &Event, panel: &Element) -> bool {
+        let own_modal = popup_modal(panel);
+        let event_modal = modal_in_path(event);
+        let focused_modal = focused_element(panel).as_ref().and_then(popup_modal);
+        event_modal
+            .or(focused_modal)
+            .is_none_or(|modal| Some(modal) == own_modal)
+    }
+
+    fn key(&self, event: &Event) {
+        let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
+            return;
+        };
+        if event.default_prevented()
+            || key.is_composing()
+            || key.alt_key()
+            || key.ctrl_key()
+            || key.meta_key()
+        {
+            return;
+        }
+        let Some((mount, layer)) = self.top() else {
+            return;
+        };
+        let panel = &mount.panels[&layer.panel].element;
+        if self.key_top.get(event.unchecked_ref()) != *panel.unchecked_ref::<JsValue>()
+            || !self.accepts(event, panel.as_ref())
+        {
+            return;
+        }
+        if key.key() == "Escape" && !key.shift_key() {
+            event.prevent_default();
+            if !key.repeat() {
+                log_error(mount.dismiss(false, true));
+            }
+        } else if key.key() == "Tab" {
+            if let Some((owner, modal)) = self.top_matching(|layer| layer.modal) {
+                let panel = &owner.panels[&modal.panel].element;
+                if self.accepts(event, panel.as_ref()) {
+                    wrap_tab(event, panel.as_ref(), key.shift_key());
+                }
+            }
+        }
+    }
+
+    fn guard_focus(&self, event: &Event) {
+        let Some((owner, modal)) = self.top_matching(|layer| layer.modal) else {
+            return;
+        };
+        let panel = &owner.panels[&modal.panel].element;
+        if owner.projecting.get()
+            || !self.accepts(event, panel.as_ref())
+            || path_has(event, panel.as_ref())
+        {
+            return;
+        }
+        owner.focus(modal.focus.unwrap_or(modal.panel));
+    }
+
+    fn pointer_down(&self, event: &Event) {
+        let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
+            return;
+        };
+        if event.default_prevented() || pointer.button() != 0 || !pointer.is_primary() {
+            return;
+        }
+        self.swallow_click.set(None);
+        self.finish_drag();
+        let Some((mount, layer)) = self.top() else {
+            return;
+        };
+        let panel = &mount.panels[&layer.panel];
+        if !self.accepts(event, panel.element.as_ref()) {
+            return;
+        }
+        let Some(point) = pointer_point(pointer) else {
+            return;
+        };
+        let originated_at_panel =
+            event.composed_path().get(0) == *panel.element.unchecked_ref::<JsValue>();
+        let inside = path_has(event, panel.element.as_ref())
+            && (!originated_at_panel || inside_rect(panel.element.as_ref(), point.x, point.y));
+        if !inside {
+            if path_has(event, panel.trigger.as_ref()) {
+                return;
+            }
+            if layer.modal {
+                // Consume the remainder even if Core closes the modal before
+                // the browser dispatches the corresponding click.
+                self.swallow_click.set(Some(pointer.pointer_id()));
+                event.prevent_default();
+            }
+            if layer.dismiss_outside {
+                log_error(mount.dismiss(true, layer.modal));
+            }
+            return;
+        }
+
+        let Some(edge) = layer.swipe else { return };
+        let Some(origin) = event
+            .composed_path()
+            .iter()
+            .find_map(|value| value.dyn_into::<Element>().ok())
+        else {
+            return;
+        };
+        if origin
+            .closest("button, input, select, textarea, a[href], label, [contenteditable=true]")
+            .ok()
+            .flatten()
+            .is_some_and(|control| panel.element.contains(Some(&control)))
+        {
+            return;
+        }
+        let handle = origin
+            .closest(HANDLE)
+            .ok()
+            .flatten()
+            .filter(|handle| panel.element.contains(Some(handle)));
+        if pointer.pointer_type() == "touch" && handle.is_none() {
+            return;
+        }
+        self.drag.replace(Some(Drag {
+            mount: Rc::downgrade(&mount),
+            panel: layer.panel,
+            pointer: pointer.pointer_id(),
+            edge,
+            x: point.x,
+            y: point.y,
+            captured: false,
+        }));
+    }
+
+    fn pointer_drag(&self, name: &str, event: &Event) {
+        let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
+            return;
+        };
+        let Some(mut drag) = self.drag.take() else {
+            return;
+        };
+        if pointer.pointer_id() != drag.pointer {
+            self.drag.replace(Some(drag));
+            return;
+        }
+        let Some(mount) = drag.mount.upgrade() else {
+            return;
+        };
+        let panel = &mount.panels[&drag.panel].element;
+        // A touch starts with implicit capture on its handle. Transferring
+        // that capture to the panel first emits loss on the previous target.
+        if name == "lostpointercapture"
+            && event.composed_path().get(0) != *panel.unchecked_ref::<JsValue>()
+        {
+            self.drag.replace(Some(drag));
+            return;
+        }
+        if !self.is_top(&mount, drag.panel)
+            || matches!(name, "pointercancel" | "lostpointercapture")
+        {
+            drag.reset(panel);
+            return;
+        }
+        let Some(point) = pointer_point(pointer) else {
+            drag.reset(panel);
+            return;
+        };
+        let dx = point.x - drag.x;
+        let dy = point.y - drag.y;
+        let (main, cross) = if matches!(drag.edge, Edge::Left | Edge::Right) {
+            (dx, dy)
+        } else {
+            (dy, dx)
+        };
+        if name == "pointerup" {
+            drag.reset(panel);
+            if drag.captured || (main.abs() > cross.abs() && main.abs() > f32::EPSILON) {
+                match mount.swipe(dx, dy) {
+                    Ok(true) => {
+                        self.swallow_click.set(Some(pointer.pointer_id()));
+                        event.prevent_default();
+                    }
+                    Ok(false) => {
+                        if drag.captured {
+                            self.swallow_click.set(Some(pointer.pointer_id()));
+                        }
+                    }
+                    Err(error) => web_sys::console::error_1(&error),
+                }
+            }
+            return;
+        }
+        if pointer.pointer_type() == "mouse" && pointer.buttons() & 1 == 0 {
+            drag.reset(panel);
+            return;
+        }
+        if !drag.captured && main.abs() >= 4.0 && main.abs() > cross.abs() {
+            drag.captured = panel.set_pointer_capture(pointer.pointer_id()).is_ok();
+        }
+        if drag.captured {
+            let translation = if matches!(drag.edge, Edge::Left | Edge::Right) {
+                format!("{dx}px 0")
+            } else {
+                format!("0 {dy}px")
+            };
+            let _ = panel.style().set_property("translate", &translation);
+            event.prevent_default();
+        }
+        self.drag.replace(Some(drag));
+    }
+
+    fn finish_drag(&self) {
+        if let Some(drag) = self.drag.take() {
+            if let Some(mount) = drag.mount.upgrade() {
+                drag.reset(&mount.panels[&drag.panel].element);
+            }
+        }
+    }
+}
+
+struct Drag {
+    mount: Weak<Mount>,
+    panel: NodeId,
+    pointer: i32,
+    edge: Edge,
+    x: f32,
+    y: f32,
+    captured: bool,
+}
+
+impl Drag {
+    fn reset(&self, panel: &HtmlDialogElement) {
+        let _ = panel.style().remove_property("translate");
+        if self.captured {
+            let _ = panel.release_pointer_capture(self.pointer);
+        }
+    }
+}
+
+fn tab_stops(panel: &Element) -> Vec<HtmlElement> {
+    let Ok(nodes) = panel.query_selector_all("*") else {
+        return Vec::new();
+    };
+    let mut stops: Vec<_> = (0..nodes.length())
+        .filter_map(|index| nodes.item(index)?.dyn_into::<HtmlElement>().ok())
+        .filter(tabbable)
+        .collect();
+    // Positive indices precede the normal DOM order, including composites.
+    stops.sort_by_key(|element| (element.tab_index() <= 0, element.tab_index().max(0)));
+    stops
+}
+
+fn same_radio_group(a: &HtmlInputElement, b: &HtmlInputElement) -> bool {
+    a.type_() == "radio"
+        && b.type_() == "radio"
+        && !a.name().is_empty()
+        && a.name() == b.name()
+        && a.form() == b.form()
+        && a.get_root_node() == b.get_root_node()
+}
+
+fn wrap_tab(event: &Event, panel: &Element, reverse: bool) {
+    let active = focused_element(panel);
+    let stops = tab_stops(panel);
+    // Let the browser move between all ordinary controls. Only handle the
+    // wrap boundary, where an unchecked radio group is a single native stop.
+    let mut ordered: Vec<&HtmlElement> = Vec::new();
+    let mut indices: Vec<_> = stops.iter().collect();
+    if reverse {
+        indices.reverse();
+    }
+    for element in indices {
+        let Some(radio) = element
+            .dyn_ref::<HtmlInputElement>()
+            .filter(|input| input.type_() == "radio" && !input.name().is_empty())
+        else {
+            ordered.push(element);
+            continue;
+        };
+        if ordered.iter().any(|other| {
+            other
+                .dyn_ref::<HtmlInputElement>()
+                .is_some_and(|other| same_radio_group(radio, other))
+        }) {
+            continue;
+        }
+        let checked = stops.iter().find(|other| {
+            other
+                .dyn_ref::<HtmlInputElement>()
+                .is_some_and(|other| same_radio_group(radio, other) && other.checked())
+        });
+        if let Some(checked) = checked {
+            if checked == element {
+                ordered.push(element);
+            }
+        } else {
+            ordered.push(element);
+        }
+    }
+    let at_end = match (active, ordered.last()) {
+        (Some(active), Some(last)) => {
+            !super::shadow_including_contains(panel, &active)
+                || active.is_same_node(Some(last.unchecked_ref()))
+                || active.dyn_ref::<HtmlInputElement>().is_some_and(|active| {
+                    last.dyn_ref::<HtmlInputElement>()
+                        .is_some_and(|last| same_radio_group(active, last))
+                })
+                || active == *panel
+        }
+        _ => true,
+    };
+    if at_end {
+        event.prevent_default();
+        if let Some(first) = ordered.first() {
+            let _ = first.focus();
+        } else {
+            let _ = panel.unchecked_ref::<HtmlElement>().focus();
+        }
+    }
+}

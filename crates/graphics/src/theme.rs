@@ -1492,6 +1492,12 @@ impl WgpuTheme {
         self.tokens.primary_foreground = oklch_to_color(colors.primary_foreground);
         self.tokens.secondary = oklch_to_color(colors.secondary);
         self.tokens.secondary_foreground = oklch_to_color(colors.secondary_foreground);
+        let t = &mut self.tokens;
+        t.button_default_idle_fill = t.primary;
+        t.button_default_idle_label = t.primary_foreground;
+        t.button_default_active_fill = t.primary.multiply_alpha(0.9);
+        t.button_default_active_label = t.primary_foreground;
+        t.button_secondary_idle_fill = t.secondary;
         self
     }
 

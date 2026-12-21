@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 
 use crate::components::ScrollAreaViewport;
 use crate::types::{ActiveTransform, NodeTransform, Point, Rect, Size};
@@ -41,6 +41,13 @@ pub enum FrameError {
     InvalidGeometry,
 }
 
+/// Absolute overlay clips bypass their ordinary ancestors' scroll and transforms.
+#[derive(Debug)]
+pub(super) struct OverlayFrames {
+    pub sidebar: Option<NodeId>,
+    pub viewport: Rect,
+}
+
 /// Owned geometry, frozen before the walk's source tree can change.
 #[derive(Debug)]
 pub struct FrameSnapshot {
@@ -57,7 +64,7 @@ pub struct FrameSnapshot {
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
     spinner_geometry: bool,
-    sidebar_overlay: Option<NodeId>,
+    overlays: OverlayFrames,
 }
 impl FrameSnapshot {
     pub fn viewport(&self) -> Size {
@@ -80,7 +87,7 @@ impl FrameSnapshot {
         viewport: Size,
         registry: &crate::WgpuRendererRegistry,
         menubar_geometry: bool,
-        sidebar_overlay: Option<NodeId>,
+        overlays: OverlayFrames,
     ) -> Self {
         let mut out = Self {
             viewport,
@@ -94,7 +101,7 @@ impl FrameSnapshot {
             menubar_geometry,
             menubar_transforms: HashMap::new(),
             spinner_geometry: registry.spinner_geometry,
-            sidebar_overlay,
+            overlays,
             nodes: HashMap::new(),
         };
         let clip = Rect::new(Point::new(0.0, 0.0), viewport);
@@ -130,7 +137,7 @@ impl FrameSnapshot {
             use crate::components::navigation_menu::retained::{CONTROL, MENU};
             // Both overlay passes paint after popping the root transform,
             // with a fresh clip at the panel's window bounds.
-            if self.sidebar_overlay == Some(id)
+            if self.overlays.sidebar == Some(id)
                 || matches!(&node.kind, NodeKind::Custom { type_name, .. }
                     if type_name == mikui_core::components::popover::TYPE_NAME)
             {
@@ -138,7 +145,13 @@ impl FrameSnapshot {
                 return visible(rect.intersect(viewport))
                     .map(|clip| (ActiveTransform::IDENTITY, clip));
             }
-            let (active, clip) = inherited?;
+            let (active, clip) = if tree.presentation::<OutOfFlow>(id).is_some() {
+                let viewport = Rect::new(Point::new(0.0, 0.0), self.viewport);
+                let clip = visible(rect.intersect(self.overlays.viewport).intersect(viewport))?;
+                (ActiveTransform::IDENTITY, clip)
+            } else {
+                inherited?
+            };
             let panel = matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry

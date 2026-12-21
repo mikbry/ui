@@ -29,3 +29,11 @@ pub struct ContentInsets {
     pub top: f32,
     pub bottom: f32,
 }
+
+/// A View whose bounds are supplied by a separate layout pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutOfFlow;
+
+/// Omit the Graphics frame of a scrolling View while retaining its viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Frameless;

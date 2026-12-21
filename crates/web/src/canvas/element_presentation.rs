@@ -38,7 +38,8 @@ impl CanvasApp {
 
     pub(super) fn scroll_preformatted(&mut self, cursor: Point, dx: f64, dy: f64) -> bool {
         for layout in self.layouts.iter().rev() {
-            if !rect_contains(layout.rect, cursor) {
+            if !rect_contains(layout.rect, cursor) || !self.overlay_hit_allowed(layout.node, cursor)
+            {
                 continue;
             }
             let Some(text) = self

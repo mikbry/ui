@@ -219,8 +219,10 @@ impl CanvasApp {
 
     fn attachment_group_over(&self, cursor: Point) -> Option<NodeId> {
         self.layouts.iter().rev().find_map(|layout| {
-            (rect_contains(layout.rect, cursor) && self.attachment_track(layout.node).is_some())
-                .then_some(layout.node)
+            (rect_contains(layout.rect, cursor)
+                && self.overlay_hit_allowed(layout.node, cursor)
+                && self.attachment_track(layout.node).is_some())
+            .then_some(layout.node)
         })
     }
 

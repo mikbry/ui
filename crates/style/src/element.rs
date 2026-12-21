@@ -3,6 +3,8 @@
 /// A theme token or a palette value with a light and dark form.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint {
+    Primary,
+    Background,
     Foreground,
     MutedForeground,
     Muted,
@@ -16,6 +18,7 @@ pub enum Paint {
 pub struct Surface {
     pub fill: Paint,
     pub radius: f32,
+    pub stroke: Option<(Paint, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,4 +50,20 @@ pub struct PreformattedText {
     pub wrap: bool,
     pub max_height: Option<f32>,
     pub vertical_scroll: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelRecipe {
+    pub inset: f32,
+    pub breakpoint: f32,
+    pub side_breakpoint: f32,
+    pub side_width: f32,
+    pub narrow_side_fraction: f32,
+    pub max_vertical_gap: f32,
+    pub height: f32,
+    pub center_width: f32,
+    pub center_margin: f32,
+    pub backdrop_alpha: f32,
+    pub radius: f32,
+    pub stack_offset: f32,
 }

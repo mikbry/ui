@@ -25,6 +25,7 @@ pub mod select;
 pub mod sheet;
 pub mod sidebar;
 pub mod slider;
+pub mod surface;
 pub mod tabs;
 pub mod text;
 pub mod text_edit;

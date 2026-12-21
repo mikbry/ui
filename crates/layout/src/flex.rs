@@ -261,6 +261,106 @@ impl LayoutResult {
         self.order.splice(parent_index + 1..parent_index + 1, ids);
     }
 
+    /// Lay out an out-of-flow View at absolute, definite bounds.
+    ///
+    /// The caller supplies and clips those bounds. Descendant layout, including
+    /// direction, padding, and flex distribution, uses the ordinary elements.
+    pub fn insert_fixed(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        id: NodeId,
+        bounds: Rect,
+    ) {
+        self.insert_fixed_subtree(
+            LayoutTree::Read(tree),
+            measure,
+            viewport_width,
+            id,
+            bounds,
+            true,
+        )
+        .expect("read-only layout cannot build rows");
+    }
+
+    /// Insert a fixed View and materialize the visible rows of nested collections.
+    pub fn insert_windowed_fixed(
+        &mut self,
+        tree: &mut AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        offsets: &HashMap<NodeId, f32>,
+        id: NodeId,
+        bounds: Rect,
+    ) -> Result<(), mikui_runtime::ClassParseError> {
+        self.insert_fixed_subtree(
+            LayoutTree::Write(tree, offsets),
+            measure,
+            viewport_width,
+            id,
+            bounds,
+            true,
+        )
+    }
+
+    fn insert_fixed_subtree(
+        &mut self,
+        mut source: LayoutTree<'_>,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        id: NodeId,
+        bounds: Rect,
+        marked: bool,
+    ) -> Result<(), mikui_runtime::ClassParseError> {
+        let tree = source.tree();
+        if self.rects.contains_key(&id)
+            || tree.get(id).is_none()
+            || (marked
+                && (!is_out_of_flow(tree, id) || tree.is_hidden_at_viewport(id, viewport_width)))
+            || ![
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height,
+            ]
+            .iter()
+            .all(|coordinate| coordinate.is_finite())
+            || bounds.size.width <= 0.0
+            || bounds.size.height <= 0.0
+        {
+            return Ok(());
+        }
+        let mut computed = layout_subtree_inner(
+            tree,
+            measure,
+            viewport_width,
+            id,
+            bounds.size.width,
+            Some(bounds.size.height),
+            true,
+            true,
+        );
+        // Fixed roots reserve the requested border box even when intrinsic
+        // width or max-height is set on the element.
+        if marked {
+            computed.size = bounds.size;
+        }
+        if tree.has_windowed_rows() {
+            expand_windows(&mut source, measure, viewport_width, id, &mut computed)?;
+        }
+        let tree = source.tree();
+        flatten(
+            tree,
+            id,
+            &computed,
+            bounds.origin,
+            tree.direction(id) == mikui_runtime::Direction::Rtl,
+            self,
+        );
+        Ok(())
+    }
+
     /// Measure a single-child overlay outside page flow. Record the panel's
     /// visible bounds as well as its body so accessibility can walk the same
     /// subtree. The trigger immediately precedes the panel in source order.
@@ -659,27 +759,7 @@ fn layout_tree(
         flatten(source.tree(), *child_id, child, *origin, false, &mut result);
     }
     if let Some((id, rect)) = overlay {
-        let mut computed = layout_subtree_inner(
-            source.tree(),
-            measure,
-            viewport_width,
-            id,
-            rect.size.width,
-            Some(rect.size.height),
-            true,
-            true,
-        );
-        if source.tree().has_windowed_rows() {
-            expand_windows(&mut source, measure, viewport_width, id, &mut computed)?;
-        }
-        flatten(
-            source.tree(),
-            id,
-            &computed,
-            rect.origin,
-            source.tree().direction(id) == mikui_runtime::Direction::Rtl,
-            &mut result,
-        );
+        result.insert_fixed_subtree(source, measure, viewport_width, id, rect, false)?;
     }
     Ok(result)
 }
@@ -1047,9 +1127,13 @@ fn is_scroll_area(tree: &AppTree, id: NodeId) -> bool {
     matches!(tree.get(id).map(|n| &n.kind), Some(NodeKind::ScrollArea(_)))
 }
 
-/// Whether `id` participates in layout at all. `false` for a hidden node or
-/// an overlay `Custom` node — neither gets a [`ComputedNode`], a rect, gap,
-/// or flex-basis contribution; it is as if it were not in the tree.
+fn is_out_of_flow(tree: &AppTree, id: NodeId) -> bool {
+    tree.presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
+        .is_some()
+}
+
+/// Whether `id` participates in normal flow. Hidden nodes and overlays
+/// make no contribution to the box, gap, or flex basis.
 ///
 /// `viewport_width` (#473) resolves `node.resolved.hidden` against any
 /// `sm:`/`md:` override (see [`ResolvedStyle::at_viewport`]) — a node
@@ -1061,7 +1145,8 @@ fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id
     let Some(node) = tree.get(id) else {
         return false;
     };
-    if node.resolved.at_viewport(viewport_width).hidden
+    if is_out_of_flow(tree, id)
+        || node.resolved.at_viewport(viewport_width).hidden
         || node.class.conversation()
             == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger)
         || node
@@ -1785,8 +1870,8 @@ fn layout_subtree_inner(
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
             }
-            if class_has_token(node, "w-full") {
-                size.width = avail_width;
+            if view_geometry::for_node(tree, id).full_width || class_has_token(node, "w-full") {
+                size.width = avail_width.max(0.0);
             }
             let mut button = ComputedNode::leaf(size);
             if let Some(avatar) = button_avatar(tree, node) {
@@ -1949,6 +2034,7 @@ fn layout_container(
     custom_insets: Option<Insets>,
 ) -> ComputedNode {
     let style = &node.resolved;
+    let fixed = force_width && force_height && is_out_of_flow(tree, node.id);
     let geometry = view_geometry::for_node(tree, node.id);
     let scroll_area_inset = scroll_area_inset_px(node, measure);
     let mut pad_x = geometry
@@ -1995,12 +2081,14 @@ fn layout_container(
     } else {
         explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
     };
-    if let Some(max) = geometry
-        .max_width
-        .map(|px| px as f32)
-        .or_else(|| max_width_px(style))
-    {
-        box_width = box_width.min(max);
+    if !fixed {
+        if let Some(max) = geometry
+            .max_width
+            .map(|px| px as f32)
+            .or_else(|| max_width_px(style))
+        {
+            box_width = box_width.min(max);
+        }
     }
     let inner_width = (box_width - horizontal_padding).max(0.0);
 
@@ -2224,9 +2312,13 @@ fn layout_container(
     }
 
     let height = definite_target.unwrap_or(content_height + vertical_padding);
-    let own_height = style
-        .max_height
-        .map_or(height, |limit| height.min(limit as f32 * TAILWIND_UNIT_PX));
+    let own_height = if fixed {
+        height
+    } else {
+        style
+            .max_height
+            .map_or(height, |limit| height.min(limit as f32 * TAILWIND_UNIT_PX))
+    };
 
     // A whole-file trigger is out of flow but needs a real layout frame
     // for focus, hit testing and accessibility, including inside scroll areas.

@@ -200,6 +200,8 @@ impl LowerToTree for Carousel {
             root,
             ViewInput {
                 controls: vec![previous, next],
+                interactive: Vec::new(),
+                focus: None,
                 swipe_surface: Some(track),
                 interval: autoplay_delay(tree, root),
                 outputs,

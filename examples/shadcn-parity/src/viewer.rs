@@ -29,6 +29,7 @@ pub(super) fn scene(id: &str) -> View {
         "combobox" => return super::viewer_combobox::examples(),
         "command" => return super::viewer_command::examples(),
         "data-table" => return super::viewer_data_table::examples(),
+        "drawer" => return super::viewer_drawer::examples(),
         "direction" => return super::viewer_direction::examples(),
         "context-menu" => return super::viewer_context_menu::examples(),
         "dialog" => return super::viewer_dialog::examples(),

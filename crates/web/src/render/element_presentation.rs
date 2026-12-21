@@ -8,6 +8,8 @@ use web_sys::{Document, Element, HtmlElement};
 
 fn paint(value: Paint) -> String {
     match value {
+        Paint::Primary=>"var(--primary)".into(),
+        Paint::Background=>"var(--background)".into(),
         Paint::Foreground => "var(--foreground)".into(),
         Paint::MutedForeground => "var(--muted-foreground)".into(),
         Paint::Muted => "var(--muted)".into(),
@@ -28,6 +30,14 @@ fn element_id(mount: usize, id: NodeId) -> String {
 pub(super) fn surface(el: &Element, style: &Surface) -> Result<(), JsValue> {
     let css = el.unchecked_ref::<HtmlElement>().style();
     css.set_property("background", &paint(style.fill))?;
+    if let Some((color, width)) = style.stroke {
+        css.set_property(
+            "box-shadow",
+            &format!("inset 0 0 0 {width}px {}", paint(color)),
+        )?;
+    } else {
+        css.remove_property("box-shadow")?;
+    }
     css.set_property("border-radius", &format!("{}px", style.radius))?;
     css.set_property("overflow", "hidden")?;
     css.set_property("min-width", "0")?;

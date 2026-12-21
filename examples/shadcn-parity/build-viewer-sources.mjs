@@ -138,7 +138,7 @@ export function collectSources() {
       const alias = { 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -242,9 +242,24 @@ export function collectSources() {
         rust['Icon paths'] = excerpt(module, /^const COPY/, /^fn /, -1);
       }
       if (component === 'drawer') {
-        rust['Drawer host'] = fn(module, 'mount');
-        rust['Web Drawer'] = excerpt('crates/web/src/drawer.rs');
-        rust['Drawer policy'] = excerpt('crates/core/src/headless/drawer.rs');
+        rust.Trigger = fn(module, 'button');
+        rust['Drawer API'] = excerpt('crates/core/src/components/drawer.rs');
+        rust['Headless gestures'] = excerpt('crates/core/src/headless/surface.rs');
+        rust['Overlay behavior'] = excerpt('crates/core/src/components/overlay.rs');
+        rust['Drawer recipe'] = excerpt('crates/style/src/drawer.rs');
+        rust['DOM overlay'] = excerpt('crates/web/src/render/overlay.rs');
+        rust['WebGPU overlay'] = excerpt('crates/graphics/src/walker/fixed_layers.rs');
+        rust['Canvas input'] = excerpt('crates/web/src/canvas/overlay.rs');
+        ref.Theme = excerpt(reference + 'rhea-blue.css');
+        if (id === 'demo') {
+          rust['Radio cards'] = excerpt('crates/core/src/components/radio_cards.rs');
+          rust['Selection model'] = excerpt('crates/core/src/headless/radio_group.rs');
+          rust['Option recipe'] = excerpt('crates/style/src/choice.rs');
+          rust['Control routing'] = excerpt('crates/core/src/components/view_input.rs');
+          rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
+          ref.Options = tsx('ui/rhea/radio-group');
+        }
+        if (id === 'dialog') ref.Dialog = tsx('ui/rhea/dialog');
         ref.Button = tsx('ui/rhea/button');
       }
       if (component === 'dialog') {

@@ -30,6 +30,7 @@ pub fn code_block(small: bool, destructive: bool) -> CodeBlockRecipe {
         title: if small { "text-xs" } else { "text-sm" },
         actions: "flex flex-row items-center gap-1 shrink-0",
         surface: Surface {
+            stroke: None,
             fill: if destructive {
                 Paint::DestructiveTint {
                     light: 0.05,

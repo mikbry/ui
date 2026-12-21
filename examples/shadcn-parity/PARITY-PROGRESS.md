@@ -18,6 +18,8 @@ Open `/tmp/parity-viewer/coverage.json` for the latest per-page renderer status 
 
 ## Architecture and review
 
+See the [recipe and behavior inventory](RECIPE-MIGRATION.md) for existing design-specific paths and proposed extraction boundaries.
+
 Read [ADR 0018](../../docs/architecture/0018-vocabulary-and-layers.md) and [ADR 0014](../../docs/architecture/0014-mkui-layout-backend-neutral-flex-engine.md) before adding a page. Keep headless transitions and semantics in core, put each recipe in `mikui-style`, and lower named parts to ordinary elements. Runtime handles node lifetimes, local bindings and element properties. It must remain independent of the components using those bindings. Check both the recipe and the behavior in the source inspector. Keep layout independent of core and style. Avoid adding renderer dispatch by component name.
 
 The first independent review of #1280 requested changes. The sidebar intentionally follows the newer requirement for alphabetical upstream pages with Button Group inside Button. Added coverage for hidden Collapsible labels and native focus in both stacked and wide layouts. Verify the complete inventory before requesting final approval.
@@ -35,10 +37,12 @@ Carousel, Code Block and Data Table now keep their models in core. Generic brows
 
 ## Current batch
 
-The 24 pages from Accordion through Direction have 194 row descriptors. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.
+The 25 pages from Accordion through Drawer have 201 row descriptors. The pin still has 290 missing examples across 40 pages. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.
 
-- Chrome interaction checks have run on Accordion, Alert Dialog, Attachment, Avatar, Breadcrumb, Bubble, Button, Calendar, Card, Carousel, Chart, Checkbox, Code Block, Collapsible, Combobox, Command, Context Menu, Data Table, Date Picker, Dialog and Direction. Static checks in the viewer cover Alert, Badge and Aspect Ratio. Recheck all after changes to shared components.
-- Drawer reference imports are prepared. The next pages are Drawer, Dropdown Menu, Empty and Field. Follow the remaining order in the pinned inventory.
+- Chrome interaction checks have run on Accordion, Alert Dialog, Attachment, Avatar, Breadcrumb, Bubble, Button, Calendar, Card, Carousel, Chart, Checkbox, Code Block, Collapsible, Combobox, Command, Context Menu, Data Table, Date Picker, Dialog, Direction and Drawer. Static checks in the viewer cover Alert, Badge and Aspect Ratio. Recheck all after changes to shared components.
+- After `8788c78a1`, Drawer adds demo, sides, swipe-handle, nested, non-modal, snap-points and dialog. Chrome exercised all seven rows in all three panes, including delivery choice by pointer and keyboard, focus return, four nested layers, outside interaction, Escape and reopening after resize. The DOM and WebGPU checks also drag between snap points. Top placement has a Core test. The pinned side example opens on the left.
+- Drawer still differs in backdrop blur and opacity, badge and type metrics, intrinsic height, nested animation and swipe physics. The responsive profile uses a centered surface on desktop and a local save action. Check the reference form submission, close affordance and focus behavior separately. Native and console overlay behavior remains unverified.
+- The next pages are Dropdown Menu, Empty, Field, Hover Card and Input. Follow the remaining order in the pinned inventory.
 - Attachment uses a browser-hosted dialog in the canvas pane. Verify touch dragging and loading shimmer. Bubble uses a monochrome emoji fallback. Calendar uses editable text for time on canvas and its outer border is missing. Carousel snaps without Embla easing.
 - Code Block uses Rust tokenization instead of the reference's Shiki grammars. Check token colors, title icons, copied feedback, wrapped lines, code selection, horizontal scrolling, and the complete multi-block streaming and Markdown replay sequences. Preserve offline operation.
 - Command uses substring matching. Compare fuzzy ranking against cmdk. Command dialogs and Date Picker calendars use the browser host over canvas. Date Picker supports common civil dates and phrases, with an editable text time field in WebGPU. Compare to the full chrono-node grammar.

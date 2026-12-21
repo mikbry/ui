@@ -60,6 +60,7 @@ pub(crate) mod icon;
 mod item;
 mod live_view;
 mod menubar;
+mod overlay;
 mod popover;
 mod popup;
 mod progress;
@@ -214,7 +215,11 @@ pub fn render_tree(
     wrapper_class: &str,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    windowed::render_scope(|| render_tree_inner(tree, document, registry, wrapper_class, owner))
+    windowed::render_scope(|| {
+        overlay::capture(tree, owner, || {
+            render_tree_inner(tree, document, registry, wrapper_class, owner)
+        })
+    })
 }
 
 /// Synchronize a retained Calendar after a companion input updates its date.
@@ -468,6 +473,7 @@ fn render_node(
                     _ => None,
                 });
             let tag = match tree.field_slot(node.id) {
+                _ if mikui_core::components::overlay::is_panel(tree, id) => "dialog",
                 Some(FieldSlot::Set { .. }) => "fieldset",
                 Some(FieldSlot::Field { .. })
                     if class_has_token(node.class.raw(), "field-option") =>
@@ -1403,6 +1409,7 @@ fn render_node(
     }
     view_geometry::project(tree, id, &element)?;
     crate::live_update::record_node(owner, id, &element);
+    overlay::record(owner, id, &element);
     Ok(element)
 }
 

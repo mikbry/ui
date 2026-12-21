@@ -81,6 +81,7 @@ impl CanvasApp {
                 continue;
             };
             if self.confirm_dialog.is_open()
+                || !self.overlay_node_allowed(entry.node)
                 || modal.is_some_and(|trigger| {
                     mikui_core::components::alert_dialog::trigger_for(tree, entry.node)
                         != Some(trigger)
@@ -140,7 +141,8 @@ impl CanvasApp {
                         visible,
                         canvas.left() - origin.left(),
                         canvas.top() - origin.top(),
-                        !self.dropdowns.covers_link(visible),
+                        !self.dropdowns.covers_link(visible)
+                            && self.overlay.allows_anchor(tree, entry.node, visible),
                         &actions,
                     ))
                 })
@@ -269,6 +271,10 @@ impl Anchor {
             };
             if event.key() == "Escape" {
                 let canvas = CanvasApp::update(app, |state| {
+                    if state.overlay.top().is_some() {
+                        state.on_key_down(event);
+                        return None;
+                    }
                     mikui_core::components::alert_dialog::trigger_for(state.core.tree(), node)?;
                     state.on_key_down(event);
                     Some(state.canvas.clone())
@@ -281,15 +287,25 @@ impl Anchor {
             if event.key() != "Tab" {
                 return;
             }
+            let trapped = app.borrow().overlay_modal_open();
             if let Some(target) = CanvasApp::tab_target(app, Some(node), event.shift_key()) {
-                if CanvasApp::tab_to(app, target) {
+                if CanvasApp::tab_to(app, target) || trapped {
                     event.prevent_default();
                 }
+            } else if trapped {
+                event.prevent_default();
             } else {
                 // Leave from the canvas's native Tab position so its two
                 // entry sentinels do not bounce focus back into the group.
                 let canvas = app.borrow().canvas.clone();
                 let _ = canvas.focus();
+            }
+        })?;
+        anchor.listen("keyup", owner, |app, event| {
+            if let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>() {
+                if event.key() == "Escape" {
+                    CanvasApp::update(app, |state| state.on_key_up(event));
+                }
             }
         })?;
         for kind in [
@@ -307,6 +323,15 @@ impl Anchor {
                     match kind {
                         "pointerenter" => app.links.hovered = Some(node),
                         "pointerdown" if event.button() == 0 => {
+                            let origin = app.canvas.get_bounding_client_rect();
+                            let point = Point::new(
+                                (f64::from(event.client_x()) - origin.left()) as f32,
+                                (f64::from(event.client_y()) - origin.top()) as f32,
+                            );
+                            if app.overlay_outside_press(point, event.pointer_id()) {
+                                event.prevent_default();
+                                return;
+                            }
                             app.links.pressed = Some((node, event.pointer_id()));
                         }
                         "pointerleave" | "pointerup" | "pointercancel" => {

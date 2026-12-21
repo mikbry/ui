@@ -1,9 +1,192 @@
 use super::CanvasApp;
 use mikui_core::components::view_input::{ViewEvent, ViewInput};
-use mikui_graphics::{rect_contains, Point};
-use mikui_runtime::NodeId;
-use std::{cell::RefCell, rc::Rc};
+use mikui_graphics::{
+    components::ScrollAreaViewport,
+    rect_contains,
+    types::{Affine2, CornerRadii},
+    HitTestEntry, NodeLayout, Point, Rect, WgpuTheme,
+};
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, OutOfFlow, ViewGeometry},
+    AppTree, NodeId, NodeKind,
+};
+use std::{cell::RefCell, cmp::Reverse, collections::HashMap, rc::Rc, sync::Arc};
 use wasm_bindgen::{closure::Closure, JsCast};
+
+pub(super) fn attribute_ref<'a>(tree: &'a AppTree, id: NodeId, name: &str) -> Option<&'a str> {
+    tree.presentation::<ElementAttributes>(id)?
+        .0
+        .iter()
+        .find(|(attribute, _)| *attribute == name)
+        .map(|(_, value)| value.as_str())
+}
+
+pub(super) fn is_interactive(tree: &AppTree, id: NodeId) -> bool {
+    matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::View(_)))
+        && ViewInput::interactive(tree, id)
+        && !attribute_ref(tree, id, "aria-disabled")
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
+pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
+    is_interactive(tree, id)
+        && attribute_ref(tree, id, "tabindex").is_some_and(|value| value.trim() == "0")
+}
+
+/// Views are drawn before their children, while their layout entries are
+/// recorded after them. Insert interaction at the start of that subtree's
+/// paint order so native controls and nested Views retain precedence.
+pub(super) fn project_hits(
+    tree: &AppTree,
+    layouts: &[NodeLayout],
+    hits: &mut Vec<HitTestEntry>,
+    scroll_viewports: &HashMap<NodeId, ScrollAreaViewport>,
+    viewport: Rect,
+    theme: &WgpuTheme,
+) {
+    let interactive: Vec<_> = layouts
+        .iter()
+        .enumerate()
+        .filter(|(_, layout)| is_interactive(tree, layout.node))
+        .collect();
+    if interactive.is_empty() {
+        return;
+    }
+    let indices: HashMap<_, _> = layouts
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| (entry.node, i))
+        .collect();
+    let mut paint_order: Vec<_> = (0..layouts.len()).collect();
+    for (index, entry) in layouts.iter().enumerate() {
+        if tree.presentation::<OutOfFlow>(entry.node).is_some() {
+            continue;
+        }
+        if let Some(&parent) = tree
+            .get(entry.node)
+            .and_then(|node| node.parent)
+            .and_then(|id| indices.get(&id))
+        {
+            paint_order[parent] = paint_order[parent].min(paint_order[index]);
+        }
+    }
+
+    let geometry = HitGeometry {
+        tree,
+        layouts,
+        indices: &indices,
+        scroll_viewports,
+        viewport,
+        theme,
+    };
+    let mut added: Vec<_> = interactive
+        .into_iter()
+        .filter_map(|(index, layout)| {
+            geometry
+                .entry(layout)
+                .map(|hit| (paint_order[index], Reverse(index), hit))
+        })
+        .collect();
+    added.sort_unstable_by_key(|&(rank, index, _)| (rank, index));
+    let mut added = added.into_iter().peekable();
+    for hit in std::mem::take(hits) {
+        let rank = indices
+            .get(&hit.node)
+            .map_or((usize::MAX, Reverse(0)), |&index| {
+                (paint_order[index], Reverse(index))
+            });
+        while added.peek().is_some_and(|entry| (entry.0, entry.1) <= rank) {
+            hits.push(added.next().unwrap().2);
+        }
+        hits.push(hit);
+    }
+    hits.extend(added.map(|entry| entry.2));
+}
+
+struct HitGeometry<'a> {
+    tree: &'a AppTree,
+    layouts: &'a [NodeLayout],
+    indices: &'a HashMap<NodeId, usize>,
+    scroll_viewports: &'a HashMap<NodeId, ScrollAreaViewport>,
+    viewport: Rect,
+    theme: &'a WgpuTheme,
+}
+
+impl HitGeometry<'_> {
+    fn entry(&self, layout: &NodeLayout) -> Option<HitTestEntry> {
+        let tree = self.tree;
+        let node = tree.get(layout.node)?;
+        let mut clip = self.viewport;
+        let mut rounded = Vec::new();
+        let mut transform = Affine2::IDENTITY;
+        let mut id = layout.node;
+        loop {
+            let ancestor = tree.get(id)?;
+            let bounds = self.indices.get(&id).map(|&index| self.layouts[index].rect);
+            if let Some(bounds) = bounds.filter(|_| !ancestor.transform.is_identity()) {
+                let t = ancestor.transform;
+                if t.opacity == 0.0 {
+                    return None;
+                }
+                transform =
+                    Affine2::around_pivot(bounds.center(), t.rotation, t.scale).compose(&transform);
+            }
+            if id != layout.node {
+                if let Some(scroll) = self.scroll_viewports.get(&id) {
+                    clip = clip.intersect(scroll.rect);
+                    rounded.push((scroll.rect, CornerRadii::all(scroll.corner_radius)));
+                } else if let Some(bounds) = bounds.filter(|_| {
+                    ancestor.class.scrolls_horizontally()
+                        || tree
+                            .presentation::<ViewGeometry>(id)
+                            .is_some_and(|style| style.clip)
+                }) {
+                    clip = clip.intersect(bounds);
+                }
+            }
+            if tree.presentation::<OutOfFlow>(id).is_some() {
+                if let (Some(bounds), Some(recipe)) = (
+                    bounds,
+                    tree.presentation::<mikui_style::element::PanelRecipe>(id),
+                ) {
+                    clip = clip.intersect(bounds);
+                    rounded.push((bounds, CornerRadii::all(recipe.radius)));
+                }
+                break;
+            }
+            let Some(parent) = ancestor.parent else { break };
+            id = parent;
+        }
+        transform.inverse()?;
+        let visible = transform.transform_rect_bounds(layout.rect).intersect(clip);
+        if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+            return None;
+        }
+        let radius = tree
+            .presentation::<mikui_style::element::Surface>(layout.node)
+            .map_or_else(
+                || {
+                    if node.resolved.rounded_lg && node.resolved.background.is_some() {
+                        self.theme.card().corner_radius
+                    } else {
+                        0.0
+                    }
+                },
+                |surface| surface.radius,
+            );
+        Some(HitTestEntry {
+            node: layout.node,
+            rect: layout.rect,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(radius),
+            clip_rect: Some(clip),
+            rounded_clip: (!rounded.is_empty()).then(|| Arc::new(rounded)),
+            value_rect: None,
+            transform: (transform != Affine2::IDENTITY).then_some(transform),
+        })
+    }
+}
 
 pub(super) struct Interval {
     window: web_sys::Window,
@@ -20,7 +203,7 @@ impl Drop for Interval {
 impl CanvasApp {
     pub(super) fn begin_swipe(&mut self, point: Point, pointer: i32) {
         self.swipe_start = self.layouts.iter().rev().find_map(|layout| {
-            if !rect_contains(layout.rect, point) {
+            if !rect_contains(layout.rect, point) || !self.overlay_hit_allowed(layout.node, point) {
                 return None;
             }
             ViewInput::owner(self.core.tree(), layout.node, true).map(|root| (root, point, pointer))
@@ -46,29 +229,44 @@ impl CanvasApp {
         )
     }
 
-    pub(super) fn dispatch_view_control(&mut self, button: NodeId, key: Option<&str>) -> bool {
-        let Some(root) = ViewInput::owner(self.core.tree(), button, false) else {
+    pub(super) fn dispatch_view_control(&mut self, control: NodeId, key: Option<&str>) -> bool {
+        if !self.overlay_node_allowed(control)
+            || self
+                .core
+                .tree()
+                .is_hidden_at_viewport(control, self.logical_size.0)
+            || (ViewInput::interactive(self.core.tree(), control)
+                && !is_interactive(self.core.tree(), control))
+        {
+            return false;
+        }
+        let Some(root) = ViewInput::owner(self.core.tree(), control, false) else {
             return false;
         };
-        ViewInput::dispatch(
+        let handled = ViewInput::dispatch(
             self.core.tree_mut(),
             root,
-            key.map_or(ViewEvent::Activate(button), |key| {
-                ViewEvent::Key(button, key)
+            key.map_or(ViewEvent::Activate(control), |key| {
+                ViewEvent::Key(control, key)
             }),
             self.logical_size.0,
-        )
+        );
+        if handled && is_interactive(self.core.tree(), control) {
+            if let Some(target) = ViewInput::focus_target(self.core.tree(), control).filter(|&id| {
+                self.overlay_node_allowed(id)
+                    && !self
+                        .core
+                        .tree()
+                        .is_hidden_at_viewport(id, self.logical_size.0)
+            }) {
+                self.apply_tab_press(target);
+            }
+        }
+        handled
     }
 
     pub(super) fn resize_input_views(&mut self) {
-        for &root in &self.input_views {
-            ViewInput::dispatch(
-                self.core.tree_mut(),
-                root,
-                ViewEvent::Resize,
-                self.logical_size.0,
-            );
-        }
+        ViewInput::resize_all(self.core.tree_mut(), self.logical_size.0);
     }
 }
 
@@ -133,5 +331,108 @@ pub(super) fn start(app: &Rc<RefCell<CanvasApp>>) {
     if !host.input_views.is_empty() {
         host.resize_input_views();
         host.rebuild_and_render();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_core::components::{Mikui, RadioCards, View};
+    use mikui_graphics::{hit_test, Size};
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect::new(Point::new(x, y), Size::new(width, height))
+    }
+
+    #[wasm_bindgen_test]
+    fn interactive_views_respect_clips_child_hits_and_roving_tab_order() {
+        let mut app = Mikui::new().child(
+            View::new().child(
+                RadioCards::new("Delivery")
+                    .option("Standard", "Two days")
+                    .option("Express", "Tomorrow"),
+            ),
+        );
+        let tree = app.tree_mut();
+        let container = tree.get(tree.root()).unwrap().children[0];
+        let group = tree.get(container).unwrap().children[0];
+        let first = tree.get(group).unwrap().children[0];
+        let second = tree.get(group).unwrap().children[1];
+        let child = tree.push_view(first, "").unwrap();
+        tree.set_presentation(
+            container,
+            ViewGeometry {
+                clip: true,
+                ..ViewGeometry::default()
+            },
+        );
+        let layouts = [
+            NodeLayout {
+                node: child,
+                rect: rect(0.0, 0.0, 20.0, 24.0),
+            },
+            NodeLayout {
+                node: first,
+                rect: rect(0.0, 0.0, 100.0, 24.0),
+            },
+            NodeLayout {
+                node: second,
+                rect: rect(0.0, 24.0, 100.0, 24.0),
+            },
+            NodeLayout {
+                node: group,
+                rect: rect(0.0, 0.0, 100.0, 48.0),
+            },
+            NodeLayout {
+                node: container,
+                rect: rect(0.0, 0.0, 80.0, 36.0),
+            },
+        ];
+        let child_hit = HitTestEntry {
+            node: child,
+            rect: layouts[0].rect,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        };
+        let mut hits = vec![child_hit];
+        project_hits(
+            tree,
+            &layouts,
+            &mut hits,
+            &HashMap::new(),
+            rect(0.0, 0.0, 200.0, 100.0),
+            &WgpuTheme::default(),
+        );
+        assert_eq!(hit_test(&hits, Point::new(10.0, 12.0)).unwrap().node, child);
+        assert_eq!(hit_test(&hits, Point::new(40.0, 12.0)).unwrap().node, first);
+        assert_eq!(
+            hit_test(&hits, Point::new(40.0, 30.0)).unwrap().node,
+            second
+        );
+        assert!(hit_test(&hits, Point::new(90.0, 12.0)).is_none());
+        assert!(hit_test(&hits, Point::new(40.0, 40.0)).is_none());
+        assert_eq!(super::super::focus_order(tree, &layouts), vec![first]);
+
+        assert!(ViewInput::dispatch(
+            tree,
+            group,
+            ViewEvent::Key(first, "ArrowRight"),
+            200.0
+        ));
+        assert_eq!(ViewInput::focus_target(tree, first), Some(second));
+        assert_eq!(super::super::focus_order(tree, &layouts), vec![second]);
+        assert!(ViewInput::dispatch(
+            tree,
+            group,
+            ViewEvent::Activate(first),
+            200.0
+        ));
+        assert_eq!(ViewInput::focus_target(tree, second), Some(first));
     }
 }

@@ -41,6 +41,18 @@ impl Projection {
             if let Err(err) = self.sync(&self.owner.borrow()) {
                 web_sys::console::error_1(&err);
             }
+            if let ViewEvent::Activate(control) | ViewEvent::Key(control, _) = action {
+                let target = {
+                    let tree = self.owner.borrow();
+                    ViewInput::focus_target(&tree, control)
+                        .and_then(|id| descendant(&tree, self.id, &self.root, id))
+                };
+                if let Some(element) =
+                    target.and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                {
+                    let _ = element.focus();
+                }
+            }
         }
         changed
     }
