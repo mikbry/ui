@@ -1,5 +1,5 @@
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, TextContentHeight, ViewGeometry},
+    view_geometry::{ElementAttributes, FollowChildVisibility, TextContentHeight, ViewGeometry},
     AppTree, NodeId,
 };
 use wasm_bindgen::JsValue;
@@ -50,6 +50,30 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("flex", "1 1 auto")?;
         style.set_property("overflow-y", "auto")?;
     }
+    if let Some(child) = FollowChildVisibility::source(tree, id) {
+        let hidden = [
+            0.,
+            mikui_runtime::BREAKPOINT_SM_PX,
+            mikui_runtime::BREAKPOINT_MD_PX,
+        ]
+        .map(|width| child.at_viewport(width).hidden);
+        if hidden == [true; 3] {
+            super::set_hidden_display(element, true)?;
+        } else {
+            for (name, hide) in [
+                "data-mikui-hide-base",
+                "data-mikui-hide-sm",
+                "data-mikui-hide-md",
+            ]
+            .into_iter()
+            .zip(hidden)
+            {
+                if hide {
+                    element.set_attribute(name, "")?;
+                }
+            }
+        }
+    }
     let Some(geometry) = tree.presentation::<ViewGeometry>(id) else {
         return Ok(());
     };
@@ -79,7 +103,15 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         }
     }
     style.set_property("box-sizing", "border-box")?;
-    if node.resolved.hidden {
+    // A structural wrapper handles responsive visibility for both elements.
+    // Avoid pinning its child to display:none across all breakpoints.
+    let delegated = node
+        .parent
+        .is_some_and(|parent| FollowChildVisibility::source(tree, parent).is_some());
+    if delegated {
+        element.remove_attribute("hidden")?;
+        style.set_property("display", "flex")?;
+    } else if node.resolved.hidden {
         super::set_hidden_display(element, true)?;
     } else {
         style.set_property("display", "flex")?;

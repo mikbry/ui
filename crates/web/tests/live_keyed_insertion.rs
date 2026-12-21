@@ -380,6 +380,49 @@ fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_
 }
 
 #[wasm_bindgen_test]
+fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
+    use mikui_core::components::{Item, ItemGroup};
+    let (host, app) = host_app();
+    let mount = app
+        .child(
+            ItemGroup::new()
+                .columns(3)
+                .item(Item::new("Always hidden").link("#a").class("hidden"))
+                .item(
+                    Item::new("Small only")
+                        .link("#b")
+                        .class("hidden sm:block md:hidden"),
+                )
+                .item(Item::new("Before small").link("#c").class("sm:hidden")),
+        )
+        .mount()
+        .unwrap();
+    let group = elements(mount.root()).remove(0);
+    let columns = elements(&elements(&group)[0]);
+    assert!(columns[0].has_attribute("hidden"));
+    for (column, expected) in [(1, [true, false, true]), (2, [false, true, true])] {
+        let wrapper = &columns[column];
+        assert!(!wrapper.has_attribute("hidden"));
+        assert_eq!(
+            ["base", "sm", "md"]
+                .map(|band| wrapper.has_attribute(&format!("data-mikui-hide-{band}"))),
+            expected
+        );
+        let link = wrapper.query_selector("a").unwrap().unwrap();
+        assert!(!link.has_attribute("hidden"));
+        assert_eq!(
+            link.unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value("display")
+                .unwrap(),
+            "flex"
+        );
+    }
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn inserted_item_group_keeps_passive_part_semantics_and_presentation() {
     use mikui_core::components::item::{Item, ItemGroup, ItemSize, ItemVariant, ItemWidth};
     use mikui_runtime::view_geometry::{ContentInsets, ViewGeometry};

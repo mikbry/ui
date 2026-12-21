@@ -58,3 +58,19 @@ pub struct OutOfFlow;
 /// Omit the Graphics frame of a scrolling View while retaining its viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frameless;
+
+/// A single-child structural wrapper occupies space only when its child does.
+/// Read the child's current style at layout time so a class change or a new
+/// viewport cannot leave a stale visibility override on the parent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FollowChildVisibility;
+
+impl FollowChildVisibility {
+    pub fn source(tree: &crate::AppTree, id: crate::NodeId) -> Option<&crate::ResolvedStyle> {
+        tree.presentation::<Self>(id)?;
+        let [child] = tree.get(id)?.children.as_slice() else {
+            return None;
+        };
+        Some(&tree.get(*child)?.resolved)
+    }
+}

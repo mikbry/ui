@@ -632,9 +632,7 @@ impl ItemGroup {
             let list_item = if parent == row {
                 id
             } else {
-                if tree.get(id).is_some_and(|node| node.resolved.hidden) {
-                    super::view::set_visible(tree, parent, false);
-                }
+                tree.set_presentation(parent, mikui_runtime::view_geometry::FollowChildVisibility);
                 parent
             };
             let mut attributes = tree

@@ -158,7 +158,7 @@ fn passive_rows_become_links_and_nested_controls_keep_their_own_actions() {
 #[test]
 fn hidden_link_wrappers_do_not_take_column_space_and_both_descriptions_clamp() {
     use mikui_style::element::LineClamp;
-    let app = Mikui::new().child(
+    let mut app = Mikui::new().child(
         ItemGroup::new()
             .columns(2)
             .item(
@@ -173,7 +173,7 @@ fn hidden_link_wrappers_do_not_take_column_space_and_both_descriptions_clamp() {
     let [visible, hidden] = tree.get(row).unwrap().children[..] else {
         panic!()
     };
-    assert!(tree.get(hidden).unwrap().resolved.hidden);
+    let link = tree.get(hidden).unwrap().children[0];
     let layout = compute_layout(tree, Size::new(320., 320.), &FixtureMeasure);
     assert_eq!(
         layout.get(visible).unwrap().size.width,
@@ -185,6 +185,29 @@ fn hidden_link_wrappers_do_not_take_column_space_and_both_descriptions_clamp() {
         .map(|node| tree.presentation::<LineClamp>(node.id).unwrap().0.get())
         .collect::<Vec<_>>();
     assert_eq!(limits, [2, 2]);
+
+    let tree = app.tree_mut();
+    for (class, width, shown) in [
+        ("hidden sm:block", 320., false),
+        ("hidden sm:block", 800., true),
+        ("sm:hidden", 800., false),
+        ("sm:hidden", 320., true),
+        ("hidden", 800., false),
+        ("", 800., true),
+    ] {
+        tree.set_class(link, class).unwrap();
+        let layout = compute_layout(tree, Size::new(width, 320.), &FixtureMeasure);
+        assert_eq!(layout.get(hidden).is_some(), shown);
+        assert_eq!(layout.get(link).is_some(), shown);
+        let full = layout.get(row).unwrap().size.width;
+        let visible_width = layout.get(visible).unwrap().size.width;
+        if shown {
+            assert_eq!(visible_width, layout.get(hidden).unwrap().size.width);
+            assert!(visible_width <= full / 2.);
+        } else {
+            assert_eq!(visible_width, full);
+        }
+    }
 }
 
 #[test]

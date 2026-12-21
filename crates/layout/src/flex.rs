@@ -1171,6 +1171,8 @@ fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id
     };
     if is_out_of_flow(tree, id)
         || node.resolved.at_viewport(viewport_width).hidden
+        || mikui_runtime::view_geometry::FollowChildVisibility::source(tree, id)
+            .is_some_and(|child| child.at_viewport(viewport_width).hidden)
         || node.class.conversation()
             == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger)
         || node

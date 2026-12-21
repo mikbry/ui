@@ -2048,6 +2048,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
         }
     }
 
+    copy::<mikui_runtime::view_geometry::FollowChildVisibility>(source, id, target, new_id);
     copy::<ViewGeometry>(source, id, target, new_id);
     copy::<ContentInsets>(source, id, target, new_id);
     copy::<CornerRadius>(source, id, target, new_id);

@@ -439,6 +439,9 @@ export function collectSources() {
         }
         if (['demo', 'image', 'link', 'rtl'].includes(id)) {
           rust['Link semantics'] = excerpt('crates/core/src/headless/link.rs');
+          rust['Responsive wrapper'] = excerpt('crates/runtime/src/view_geometry.rs', /^pub struct FollowChildVisibility/, /^}$/);
+          rust['DOM visibility'] = excerpt('crates/web/src/render/view_geometry.rs', /^    if let Some\(child\) = FollowChildVisibility/, /^    }$/);
+          rust['Visibility breakpoints'] = excerpt('crates/web/styles.css', /^  \/\* Structural wrappers/, /^  :where\(\[data-equal-children/, -2);
           rust['DOM hover'] = excerpt('crates/web/styles.css', /^  :where\(a\[data-mikui-hover-fill\]/, /^  }$/);
           rust['Canvas hit projection'] = fn('crates/web/src/canvas/view_input.rs', 'project_hits');
           rust['Retained link'] = fn('crates/core/src/components/view_input.rs', 'link_view');
