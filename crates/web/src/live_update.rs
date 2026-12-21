@@ -101,18 +101,24 @@ fn check_native_control_ancestry(tree: &AppTree, target: NodeId) -> Result<(), D
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
         // Most Custom siblings can project into following Views. Checkboxes
         // and Toast viewports only manage their own elements.
-        if !matches!(
+        // An ordinary scroll viewport keeps one DOM child per tree child.
+        // Windowed collections recycle rows and own their bindings separately.
+        let stable_parent = matches!(
             &node.kind,
             NodeKind::Root
                 | NodeKind::View(mikui_runtime::ViewProps {
                     aspect_ratio: None,
                     ..
                 })
-        ) || node.children.iter().any(|child| {
-            matches!(tree.get(*child).map(|node| &node.kind),
+        ) || matches!(&node.kind, NodeKind::ScrollArea(_))
+            && tree.windowed_rows(id).is_none();
+        if !stable_parent
+            || node.children.iter().any(|child| {
+                matches!(tree.get(*child).map(|node| &node.kind),
                     Some(NodeKind::Custom { type_name, .. })
                         if type_name != "checkbox" && type_name != ToastViewport::TYPE_NAME)
-        }) {
+            })
+        {
             return Err(DomUpdateError::UnsupportedScope(id));
         }
         current = node.parent;
@@ -587,7 +593,8 @@ impl DomMount {
 
     /// Change the label and disabled state of a mounted leaf Button in place.
     ///
-    /// Supports the original native binding under ordinary Root/View ancestry.
+    /// Supports the original native binding under the Root, ordinary Views and
+    /// non-windowed ScrollAreas.
     /// Equal state still validates the binding and returns `false` without
     /// writing the DOM or advancing revisions. The Button keeps its variant,
     /// class, and action. Focus stays on an enabled Button across label changes.
@@ -672,7 +679,8 @@ impl DomMount {
     /// Retained updates and edit listeners share the native input operations
     /// captured at render, bypassing instance and later prototype overrides.
     /// Disabling releases native focus, and re-enabling keeps the original
-    /// editing listeners. Only ordinary Root/View ancestry is supported.
+    /// editing listeners. Ancestors may be the Root, ordinary Views and
+    /// non-windowed ScrollAreas.
     /// Attribute writes are verified before the tree commits.
     /// A rejected write restores identifiable focus when possible, including
     /// through the field's shadow ancestry and other accessible roots. If
@@ -856,8 +864,9 @@ impl DomMount {
     /// Pass its complete Custom props object (e.g. cloned from `tree()`). Only
     /// boolean `checked`, `indeterminate` and `disabled` may differ. The HTML
     /// id, actions, extra props, class and shape retain their original contract.
-    /// This supports ordinary Root/View ancestry. Custom siblings other than
-    /// Checkbox and ToastViewport are treated as potential projections.
+    /// Ancestors may be the Root, ordinary Views and non-windowed ScrollAreas.
+    /// Custom siblings other than Checkbox and ToastViewport are treated as
+    /// potential projections.
     /// Original bindings validate even for equal state.
     ///
     /// An enclosing disabled Field or FieldSet keeps the input disabled.

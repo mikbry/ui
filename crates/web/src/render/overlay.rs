@@ -387,14 +387,33 @@ impl Panel {
         Ok(())
     }
 
-    fn measure_height(&self, layer: &mut Layer) -> Result<(), JsValue> {
+    fn measure_height(&self, tree: &AppTree, layer: &mut Layer) -> Result<(), JsValue> {
         let style = self.element.style();
         style.set_property("width", &format!("{}px", layer.rect.width))?;
-        style.set_property("height", "auto")?;
-        layer.rect.height = layer
-            .rect
-            .height
-            .min(self.element.get_bounding_client_rect().height() as f32);
+        // Expanding a constrained scroll viewport to measure its contents
+        // clamps its scroll offset back to zero. A frameless viewport with
+        // one body can report that body's height without expanding at all.
+        let body = tree.get(layer.panel).and_then(|node| {
+            let [id] = node.children.as_slice() else {
+                return None;
+            };
+            tree.presentation::<mikui_runtime::view_geometry::Frameless>(*id)?;
+            let [_] = tree.get(*id)?.children.as_slice() else {
+                return None;
+            };
+            let viewport = self.element.first_element_child()?;
+            let body = viewport.first_element_child()?;
+            Some((viewport, body))
+        });
+        let height = if let Some((viewport, body)) = body {
+            let panel_height = self.element.get_bounding_client_rect().height();
+            let viewport_height = viewport.get_bounding_client_rect().height();
+            body.get_bounding_client_rect().height() + (panel_height - viewport_height).max(0.0)
+        } else {
+            style.set_property("height", "auto")?;
+            self.element.get_bounding_client_rect().height()
+        };
+        layer.rect.height = layer.rect.height.min(height as f32);
         Ok(())
     }
 
@@ -1068,20 +1087,20 @@ impl Mount {
             if let Ok(tree) = self.owner.try_borrow() {
                 if overlay::anchored(&tree, layer.panel) {
                     let requested = layer.rect;
-                    if auto_height {
-                        panel.measure_height(&mut layer)?;
-                    }
                     let frame = viewport(&self.router.document);
                     if let Some(anchor) = visible_anchor(panel.trigger.as_ref(), frame) {
-                        overlay::place(&tree, &mut layer, frame, anchor);
-                        if auto_height && layer.rect.width < requested.width {
-                            // Side placement can narrow the panel. Measure the
-                            // wrapped content before recomputing its alignment.
-                            layer.rect.height = requested.height;
-                            panel.measure_height(&mut layer)?;
-                            layer.rect.width = requested.width;
+                        if auto_height {
+                            // Determine the available width before measuring.
+                            // Widening a scrolling panel temporarily also
+                            // changes wrapping and can clamp its scroll offset.
                             overlay::place(&tree, &mut layer, frame, anchor);
+                            layer.rect.height = requested.height;
+                            panel.measure_height(&tree, &mut layer)?;
+                            layer.rect.width = requested.width;
                         }
+                        overlay::place(&tree, &mut layer, frame, anchor);
+                    } else if auto_height {
+                        panel.measure_height(&tree, &mut layer)?;
                     }
                 }
                 panel.set_layer(&tree, layer)?;

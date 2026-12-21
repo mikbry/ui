@@ -63,6 +63,60 @@ fn mount_retained_preview(card: HoverCard) -> (mikui_web::DomMount, web_sys::Htm
     (mount, host)
 }
 
+#[wasm_bindgen_test]
+async fn retained_controls_in_a_scrollable_preview_update_before_and_after_open() {
+    use mikui_core::components::TextField;
+    use mikui_runtime::NodeKind;
+
+    let (mount, host) = mount_retained_preview(
+        HoverCard::with_trigger(Button::new("Profile"))
+            .open_delay(Duration::ZERO)
+            .child(TextField::new("Initial"))
+            .child(Button::new("Apply")),
+    );
+    let (button, field) = {
+        let tree = mount.tree();
+        let button = tree
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Button(props) if props.label == "Apply"))
+            .unwrap()
+            .id;
+        let field = tree
+            .nodes()
+            .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+            .unwrap()
+            .id;
+        (button, field)
+    };
+    assert!(mount.set_button_state(button, "Saved", false).unwrap());
+    assert!(mount
+        .set_text_field_state(field, "Before", "", false)
+        .unwrap());
+    let trigger = preview_element(&mount, "[data-slot=hover-card-trigger]");
+    mouse_boundary(&trigger, "pointerenter");
+    sleep_ms(70).await;
+    let panel = preview_element(&mount, "[data-slot=hover-card-content]");
+    assert!(panel.matches(":popover-open").unwrap());
+    let action = panel.query_selector("button").unwrap().unwrap();
+    let input = panel
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlInputElement>()
+        .unwrap();
+    assert_eq!(action.text_content().as_deref(), Some("Saved"));
+    assert_eq!(input.value(), "Before");
+    assert!(mount.set_button_state(button, "Updated", true).unwrap());
+    assert!(mount
+        .set_text_field_state(field, "After", "", false)
+        .unwrap());
+    assert_eq!(action.text_content().as_deref(), Some("Updated"));
+    assert!(action.has_attribute("disabled"));
+    assert_eq!(input.value(), "After");
+    drop(mount);
+    host.remove();
+}
+
 fn mount_rich_preview() -> (mikui_web::DomMount, web_sys::HtmlElement) {
     mount_retained_preview(
         HoverCard::with_trigger(Button::new("Product"))
