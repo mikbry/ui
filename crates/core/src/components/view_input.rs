@@ -20,6 +20,9 @@ pub struct ViewInput {
     pub swipe_surface: Option<NodeId>,
     pub outputs: Vec<NodeId>,
     pub interval: Option<Duration>,
+    // A newly mounted view needs an initial projection even if the host
+    // viewport has not changed since its previous frame.
+    pub(crate) projected_width: Option<f32>,
     pub(crate) handle: fn(&mut AppTree, NodeId, ViewEvent<'_>, f32) -> bool,
 }
 
@@ -29,6 +32,7 @@ impl PartialEq for ViewInput {
             && self.swipe_surface == other.swipe_surface
             && self.outputs == other.outputs
             && self.interval == other.interval
+            && self.projected_width == other.projected_width
             && std::ptr::fn_addr_eq(self.handle, other.handle)
     }
 }
@@ -38,7 +42,10 @@ impl ViewInput {
     pub fn resize_all(tree: &mut AppTree, width: f32) {
         let roots = tree
             .nodes()
-            .filter_map(|node| tree.binding::<Self>(node.id).map(|_| node.id))
+            .filter_map(|node| {
+                let input = tree.binding::<Self>(node.id)?;
+                (input.projected_width != Some(width)).then_some(node.id)
+            })
             .collect::<Vec<_>>();
         for root in roots {
             Self::dispatch(tree, root, ViewEvent::Resize, width);
@@ -50,6 +57,14 @@ impl ViewInput {
             return false;
         };
         let handle = input.handle;
+        if matches!(event, ViewEvent::Resize) {
+            if input.projected_width == Some(width) {
+                return false;
+            }
+            let mut projected = input.clone();
+            projected.projected_width = Some(width);
+            tree.set_binding(root, projected);
+        }
         handle(tree, root, event, width)
     }
 

@@ -203,6 +203,7 @@ impl LowerToTree for Carousel {
                 swipe_surface: Some(track),
                 interval: autoplay_delay(tree, root),
                 outputs,
+                projected_width: None,
                 handle: input,
             },
         );

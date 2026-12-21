@@ -14209,7 +14209,7 @@ mod tests {
         };
         let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
         app.resize_scene_viewport(Size::new(1200., 600.));
-        let slides = {
+        let (slides, next) = {
             let mut core = app.core().unwrap().borrow_mut();
             let tree = core.tree_mut();
             let parent = tree.root();
@@ -14217,14 +14217,16 @@ mod tests {
                 .visible(1, 3)
                 .slide(Text::new("A"))
                 .slide(Text::new("B"))
-                .slide(Text::new("C"));
+                .slide(Text::new("C"))
+                .slide(Text::new("D"));
             let root = LoweringRegistry::with_defaults()
                 .lower_boxed(Box::new(carousel), tree, parent)
                 .unwrap();
-            tree.get(parts(tree, root).unwrap().track)
-                .unwrap()
-                .children
-                .clone()
+            let controls = parts(tree, root).unwrap();
+            (
+                tree.get(controls.track).unwrap().children.clone(),
+                controls.next,
+            )
         };
         assert!(app.update_frame());
         assert_eq!(
@@ -14235,6 +14237,18 @@ mod tests {
             3
         );
         assert!(!app.update_frame(), "viewport projection must settle");
+        let core = app.core().unwrap().clone();
+        assert!(core
+            .borrow_mut()
+            .tree_mut()
+            .set_button_state(next, "Next", true));
+        assert!(app.update_frame());
+        assert!(
+            matches!(&core.borrow().tree().get(next).unwrap().kind,
+                mikui_runtime::NodeKind::Button(button) if button.disabled
+            ),
+            "an unrelated rebuild must not replay the resize handler"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
