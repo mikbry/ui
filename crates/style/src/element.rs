@@ -23,6 +23,10 @@ pub struct Surface {
     pub stroke: Option<(Paint, f32)>,
 }
 
+/// A corner radius override that keeps the element's existing fill and stroke.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CornerRadius(pub f32);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextRun {
     pub text: String,

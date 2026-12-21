@@ -1958,6 +1958,37 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             .measure_custom(type_name, props, style, max_width_px)
     }
 
+    fn measure_text_content_height(
+        &self,
+        tree: &AppTree,
+        node: &mikui_runtime::Node,
+        viewport_width: f32,
+        _width: f32,
+    ) -> Option<f32> {
+        let NodeKind::Custom { props, .. } = &node.kind else {
+            return None;
+        };
+        let style = input_group::area_style(
+            tree,
+            node,
+            self.leaf.theme,
+            viewport_width,
+            self.leaf.theme.input(false),
+        );
+        let leading = style
+            .text_style
+            .line_height_px
+            .max(style.text_style.font_size_px);
+        let value = props["value"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .or_else(|| props["placeholder"].as_str())
+            .unwrap_or_default();
+        // The retained editor paints and positions its caret on logical lines.
+        let lines = value.split('\n').count() as f32;
+        Some(lines * leading + style.padding.top + style.padding.bottom)
+    }
+
     fn is_overlay(&self, type_name: &str, props: &serde_json::Value) -> bool {
         self.leaf.is_overlay(type_name, props)
     }
@@ -4113,7 +4144,7 @@ fn walk_node_dispatch(
                 layout.text_measure,
                 rect.unwrap_or_else(fallback_rect),
                 layouts,
-                button_group::Edges::for_button(tree, node, layout.geometry),
+                button_group::Edges::for_control(tree, node, layout.geometry),
                 node.parent
                     .and_then(|p| layout.geometry.get(p))
                     .map(layout_rect_to_wgpu),
@@ -4140,6 +4171,7 @@ fn walk_node_dispatch(
                     .preedit
                     .as_ref()
                     .filter(|preedit| preedit.node == node.id),
+                button_group::Edges::for_control(tree, node, layout.geometry),
                 ctx,
                 rect.unwrap_or_else(fallback_rect),
                 layouts,
@@ -7065,11 +7097,13 @@ pub(crate) fn resolve_text_field_placeholder_color(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_text_field(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     field: &mikui_runtime::TextFieldProps,
     preedit: Option<&PreeditPaint<'_>>,
+    edges: button_group::Edges,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
@@ -7149,7 +7183,8 @@ fn render_text_field(
     if grouped {
         ctx.scene.push_clip(rect);
     }
-    let text_rect = crate::components::text_field_editable(
+    let radii = edges.radii(paint_style.corner_radius);
+    let text_rect = crate::components::text_field_with_edges(
         ctx.scene,
         rect,
         state,
@@ -7157,6 +7192,7 @@ fn render_text_field(
         ctx.text_system,
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         show_caret,
+        (edges.chrome(rect, paint_style.stroke_width), radii),
     );
 
     // #480: a focused field additively halos its own edge, the same shape
@@ -7177,13 +7213,7 @@ fn render_text_field(
     // scaled by `focus_ring_fade_delta` so the halo fades in (#457).
     // The border switches immediately, matching the pinned Input (#461).
     if focused && mikui_core::components::input_group::slot_parent(tree, node).is_none() {
-        input_group::editor_ring(
-            ctx,
-            rect,
-            style.corner_radius,
-            field.invalid,
-            focus_ring_fade_delta,
-        );
+        input_group::editor_ring(ctx, rect, radii, field.invalid, focus_ring_fade_delta);
     }
 
     // The placeholder is never part of `TextEditState` (#185's logical
@@ -7219,7 +7249,7 @@ fn render_text_field(
         // disabled/action-less `Button` hit already produces.
         action: None,
         disabled: field.disabled,
-        corner_radii: CornerRadii::all(paint_style.corner_radius),
+        corner_radii: radii,
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,
@@ -10691,6 +10721,53 @@ mod tests {
             .expect("label is inside a clip");
         assert!(clip.origin.x >= button.rect.origin.x - 1e-3);
         assert!(clip.width_end() <= button.rect.width_end() + 1e-3);
+    }
+
+    #[test]
+    fn autosized_group_editor_grows_with_edits_and_moves_the_footer() {
+        use mikui_core::components::{textarea, Button, InputGroup, InputGroupAlign, Textarea};
+        use mikui_core::headless::TextareaEditState;
+
+        let mut core = CoreMikui::new().child(
+            InputGroup::textarea(Textarea::new("").autosize(true))
+                .class("w-80")
+                .action(InputGroupAlign::BlockEnd, Button::new("Submit")),
+        );
+        let editor = core.tree().nodes().find(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea")
+        }).unwrap().id;
+        let footer = core
+            .tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Button(_)))
+            .unwrap()
+            .id;
+        let viewport = Size::new(390.0, 800.0);
+        let frame = |out: &WalkOutput, id| {
+            out.layouts
+                .iter()
+                .find(|frame| frame.node == id)
+                .unwrap()
+                .rect
+        };
+        let initial = walk_with_viewport(&core, viewport);
+        assert_eq!(frame(&initial, editor).size.height, 64.0);
+        let value = "one\ntwo\nthree\nfour\nfive";
+        textarea::edit(core.tree_mut(), editor, |state| {
+            *state = TextareaEditState::from_parts(value, value.len(), None)
+        });
+        let expanded = walk_with_viewport(&core, viewport);
+        assert_eq!(frame(&expanded, editor).size.height, 5.0 * 24.0 + 24.0);
+        assert_eq!(
+            frame(&expanded, footer).origin.y - frame(&initial, footer).origin.y,
+            80.0
+        );
+        textarea::edit(core.tree_mut(), editor, |state| {
+            *state = TextareaEditState::from_parts("", 0, None)
+        });
+        let shrunk = walk_with_viewport(&core, viewport);
+        assert_eq!(frame(&shrunk, editor), frame(&initial, editor));
+        assert_eq!(frame(&shrunk, footer), frame(&initial, footer));
     }
 
     /// Rendered rows, not just the outer box: every configured row, and the

@@ -237,3 +237,26 @@ test('Empty uses production composition and only the reference frame supplies pr
     }
   }
 });
+
+test('Input and Input Group expose the editors, recipes and behavior behind every sample', () => {
+  const {sources,examples} = collectSources();
+  for (const component of ['input','input-group']) {
+    const path = './src/viewer_' + component.replaceAll('-', '_') + '.rs';
+    const sample = readFileSync(new URL(path, import.meta.url), 'utf8');
+    assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
+    for (const {id} of readJson('./viewer-' + component + '-rows.json')) {
+      const {rust,ref} = examples[component + '/' + id];
+      assert.ok(sources[ref.Example].path.endsWith('/' + component + '-' + id + '.tsx'));
+      assert.ok(sources[rust.Example].path.endsWith(path.slice(1)));
+      assert.ok(rust['Text field API'] && rust['WebGPU editor'] && rust['DOM editor']);
+      if (component === 'input-group' || id === 'input-group') {
+        assert.ok(rust['Group recipe'] && rust['Input Group'] && rust['Graphics group'] && ref.Group);
+      }
+    }
+  }
+  const {rust,ref} = examples['input-group/button'];
+  assert.match(sources[rust['Headless feedback']].code, /confirm_copy/);
+  assert.match(sources[ref.Clipboard].code, /writeText/);
+  assert.match(sources[examples['input/file'].rust['Canvas file picker']].code,/HtmlInputElement/);
+  assert.match(sources[examples['input/form'].rust['Implicit submission']].code,/form::implicit/);
+});

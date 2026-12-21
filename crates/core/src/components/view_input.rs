@@ -2,7 +2,7 @@
 //! The platform supplies events and the viewport width. Core chooses which
 //! events it consumes and which elements need to be updated.
 
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
@@ -62,6 +62,16 @@ impl PartialEq for ViewInput {
 }
 
 impl ViewInput {
+    fn is_disabled(tree: &AppTree, root: NodeId) -> bool {
+        tree.presentation::<ElementAttributes>(root)
+            .is_some_and(|attributes| {
+                attributes
+                    .0
+                    .iter()
+                    .any(|(name, value)| *name == "aria-disabled" && value == "true")
+            })
+    }
+
     pub fn interactive(tree: &AppTree, target: NodeId) -> bool {
         if super::overlay::routed(tree, target)
             && matches!(
@@ -115,7 +125,7 @@ impl ViewInput {
     }
 
     pub fn dispatch(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> bool {
-        if tree.inherits_disabled(root) {
+        if tree.inherits_disabled(root) || Self::is_disabled(tree, root) {
             return false;
         }
         let Some(input) = tree.binding::<Self>(root) else {
@@ -145,7 +155,7 @@ impl ViewInput {
                 if (swipe && input.swipe_surface == Some(target))
                     || (!swipe && input.controls.contains(&target))
                 {
-                    return Some(id);
+                    return (!Self::is_disabled(tree, id)).then_some(id);
                 }
             }
             current = tree.get(id)?.parent;

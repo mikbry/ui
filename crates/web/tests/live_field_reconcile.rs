@@ -127,7 +127,7 @@ fn removing_a_field_error_keeps_the_help_reference_and_drops_the_error() {
         .query_selector(&format!("[id={error}]"))
         .unwrap()
         .is_none());
-    assert_eq!(describedby(&input), [help.clone()]);
+    assert_eq!(describedby(&input), std::slice::from_ref(&help));
     for id in describedby(&input) {
         assert!(
             mount

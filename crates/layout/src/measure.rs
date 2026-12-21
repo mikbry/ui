@@ -150,6 +150,18 @@ pub trait LeafMeasure {
         Measured::default()
     }
 
+    /// Intrinsic block height of a text editor, including its insets. Only
+    /// nodes opting into content-based sizing use this callback.
+    fn measure_text_content_height(
+        &self,
+        _tree: &mikui_runtime::AppTree,
+        _node: &mikui_runtime::Node,
+        _viewport_width: f32,
+        _width: f32,
+    ) -> Option<f32> {
+        None
+    }
+
     /// Opt a custom node into ordinary flex layout for its children.
     /// The returned insets are finite, nonnegative logical pixels added to
     /// the node's class padding on each edge.

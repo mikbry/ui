@@ -1,5 +1,5 @@
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, ViewGeometry},
+    view_geometry::{ElementAttributes, TextContentHeight, ViewGeometry},
     AppTree, NodeId,
 };
 use wasm_bindgen::JsValue;
@@ -10,6 +10,17 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     if let Some(attributes) = tree.presentation::<ElementAttributes>(id) {
         for (name, value) in &attributes.0 {
             element.set_attribute(name, value)?;
+        }
+    }
+    if let Some(sizing) = tree.presentation::<TextContentHeight>(id) {
+        let explicit = tree
+            .get(id)
+            .is_some_and(|node| mikui_layout::explicit_height_px(&node.resolved).is_some());
+        if !explicit {
+            let style = super::table_element_style(element)?;
+            style.set_property("field-sizing", "content")?;
+            style.set_property("min-height", &format!("{}px", sizing.minimum))?;
+            style.set_property("box-sizing", "border-box")?;
         }
     }
     if tree

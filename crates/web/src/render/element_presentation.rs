@@ -1,4 +1,6 @@
-use mikui_core::components::element_command::{self, Animation, ButtonState, Effect};
+use mikui_core::components::element_command::{
+    self, Animation, ButtonState, CopyRequest, CopyState, Effect,
+};
 use mikui_core::platform::PlatformHost;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_style::element::{Paint, PreformattedText, Surface, TextRun};
@@ -168,13 +170,17 @@ fn append_run(document: &Document, parent: &Element, run: &TextRun) -> Result<()
     Ok(())
 }
 
-pub(crate) fn platform_effect(effect: Effect) -> Option<Animation> {
+pub(crate) fn platform_effect(
+    effect: Effect,
+    confirm_clipboard: impl FnOnce(String, CopyRequest),
+) -> Option<Animation> {
     match effect {
         Effect::None => {}
         Effect::Animate(animation) => return Some(animation),
         Effect::Copy(text) => {
             let _ = crate::platform::WebPlatformHost::new().copy_to_clipboard(&text);
         }
+        Effect::CopyWithFeedback { text, request } => confirm_clipboard(text, request),
         Effect::Download { name, text } => {
             let document = crate::utils::document();
             let link = document.create_element("a").ok()?;
@@ -186,6 +192,14 @@ pub(crate) fn platform_effect(effect: Effect) -> Option<Animation> {
         }
     }
     None
+}
+
+pub(crate) fn expire_copy_later(expire: impl FnOnce() + 'static) {
+    let callback = Closure::once_into_js(expire);
+    let _ = crate::utils::window().set_timeout_with_callback_and_timeout_and_arguments_0(
+        callback.unchecked_ref(),
+        element_command::COPY_FEEDBACK_MS,
+    );
 }
 
 pub(super) fn button_state(
@@ -203,7 +217,95 @@ pub(super) fn button_state(
             el.set_attribute("aria-pressed", &pressed.to_string())?;
         }
     }
+    if let Some(state) = tree.presentation::<CopyState>(id) {
+        el.set_attribute("data-copied", &state.copied.to_string())?;
+    }
     Ok(())
+}
+
+fn refresh_button_feedback(
+    button: &Element,
+    tree: &AppTree,
+    id: NodeId,
+    mount: usize,
+) -> Result<(), JsValue> {
+    use mikui_runtime::ButtonIconPosition;
+
+    button_state(button, tree, id, mount)?;
+    let Some(position) = element_command::feedback_icon_position(tree, id) else {
+        return Ok(());
+    };
+    let side = match position {
+        ButtonIconPosition::Start => "inline-start",
+        ButtonIconPosition::End => "inline-end",
+    };
+    let Some(old) = button.query_selector(&format!(":scope > [data-icon='{side}']"))? else {
+        return Ok(());
+    };
+    let Some(NodeKind::Button(props)) = tree.get(id).map(|node| &node.kind) else {
+        return Ok(());
+    };
+    let Some(details) = &props.details else {
+        return Ok(());
+    };
+    let Some(document) = button.owner_document() else {
+        return Ok(());
+    };
+    let size = mikui_style::button::sized(
+        details.size.map(mikui_runtime::ButtonSize::as_str),
+        details.has_adornments(),
+    )
+    .map_or(0, |metrics| metrics.icon);
+    let staged = document.create_element("span")?;
+    super::add_button_adornment(&document, &staged, details, position, size)?;
+    if let Some(new) = staged.first_element_child() {
+        button.replace_child(&new, &old)?;
+    }
+    Ok(())
+}
+
+fn copy_button_feedback(
+    tree: &Rc<RefCell<AppTree>>,
+    button: &Element,
+    text: &str,
+    request: CopyRequest,
+) {
+    let tree = Rc::downgrade(tree);
+    let button = button.clone();
+    crate::platform::WebPlatformHost::new().copy_to_clipboard_then(
+        text,
+        Box::new(move |result| {
+            let Some(owner) = tree.upgrade() else { return };
+            if result.is_err()
+                || !button.is_connected()
+                || !owner
+                    .try_borrow_mut()
+                    .is_ok_and(|mut tree| element_command::confirm_copy(&mut tree, request))
+            {
+                return;
+            }
+            let mount = Rc::as_ptr(&owner) as usize;
+            if let Err(error) =
+                refresh_button_feedback(&button, &owner.borrow(), request.button, mount)
+            {
+                web_sys::console::error_1(&error);
+            }
+            expire_copy_later(move || {
+                let Some(owner) = tree.upgrade() else { return };
+                if owner
+                    .try_borrow_mut()
+                    .is_ok_and(|mut tree| element_command::expire_copy(&mut tree, request))
+                    && button.is_connected()
+                {
+                    if let Err(error) =
+                        refresh_button_feedback(&button, &owner.borrow(), request.button, mount)
+                    {
+                        web_sys::console::error_1(&error);
+                    }
+                }
+            });
+        }),
+    );
 }
 
 pub(super) fn dispatch(
@@ -221,7 +323,7 @@ pub(super) fn dispatch(
             refresh(&tree.borrow(), scope, target, mount)?;
         }
         let tree = tree.borrow();
-        button_state(button, &tree, id, mount)?;
+        refresh_button_feedback(button, &tree, id, mount)?;
         if tree
             .presentation::<ButtonState>(id)
             .is_some_and(|state| state.expanded.is_some())
@@ -231,7 +333,10 @@ pub(super) fn dispatch(
             }
         }
     }
-    if let (Some(animation), Some(scope)) = (platform_effect(result.effect), scope) {
+    let animation = platform_effect(result.effect, |text, request| {
+        copy_button_feedback(&tree, button, &text, request);
+    });
+    if let (Some(animation), Some(scope)) = (animation, scope) {
         animate(tree, scope, animation);
     }
     Ok(())

@@ -56,9 +56,11 @@ pub mod element;
 pub mod empty;
 pub mod field;
 pub mod hover_card;
+pub mod input_group;
 mod material;
 pub mod recipe;
 pub mod slider;
+pub mod textarea;
 mod tokens;
 
 pub use card::{card, CardRecipe, ShadowLayer};

@@ -1,3 +1,5 @@
+pub mod feedback;
+
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::State;

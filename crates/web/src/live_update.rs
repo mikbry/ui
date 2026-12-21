@@ -1524,7 +1524,10 @@ impl DomBindings {
             .nodes
             .get(&id)
             .and_then(|element| element.dyn_ref::<HtmlButtonElement>())
-            .filter(|button| button.type_() == "button" && button.disabled() == props.disabled)
+            .filter(|button| {
+                button.type_() == crate::render::button_type(tree, id)
+                    && button.disabled() == props.disabled
+            })
             .ok_or(DomUpdateError::StaleBinding(id))?;
         check_plain_payload(button, &props.label, id)?;
         self.check_native_control_path(tree, id)?;

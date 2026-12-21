@@ -6,7 +6,7 @@ use mikui_runtime::{
 
 pub use mikui_runtime::{ButtonIconPosition, ButtonSize};
 
-use super::{Avatar, Component, LowerToTree, LoweringRegistry};
+use super::{element_command, Avatar, Component, LowerToTree, LoweringRegistry};
 
 /// Cross-platform `Button` component.
 pub struct Button {
@@ -16,6 +16,9 @@ pub struct Button {
     variant: ButtonVariant,
     on_press: Option<Rc<dyn Fn()>>,
     disabled: bool,
+    submit: bool,
+    command: Option<element_command::ButtonCommand>,
+    feedback_icon: Option<(ButtonIconPosition, mikui_runtime::IconDocument)>,
     details: Option<Box<ButtonDetails>>,
 }
 
@@ -28,6 +31,9 @@ impl Button {
             variant: ButtonVariant::Primary,
             on_press: None,
             disabled: false,
+            submit: false,
+            command: None,
+            feedback_icon: None,
             details: None,
         }
     }
@@ -159,6 +165,35 @@ impl Button {
         self
     }
 
+    /// Make this the submit control for an enclosing [Form](super::Form).
+    /// A link retains navigation semantics.
+    pub fn submit(mut self) -> Self {
+        self.submit = true;
+        self
+    }
+
+    /// Request a platform clipboard write when the button is activated.
+    pub fn copy_text(mut self, text: impl Into<String>) -> Self {
+        self.command = Some(element_command::ButtonCommand::Copy(text.into()));
+        self
+    }
+
+    /// Toggle a persistent pressed state on each activation.
+    pub fn toggle_pressed(mut self, pressed: bool) -> Self {
+        self.command = Some(element_command::ButtonCommand::Toggle(pressed));
+        self
+    }
+
+    /// Replace the configured icon while pressed or after a successful copy.
+    pub fn feedback_icon(
+        mut self,
+        position: ButtonIconPosition,
+        document: mikui_vector::Document,
+    ) -> Self {
+        self.feedback_icon = Some((position, document.into()));
+        self
+    }
+
     pub fn content(&self) -> &str {
         &self.content
     }
@@ -208,19 +243,27 @@ impl LowerToTree for Button {
         let disabled = self.is_disabled();
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        let action_id: Option<ActionId> = on_press.map(|handler| {
-            // Wrap the v0.4.1-style `Fn()` into the runtime's
-            // `FnMut(&mut RuntimeCtx)` shape. Every action marks the tree
-            // dirty + emits RequestRedraw — that's the contract from the
-            // issue's §7. Renderers observe the signal on the next frame.
-            tree.actions_mut().register_local(move |ctx| {
-                handler();
-                ctx.mark_dirty();
-            })
-        });
+        let submit = self.submit && !self.has_href();
+        let command = self.command.take().filter(|_| !self.has_href());
+        let action_id: Option<ActionId> =
+            (submit || on_press.is_some() || command.is_some()).then(|| {
+                // Wrap the v0.4.1-style `Fn()` into the runtime's
+                // `FnMut(&mut RuntimeCtx)` shape. Every action marks the tree
+                // dirty + emits RequestRedraw — that's the contract from the
+                // issue's §7. Renderers observe the signal on the next frame.
+                tree.actions_mut().register_local(move |ctx| {
+                    if let Some(handler) = &on_press {
+                        handler();
+                    }
+                    ctx.mark_dirty();
+                })
+            });
         let id = tree.push_button_with_disabled_unchecked(
             parent, content, variant, style, action_id, disabled,
         );
+        if submit {
+            tree.set_binding(id, crate::headless::form::Role::Submit);
+        }
         if let Some(details) = self.details.take() {
             let NodeKind::Button(props) = &mut tree.get_mut(id).unwrap().kind else {
                 unreachable!("push_button creates a Button");
@@ -233,6 +276,9 @@ impl LowerToTree for Button {
                 return Err(error);
             }
         }
+        if let Some(command) = command {
+            element_command::bind_button(tree, id, command, self.feedback_icon.take());
+        }
         Ok(id)
     }
 }
@@ -240,9 +286,70 @@ impl LowerToTree for Button {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::Mikui;
+    use crate::components::{icon::glyph, Mikui};
     use mikui_runtime::NodeKind;
     use std::cell::Cell;
+
+    #[test]
+    fn toggle_command_projects_button_semantics_and_the_feedback_icon() {
+        use element_command::{dispatch, ButtonState};
+        let idle: mikui_runtime::IconDocument = glyph::chevron_document(false).into();
+        let active: mikui_runtime::IconDocument = glyph::check_document().into();
+        let mut app = Mikui::new().child(
+            Button::new("Favorite")
+                .icon(ButtonIconPosition::Start, idle.document().clone())
+                .feedback_icon(ButtonIconPosition::Start, active.document().clone())
+                .toggle_pressed(false),
+        );
+        let tree = app.tree_mut();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        for (pressed, icon) in [(true, active), (false, idle)] {
+            assert_eq!(dispatch(tree, id).unwrap().changed, Some(id));
+            assert_eq!(
+                tree.presentation::<ButtonState>(id).unwrap().pressed,
+                Some(pressed)
+            );
+            let NodeKind::Button(props) = &tree.get(id).unwrap().kind else {
+                unreachable!()
+            };
+            assert_eq!(
+                props.details.as_ref().unwrap().leading_icon.as_ref(),
+                Some(&icon)
+            );
+        }
+        tree.set_button_state(id, "Favorite", true);
+        assert!(dispatch(tree, id).is_none());
+    }
+
+    #[test]
+    fn copy_feedback_expires_without_accepting_stale_requests() {
+        use element_command::{confirm_copy, dispatch, expire_copy, CopyState, Effect};
+        let mut app = Mikui::new().child(Button::new("Copy").copy_text("example"));
+        let tree = app.tree_mut();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        let request = |tree: &mut AppTree| {
+            let Effect::CopyWithFeedback { text, request } = dispatch(tree, id).unwrap().effect
+            else {
+                panic!("expected clipboard effect")
+            };
+            assert_eq!(text, "example");
+            request
+        };
+        let first = request(tree);
+        let second = request(tree);
+        assert!(!tree.presentation::<CopyState>(id).unwrap().copied);
+        assert!(!confirm_copy(tree, first));
+        assert!(confirm_copy(tree, second));
+        assert!(tree.presentation::<CopyState>(id).unwrap().copied);
+        let third = request(tree);
+        assert!(confirm_copy(tree, third));
+        assert!(!expire_copy(tree, second));
+        assert!(tree.presentation::<CopyState>(id).unwrap().copied);
+        assert!(expire_copy(tree, third));
+        assert!(!tree.presentation::<CopyState>(id).unwrap().copied);
+        tree.remove_node(id).unwrap();
+        assert!(!confirm_copy(tree, third));
+    }
 
     #[test]
     fn button_on_press_registers_an_action_that_marks_dirty() {

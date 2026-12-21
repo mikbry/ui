@@ -413,7 +413,7 @@
 
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
-        if (['button', 'spinner', 'attachment', 'badge'].includes(component)) {
+        if (['button', 'spinner', 'attachment', 'badge', 'input-group'].includes(component)) {
           const { animateSpinners } = await import('./viewer-pane.mjs');
           await animateSpinners(canvas, component, set_spinner_rotation);
         }

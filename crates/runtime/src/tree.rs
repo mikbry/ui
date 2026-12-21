@@ -413,6 +413,11 @@ pub enum TextFieldKind {
     Email,
     Password,
     Time,
+    Search,
+    Url,
+    Tel,
+    /// Selection is owned by a platform picker. Hosts must never assign a file path.
+    File,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

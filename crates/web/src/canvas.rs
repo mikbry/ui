@@ -170,7 +170,9 @@ mod calendar;
 mod combobox;
 #[path = "canvas/dropdown.rs"]
 mod dropdown;
+mod editor_semantics;
 mod element_presentation;
+mod file_input;
 #[path = "canvas_links.rs"]
 mod links;
 mod overlay;
@@ -251,6 +253,7 @@ type AnimationFrameClosureCell = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 /// through a [`CanvasHandle`].
 struct CanvasApp {
     canvas: HtmlCanvasElement,
+    editor_semantics: editor_semantics::EditorSemantics,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -301,6 +304,7 @@ struct CanvasApp {
     current_cursor: Option<PointerCursor>,
     hit_tests: Vec<HitTestEntry>,
     links: links::CanvasLinks,
+    files: file_input::CanvasFiles,
     scroll_offsets: HashMap<NodeId, f32>,
     text_offsets: HashMap<NodeId, [f32; 2]>,
     scroll_areas: Vec<(NodeId, Rect)>,
@@ -1331,6 +1335,8 @@ impl CanvasApp {
         self.confirm_dialog
             .render_for_blend_space(&mut scene, &self.theme, blend_space, None);
         self.sync_native_links(viewport);
+        self.sync_native_files(viewport);
+        self.sync_editor_semantics();
         Some((scene, mode))
     }
 
@@ -2639,6 +2645,13 @@ impl CanvasApp {
     /// mid-click on the hidden half of the blink cycle and stay invisible
     /// — mirrors native `WgpuApp::begin_text_field_drag`'s identical fix.
     fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
+        if armed
+            .and_then(|id| self.core.tree().get(id))
+            .and_then(file_input::props)
+            .is_some()
+        {
+            return None;
+        }
         let (node_id, value, caret) = text_field_caret_hit(
             self.core.tree(),
             &self.hit_tests,
@@ -2797,6 +2810,13 @@ impl CanvasApp {
     /// a double-click within an already-focused field never changes
     /// focus either.
     fn select_word_at_text_field_click(&mut self, armed: Option<NodeId>, x: f32) -> Option<NodeId> {
+        if armed
+            .and_then(|id| self.core.tree().get(id))
+            .and_then(file_input::props)
+            .is_some()
+        {
+            return None;
+        }
         let (node_id, value, at) = text_field_word_click_hit(
             self.core.tree(),
             &self.hit_tests,
@@ -2839,7 +2859,11 @@ impl CanvasApp {
     fn select_all_at_text_field_click(&mut self, armed: Option<NodeId>) -> Option<NodeId> {
         let node_id = armed?;
         let value = match self.core.tree().get(node_id).map(|node| &node.kind) {
-            Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
+            Some(NodeKind::TextField(field))
+                if !field.disabled && field.kind != mikui_runtime::TextFieldKind::File =>
+            {
+                field.value.clone()
+            }
             _ => return None,
         };
         let anchor = (!value.is_empty()).then_some(0);
@@ -3276,6 +3300,34 @@ impl CanvasApp {
                 self.rebuild_and_render();
             }
             return None;
+        }
+
+        if key == Key::Enter
+            && !event.ctrl_key()
+            && !event.meta_key()
+            && !event.alt_key()
+            && !event.is_composing()
+        {
+            let tree = self.core.tree();
+            if let Some(submitter) = tree
+                .focused_text_field()
+                .and_then(|id| mikui_core::headless::form::implicit(tree, id))
+                .filter(|&id| self.overlay_node_allowed(id))
+            {
+                event.prevent_default();
+                if !event.repeat() {
+                    if let Some(NodeKind::Button(props)) =
+                        tree.get(submitter).map(|node| &node.kind)
+                    {
+                        if let Some(action) = props.on_press {
+                            self.fire_action_id(action);
+                        }
+                    }
+                    self.element_command(submitter);
+                    self.rebuild_and_render();
+                }
+                return None;
+            }
         }
 
         if key == Key::Tab {
@@ -3779,6 +3831,7 @@ impl CanvasApp {
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
         self.finish_view_drag(true);
+        self.editor_semantics.clear();
         // #385: mirrors `InputRouter::route`'s own `WindowEvent::Focused(false)`
         // arm — cancels any gesture `confirm_dialog` has armed against its
         // own OK/Cancel, same reasoning `route_focus_lost`'s own doc gives
@@ -5304,7 +5357,7 @@ fn clicked_keyboard_focus(tree: &AppTree, clicked: Option<NodeId>) -> Option<Nod
 fn sync_text_field_focus_for_tab(tree: &mut AppTree, new_focus: NodeId) -> bool {
     let new_focuses_text_editing = matches!(
         tree.get(new_focus).map(|n| &n.kind),
-        Some(NodeKind::TextField(f)) if !f.disabled
+        Some(NodeKind::TextField(f)) if !f.disabled && f.kind != mikui_runtime::TextFieldKind::File
     ) || matches!(
         tree.get(new_focus).map(|n| &n.kind),
         Some(NodeKind::Custom { type_name, props })
@@ -5332,7 +5385,7 @@ fn sync_text_field_focus_for_tab(tree: &mut AppTree, new_focus: NodeId) -> bool 
 fn focus_or_blur_text_field(tree: &mut AppTree, clicked: Option<NodeId>) -> bool {
     let focusable = clicked.filter(|id| {
         tree.get(*id).is_some_and(|node| {
-            matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
+            matches!(&node.kind, NodeKind::TextField(f) if !f.disabled && f.kind != mikui_runtime::TextFieldKind::File)
                 || matches!(&node.kind, NodeKind::Custom { type_name, props }
                     if type_name == "textarea"
                         && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
@@ -5583,7 +5636,11 @@ fn apply_focused_text_field_key(
         return false;
     };
     let Some((value, caret, anchor)) = (match tree.get(id).map(|n| &n.kind) {
-        Some(NodeKind::TextField(f)) if !f.disabled => Some((f.value.clone(), f.caret, f.anchor)),
+        Some(NodeKind::TextField(f))
+            if !f.disabled && f.kind != mikui_runtime::TextFieldKind::File =>
+        {
+            Some((f.value.clone(), f.caret, f.anchor))
+        }
         _ => None,
     }) else {
         return false;
@@ -7216,6 +7273,7 @@ pub async fn mount_with_render_mode(
 
     let app = CanvasApp {
         canvas: canvas.clone(),
+        editor_semantics: editor_semantics::EditorSemantics::default(),
         surface,
         device,
         queue,
@@ -7236,6 +7294,7 @@ pub async fn mount_with_render_mode(
         current_cursor: None,
         hit_tests: Vec::new(),
         links: links::CanvasLinks::default(),
+        files: file_input::CanvasFiles::default(),
         scroll_offsets: HashMap::new(),
         text_offsets: HashMap::new(),
         scroll_areas: Vec::new(),
@@ -7590,7 +7649,10 @@ fn wire_listeners(
             if event
                 .related_target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| target.has_attribute("data-mikui-canvas-link"))
+                .is_some_and(|target| {
+                    target.has_attribute("data-mikui-canvas-link")
+                        || target.has_attribute("data-mikui-canvas-file-input")
+                })
             {
                 return;
             }
@@ -7616,7 +7678,15 @@ fn wire_listeners(
                     .is_some_and(|related| node_follows(state.canvas.unchecked_ref(), &related))
             };
             if let Some(entry) = CanvasApp::tab_target(&app, None, reverse) {
-                if app.borrow().links.anchor(entry).is_some() {
+                if app.borrow().links.anchor(entry).is_some()
+                    || app
+                        .borrow()
+                        .core
+                        .tree()
+                        .get(entry)
+                        .and_then(file_input::props)
+                        .is_some()
+                {
                     CanvasApp::tab_to(&app, entry);
                 } else {
                     CanvasApp::update(&app, |app| app.on_canvas_focus(entry));

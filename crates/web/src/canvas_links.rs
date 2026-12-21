@@ -213,7 +213,17 @@ impl CanvasApp {
             if moved {
                 app.rebuild_and_render();
             }
-            (moved, app.links.anchor(target).cloned(), app.canvas.clone())
+            let control = app
+                .files
+                .input(target)
+                .map(|input| input.unchecked_into::<HtmlElement>())
+                .or_else(|| {
+                    app.links
+                        .anchor(target)
+                        .cloned()
+                        .map(|anchor| anchor.unchecked_into::<HtmlElement>())
+                });
+            (moved, control, app.canvas.clone())
         });
         if let Some(anchor) = anchor {
             let _ = anchor.focus();
@@ -417,7 +427,7 @@ fn set_attribute(element: &HtmlAnchorElement, name: &str, value: &str) {
     }
 }
 
-fn visible_rect(hit: &HitTestEntry, viewport: Size) -> Option<Rect> {
+pub(super) fn visible_rect(hit: &HitTestEntry, viewport: Size) -> Option<Rect> {
     let bound = Rect::new(Point::new(0.0, 0.0), viewport);
     let clip = hit.clip_rect.map_or(bound, |clip| bound.intersect(clip));
     let rect = if let Some(transform) = hit.transform {

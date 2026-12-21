@@ -28,6 +28,12 @@ pub struct ResponsiveRow {
     pub min_width: u32,
 }
 
+/// Let an editable element grow to fit the height of its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextContentHeight {
+    pub minimum: u32,
+}
+
 /// Semantic and part attributes projected with the element that owns them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ElementAttributes(pub Vec<(&'static str, String)>);

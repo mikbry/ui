@@ -55,6 +55,7 @@ mod context_menu;
 mod conversation;
 mod dialog;
 pub(crate) mod element_presentation;
+pub(crate) mod file_input;
 mod hover_card;
 pub(crate) mod icon;
 mod item;
@@ -412,6 +413,9 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
     let Some(editor) = group.query_selector(":scope > div > :is(input, textarea)")? else {
         return Ok(());
     };
+    if editor.get_attribute("data-slot").as_deref() == Some("field-control") {
+        editor.set_attribute("data-field-control", "")?;
+    }
     editor.set_attribute("data-slot", "input-group-control")?;
     let editor = editor.dyn_into::<web_sys::HtmlElement>()?;
     let addons = group.query_selector_all(
@@ -473,7 +477,11 @@ fn render_node(
                     "breadcrumb-page" => Some(("span", token)),
                     _ => None,
                 });
+            let form_role = mikui_core::headless::form::role(tree, id);
             let tag = match tree.field_slot(node.id) {
+                _ if matches!(form_role, Some(mikui_core::headless::form::Role::Scope(_))) => {
+                    "form"
+                }
                 _ if mikui_core::components::overlay::is_panel(tree, id) => "dialog",
                 Some(FieldSlot::Set { .. }) => "fieldset",
                 Some(FieldSlot::Field { .. })
@@ -485,8 +493,31 @@ fn render_node(
                 _ => breadcrumb.map_or("div", |(tag, _)| tag),
             };
             let el = document.create_element(tag)?;
+            if let Some(mikui_core::headless::form::Role::Scope(action)) = form_role {
+                let owner = Rc::clone(owner);
+                let submit = Closure::wrap(Box::new(move |event: web_sys::Event| {
+                    event.prevent_default();
+                    if event.target() != event.current_target() {
+                        return;
+                    }
+                    if let Some(action) = action {
+                        if let Ok(tree) = owner.try_borrow() {
+                            if mikui_core::headless::form::role(&tree, id)
+                                == Some(mikui_core::headless::form::Role::Scope(Some(action)))
+                            {
+                                tree.actions().fire(action);
+                            }
+                        }
+                    }
+                }) as Box<dyn Fn(_)>);
+                windowed::listen_for_element(&el, &el, "submit", false, submit)?;
+            }
             if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
                 element_presentation::surface(&el, surface)?;
+            }
+            if let Some(radius) = tree.presentation::<mikui_style::element::CornerRadius>(id) {
+                table_element_style(&el)?
+                    .set_property("border-radius", &format!("{}px", radius.0))?;
             }
             if let Some(border) = tree.presentation::<mikui_style::element::DashedBorder>(id) {
                 element_presentation::dashed_border(&el, border)?;
@@ -1151,7 +1182,10 @@ fn render_node(
             menubar::render(document, node.class.raw(), id, props, owner)?
         }
         NodeKind::Custom { type_name, props } if type_name == "textarea" => {
-            render_textarea(node, id, props, document, owner)?
+            let autosize = tree
+                .presentation::<mikui_runtime::view_geometry::TextContentHeight>(id)
+                .is_some();
+            render_textarea(node, id, props, document, owner, autosize)?
         }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
@@ -1273,6 +1307,8 @@ fn render_node(
         // The icon sets its own `role`/`aria-label` or `aria-hidden`: the
         // generic pass would add `tabindex="-1"` to a purely visual node.
         NodeKind::Icon(_) => false,
+        // The native file chooser exposes its browser-defined role and name.
+        NodeKind::TextField(field) if field.kind == mikui_runtime::TextFieldKind::File => false,
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
         // Aspect Ratio's outer frame and inner content are plain layout
         // divs, like Radix's wrappers. Do not add a generic role (or
@@ -4782,6 +4818,7 @@ fn render_textarea(
     props: &serde_json::Value,
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
+    autosize: bool,
 ) -> Result<Element, JsValue> {
     let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
     let placeholder = props
@@ -4836,7 +4873,7 @@ fn render_textarea(
         textarea
             .style()
             .set_property("--textarea-height", &format!("{height}px"))?;
-    } else {
+    } else if !autosize {
         // The configured rows set an intrinsic minimum that always shows
         // every row, under the same 4rem floor.
         textarea.set_attribute("data-rows", "")?;
@@ -6535,7 +6572,7 @@ fn render_button(
     let button = document
         .create_element("button")?
         .dyn_into::<web_sys::HtmlButtonElement>()?;
-    button.set_type("button");
+    button.set_type(button_type(tree, node.id));
 
     // Native disabled semantics suppress user activation. The public recipe
     // keeps pointer-events enabled so the button blocks controls beneath it.
@@ -7283,6 +7320,36 @@ fn blur_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) ->
     )
 }
 
+pub(crate) fn configure_text_input(
+    input: &HtmlInputElement,
+    field: &mikui_runtime::TextFieldProps,
+) {
+    use mikui_runtime::TextFieldKind;
+    input.set_type(match field.kind {
+        TextFieldKind::Text => "text",
+        TextFieldKind::Email => "email",
+        TextFieldKind::Password => "password",
+        TextFieldKind::Time => "time",
+        TextFieldKind::Search => "search",
+        TextFieldKind::Url => "url",
+        TextFieldKind::Tel => "tel",
+        TextFieldKind::File => "file",
+    });
+    if field.kind == TextFieldKind::Time {
+        input.set_step("1");
+    }
+    input.set_required(field.required);
+}
+
+pub(crate) fn button_type(tree: &AppTree, id: NodeId) -> &'static str {
+    if mikui_core::headless::form::role(tree, id) == Some(mikui_core::headless::form::Role::Submit)
+    {
+        "submit"
+    } else {
+        "button"
+    }
+}
+
 /// Renders [`mikui_runtime::NodeKind::TextField`] (#312) through a real
 /// `<input>` — a native element gets focus/caret/selection, keyboard
 /// editing, and IME composition for free, which is exactly the "mikui-web
@@ -7305,18 +7372,12 @@ fn render_text_field(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let input: HtmlInputElement = create_html_element(document, "input")?;
     use mikui_runtime::TextFieldKind;
-    input.set_type(match field.kind {
-        TextFieldKind::Text => "text",
-        TextFieldKind::Email => "email",
-        TextFieldKind::Password => "password",
-        TextFieldKind::Time => "time",
-    });
-    if field.kind == TextFieldKind::Time {
-        input.set_attribute("step", "1")?;
+    if field.kind == TextFieldKind::File {
+        return file_input::render(document, node, field).map(Into::into);
     }
-    input.set_required(field.required);
+    let input: HtmlInputElement = create_html_element(document, "input")?;
+    configure_text_input(&input, field);
     let native = Rc::new(NativeTextField::new(document)?);
     native.write_value(&input, &field.value)?;
     input.set_placeholder(&field.placeholder);

@@ -82,6 +82,10 @@ mod viewer_hover_card;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_input;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_input_group;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1637,7 +1641,7 @@ mod canvas_demo {
                     let node = tree.get(layout.node)?;
                     let (kind, text) = match &node.kind {
                         NodeKind::Text(t) => ("text", t.content.as_str()),
-                        NodeKind::TextField(f) => ("input", if f.kind == mikui_runtime::TextFieldKind::Password { "" } else { f.value.as_str() }),
+                        NodeKind::TextField(f) => ("input", if matches!(f.kind,mikui_runtime::TextFieldKind::Password|mikui_runtime::TextFieldKind::File) { "" } else { f.value.as_str() }),
                         NodeKind::Button(b) => ("button", b.label.as_str()),
                         NodeKind::Image(_) => ("image", ""),
                         _ => return None,
@@ -1663,7 +1667,13 @@ mod canvas_demo {
                 let items=layouts.iter().filter_map(|layout|{
                     let node=tree.get(layout.node)?;
                     let (kind,mut data)=match &node.kind {
-                        NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder})),
+                        NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder,"type":f.kind,"disabled":f.disabled,"required":f.required,"invalid":f.invalid,"focused":tree.focused_text_field()==Some(node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}})),
+                        NodeKind::Button(b)=>("button",json!({
+                            "label":b.details.as_ref().and_then(|d|d.accessible_name.as_deref()).unwrap_or(&b.label),
+                            "disabled":b.disabled,
+                            "copied":tree.presentation::<mikui_core::components::element_command::CopyState>(node.id).map(|s|s.copied),
+                            "pressed":tree.presentation::<mikui_core::components::element_command::ButtonState>(node.id).and_then(|s|s.pressed),
+                        })),
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
                             "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
@@ -2149,6 +2159,8 @@ mod canvas_demo {
                     | "empty"
                     | "field"
                     | "hover-card"
+                    | "input"
+                    | "input-group"
                     | "data-table"
                     | "command"
                     | "combobox"

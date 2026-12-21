@@ -90,8 +90,8 @@ export async function animateSpinners(canvas, component, rotate) {
     visible = entry.isIntersecting;
     update();
   });
-  if (component !== 'button') return observer.observe(canvas);
-  const rows = await (await fetch('./viewer-button-rows.json')).json();
+  if (!['button', 'input-group'].includes(component)) return observer.observe(canvas);
+  const rows = await (await fetch('./viewer-' + component + '-rows.json')).json();
   const top = rows.slice(0, rows.findIndex(row => row.id === 'spinner'))
     .reduce((n, row) => n + row.height, 0);
   // Both Spinner and RTL contain loading buttons.

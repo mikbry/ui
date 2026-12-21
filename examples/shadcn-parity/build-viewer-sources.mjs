@@ -138,7 +138,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -262,6 +262,90 @@ export function collectSources() {
           rust['Lucide paths'] = excerpt(fixture + 'src/viewer_dropdown_icons.rs');
           rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs','document');
           rust['SVG wrapper'] = fn(button,'svg_source');
+        }
+      }
+      if (component === 'input' || component === 'input-group') {
+        rust['Text field API'] = excerpt('crates/core/src/components/text_field.rs', /^pub use /, /^#\[cfg\(test\)\]/, -1);
+        rust['Editing behavior'] = excerpt('crates/core/src/headless/text_edit.rs', /^./, /^#\[cfg\(test\)\]/, -1);
+        rust['Input modes'] = fn('crates/web/src/render.rs','configure_text_input');
+        rust['DOM editor'] = fn('crates/web/src/render.rs','render_text_field');
+        rust['WebGPU editor'] = fn('crates/graphics/src/walker.rs','render_text_field');
+        rust['WebGPU style'] = fn('crates/graphics/src/walker.rs','resolve_text_field_style');
+        rust['Field recipe'] = excerpt('crates/style/src/field.rs');
+        rust['Field composition'] = excerpt('crates/core/src/components/field.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
+        ref['Reference frame'] = tsx(component + '-examples');
+        ref.Field = tsx(id === 'rtl' ? 'ui/field-rtl' : 'ui/field');
+        if (component === 'input-group' || id === 'input-group') {
+          rust['Group recipe'] = excerpt('crates/style/src/input_group.rs');
+          rust['Group layout'] = excerpt('crates/layout/src/flex/input_group.rs');
+          rust['Input Group'] = excerpt('crates/core/src/components/input_group.rs');
+          rust['Graphics group'] = excerpt('crates/graphics/src/walker/input_group.rs');
+          rust['DOM group'] = fn('crates/web/src/render.rs', 'wire_input_group');
+          ref.Group = tsx('ui/input-group');
+          ref.Input = tsx('ui/input');
+        }
+        if (component === 'input-group') {
+          if (!['text','block-end','spinner','custom'].includes(id)) {
+            rust['Icon paths'] = excerpt(fixture + 'src/viewer_input_group_icons.rs');
+            rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs','document');
+            rust['SVG wrapper'] = fn(button,'svg_source');
+          }
+          if (['button','dropdown','block-start','block-end','textarea','custom','rtl'].includes(id)) {
+            rust['Action helper'] = fn(button, 'button');
+            rust['Button API'] = buttonParts['Button API'];
+            ref.Button = tsx('ui/button');
+          }
+          if (['block-start','block-end','text','textarea','custom','rtl'].includes(id)) {
+            rust.Textarea = excerpt('crates/core/src/components/textarea.rs');
+            rust['Textarea recipe'] = excerpt('crates/style/src/textarea.rs');
+            ref.Textarea = tsx('ui/textarea');
+          }
+          if (id === 'button') {
+            rust['Headless feedback'] = excerpt('crates/core/src/headless/button/feedback.rs');
+            rust['Button commands'] = excerpt('crates/core/src/components/element_command.rs');
+            rust['Canvas clipboard'] = excerpt('crates/web/src/canvas/element_presentation.rs', /^    fn copy_button_feedback/, /^    }$/);
+            rust['DOM clipboard'] = fn('crates/web/src/render/element_presentation.rs', 'copy_button_feedback');
+            rust.Popover = excerpt('crates/core/src/components/popover.rs');
+            ref.Popover = tsx('ui/popover');
+            ref.Clipboard = excerpt(reference + 'use-copy-to-clipboard.ts');
+          }
+          if (id === 'dropdown') {
+            rust.Dropdown = excerpt('crates/core/src/components/dropdown_menu.rs');
+            ref.Dropdown = tsx('ui/dropdown-menu');
+          }
+          if (id === 'kbd') {
+            rust.Kbd = excerpt('crates/core/src/components/kbd.rs');
+            ref.Kbd = tsx('ui/kbd');
+          }
+          if (['spinner','rtl'].includes(id)) {
+            rust.Spinner = excerpt('crates/core/src/components/spinner.rs');
+            ref.Spinner = tsx('ui/spinner');
+          }
+        }
+        if (component === 'input') {
+          if (id === 'file') {
+            rust['Native file input'] = excerpt('crates/web/src/render/file_input.rs');
+            rust['Canvas file picker'] = excerpt('crates/web/src/canvas/file_input.rs');
+          }
+          if (id === 'form') {
+            rust['Form'] = excerpt('crates/core/src/components/form.rs');
+            rust['Form behavior'] = excerpt('crates/core/src/headless/form.rs');
+            rust['DOM submission'] = excerpt('crates/web/src/render.rs', /let form_role =/, /if let Some\(surface\)/, -1);
+            rust['Implicit submission'] = excerpt('crates/web/src/canvas.rs', /^        if key == Key::Enter$/, /^        }$/);
+            rust['Canvas validation'] = excerpt('crates/web/src/canvas/element_presentation.rs', /^    pub\(super\) fn element_command/, /^    }$/);
+            ref.Select = tsx('ui/select');
+          }
+          if (id === 'badge') ref.Badge = tsx('ui/badge');
+          if (id === 'button-group') {
+            ref.Group = tsx('ui/button-group');
+            rust['Button Group'] = excerpt('crates/core/src/components/button_group.rs');
+            rust['Joined edges'] = excerpt('crates/graphics/src/walker/button_group.rs');
+          }
+          if (['button-group','inline','form','fieldgroup'].includes(id)) {
+            rust.Button = fn(button,'button');
+            ref.Button = tsx('ui/button');
+          }
+          if (id === 'input-group') rust['Info icon'] = excerpt(fixture + 'src/viewer_icons.rs', /^pub.*const INFO/, /;$/);
         }
       }
       if (component === 'hover-card') {
@@ -524,9 +608,8 @@ export function collectSources() {
 
   const scene = fixture + 'src/viewer.rs';
   const markup = {
-    card: 'card', input: 'input-row', 'scroll-area': 'scroll', badge: 'badge-row',
+    card: 'card', 'scroll-area': 'scroll', badge: 'badge-row',
     slider: 'slider-row', switch: 'toggle-row', 'toggle-group': 'toggle-group-row',
-    'input-group': 'input-groups',
   };
   for (const [, id] of read(scene).matchAll(/^        "([\w-]+)" => root\.child\(/gm)) {
     const call = excerpt(scene, new RegExp(`^        "${id}" =>`), /^        (?:".*)?\),$/);
@@ -535,7 +618,6 @@ export function collectSources() {
     const local = code.match(/super::(\w+)\(/);
     const recipe = code.match(/recipes::(?:(\w+)::)?(\w+)\(/);
     if (local) rust[local[1]] = fn(fixture + 'src/lib.rs', local[1]);
-    if (id === 'input-group') rust['Input groups'] = fn(fixture + 'src/lib.rs', 'input_groups_with_max_w');
     if (id === 'progress') rust.Rows = fn(shared + 'progress.rs', 'rows');
     if (recipe) {
       const file = recipe[1] ?? (id === 'message' ? 'conversation' : id.replaceAll('-', '_'));

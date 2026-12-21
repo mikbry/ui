@@ -31,7 +31,7 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 
 use super::label;
 
-fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
+fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: CornerRadii) {
     if style.stroke_width == 0.0 && style.fill.a == 0.0 {
         return;
     }
@@ -40,7 +40,7 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
         Quad {
             rect,
             fill: style.fill,
-            corner_radii: CornerRadii::all(style.corner_radius),
+            corner_radii,
             stroke: Some(Stroke {
                 color: style.stroke,
                 width: style.stroke_width,
@@ -357,7 +357,7 @@ pub fn word_range_at(value: &str, at: usize) -> (usize, usize) {
 /// Text input chrome. Draws the input box and right-aligned value text;
 /// focus / editing state is supplied by the caller each frame.
 pub fn text_field(scene: &mut Scene, rect: Rect, value: impl Into<String>, style: InputStyle) {
-    input_box(scene, rect, &style);
+    input_box(scene, rect, &style, CornerRadii::all(style.corner_radius));
     let text_rect = rect.inset(style.padding);
     let text_style = TextStyle {
         align: TextAlign::End,
@@ -391,7 +391,36 @@ pub fn text_field_editable(
     font_id: FontId,
     caret_visible: bool,
 ) -> Rect {
-    input_box(scene, rect, &style);
+    text_field_with_edges(
+        scene,
+        rect,
+        state,
+        style,
+        text_system,
+        font_id,
+        caret_visible,
+        (rect, CornerRadii::all(style.corner_radius)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn text_field_with_edges(
+    scene: &mut Scene,
+    rect: Rect,
+    state: &TextEditState,
+    style: InputStyle,
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    caret_visible: bool,
+    (chrome, radii): (Rect, CornerRadii),
+) -> Rect {
+    if chrome != rect {
+        scene.push_clip(rect);
+    }
+    input_box(scene, chrome, &style, radii);
+    if chrome != rect {
+        scene.pop_clip();
+    }
     let text_rect = rect.inset(style.padding);
     let text_style = TextStyle {
         align: TextAlign::Start,

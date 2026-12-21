@@ -1,6 +1,6 @@
 //! Element commands and the platform effects they can request.
 
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, ButtonIconPosition, IconDocument, NodeId, NodeKind};
 
 #[derive(Clone, Copy)]
 pub struct ElementCommand {
@@ -22,6 +22,7 @@ pub struct CommandResult {
 pub enum Effect {
     None,
     Copy(String),
+    CopyWithFeedback { text: String, request: CopyRequest },
     Download { name: String, text: String },
     Animate(Animation),
 }
@@ -45,4 +46,135 @@ pub struct ButtonState {
     pub controls: NodeId,
     pub expanded: Option<bool>,
     pub pressed: Option<bool>,
+}
+
+pub(crate) enum ButtonCommand {
+    Copy(String),
+    Toggle(bool),
+}
+
+#[derive(Clone, PartialEq)]
+struct FeedbackIcon {
+    position: ButtonIconPosition,
+    idle: IconDocument,
+    active: IconDocument,
+}
+
+use crate::headless::button::feedback;
+pub use crate::headless::button::feedback::{CopyRequest, COPY_FEEDBACK_MS};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct CopyState {
+    pub copied: bool,
+}
+
+pub(crate) fn bind_button(
+    tree: &mut AppTree,
+    id: NodeId,
+    command: ButtonCommand,
+    replacement: Option<(ButtonIconPosition, IconDocument)>,
+) {
+    if let Some((position, active)) = replacement {
+        if let Some(NodeKind::Button(props)) = tree.get(id).map(|node| &node.kind) {
+            if let Some(details) = &props.details {
+                let idle = match position {
+                    ButtonIconPosition::Start => &details.leading_icon,
+                    ButtonIconPosition::End => &details.trailing_icon,
+                };
+                if let Some(idle) = idle.clone() {
+                    tree.set_binding(
+                        id,
+                        FeedbackIcon {
+                            position,
+                            idle,
+                            active,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    let invoke: fn(&mut AppTree, NodeId, NodeId) -> Option<CommandResult> = match command {
+        ButtonCommand::Copy(text) => {
+            feedback::bind_clipboard(tree, id, text);
+            tree.set_presentation(id, CopyState { copied: false });
+            request_copy
+        }
+        ButtonCommand::Toggle(pressed) => {
+            tree.set_binding(id, feedback::Pressed(pressed));
+            project_pressed(tree, id, pressed);
+            toggle_pressed
+        }
+    };
+    tree.set_binding(id, ElementCommand { owner: id, invoke });
+}
+
+fn request_copy(tree: &mut AppTree, _owner: NodeId, id: NodeId) -> Option<CommandResult> {
+    let (text, request) = feedback::request_copy(tree, id)?;
+    Some(CommandResult {
+        changed: None,
+        effect: Effect::CopyWithFeedback { text, request },
+    })
+}
+
+pub fn confirm_copy(tree: &mut AppTree, request: CopyRequest) -> bool {
+    if !feedback::confirm_copy(tree, request) {
+        return false;
+    }
+    let id = request.button;
+    project_icon(tree, id, true);
+    tree.set_presentation(id, CopyState { copied: true });
+    true
+}
+
+pub fn expire_copy(tree: &mut AppTree, request: CopyRequest) -> bool {
+    if !feedback::expire_copy(tree, request) {
+        return false;
+    }
+    let id = request.button;
+    project_icon(tree, id, false);
+    tree.set_presentation(id, CopyState { copied: false });
+    true
+}
+
+fn toggle_pressed(tree: &mut AppTree, _owner: NodeId, id: NodeId) -> Option<CommandResult> {
+    let pressed = feedback::toggle(tree, id)?;
+    project_pressed(tree, id, pressed);
+    Some(CommandResult {
+        changed: Some(id),
+        effect: Effect::None,
+    })
+}
+
+fn project_pressed(tree: &mut AppTree, id: NodeId, pressed: bool) {
+    project_icon(tree, id, pressed);
+    tree.set_presentation(
+        id,
+        ButtonState {
+            controls: id,
+            expanded: None,
+            pressed: Some(pressed),
+        },
+    );
+}
+
+fn project_icon(tree: &mut AppTree, id: NodeId, active: bool) {
+    let Some(icon) = tree.binding::<FeedbackIcon>(id).cloned() else {
+        return;
+    };
+    let Some(NodeKind::Button(props)) = tree.get_mut(id).map(|node| &mut node.kind) else {
+        return;
+    };
+    let Some(details) = &mut props.details else {
+        return;
+    };
+    let slot = match icon.position {
+        ButtonIconPosition::Start => &mut details.leading_icon,
+        ButtonIconPosition::End => &mut details.trailing_icon,
+    };
+    *slot = Some(if active { icon.active } else { icon.idle });
+}
+
+pub fn feedback_icon_position(tree: &AppTree, id: NodeId) -> Option<ButtonIconPosition> {
+    tree.binding::<FeedbackIcon>(id).map(|icon| icon.position)
 }

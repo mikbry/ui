@@ -68,6 +68,7 @@ pub mod dropdown_menu;
 pub mod element_command;
 pub mod empty;
 pub mod field;
+pub mod form;
 pub mod hover_card;
 pub mod icon;
 pub mod image;
@@ -171,6 +172,7 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use empty::Empty;
 pub use field::*;
+pub use form::Form;
 pub use icon::{Icon, IconColor, IconLabel, IconStatus};
 pub use image::*;
 pub use input_group::{InputGroup, InputGroupAlign};
@@ -302,8 +304,10 @@ impl LoweringRegistry {
         reg.register::<Field>();
         reg.register::<FieldGroup>();
         reg.register::<FieldSet>();
+        reg.register::<Form>();
         reg.register::<Button>();
         reg.register::<ButtonGroup>();
+        reg.register::<InputButtonGroup>();
         reg.register::<Card>();
         reg.register::<Calendar>();
         reg.register::<Carousel>();

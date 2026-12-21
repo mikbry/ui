@@ -113,7 +113,12 @@ pub(super) fn layout(
     };
     if let Some(i) = editor {
         let gaps = (0..children.len()).map(gap).sum::<f32>();
-        children[i].2.size.width = (width - used - left - right - gaps).max(0.0);
+        let (id, _, child) = &mut children[i];
+        child.size.width = (width - used - left - right - gaps).max(0.0);
+        let node = tree.get(*id).expect("visible editor");
+        if let Some(height) = text_content_height(tree, measure, viewport, node, child.size.width) {
+            child.size.height = height;
+        }
     }
     // Block rows have no flexible editor. When their label and action do not
     // fit side by side they flow onto further lines, so an action is never

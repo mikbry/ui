@@ -27,6 +27,7 @@ pub struct TextField {
     required: bool,
     read_only: bool,
     id: Option<String>,
+    accessible_name: Option<String>,
 }
 
 impl TextField {
@@ -41,6 +42,7 @@ impl TextField {
             required: false,
             read_only: false,
             id: None,
+            accessible_name: None,
         }
     }
 
@@ -58,6 +60,12 @@ impl TextField {
     /// placeholder.
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// Name the editor for assistive technology when it has no visible label.
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = Some(name.into());
         self
     }
 
@@ -160,6 +168,16 @@ impl LowerToTree for TextField {
         {
             props.kind = self.kind;
             props.required = self.required;
+        }
+        if let Some(name) = self
+            .accessible_name
+            .take()
+            .filter(|name| !name.trim().is_empty())
+        {
+            tree.set_presentation(
+                node,
+                mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", name)]),
+            );
         }
         Ok(node)
     }

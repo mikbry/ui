@@ -1726,6 +1726,21 @@ fn layout_subtree_forced_width(
     )
 }
 
+fn text_content_height(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+    width: f32,
+) -> Option<f32> {
+    let style = tree.presentation::<mikui_runtime::view_geometry::TextContentHeight>(node.id)?;
+    if explicit_height_px(&node.resolved).is_some() {
+        return None;
+    }
+    let content = measure.measure_text_content_height(tree, node, viewport_width, width);
+    Some(content.unwrap_or_default().max(style.minimum as f32))
+}
+
 #[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; every argument is load-bearing layout state, same escape hatch `mikui-graphics`'s `pointer::text_field_caret_hit` (#437) already uses for the same reason.
 fn layout_subtree_inner(
     tree: &AppTree,
@@ -1814,6 +1829,11 @@ fn layout_subtree_inner(
                 size.width = width;
             } else if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
                 size.width = size.width.min(avail_width.max(0.0));
+            }
+            if let Some(height) =
+                text_content_height(tree, measure, viewport_width, node, size.width)
+            {
+                size.height = height;
             }
             ComputedNode::leaf(size)
         }

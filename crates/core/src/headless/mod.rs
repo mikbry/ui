@@ -12,6 +12,7 @@ pub mod date_picker;
 pub mod dialog;
 pub mod drawer;
 pub mod dropdown;
+pub mod form;
 pub mod input_otp;
 pub mod menu;
 pub mod menu_list;

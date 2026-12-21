@@ -2,9 +2,14 @@
 //! the inline editor row. Both stacked and inline slots can contain text or buttons.
 
 use super::{
+    field::{disable_content, FieldTarget},
     Button, Component, Icon, Kbd, LowerToTree, LoweringRegistry, Text, TextField, Textarea,
 };
-use mikui_runtime::{AppTree, ClassParseError, Node, NodeId, NodeKind, TextVariant};
+use mikui_runtime::{
+    tree::Retired, view_geometry::ViewGeometry, AppTree, ClassParseError, Node, NodeId, NodeKind,
+    TextVariant,
+};
+use mikui_style::input_group::{input_group, InputGroupRecipe};
 
 /// Slot positions in visual and keyboard traversal order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +24,8 @@ enum Slot {
     Addon(String),
     Icon(Icon),
     Key(Kbd),
-    Action(Box<Button>),
+    Action(Box<Button>, bool),
+    Content(Box<dyn Component>),
 }
 
 enum Editor {
@@ -42,6 +48,8 @@ pub struct InputGroup {
     slots: [Vec<Slot>; 4],
     class: String,
     disabled: bool,
+    rounded: bool,
+    retired: Retired,
 }
 
 impl InputGroup {
@@ -59,6 +67,8 @@ impl InputGroup {
             slots: Default::default(),
             class: String::new(),
             disabled: false,
+            rounded: false,
+            retired: Retired::default(),
         }
     }
 
@@ -80,7 +90,23 @@ impl InputGroup {
     }
 
     pub fn action(mut self, align: InputGroupAlign, button: Button) -> Self {
-        self.slots[align as usize].push(Slot::Action(Box::new(button)));
+        self.slots[align as usize].push(Slot::Action(Box::new(button), false));
+        self
+    }
+
+    /// Add a button at the inline end of its row, after any supporting content.
+    pub fn addon_end_action(mut self, align: InputGroupAlign, button: Button) -> Self {
+        self.slots[align as usize].push(Slot::Action(Box::new(button), true));
+        self
+    }
+
+    /// Add ordinary component content, retaining its own interaction and focus.
+    pub fn addon_content(
+        mut self,
+        align: InputGroupAlign,
+        component: impl Component + 'static,
+    ) -> Self {
+        self.slots[align as usize].push(Slot::Content(Box::new(component)));
         self
     }
 
@@ -91,13 +117,26 @@ impl InputGroup {
         self
     }
 
+    /// Round the outer editor surface to a pill shape.
+    pub fn rounded(mut self, rounded: bool) -> Self {
+        self.rounded = rounded;
+        self
+    }
+
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
     }
 }
 
-impl Component for InputGroup {}
+impl Component for InputGroup {
+    fn id(&self) -> Option<&str> {
+        match &self.editor {
+            Editor::Field(field) => field.id(),
+            Editor::Area(area) => area.id(),
+        }
+    }
+}
 
 impl LowerToTree for InputGroup {
     fn lower_to_tree(
@@ -106,74 +145,50 @@ impl LowerToTree for InputGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let group = tree.push_view(
-            parent,
-            format!(
-                "input-group flex flex-col {} {}",
-                if self.disabled {
-                    "input-group-disabled"
-                } else {
-                    ""
-                },
-                self.class
-            ),
-        )?;
-        let [top, leading, trailing, bottom] = std::mem::take(&mut self.slots);
-        let lower = |tree: &mut AppTree, parent, slots: Vec<Slot>| -> Result<(), ClassParseError> {
-            for slot in slots {
-                match slot {
-                    Slot::Addon(text) => {
-                        Text::new(text)
-                            .variant(TextVariant::Caption)
-                            .class("text-sm font-medium text-muted-foreground shrink-0")
-                            .lower_to_tree(tree, parent, registry)?;
-                    }
-                    Slot::Icon(icon) => {
-                        let class =
-                            format!("input-group-addon-icon shrink-0 {}", icon.class_name());
-                        icon.class(class).lower_to_tree(tree, parent, registry)?;
-                    }
-                    Slot::Key(mut key) => {
-                        let id = key.lower_to_tree(tree, parent, registry)?;
-                        let class = format!(
-                            "shrink-0 {}",
-                            tree.get(id).expect("just lowered key").class.raw()
-                        );
-                        tree.set_class(id, &class)?;
-                    }
-                    Slot::Action(button) => {
-                        let button = *button;
-                        let button = if self.disabled {
-                            button.disabled(true)
-                        } else {
-                            button
-                        };
-                        let class = format!("text-sm font-medium shrink-0 {}", button.class_name());
-                        button.class(class).lower_to_tree(tree, parent, registry)?;
-                    }
-                }
+        let staged = self
+            .slots
+            .iter()
+            .flatten()
+            .any(|slot| matches!(slot, Slot::Content(_)));
+        let Self {
+            editor,
+            slots,
+            class,
+            disabled,
+            rounded,
+            retired,
+        } = self;
+        let recipe = input_group();
+        let disabled = *disabled;
+        let mut lower = |tree: &mut AppTree| {
+            let group = tree.push_view(
+                parent,
+                format!(
+                    "{} {} {}",
+                    recipe.group,
+                    if disabled { recipe.disabled } else { "" },
+                    class
+                ),
+            )?;
+            if *rounded {
+                tree.set_presentation(group, recipe.rounded_radius);
             }
-            Ok(())
-        };
-        if !top.is_empty() {
-            let start = tree.push_view(group, "input-group-start flex items-center gap-2")?;
-            lower(tree, start, top)?;
-        }
-        let row = tree.push_view(group, "input-group-row flex items-center")?;
-        lower(tree, row, leading)?;
-        let editor = match &mut self.editor {
-            Editor::Field(field) => field.lower_to_tree(tree, row, registry)?,
-            Editor::Area(area) => area.lower_to_tree(tree, row, registry)?,
-        };
-        let node = tree.get_mut(editor).expect("just lowered editor");
-        let class = format!("flex-1 {}", node.class.raw());
-        match &mut node.kind {
-            NodeKind::TextField(field) => field.disabled |= self.disabled,
-            NodeKind::Custom { props, .. } => {
-                let disabled = self.disabled || props["disabled"] == true;
-                props["disabled"] = disabled.into();
-                // Use the existing custom accessibility hint. Like TextField,
-                // the name stays independent of the live value and add-ons.
+            let [top, leading, trailing, bottom] = &mut *slots;
+            if !top.is_empty() {
+                let start = tree.push_view(group, recipe.block_start)?;
+                lower_slots(tree, start, top, &recipe, registry)?;
+            }
+            let row = tree.push_view(group, recipe.row)?;
+            lower_slots(tree, row, leading, &recipe, registry)?;
+            let editor = match editor {
+                Editor::Field(field) => field.lower_to_tree(tree, row, registry)?,
+                Editor::Area(area) => area.lower_to_tree(tree, row, registry)?,
+            };
+            if let NodeKind::Custom { props, .. } =
+                &mut tree.get_mut(editor).expect("just lowered editor").kind
+            {
+                let disabled = disabled || props["disabled"] == true;
+                // The editor's accessible name stays independent of add-ons and value.
                 props["a11y"] = serde_json::json!({
                     "role": "text_field",
                     "name": props["placeholder"].as_str().filter(|s| !s.is_empty()),
@@ -181,16 +196,80 @@ impl LowerToTree for InputGroup {
                     "focusable": !disabled,
                 });
             }
-            _ => unreachable!(),
+            prepend_class(tree, editor, recipe.editor)?;
+            tree.set_binding(group, FieldTarget(editor));
+            lower_slots(tree, row, trailing, &recipe, registry)?;
+            if !bottom.is_empty() {
+                let end = tree.push_view(group, recipe.block_end)?;
+                lower_slots(tree, end, bottom, &recipe, registry)?;
+            }
+            if disabled {
+                disable_content(tree, group);
+            }
+            tree.retire(std::mem::take(slots));
+            Ok(group)
+        };
+        if staged {
+            retired.edit(tree, lower)
+        } else {
+            lower(&mut retired.scope(tree))
         }
-        tree.set_class(editor, &class)?;
-        lower(tree, row, trailing)?;
-        if !bottom.is_empty() {
-            let end = tree.push_view(group, "input-group-end flex items-center gap-2")?;
-            lower(tree, end, bottom)?;
-        }
-        Ok(group)
     }
+}
+
+fn lower_slots(
+    tree: &mut AppTree,
+    parent: NodeId,
+    slots: &mut [Slot],
+    recipe: &InputGroupRecipe,
+    registry: &LoweringRegistry,
+) -> Result<(), ClassParseError> {
+    for slot in slots {
+        match slot {
+            Slot::Addon(text) => {
+                Text::new(std::mem::take(text))
+                    .variant(TextVariant::Caption)
+                    .class(recipe.text)
+                    .lower_to_tree(tree, parent, registry)?;
+            }
+            Slot::Icon(icon) => {
+                let id = icon.lower_to_tree(tree, parent, registry)?;
+                prepend_class(tree, id, recipe.icon)?;
+            }
+            Slot::Key(key) => {
+                let id = key.lower_to_tree(tree, parent, registry)?;
+                prepend_class(tree, id, recipe.shortcut)?;
+            }
+            Slot::Action(button, end) => {
+                if *end {
+                    let spacer = tree.push_view(parent, "")?;
+                    tree.set_presentation(
+                        spacer,
+                        ViewGeometry {
+                            fill: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                let id = button.lower_to_tree(tree, parent, registry)?;
+                prepend_class(tree, id, recipe.action)?;
+            }
+            Slot::Content(component) => {
+                let id = registry.lower(&mut **component, tree, parent)?;
+                prepend_class(tree, id, recipe.content)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prepend_class(tree: &mut AppTree, node: NodeId, prefix: &str) -> Result<(), ClassParseError> {
+    let class = format!(
+        "{prefix} {}",
+        tree.get(node).expect("just lowered component").class.raw()
+    );
+    tree.set_class(node, &class)?;
+    Ok(())
 }
 
 /// Identify the wrapper without assigning container semantics to ordinary Views.
@@ -225,6 +304,9 @@ pub fn addon_target(tree: &AppTree, node: &Node) -> Option<NodeId> {
 
 /// Both block and inline add-ons address the same retained editor.
 pub fn editor_id(tree: &AppTree, group: &Node) -> Option<NodeId> {
+    if let Some(FieldTarget(editor)) = tree.binding::<FieldTarget>(group.id) {
+        return tree.get(*editor).map(|node| node.id);
+    }
     let row = group
         .children
         .iter()
@@ -243,6 +325,71 @@ mod tests {
     use crate::components::{textarea, Mikui};
     use mikui_runtime::{access_semantics, AccessRole};
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn interactive_addons_keep_actions_and_end_actions_follow_a_flexible_spacer() {
+        use crate::components::View;
+
+        let app = Mikui::new().child(
+            InputGroup::new(TextField::new("").id("filter"))
+                .addon(BlockEnd, "0 results")
+                .addon_end_action(BlockEnd, Button::new("Search").on_press(|| {}))
+                .addon_content(
+                    InlineEnd,
+                    View::new().child(Button::new("Options").on_press(|| {})),
+                )
+                .disabled(true),
+        );
+        let tree = app.tree();
+        let buttons = tree
+            .nodes()
+            .filter_map(|node| match &node.kind {
+                NodeKind::Button(props) => Some((node, props)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(buttons.len(), 2);
+        assert!(buttons
+            .iter()
+            .all(|(_, props)| props.disabled && props.on_press.is_some()));
+        let (search, _) = buttons
+            .iter()
+            .copied()
+            .find(|(_, props)| props.label == "Search")
+            .unwrap();
+        let row = tree.get(search.parent.unwrap()).unwrap();
+        let spacer = row.children[row.children.len() - 2];
+        assert!(tree.presentation::<ViewGeometry>(spacer).unwrap().fill);
+    }
+
+    #[test]
+    fn a_failed_addon_rolls_back_nodes_and_leaves_unvisited_addons_owned() {
+        struct FailingAddon;
+        impl Component for FailingAddon {}
+        impl LowerToTree for FailingAddon {
+            fn lower_to_tree(
+                &mut self,
+                tree: &mut AppTree,
+                parent: NodeId,
+                registry: &LoweringRegistry,
+            ) -> Result<NodeId, ClassParseError> {
+                Button::new("Hidden")
+                    .on_press(|| {})
+                    .lower_to_tree(tree, parent, registry)?;
+                Err(ClassParseError::UnknownToken("test failure".into()))
+            }
+        }
+        let mut registry = LoweringRegistry::with_defaults();
+        registry.register::<FailingAddon>();
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let mut group = InputGroup::new(TextField::new(""))
+            .addon_content(InlineEnd, FailingAddon)
+            .addon_content(InlineEnd, Button::new("Unvisited"));
+        assert!(group.lower_to_tree(&mut tree, root, &registry).is_err());
+        assert!(tree.get(root).unwrap().children.is_empty());
+        assert_eq!(group.slots[InlineEnd as usize].len(), 2);
+    }
 
     #[test]
     fn positions_preserve_control_identity_names_and_action_order() {

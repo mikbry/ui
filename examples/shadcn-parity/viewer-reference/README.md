@@ -219,3 +219,23 @@ Preview and Basic use the same component, as in the pinned documentation.
 The viewer centers the triggers in the comparison rows and keeps the original
 delays, sides, and alignment. The RTL example uses the shared language selector
 with the original English, Arabic, and Hebrew translations.
+
+## Input
+
+The fifteen [Input examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/input.mdx)
+use the pinned React sources under the upstream [MIT license](LICENSE.md) and
+the existing [Base Nova Input recipe](https://ui.shadcn.com/r/styles/base-nova/input.json).
+The viewer centers the previews, preserves the documented widths and reuses the
+shared language selector. The Basic and Inline editors have accessible names.
+File uses the native file chooser. Input Form retains browser constraint
+validation and keeps successful submissions in the preview.
+
+## Input Group
+
+The fourteen [Input Group examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/input-group.mdx)
+use the pinned React sources under the upstream [MIT license](LICENSE.md) and
+the existing [Base Nova Input Group recipe](https://ui.shadcn.com/r/styles/base-nova/input-group.json).
+The reference packages the pinned `react-textarea-autosize` and clipboard hook
+locally. The connection popover uses its native icon button as the trigger, and
+the favorite button exposes its pressed state. The original RTL translations
+use the shared language selector and logical inline spacing.

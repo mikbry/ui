@@ -11,7 +11,7 @@ pub(super) struct Edges {
 }
 
 impl Edges {
-    pub(super) fn for_button(
+    pub(super) fn for_control(
         tree: &AppTree,
         node: &Node,
         layout: &mikui_layout::LayoutResult,

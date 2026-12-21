@@ -10,8 +10,9 @@ use mikui_style::field::field as field_recipe;
 pub use mikui_style::field::FieldWidth;
 
 use super::{
-    view_input::ViewInput, Button, ButtonSize, Checkbox, Component, Label, LowerToTree,
-    LoweringRegistry, RadioGroup, Select, Separator, Slider, TextField, Textarea, Toggle,
+    view_input::ViewInput, Badge, Button, ButtonSize, Checkbox, Component, InputButtonGroup,
+    InputGroup, Label, LowerToTree, LoweringRegistry, RadioGroup, Select, Separator, Slider,
+    TextField, Textarea, Toggle,
 };
 
 /// A supported control with its original state and callbacks. The renderer
@@ -24,6 +25,28 @@ pub enum FieldControl {
     RadioGroup(RadioGroup),
     Toggle(Toggle),
     Slider(Slider),
+    InputGroup(InputGroup),
+    InputButtonGroup(InputButtonGroup),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct FieldTarget(pub NodeId);
+
+enum LabelAdornment {
+    Required,
+    Badge(Box<Badge>),
+}
+
+impl From<InputGroup> for FieldControl {
+    fn from(value: InputGroup) -> Self {
+        Self::InputGroup(value)
+    }
+}
+
+impl From<InputButtonGroup> for FieldControl {
+    fn from(value: InputButtonGroup) -> Self {
+        Self::InputButtonGroup(value)
+    }
 }
 
 impl From<TextField> for FieldControl {
@@ -93,6 +116,7 @@ pub struct Field {
     checkbox_card: bool,
     normal_label: bool,
     label_classes: String,
+    label_adornment: Option<LabelAdornment>,
     class: String,
     width: Option<FieldWidth>,
 }
@@ -112,6 +136,7 @@ impl Field {
             checkbox_card: false,
             normal_label: false,
             label_classes: String::new(),
+            label_adornment: None,
             class: String::new(),
             width: None,
         }
@@ -130,6 +155,19 @@ impl Field {
     /// Use normal-weight text for the label.
     pub fn normal_label(mut self) -> Self {
         self.normal_label = true;
+        self
+    }
+
+    /// Mark the control required and show a visual indicator beside its label.
+    pub fn required_indicator(mut self) -> Self {
+        self.required = true;
+        self.label_adornment = Some(LabelAdornment::Required);
+        self
+    }
+
+    /// Place supporting metadata at the inline end of the label row.
+    pub fn label_badge(mut self, badge: Badge) -> Self {
+        self.label_adornment = Some(LabelAdornment::Badge(Box::new(badge)));
         self
     }
 
@@ -257,7 +295,7 @@ impl Description {
     }
 }
 
-fn field_geometry(width: Option<FieldWidth>, class: &str) -> ViewGeometry {
+pub(super) fn field_geometry(width: Option<FieldWidth>, class: &str) -> ViewGeometry {
     ViewGeometry {
         max_width: width.map(FieldWidth::max_width),
         full_width: width.is_some() && !has_width_override(class),
@@ -380,7 +418,11 @@ impl LowerToTree for Field {
         );
         let stretches = matches!(
             self.control,
-            FieldControl::Input(_) | FieldControl::Select(_) | FieldControl::Textarea(_)
+            FieldControl::Input(_)
+                | FieldControl::Select(_)
+                | FieldControl::Textarea(_)
+                | FieldControl::InputGroup(_)
+                | FieldControl::InputButtonGroup(_)
         );
         let responsive_columns = stretches && self.orientation == FieldOrientation::Responsive;
         let control: &mut dyn LowerToTree = match &mut self.control {
@@ -391,6 +433,8 @@ impl LowerToTree for Field {
             FieldControl::RadioGroup(c) => c,
             FieldControl::Toggle(c) => c,
             FieldControl::Slider(c) => c,
+            FieldControl::InputGroup(c) => c,
+            FieldControl::InputButtonGroup(c) => c,
         };
         let orientation = self.orientation;
         let parts = match orientation {
@@ -424,6 +468,33 @@ impl LowerToTree for Field {
         if !grouped && !checkbox_card {
             label = label.for_id(&id);
         }
+        let mut adornment = self.label_adornment.take();
+        let mut lower_label = |tree: &mut AppTree, parent| -> Result<NodeId, ClassParseError> {
+            let Some(adornment) = &mut adornment else {
+                return label.lower_to_tree(tree, parent, registry);
+            };
+            let class = match adornment {
+                LabelAdornment::Required => style.label_row,
+                LabelAdornment::Badge(_) => style.label_with_badge,
+            };
+            let row = tree.push_view(parent, class)?;
+            let label = label.lower_to_tree(tree, row, registry)?;
+            match adornment {
+                LabelAdornment::Required if self.required => {
+                    let indicator =
+                        tree.push_text(row, "*", TextVariant::Body, style.required_indicator)?;
+                    tree.set_presentation(
+                        indicator,
+                        ElementAttributes(vec![("aria-hidden", "true".into())]),
+                    );
+                }
+                LabelAdornment::Badge(badge) => {
+                    badge.lower_to_tree(tree, row, registry)?;
+                }
+                LabelAdornment::Required => {}
+            }
+            Ok(label)
+        };
         let content_view = |tree: &mut AppTree| -> Result<NodeId, ClassParseError> {
             let content = view(tree, field, style.content, FieldSlot::Content)?;
             tree.set_presentation(
@@ -437,17 +508,17 @@ impl LowerToTree for Field {
             );
             Ok(content)
         };
-        let (content, caption, target) = if leading {
+        let (content, caption, control_root) = if leading {
             let target = control.lower_to_tree(tree, field, registry)?;
             let content = content_view(tree)?;
-            let caption = label.lower_to_tree(tree, content, registry)?;
+            let caption = lower_label(tree, content)?;
             self.description.lower(tree, content, registry)?;
             (content, caption, target)
         } else if orientation == FieldOrientation::Responsive
             || (orientation == FieldOrientation::Horizontal && !self.description.is_empty())
         {
             let content = content_view(tree)?;
-            let caption = label.lower_to_tree(tree, content, registry)?;
+            let caption = lower_label(tree, content)?;
             self.description.lower(tree, content, registry)?;
             (
                 content,
@@ -455,7 +526,7 @@ impl LowerToTree for Field {
                 control.lower_to_tree(tree, field, registry)?,
             )
         } else if orientation == FieldOrientation::Vertical && self.description_before_control {
-            let caption = label.lower_to_tree(tree, field, registry)?;
+            let caption = lower_label(tree, field)?;
             self.description.lower(tree, field, registry)?;
             let content = content_view(tree)?;
             (
@@ -464,21 +535,28 @@ impl LowerToTree for Field {
                 control.lower_to_tree(tree, content, registry)?,
             )
         } else {
-            let caption = label.lower_to_tree(tree, field, registry)?;
+            let caption = lower_label(tree, field)?;
             let content = content_view(tree)?;
             let target = control.lower_to_tree(tree, content, registry)?;
             self.description.lower(tree, content, registry)?;
             (content, caption, target)
         };
-        if stretches && !has_width_override(tree.get(target).expect("just lowered").class.raw()) {
-            tree.set_presentation(
-                target,
-                ViewGeometry {
-                    full_width: true,
-                    fill: responsive_columns,
-                    ..Default::default()
-                },
-            );
+        if stretches
+            && !has_width_override(tree.get(control_root).expect("just lowered").class.raw())
+        {
+            let mut geometry = tree
+                .presentation::<ViewGeometry>(control_root)
+                .copied()
+                .unwrap_or_default();
+            geometry.full_width = true;
+            geometry.fill |= responsive_columns;
+            tree.set_presentation(control_root, geometry);
+        }
+        let target = tree
+            .binding::<FieldTarget>(control_root)
+            .map_or(control_root, |target| target.0);
+        if self.disabled && target != control_root {
+            disable_content(tree, control_root);
         }
 
         // Store effective flags on the leaf and the inherited constraint on the wrapper.
@@ -560,6 +638,7 @@ enum GroupItem {
     Field(Box<Field>),
     Set(Box<FieldSet>),
     Group(Box<FieldGroup>),
+    Editor(TextField),
     Content(Box<dyn Component>),
     Title(String),
     Separator,
@@ -577,6 +656,12 @@ impl FieldGroup {
 
     pub fn child(mut self, field: Field) -> Self {
         self.items.push(GroupItem::Field(Box::new(field)));
+        self
+    }
+
+    /// Add a text editor that takes the available width in the group.
+    pub fn editor(mut self, editor: TextField) -> Self {
+        self.items.push(GroupItem::Editor(editor));
         self
     }
 
@@ -703,6 +788,20 @@ impl FieldGroup {
                 }
                 GroupItem::Group(items) => {
                     items.lower(tree, group, registry, disabled, true)?;
+                }
+                GroupItem::Editor(editor) => {
+                    let id = editor.lower_to_tree(tree, group, registry)?;
+                    if disabled {
+                        disable_content(tree, id);
+                    }
+                    tree.set_presentation(
+                        id,
+                        ViewGeometry {
+                            full_width: self.orientation == FieldOrientation::Vertical,
+                            fill: self.orientation != FieldOrientation::Vertical,
+                            ..Default::default()
+                        },
+                    );
                 }
                 GroupItem::Content(component) => {
                     let content = registry.lower(&mut **component, tree, group)?;
@@ -935,7 +1034,7 @@ fn subtree(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
     all
 }
 
-fn disable_content(tree: &mut AppTree, root: NodeId) {
+pub(super) fn disable_content(tree: &mut AppTree, root: NodeId) {
     for id in subtree(tree, root) {
         match tree.get(id).map(|node| &node.kind) {
             Some(NodeKind::Button(button)) if !button.disabled => {
@@ -963,7 +1062,15 @@ fn disable_content(tree: &mut AppTree, root: NodeId) {
         let Some(input) = tree.binding::<ViewInput>(id) else {
             continue;
         };
-        for control in input.interactive.clone() {
+        let controls = input.interactive.clone();
+        let mut attributes = tree
+            .presentation::<ElementAttributes>(id)
+            .cloned()
+            .unwrap_or_default();
+        attributes.0.retain(|(name, _)| *name != "aria-disabled");
+        attributes.0.push(("aria-disabled", "true".into()));
+        tree.set_presentation(id, attributes);
+        for control in controls {
             let mut attributes = tree
                 .presentation::<ElementAttributes>(control)
                 .cloned()
@@ -1172,6 +1279,59 @@ mod tests {
     use crate::components::{checkbox, Mikui};
     use mikui_runtime::NodeKind;
     use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn field_labels_target_grouped_editors_and_keep_their_own_slots() {
+        use crate::components::{ButtonGroup, InputGroupAlign};
+
+        let app = Mikui::new()
+            .child(
+                Field::new(
+                    "Notes",
+                    InputGroup::textarea(Textarea::new("").id("editor"))
+                        .addon(InputGroupAlign::BlockStart, "Draft"),
+                )
+                .invalid(true),
+            )
+            .child(
+                Field::new(
+                    "Search",
+                    ButtonGroup::new()
+                        .input(TextField::new("").id("search"))
+                        .child(Button::new("Go")),
+                )
+                .required_indicator(),
+            );
+        let tree = app.tree();
+        let targets = parts(tree, FieldSlot::Control);
+        assert!(
+            matches!(&tree.get(targets[0]).unwrap().kind, NodeKind::Custom { props, .. }
+            if props["id"] == "editor" && props["invalid"] == true)
+        );
+        assert!(
+            matches!(&tree.get(targets[1]).unwrap().kind, NodeKind::TextField(input)
+            if input.id.as_deref() == Some("search") && input.required)
+        );
+        for (caption, id) in parts(tree, FieldSlot::Label)
+            .into_iter()
+            .zip(["editor", "search"])
+        {
+            assert!(
+                matches!(&tree.get(caption).unwrap().kind, NodeKind::Text(text)
+                if text.for_id.as_deref() == Some(id))
+            );
+        }
+        let indicator = tree
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Text(text) if text.content == "*"))
+            .unwrap();
+        assert_eq!(
+            tree.presentation::<ElementAttributes>(indicator.id)
+                .unwrap()
+                .0,
+            [("aria-hidden", "true".into())],
+        );
+    }
 
     fn parts(tree: &AppTree, slot: FieldSlot) -> Vec<NodeId> {
         fn visit(tree: &AppTree, id: NodeId, slot: FieldSlot, ids: &mut Vec<NodeId>) {

@@ -41,7 +41,15 @@ Keep the existing Field API and its validation updates in `crates/core/src/compo
 
 The two-handle range keeps ordered endpoints, snapping and keyboard movement in `crates/core/src/headless/range_slider.rs`. Its labels, handles and bars in `crates/core/src/components/slider/range.rs` use ordinary elements. Preserve normalized pointer input and focus routing through ViewInput. Existing single-value Slider, Toggle, Select, Textarea and RadioGroup still use custom leaves. The Field examples add no new branded selection methods.
 
+## Input and Input Group
+
+Keep validation order and submit ownership in `crates/core/src/headless/form.rs`. Keep toggle and copy request lifetimes in `crates/core/src/headless/button/feedback.rs`. Element commands project the pressed and copied states, while the browser owns native constraints, file selection and clipboard permission. Move Form, Field, Button Group and Input Group composition in `crates/core/src/components` together to Basic. Keep editor IDs, labels, descriptions, action ownership and logical order stable.
+
+Move the concrete group recipe in `crates/style/src/input_group.rs` to Kit alongside Field and the textarea sizing defaults. Preserve the existing joined-edge and group layout behavior in `crates/graphics/src/walker/{button_group,input_group}.rs`, `crates/layout/src/flex/input_group.rs` and `crates/web/styles.css` until equivalent generic geometry and paint are available. These are legacy dependencies. Input and Input Group introduce no branded builder methods.
+
 ## Stable comparison inputs
+
+Keep the [15 Input row IDs](viewer-input-rows.json) and [14 Input Group row IDs](viewer-input-group-rows.json). Compare actual native file selection across redraws, validation focus order, async feedback for overlapping copy requests and RTL add-on placement. Check the joined input with both pointer and keyboard.
 
 Keep the [13 Field IDs](viewer-field-rows.json), named checkout inputs, and the two slider handles. Verify the form and range scripts when moving controls, including narrow and wide layouts, both writing directions and pointer capture loss.
 

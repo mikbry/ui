@@ -1,5 +1,5 @@
 use super::CanvasApp;
-use mikui_core::components::element_command::{self, Animation};
+use mikui_core::components::element_command::{self, Animation, CopyRequest};
 use mikui_graphics::{rect_contains, NodeLayout, Point};
 use mikui_runtime::{AppTree, NodeId};
 use mikui_style::element::PreformattedText;
@@ -7,16 +7,88 @@ use wasm_bindgen::{closure::Closure, JsCast};
 
 impl CanvasApp {
     pub(super) fn element_command(&mut self, button: NodeId) {
+        use mikui_core::headless::form::{submit, Submission};
+        if let Some(result) = submit(self.core.tree(), button, |id, field| {
+            if field.kind == mikui_runtime::TextFieldKind::File {
+                return self
+                    .files
+                    .input(id)
+                    .is_some_and(|input| input.check_validity());
+            }
+            // Ask the browser to apply its native type and required constraints.
+            // The input stays detached and no value is submitted over the network.
+            let Ok(el) = crate::utils::document().create_element("input") else {
+                return false;
+            };
+            let input: web_sys::HtmlInputElement = el.unchecked_into();
+            crate::render::configure_text_input(&input, field);
+            input.set_value(&field.value);
+            input.check_validity()
+        }) {
+            match result {
+                Submission::Focus(id) => {
+                    if let Some(input) = self.files.input(id) {
+                        let _ = input.report_validity();
+                    } else {
+                        self.apply_tab_press(id);
+                    }
+                }
+                Submission::Valid(Some(action)) => self.fire_action_id(action),
+                Submission::Valid(None) => {}
+            }
+        }
         if let Some(result) = element_command::dispatch(self.core.tree_mut(), button) {
             if let Some(node) = result.changed {
                 self.text_offsets.remove(&node);
             }
-            if let Some(animation) =
-                crate::render::element_presentation::platform_effect(result.effect)
-            {
+            if let Some(animation) = crate::render::element_presentation::platform_effect(
+                result.effect,
+                |text, request| self.copy_button_feedback(&text, request),
+            ) {
                 self.animate_element(animation);
             }
         }
+    }
+
+    fn copy_button_feedback(&self, text: &str, request: CopyRequest) {
+        let owner = self.self_weak.clone();
+        self.platform_host.copy_to_clipboard_then(
+            text,
+            Box::new(move |result| {
+                if result.is_err() {
+                    return;
+                }
+                // A host may finish synchronously while the input handler owns
+                // the canvas borrow. Commit the result on the next microtask.
+                wasm_bindgen_futures::spawn_local(async move {
+                    let Some(canvas) = owner.upgrade() else {
+                        return;
+                    };
+                    let changed = Self::update(&canvas, |app| {
+                        if !app.canvas.is_connected()
+                            || !element_command::confirm_copy(app.core.tree_mut(), request)
+                        {
+                            return false;
+                        }
+                        app.rebuild_and_render();
+                        true
+                    });
+                    if changed {
+                        crate::render::element_presentation::expire_copy_later(move || {
+                            if let Some(canvas) = owner.upgrade() {
+                                Self::update(&canvas, |app| {
+                                    if element_command::expire_copy(app.core.tree_mut(), request)
+                                        && app.canvas.is_connected()
+                                    {
+                                        app.rebuild_and_render();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            }),
+        );
     }
 
     fn animate_element(&self, animation: Animation) {

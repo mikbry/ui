@@ -191,9 +191,17 @@ struct CustomAccessHint {
     actions: Vec<AccessAction>,
 }
 
-/// Include group semantics stored alongside a tree allocation.
+/// Read an explicit, nonempty name from the generic element attributes.
+pub fn explicit_accessible_name(tree: &crate::AppTree, id: crate::NodeId) -> Option<&str> {
+    let attributes = tree.presentation::<crate::view_geometry::ElementAttributes>(id)?;
+    attributes.0.iter().find_map(|(attribute, value)| {
+        (*attribute == "aria-label" && !value.trim().is_empty()).then_some(value.as_str())
+    })
+}
+
+/// Include accessibility presentation stored alongside a tree allocation.
 pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemantics {
-    match tree.field_slot(node.id) {
+    let mut semantics = match tree.field_slot(node.id) {
         Some(crate::FieldSlot::Set { disabled } | crate::FieldSlot::Field { disabled, .. }) => {
             AccessSemantics {
                 role: AccessRole::Group,
@@ -202,7 +210,13 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
             }
         }
         _ => access_semantics(node),
+    };
+    if semantics.role != AccessRole::Generic {
+        if let Some(name) = explicit_accessible_name(tree, node.id) {
+            semantics.name = Some(name.to_owned());
+        }
     }
+    semantics
 }
 
 /// Derive a node's accessibility semantics from its kind and presentation slot (#68).
