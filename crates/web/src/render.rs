@@ -449,7 +449,17 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
                 return false;
             };
             // Static text also gets tabindex=-1 from the generic ARIA pass.
-            let interactive = "button, input, textarea, select, a[href], label, summary, [tabindex]:not([tabindex='-1']), [contenteditable], [role=button], [role=link]";
+            let interactive = "button, input, textarea, select, a[href], label, summary, [tabindex]:not([tabindex='-1']), [role=button], [role=link]";
+            // Find the editing host even for SVG icons inside rich text.
+            if target
+                .closest("[contenteditable]")
+                .ok()
+                .flatten()
+                .and_then(|host| host.dyn_into::<web_sys::HtmlElement>().ok())
+                .is_some_and(|html| html.is_content_editable())
+            {
+                return false;
+            }
             match target.closest(interactive) {
                 Ok(Some(control)) => !label.contains(Some(&control)),
                 Ok(None) => true,

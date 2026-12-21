@@ -2195,8 +2195,12 @@ impl CanvasApp {
             .and_then(|hit| {
                 mikui_core::components::view_input::editor_target(self.core.tree(), hit.node)
             })
+            // Labels must not transfer focus to a disabled editor. A native
+            // picker would reject it and clear the containing popover's focus.
             .filter(|&id| {
-                self.overlay_node_allowed(id) && self.layouts.iter().any(|entry| entry.node == id)
+                clicked_keyboard_focus(self.core.tree(), Some(id)).is_some()
+                    && self.overlay_node_allowed(id)
+                    && self.layouts.iter().any(|entry| entry.node == id)
             });
         let focus_target =
             text_field_release_focus_target(gesture_node.or(drag_node), editor.or(pressed_node));

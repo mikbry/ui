@@ -59,6 +59,27 @@ fn status_addon_respects_nested_button_focus() {
     assert!(button.dispatch_event(&down).unwrap());
     button.click();
     assert!(button.matches(":focus").unwrap());
+    let message = doc
+        .create_element("span")
+        .unwrap()
+        .dyn_into::<HtmlElement>()
+        .unwrap();
+    message.set_content_editable("false");
+    message.set_text_content(Some("Failed"));
+    get("[role=status]").append_child(&message).unwrap();
+    message.click();
+    assert!(get("input").matches(":focus").unwrap());
+    button.focus().unwrap();
+    message.set_content_editable("true");
+    message.click();
+    assert!(button.matches(":focus").unwrap());
+    let icon = doc
+        .create_element_ns(Some("http://www.w3.org/2000/svg"), "svg")
+        .unwrap();
+    message.append_child(&icon).unwrap();
+    let click = MouseEvent::new_with_mouse_event_init_dict("click", &options).unwrap();
+    icon.dispatch_event(&click).unwrap();
+    assert!(button.matches(":focus").unwrap());
     get("p[data-slot=input-group-addon]").click();
     assert!(get("input").matches(":focus").unwrap());
     root.remove();

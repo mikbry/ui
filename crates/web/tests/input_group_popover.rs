@@ -2,7 +2,7 @@
 
 use mikui_core::components::{InputGroup, InputGroupAlign, Kbd, Mikui, Popover, TextField};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
-use mikui_runtime::NodeKind;
+use mikui_runtime::{NodeKind, TextFieldKind};
 use mikui_web::utils::document;
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_test::*;
@@ -39,7 +39,11 @@ async fn popover_keycap_click_focuses_the_named_editor_and_tab_advances() {
                 InputGroup::new(TextField::new("").accessible_name("Search filter"))
                     .addon_kbd(InputGroupAlign::InlineEnd, Kbd::new("/")),
             )
-            .child(TextField::new("").accessible_name("Category")),
+            .child(TextField::new("").accessible_name("Category"))
+            .child(
+                InputGroup::new(TextField::new("").kind(TextFieldKind::File).disabled(true))
+                    .addon_kbd(InputGroupAlign::InlineEnd, Kbd::new("F")),
+            ),
     );
     let handle = mikui_web::canvas::mount(
         canvas.clone(),
@@ -82,6 +86,12 @@ async fn popover_keycap_click_focuses_the_named_editor_and_tab_advances() {
         );
     };
     click("Open filters");
+    // A disabled file picker cannot take keyboard focus. A subsequent
+    // redraw must leave the popover open and its other inputs usable.
+    click("F");
+    canvas
+        .dispatch_event(&web_sys::PointerEvent::new("pointermove").unwrap())
+        .unwrap();
     click("/");
     assert_eq!(canvas.get_attribute("role").as_deref(), Some("textbox"));
     assert_eq!(
