@@ -277,6 +277,8 @@ export function collectSources() {
         ref.Field = tsx(id === 'rtl' ? 'ui/field-rtl' : 'ui/field');
         if (component === 'input-group' || id === 'input-group') {
           rust['Group recipe'] = excerpt('crates/style/src/input_group.rs');
+          rust['Editor labels'] = fn('crates/core/src/components/view_input.rs','editor_target');
+          rust['Row sizing'] = excerpt('crates/layout/src/flex/measured_row.rs');
           rust['Group layout'] = excerpt('crates/layout/src/flex/input_group.rs');
           rust['Input Group'] = excerpt('crates/core/src/components/input_group.rs');
           rust['Graphics group'] = excerpt('crates/graphics/src/walker/input_group.rs');
@@ -324,6 +326,8 @@ export function collectSources() {
         }
         if (component === 'input') {
           if (id === 'file') {
+            rust['Host stylesheet'] = fn(fixture + 'src/lib.rs','install_component_styles');
+            rust['Native chooser styles'] = excerpt('crates/web/styles.css', /::file-selector-button/, /^}/, -1);
             rust['Native file input'] = excerpt('crates/web/src/render/file_input.rs');
             rust['Canvas file picker'] = excerpt('crates/web/src/canvas/file_input.rs');
           }

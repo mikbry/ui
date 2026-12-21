@@ -6,8 +6,9 @@ use super::{
     Button, Component, Icon, Kbd, LowerToTree, LoweringRegistry, Text, TextField, Textarea,
 };
 use mikui_runtime::{
-    tree::Retired, view_geometry::ViewGeometry, AppTree, ClassParseError, Node, NodeId, NodeKind,
-    TextVariant,
+    tree::Retired,
+    view_geometry::{DisabledScope, ViewGeometry},
+    AppTree, ClassParseError, Node, NodeId, NodeKind, TextVariant,
 };
 use mikui_style::input_group::{input_group, InputGroupRecipe};
 
@@ -170,6 +171,9 @@ impl LowerToTree for InputGroup {
                     class
                 ),
             )?;
+            if disabled {
+                tree.set_presentation(group, DisabledScope);
+            }
             if *rounded {
                 tree.set_presentation(group, recipe.rounded_radius);
             }
@@ -206,6 +210,7 @@ impl LowerToTree for InputGroup {
             if disabled {
                 disable_content(tree, group);
             }
+            bind_editor_labels(tree, group, editor);
             tree.retire(std::mem::take(slots));
             Ok(group)
         };
@@ -293,13 +298,39 @@ pub fn slot_parent<'a>(tree: &'a AppTree, node: &Node) -> Option<(&'a Node, bool
         .then_some((group, parent.class.raw().starts_with("input-group-row ")))
 }
 
-/// Only plain text proxies a click to the editor. Buttons always own their hit.
-pub fn addon_target(tree: &AppTree, node: &Node) -> Option<NodeId> {
-    if !matches!(node.kind, NodeKind::Text(_)) {
-        return None;
+fn bind_editor_labels(tree: &mut AppTree, group: NodeId, editor: NodeId) {
+    use mikui_runtime::{access_semantics, AccessRole};
+    let labels: Vec<_> = tree
+        .get(group)
+        .unwrap()
+        .children
+        .iter()
+        .filter_map(|&id| tree.get(id))
+        .flat_map(|row| row.children.iter())
+        .filter_map(|&id| tree.get(id))
+        .filter(|node| {
+            node.id != editor
+                && match &node.kind {
+                    NodeKind::Text(_) | NodeKind::Icon(_) => true,
+                    NodeKind::Custom { .. } => {
+                        let semantics = access_semantics(node);
+                        matches!(semantics.role, AccessRole::StaticText | AccessRole::Status)
+                            && !semantics.focusable
+                            && semantics.actions.is_empty()
+                    }
+                    _ => false,
+                }
+        })
+        .map(|node| node.id)
+        .collect();
+    for label in labels {
+        tree.set_binding(label, super::view_input::EditorLabel(editor));
     }
-    let (group, _) = slot_parent(tree, node)?;
-    editor_id(tree, group)
+}
+
+/// Passive labels focus the editor. Buttons and interactive content keep their hits.
+pub fn addon_target(tree: &AppTree, node: &Node) -> Option<NodeId> {
+    super::view_input::editor_target(tree, node.id)
 }
 
 /// Both block and inline add-ons address the same retained editor.
@@ -325,6 +356,26 @@ mod tests {
     use crate::components::{textarea, Mikui};
     use mikui_runtime::{access_semantics, AccessRole};
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn live_editor_state_cannot_unlock_a_disabled_group() {
+        for disabled in [false, true] {
+            let mut app = Mikui::new()
+                .child(InputGroup::new(TextField::new("Before").disabled(true)).disabled(disabled));
+            let tree = app.tree_mut();
+            let group = tree.get(tree.root()).unwrap().children[0];
+            let editor = editor_id(tree, tree.get(group).unwrap()).unwrap();
+
+            assert!(tree.set_text_field_state(editor, "After", 5, None, "Value", false));
+            let NodeKind::TextField(props) = &tree.get(editor).unwrap().kind else {
+                panic!()
+            };
+            assert_eq!(props.value, "After");
+            assert_eq!(props.placeholder, "Value");
+            assert_eq!(props.disabled, disabled);
+            assert_eq!(tree.focus_text_field(editor), !disabled);
+        }
+    }
 
     #[test]
     fn interactive_addons_keep_actions_and_end_actions_follow_a_flexible_spacer() {

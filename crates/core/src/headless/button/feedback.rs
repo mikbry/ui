@@ -40,6 +40,11 @@ pub(crate) fn bind_clipboard(tree: &mut AppTree, id: NodeId, text: String) {
     );
 }
 
+pub(crate) fn clipboard_text(tree: &AppTree, id: NodeId) -> Option<&str> {
+    tree.binding::<ClipboardButton>(id)
+        .map(|button| button.text.as_str())
+}
+
 fn enabled(tree: &AppTree, id: NodeId) -> bool {
     !tree.inherits_disabled(id)
         && matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled)

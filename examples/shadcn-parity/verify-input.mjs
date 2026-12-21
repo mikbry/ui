@@ -83,6 +83,12 @@ async function verify(cdp, host, picture) {
         `${host} ${row.id} stays in its row: ${JSON.stringify(rect)}`);
       top+=row.height;
     }
+    const first=find(all,'first-name'), last=find(all,'last-name');
+    const formName = find(all,'form-name');
+    const address = find(all,'form-address');
+    assert.ok(Math.abs(formName.width - (last.x + last.width - first.x)) <= 2,
+      `${host} form fills the same column as the grid at ${width}px`);
+    assert.equal(formName.width,address.width,`${host} address spans the form`);
     const input=find(all,'input-inline','Search...');
     const inline=await buttonBeside(input);
     inBounds(inline,width,'inline Search action');
@@ -91,7 +97,6 @@ async function verify(cdp, host, picture) {
     const action=await buttonBeside(grouped);
     inBounds(action,width,'grouped Search action');
     assert.ok(Math.abs(grouped.x+grouped.width-action.x)<=2,`${host} grouped editor and action share an edge`);
-    const first=find(all,'first-name'), last=find(all,'last-name');
     assert.ok(Math.abs(first.y-last.y)<2 && first.x+first.width<last.x,`${host} grid is side by side`);
     const texts=(await elements()).map(e=>e.text);
     const hasBadge=gpu ? all.some(e=>e.kind==='badge') : texts.some(t=>t.includes('Beta'));
@@ -163,10 +168,18 @@ async function verify(cdp, host, picture) {
 
   await cdp.send('Page.enable');
   await cdp.send('Page.setInterceptFileChooserDialog',{enabled:true});
-  await click(await control('picture'));
+  let chooser;
+  const unsubscribe = cdp.on('Page.fileChooserOpened', event => { chooser = event; });
+  try {
+    await click(await control('picture'));
+    await waitFor(() => chooser, event => !!event, 'click opens the native file chooser');
+  } finally { unsubscribe(); }
+  assert.equal(chooser.mode, 'selectSingle', host + ' allows a single file');
   const {root}=await cdp.send('DOM.getDocument');
   const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#picture[type=file]'});
   assert.ok(nodeId,`${host} exposes the native file chooser`);
+  const {node} = await cdp.send('DOM.describeNode', {nodeId});
+  assert.equal(chooser.backendNodeId, node.backendNodeId, host + ' opens the Picture chooser');
   await cdp.send('DOM.setFileInputFiles',{nodeId,files:[picture]});
   assert.equal(await read("document.getElementById('picture').files[0]?.name"),'picture.svg',
     `${host} accepts a browser-owned file selection`);

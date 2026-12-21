@@ -109,6 +109,41 @@ pub(crate) fn bind_button(
     tree.set_binding(id, ElementCommand { owner: id, invoke });
 }
 
+/// Transfer an ordinary Button command from fresh staging into its live tree.
+/// Its owner and semantics use the new node ID, and copy feedback starts idle.
+pub fn rebind_button_command(source: &AppTree, id: NodeId, target: &mut AppTree, new_id: NodeId) {
+    let Some(command) = source
+        .binding::<ElementCommand>(id)
+        .filter(|command| command.owner == id)
+    else {
+        return;
+    };
+    let pressed = source.binding::<feedback::Pressed>(id).copied();
+    let clipboard = feedback::clipboard_text(source, id);
+    if pressed.is_none() && clipboard.is_none() {
+        return;
+    }
+    if let Some(icon) = source.binding::<FeedbackIcon>(id).cloned() {
+        target.set_binding(new_id, icon);
+    }
+    if let Some(pressed) = pressed {
+        target.set_binding(new_id, pressed);
+        project_pressed(target, new_id, pressed.0);
+    }
+    if let Some(text) = clipboard {
+        feedback::bind_clipboard(target, new_id, text.to_owned());
+        project_icon(target, new_id, false);
+        target.set_presentation(new_id, CopyState { copied: false });
+    }
+    target.set_binding(
+        new_id,
+        ElementCommand {
+            owner: new_id,
+            invoke: command.invoke,
+        },
+    );
+}
+
 fn request_copy(tree: &mut AppTree, _owner: NodeId, id: NodeId) -> Option<CommandResult> {
     let (text, request) = feedback::request_copy(tree, id)?;
     Some(CommandResult {

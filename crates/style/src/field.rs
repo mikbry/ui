@@ -22,6 +22,7 @@ impl FieldWidth {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldRecipe {
+    pub form: &'static str,
     pub field: &'static str,
     pub field_vertical: &'static str,
     pub field_centered: &'static str,
@@ -66,6 +67,7 @@ impl FieldRecipe {
 
 pub fn field() -> FieldRecipe {
     FieldRecipe {
+        form: "flex flex-col",
         field: "flex gap-2",
         field_vertical: "flex flex-col gap-2",
         field_centered: "flex items-center gap-2",

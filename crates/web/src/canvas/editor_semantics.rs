@@ -2,7 +2,6 @@
 
 use super::CanvasApp;
 use mikui_runtime::{tree_access_semantics, AccessRole, NodeId};
-use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
 const ATTRIBUTES: [&str; 3] = ["role", "aria-label", "aria-multiline"];
@@ -59,6 +58,16 @@ fn set_attribute(canvas: &HtmlCanvasElement, attribute: &str, value: Option<&str
 
 impl CanvasApp {
     pub(super) fn sync_editor_semantics(&mut self) {
+        if self.canvas.matches(":focus").unwrap_or(false) {
+            self.project_editor_semantics();
+        } else {
+            self.editor_semantics.clear();
+        }
+    }
+
+    /// Publish the target before transferring browser focus so the focus event
+    /// exposes the virtual editor's current name and role immediately.
+    pub(super) fn project_editor_semantics(&mut self) {
         let named = self
             .focused_node
             .and_then(|id| self.named_virtual_editor(id));
@@ -70,12 +79,9 @@ impl CanvasApp {
     }
 
     fn named_virtual_editor(&self, id: NodeId) -> Option<(String, bool)> {
-        let active = self.canvas.owner_document()?.active_element()?;
         let tree = self.core.tree();
         let node = tree.get(id)?;
-        if &active != self.canvas.unchecked_ref::<web_sys::Element>()
-            || super::file_input::props(node).is_some()
-        {
+        if super::file_input::props(node).is_some() {
             return None;
         }
         mikui_runtime::explicit_accessible_name(tree, id)?;

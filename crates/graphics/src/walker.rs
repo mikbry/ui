@@ -4009,6 +4009,20 @@ fn walk_node_dispatch(
     // Keep the flow-position fallback for legacy renderers that recurse
     // without declaring container layout.
     let fallback_rect = || Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0));
+    if mikui_core::components::view_input::editor_target(tree, node.id).is_some() {
+        let rect = rect.unwrap_or_else(fallback_rect);
+        ctx.hits.push(HitTestEntry {
+            rect,
+            node: node.id,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        });
+    }
     match &node.kind {
         NodeKind::Root => {
             // Walked from the top-level entry; recurse defensively in
@@ -4100,21 +4114,6 @@ fn walk_node_dispatch(
         )?,
         NodeKind::Text(t) => {
             let rect = rect.unwrap_or_else(fallback_rect);
-            // Give the add-on its own hit identity. A press here must never
-            // begin a caret drag at an x position outside the editor.
-            if mikui_core::components::input_group::slot_parent(tree, node).is_some() {
-                ctx.hits.push(HitTestEntry {
-                    rect,
-                    node: node.id,
-                    action: None,
-                    disabled: false,
-                    corner_radii: CornerRadii::all(0.0),
-                    clip_rect: None,
-                    rounded_clip: None,
-                    value_rect: None,
-                    transform: None,
-                });
-            }
             if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Label) {
                 if let Some((checkbox, _, disabled)) =
                     crate::components::field_checkbox(tree, node.id)

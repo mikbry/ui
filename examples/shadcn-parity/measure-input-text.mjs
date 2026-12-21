@@ -100,6 +100,14 @@ class CdpClient {
       else pending.resolve(msg.result);
     });
   }
+  on(method, callback) {
+    const listener = event => {
+      const message = JSON.parse(event.data);
+      if (message.method === method) callback(message.params);
+    };
+    this.#ws.addEventListener('message', listener);
+    return () => this.#ws.removeEventListener('message', listener);
+  }
   send(method, params = {}) {
     const id = this.#nextId++;
     return new Promise((resolve_, reject) => {

@@ -2187,8 +2187,15 @@ impl CanvasApp {
         // `on_pointer_down`, as this module's own tests do) always
         // resolves to the same field `drag_node` would when both are
         // `Some` — see `text_field_click_gesture`'s own doc.
+        let editor = click
+            .and_then(|hit| {
+                mikui_core::components::view_input::editor_target(self.core.tree(), hit.node)
+            })
+            .filter(|&id| {
+                self.overlay_node_allowed(id) && self.layouts.iter().any(|entry| entry.node == id)
+            });
         let focus_target =
-            text_field_release_focus_target(gesture_node.or(drag_node), pressed_node);
+            text_field_release_focus_target(gesture_node.or(drag_node), editor.or(pressed_node));
         if focus_target.is_none() && self.overlay_modal_open() {
             self.rebuild_and_render();
             return;

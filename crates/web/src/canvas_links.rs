@@ -215,7 +215,7 @@ impl CanvasApp {
             }
             let control = app
                 .files
-                .input(target)
+                .focusable_input(target)
                 .map(|input| input.unchecked_into::<HtmlElement>())
                 .or_else(|| {
                     app.links
@@ -223,12 +223,18 @@ impl CanvasApp {
                         .cloned()
                         .map(|anchor| anchor.unchecked_into::<HtmlElement>())
                 });
+            if moved && control.is_none() {
+                app.project_editor_semantics();
+            }
             (moved, control, app.canvas.clone())
         });
         if let Some(anchor) = anchor {
             let _ = anchor.focus();
         } else if moved && !canvas.matches(":focus").unwrap_or(false) {
             let _ = canvas.focus();
+            if !canvas.matches(":focus").unwrap_or(false) {
+                Self::update(owner, Self::sync_editor_semantics);
+            }
         }
         moved
     }

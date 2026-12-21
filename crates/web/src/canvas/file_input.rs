@@ -28,11 +28,15 @@ struct FileInput {
 }
 
 impl CanvasFiles {
-    pub(super) fn input(&self, id: NodeId) -> Option<HtmlInputElement> {
-        let control = self.controls.get(&id)?;
-        let element = &control.element;
-        (element.is_connected() && !element.disabled() && !element.hidden())
-            .then(|| element.clone())
+    pub(super) fn retained_input(&self, id: NodeId) -> Option<&HtmlInputElement> {
+        let element = &self.controls.get(&id)?.element;
+        element.is_connected().then_some(element)
+    }
+
+    pub(super) fn focusable_input(&self, id: NodeId) -> Option<HtmlInputElement> {
+        self.retained_input(id)
+            .filter(|element| !element.disabled() && !element.hidden())
+            .cloned()
     }
 }
 
@@ -116,7 +120,17 @@ impl CanvasApp {
             .collect::<Vec<_>>();
         let layer = &mut self.files.layer;
         let controls = &mut self.files.controls;
-        controls.retain(|&id, _| tree.get(id).and_then(props).is_some());
+        controls.retain(|&id, input| {
+            let Some(node) = tree.get(id) else {
+                return false;
+            };
+            let Some(field) = props(node) else {
+                return false;
+            };
+            // Keep native constraints current even when layout omits this field.
+            let _ = file_input::update(&input.element, node, field);
+            true
+        });
         let mut shown = HashSet::new();
         let dialog = mikui_core::components::alert_dialog::open_trigger_ids(tree)
             .into_iter()
@@ -152,7 +166,6 @@ impl CanvasApp {
                 }
             };
             let input = &binding.element;
-            let _ = file_input::update(input, node, field);
             let _ =
                 file_input::set_attribute(input, "aria-label", Some(&name(tree, node.id, field)));
             let _ =
@@ -191,7 +204,7 @@ impl CanvasApp {
                 binding.element.set_hidden(hidden);
             }
         }
-        if prev_focused && fg.is_some_and(|id| self.files.input(id).is_none()) {
+        if prev_focused && fg.is_some_and(|id| self.files.focusable_input(id).is_none()) {
             self.set_focused_node(None);
         }
     }
@@ -216,7 +229,7 @@ impl FileInput {
         let id = node.id;
         input.listen("focus", owner, move |app, _| {
             let Ok(state) = app.try_borrow() else { return };
-            let enabled = state.files.input(id).is_some();
+            let enabled = state.files.focusable_input(id).is_some();
             drop(state);
             if enabled {
                 CanvasApp::update(app, |state| state.on_canvas_focus(id));

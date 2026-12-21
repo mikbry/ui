@@ -12,8 +12,8 @@ impl CanvasApp {
             if field.kind == mikui_runtime::TextFieldKind::File {
                 return self
                     .files
-                    .input(id)
-                    .is_some_and(|input| input.check_validity());
+                    .retained_input(id)
+                    .map_or(!field.required, web_sys::HtmlInputElement::check_validity);
             }
             // Ask the browser to apply its native type and required constraints.
             // The input stays detached and no value is submitted over the network.
@@ -27,10 +27,18 @@ impl CanvasApp {
         }) {
             match result {
                 Submission::Focus(id) => {
-                    if let Some(input) = self.files.input(id) {
-                        let _ = input.report_validity();
-                    } else {
-                        self.apply_tab_press(id);
+                    self.apply_tab_press(id);
+                    if self
+                        .core
+                        .tree()
+                        .get(id)
+                        .and_then(super::file_input::props)
+                        .is_some()
+                    {
+                        self.rebuild_and_render();
+                        if let Some(input) = self.files.focusable_input(id) {
+                            let _ = input.report_validity();
+                        }
                     }
                 }
                 Submission::Valid(Some(action)) => self.fire_action_id(action),

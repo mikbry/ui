@@ -108,6 +108,7 @@
 //!   registry to recurse into an opaque extension node's children safely.
 
 mod input_group;
+mod measured_row;
 
 use std::collections::{HashMap, HashSet};
 

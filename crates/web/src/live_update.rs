@@ -977,8 +977,9 @@ impl DomMount {
     /// append with `None`. Uses the normal component lowering and DOM builder.
     ///
     /// The closed set is ordinary View, plain leaf Text (including Label),
-    /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. Other
-    /// shapes return `UnsupportedInsertion`. Parent/anchor generations, the
+    /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. A Form
+    /// scope belongs to the mounted tree. Other shapes return
+    /// `UnsupportedInsertion`. Parent/anchor generations, the
     /// original mount surface and all live scope bindings validate first.
     /// No surviving element moves. Failed construction/attachment leaves the
     /// tree, keys, targets, registrations and listener ownership unchanged.
@@ -1888,6 +1889,7 @@ fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), Do
 }
 
 fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
+    use mikui_core::headless::form::{self, Role};
     let mut pending = vec![(root, 1)];
     let mut count = 0;
     while let Some((id, depth)) = pending.pop() {
@@ -1899,7 +1901,11 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
             NodeKind::Button(_) | NodeKind::TextField(_) => node.children.is_empty(),
             _ => false,
         };
-        if !supported || count > 256 || depth > 32 {
+        if !supported
+            || matches!(form::role(tree, id), Some(Role::Scope(_)))
+            || count > 256
+            || depth > 32
+        {
             return Err(DomUpdateError::UnsupportedInsertion);
         }
         pending.extend(node.children.iter().map(|id| (*id, depth + 1)));
@@ -1919,6 +1925,8 @@ fn copy_insertion(
     parent: NodeId,
     mut automatic_field: Option<NodeId>,
 ) -> NodeId {
+    use mikui_core::headless::form::{self, Role};
+    use mikui_runtime::view_geometry::{DisabledScope, ElementAttributes};
     let node = source.get(id).expect("validated insertion");
     let new_id = target.push_view_unchecked(parent, node.class.clone());
     // Local direction lives in the arena, not in the cloned node. Copy it
@@ -1950,8 +1958,17 @@ fn copy_insertion(
     }
     if let NodeKind::TextField(input) = &mut copied.kind {
         input.disabled |= target.inherits_disabled(new_id);
+        // The direct accessible name contains no element references. ARIA
+        // relations need their own owner-aware rebinding, like Field slots.
+        if let Some(name) = mikui_runtime::explicit_accessible_name(source, id) {
+            target.set_presentation(
+                new_id,
+                ElementAttributes(vec![("aria-label", name.to_owned())]),
+            );
+        }
     }
     if let NodeKind::Button(props) = &mut copied.kind {
+        props.disabled |= target.inherits_disabled(new_id);
         props.on_press = props.on_press.map(|id| {
             target.actions_mut().register_local_action(
                 source
@@ -1963,6 +1980,16 @@ fn copy_insertion(
         });
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
+    if matches!(&node.kind, NodeKind::View(_)) && source.presentation::<DisabledScope>(id).is_some()
+    {
+        target.set_presentation(new_id, DisabledScope);
+    }
+    if matches!(&node.kind, NodeKind::Button(_)) {
+        if form::role(source, id) == Some(Role::Submit) {
+            target.set_binding(new_id, Role::Submit);
+        }
+        mikui_core::components::element_command::rebind_button_command(source, id, target, new_id);
+    }
     for child in &node.children {
         copy_insertion(source, *child, target, new_id, automatic_field);
     }

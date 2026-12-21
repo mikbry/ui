@@ -5,6 +5,16 @@
 use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId};
 use std::time::Duration;
 
+/// A non-interactive element that transfers a completed click to an editor.
+/// Keep its own hit identity so the initial press never starts a caret drag.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct EditorLabel(pub NodeId);
+
+pub fn editor_target(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    let target = tree.binding::<EditorLabel>(id)?.0;
+    tree.get(target).map(|node| node.id)
+}
+
 #[derive(Clone, Copy)]
 pub enum ViewEvent<'a> {
     Activate(NodeId),

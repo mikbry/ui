@@ -419,7 +419,7 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
     editor.set_attribute("data-slot", "input-group-control")?;
     let editor = editor.dyn_into::<web_sys::HtmlElement>()?;
     let addons = group.query_selector_all(
-        ":scope > p, :scope > div > p, :scope > div > .input-group-addon-icon",
+        ":scope > p, :scope > div > :is(p, .input-group-addon-icon, kbd, [role=status])",
     )?;
     for i in 0..addons.length() {
         let Some(addon) = addons.get(i) else { continue };
@@ -501,12 +501,13 @@ fn render_node(
                         return;
                     }
                     if let Some(action) = action {
-                        if let Ok(tree) = owner.try_borrow() {
-                            if mikui_core::headless::form::role(&tree, id)
+                        let current = owner.try_borrow().is_ok_and(|tree| {
+                            mikui_core::headless::form::role(&tree, id)
                                 == Some(mikui_core::headless::form::Role::Scope(Some(action)))
-                            {
-                                tree.actions().fire(action);
-                            }
+                        });
+                        // Submission can synchronously patch or remove this form.
+                        if current {
+                            fire_action(&owner, action.index(), action.generation());
                         }
                     }
                 }) as Box<dyn Fn(_)>);

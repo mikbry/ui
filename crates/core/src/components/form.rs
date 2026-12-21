@@ -18,7 +18,9 @@ pub struct Form {
 impl Form {
     pub fn new(content: impl Component + 'static) -> Self {
         Self {
-            content: View::new().child(content),
+            content: View::new()
+                .class(mikui_style::field::field().form)
+                .child(content),
             submit: None,
             width: None,
         }

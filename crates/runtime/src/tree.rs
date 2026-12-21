@@ -1181,14 +1181,20 @@ impl AppTree {
         }
     }
 
-    /// A live child update can change local state but cannot unlock its Field or FieldSet.
+    /// An inherited constraint keeps descendants disabled across local state updates.
     pub fn inherits_disabled(&self, id: NodeId) -> bool {
         let mut parent = self.get(id).and_then(|node| node.parent);
         while let Some(id) = parent {
-            if matches!(
-                self.field_slot(id),
-                Some(FieldSlot::Set { disabled: true } | FieldSlot::Field { disabled: true, .. })
-            ) {
+            if self
+                .presentation::<crate::view_geometry::DisabledScope>(id)
+                .is_some()
+                || matches!(
+                    self.field_slot(id),
+                    Some(
+                        FieldSlot::Set { disabled: true } | FieldSlot::Field { disabled: true, .. }
+                    )
+                )
+            {
                 return true;
             }
             parent = self.get(id).and_then(|node| node.parent);
@@ -1920,7 +1926,7 @@ impl AppTree {
 
     /// Set a TextField's edit state, placeholder and disabled flag in one
     /// tracked mutation. Keeps its identity, HTML id and validation state.
-    /// An enclosing disabled Field or FieldSet keeps the input disabled.
+    /// An enclosing disabled scope keeps the input disabled.
     /// Text and selection use the same normalization as [Self::set_text_field_value].
     pub fn set_text_field_state(
         &mut self,

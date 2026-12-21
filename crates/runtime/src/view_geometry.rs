@@ -38,6 +38,10 @@ pub struct TextContentHeight {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ElementAttributes(pub Vec<(&'static str, String)>);
 
+/// Prevent descendants from becoming interactive through local state updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisabledScope;
+
 /// Extra space occupied by borders or other decorations inside a View.
 /// Layout adds this to the element's normal padding before sizing children.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -37,7 +37,7 @@ async function verify(cdp, host) {
     return [...(root?.querySelectorAll(${JSON.stringify(selector)}) ?? [])].map(e => ({
       ...e.getBoundingClientRect().toJSON(), label: e.getAttribute('aria-label') || e.textContent.trim(),
       placeholder: e.placeholder, kind: e.localName, value: e.value, pressed: e.getAttribute('aria-pressed'),
-      copied: e.getAttribute('data-copied'),
+      copied: e.getAttribute('data-copied'), focused: e === document.activeElement,
     })).filter(e => e.width > 0 && e.height > 0);
   })()`);
   const nodes = async (id, selector) => {
@@ -110,7 +110,22 @@ async function verify(cdp, host) {
     }
   }
 
-  await click(await editor('demo', 'Search...'));
+  const shortcut = gpu
+    ? (await nodes('kbd')).find(e => e.kind === 'kbd')
+    : (await domControls('kbd', 'kbd'))[0];
+  await click(shortcut);
+  await until(() => editor('kbd','Search...'), input => input?.focused, 'keycap transfers focus to its editor');
+  const searchIcon = gpu
+    ? (await nodes('demo')).find(e => e.kind === 'icon')
+    : (await domControls('demo', '[data-slot=input-group-addon] svg, svg.input-group-addon-icon'))[0];
+  await click(searchIcon);
+  await until(() => editor('demo','Search...'), input => input?.focused, 'icon transfers focus to its editor');
+  await click(await editor('inline-start', 'Search...'));
+  const results = gpu
+    ? (await wasm('debug_example_elements')).find(e => includes(e,'demo') && e.text === '12 results')
+    : (await domControls('demo', '[data-slot=input-group-addon]')).find(e => e.label === '12 results');
+  await click(results);
+  await until(() => editor('demo','Search...'), input => input?.focused, 'text transfers focus to its editor');
   await type('query');
   await until(() => filled('demo', 'Search...', 'query'), Boolean, 'edits the demo input');
   await click(await editor('rtl', 'بحث...'));

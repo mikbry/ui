@@ -1,6 +1,6 @@
 //! Input Group rows have one flexible viewport. Its current value and the
 //! standalone textarea's intrinsic width must never push out the actions.
-use super::*;
+use super::{measured_row, *};
 use mikui_runtime::TextVariant;
 
 pub(super) fn row(node: &Node) -> bool {
@@ -20,11 +20,22 @@ pub(super) fn layout(
 ) -> ComputedNode {
     let ids = visible_children(tree, measure, viewport, node);
     let mut children = Vec::with_capacity(ids.len());
+    let mut spacers = Vec::with_capacity(ids.len());
     let mut editor = None;
     let mut used = 0.0;
     for id in ids {
         let child = tree.get(id).expect("visible child");
+        let spacer = tree
+            .presentation::<mikui_runtime::view_geometry::ViewGeometry>(id)
+            .filter(|geometry| {
+                geometry.fill
+                    && matches!(&child.kind, NodeKind::View(_))
+                    && child.children.is_empty()
+            })
+            .map(|geometry| geometry.grow.unwrap_or(1));
+        spacers.push(spacer);
         let computed = match &child.kind {
+            _ if spacer.is_some() => ComputedNode::leaf(Size::new(0.0, 0.0)),
             NodeKind::Button(button) => {
                 let label =
                     measure.measure_text(&button.label, TextVariant::Label, &child.resolved, None);
@@ -103,7 +114,7 @@ pub(super) fn layout(
     };
     let joined: Vec<bool> = (0..children.len()).map(text_then_action).collect();
     let gap = |i: usize| {
-        if i == 0 || editor == Some(i) || editor == Some(i - 1) {
+        if i == 0 || spacers[i].is_some() || editor == Some(i) || editor == Some(i - 1) {
             0.0
         } else if joined[i] {
             12.0
@@ -123,31 +134,21 @@ pub(super) fn layout(
     // Block rows have no flexible editor. When their label and action do not
     // fit side by side they flow onto further lines, so an action is never
     // pushed past the group's edge (left in RTL once mirrored).
-    let avail = (width - left - right).max(0.0);
-    if editor.is_none() {
-        // One item can be wider than any line (a long action label); it is
-        // held to the line so it stays inside the group on both sides.
-        for slot in children.iter_mut() {
-            slot.2.size.width = slot.2.size.width.min(avail);
-        }
-    }
-    let mut lines: Vec<(Vec<usize>, f32)> = Vec::new();
-    let (mut cur, mut cur_w, mut cur_h): (Vec<usize>, f32, f32) = (Vec::new(), 0.0, 0.0);
-    for (i, slot) in children.iter().enumerate() {
-        let (w, h) = (slot.2.size.width, slot.2.size.height);
-        if editor.is_none() && !cur.is_empty() && cur_w + gap(i) + w > avail {
-            lines.push((std::mem::take(&mut cur), cur_h));
-            (cur_w, cur_h) = (0.0, 0.0);
-        }
-        cur_w += if cur.is_empty() { 0.0 } else { gap(i) } + w;
-        cur_h = cur_h.max(h);
-        cur.push(i);
-    }
-    if !cur.is_empty() {
-        lines.push((cur, cur_h));
-    }
-    let height =
-        lines.iter().map(|l| l.1).sum::<f32>() + 8.0 * lines.len().saturating_sub(1) as f32;
+    let mut items: Vec<_> = children
+        .iter()
+        .enumerate()
+        .map(|(i, (_, origin, child))| measured_row::Item {
+            rect: Rect::new(*origin, child.size),
+            gap_before: gap(i),
+            spacer: spacers[i],
+        })
+        .collect();
+    let height = measured_row::layout(
+        &mut items,
+        (width - left - right).max(0.0),
+        editor.is_none(),
+        8.0,
+    );
     let (top, bottom) = if node.class.raw().starts_with("input-group-start ") {
         (13.0, 6.0)
     } else if node.class.raw().starts_with("input-group-end ") {
@@ -169,18 +170,9 @@ pub(super) fn layout(
     } else {
         (0.0, 0.0)
     };
-    let mut y = top;
-    for (members, line_height) in &lines {
-        let mut x = left;
-        for (n, &i) in members.iter().enumerate() {
-            if n > 0 {
-                x += gap(i);
-            }
-            let child_height = children[i].2.size.height;
-            children[i].1 = Point::new(x, y + (line_height - child_height) / 2.0);
-            x += children[i].2.size.width;
-        }
-        y += line_height + 8.0;
+    for ((_, origin, child), item) in children.iter_mut().zip(items) {
+        *origin = Point::new(left + item.rect.origin.x, top + item.rect.origin.y);
+        child.size = item.rect.size;
     }
     ComputedNode {
         size: Size::new(width, height + top + bottom),

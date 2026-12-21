@@ -1085,6 +1085,7 @@
          .input-group-row > button:first-child) { margin-inline-start: 0.3rem; }
   :where(.input-group-row > :is(input,textarea) ~ button:last-child) { margin-inline-end: 0.3rem; }
   :where([data-slot="input-group-addon"]) {
+    pointer-events: auto;
     margin-block: 0;
     white-space: nowrap;
     user-select: none;

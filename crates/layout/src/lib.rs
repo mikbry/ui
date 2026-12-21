@@ -3205,6 +3205,85 @@ mod tests {
     }
 
     #[test]
+    fn input_group_spacers_keep_editor_width_and_follow_wrapped_actions() {
+        use mikui_runtime::view_geometry::ViewGeometry;
+
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let editor = tree
+            .push_text_field(row, "", "Search", "flex-1", false, false, None)
+            .unwrap();
+        let inline_spacer = tree.push_view(row, "").unwrap();
+        let go = tree
+            .push_button(row, "Go", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        let footer = tree
+            .push_view(group, "input-group-end flex items-center gap-2")
+            .unwrap();
+        let label = tree
+            .push_text(
+                footer,
+                "A long footer label with help text",
+                TextVariant::Body,
+                "",
+            )
+            .unwrap();
+        let footer_spacer = tree.push_view(footer, "").unwrap();
+        let send = tree
+            .push_button(footer, "Send", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        for spacer in [inline_spacer, footer_spacer] {
+            tree.set_presentation(
+                spacer,
+                ViewGeometry {
+                    fill: true,
+                    ..Default::default()
+                },
+            );
+        }
+
+        let measure = FakeMeasure::new();
+        for (rtl, width) in [(false, 600.0), (false, 218.0), (true, 218.0)] {
+            tree.set_direction(
+                group,
+                Some(if rtl {
+                    mikui_runtime::Direction::Rtl
+                } else {
+                    mikui_runtime::Direction::Ltr
+                }),
+            );
+            let layout = compute_layout(&tree, Size::new(width, 300.0), &measure);
+            let editor = layout.get(editor).unwrap();
+            let go = layout.get(go).unwrap();
+            assert!(editor.size.width > go.size.width);
+            assert_eq!(layout.get(inline_spacer).unwrap().size.width, 0.0);
+            assert!(if rtl {
+                go.right() <= editor.origin.x
+            } else {
+                editor.right() <= go.origin.x
+            });
+
+            let label = layout.get(label).unwrap();
+            let send = layout.get(send).unwrap();
+            assert_eq!(send.origin.y >= label.bottom(), width < 300.0);
+            let end_gap = if rtl {
+                send.origin.x
+            } else {
+                width - send.right()
+            };
+            assert!(
+                (end_gap - 13.0).abs() < 0.01,
+                "action aligns at the inline end"
+            );
+        }
+    }
+
+    #[test]
     fn input_group_block_row_wraps_a_wide_label_and_action_inside_the_group() {
         let mut tree = AppTree::new();
         let group = tree

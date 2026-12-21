@@ -1306,6 +1306,18 @@ fn canvas_root_with_checkbox_geometry(harness: bool, measured_geometry: bool) ->
         .child(alert_dialogs(harness))
 }
 
+// Both hosts can mount real browser controls, including the native file chooser.
+#[cfg(target_arch = "wasm32")]
+fn install_component_styles(document: &web_sys::Document) -> Result<(), wasm_bindgen::JsValue> {
+    let style = document.create_element("style")?;
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document
+        .head()
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("missing document head"))?
+        .append_child(&style)?;
+    Ok(())
+}
+
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
 // below: `#[wasm_bindgen(start)]` runs unconditionally on module init, so
 // building this crate with `webgpu-canvas` must not also compile this DOM
@@ -1324,9 +1336,7 @@ mod web {
     #[wasm_bindgen(start)]
     pub fn start() -> Result<(), JsValue> {
         let document = web_sys::window().unwrap().document().unwrap();
-        let style = document.create_element("style")?;
-        style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
-        document.head().unwrap().append_child(&style)?;
+        super::install_component_styles(&document)?;
         if let Some(id) = super::viewer::selected() {
             if matches!(
                 id.as_str(),
@@ -1667,6 +1677,7 @@ mod canvas_demo {
                 let items=layouts.iter().filter_map(|layout|{
                     let node=tree.get(layout.node)?;
                     let (kind,mut data)=match &node.kind {
+                        NodeKind::Icon(_)=>("icon",json!({})),
                         NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder,"type":f.kind,"disabled":f.disabled,"required":f.required,"invalid":f.invalid,"focused":tree.focused_text_field()==Some(node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}})),
                         NodeKind::Button(b)=>("button",json!({
                             "label":b.details.as_ref().and_then(|d|d.accessible_name.as_deref()).unwrap_or(&b.label),
@@ -2076,6 +2087,9 @@ mod canvas_demo {
         // row and its recipes/fonts while avoiding unrelated showcase work
         // during temporal capture. The default parity pane stays intact.
         let selected = super::viewer::selected();
+        if selected.is_some() {
+            super::install_component_styles(&document)?;
+        }
         let root = if let Some(id) = selected.as_deref() {
             super::viewer::scene(id)
         } else if query_param("focusCapture").as_deref() == Some("1") {
