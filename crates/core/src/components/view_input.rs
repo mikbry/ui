@@ -23,6 +23,10 @@ pub struct ViewInput {
     // A newly mounted view needs an initial projection even if the host
     // viewport has not changed since its previous frame.
     pub(crate) projected_width: Option<f32>,
+    // Child identity and order can change without a resize. A descendant's
+    // own text or enabled state must not invalidate this projection.
+    pub(crate) observe_children: NodeId,
+    pub(crate) projected_children: Vec<NodeId>,
     pub(crate) handle: fn(&mut AppTree, NodeId, ViewEvent<'_>, f32) -> bool,
 }
 
@@ -33,18 +37,29 @@ impl PartialEq for ViewInput {
             && self.outputs == other.outputs
             && self.interval == other.interval
             && self.projected_width == other.projected_width
+            && self.observe_children == other.observe_children
+            && self.projected_children == other.projected_children
             && std::ptr::fn_addr_eq(self.handle, other.handle)
     }
 }
 
 impl ViewInput {
-    /// Reproject responsive views before the host lays out a new viewport.
+    fn children<'a>(&self, tree: &'a AppTree) -> &'a [NodeId] {
+        tree.get(self.observe_children)
+            .map_or(&[], |node| node.children.as_slice())
+    }
+
+    fn is_current(&self, tree: &AppTree, width: f32) -> bool {
+        self.projected_width == Some(width) && self.children(tree) == self.projected_children
+    }
+
+    /// Reproject responsive views when their width or direct child list changes.
     pub fn resize_all(tree: &mut AppTree, width: f32) {
         let roots = tree
             .nodes()
             .filter_map(|node| {
                 let input = tree.binding::<Self>(node.id)?;
-                (input.projected_width != Some(width)).then_some(node.id)
+                (!input.is_current(tree, width)).then_some(node.id)
             })
             .collect::<Vec<_>>();
         for root in roots {
@@ -58,11 +73,12 @@ impl ViewInput {
         };
         let handle = input.handle;
         if matches!(event, ViewEvent::Resize) {
-            if input.projected_width == Some(width) {
+            if input.is_current(tree, width) {
                 return false;
             }
             let mut projected = input.clone();
             projected.projected_width = Some(width);
+            projected.projected_children = input.children(tree).to_vec();
             tree.set_binding(root, projected);
         }
         handle(tree, root, event, width)

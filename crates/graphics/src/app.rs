@@ -14253,6 +14253,35 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn responsive_views_reproject_when_a_visible_child_is_removed() {
+        use mikui_core::components::{carousel::parts, Button, Carousel, Mikui, Text};
+        let carousel = Carousel::new(Button::new("Prev"), Button::new("Next"))
+            .slide(Text::new("A"))
+            .slide(Text::new("B"));
+        let core = Mikui::new().child(carousel);
+        let tree = core.tree();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let slides = tree
+            .get(parts(tree, root).unwrap().track)
+            .unwrap()
+            .children
+            .clone();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.rebuild_scene_from_tree();
+        assert!(app.layouts.iter().any(|l| l.node == slides[0]));
+        assert!(!app.layouts.iter().any(|l| l.node == slides[1]));
+        app.core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .remove_node(slides[0]);
+        assert!(app.update_frame());
+        assert!(app.layouts.iter().any(|l| l.node == slides[1]));
+        assert!(!app.update_frame());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn long_code_title_leaves_room_for_actions_on_narrow_viewports() {
         use mikui_core::components::{code_block::CodeAction, Button, CodeBlock, Mikui};
         let block = CodeBlock::new("hello")

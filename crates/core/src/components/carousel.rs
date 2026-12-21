@@ -204,6 +204,8 @@ impl LowerToTree for Carousel {
                 interval: autoplay_delay(tree, root),
                 outputs,
                 projected_width: None,
+                observe_children: track,
+                projected_children: Vec::new(),
                 handle: input,
             },
         );
