@@ -236,6 +236,7 @@ fn host_class_can_size_the_projected_container() {
     host.remove_attribute("id").unwrap();
     let mount = app
         .child(InputOtp::new(4).display_slots().class("compact-otp"))
+        .child(InputOtp::new(4).large(true).class("large-otp"))
         .mount()
         .unwrap();
     let container = mount
@@ -243,17 +244,22 @@ fn host_class_can_size_the_projected_container() {
         .query_selector(".compact-otp")
         .unwrap()
         .unwrap();
+    let large = mount.root().query_selector(".large-otp").unwrap().unwrap();
     let style = document().create_element("style").unwrap();
     document().head().unwrap().append_child(&style).unwrap();
-    style.set_text_content(Some(".compact-otp { width: 96px }"));
-    assert_eq!(container.get_bounding_client_rect().width(), 96.0);
     style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
     assert_eq!(container.get_bounding_client_rect().width(), 128.0);
-    style.set_text_content(Some(&format!(
-        "{} .compact-otp {{ width: 96px }}",
-        mikui_web::DEFAULT_COMPONENT_CSS
-    )));
-    assert_eq!(container.get_bounding_client_rect().width(), 96.0);
+    assert_eq!(large.get_bounding_client_rect().width(), 176.0);
+    for defaults in ["", mikui_web::DEFAULT_COMPONENT_CSS] {
+        for width in [96, 192] {
+            style.set_text_content(Some(&format!(
+                "{defaults} .compact-otp, .large-otp {{ width: {width}px }}"
+            )));
+            for element in [&container, &large] {
+                assert_eq!(element.get_bounding_client_rect().width(), f64::from(width));
+            }
+        }
+    }
     style.remove();
     drop(mount);
     host.remove();

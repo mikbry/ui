@@ -133,7 +133,8 @@ pub(super) fn lower(
     let width = options.group.unwrap_or(input.length).max(1);
     let separators = input.length.saturating_sub(1) / width;
     let row_width = recipe.row_width(input.length, separators);
-    let intrinsic = !options.large && input.length > 0;
+    let host_sized = !input.class.trim().is_empty();
+    let intrinsic = (!options.large || host_sized) && input.length > 0;
     let class = if intrinsic {
         recipe.intrinsic_class(row_width)
     } else {
@@ -143,7 +144,7 @@ pub(super) fn lower(
     part(tree, root, "input-otp-container");
     // Any caller class can define a width, including application CSS that
     // the utility parser does not know. Leave those defaults in the CSS layer.
-    if intrinsic && input.class.trim().is_empty() {
+    if intrinsic && !host_sized {
         tree.set_presentation(root, mikui_style::element::IntrinsicWidth(row_width));
     }
     if let Some(rtl) = options.rtl {
@@ -155,8 +156,8 @@ pub(super) fn lower(
     tree.set_presentation(
         root,
         ViewGeometry {
-            max_width: Some(row_width),
-            full_width: !intrinsic,
+            max_width: (!host_sized).then_some(row_width),
+            full_width: !host_sized && !intrinsic,
             ..Default::default()
         },
     );
