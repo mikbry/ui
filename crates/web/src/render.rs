@@ -487,6 +487,9 @@ fn render_node(
             if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
                 element_presentation::surface(&el, surface)?;
             }
+            if let Some(border) = tree.presentation::<mikui_style::element::DashedBorder>(id) {
+                element_presentation::dashed_border(&el, border)?;
+            }
             if let Some((_, slot)) = breadcrumb {
                 el.set_attribute("data-slot", slot)?;
                 match slot {
@@ -707,6 +710,13 @@ fn render_node(
             let el = document.create_element(tag)?;
             if let Some(class) = plain_class_attribute(node.class.raw()) {
                 el.set_attribute("class", class)?;
+            }
+            if let Some(paragraph) = tree.presentation::<mikui_style::element::Paragraph>(id) {
+                let css = table_element_style(&el)?;
+                css.set_property("line-height", &paragraph.line_height_em.to_string())?;
+                if paragraph.balance {
+                    css.set_property("text-wrap", "balance")?;
+                }
             }
             if let Some(for_id) = &t.for_id {
                 el.set_attribute("for", for_id)?;

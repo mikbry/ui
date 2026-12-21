@@ -138,7 +138,7 @@ export function collectSources() {
       const alias = { 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -242,6 +242,8 @@ export function collectSources() {
         rust['Icon paths'] = excerpt(module, /^const COPY/, /^fn /, -1);
       }
       if (component === 'dropdown-menu') {
+        rust['Console routing'] = excerpt('crates/console/src/high_level/overlay.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
+        rust['Native routing'] = excerpt('crates/graphics/src/app/overlays.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
         rust['Indicator glyphs'] = excerpt('crates/core/src/components/icon.rs', /^pub mod glyph/, /^\/\/\/ The one tree/, -1);
         rust['Elevation'] = excerpt('crates/style/src/element.rs');
         rust['Menu API and parts'] = excerpt('crates/core/src/components/dropdown_menu.rs');
@@ -260,6 +262,39 @@ export function collectSources() {
           rust['Lucide paths'] = excerpt(fixture + 'src/viewer_dropdown_icons.rs');
           rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs','document');
           rust['SVG wrapper'] = fn(button,'svg_source');
+        }
+      }
+      if (component === 'empty') {
+        rust['Empty API and parts'] = excerpt('crates/core/src/components/empty.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
+        rust['Empty recipe'] = excerpt('crates/style/src/empty.rs');
+        rust['Paint and borders'] = excerpt('crates/style/src/element.rs');
+        ref['Reference frame'] = tsx('empty-examples');
+        if (id !== 'input-group') {
+          rust['Button defaults'] = fn(button, 'button');
+          ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
+        }
+        if (id === 'demo' || id === 'rtl') {
+          rust.Translations = excerpt(module, /^struct ProjectsCopy/, /^fn icon/, -1);
+        }
+        if (id === 'avatar' || id === 'avatar-group') {
+          rust.Assets = excerpt(module, /^const SHADCN/, /^struct ProjectsCopy/, -1);
+          rust.Avatar = excerpt('crates/core/src/components/avatar.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
+          ref.Avatar = tsx('ui/avatar');
+        }
+        if (id !== 'avatar') {
+          rust['Icon paths'] = excerpt(fixture + 'src/viewer_empty_icons.rs');
+          rust['Shared paths'] = excerpt(fixture + 'src/viewer_icons.rs');
+          rust['SVG wrapper'] = fn(button,'svg_source');
+          if (!['input-group','outline'].includes(id)) rust['Icon button'] = fn(button,'with_icon');
+          if (id === 'avatar-group') rust.Plus = excerpt(button, /^pub.*const PLUS:/, /^pub.*const PLUS:/);
+        }
+        if (id === 'outline') rust['WebGPU outline'] = excerpt('crates/graphics/src/walker/dashed_border.rs');
+        if (id === 'input-group') {
+          rust['Input Group'] = excerpt('crates/core/src/components/input_group.rs');
+          rust.Kbd = excerpt('crates/core/src/components/kbd.rs');
+          rust['Editor and add-on measurement'] = excerpt('crates/layout/src/flex/input_group.rs');
+          ref.InputGroup = tsx('ui/input-group');
+          ref.Kbd = tsx('ui/kbd');
         }
       }
       if (component === 'drawer') {

@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the Drawer and Dropdown Menu increments. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the Drawer, Dropdown Menu and Empty increments. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -16,8 +16,8 @@ This inventory tracks the published baseline `8788c78a1` and the Drawer and Drop
 ## Ownership and regression checks
 
 - **Core** keeps disclosure, carousel, selection, overlay, table and gesture state. Check the custom disclosure trigger and existing Calendar, Combobox and Command host paths before moving composition. Preserve application actions and accessibility.
-- **Basic** can take shared element composition from `crates/core/src/components/{accordion,disclosure,carousel,code_block,data_table,drawer,dropdown_menu,radio_cards}.rs`. Keep higher-level designs in Kit. Verify live child replacement, failed lowering, keyboard focus and selection using `crates/core/tests/retained_*.rs`.
-- **Kit** can take concrete recipes from `crates/style/src/{accordion,alert,badge,button,card,carousel,code_block,collapsible,data_table,drawer,dropdown_menu,choice}.rs`. Keep generic tokens, paint, shadow layers, stroke and panel geometry fields in Style. Capture the current outputs before each move.
+- **Basic** can take shared element composition from `crates/core/src/components/{accordion,disclosure,carousel,code_block,data_table,drawer,dropdown_menu,empty,radio_cards}.rs`. Keep higher-level designs in Kit. Verify live child replacement, failed lowering, keyboard focus and selection using `crates/core/tests/retained_*.rs`.
+- **Kit** can take concrete recipes from `crates/style/src/{accordion,alert,badge,button,card,carousel,code_block,collapsible,data_table,drawer,dropdown_menu,empty,choice}.rs`. Keep generic tokens, paint, shadow layers, stroke and panel geometry fields in Style. Capture the current outputs before each move.
 - **Runtime** owns opaque binding lifetimes and generic element properties. Preserve deferred drops and rollback in `crates/runtime/src/tree.rs`. The two markers in `view_geometry.rs` describe separate layout and frame suppression. Layout consumes those properties without component knowledge.
 - **Hosts** translate input through `crates/web/src/{canvas,render}/view_input.rs` and `overlay.rs`. Core computes the active layers and focus targets. Graphics consumes bounds for layout, drawing and hits in `crates/graphics/src/walker/fixed_layers.rs`. Recheck modal, non-modal and nested surfaces on every change.
 
@@ -27,7 +27,13 @@ Keep navigation, typeahead, choice state and menu roles in `crates/core/src/head
 
 The width presets, elevations and highlighted surfaces in `crates/style/src/dropdown_menu.rs` can move together into Kit. Retain the neutral `Elevation` and `Surface` values in Style. Inline padding is a resolved element property in `crates/runtime/src/view_geometry.rs`. The DOM adapter and Flex layout consume that property. Both hosts place panels using the trigger bounds after scrolling. Check parent-row activation through a nested panel, disabled actions, focus return and clipping with `verify-dropdown-menu.mjs`.
 
+## Empty and its children
+
+Move the ordinary element composition and named parts in `crates/core/src/components/empty.rs` to Basic and the values in `crates/style/src/empty.rs` to Kit. The state belongs to the supplied controls. The 48 px size extends `crates/core/src/components/avatar.rs` and the passive shortcut uses the existing Kbd through `crates/core/src/components/input_group.rs`. Capture both before moving their current renderer defaults. The legacy input row in `crates/layout/src/flex/input_group.rs` now measures nonshrinking leaves using normal subtree measurement. Replace its remaining class-specific layout with ordinary composition when migrating Input Group. Keep `DashedBorder` in Style and reuse the rounded-stroke renderer in `crates/graphics/src/walker/dashed_border.rs`.
+
 ## Stable comparison inputs
+
+Keep the [seven Empty row IDs](viewer-empty-rows.json), upstream frame height and local avatar assets. Verify accessible links, editor input, and RTL reading order with `verify-empty.mjs`.
 
 Keep the [13 Dropdown Menu row IDs](viewer-dropdown-menu-rows.json) in reference order. Compare nested and top-level menu roles, checkboxes and radio groups using accessible labels, checked state and disabled state. Preserve the RTL-specific upstream source and shared checkbox keys in Complex.
 

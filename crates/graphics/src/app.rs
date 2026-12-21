@@ -2373,7 +2373,7 @@ impl WgpuApp {
             }) {
                 self.cancel_pending_gestures();
             }
-            let focus_repaint = self.clear_retired_focus();
+            let focus_repaint = self.clear_retired_focus() | self.reconcile_anchored_layout();
             self.paint_combobox();
             // Toast input is routed first, so its presented rows paint last.
             let core = self.core.as_ref().expect("checked Some above");
@@ -4546,6 +4546,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn apply_tab_press(&mut self, shift: bool) -> bool {
         self.menubars.cancel_press();
+        let closed_anchor = self.dismiss_anchored_on_tab();
         // #588: Tab explicitly moves focus — cancel any in-flight keyboard
         // Enter/Space activation press the same way Escape already cancels
         // a mouse press ([`crate::pointer::PointerState::cancel`]), rather
@@ -4564,7 +4565,7 @@ impl WgpuApp {
             }
             None => self.clear_tab_focus(),
         };
-        changed || previous != self.focused_node || armed_changed || edited
+        closed_anchor || changed || previous != self.focused_node || armed_changed || edited
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -6234,9 +6235,15 @@ impl WgpuApp {
         if let Some(changed) = self.route_menubar_press(cursor) {
             return changed || needs_redraw;
         }
-        if let Some(changed) = self.overlay_outside_press(cursor) {
-            return changed || needs_redraw;
-        }
+        let needs_redraw = match self.overlay_outside_press(cursor) {
+            std::ops::ControlFlow::Break(changed) => return changed || needs_redraw,
+            std::ops::ControlFlow::Continue(changed) => {
+                if changed {
+                    self.left_press = LeftPress::Active;
+                }
+                changed || needs_redraw
+            }
+        };
         if self.sidebar_outside(cursor) && self.popovers.top().is_none() {
             return self.close_sidebar_modal() || needs_redraw;
         }

@@ -106,9 +106,13 @@ pub(super) fn paint(
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let visible = viewport.intersect(Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport));
-    let foreground = seed_ambient_foreground(ctx.theme);
     let backdrop = ctx.current_background;
-    let background = ctx.theme.tokens.card_fill.with_alpha(1.0);
+    let (background, foreground) = ctx.theme.tokens.popover_colors.unwrap_or_else(|| {
+        (
+            ctx.theme.tokens.card_fill.with_alpha(1.0),
+            seed_ambient_foreground(ctx.theme),
+        )
+    });
     for layer in layers {
         let Some(node) = tree.get(layer.panel) else {
             continue;
@@ -235,7 +239,8 @@ mod tests {
         let scroll = tree.get(tree.root()).unwrap().children[0];
         let menu = tree.get(scroll).unwrap().children[1];
         let (trigger, panel) = overlay::parts(tree, menu).unwrap();
-        let rows = &tree.get(panel).unwrap().children;
+        let viewport = tree.get(panel).unwrap().children[0];
+        let rows = &tree.get(viewport).unwrap().children;
         let item = rows[0];
         let (branch, nested_panel) = overlay::parts(tree, rows[1]).unwrap();
         let disabled = rows[2];
@@ -321,7 +326,9 @@ mod tests {
         );
 
         let panel_rect = frame(&shifted, panel);
-        let padding = Point::new(panel_rect.width_end() - 1.0, panel_rect.center().y);
+        // The submenu may overlap a side of its parent after placement. The
+        // top inset above the first row belongs to the parent alone.
+        let padding = Point::new(panel_rect.center().x, panel_rect.origin.y + 1.0);
         let backdrop = crate::pointer::hit_entry(&shifted.hit_tests, padding).unwrap();
         assert_eq!(backdrop.node, panel);
         assert!(backdrop.disabled);

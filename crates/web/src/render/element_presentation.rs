@@ -13,6 +13,8 @@ fn paint(value: Paint) -> String {
         Paint::Foreground => "var(--foreground)".into(),
         Paint::MutedForeground => "var(--muted-foreground)".into(),
         Paint::Muted => "var(--muted)".into(),
+        Paint::MutedTint(alpha) => format!("color-mix(in srgb,var(--muted) {}%,transparent)", alpha * 100.0),
+        Paint::Border => "var(--border)".into(),
         Paint::Destructive => "var(--destructive)".into(),
         Paint::ForegroundTint(alpha) => format!("color-mix(in srgb,var(--foreground) {}%,transparent)", alpha * 100.0),
         Paint::DestructiveTint { light, dark } => format!(
@@ -25,6 +27,19 @@ fn paint(value: Paint) -> String {
 
 fn element_id(mount: usize, id: NodeId) -> String {
     format!("mikui-element-{mount}-{}-{}", id.index(), id.generation())
+}
+
+pub(super) fn dashed_border(
+    el: &Element,
+    border: &mikui_style::element::DashedBorder,
+) -> Result<(), JsValue> {
+    let css = el.unchecked_ref::<HtmlElement>().style();
+    css.set_property("border-radius", &format!("{}px", border.radius))?;
+    css.set_property(
+        "outline",
+        &format!("{}px dashed {}", border.width, paint(border.color)),
+    )?;
+    css.set_property("outline-offset", &format!("{}px", -border.width))
 }
 
 pub(super) fn surface(el: &Element, style: &Surface) -> Result<(), JsValue> {

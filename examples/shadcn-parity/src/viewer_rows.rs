@@ -21,17 +21,33 @@ impl Rows {
         assert_eq!(row["id"], id);
         let height = row["height"].as_u64().expect("row height");
         assert!(height >= 24 && height.is_multiple_of(4));
+        let frame = row["frame"].as_str();
+        let body = View::new()
+            .class("w-full flex flex-col items-center")
+            .child(body);
+        let body = match frame {
+            Some("fill") => body.class(format!(
+                "w-full flex flex-col items-center h-{}",
+                (height - 24) / 4
+            )),
+            Some("center" | "inset") => {
+                let inset = if frame == Some("inset") { " p-6" } else { "" };
+                View::new()
+                    .class(format!(
+                        "w-full flex flex-col justify-center h-{}{inset}",
+                        (height - 24) / 4
+                    ))
+                    .child(body)
+            }
+            _ => body,
+        };
         let container = View::new()
             .class(format!(
                 "sample-row sample-id-{id} flex flex-col w-full shrink-0 px-2 h-{}",
                 height / 4
             ))
             .child(View::new().class("shrink-0 h-6"))
-            .child(
-                View::new()
-                    .class("w-full flex flex-col items-center")
-                    .child(body),
-            );
+            .child(body);
         self.column = self.column.child(container);
         self
     }

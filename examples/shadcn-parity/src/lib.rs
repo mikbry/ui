@@ -72,6 +72,10 @@ mod viewer_drawer;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_dropdown_menu;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_empty;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_empty_icons;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
@@ -1616,6 +1620,33 @@ mod canvas_demo {
         })
     }
 
+    /// Actual canvas text, actions and fields, with post-layout hit coordinates.
+    #[wasm_bindgen]
+    pub fn debug_example_elements() -> String {
+        use mikui_runtime::NodeKind;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "[]".into();
+            };
+            canvas.inspect(|tree, layouts| {
+                let elements = layouts.iter().filter_map(|layout| {
+                    let node = tree.get(layout.node)?;
+                    let (kind, text) = match &node.kind {
+                        NodeKind::Text(t) => ("text", t.content.as_str()),
+                        NodeKind::TextField(f) => ("input", f.value.as_str()),
+                        NodeKind::Button(b) => ("button", b.label.as_str()),
+                        NodeKind::Image(_) => ("image", ""),
+                        _ => return None,
+                    };
+                    let r = layout.rect;
+                    Some(serde_json::json!({"kind":kind,"text":text,"x":r.origin.x,"y":r.origin.y,
+                        "width":r.size.width,"height":r.size.height}))
+                }).collect::<Vec<_>>();
+                serde_json::Value::Array(elements).to_string()
+            })
+        })
+    }
+
     #[wasm_bindgen]
     pub fn debug_dropdown_menus() -> String {
         use mikui_core::components::overlay::{self, Bounds};
@@ -1653,7 +1684,7 @@ mod canvas_demo {
                     let r=layouts.iter().find(|layout| layout.node==l.panel)?.rect;
                     Some(json!({"x":r.origin.x,"y":r.origin.y,"width":r.size.width,"height":r.size.height}))
                 }).collect::<Vec<_>>();
-                json!({"controls":controls,"layers":rects}).to_string()
+                json!({"controls":controls,"layers":rects,"openLayers":layers.len()}).to_string()
             })
         })
     }
@@ -2069,6 +2100,7 @@ mod canvas_demo {
                     | "direction"
                     | "drawer"
                     | "dropdown-menu"
+                    | "empty"
                     | "data-table"
                     | "command"
                     | "combobox"

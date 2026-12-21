@@ -313,6 +313,7 @@ WgpuTheme {
             b: 0.99999994,
             a: 1.0,
         },
+        popover_colors: None,
         card_border: Color {
             r: 0.8981607,
             g: 0.8981607,
@@ -22973,6 +22974,7 @@ WgpuTheme {
             b: 0.09052741,
             a: 0.92,
         },
+        popover_colors: None,
         card_border: Color {
             r: 0.99999994,
             g: 0.99999994,
@@ -45633,6 +45635,22 @@ WgpuTheme {
             b: 0.0,
             a: 1.0,
         },
+        popover_colors: Some(
+            (
+                Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 1.0,
+                },
+                Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+            ),
+        ),
         card_border: Color {
             r: 0.6666667,
             g: 0.6666667,
@@ -45966,6 +45984,22 @@ WgpuTheme {
             b: 0.0,
             a: 1.0,
         },
+        popover_colors: Some(
+            (
+                Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 1.0,
+                },
+                Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+            ),
+        ),
         card_border: Color {
             r: 0.6666667,
             g: 0.6666667,

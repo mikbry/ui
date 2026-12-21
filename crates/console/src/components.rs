@@ -1244,7 +1244,7 @@ pub(crate) fn walk_tree_with_size(
     };
     // A terminal presents a modal as its own page. Walk only that subtree
     // so the cursor and keyboard cannot reach covered controls.
-    let scope = mikui_core::components::overlay::modal_panel(tree).unwrap_or(tree.root());
+    let scope = mikui_core::components::overlay::navigation_panel(tree).unwrap_or(tree.root());
     let Some(root) = tree.get(scope) else {
         return stats;
     };
@@ -1563,6 +1563,45 @@ fn walk_children(
         let text_width = row_style.frame_columns.unwrap_or(stats.term_width);
         let opacity = row_style.opacity;
         match &node.kind {
+            NodeKind::View(_) if mikui_core::components::overlay::routed(tree, *child_id) => {
+                let Some(attrs) =
+                    tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(*child_id)
+                else {
+                    continue;
+                };
+                let get = |key| {
+                    attrs
+                        .0
+                        .iter()
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, v)| v.as_str())
+                };
+                let Some(name) = get("aria-label") else {
+                    continue;
+                };
+                let checked = match get("aria-checked") {
+                    Some("true") => "[x] ",
+                    Some("false") => "[ ] ",
+                    _ => "",
+                };
+                let branch = if get("aria-haspopup").is_some() {
+                    " >"
+                } else {
+                    ""
+                };
+                let index = selectables.len();
+                selectables.push(Selectable::Button(ConsoleButton {
+                    node: *child_id,
+                    label: format!("{checked}{name}{branch}"),
+                    variant: mikui_runtime::ButtonVariant::Ghost,
+                    on_press: None,
+                    style: node.resolved.clone(),
+                    disabled: get("aria-disabled") == Some("true"),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Button(index));
+            }
             NodeKind::View(props) => {
                 // Resolve the frame before wrapping or aligning descendants.
                 // Keep the terminal viewport for measuring nested frames.

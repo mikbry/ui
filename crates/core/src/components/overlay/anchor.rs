@@ -1,6 +1,6 @@
 //! Anchor geometry and input for floating Views. Hosts supply measured bounds.
 use super::{Binding, Bounds, Control, Edge, Layer};
-use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId};
+use mikui_runtime::{view_geometry::OutOfFlow, ActionId, AppTree, NodeId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input<'a> {
@@ -9,7 +9,8 @@ pub enum Input<'a> {
     Hover,
 }
 
-type Handler = fn(&mut AppTree, NodeId, NodeId, Input<'_>, Bounds) -> Option<NodeId>;
+type Handler =
+    fn(&mut AppTree, NodeId, NodeId, Input<'_>, Bounds, &mut Vec<ActionId>) -> Option<NodeId>;
 
 #[derive(Clone, Copy)]
 struct Route {
@@ -99,6 +100,41 @@ pub fn anchored(tree: &AppTree, panel: NodeId) -> bool {
 pub fn routed(tree: &AppTree, target: NodeId) -> bool {
     tree.binding::<Route>(target).is_some()
 }
+
+/// Close anchored surfaces that the host could not place in the latest layout,
+/// along with any overlays that depend on the disappearing panels.
+pub fn reconcile_anchors(
+    tree: &mut AppTree,
+    mut panel_visible: impl FnMut(NodeId) -> bool,
+) -> bool {
+    let Some(stack) = tree.binding::<crate::overlay::OverlayStack>(tree.root()) else {
+        return false;
+    };
+    let mut removed = Vec::new();
+    for entry in stack.entries() {
+        let Some((trigger, panel)) = super::parts(tree, entry.node) else {
+            continue;
+        };
+        if (anchored(tree, panel) && !panel_visible(panel))
+            || removed
+                .iter()
+                .any(|&(_, parent)| super::contains(tree, parent, trigger))
+        {
+            removed.push((entry.node, panel));
+        }
+    }
+    if removed.is_empty() {
+        return false;
+    }
+    let mut stack = stack.clone();
+    for (root, panel) in removed {
+        stack.remove(root);
+        super::super::view::set_visible(tree, panel, false);
+    }
+    tree.set_binding(tree.root(), stack);
+    true
+}
+
 pub(crate) fn routed_focus(tree: &AppTree, target: NodeId) -> Option<NodeId> {
     let root = tree.binding::<Route>(target)?.owner;
     let (trigger, panel) = super::parts(tree, root)?;
@@ -120,6 +156,23 @@ pub fn route(
     event: Input<'_>,
     viewport: Bounds,
 ) -> Option<NodeId> {
+    let mut actions = Vec::new();
+    let focus = route_deferred(tree, target, event, viewport, &mut actions);
+    for action in actions {
+        tree.fire_action(action);
+    }
+    focus
+}
+
+/// Commit a routed input and append application actions in dispatch order.
+/// Hosts with a shared tree can release their borrow before firing the actions.
+pub fn route_deferred(
+    tree: &mut AppTree,
+    target: NodeId,
+    event: Input<'_>,
+    viewport: Bounds,
+    actions: &mut Vec<ActionId>,
+) -> Option<NodeId> {
     let route = *tree.binding::<Route>(target)?;
     super::reconcile(tree, viewport);
     if tree.is_hidden_at_viewport(target, viewport.width)
@@ -127,7 +180,7 @@ pub fn route(
     {
         return None;
     }
-    (route.handler)(tree, route.owner, target, event, viewport)
+    (route.handler)(tree, route.owner, target, event, viewport, actions)
 }
 
 /// Position after measuring the trigger, flipping toward available space and

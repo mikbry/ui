@@ -19,13 +19,12 @@ pub(super) fn render(tree: &AppTree, node: &Node, document: &Document) -> Result
         "avatar"
     };
     avatar.set_attribute("data-slot", slot)?;
-    let size = if class_has_token(node.class.raw(), "avatar-size-sm") {
-        "sm"
-    } else if class_has_token(node.class.raw(), "avatar-size-lg") {
-        "lg"
-    } else {
-        "default"
-    };
+    let size = node
+        .class
+        .raw()
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("avatar-size-"))
+        .unwrap_or("default");
     avatar.set_attribute("data-size", size)?;
     for child in node.children.iter().filter_map(|&id| tree.get(id)) {
         let element = match &child.kind {

@@ -607,6 +607,9 @@ pub struct ThemeTokens {
     pub warning: Color,
     pub warning_foreground: Color,
     pub card_fill: Color,
+    /// Optional floating-surface background and foreground, mirroring
+    /// --popover and --popover-foreground. Defaults to card and body colors.
+    pub popover_colors: Option<(Color, Color)>,
     pub card_border: Color,
     /// Base tone for body copy; `Body`/`Muted`/`Caption` text variants are
     /// this color at different alpha.
@@ -1523,6 +1526,7 @@ impl WgpuTheme {
         t.surface_foreground = color("foreground");
         t.body_foreground = color("foreground");
         t.card_fill = color("card");
+        t.popover_colors = Some((color("popover"), color("popover-foreground")));
         t.card_border = color("border");
         t.primary = color("primary");
         t.primary_foreground = color("primary-foreground");
@@ -1622,6 +1626,7 @@ impl WgpuTheme {
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
             // --card: alpha kept at this backend's own 0.92.
+            popover_colors: None,
             card_fill: oklch_to_color(colors.card).with_alpha(0.92),
             // --border (#1240): the card edge is the shared border token, not a
             // hand literal; its 10% alpha is corrected at the paint site.
@@ -1719,6 +1724,7 @@ impl WgpuTheme {
             success_foreground: Color::rgba(0.05, 0.18, 0.09, 1.0),
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
+            popover_colors: None,
             card_fill: oklch_to_color(colors.card),
             // --border (#1240): opaque in the light palette. The old
             // `rgba(0,0,0,0.12)` literal blended in linear light to #f1f1f1.
@@ -4487,6 +4493,7 @@ mod tests {
             success_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
             warning: Color::rgba(0.95, 0.60, 0.05, 1.0),
             warning_foreground: Color::rgba(0.0, 0.0, 0.0, 1.0),
+            popover_colors: None,
             card_fill: Color::rgba(0.90, 0.92, 0.97, 1.0),
             card_border: Color::rgba(0.55, 0.55, 0.60, 1.0),
             body_foreground: Color::rgba(0.15, 0.15, 0.20, 1.0),

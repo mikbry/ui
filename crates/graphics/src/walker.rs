@@ -146,6 +146,7 @@ mod avatar;
 mod button_group;
 mod calendar;
 mod context_surface;
+mod dashed_border;
 mod fixed_layers;
 pub mod frames;
 pub(crate) mod hover_card;
@@ -3215,12 +3216,6 @@ fn walk_app_tree_inner_with_snapshot(
     };
     let tree = source.tree();
     focused_node = focused_node.filter(|&id| tree.get(id).is_some());
-    crate::components::navigation_menu::retained::place_controls(
-        tree,
-        &mut layout_result,
-        focused_node,
-        options.viewport.width,
-    );
     let generic_dialog = alert_dialog_panel(tree).and_then(|(trigger, panel)| {
         if !mikui_core::components::dialog::is_dialog(tree, trigger) {
             return None;
@@ -3233,6 +3228,12 @@ fn walk_app_tree_inner_with_snapshot(
             .insert_dialog(tree, &registered_measure, viewport.width, panel.id, visible)
             .map(|(rect, footer)| (trigger, rect, footer))
     });
+    crate::components::navigation_menu::retained::place_controls(
+        tree,
+        &mut layout_result,
+        focused_node,
+        options.viewport.width,
+    );
     let mut layers = fixed_layers::open(tree, visible);
     let hairline = options.theme.tokens.spacing.stroke_width_hairline;
     let radius = options.theme.scroll_area_container().corner_radius;
@@ -3279,6 +3280,14 @@ fn walk_app_tree_inner_with_snapshot(
             continue;
         }
         let tree = source.tree();
+        // Fixed subtrees have just entered layout. Project their retained
+        // controls before translating any scroll area within the panel.
+        crate::components::navigation_menu::retained::place_controls(
+            tree,
+            &mut layout_result,
+            focused_node,
+            options.viewport.width,
+        );
         let nodes = subtree_node_ids(tree, layer.panel, false)
             .into_iter()
             .chain(std::iter::once(layer.panel));
@@ -4505,6 +4514,16 @@ fn render_view(
             corner_radii: CornerRadii::all(corner_radius),
             stroke,
         }));
+    }
+
+    if let Some(border) = tree.presentation::<mikui_style::element::DashedBorder>(node.id) {
+        dashed_border::paint(
+            ctx,
+            rect,
+            border.radius,
+            border.width,
+            preformatted::color(border.color, ctx.theme),
+        );
     }
 
     // `text-*` on a container (e.g. the showcase's `bg-card

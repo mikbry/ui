@@ -1,7 +1,9 @@
 //! Input Group is a composition. Each requested block gets a row around
 //! the inline editor row. Both stacked and inline slots can contain text or buttons.
 
-use super::{Button, Component, Icon, LowerToTree, LoweringRegistry, Text, TextField, Textarea};
+use super::{
+    Button, Component, Icon, Kbd, LowerToTree, LoweringRegistry, Text, TextField, Textarea,
+};
 use mikui_runtime::{AppTree, ClassParseError, Node, NodeId, NodeKind, TextVariant};
 
 /// Slot positions in visual and keyboard traversal order.
@@ -16,6 +18,7 @@ pub enum InputGroupAlign {
 enum Slot {
     Addon(String),
     Icon(Icon),
+    Key(Kbd),
     Action(Box<Button>),
 }
 
@@ -67,6 +70,12 @@ impl InputGroup {
     /// Add a passive icon alongside the editor.
     pub fn addon_icon(mut self, align: InputGroupAlign, icon: Icon) -> Self {
         self.slots[align as usize].push(Slot::Icon(icon));
+        self
+    }
+
+    /// A passive shortcut hint, with no keyboard binding or extra tab stop.
+    pub fn addon_kbd(mut self, align: InputGroupAlign, key: Kbd) -> Self {
+        self.slots[align as usize].push(Slot::Key(key));
         self
     }
 
@@ -123,6 +132,14 @@ impl LowerToTree for InputGroup {
                         let class =
                             format!("input-group-addon-icon shrink-0 {}", icon.class_name());
                         icon.class(class).lower_to_tree(tree, parent, registry)?;
+                    }
+                    Slot::Key(mut key) => {
+                        let id = key.lower_to_tree(tree, parent, registry)?;
+                        let class = format!(
+                            "shrink-0 {}",
+                            tree.get(id).expect("just lowered key").class.raw()
+                        );
+                        tree.set_class(id, &class)?;
                     }
                     Slot::Action(button) => {
                         let button = *button;

@@ -3,7 +3,7 @@
 use super::{KeyCode, PhysicalKey, WgpuApp};
 use crate::types::{rect_contains_rounded, CornerRadii, Point, Rect, Size};
 use mikui_core::components::overlay::{self, Bounds, Input, Layer};
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{AppTree, NodeId};
 
 fn contains_point(layer: &Layer, point: Point) -> bool {
     let bounds = layer.rect;
@@ -26,6 +26,12 @@ fn permits_point(layers: &[Layer], cursor: Point) -> bool {
                 .iter()
                 .any(|layer| contains_point(layer, cursor))
         })
+}
+
+struct OutsidePress {
+    dismiss: bool,
+    block: bool,
+    continue_after_dismiss: bool,
 }
 
 impl WgpuApp {
@@ -70,16 +76,18 @@ impl WgpuApp {
     }
 
     pub(super) fn activate_overlay(&mut self, control: NodeId) -> bool {
+        if self
+            .core
+            .as_ref()
+            .is_some_and(|core| overlay::routed(core.borrow().tree(), control))
+        {
+            return self.route_anchored_input(control, Input::Activate);
+        }
         let bounds = self.overlay_bounds();
-        let focus = self.core.as_ref().and_then(|core| {
-            let mut core = core.borrow_mut();
-            let tree = core.tree_mut();
-            if matches!(tree.get(control)?.kind, NodeKind::View(_)) {
-                overlay::route(tree, control, Input::Activate, bounds)
-            } else {
-                overlay::activate(tree, control, bounds)
-            }
-        });
+        let focus = self
+            .core
+            .as_ref()
+            .and_then(|core| overlay::activate(core.borrow_mut().tree_mut(), control, bounds));
         self.finish_overlay_transition(focus)
     }
 
@@ -102,9 +110,14 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
             PhysicalKey::Code(KeyCode::Home) => "Home",
             PhysicalKey::Code(KeyCode::End) => "End",
-            PhysicalKey::Code(KeyCode::Tab) => "Tab",
-            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !repeat => "Enter",
-            PhysicalKey::Code(KeyCode::Space) if !repeat => " ",
+            // The common Tab handler dismisses the chain and then traverses
+            // from its trigger in the pressed direction.
+            PhysicalKey::Code(KeyCode::Tab) => return false,
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) if repeat => {
+                return false;
+            }
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => "Enter",
+            PhysicalKey::Code(KeyCode::Space) => " ",
             _ => {
                 let Some(text) =
                     text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
@@ -117,6 +130,11 @@ impl WgpuApp {
         self.route_anchored_input(target, Input::Key(key))
     }
 
+    pub(super) fn dismiss_anchored_on_tab(&mut self) -> bool {
+        self.focused_node
+            .is_some_and(|target| self.route_anchored_input(target, Input::Key("Tab")))
+    }
+
     pub(super) fn route_anchored_hover(&mut self, previous: Option<NodeId>) -> bool {
         self.hovered_node.is_some_and(|target| {
             Some(target) != previous && self.route_anchored_input(target, Input::Hover)
@@ -124,12 +142,32 @@ impl WgpuApp {
     }
 
     fn route_anchored_input(&mut self, target: NodeId, event: Input<'_>) -> bool {
+        if !self.layouts.iter().any(|frame| frame.node == target) {
+            return false;
+        }
         let bounds = self.overlay_bounds();
-        let focus = self
-            .core
-            .as_ref()
-            .and_then(|core| overlay::route(core.borrow_mut().tree_mut(), target, event, bounds));
-        self.finish_overlay_transition(focus)
+        let before = self.tree_identity();
+        let mut actions = Vec::new();
+        let focus = self.core.as_ref().and_then(|core| {
+            overlay::route_deferred(
+                core.borrow_mut().tree_mut(),
+                target,
+                event,
+                bounds,
+                &mut actions,
+            )
+        });
+        let handled = focus.is_some() || !actions.is_empty();
+        for action in actions {
+            if !self.same_tree(&before) {
+                break;
+            }
+            self.fire_action_id(action);
+        }
+        if self.same_tree(&before) {
+            self.finish_overlay_transition(focus);
+        }
+        handled
     }
 
     pub(super) fn dismiss_overlay(&mut self, outside: bool) -> bool {
@@ -146,8 +184,8 @@ impl WgpuApp {
         // New panel descendants need real layout before scrolling can reveal
         // the selected item or first editor.
         self.rebuild_scene_from_tree();
-        if self.focused_node == Some(focus) {
-            self.scroll_into_view(focus);
+        if self.focused_node == Some(focus) && self.scroll_into_view(focus) {
+            self.rebuild_scene_from_tree();
         }
         true
     }
@@ -194,6 +232,62 @@ impl WgpuApp {
         self.set_overlay_focus(focus);
     }
 
+    /// Reconcile spatial visibility once the walker has applied every scroll
+    /// offset. Do not scroll the page back to a newly clipped trigger.
+    pub(super) fn reconcile_anchored_layout(&mut self) -> bool {
+        let Some(core) = &self.core else { return false };
+        let bounds = self.overlay_bounds();
+        let laid_out = |id| self.layouts.iter().any(|frame| frame.node == id);
+        let visible = |id| {
+            self.hit_tests.iter().any(|hit| {
+                hit.node == id && !hit.disabled && hit.visible_anchor(self.scene.viewport).is_some()
+            })
+        };
+        let focus = {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let layers = overlay::layers(tree, bounds);
+            let clipped = layers
+                .iter()
+                .rev()
+                .find(|layer| overlay::anchored(tree, layer.panel) && !laid_out(layer.panel));
+            let Some(clipped) = clipped else { return false };
+            if !overlay::reconcile_anchors(tree, laid_out) {
+                return false;
+            }
+            let still_visible = |target| {
+                laid_out(target)
+                    && visible(target)
+                    && !tree.is_hidden_at_viewport(target, bounds.width)
+                    && self.overlay_allows(tree, target)
+            };
+            let surviving = overlay::layers(tree, bounds);
+            self.focused_node
+                .filter(|&target| still_visible(target))
+                .or_else(|| Some(clipped.trigger).filter(|&trigger| still_visible(trigger)))
+                .or_else(|| {
+                    let parent = surviving.iter().rfind(|layer| {
+                        overlay::anchored(tree, layer.panel)
+                            && overlay::contains(tree, layer.panel, clipped.trigger)
+                    })?;
+                    self.layouts.iter().map(|frame| frame.node).find(|&id| {
+                        still_visible(id)
+                            && overlay::routed(tree, id)
+                            && overlay::contains(tree, parent.panel, id)
+                    })
+                })
+                .or_else(|| {
+                    surviving
+                        .iter()
+                        .rev()
+                        .find_map(|layer| layer.focus.filter(|&target| still_visible(target)))
+                })
+        };
+        let focus = focus.or_else(|| self.focus_order().into_iter().find(|&id| visible(id)));
+        self.set_overlay_focus(focus);
+        true
+    }
+
     pub(super) fn overlay_allows_scroll_at(&self, id: NodeId, cursor: Point) -> bool {
         let Some(core) = &self.core else { return true };
         let core = core.borrow();
@@ -212,16 +306,32 @@ impl WgpuApp {
         permits_point(&layers, cursor)
     }
 
-    /// The backdrop press owns its release, including a non-dismissing modal.
-    pub(super) fn overlay_outside_press(&mut self, cursor: Point) -> Option<bool> {
-        let (dismiss, block) = {
-            let core = self.core.as_ref()?.borrow();
+    /// Block a backdrop press, or dismiss an anchored child before forwarding
+    /// the same press to an enclosing non-anchored surface.
+    pub(super) fn overlay_outside_press(
+        &mut self,
+        cursor: Point,
+    ) -> std::ops::ControlFlow<bool, bool> {
+        use std::ops::ControlFlow::{Break, Continue};
+        let decision = {
+            let Some(core) = &self.core else {
+                return Continue(false);
+            };
+            let core = core.borrow();
             let tree = core.tree();
             let layers = self.overlay_layers(tree);
-            let top = layers
+            let Some(top) = layers
                 .last()
                 .copied()
-                .or_else(|| overlay::layers(tree, self.overlay_bounds()).pop())?;
+                .or_else(|| overlay::layers(tree, self.overlay_bounds()).pop())
+            else {
+                return Continue(false);
+            };
+            let mut press = OutsidePress {
+                dismiss: top.dismiss_outside,
+                block: !permits_point(&layers, cursor),
+                continue_after_dismiss: false,
+            };
             if overlay::anchored(tree, top.panel) {
                 let hit = crate::pointer::hit_test(&self.hit_tests, cursor);
                 let modal = layers
@@ -232,32 +342,39 @@ impl WgpuApp {
                     .iter()
                     .rfind(|layer| contains_point(layer, cursor))
                 {
-                    if !overlay::anchored(tree, at.panel)
-                        || hit.is_some_and(|hit| overlay::contains(tree, at.panel, hit.node))
-                    {
-                        return None;
+                    if !overlay::anchored(tree, at.panel) {
+                        press.continue_after_dismiss = true;
+                    } else if hit.is_some_and(|hit| overlay::contains(tree, at.panel, hit.node)) {
+                        return Continue(false);
+                    } else {
+                        // Padding, separators and disabled rows own the press.
+                        press.dismiss = false;
+                        press.block = true;
                     }
-                    // Padding, separators and disabled rows own the press
-                    // without passing it to a control beneath the panel.
-                    (false, true)
                 } else if hit.is_some_and(|hit| {
                     overlay::routed(tree, hit.node) && overlay::is_trigger(tree, hit.node)
                 }) {
-                    // Let the trigger toggle on release.
-                    return None;
-                } else {
-                    (top.dismiss_outside, !permits_point(&layers, cursor))
+                    return Continue(false);
                 }
             } else if contains_point(&top, cursor) {
-                return None;
-            } else {
-                (top.dismiss_outside, !permits_point(&layers, cursor))
+                return Continue(false);
             }
+            press
         };
-        if dismiss && self.dismiss_overlay(true) {
-            return Some(true);
+        if decision.dismiss && self.dismiss_overlay(true) {
+            return if decision.continue_after_dismiss {
+                Continue(true)
+            } else {
+                Break(true)
+            };
         }
-        block.then(|| self.cancel_pending_gestures())
+        if decision.block {
+            if self.begin_scroll_thumb_drag(cursor) {
+                return Break(false);
+            }
+            return Break(self.cancel_pending_gestures());
+        }
+        Continue(false)
     }
 }
 
@@ -270,6 +387,246 @@ mod tests {
     };
     use mikui_core::components::{Button, Drawer, Mikui, TextField};
     use std::{cell::Cell, rc::Rc, time::Instant};
+
+    #[test]
+    fn native_anchored_layers_drop_clipped_menus_before_key_activation() {
+        use mikui_core::components::{DropdownMenu, MenuEntry, ScrollArea, View};
+
+        let calls = Rc::new(Cell::new(0));
+        let clicked = calls.clone();
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-64 h-40 p-2 flex flex-col")
+                .child(DropdownMenu::new(Button::new("Open")).entries([
+                    MenuEntry::new("Apply").on_select(move || clicked.set(clicked.get() + 1)),
+                ]))
+                .child(View::new().class("h-96")),
+        );
+        let area = core.tree().get(core.tree().root()).unwrap().children[0];
+        let menu = core.tree().get(area).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(core.tree(), menu).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert!(app.activate_overlay(trigger));
+        assert!(app.scroll_area_by(area, 160.0));
+        assert!(!app.has_fixed_overlay());
+        assert!(!app.route_anchored_key(PhysicalKey::Code(KeyCode::Enter), None, false));
+        assert_eq!(calls.get(), 0);
+        assert!(app.layouts.iter().all(|frame| frame.node != panel));
+        assert_eq!(app.focused_node(), None);
+        assert_eq!(app.scroll_offsets[&area], 160.0);
+    }
+
+    #[test]
+    fn native_anchored_layers_pass_drawer_close_press_after_dismissing_child() {
+        use mikui_core::components::{DropdownMenu, MenuEntry};
+
+        let calls = Rc::new(Cell::new(0));
+        let closed = calls.clone();
+        let core = Mikui::new().child(
+            Drawer::new(Button::new("Open Drawer"), "Details")
+                .child(
+                    DropdownMenu::new(Button::new("Open Menu")).entries([MenuEntry::new("Apply")]),
+                )
+                .close(Button::new("Close Drawer").on_press(move || closed.set(closed.get() + 1))),
+        );
+        let find = |label| {
+            core.tree().nodes().find(|node| {
+                matches!(&node.kind, mikui_runtime::NodeKind::Button(props) if props.label == label)
+            }).unwrap().id
+        };
+        let trigger = find("Open Drawer");
+        let nested = find("Open Menu");
+        let close = find("Close Drawer");
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert!(app.activate_overlay(trigger));
+        assert!(app.activate_overlay(nested));
+
+        let point = app
+            .layouts
+            .iter()
+            .find(|frame| frame.node == close)
+            .unwrap()
+            .rect
+            .center();
+        app.handle_mouse_press(point, Instant::now());
+        assert!(app.handle_mouse_release(point));
+        assert!(!app.has_fixed_overlay());
+        assert_eq!(app.focused_node(), Some(trigger));
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn native_anchored_layers_tab_traverses_and_held_activation_never_selects() {
+        use mikui_core::components::{DropdownMenu, MenuEntry};
+
+        let calls = Rc::new(Cell::new(0));
+        let changed = calls.clone();
+        let core = Mikui::new()
+            .child(Button::new("Before").on_press(|| {}))
+            .child(
+                DropdownMenu::new(Button::new("Open")).entries([MenuEntry::new("Show")
+                    .checkbox(false)
+                    .on_checked_change(move |_| changed.set(changed.get() + 1))]),
+            )
+            .child(Button::new("After").on_press(|| {}));
+        let roots = &core.tree().get(core.tree().root()).unwrap().children;
+        let (before, root, after) = (roots[0], roots[1], roots[2]);
+        let (trigger, _) = overlay::parts(core.tree(), root).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        for (reverse, expected) in [(false, after), (true, before)] {
+            assert!(app.activate_overlay(trigger));
+            assert!(!app.route_anchored_key(PhysicalKey::Code(KeyCode::Space), Some(" "), true));
+            assert!(!app.route_anchored_key(PhysicalKey::Code(KeyCode::Enter), Some("x"), true));
+            assert_eq!(calls.get(), 0);
+            assert!(app.apply_tab_press(reverse));
+            assert_eq!(app.focused_node(), Some(expected));
+            assert!(!app.has_fixed_overlay());
+        }
+    }
+
+    #[test]
+    fn native_anchored_layers_reveal_offscreen_keyboard_targets_inside_tall_panels() {
+        use mikui_core::components::{DropdownMenu, MenuEntry};
+
+        let core = Mikui::new().child(
+            DropdownMenu::new(Button::new("Open"))
+                .entries((1..=15).map(|row| MenuEntry::new(format!("Item {row}")))),
+        );
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(core.tree(), root).unwrap();
+        let viewport = core.tree().get(panel).unwrap().children[0];
+        let last = *core.tree().get(viewport).unwrap().children.last().unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(320.0, 180.0));
+        assert!(app.activate_overlay(trigger));
+        let frame = app.scroll_viewports[&viewport];
+        assert_eq!(app.scroll_area_at(frame.rect.center()).unwrap().0, viewport);
+        let scrollbar = crate::components::scroll_area_regions(
+            frame.rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            frame.corner_radius,
+            &crate::scroll::ScrollState::new(
+                app.scroll_content_lens[&viewport],
+                frame.rect.size.height,
+            ),
+            app.theme.scrollbar().min_thumb_len,
+        );
+        let thumb = scrollbar.thumb_rect.center();
+        assert!(!app.handle_mouse_press(thumb, Instant::now()));
+        assert_eq!(app.scroll_drag.as_ref().map(|(id, _)| *id), Some(viewport));
+        assert!(app.update_scroll_thumb_drag(Point::new(thumb.x, thumb.y + 20.0)));
+        assert!(app.scroll_offsets[&viewport] > 0.0);
+        app.handle_mouse_release(Point::new(thumb.x, thumb.y + 20.0));
+
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::End), None, false));
+        assert_eq!(app.focused_node(), Some(last));
+        assert!(app.scroll_offsets[&viewport] > 0.0);
+        assert!(app
+            .hit_tests
+            .iter()
+            .any(|entry| entry.node == last && entry.visible_anchor(app.scene.viewport).is_some()));
+    }
+
+    #[test]
+    fn native_clipped_submenu_restores_input_to_visible_parent_rows() {
+        use mikui_core::components::{DropdownMenu, MenuEntry};
+
+        let rows = std::iter::once(MenuEntry::new("More").submenu([MenuEntry::new("Nested")]))
+            .chain((1..=15).map(|row| MenuEntry::new(format!("Item {row}"))));
+        let core = Mikui::new().child(DropdownMenu::new(Button::new("Open")).entries(rows));
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(core.tree(), root).unwrap();
+        let viewport = core.tree().get(panel).unwrap().children[0];
+        let rows = &core.tree().get(viewport).unwrap().children;
+        let (_, nested_panel) = overlay::parts(core.tree(), rows[0]).unwrap();
+        let last = *rows.last().unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(360.0, 220.0));
+        assert!(app.activate_overlay(trigger));
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::ArrowRight), None, false));
+        assert!(app.layouts.iter().any(|frame| frame.node == nested_panel));
+        assert!(app.scroll_area_by(viewport, 60.0));
+        assert!(app.layouts.iter().all(|frame| frame.node != nested_panel));
+        assert!(app.has_fixed_overlay());
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::End), None, false));
+        assert_eq!(app.focused_node(), Some(last));
+    }
+
+    #[test]
+    fn native_menu_action_can_mutate_its_own_tree_after_selection() {
+        use mikui_core::components::{DropdownMenu, MenuEntry, Text};
+        use std::{cell::RefCell, rc::Weak};
+
+        let mount = Rc::new(RefCell::new(None::<(Weak<RefCell<Mikui>>, NodeId)>));
+        let update = mount.clone();
+        let core = Mikui::new().child(Text::new("Before")).child(
+            DropdownMenu::new(Button::new("Open")).entries([MenuEntry::new("Apply").on_select(
+                move || {
+                    let update = update.borrow();
+                    let (core, text) = update.as_ref().unwrap();
+                    let core = core.upgrade().unwrap();
+                    assert!(core.borrow_mut().tree_mut().set_text(*text, "After"));
+                },
+            )]),
+        );
+        let children = &core.tree().get(core.tree().root()).unwrap().children;
+        let text = children[0];
+        let (trigger, _) = overlay::parts(core.tree(), children[1]).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        mount.replace(Some((Rc::downgrade(app.core().unwrap()), text)));
+        assert!(app.update_frame());
+        assert!(app.activate_overlay(trigger));
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::Enter), None, false));
+        assert_eq!(app.focused_node(), Some(trigger));
+        let core = app.core().unwrap().borrow();
+        assert!(matches!(
+            &core.tree().get(text).unwrap().kind,
+            mikui_runtime::NodeKind::Text(props) if props.content == "After"
+        ));
+    }
+
+    #[test]
+    fn navigation_controls_receive_geometry_inside_a_fixed_layer() {
+        use crate::components::WgpuNavigationMenu;
+        use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu};
+
+        let core = Mikui::new().child(Drawer::new(Button::new("Open"), "Navigation"));
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(core.tree(), root).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let menu = app
+            .mount_navigation_menu(
+                panel,
+                "Help",
+                "",
+                WgpuNavigationMenu::new(
+                    NavigationMenu::new(vec![NavigationItem::Link(NavigationLink::new(
+                        "Docs", "/docs",
+                    ))]),
+                    false,
+                ),
+                |_, _, _| {},
+            )
+            .unwrap();
+        let item = app
+            .core()
+            .unwrap()
+            .borrow()
+            .tree()
+            .get(menu)
+            .unwrap()
+            .children[0];
+        assert!(app.update_frame());
+        assert!(app.activate_overlay(trigger));
+        assert!(app
+            .layouts
+            .iter()
+            .any(|frame| frame.node == item && frame.rect.size.width > 0.0));
+        assert!(app.hit_tests.iter().any(|entry| entry.node == item));
+    }
 
     #[test]
     fn native_anchored_layers_route_trigger_hover_keys_and_row_click_once() {
@@ -293,7 +650,8 @@ mod tests {
         );
         let root = core.tree().get(core.tree().root()).unwrap().children[0];
         let (trigger, panel) = overlay::parts(core.tree(), root).unwrap();
-        let rows = &core.tree().get(panel).unwrap().children;
+        let viewport = core.tree().get(panel).unwrap().children[0];
+        let rows = &core.tree().get(viewport).unwrap().children;
         let item = rows[0];
         let (branch, nested_panel) = overlay::parts(core.tree(), rows[1]).unwrap();
         let icon = core.tree().get(item).unwrap().children[0];

@@ -123,7 +123,14 @@ async function verify(cdp, host) {
   const popup = gpu ? await canvasPoint(cdp, 'popup') : await domPoint(cdp, `${scope('popup')} button`);
   await click(cdp, popup);
   await waitFor(cdp, open('popup'), true, `${host} opens the button-triggered search`);
+  // The Base trigger expands before the portalled editor takes focus.
+  if (host === 'ref') {
+    await waitFor(cdp, `document.activeElement.matches('input[placeholder="Search"]')`, true, 'popup editor accepts text');
+  }
   await type(cdp, 'Japan', gpu);
+  if (host === 'ref') {
+    await waitFor(cdp, `[...document.querySelectorAll('[role=option]')].filter(el=>el.getClientRects().length).map(el=>el.textContent.trim()).join(',')`, 'Japan', 'popup editor filters before navigating');
+  }
   await key(cdp, 'ArrowDown', 40);
   await key(cdp, 'Enter', 13);
   await waitFor(cdp, gpu ? `${canvas}.then(state => state[9].selectedTitle === 'Japan')` : visibleContent(`${scope('popup')} button`, 'Japan'), true, `${host} commits from the popup editor`);

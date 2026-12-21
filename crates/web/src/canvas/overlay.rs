@@ -1,11 +1,12 @@
 //! Browser input for the core overlay stack. Panel geometry and transitions
 //! come from core. This adapter keeps DOM pointer ownership and focus.
 
-use super::{focus_order, sync_text_field_focus_for_tab, CanvasApp};
+use super::{ancestor_scroll_areas, focus_order, sync_text_field_focus_for_tab, CanvasApp};
 use mikui_core::components::overlay::{self, Bounds, Layer};
 use mikui_graphics::types::{rect_contains_rounded, CornerRadii};
 use mikui_graphics::{hit_test, HitTestEntry, NodeLayout, Point, Rect, ScrollState, Size};
 use mikui_runtime::{tree_access_semantics, AccessRole, AppTree, NodeId, NodeKind};
+use std::collections::HashSet;
 use wasm_bindgen::{closure::Closure, JsCast};
 
 #[derive(Default)]
@@ -14,6 +15,7 @@ pub(super) struct Input {
     viewport: Option<Rect>,
     gesture: Option<Gesture>,
     escape_held: bool,
+    activation_keys: HashSet<String>,
     touch_action: Option<(String, String)>,
     restore_trigger: Option<NodeId>,
     hovered_control: Option<NodeId>,
@@ -117,10 +119,13 @@ fn rect(layer: Layer) -> Rect {
     )
 }
 
+fn is_visible(rect: Rect) -> bool {
+    rect.size.width > 0.0 && rect.size.height > 0.0
+}
+
 fn contains_point(layer: Layer, point: Point) -> bool {
-    layer.rect.width > 0.0
-        && layer.rect.height > 0.0
-        && rect_contains_rounded(rect(layer), CornerRadii::all(layer.radius), point)
+    let panel = rect(layer);
+    is_visible(panel) && rect_contains_rounded(panel, CornerRadii::all(layer.radius), point)
 }
 
 impl Input {
@@ -133,20 +138,15 @@ impl Input {
         focused: Option<NodeId>,
         width: f32,
     ) -> bool {
-        if let Some(removed) = self
-            .layers
-            .iter()
-            .rev()
-            .find(|old| !layers.iter().any(|layer| layer.root == old.root))
-        {
-            let focus_lost = focused.is_none_or(|id| {
-                tree.get(id).is_none()
-                    || tree.is_hidden_at_viewport(id, width)
-                    || overlay::contains(tree, removed.panel, id)
-            });
-            if focus_lost {
-                self.restore_trigger = Some(removed.trigger);
-            }
+        if let Some(removed) = self.layers.iter().find(|old| {
+            !layers.iter().any(|layer| layer.root == old.root)
+                && focused.is_none_or(|id| {
+                    tree.get(id).is_none()
+                        || tree.is_hidden_at_viewport(id, width)
+                        || overlay::contains(tree, old.panel, id)
+                })
+        }) {
+            self.restore_trigger = Some(removed.trigger);
         }
         let interrupted = self.gesture.as_mut().is_some_and(|gesture| {
             let owner = match &gesture.press {
@@ -209,16 +209,37 @@ impl Input {
     fn restore_target(
         &mut self,
         tree: &AppTree,
-        layouts: &[mikui_graphics::NodeLayout],
+        layouts: &[NodeLayout],
         focused: Option<NodeId>,
-    ) -> Option<NodeId> {
+        visible: impl Fn(&Self, NodeId, Rect) -> bool,
+    ) -> Option<Option<NodeId>> {
         let trigger = self.restore_trigger.take()?;
         let order = focus_order(tree, layouts);
-        [Some(trigger), focused]
-            .into_iter()
-            .flatten()
-            .find(|id| order.contains(id) && self.permits_node(tree, *id))
-            .or_else(|| order.into_iter().find(|&id| self.permits_node(tree, id)))
+        let parent = self
+            .owner(tree, trigger)
+            .map(|index| self.layers[index].panel)
+            .filter(|&panel| overlay::anchored(tree, panel));
+        let parent_controls = layouts.iter().map(|layout| layout.node).filter(|&id| {
+            parent.is_some_and(|panel| {
+                overlay::contains(tree, panel, id)
+                    && overlay::routed(tree, id)
+                    && super::view_input::attribute_ref(tree, id, "aria-disabled") != Some("true")
+            })
+        });
+        Some(
+            [Some(trigger), focused]
+                .into_iter()
+                .flatten()
+                .filter(|id| order.contains(id))
+                .chain(parent_controls)
+                .chain(order.iter().copied())
+                .filter(|&id| self.permits_node(tree, id))
+                .find(|&id| {
+                    layouts
+                        .iter()
+                        .any(|layout| layout.node == id && visible(self, id, layout.rect))
+                }),
+        )
     }
 
     pub(super) fn top(&self) -> Option<Layer> {
@@ -249,6 +270,11 @@ impl Input {
     fn permits_node(&self, tree: &AppTree, id: NodeId) -> bool {
         self.modal_index()
             .is_none_or(|modal| self.owner(tree, id).is_some_and(|index| index >= modal))
+    }
+
+    fn scroll_parent(&self, tree: &AppTree, target: NodeId, parent: NodeId) -> bool {
+        self.owner(tree, target)
+            .is_none_or(|index| overlay::contains(tree, self.layers[index].panel, parent))
     }
 
     pub(super) fn permits_position(&self, point: Point) -> bool {
@@ -291,11 +317,24 @@ impl Input {
 
     pub(super) fn reset(&mut self) -> Option<i32> {
         self.escape_held = false;
+        self.activation_keys.clear();
         self.gesture.take().map(|gesture| gesture.pointer)
     }
 
     pub(super) fn release_escape(&mut self) -> bool {
         std::mem::take(&mut self.escape_held)
+    }
+
+    pub(super) fn hold_activation(&mut self, key: String) {
+        self.activation_keys.insert(key);
+    }
+
+    pub(super) fn owns_activation(&self, key: &str) -> bool {
+        self.activation_keys.contains(key)
+    }
+
+    pub(super) fn release_activation(&mut self, key: &str) -> bool {
+        self.activation_keys.remove(key)
     }
 
     pub(super) fn release_backdrop(&mut self, pointer: i32) -> bool {
@@ -353,19 +392,23 @@ impl CanvasApp {
         visible
     }
 
-    pub(super) fn project_overlay_panel_bounds(&mut self, layouts: &[NodeLayout]) {
+    /// Returns whether closing unplaced branches invalidated the layout.
+    pub(super) fn project_overlay_panel_bounds(&mut self, layouts: &[NodeLayout]) -> bool {
+        if overlay::reconcile_anchors(self.core.tree_mut(), |panel| {
+            layouts
+                .iter()
+                .any(|layout| layout.node == panel && is_visible(layout.rect))
+        }) {
+            return true;
+        }
         for layer in &mut self.overlay.layers {
             if overlay::anchored(self.core.tree(), layer.panel) {
                 if let Some(panel) = layouts.iter().find(|layout| layout.node == layer.panel) {
                     layer.rect = bounds(panel.rect);
-                } else {
-                    // Graphics omits a panel when its anchor is fully
-                    // clipped. Its provisional rect cannot receive input.
-                    layer.rect.width = 0.0;
-                    layer.rect.height = 0.0;
                 }
             }
         }
+        false
     }
 
     pub(super) fn hover_overlay_control(&mut self, cursor: Point) {
@@ -455,11 +498,7 @@ impl CanvasApp {
     /// The ScrollArea ancestors above an out-of-flow panel do not move
     /// its controls and should never scroll to reveal one.
     pub(super) fn overlay_scroll_parent(&self, target: NodeId, parent: NodeId) -> bool {
-        self.overlay
-            .owner(self.core.tree(), target)
-            .is_none_or(|index| {
-                overlay::contains(self.core.tree(), self.overlay.layers[index].panel, parent)
-            })
+        self.overlay.scroll_parent(self.core.tree(), target, parent)
     }
 
     pub(super) fn focus_overlay_target(&mut self, target: NodeId) {
@@ -524,14 +563,38 @@ impl CanvasApp {
     }
 
     pub(super) fn restore_focus_after_overlay_reconcile(&mut self) -> bool {
-        let target =
-            self.overlay
-                .restore_target(self.core.tree(), &self.layouts, self.focused_node);
-        if let Some(target) = target.filter(|&id| Some(id) != self.focused_node) {
-            self.focus_overlay_target(target);
-            return true;
+        if self.overlay.restore_trigger.is_none() {
+            return false;
         }
-        false
+        let viewport = self.visible_viewport();
+        let tree = self.core.tree();
+        let Some(target) = self.overlay.restore_target(
+            tree,
+            &self.layouts,
+            self.focused_node,
+            |input, id, rect| {
+                let mut visible = rect.intersect(viewport);
+                for (parent, _) in ancestor_scroll_areas(tree, &self.scroll_areas, id) {
+                    if let Some(clip) = self.scroll_viewports.get(&parent) {
+                        if input.scroll_parent(tree, id, parent) {
+                            visible = visible.intersect(clip.rect);
+                        }
+                    }
+                }
+                is_visible(visible)
+            },
+        ) else {
+            return false;
+        };
+        if target == self.focused_node {
+            return false;
+        }
+        if let Some(target) = target {
+            self.focus_overlay_target(target);
+        } else {
+            self.set_focused_node(None);
+        }
+        true
     }
 
     pub(super) fn activate_overlay(&mut self, control: NodeId) -> bool {
@@ -891,8 +954,14 @@ mod tests {
             node: fallback,
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 32.0)),
         }];
-        assert_eq!(input.restore_target(tree, &layouts, None), Some(fallback));
-        assert_eq!(input.restore_target(tree, &layouts, None), None);
+        assert_eq!(
+            input.restore_target(tree, &layouts, None, |_, _, rect| is_visible(rect)),
+            Some(Some(fallback)),
+        );
+        assert_eq!(
+            input.restore_target(tree, &layouts, None, |_, _, rect| is_visible(rect)),
+            None,
+        );
     }
     #[wasm_bindgen_test]
     fn submenu_keeps_its_anchored_parent_and_root_trigger_inside_the_branch() {
@@ -946,13 +1015,22 @@ mod tests {
         assert!(!input.is_outside(tree, Point::new(30.0, 10.0), Some(trigger)));
         assert!(input.is_outside(tree, Point::new(300.0, 60.0), None));
 
-        // A clipped descendant has no input geometry. Its parent remains
-        // live even if the core still retains the descendant's open state.
-        input.layers[1].rect.width = 0.0;
-        input.layers[1].rect.height = 0.0;
+        // A clipped descendant is discarded from Core without dismissing
+        // its still-visible parent.
+        let parent = input.layers[0];
+        assert!(overlay::reconcile_anchors(tree, |panel| panel == parent.panel));
+        let retained = overlay::layers(tree, viewport);
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].root, parent.root);
+        input.set_layers(tree, vec![parent], None, viewport.width);
         assert!(input
             .at(Point::new(150.0, 40.0))
             .is_none_or(|index| index == 0));
         assert!(!input.is_outside(tree, Point::new(50.0, 60.0), None));
+
+        assert!(overlay::route(tree, child_trigger, overlay::Input::Hover, viewport).is_some());
+        assert!(overlay::reconcile_anchors(tree, |panel| panel != parent.panel));
+        assert!(overlay::layers(tree, viewport).is_empty());
+        assert!(!overlay::reconcile_anchors(tree, |_| false));
     }
 }

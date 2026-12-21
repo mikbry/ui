@@ -4,7 +4,7 @@ use super::{
     AnchorSpec, ElementAttributes, Kind, Level,
 };
 use crate::headless::menu::Outcome;
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{ActionId, AppTree, NodeId};
 
 pub(super) fn project(tree: &mut AppTree, root: NodeId, level: Level) {
     let Some((_, panel)) = overlay::parts(tree, root) else {
@@ -78,6 +78,7 @@ pub(super) fn handle(
     target: NodeId,
     event: Input<'_>,
     viewport: Bounds,
+    actions: &mut Vec<ActionId>,
 ) -> Option<NodeId> {
     let (trigger, panel) = overlay::parts(tree, root)?;
     let mut level = tree.binding::<Level>(root)?.clone();
@@ -144,13 +145,9 @@ pub(super) fn handle(
                 sync_check(tree, top, key, *checked);
             }
             if let Some(value) = kind.checked() {
-                if let Some(action) = row.change[usize::from(value)] {
-                    tree.fire_action(action);
-                }
+                actions.extend(row.change[usize::from(value)]);
             }
-            if let Some(action) = row.action {
-                tree.fire_action(action);
-            }
+            actions.extend(row.action);
             if close {
                 overlay::dismiss(tree, true)
             } else {

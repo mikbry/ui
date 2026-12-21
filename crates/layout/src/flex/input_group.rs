@@ -34,6 +34,12 @@ pub(super) fn layout(
                 let basis = natural_width(tree, measure, viewport, id);
                 ComputedNode::text_leaf(Size::new(basis, 20.0), basis)
             }
+            // Preserve a passive leaf's measured box. Only the flexible
+            // editor should receive the remaining width and viewport height.
+            _ if child.resolved.shrink_0 && !child.resolved.flex_grow => {
+                let basis = natural_width(tree, measure, viewport, id);
+                layout_subtree(tree, measure, viewport, id, basis.min(width), None)
+            }
             _ => {
                 editor = Some(children.len());
                 let h = match &child.kind {

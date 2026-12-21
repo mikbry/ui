@@ -1126,7 +1126,9 @@ impl CanvasApp {
             }
         };
         let blend_space = options.blend_space;
-        self.project_overlay_panel_bounds(&output.layouts);
+        if self.project_overlay_panel_bounds(&output.layouts) {
+            return self.rebuild_scene();
+        }
         self.hit_tests = output.hit_tests;
         if self.input_views.iter().any(|&id| {
             self.core
@@ -2940,6 +2942,15 @@ impl CanvasApp {
         }
 
         let dom_key = event.key();
+        let activation_key = button_activation_key(event);
+        if event.repeat()
+            && activation_key
+                .as_deref()
+                .is_some_and(|key| self.overlay.owns_activation(key))
+        {
+            event.prevent_default();
+            return None;
+        }
         if !event.alt_key()
             && !event.ctrl_key()
             && !event.meta_key()
@@ -2951,7 +2962,7 @@ impl CanvasApp {
                 let routed = mikui_core::components::overlay::routed(self.core.tree(), node);
                 if routed
                     && event.repeat()
-                    && button_activation_key(event).is_some()
+                    && activation_key.is_some()
                     && matches!(
                         self.core.tree().get(node).map(|node| &node.kind),
                         Some(NodeKind::View(_))
@@ -2964,6 +2975,9 @@ impl CanvasApp {
                     && self
                         .route_overlay(node, mikui_core::components::overlay::Input::Key(&dom_key))
                 {
+                    if let Some(key) = activation_key {
+                        self.overlay.hold_activation(key);
+                    }
                     self.rebuild_and_render();
                     if dom_key == "Tab" {
                         return Some(PendingKeyOp::Tab);
@@ -3606,6 +3620,11 @@ impl CanvasApp {
     /// Close out modal key ownership and activate a shared release target on
     /// the matching Enter/Space release if the button still has focus.
     fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
+        let activation_key = button_activation_key(event);
+        let overlay_consumed = activation_key
+            .as_deref()
+            .is_some_and(|key| self.overlay.release_activation(key));
+
         // Review round 13, #385: only redraws when the release actually
         // changed something visible — `is_open()` toggling is the only
         // way one could (`route_modifiers_changed` just latches
@@ -3641,10 +3660,14 @@ impl CanvasApp {
             event.prevent_default();
             return;
         }
+        if overlay_consumed {
+            event.prevent_default();
+            return;
+        }
         let Some((_, armed_key, _)) = self.key_pressed_button.as_ref() else {
             return;
         };
-        if button_activation_key(event).as_ref() != Some(armed_key) {
+        if activation_key.as_ref() != Some(armed_key) {
             return;
         }
         let Some((id, _, press)) = self.key_pressed_button.take() else {

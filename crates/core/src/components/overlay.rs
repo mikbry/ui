@@ -9,7 +9,9 @@ use crate::{
 use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 use mikui_style::element::PanelRecipe;
 mod anchor;
-pub use anchor::{anchored, outputs, place, route, routed, Input};
+pub use anchor::{
+    anchored, outputs, place, reconcile_anchors, route, route_deferred, routed, Input,
+};
 pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorSpec};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -250,6 +252,17 @@ pub fn reconcile(tree: &mut AppTree, viewport: Bounds) -> bool {
     }
     tree.set_binding(tree.root(), next);
     true
+}
+
+/// A non-spatial host displays the active anchored panel as its own page.
+pub fn navigation_panel(tree: &AppTree) -> Option<NodeId> {
+    tree.binding::<OverlayStack>(tree.root())?
+        .entries()
+        .rev()
+        .find_map(|entry| {
+            let (_, panel) = parts(tree, entry.node)?;
+            (entry.modal || anchored(tree, panel)).then_some(panel)
+        })
 }
 
 /// The subtree available for sequential navigation on a non-spatial host.

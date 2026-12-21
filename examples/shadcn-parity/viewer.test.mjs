@@ -130,7 +130,7 @@ test('documented pages cover the pinned upstream examples in their original orde
 test('example sources separate headless transitions from style recipes and runtime storage', () => {
   const { sources, examples } = collectSources();
   const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu']) {
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty']) {
     const module = component.replaceAll('-', '_');
     for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
       const row = examples[component + '/' + id];
@@ -188,5 +188,20 @@ test('Dropdown Menu shows the actual recipes, routing and reference for every ro
     assert.match(sources[rust['DOM anchor']].code, /overlay::place/);
     assert.ok(sources[ref.Example].path.endsWith('/dropdown-menu-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/dropdown-menu' + (id === 'rtl' ? '-rtl' : '') + '.tsx'));
+  }
+});
+
+test('Empty uses production composition and only the reference frame supplies preview geometry', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_empty.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-empty-rows.json')) {
+    const {rust,ref} = examples['empty/' + id];
+    assert.match(sources[rust['Empty API and parts']].code, /impl LowerToTree for Empty/);
+    assert.ok(sources[ref.Example].path.endsWith('/empty-' + id + '.tsx'));
+    if (id === 'input-group') {
+      assert.match(sources[rust['Input Group']].code, /addon_kbd/);
+      assert.match(sources[ref.Kbd].code, /function Kbd/);
+    }
   }
 });

@@ -3053,6 +3053,28 @@ mod tests {
     }
 
     #[test]
+    fn passive_fixed_leaves_keep_the_flexible_editor_measurable() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let field = tree
+            .push_text_field(row, "", "Search", "flex-1", false, false, None)
+            .unwrap();
+        let key = tree
+            .push_custom(row, "hint", serde_json::json!({}), "shrink-0 w-5 h-5")
+            .unwrap();
+        let result = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+        let editor = result.get(field).unwrap();
+        assert!(editor.size.width > 160.);
+        assert_eq!(editor.size.height, 36.);
+        assert!(result.get(key).unwrap().origin.x >= editor.origin.x + editor.size.width);
+    }
+
+    #[test]
     fn input_group_block_rows_pad_toward_the_editor() {
         let mut tree = AppTree::new();
         let group = tree

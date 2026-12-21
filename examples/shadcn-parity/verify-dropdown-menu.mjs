@@ -55,7 +55,9 @@ async function verify(cdp, host) {
         .filter(shown).map(el=>describe(el,null));
       const items=panels.flatMap((panel,index)=>[...panel.querySelectorAll('[role^=menuitem]')]
         .filter(el=>el.closest('[role=menu]')===panel && shown(el)).map(el=>describe(el,index)));
-      return {layers:panels.map(el=>el.getBoundingClientRect().toJSON()),controls:[...triggers,...items]};
+      const moving=panels.some(panel=>panel.closest('[data-starting-style]') ||
+        panel.getAnimations().some(animation=>animation.playState==='running'));
+      return {moving,layers:panels.map(el=>el.getBoundingClientRect().toJSON()),controls:[...triggers,...items]};
     })()`);
   }
   async function waitFor(match, label) {
@@ -67,7 +69,12 @@ async function verify(cdp, host) {
     }
     assert.fail(host+' '+label+' '+JSON.stringify(current));
   }
-  const depth = count => waitFor(s=>s.layers.length===count, 'expected '+count+' open layers');
+  const depth = count => waitFor(
+    // A reference popup can still be moving from its initial transform.
+    // Wait for final hit coordinates before crossing into a nested branch.
+    s=>s.layers.length===count && !s.moving && (!gpu || s.openLayers===count),
+    'expected '+count+' open layers',
+  );
   const controls = (s, layer) => s.controls.filter(c=>c.layer===layer).sort((a,b)=>a.y-b.y);
   const matchItem = (s, name, layer=0) => controls(s,layer).find(c=>normalize(c.name)===name);
   const names = (s, layer=0) => controls(s,layer).map(c=>normalize(c.name));
@@ -83,6 +90,11 @@ async function verify(cdp, host) {
     assert.ok(control,host+' missing input target');
     const origin=gpu ? await canvasBounds() : {x:0,y:0};
     const x=control.x+origin.x, y=control.y+origin.y;
+    if (hover && host==='reference') {
+      // Model pointer travel inside the row as well as crossing its boundary.
+      await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:x-3,y});
+      await read('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))');
+    }
     await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
     if(!hover) {
       for(const type of ['mousePressed','mouseReleased']) {
@@ -90,10 +102,12 @@ async function verify(cdp, host) {
       }
     }
   }
-  async function key(key, windowsVirtualKeyCode) {
-    for(const type of ['keyDown','keyUp']) {
+  async function key(key, windowsVirtualKeyCode, repeat=0) {
+    for(let i=0;i<repeat+2;i++) {
+      const type=i<=repeat ? 'keyDown' : 'keyUp';
       await cdp.send('Input.dispatchKeyEvent',{
-        type,key,code:key.length===1 ? 'Key'+key.toUpperCase() : key,windowsVirtualKeyCode,
+        type,key,code:key===' ' ? 'Space' : key.length===1 ? 'Key'+key.toUpperCase() : key,
+        windowsVirtualKeyCode,autoRepeat:i>0 && type==='keyDown',
         text:type==='keyDown' ? key==='Enter' ? '\r' : key.length===1 ? key : undefined : undefined,
       });
     }
@@ -150,6 +164,14 @@ async function verify(cdp, host) {
   await open('checkboxes');
   await checked('Status Bar',false);
   await checked('Panel',true);
+  if(host!=='reference') {
+    await key('Home',36);
+    await focused('Status Bar');
+    await key(' ',32,3);
+    await checked('Status Bar',true);
+    await key('Enter',13,3);
+    await checked('Status Bar',false);
+  }
   await escape();
 
   await open('checkboxes-icons');
@@ -220,18 +242,76 @@ async function verify(cdp, host) {
     }
     await escape();
 
-    // A clipped anchor contributes no active hit region. Another trigger
-    // remains usable after scrolling and places its panel in the visible slice.
+    // Scrolling an anchor fully out of the viewport dismisses its Core
+    // layer and leaves visible controls usable.
     await size(640,550);
     await open('basic');
     await read('scrollTo(0,600)');
-    await depth(0);
+    const clipped=await depth(0);
+    const clippedTrigger=controls(clipped,null)[rows.findIndex(row=>row.id==='basic')];
+    assert.ok(!clippedTrigger.focused,host+' focus leaves the clipped anchor');
     const scrolled=await open('radio-group');
     const canvas=await canvasBounds();
     const panel=scrolled.layers[0];
     const triggerBounds=controls(scrolled,null)[rows.findIndex(row=>row.id==='radio-group')];
     assert.ok(panel.y+canvas.y>=0 && panel.y+panel.height+canvas.y<=550,host+' panel fits the scrolled viewport');
     assert.ok(Math.abs(panel.y-(triggerBounds.y+triggerBounds.height/2))<16,host+' panel follows its trigger after scrolling');
+    await escape();
+
+    await size(640,350);
+    const complex=controls(await depth(0),null)[rows.findIndex(row=>row.id==='complex')];
+    await read(`scrollTo(0,${complex.y-110})`);
+    const tall=await open('complex');
+    const popup=tall.layers[0];
+    const beforeWheel=matchItem(tall,'Sign Out').y;
+    assert.ok(beforeWheel>popup.y+popup.height,host+' last menu item starts below the scroll area');
+    const scrollMenu = async () => {
+      const origin=await canvasBounds();
+      await cdp.send('Input.dispatchMouseEvent',{
+        type:'mouseWheel',x:origin.x+popup.x+popup.width/2,y:origin.y+popup.y+popup.height/2,
+        deltaX:0,deltaY:450,
+      });
+    };
+    await scrollMenu();
+    await waitFor(s=>matchItem(s,'Sign Out')?.y<beforeWheel,'wheel scrolls the tall menu');
+    await key('Home',36);
+    await focused('New File');
+    await waitFor(s=>matchItem(s,'Sign Out')?.y>s.layers[0]?.y+s.layers[0]?.height,'Home reveals the top');
+    const origin=await canvasBounds();
+    const touchX=origin.x+popup.x+popup.width/2;
+    const touchY=origin.y+popup.y+popup.height*0.75;
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+    try {
+      await cdp.send('Input.dispatchTouchEvent',{
+        type:'touchStart',touchPoints:[{x:touchX,y:touchY,id:1}],
+      });
+      for(let i=1;i<=8;i++) {
+        await cdp.send('Input.dispatchTouchEvent',{
+          type:'touchMove',touchPoints:[{x:touchX,y:touchY-16*i,id:1}],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    } finally {
+      await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+    }
+    await waitFor(s=>matchItem(s,'Sign Out')?.y<beforeWheel,'touch scrolls the tall menu');
+    await key('Home',36);
+    await waitFor(s=>matchItem(s,'Sign Out')?.y>s.layers[0]?.y+s.layers[0]?.height,'Home reveals the top');
+    await key('End',35);
+    await waitFor(s=>{
+      const last=matchItem(s,'Sign Out'), panel=s.layers[0];
+      return last?.focused && last.y+last.height/2<=panel.y+panel.height;
+    },'End reveals the focused bottom item');
+    await key('Home',36);
+    await focused('New File');
+    await input(await item('Open Recent'),true);
+    await depth(2);
+    await scrollMenu();
+    const parent=await depth(1);
+    const hidden=matchItem(parent,'Open Recent');
+    assert.ok(hidden.y+hidden.height/2<popup.y && !hidden.focused,host+' clipped submenu dismisses with focus recovery');
+    await key('End',35);
+    await focused('Sign Out');
     await escape();
   }
   console.log('Verified Dropdown Menu', host);

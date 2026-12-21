@@ -8,6 +8,8 @@ pub enum Paint {
     Foreground,
     MutedForeground,
     Muted,
+    MutedTint(f32),
+    Border,
     Destructive,
     ForegroundTint(f32),
     DestructiveTint { light: f32, dark: f32 },
@@ -74,4 +76,19 @@ pub struct Elevation {
     pub ring_width: f32,
     pub ring_alpha: f32,
     pub shadows: [crate::ShadowLayer; 2],
+}
+
+/// An inset, decorative dashed stroke. Does not change layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DashedBorder {
+    pub color: Paint,
+    pub width: f32,
+    pub radius: f32,
+}
+
+/// Preferred paragraph rhythm and wrapping on hosts with a text layout engine.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paragraph {
+    pub line_height_em: f32,
+    pub balance: bool,
 }

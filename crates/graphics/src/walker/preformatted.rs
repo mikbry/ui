@@ -13,6 +13,8 @@ pub(super) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
         Paint::Foreground => tokens.surface_foreground,
         Paint::MutedForeground => tokens.muted_foreground,
         Paint::Muted => tokens.muted,
+        Paint::MutedTint(alpha) => tokens.muted.multiply_alpha(alpha),
+        Paint::Border => tokens.border,
         Paint::Destructive => tokens.destructive,
         Paint::ForegroundTint(alpha) => tokens.surface_foreground.multiply_alpha(alpha),
         Paint::DestructiveTint { light, dark: night } => tokens

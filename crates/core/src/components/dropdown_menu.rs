@@ -269,6 +269,9 @@ impl Build<'_> {
                 ..Default::default()
             },
         );
+        let viewport = self.tree.push_scroll_area(panel, style.viewport)?;
+        self.tree
+            .set_presentation(viewport, mikui_runtime::view_geometry::Frameless);
         let mut rows = Vec::new();
         let mut items = Vec::new();
         let mut outputs = vec![trigger];
@@ -276,7 +279,7 @@ impl Build<'_> {
         for entry in entries {
             match entry.part {
                 Part::Separator => {
-                    let wrap = self.tree.push_view(panel, style.rule)?;
+                    let wrap = self.tree.push_view(viewport, style.rule)?;
                     self.box_size(wrap, style.rule_height, 0);
                     let line = self.tree.push_view(wrap, "")?;
                     self.box_size(line, style.line_height, 0);
@@ -291,7 +294,7 @@ impl Build<'_> {
                     height += style.rule_height;
                 }
                 Part::Heading => {
-                    let wrap = self.tree.push_view(panel, style.row)?;
+                    let wrap = self.tree.push_view(viewport, style.row)?;
                     self.box_size(wrap, style.label_height, style.inline_padding);
                     self.tree.set_presentation(
                         wrap,
@@ -302,7 +305,7 @@ impl Build<'_> {
                     height += style.label_height;
                 }
                 Part::Item => {
-                    let row = self.row(panel, entry)?;
+                    let row = self.row(viewport, entry)?;
                     overlay::bind_route(self.tree, row.control, root, input::handle);
                     outputs.push(row.control);
                     outputs.extend(row.mark);

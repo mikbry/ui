@@ -453,6 +453,7 @@ impl Mikui {
                     self.apply_textarea_editing_key(code);
                 }
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
+                Event::Key(key) if self.route_surface_key(key) => {}
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
                 Event::Key(key) if self.popover_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
@@ -694,6 +695,19 @@ impl Mikui {
             return;
         };
 
+        if let Selectable::Button(button) = selectable {
+            if mikui_core::components::overlay::routed(self.core.tree(), button.node)
+                && matches!(
+                    self.core.tree().get(button.node).map(|node| &node.kind),
+                    Some(NodeKind::View(_))
+                )
+            {
+                if !button.disabled {
+                    self.activate_surface(button.node);
+                }
+                return;
+            }
+        }
         if let Selectable::Combobox(field) = selectable {
             self.activate_combobox(field.node);
             return;
@@ -1556,7 +1570,7 @@ impl Mikui {
 
         let bounds = self.surface_bounds();
         mikui_core::components::overlay::reconcile(self.core.tree_mut(), bounds);
-        let modal = mikui_core::components::overlay::modal_panel(self.core.tree()).is_some();
+        let modal = mikui_core::components::overlay::navigation_panel(self.core.tree()).is_some();
         let cached = self
             .retained_layout
             .as_mut()

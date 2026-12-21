@@ -10,6 +10,7 @@ pub enum AvatarSize {
     #[default]
     Default,
     Lg,
+    Xl,
 }
 
 impl AvatarSize {
@@ -19,6 +20,7 @@ impl AvatarSize {
             Self::Sm => 24,
             Self::Default => 32,
             Self::Lg => 40,
+            Self::Xl => 48,
         }
     }
 
@@ -27,6 +29,7 @@ impl AvatarSize {
             Self::Sm => "avatar-size-sm",
             Self::Default => "avatar-size-default",
             Self::Lg => "avatar-size-lg",
+            Self::Xl => "avatar-size-xl",
         }
     }
 }

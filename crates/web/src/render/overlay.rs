@@ -434,6 +434,21 @@ impl Mount {
                         return;
                     }
                     let key = event.key();
+                    // Enter can open the layer and move focus before the next
+                    // keydown. Suppress repeating activation and native clicks
+                    // on its trigger/rows, while preserving repeated navigation.
+                    if event.repeat() && matches!(key.as_str(), "Enter" | " ") {
+                        if let Some(control) = mount.control(event.as_ref()) {
+                            if mount
+                                .owner
+                                .try_borrow()
+                                .is_ok_and(|tree| overlay::routed(&tree, control))
+                            {
+                                event.prevent_default();
+                                return;
+                            }
+                        }
+                    }
                     // Tab dismisses the routed layer. Keep native sequential
                     // navigation so the next stop follows the restored trigger.
                     if key == "Escape" && (event.repeat() || event.shift_key()) {
@@ -560,18 +575,28 @@ impl Mount {
         let Some(control) = self.control(event) else {
             return Ok(false);
         };
+        let mut actions = Vec::new();
         let target = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
             let viewport = viewport(&self.router.document);
-            if input == Input::Activate && matches!(tree.get(control)?.kind, NodeKind::Button(_)) {
+            if overlay::routed(&tree, control) {
+                overlay::route_deferred(&mut tree, control, input, viewport, &mut actions)
+            } else if input == Input::Activate {
                 overlay::activate(&mut tree, control, viewport)
             } else {
-                overlay::route(&mut tree, control, input, viewport)
+                None
             }
         });
-        if let Some(target) = target {
-            self.router.refresh_owner(&self.owner, false)?;
-            self.router.focus(&self.owner, target);
+        let projected = if let Some(target) = target {
+            self.router.refresh_owner(&self.owner, false).map(|()| {
+                self.router.focus(&self.owner, target);
+            })
+        } else {
+            Ok(())
+        };
+        for action in actions {
+            super::fire_action(&self.owner, action.index(), action.generation());
         }
+        projected?;
         Ok(target.is_some())
     }
 

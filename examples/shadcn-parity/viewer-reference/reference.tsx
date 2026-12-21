@@ -49,6 +49,8 @@ import { dropdownMenuExamples } from "./dropdown-menu-examples"
 import dropdownMenuRows from "../viewer-dropdown-menu-rows.json"
 import { drawerExamples } from "./drawer-examples"
 import drawerRows from "../viewer-drawer-rows.json"
+import { emptyExamples } from "./empty-examples"
+import emptyRows from "../viewer-empty-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -228,6 +230,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["context-menu", { rows: contextMenuRows, examples: contextMenuExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dropdown-menu", { rows: dropdownMenuRows, examples: dropdownMenuExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["drawer", { rows: drawerRows, examples: drawerExamples }],
+  ["empty", { rows: emptyRows, examples: emptyExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -278,7 +281,7 @@ const component = documented.has(requested) || previews.has(requested) ? request
 const rows = documented.get(component)
 const root = document.querySelector<HTMLElement>("[data-viewer-content]")!
 document.documentElement.dataset.component = component
-if (rows) root.dataset.rowLayout = component === "button" ? "center" : "start"
+if (rows) root.dataset.rowLayout = component === "button" || component === "empty" ? "center" : "start"
 if (component === "chart") document.body.classList.add("theme-blue")
 if (component === "attachment" || component === "bubble" || component === "code-block" || component === "drawer") {
   document.body.classList.add("theme-blue")

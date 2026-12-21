@@ -277,6 +277,10 @@
   :where(p.font-medium) { font-weight: 500; }
   :where(p.text-xs) { font-size: .75rem; line-height: 1rem; }
   :where(p.text-sm) { font-size: .875rem; }
+  :where(h3.text-sm) { margin: 0; font-size: .875rem; line-height: 1.25rem; }
+  :where(h3.font-medium) { font-weight: 500; }
+  :where(h3.tracking-tight) { letter-spacing: -.025em; }
+  :where(.mb-2) { margin-block-end: 0.5rem; }
 
   :where(.card) {
     background-color: var(--card, oklch(1 0 0));
@@ -2419,6 +2423,10 @@
   }
   :where(.avatar-shaped[data-size="lg"]) {
     --mikui-avatar-side: 2.5rem;
+    --mikui-avatar-badge-side: .75rem;
+  }
+  :where(.avatar-shaped[data-size="xl"]) {
+    --mikui-avatar-side: 3rem;
     --mikui-avatar-badge-side: .75rem;
   }
   :where([data-slot="avatar"])::after {
