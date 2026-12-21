@@ -135,7 +135,9 @@ pub(super) fn lower(
     let row_width = recipe.row_width(input.length, separators);
     let host_sized = !input.class.trim().is_empty();
     let intrinsic = (!options.large || host_sized) && input.length > 0;
-    let class = if intrinsic {
+    // Avoid competing width utilities. The order of the application's CSS
+    // rules determines which utility wins, regardless of class token order.
+    let class = if intrinsic && !crate::components::field::has_width_override(&input.class) {
         recipe.intrinsic_class(row_width)
     } else {
         String::new()

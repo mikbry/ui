@@ -237,6 +237,8 @@ fn host_class_can_size_the_projected_container() {
     let mount = app
         .child(InputOtp::new(4).display_slots().class("compact-otp"))
         .child(InputOtp::new(4).large(true).class("large-otp"))
+        .child(InputOtp::new(4).display_slots().class("w-24 regular-width"))
+        .child(InputOtp::new(4).large(true).class("w-24 large-width"))
         .mount()
         .unwrap();
     let container = mount
@@ -251,6 +253,13 @@ fn host_class_can_size_the_projected_container() {
     assert_eq!(container.get_bounding_client_rect().width(), 128.0);
     assert_eq!(large.get_bounding_client_rect().width(), 176.0);
     for defaults in ["", mikui_web::DEFAULT_COMPONENT_CSS] {
+        style.set_text_content(Some(&format!(
+            "{defaults} .w-24 {{ width: 96px }} .w-32 {{ width: 128px }} .w-44 {{ width: 176px }}"
+        )));
+        for selector in [".regular-width", ".large-width"] {
+            let item = mount.root().query_selector(selector).unwrap().unwrap();
+            assert_eq!(item.get_bounding_client_rect().width(), 96.0);
+        }
         for width in [96, 192] {
             style.set_text_content(Some(&format!(
                 "{defaults} .compact-otp, .large-otp {{ width: {width}px }}"
