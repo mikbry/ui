@@ -1858,7 +1858,20 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             let metrics = preformatted::viewport(text, max_width_px);
             return Measured::new(metrics.width, metrics.height);
         }
-        self.measure_text_node(id, text, style, max_width_px)
+        let mut measured = self.measure_text_node(id, text, style, max_width_px);
+        // The text backend derives the paint line budget from the inner height.
+        // Leave intrinsic width and the full semantic text unchanged.
+        if let Some(lines) = tree.presentation::<mikui_style::element::LineClamp>(id) {
+            let font = text_font_size_px(text.variant, style);
+            let line = leading_none_line_height_px(font, style);
+            let (top, bottom) =
+                text_border_insets_px(style, self.leaf.theme.tokens.spacing.stroke_width_hairline);
+            measured.size.height = measured
+                .size
+                .height
+                .min(line * f32::from(lines.0.get()) + top + bottom);
+        }
+        measured
     }
 
     fn measure_text_node(
@@ -7776,6 +7789,42 @@ mod tests {
             pointer::hit_test(&out.hit_tests, far_edge).unwrap().node,
             button
         );
+    }
+
+    #[test]
+    fn line_clamp_limits_wrapped_height_without_changing_content_or_short_text() {
+        use mikui_style::element::LineClamp;
+        let long = "A very long sentence that takes several lines to wrap. ".repeat(20);
+        let mut core = CoreMikui::new().child(
+            View::new()
+                .class("w-48 flex flex-col")
+                .child(CoreText::new("One line"))
+                .child(CoreText::new(&long)),
+        );
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let [first, second] = core.tree().get(root).unwrap().children[..] else {
+            panic!()
+        };
+        let original = walk_with_scroll_offsets(&core, &HashMap::new());
+        let clamp = LineClamp(std::num::NonZeroU16::new(2).unwrap());
+        for id in [first, second] {
+            core.tree_mut().set_presentation(id, clamp);
+        }
+        let output = walk_with_scroll_offsets(&core, &HashMap::new());
+        let height = |out: &WalkOutput, id| {
+            out.layouts
+                .iter()
+                .find(|e| e.node == id)
+                .unwrap()
+                .rect
+                .size
+                .height
+        };
+        let line = height(&original, first);
+        assert!(height(&original, second) > 2. * line);
+        assert_eq!(height(&output, first), line);
+        assert_eq!(height(&output, second), 2. * line);
+        assert!(output.scene.primitives.iter().any(|p| matches!(p, Primitive::Text(t) if t.content == long && t.rect.size.height == 2. * line)));
     }
 
     #[test]

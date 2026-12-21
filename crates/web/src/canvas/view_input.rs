@@ -39,6 +39,19 @@ pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
         )
 }
 
+/// Windowed rows may introduce the first interactive view after startup.
+/// Use current layout entries to discover those targets.
+pub(super) fn needs_hit_projection(tree: &AppTree, initial: &[NodeId]) -> bool {
+    tree.has_windowed_rows()
+        || initial.iter().any(|&id| {
+            tree.binding::<mikui_core::headless::link::Link>(id)
+                .is_some()
+                || tree
+                    .binding::<ViewInput>(id)
+                    .is_some_and(|input| !input.interactive.is_empty())
+        })
+}
+
 /// Views are drawn before their children, while their layout entries are
 /// recorded after them. Insert interaction at the start of that subtree's
 /// paint order so native controls and nested Views retain precedence.
@@ -468,6 +481,61 @@ mod tests {
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
         Rect::new(Point::new(x, y), Size::new(width, height))
+    }
+
+    #[wasm_bindgen_test]
+    fn newly_mounted_container_links_receive_hits_without_initial_inputs() {
+        use mikui_core::components::{Item, ScrollArea};
+        use mikui_core::headless::link::Link;
+        let mut app = Mikui::new().child(ScrollArea::windowed(
+            80,
+            std::num::NonZeroU32::new(72).unwrap(),
+            |row| {
+                let item = Item::new(format!("Row {row}"));
+                if row == 50 {
+                    item.link("#details")
+                } else {
+                    item
+                }
+            },
+        ));
+        let tree = app.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        tree.sync_windowed_rows(area, 0..2).unwrap();
+        assert!(tree
+            .nodes()
+            .all(|node| tree.binding::<Link>(node.id).is_none()));
+        tree.sync_windowed_rows(area, 50..52).unwrap();
+        let link = tree
+            .nodes()
+            .find(|node| tree.binding::<Link>(node.id).is_some())
+            .unwrap()
+            .id;
+        assert!(needs_hit_projection(tree, &[]));
+        let viewport = rect(0., 0., 200., 144.);
+        let layouts = [
+            NodeLayout {
+                node: link,
+                rect: rect(0., 0., 200., 72.),
+            },
+            NodeLayout {
+                node: area,
+                rect: viewport,
+            },
+        ];
+        let mut hits = vec![];
+        project_hits(
+            tree,
+            &layouts,
+            &mut hits,
+            &HashMap::from([(area, ScrollAreaViewport::new(viewport, 0., 0.))]),
+            viewport,
+            &WgpuTheme::default(),
+        );
+        assert_eq!(hit_test(&hits, Point::new(50., 20.)).unwrap().node, link);
+        assert!(is_tab_stop(tree, link));
+        tree.sync_windowed_rows(area, 60..62).unwrap();
+        assert!(!is_tab_stop(tree, link));
     }
 
     #[wasm_bindgen_test]

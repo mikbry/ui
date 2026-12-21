@@ -801,6 +801,13 @@ fn render_node(
             if let Some(class) = plain_class_attribute(node.class.raw()) {
                 el.set_attribute("class", class)?;
             }
+            if let Some(lines) = tree.presentation::<mikui_style::element::LineClamp>(id) {
+                let css = table_element_style(&el)?;
+                css.set_property("display", "-webkit-box")?;
+                css.set_property("-webkit-box-orient", "vertical")?;
+                css.set_property("-webkit-line-clamp", &lines.0.to_string())?;
+                css.set_property("overflow", "hidden")?;
+            }
             if let Some(paragraph) = tree.presentation::<mikui_style::element::Paragraph>(id) {
                 let css = table_element_style(&el)?;
                 css.set_property("line-height", &paragraph.line_height_em.to_string())?;

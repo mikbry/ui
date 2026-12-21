@@ -388,6 +388,9 @@ export function collectSources() {
       if (component === 'item') {
         rust['Item API and parts'] = excerpt('crates/core/src/components/item.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['Item recipe'] = excerpt('crates/style/src/item.rs');
+        rust['DOM fallback styles'] = excerpt('crates/web/styles.css', /^  :where\(\.mikui-item-group,/, /^}$/);
+        rust['DOM line limit'] = excerpt('crates/web/src/render.rs', /^            if let Some\(lines\).*::LineClamp>/, /^            }$/);
+        rust['Canvas text measurement'] = excerpt('crates/graphics/src/walker.rs', /^    fn measure_text_leaf\(/, /^    }$/);
         rust['Nested controls'] = fn('crates/core/src/components/view_input.rs', 'contains_control');
         if (id === 'dropdown') rust['Menu recipe'] = excerpt('crates/style/src/dropdown_menu.rs');
         ref['Reference frame'] = tsx('item-examples');
@@ -436,6 +439,8 @@ export function collectSources() {
         }
         if (['demo', 'image', 'link', 'rtl'].includes(id)) {
           rust['Link semantics'] = excerpt('crates/core/src/headless/link.rs');
+          rust['DOM hover'] = excerpt('crates/web/styles.css', /^  :where\(a\[data-mikui-hover-fill\]/, /^  }$/);
+          rust['Canvas hit projection'] = fn('crates/web/src/canvas/view_input.rs', 'project_hits');
           rust['Retained link'] = fn('crates/core/src/components/view_input.rs', 'link_view');
           rust['DOM navigation'] = fn('crates/web/src/render.rs', 'set_safe_href');
           rust['Canvas navigation'] = fn('crates/web/src/canvas_links.rs', 'control_link');

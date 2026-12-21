@@ -9,7 +9,7 @@ use mikui_runtime::{
     view_geometry::{ContentInsets, ElementAttributes, ViewGeometry},
     AppTree, ClassParseError, Direction, IconLabel, NodeId, NodeKind, StyleClass, TextVariant,
 };
-use mikui_style::item::{self, ItemGroupRecipe, ItemRecipe};
+use mikui_style::item::{self, ItemGroupRecipe, ItemRecipe, ItemRecipeSize};
 
 pub use mikui_style::item::{ItemSize, ItemSpacing, ItemVariant, ItemWidth};
 
@@ -53,7 +53,7 @@ pub struct Item {
     header: Option<Header>,
     footer: Option<String>,
     variant: ItemVariant,
-    size: ItemSize,
+    size: ItemRecipeSize,
     class: String,
     link: Option<(String, bool)>,
 }
@@ -72,7 +72,7 @@ impl Item {
             header: None,
             footer: None,
             variant: ItemVariant::default(),
-            size: ItemSize::default(),
+            size: ItemRecipeSize::default(),
             class: String::new(),
             link: None,
         }
@@ -176,7 +176,13 @@ impl Item {
     }
 
     pub fn size(mut self, size: ItemSize) -> Self {
-        self.size = size;
+        self.size = size.into();
+        self
+    }
+
+    /// Use the smallest padding and description size.
+    pub fn extra_small(mut self) -> Self {
+        self.size = ItemRecipeSize::Xs;
         self
     }
 
@@ -274,6 +280,7 @@ impl Item {
                 recipe.description,
             )?;
             part(tree, node, "item-description");
+            tree.set_presentation(node, recipe.description_lines);
         }
         if let Some(secondary) = self.secondary.take() {
             let column = view_part(tree, row, "", "item-content")?;
@@ -457,9 +464,9 @@ impl LowerToTree for Item {
                 (
                     "data-size",
                     match self.size {
-                        ItemSize::Default => "default",
-                        ItemSize::Sm => "sm",
-                        ItemSize::Xs => "xs",
+                        ItemRecipeSize::Default => "default",
+                        ItemRecipeSize::Sm => "sm",
+                        ItemRecipeSize::Xs => "xs",
                     }
                     .into(),
                 ),
@@ -593,6 +600,10 @@ impl ItemGroup {
                 tree.set_presentation(row, Passive);
                 tree.set_presentation(
                     row,
+                    ElementAttributes(vec![("role", "presentation".into())]),
+                );
+                tree.set_presentation(
+                    row,
                     ViewGeometry {
                         full_width: true,
                         equal_children: true,
@@ -607,15 +618,23 @@ impl ItemGroup {
                     .lower_to_tree(tree, group, registry)?;
                 part(tree, separator, "item-separator");
             }
-            let id = item.lower_to_tree(tree, row, registry)?;
-            if tree.binding::<crate::headless::link::Link>(id).is_none() {
-                let mut attributes = tree
-                    .presentation::<ElementAttributes>(id)
-                    .cloned()
-                    .unwrap_or_default();
-                attributes.0.push(("role", "listitem".into()));
-                tree.set_presentation(id, attributes);
-            }
+            // The wrapper keeps list membership distinct from the native
+            // anchor role. Ordinary unlinked rows remain direct children.
+            let parent = if item.link.is_some() {
+                let wrapper = tree.push_view(row, recipe.linked_item)?;
+                tree.set_presentation(wrapper, Passive);
+                wrapper
+            } else {
+                row
+            };
+            let id = item.lower_to_tree(tree, parent, registry)?;
+            let list_item = if parent == row { id } else { parent };
+            let mut attributes = tree
+                .presentation::<ElementAttributes>(list_item)
+                .cloned()
+                .unwrap_or_default();
+            attributes.0.push(("role", "listitem".into()));
+            tree.set_presentation(list_item, attributes);
         }
         let remainder = count % columns;
         if remainder > 0 {

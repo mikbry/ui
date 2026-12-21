@@ -327,6 +327,8 @@ fn invalid_keys_ids_anchors_and_busy_guards_are_write_free() {
 
 #[wasm_bindgen_test]
 fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_leaking() {
+    use mikui_core::components::RadioCards;
+
     struct Unknown;
     impl mikui_core::components::Component for Unknown {}
     let (host, app) = host_app();
@@ -347,6 +349,7 @@ fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_
     reject!(AspectRatio::new().child(Text::new("ratio")));
     reject!(ScrollArea::new());
     reject!(View::new().child(Unknown));
+    reject!(View::new().child(RadioCards::new("Plan").option("Free", "For one person")));
     let payload = Rc::new(());
     let weak = Rc::downgrade(&payload);
     reject!(View::new()
@@ -372,6 +375,87 @@ fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_
     }
     let id = mount.insert_child(root, None, bounded).unwrap();
     assert_eq!(children(&mount, id).len(), 255);
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn inserted_item_group_keeps_passive_part_semantics_and_presentation() {
+    use mikui_core::components::item::{Item, ItemGroup, ItemSize, ItemVariant, ItemWidth};
+    use mikui_runtime::view_geometry::{ContentInsets, ViewGeometry};
+
+    let group = || {
+        ItemGroup::new().width(ItemWidth::Md).item(
+            Item::new("Backup")
+                .description("Saved locally.")
+                .variant(ItemVariant::Outline)
+                .size(ItemSize::Sm),
+        )
+    };
+    let (host, app) = host_app();
+    let mount = app.child(group()).mount().unwrap();
+    let root = mount.tree().root();
+    let original = children(&mount, root)[0];
+    let inserted = mount.insert_child(root, None, group()).unwrap();
+
+    {
+        let tree = mount.tree();
+        let original_item = tree.get(original).unwrap().children[0];
+        let inserted_item = tree.get(inserted).unwrap().children[0];
+        assert_eq!(
+            tree.presentation::<ViewGeometry>(inserted),
+            tree.presentation::<ViewGeometry>(original)
+        );
+        assert_eq!(
+            tree.presentation::<ContentInsets>(inserted_item),
+            tree.presentation::<ContentInsets>(original_item)
+        );
+    }
+    for group in elements(mount.root()) {
+        assert_eq!(group.get_attribute("role").as_deref(), Some("list"));
+        assert_eq!(
+            group.get_attribute("data-slot").as_deref(),
+            Some("item-group")
+        );
+        let item = group.query_selector("[data-slot=item]").unwrap().unwrap();
+        assert_eq!(item.get_attribute("role").as_deref(), Some("listitem"));
+        assert_eq!(item.get_attribute("data-size").as_deref(), Some("sm"));
+        assert_eq!(
+            item.get_attribute("data-variant").as_deref(),
+            Some("outline")
+        );
+        let content = item
+            .query_selector("[data-slot=item-content]")
+            .unwrap()
+            .unwrap();
+        let title = content
+            .query_selector("[data-slot=item-title]")
+            .unwrap()
+            .unwrap();
+        let description = content
+            .query_selector("[data-slot=item-description]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(title.tag_name(), "DIV");
+        assert_eq!(title.text_content().as_deref(), Some("Backup"));
+        assert_eq!(
+            description.text_content().as_deref(),
+            Some("Saved locally.")
+        );
+        for part in [&group, &item, &content, &title, &description] {
+            assert!(!part.has_attribute("tabindex"), "{}", part.outer_html());
+        }
+        let style = |element: &Element, property| {
+            element
+                .unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value(property)
+                .unwrap()
+        };
+        assert_eq!(style(&group, "max-width"), "448px");
+        assert!(!style(&item, "border-radius").is_empty());
+        assert_eq!(style(&description, "-webkit-line-clamp"), "2");
+    }
     drop(mount);
     host.remove();
 }

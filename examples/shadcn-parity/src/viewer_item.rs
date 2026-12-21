@@ -193,7 +193,7 @@ fn row_size() -> ItemGroup {
         .item(
             inbox_item("Extra Small Size", "The most compact size available.")
                 .variant(ItemVariant::Outline)
-                .size(ItemSize::Xs),
+                .extra_small(),
         )
 }
 
@@ -324,7 +324,7 @@ fn dropdown() -> DropdownMenu {
         MenuEntry::new(name).content(
             Item::new(name)
                 .description(email)
-                .size(ItemSize::Xs)
+                .extra_small()
                 .compact_description()
                 .flush()
                 .media_component(portrait(bytes, "", fallback, true).size(AvatarSize::Sm)),

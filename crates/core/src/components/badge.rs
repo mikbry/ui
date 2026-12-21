@@ -205,7 +205,15 @@ impl LowerToTree for Badge {
         if let Some(palette) = self.palette {
             props["palette"] = json!(palette);
         }
-        tree.push_custom(parent, "badge", props, class)
+        let id = tree.push_custom(parent, "badge", props, class)?;
+        if self
+            .details
+            .as_ref()
+            .is_some_and(|details| details.href.is_some())
+        {
+            tree.set_presentation(id, super::view_input::ContainsLink);
+        }
+        Ok(id)
     }
 }
 

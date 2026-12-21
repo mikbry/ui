@@ -2,8 +2,9 @@ use mikui_core::components::{
     dropdown_menu::MenuEntry,
     overlay::{self, Bounds, Input},
     view_input::ViewInput,
-    Avatar, AvatarGroup, AvatarGroupCount, Button, DropdownMenu, Item, Mikui,
+    Avatar, AvatarGroup, AvatarGroupCount, Badge, Breadcrumb, Button, DropdownMenu, Item, Mikui,
 };
+use mikui_core::headless::link::Link;
 use mikui_runtime::NodeKind;
 use std::{cell::Cell, rc::Rc};
 
@@ -71,4 +72,66 @@ fn composed_menu_keeps_one_focus_target_and_dispatches_selection_once() {
         Some(trigger)
     );
     assert_eq!(selected.get(), 1);
+}
+
+#[test]
+fn item_link_yields_to_legacy_child_anchors() {
+    let app = Mikui::new()
+        .child(
+            Item::new("Badge link")
+                .link("#item")
+                .action_content(Badge::new("Details").link("#details")),
+        )
+        .child(
+            Item::new("Breadcrumb links")
+                .link("#item")
+                .header_content(Breadcrumb::new().item("Home").item("Current")),
+        )
+        .child(
+            Item::new("Passive Badge")
+                .link("#item")
+                .action_content(Badge::new("Status")),
+        )
+        .child(
+            Item::new("Current page only")
+                .link("#item")
+                .header_content(Breadcrumb::new().item("Current")),
+        );
+    let tree = app.tree();
+    let roots = &tree.get(tree.root()).unwrap().children;
+    assert_eq!(roots.len(), 4);
+    assert!(tree.binding::<Link>(roots[0]).is_none());
+    assert!(tree.binding::<Link>(roots[1]).is_none());
+    assert_eq!(tree.binding::<Link>(roots[2]).unwrap().href, "#item");
+    assert_eq!(tree.binding::<Link>(roots[3]).unwrap().href, "#item");
+    assert!(tree.nodes().any(|node| matches!(
+        &node.kind,
+        NodeKind::Custom { props, .. } if props["href"] == "#details"
+    )));
+}
+
+#[test]
+fn composed_menu_falls_back_to_labels_for_legacy_child_anchors() {
+    let app = Mikui::new().child(DropdownMenu::new(Button::new("Choose")).entries([
+        MenuEntry::new("Details").content(Badge::new("Nested badge").link("#details")),
+        MenuEntry::new("Navigation").content(Breadcrumb::new().item("Home").item("Current")),
+        MenuEntry::new("Available").content(Badge::new("Passive badge")),
+    ]));
+    let custom = app
+        .tree()
+        .nodes()
+        .filter_map(|node| match &node.kind {
+            NodeKind::Custom { props, .. } => {
+                props["label"].as_str().or(props["items"][0].as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(custom, ["Passive badge"]);
+    for fallback in ["Details", "Navigation"] {
+        assert!(app.tree().nodes().any(|node| matches!(
+            &node.kind,
+            NodeKind::Text(text) if text.content == fallback
+        )));
+    }
 }

@@ -1150,14 +1150,7 @@ impl CanvasApp {
             return self.rebuild_scene();
         }
         self.hit_tests = output.hit_tests;
-        if self.input_views.iter().any(|&id| {
-            let tree = self.core.tree();
-            tree.binding::<mikui_core::headless::link::Link>(id)
-                .is_some()
-                || tree
-                    .binding::<mikui_core::components::view_input::ViewInput>(id)
-                    .is_some_and(|input| !input.interactive.is_empty())
-        }) {
+        if view_input::needs_hit_projection(self.core.tree(), &self.input_views) {
             view_input::project_hits(
                 self.core.tree(),
                 &output.layouts,

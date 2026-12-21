@@ -171,6 +171,9 @@ impl LowerToTree for Breadcrumb {
             "item_actions": item_actions,
         });
         let id = tree.push_custom(parent, "breadcrumb", props, class)?;
+        if last > 0 {
+            tree.set_presentation(id, super::view_input::ContainsLink);
+        }
         tree.own_actions(id, item_actions.into_iter().flatten());
         Ok(id)
     }

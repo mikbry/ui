@@ -9,8 +9,13 @@
 
 use crate::render::{NativeCheckbox, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
-use mikui_core::components::view_input::EditorProjection;
+use mikui_core::components::{
+    view_input::{BlockText, EditorProjection, Passive, ViewInput},
+    ViewUpdate,
+};
+use mikui_runtime::view_geometry::{ContentInsets, ElementAttributes, ViewGeometry};
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, FieldSlot, NodeId, NodeKind};
+use mikui_style::element::{CornerRadius, LineClamp};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -984,8 +989,9 @@ impl DomMount {
     ///
     /// The closed set is ordinary View, plain leaf Text (including Label),
     /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. Form
-    /// scopes and projected editors belong to the initial mount. Other shapes return
-    /// `UnsupportedInsertion`. Parent/anchor generations, the
+    /// scopes and components with retained view projections belong to the
+    /// initial mount. Other shapes return `UnsupportedInsertion`.
+    /// Parent/anchor generations, the
     /// original mount surface and all live scope bindings validate first.
     /// No surviving element moves. Failed construction/attachment leaves the
     /// tree, keys, targets, registrations and listener ownership unchanged.
@@ -1927,6 +1933,8 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
         };
         if !supported
             || tree.binding::<EditorProjection>(id).is_some()
+            || tree.binding::<ViewInput>(id).is_some()
+            || tree.binding::<ViewUpdate>(id).is_some()
             || tree
                 .binding::<mikui_core::headless::link::Link>(id)
                 .is_some()
@@ -1954,7 +1962,7 @@ fn copy_insertion(
     mut automatic_field: Option<NodeId>,
 ) -> NodeId {
     use mikui_core::headless::form::{self, Role};
-    use mikui_runtime::view_geometry::{DisabledScope, ElementAttributes};
+    use mikui_runtime::view_geometry::DisabledScope;
     let node = source.get(id).expect("validated insertion");
     let new_id = target.push_view_unchecked(parent, node.class.clone());
     // Local direction lives in the arena, not in the cloned node. Copy it
@@ -2008,6 +2016,7 @@ fn copy_insertion(
         });
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
+    copy_insertion_presentation(source, id, target, new_id);
     if matches!(&node.kind, NodeKind::View(_)) && source.presentation::<DisabledScope>(id).is_some()
     {
         target.set_presentation(new_id, DisabledScope);
@@ -2022,6 +2031,49 @@ fn copy_insertion(
         copy_insertion(source, *child, target, new_id, automatic_field);
     }
     new_id
+}
+
+// These presentation values contain no node identities or handler state.
+// In particular, keep passive DOM structure without importing an ARIA
+// relationship or focus behavior from the temporary owner.
+fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTree, new_id: NodeId) {
+    fn copy<T: Copy + PartialEq + 'static>(
+        source: &AppTree,
+        id: NodeId,
+        target: &mut AppTree,
+        new_id: NodeId,
+    ) {
+        if let Some(&value) = source.presentation::<T>(id) {
+            target.set_presentation(new_id, value);
+        }
+    }
+
+    copy::<ViewGeometry>(source, id, target, new_id);
+    copy::<ContentInsets>(source, id, target, new_id);
+    copy::<CornerRadius>(source, id, target, new_id);
+    copy::<LineClamp>(source, id, target, new_id);
+    copy::<BlockText>(source, id, target, new_id);
+    if source.presentation::<Passive>(id).is_some() {
+        target.set_presentation(new_id, Passive);
+        if let Some(attributes) = source.presentation::<ElementAttributes>(id) {
+            let attributes = attributes
+                .0
+                .iter()
+                .filter(|(name, value)| match *name {
+                    "data-slot" | "data-size" | "data-variant" | "aria-label" | "aria-hidden" => {
+                        true
+                    }
+                    "role" => matches!(
+                        value.as_str(),
+                        "list" | "listitem" | "separator" | "presentation"
+                    ),
+                    _ => false,
+                })
+                .cloned()
+                .collect();
+            target.set_presentation(new_id, ElementAttributes(attributes));
+        }
+    }
 }
 
 // A plain payload has either no child (empty content) or one Text node.

@@ -294,6 +294,9 @@ test('Item source exposes the real recipes, retained links, assets and dropdown 
     assert.ok(sources[ref.Example].path.endsWith('/item-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/item.tsx'));
     assert.ok(sources[rust['Item recipe']].path.endsWith('/style/src/item.rs'));
+    assert.match(sources[rust['DOM fallback styles']].code, /mikui-item-content/);
+    assert.match(sources[rust['DOM line limit']].code, /LineClamp/);
+    assert.match(sources[rust['Canvas text measurement']].code, /LineClamp/);
     if (['demo', 'image', 'link', 'rtl'].includes(id)) {
       assert.match(sources[rust['Retained link']].code, /Link/);
       assert.match(sources[rust['Canvas navigation']].code, /control_link/);

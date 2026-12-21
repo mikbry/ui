@@ -71,6 +71,7 @@ async function verify(cdp, host, language) {
       if (gpu) {
         const parts = elements.filter(el=>el.y>=top && el.y<top+size);
         state = {text:parts.map(el=>el.text).join(' '),
+          descriptions:parts.filter(el=>el.kind==='text' && !expected.includes(el.text)),
           images:parts.filter(el=>el.kind==='image'),
           title:parts.find(el=>el.text===title), action:parts.find(el=>el.kind==='button')};
       } else {
@@ -79,13 +80,25 @@ async function verify(cdp, host, language) {
           const images = [...row.querySelectorAll('img')].filter(e=>e.getBoundingClientRect().width);
           await Promise.all(images.map(img=>img.decode()));
           const rect = el=>el?.getBoundingClientRect().toJSON();
-          return {text:row.textContent,images:images.map(rect),title:rect(row.querySelector('[data-slot=item-title],.mikui-item-title')),
+          return {text:row.textContent,images:images.map(rect),
+            descriptions:[...row.querySelectorAll('[data-slot=item-description]')].map(rect),
+            title:rect(row.querySelector('[data-slot=item-title],.mikui-item-title')),
             action:rect(row.querySelector('button')),items:[...row.querySelectorAll('[data-slot=item]')].map(rect).filter(r=>r.width>0)};
         })()`);
+        if (host==='dom' && id==='image') {
+          const linksInList = await read(`document.querySelector(${where(id)}).querySelectorAll('[role=list] > [role=listitem] > a[href="#"]').length`);
+          assert.equal(linksInList,3,'each song belongs to a list item and keeps its native anchor');
+        }
         assert.equal(state.items.length,id==='dropdown'?0:id==='image'?3:expected.length+(id==='rtl'?1:0),host+' '+id+' item count');
       }
       for (const label of expected) assert.ok(state.text.includes(label),host+' '+id+' missing '+label+' in '+state.text);
       if (['header','image','group'].includes(id)) assert.equal(state.images.length,3,host+' '+id+' images');
+      if (id==='header') {
+        assert.equal(state.descriptions.length,3,host+' model descriptions');
+        for (const text of state.descriptions) {
+          assert.ok(text.height>0 && text.height<=42.5,host+' two-line limit '+JSON.stringify(text));
+        }
+      }
       if (id==='avatar') assert.equal(state.images.length,width<640 ? 2 : 4,host+' responsive portraits at '+width);
       for (const part of [...(state.items??[]), ...state.images]) {
         assert.ok(part.x>=-1 && part.x+part.width<=width+1 && part.y>=top-1 && part.y+part.height<=top+size+1,

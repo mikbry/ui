@@ -39,6 +39,7 @@ pub(crate) fn contains_control(tree: &AppTree, root: NodeId) -> bool {
         ) || semantics.focusable
             || !semantics.actions.is_empty()
             || ViewInput::interactive(tree, id)
+            || tree.presentation::<ContainsLink>(id).is_some()
         {
             return true;
         }
@@ -46,6 +47,10 @@ pub(crate) fn contains_control(tree: &AppTree, root: NodeId) -> bool {
     }
     false
 }
+
+/// A composite that owns native navigation inside its own rendered subtree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContainsLink;
 
 /// Let a native link own activation of a view with passive content.
 pub(crate) fn link_view(tree: &mut AppTree, root: NodeId, name: &str, href: &str, new_tab: bool) {

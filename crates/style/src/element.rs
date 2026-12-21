@@ -123,3 +123,7 @@ pub struct Paragraph {
     pub line_height_em: f32,
     pub balance: bool,
 }
+
+/// Maximum visible lines of plain, wrapping text. Keep the full accessible string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineClamp(pub std::num::NonZeroU16);

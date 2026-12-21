@@ -1,6 +1,6 @@
 //! Recipes for informational rows and groups.
 
-use crate::element::{CornerRadius, HoverFill, Paint, Surface};
+use crate::element::{CornerRadius, HoverFill, LineClamp, Paint, Surface};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ItemVariant {
@@ -15,7 +15,24 @@ pub enum ItemSize {
     #[default]
     Default,
     Sm,
+}
+
+/// The size selected by the component when resolving its recipe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ItemRecipeSize {
+    #[default]
+    Default,
+    Sm,
     Xs,
+}
+
+impl From<ItemSize> for ItemRecipeSize {
+    fn from(size: ItemSize) -> Self {
+        match size {
+            ItemSize::Default => Self::Default,
+            ItemSize::Sm => Self::Sm,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +65,7 @@ pub struct ItemRecipe {
     pub hover: HoverFill,
     pub content: &'static str,
     pub content_gap: u32,
+    pub description_lines: LineClamp,
     pub title: &'static str,
     pub title_line: &'static str,
     pub title_detail: &'static str,
@@ -68,11 +86,11 @@ pub struct ItemRecipe {
     pub footer: &'static str,
 }
 
-pub fn item(variant: ItemVariant, size: ItemSize, compact: bool, flush: bool) -> ItemRecipe {
+pub fn item(variant: ItemVariant, size: ItemRecipeSize, compact: bool, flush: bool) -> ItemRecipe {
     let (fallback_spacing, padding, padding_inline, gap, image_size) = match size {
-        ItemSize::Default => ("p-4 gap-4", 10, 12, 10, "w-10 h-10"),
-        ItemSize::Sm => ("mikui-item-sm px-4 py-3 gap-2.5", 10, 12, 10, "w-8 h-8"),
-        ItemSize::Xs => ("px-2 py-2 gap-2", 8, 10, 8, "w-6 h-6"),
+        ItemRecipeSize::Default => ("p-4 gap-4", 10, 12, 10, "w-10 h-10"),
+        ItemRecipeSize::Sm => ("mikui-item-sm px-4 py-3 gap-2.5", 10, 12, 10, "w-8 h-8"),
+        ItemRecipeSize::Xs => ("px-2 py-2 gap-2", 8, 10, 8, "w-6 h-6"),
     };
     ItemRecipe {
         root: "mikui-item rounded-lg",
@@ -96,14 +114,15 @@ pub fn item(variant: ItemVariant, size: ItemSize, compact: bool, flush: bool) ->
         },
         hover: HoverFill(Paint::Muted),
         content: "mikui-item-content flex flex-1 flex-col gap-1",
-        content_gap: if compact || size == ItemSize::Xs { 0 } else { 4 },
+        description_lines: LineClamp(std::num::NonZeroU16::new(2).unwrap()),
+        content_gap: if compact || size == ItemRecipeSize::Xs { 0 } else { 4 },
         title: "mikui-item-title text-sm font-medium",
         title_line: "flex items-center gap-1",
         title_detail: "text-sm text-muted-foreground",
         title_joiner: " - ",
         description: match (size, compact) {
-            (ItemSize::Xs, true) => "mikui-item-description text-xs leading-none text-muted-foreground",
-            (ItemSize::Xs, false) => "mikui-item-description text-xs text-muted-foreground",
+            (ItemRecipeSize::Xs, true) => "mikui-item-description text-xs leading-none text-muted-foreground",
+            (ItemRecipeSize::Xs, false) => "mikui-item-description text-xs text-muted-foreground",
             (_, true) => "mikui-item-description text-sm leading-none text-muted-foreground",
             (_, false) => "mikui-item-description text-sm text-muted-foreground",
         },
@@ -126,6 +145,7 @@ pub fn item(variant: ItemVariant, size: ItemSize, compact: bool, flush: bool) ->
 pub struct ItemGroupRecipe {
     pub root: &'static str,
     pub row: &'static str,
+    pub linked_item: &'static str,
     pub separator: &'static str,
     pub max_width: Option<u32>,
     pub gap: Option<u32>,
@@ -135,6 +155,7 @@ pub fn group(width: Option<ItemWidth>, spacing: Option<ItemSpacing>) -> ItemGrou
     ItemGroupRecipe {
         root: "mikui-item-group flex flex-col",
         row: "flex",
+        linked_item: "flex flex-col",
         separator: "mikui-item-separator",
         max_width: width.map(|width| match width {
             ItemWidth::Sm => 384,
@@ -150,10 +171,10 @@ pub fn group(width: Option<ItemWidth>, spacing: Option<ItemSpacing>) -> ItemGrou
     }
 }
 
-pub fn adjacent_gap(size: ItemSize) -> u32 {
+pub fn adjacent_gap(size: ItemRecipeSize) -> u32 {
     match size {
-        ItemSize::Default => 16,
-        ItemSize::Sm => 10,
-        ItemSize::Xs => 8,
+        ItemRecipeSize::Default => 16,
+        ItemRecipeSize::Sm => 10,
+        ItemRecipeSize::Xs => 8,
     }
 }

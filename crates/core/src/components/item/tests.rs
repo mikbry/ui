@@ -19,13 +19,29 @@ fn root_item(tree: &AppTree) -> NodeId {
 }
 
 #[test]
+fn item_size_can_still_be_matched_exhaustively() {
+    let label = |size| match size {
+        ItemSize::Default => "default",
+        ItemSize::Sm => "sm",
+    };
+    for size in [ItemSize::Default, ItemSize::Sm] {
+        let app = Mikui::new().child(Item::new("Row").extra_small().size(size));
+        let tree = app.tree();
+        assert_eq!(
+            attribute(tree, root_item(tree), "data-size"),
+            Some(label(size))
+        );
+    }
+}
+
+#[test]
 fn vector_media_and_secondary_text_are_ordinary_named_parts() {
     let app = Mikui::new().child(
         Item::new("Song")
             .title_detail("Album")
             .description("Singer")
             .secondary("3:45")
-            .size(ItemSize::Xs)
+            .extra_small()
             .compact_description()
             .media_icon(Icon::status(IconStatus::Ok, IconLabel::Decorative))
             .action_icon(Icon::status(IconStatus::Neutral, IconLabel::Decorative))
@@ -88,16 +104,28 @@ fn passive_rows_become_links_and_nested_controls_keep_their_own_actions() {
                 Item::new("Disabled editor")
                     .link("#disabled")
                     .media_component(Textarea::new("").disabled(true)),
-            ),
+            )
+            .item(Item::new("Plain")),
     );
     let tree = app.tree();
     let group = root_item(tree);
-    let [link, item, disabled] = tree.get(group).unwrap().children[..] else {
-        panic!("expected three rows")
+    let [linked, button_row, disabled_row, plain] = tree.get(group).unwrap().children[..] else {
+        panic!("expected four rows")
     };
     assert_eq!(attribute(tree, group, "role"), Some("list"));
+    for wrapper in [linked, button_row, disabled_row] {
+        assert_eq!(attribute(tree, wrapper, "role"), Some("listitem"));
+        assert!(tree.presentation::<Passive>(wrapper).is_some());
+        assert!(tree.binding::<Link>(wrapper).is_none());
+    }
+    let inner = |id| tree.get(id).unwrap().children[0];
+    let link = inner(linked);
+    let item = inner(button_row);
+    let disabled = inner(disabled_row);
     assert_eq!(attribute(tree, link, "role"), None);
-    assert_eq!(attribute(tree, item, "role"), Some("listitem"));
+    assert_eq!(attribute(tree, link, "data-slot"), Some("item"));
+    assert_eq!(attribute(tree, plain, "role"), Some("listitem"));
+    assert_eq!(attribute(tree, plain, "data-slot"), Some("item"));
     assert_eq!(
         tree.binding::<Link>(link),
         Some(&Link {
@@ -106,10 +134,9 @@ fn passive_rows_become_links_and_nested_controls_keep_their_own_actions() {
             new_tab: true
         })
     );
-    assert_eq!(
-        mikui_runtime::tree_access_semantics(tree, tree.get(link).unwrap()).role,
-        AccessRole::Link
-    );
+    let semantics = mikui_runtime::tree_access_semantics(tree, tree.get(link).unwrap());
+    assert_eq!(semantics.role, AccessRole::Link);
+    assert!(semantics.focusable);
     assert_eq!(
         tree.presentation::<HoverFill>(link),
         Some(&HoverFill(Paint::Muted))
@@ -138,23 +165,28 @@ fn three_equal_columns_keep_square_header_images_at_narrow_and_wide_widths() {
             .columns(3)
             .width(ItemWidth::Xl)
             .spacing(ItemSpacing::Md)
-            .item(cover("First"))
-            .item(cover("Second"))
-            .item(cover("Third")),
+            .item(cover("First").link("#first"))
+            .item(cover("Second").link("#second"))
+            .item(cover("Third").link("#third")),
     );
     let tree = app.tree();
     let group = root_item(tree);
     let row = tree.get(group).unwrap().children[0];
     let items = &tree.get(row).unwrap().children;
     assert_eq!(items.len(), 3);
+    assert_eq!(attribute(tree, row, "role"), Some("presentation"));
     let layout = |width| compute_layout(tree, Size::new(width, 320.0), &FixtureMeasure);
     for (available, group_width) in [(320.0, 320.0), (840.0, 576.0)] {
         let layout = layout(available);
         assert_eq!(layout.get(group).unwrap().size.width, group_width);
         let width = (group_width - 32.0) / 3.0;
         let left = layout.get(row).unwrap().origin.x;
-        for (index, &id) in items.iter().enumerate() {
+        for (index, &wrapper) in items.iter().enumerate() {
+            assert_eq!(attribute(tree, wrapper, "role"), Some("listitem"));
+            let id = tree.get(wrapper).unwrap().children[0];
+            assert!(tree.binding::<Link>(id).is_some());
             let item = layout.get(id).unwrap();
+            assert_eq!(layout.get(wrapper), Some(item));
             assert!((item.size.width - width).abs() < 0.001);
             assert!((item.origin.x - (left + index as f32 * (width + 16.0))).abs() < 0.001);
             let header = tree.get(id).unwrap().children[0];
