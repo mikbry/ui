@@ -1,0 +1,440 @@
+//! Action menus lowered to an ordinary button, floating Views and named rows.
+use super::{
+    overlay::{self, AnchorSpec},
+    Button, Component, Icon, IconLabel, LowerToTree, LoweringRegistry,
+};
+use crate::{
+    headless::menu::{Item, Kind, Menu},
+    layout::Direction,
+};
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, ViewGeometry},
+    ActionId, AppTree, ClassParseError, NodeId, TextVariant,
+};
+pub use mikui_style::dropdown_menu::{MenuRecipe, MenuWidth};
+use std::rc::Rc;
+mod input;
+
+pub struct DropdownMenu {
+    trigger: Button,
+    entries: Vec<MenuEntry>,
+    width: MenuWidth,
+    end: Option<bool>,
+    recipe: MenuRecipe,
+}
+
+impl DropdownMenu {
+    pub fn new(mut trigger: Button) -> Self {
+        if trigger.on_press_handler().is_none() {
+            trigger = trigger.on_press(|| {});
+        }
+        Self {
+            trigger,
+            entries: vec![],
+            width: MenuWidth::Default,
+            end: None,
+            recipe: mikui_style::dropdown_menu::menu(),
+        }
+    }
+    pub fn entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
+        self.entries.extend(entries);
+        self
+    }
+    pub fn width(mut self, width: MenuWidth) -> Self {
+        self.width = width;
+        self
+    }
+    /// Explicit physical alignment. By default the panel follows the reading direction.
+    pub fn align_end(mut self, end: bool) -> Self {
+        self.end = Some(end);
+        self
+    }
+    pub fn recipe(mut self, recipe: MenuRecipe) -> Self {
+        self.recipe = recipe;
+        self
+    }
+}
+
+enum Part {
+    Item,
+    Heading,
+    Separator,
+}
+pub struct MenuEntry {
+    part: Part,
+    item: Item,
+    danger: bool,
+    shortcut: Option<String>,
+    icon: Option<Icon>,
+    children: Vec<Self>,
+    width: MenuWidth,
+    action: Option<Rc<dyn Fn()>>,
+    change: Option<Rc<dyn Fn(bool)>>,
+}
+impl MenuEntry {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            part: Part::Item,
+            item: Item {
+                label: label.into(),
+                kind: Kind::Action,
+                disabled: false,
+                close_on_click: true,
+            },
+            danger: false,
+            shortcut: None,
+            icon: None,
+            children: vec![],
+            width: MenuWidth::Default,
+            action: None,
+            change: None,
+        }
+    }
+    pub fn label(label: impl Into<String>) -> Self {
+        Self {
+            part: Part::Heading,
+            ..Self::new(label)
+        }
+    }
+    pub fn separator() -> Self {
+        Self {
+            part: Part::Separator,
+            ..Self::new("")
+        }
+    }
+    pub fn shortcut(mut self, value: impl Into<String>) -> Self {
+        self.shortcut = Some(value.into());
+        self
+    }
+    pub fn icon(mut self, document: mikui_vector::Document) -> Self {
+        self.icon = Some(Icon::from_document(document, IconLabel::Decorative));
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.item.disabled = disabled;
+        self
+    }
+    pub fn destructive(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+    pub fn checkbox(mut self, checked: bool) -> Self {
+        self.item.kind = Kind::Checkbox { checked, key: None };
+        self.item.close_on_click = false;
+        self
+    }
+    /// Share a checked value with another entry in the same menu tree.
+    pub fn check_key(mut self, name: impl Into<String>) -> Self {
+        if let Kind::Checkbox { key, .. } = &mut self.item.kind {
+            *key = Some(name.into());
+        }
+        self
+    }
+    pub fn radio(mut self, group: impl Into<String>, checked: bool) -> Self {
+        self.item.kind = Kind::Radio {
+            group: group.into(),
+            checked,
+        };
+        self.item.close_on_click = false;
+        self
+    }
+    pub fn submenu(mut self, items: impl IntoIterator<Item = Self>) -> Self {
+        self.item.kind = Kind::Branch;
+        self.children = items.into_iter().collect();
+        self
+    }
+    pub fn width(mut self, width: MenuWidth) -> Self {
+        self.width = width;
+        self
+    }
+    pub fn close_on_click(mut self, close: bool) -> Self {
+        self.item.close_on_click = close;
+        self
+    }
+    pub fn on_select(mut self, action: impl Fn() + 'static) -> Self {
+        self.action = Some(Rc::new(action));
+        self
+    }
+    pub fn on_checked_change(mut self, change: impl Fn(bool) + 'static) -> Self {
+        self.change = Some(Rc::new(change));
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    control: NodeId,
+    mark: Option<NodeId>,
+    child: Option<NodeId>,
+    danger: bool,
+    action: Option<ActionId>,
+    change: [Option<ActionId>; 2],
+}
+#[derive(Clone, Debug, PartialEq)]
+struct Level {
+    model: Menu,
+    rows: Vec<Row>,
+    recipe: MenuRecipe,
+    top: NodeId,
+}
+struct Build<'a> {
+    tree: &'a mut AppTree,
+    registry: &'a LoweringRegistry,
+    recipe: MenuRecipe,
+    top: NodeId,
+    rtl: bool,
+}
+impl Component for DropdownMenu {}
+impl LowerToTree for DropdownMenu {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let root = tree.push_view(parent, self.recipe.root)?;
+        let result = tree.with_owned_actions(root, |tree| {
+            let trigger = self.trigger.lower_to_tree(tree, root, registry)?;
+            tree.set_presentation(
+                trigger,
+                ElementAttributes(vec![
+                    ("data-slot", "dropdown-menu-trigger".into()),
+                    ("aria-haspopup", "menu".into()),
+                ]),
+            );
+            overlay::bind_route(tree, trigger, root, input::handle);
+            let rtl = tree.direction(root) == Direction::Rtl;
+            let mut build = Build {
+                tree,
+                registry,
+                recipe: self.recipe,
+                top: root,
+                rtl,
+            };
+            build.lower(
+                root,
+                trigger,
+                &mut self.entries,
+                self.width,
+                self.end.unwrap_or(rtl),
+            )
+        });
+        if result.is_err() {
+            tree.remove_node(root);
+        }
+        result.map(|()| root)
+    }
+}
+
+impl Build<'_> {
+    fn lower(
+        &mut self,
+        root: NodeId,
+        trigger: NodeId,
+        entries: &mut [MenuEntry],
+        width: MenuWidth,
+        end: bool,
+    ) -> Result<(), ClassParseError> {
+        let style = self.recipe;
+        let panel = self
+            .tree
+            .push_view(root, format!("hidden {}", style.panel))?;
+        let nested = root != self.top;
+        self.tree.set_presentation(
+            panel,
+            if nested {
+                style.nested_elevation
+            } else {
+                style.elevation
+            },
+        );
+        let slot = if nested {
+            "dropdown-menu-sub-content"
+        } else {
+            "dropdown-menu-content"
+        };
+        self.tree.set_presentation(
+            panel,
+            ElementAttributes(vec![
+                ("role", "menu".into()),
+                ("data-slot", slot.into()),
+                ("tabindex", "-1".into()),
+                ("dir", if self.rtl { "rtl" } else { "ltr" }.into()),
+            ]),
+        );
+        self.tree.set_presentation(
+            panel,
+            ViewGeometry {
+                padding: Some(style.padding),
+                ..Default::default()
+            },
+        );
+        let mut rows = Vec::new();
+        let mut items = Vec::new();
+        let mut outputs = vec![trigger];
+        let mut height = 2 * style.padding;
+        for entry in entries {
+            match entry.part {
+                Part::Separator => {
+                    let wrap = self.tree.push_view(panel, style.rule)?;
+                    self.box_size(wrap, style.rule_height, 0);
+                    let line = self.tree.push_view(wrap, "")?;
+                    self.box_size(line, style.line_height, 0);
+                    self.tree.set_presentation(line, style.separator);
+                    self.tree.set_presentation(
+                        wrap,
+                        ElementAttributes(vec![
+                            ("role", "separator".into()),
+                            ("data-slot", "dropdown-menu-separator".into()),
+                        ]),
+                    );
+                    height += style.rule_height;
+                }
+                Part::Heading => {
+                    let wrap = self.tree.push_view(panel, style.row)?;
+                    self.box_size(wrap, style.label_height, style.inline_padding);
+                    self.tree.set_presentation(
+                        wrap,
+                        ElementAttributes(vec![("data-slot", "dropdown-menu-label".into())]),
+                    );
+                    self.tree
+                        .push_text(wrap, &entry.item.label, TextVariant::Body, style.label)?;
+                    height += style.label_height;
+                }
+                Part::Item => {
+                    let row = self.row(panel, entry)?;
+                    overlay::bind_route(self.tree, row.control, root, input::handle);
+                    outputs.push(row.control);
+                    outputs.extend(row.mark);
+                    rows.push(row);
+                    items.push(entry.item.clone());
+                    height += style.item_height;
+                }
+            }
+        }
+        let model = Menu::new(items, self.rtl);
+        let spec = AnchorSpec {
+            nested,
+            end,
+            rtl: self.rtl,
+            width: style.width(width) as f32,
+            height: height as f32,
+            gap: style.offset,
+            inset: style.inset,
+            radius: style.radius,
+            outputs,
+            focus: None,
+        };
+        overlay::bind_anchor(self.tree, root, trigger, panel, spec);
+        input::project(
+            self.tree,
+            root,
+            Level {
+                model,
+                rows,
+                recipe: style,
+                top: self.top,
+            },
+        );
+        Ok(())
+    }
+    fn box_size(&mut self, id: NodeId, height: u32, inset: u32) {
+        self.tree.set_presentation(
+            id,
+            ViewGeometry {
+                full_width: true,
+                height: Some(height),
+                padding_inline: Some(inset),
+                gap: Some(self.recipe.gap),
+                ..Default::default()
+            },
+        );
+    }
+    fn row(&mut self, panel: NodeId, entry: &mut MenuEntry) -> Result<Row, ClassParseError> {
+        let style = self.recipe;
+        let branch = if entry.item.kind == Kind::Branch {
+            Some(self.tree.push_view(panel, style.branch)?)
+        } else {
+            None
+        };
+        let control = self.tree.push_view(branch.unwrap_or(panel), style.row)?;
+        self.box_size(control, style.item_height, style.inline_padding);
+        if let Some(icon) = entry.icon.take() {
+            let icon = if entry.danger {
+                icon.role(mikui_runtime::ColorRole::Destructive)
+            } else {
+                icon
+            };
+            icon.size(style.icon_size)
+                .lower_to_tree(self.tree, control, self.registry)?;
+        }
+        let label = self.tree.push_view(control, "")?;
+        self.tree.set_presentation(
+            label,
+            ViewGeometry {
+                fill: true,
+                ..Default::default()
+            },
+        );
+        let class = if entry.item.disabled {
+            style.muted
+        } else if entry.danger {
+            style.destructive
+        } else {
+            style.action
+        };
+        self.tree
+            .push_text(label, &entry.item.label, TextVariant::Body, class)?;
+        if let Some(key) = &entry.shortcut {
+            self.tree
+                .push_text(control, key, TextVariant::Body, style.shortcut)?;
+        }
+        let mark = if entry.item.kind.checked().is_some() {
+            let mark = self.tree.push_view(control, "")?;
+            self.tree.set_presentation(
+                mark,
+                ElementAttributes(vec![
+                    ("aria-hidden", "true".into()),
+                    ("data-slot", "dropdown-menu-indicator".into()),
+                ]),
+            );
+            Icon::from_document(super::icon::glyph::check_document(), IconLabel::Decorative)
+                .size(style.icon_size)
+                .lower_to_tree(self.tree, mark, self.registry)?;
+            Some(mark)
+        } else {
+            None
+        };
+        if let Some(child) = branch {
+            Icon::from_document(
+                super::icon::glyph::chevron_document(self.rtl),
+                IconLabel::Decorative,
+            )
+            .size(style.icon_size)
+            .lower_to_tree(self.tree, control, self.registry)?;
+            self.lower(child, control, &mut entry.children, entry.width, false)?;
+        }
+        let action = entry.action.clone().and_then(|f| {
+            self.tree.register_node_action(control, move |ctx| {
+                f();
+                ctx.mark_dirty();
+            })
+        });
+        let change = [false, true].map(|value| {
+            entry.change.clone().and_then(|f| {
+                self.tree.register_node_action(control, move |ctx| {
+                    f(value);
+                    ctx.mark_dirty();
+                })
+            })
+        });
+        Ok(Row {
+            control,
+            mark,
+            child: branch,
+            danger: entry.danger,
+            action,
+            change,
+        })
+    }
+}

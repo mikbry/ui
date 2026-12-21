@@ -241,6 +241,27 @@ export function collectSources() {
         rust['Canvas menu'] = excerpt('crates/web/src/canvas/dropdown.rs');
         rust['Icon paths'] = excerpt(module, /^const COPY/, /^fn /, -1);
       }
+      if (component === 'dropdown-menu') {
+        rust['Indicator glyphs'] = excerpt('crates/core/src/components/icon.rs', /^pub mod glyph/, /^\/\/\/ The one tree/, -1);
+        rust['Elevation'] = excerpt('crates/style/src/element.rs');
+        rust['Menu API and parts'] = excerpt('crates/core/src/components/dropdown_menu.rs');
+        rust['Headless menu'] = excerpt('crates/core/src/headless/menu.rs');
+        rust['Actions and selection'] = excerpt('crates/core/src/components/dropdown_menu/input.rs');
+        rust['Menu recipe'] = excerpt('crates/style/src/dropdown_menu.rs');
+        rust['Anchor placement'] = excerpt('crates/core/src/components/overlay/anchor.rs');
+        rust['Overlay stack'] = excerpt('crates/core/src/components/overlay.rs');
+        rust['DOM anchor'] = excerpt('crates/web/src/render/overlay.rs');
+        rust['WebGPU layout'] = excerpt('crates/graphics/src/walker/fixed_layers.rs');
+        rust['Canvas input'] = excerpt('crates/web/src/canvas/overlay.rs');
+        ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
+        if (id === 'avatar') ref.Avatar = tsx('ui/avatar');
+        if (id === 'rtl') rust.Translations = excerpt(module, /^struct Labels/, /^fn rtl/, -1);
+        if (['icons', 'checkboxes-icons', 'radio-icons', 'destructive', 'avatar', 'complex', 'rtl'].includes(id)) {
+          rust['Lucide paths'] = excerpt(fixture + 'src/viewer_dropdown_icons.rs');
+          rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs','document');
+          rust['SVG wrapper'] = fn(button,'svg_source');
+        }
+      }
       if (component === 'drawer') {
         rust.Trigger = fn(module, 'button');
         rust['Drawer API'] = excerpt('crates/core/src/components/drawer.rs');

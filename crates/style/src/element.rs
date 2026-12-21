@@ -67,3 +67,11 @@ pub struct PanelRecipe {
     pub radius: f32,
     pub stack_offset: f32,
 }
+
+/// Exterior decoration for a floating surface, outside its content clip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Elevation {
+    pub ring_width: f32,
+    pub ring_alpha: f32,
+    pub shadows: [crate::ShadowLayer; 2],
+}

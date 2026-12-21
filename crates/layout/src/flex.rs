@@ -2038,7 +2038,8 @@ fn layout_container(
     let geometry = view_geometry::for_node(tree, node.id);
     let scroll_area_inset = scroll_area_inset_px(node, measure);
     let mut pad_x = geometry
-        .padding
+        .padding_inline
+        .or(geometry.padding)
         .map_or_else(|| padding_x_px(style), |px| px as f32)
         + scroll_area_inset;
     if node.class.conversation().is_some() {

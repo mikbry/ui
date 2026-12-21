@@ -9,8 +9,9 @@ use std::{
 };
 
 use js_sys::WeakMap;
-use mikui_core::components::overlay::{self, Bounds, Edge, Layer};
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_core::components::overlay::{self, Bounds, Edge, Input, Layer};
+use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId, NodeKind};
+use mikui_style::element::Surface;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, EventTarget, HtmlDialogElement, HtmlElement, HtmlInputElement,
@@ -129,6 +130,92 @@ fn viewport(document: &Document) -> Bounds {
     }
 }
 
+fn bounds(element: &Element) -> Bounds {
+    let rect = element.get_bounding_client_rect();
+    Bounds {
+        x: rect.x() as f32,
+        y: rect.y() as f32,
+        width: rect.width() as f32,
+        height: rect.height() as f32,
+    }
+}
+
+/// Keeps the previously projected properties so an update can remove a
+/// property from Core without overwriting DOM attributes owned elsewhere.
+struct Output {
+    id: NodeId,
+    element: Element,
+    classes: RefCell<String>,
+    attributes: RefCell<Vec<&'static str>>,
+    surface: Cell<bool>,
+}
+
+impl Output {
+    fn new(tree: &AppTree, id: NodeId, element: &Element) -> Option<Self> {
+        let node = tree.get(id)?;
+        Some(Self {
+            id,
+            element: element.clone(),
+            classes: RefCell::new(node.class.raw().to_owned()),
+            attributes: RefCell::new(attribute_names(tree, id)),
+            surface: Cell::new(tree.presentation::<Surface>(id).is_some()),
+        })
+    }
+
+    fn sync(&self, tree: &AppTree) -> Result<(), JsValue> {
+        let Some(node) = tree.get(self.id) else {
+            return Ok(());
+        };
+        let mut previous = self.classes.borrow_mut();
+        let next = node.class.raw();
+        if *previous != next {
+            let classes = self.element.class_list();
+            for class in previous.split_whitespace() {
+                if !next.split_whitespace().any(|token| token == class) {
+                    classes.remove_1(class)?;
+                }
+            }
+            for class in next.split_whitespace() {
+                classes.add_1(class)?;
+            }
+            next.clone_into(&mut previous);
+        }
+        if self.element.has_attribute("hidden") != node.resolved.hidden {
+            super::set_hidden_display(&self.element, node.resolved.hidden)?;
+        }
+        let names = attribute_names(tree, self.id);
+        for &name in self.attributes.borrow().iter() {
+            if !names.contains(&name) {
+                self.element.remove_attribute(name)?;
+            }
+        }
+        self.attributes.replace(names);
+        if let Some(surface) = tree.presentation::<Surface>(self.id) {
+            super::element_presentation::surface(&self.element, surface)?;
+            self.surface.set(true);
+        } else if self.surface.replace(false) {
+            let style = super::table_element_style(&self.element)?;
+            for property in [
+                "background",
+                "box-shadow",
+                "border-radius",
+                "overflow",
+                "min-width",
+            ] {
+                style.remove_property(property)?;
+            }
+        }
+        super::view_geometry::project(tree, self.id, &self.element)
+    }
+}
+
+fn attribute_names(tree: &AppTree, id: NodeId) -> Vec<&'static str> {
+    tree.presentation::<ElementAttributes>(id)
+        .map_or_else(Vec::new, |attributes| {
+            attributes.0.iter().map(|(name, _)| *name).collect()
+        })
+}
+
 struct Panel {
     trigger: HtmlElement,
     element: HtmlDialogElement,
@@ -174,6 +261,28 @@ impl Panel {
             "--mikui-overlay-backdrop",
             &layer.backdrop_alpha.clamp(0.0, 1.0).to_string(),
         )?;
+        if let Some(elevation) = tree.presentation::<mikui_style::element::Elevation>(layer.panel) {
+            let mut shadows = format!(
+                "0 0 0 {}px color-mix(in srgb, var(--foreground, currentColor) {}%, transparent)",
+                elevation.ring_width,
+                elevation.ring_alpha * 100.
+            );
+            for layer in elevation.shadows {
+                let [r, g, b, a] = layer.color;
+                shadows.push_str(&format!(
+                    ", {}px {}px {}px {}px rgba({}, {}, {}, {})",
+                    layer.offset_x,
+                    layer.offset_y,
+                    layer.blur,
+                    layer.spread,
+                    r * 255.,
+                    g * 255.,
+                    b * 255.,
+                    a
+                ));
+            }
+            style.set_property("box-shadow", &shadows)?;
+        }
         if layer.swipe.is_some() {
             self.element.set_attribute("data-mikui-can-swipe", "")?;
         } else {
@@ -210,7 +319,9 @@ struct Mount {
     owner: Rc<RefCell<AppTree>>,
     router: Rc<Router>,
     elements: HashMap<NodeId, Element>,
-    buttons: WeakMap,
+    controls: WeakMap,
+    outputs: Vec<Output>,
+    hovered: Cell<Option<NodeId>>,
     panels: HashMap<NodeId, Panel>,
     shown: RefCell<Vec<NodeId>>,
     projecting: Cell<bool>,
@@ -251,15 +362,33 @@ impl Mount {
             return Ok(());
         }
 
-        let buttons = WeakMap::new();
+        let controls = WeakMap::new();
+        let mut outputs = Vec::new();
         if let Ok(tree) = owner.try_borrow() {
             for (&id, element) in &elements {
                 if matches!(
                     tree.get(id).map(|node| &node.kind),
                     Some(NodeKind::Button(_))
-                ) {
+                ) || overlay::routed(&tree, id)
+                {
                     let identity = js_sys::Array::of2(&id.index().into(), &id.generation().into());
-                    buttons.set(element.unchecked_ref(), identity.as_ref());
+                    controls.set(element.unchecked_ref(), identity.as_ref());
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
+            for &(trigger, _) in parts {
+                let Some(root) = tree.get(trigger).and_then(|trigger| trigger.parent) else {
+                    continue;
+                };
+                for &id in overlay::outputs(&tree, root) {
+                    if seen.insert(id) && !overlay::is_panel(&tree, id) {
+                        if let Some(output) = elements
+                            .get(&id)
+                            .and_then(|element| Output::new(&tree, id, element))
+                        {
+                            outputs.push(output);
+                        }
+                    }
                 }
             }
         }
@@ -268,7 +397,9 @@ impl Mount {
             owner,
             router,
             elements,
-            buttons,
+            controls,
+            outputs,
+            hovered: Cell::new(None),
             panels,
             shown: RefCell::default(),
             projecting: Cell::new(false),
@@ -282,10 +413,62 @@ impl Mount {
             false,
             Closure::<dyn Fn(Event)>::new(move |event: Event| {
                 if let Some(mount) = weak.upgrade() {
-                    log_error(mount.activate(&event));
+                    log_error(mount.input(&event, Input::Activate).map(|_| ()));
                 }
             }),
         )?;
+        if !mount.outputs.is_empty() {
+            let weak = Rc::downgrade(&mount);
+            listen_for_element(
+                &mount.root,
+                mount.root.as_ref(),
+                "keydown",
+                false,
+                Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+                    let Some(mount) = weak.upgrade() else { return };
+                    if event.is_composing()
+                        || event.ctrl_key()
+                        || event.alt_key()
+                        || event.meta_key()
+                    {
+                        return;
+                    }
+                    let key = event.key();
+                    // Tab dismisses the routed layer. Keep native sequential
+                    // navigation so the next stop follows the restored trigger.
+                    if key == "Escape" && (event.repeat() || event.shift_key()) {
+                        return;
+                    }
+                    match mount.input(event.as_ref(), Input::Key(&key)) {
+                        Ok(true) if key != "Tab" => event.prevent_default(),
+                        Ok(_) => {}
+                        Err(error) => web_sys::console::error_1(&error),
+                    }
+                }),
+            )?;
+            for name in ["pointerover", "pointerleave"] {
+                let weak = Rc::downgrade(&mount);
+                listen_for_element(
+                    &mount.root,
+                    mount.root.as_ref(),
+                    name,
+                    false,
+                    Closure::<dyn Fn(PointerEvent)>::new(move |event: PointerEvent| {
+                        let Some(mount) = weak.upgrade() else { return };
+                        if name == "pointerleave" {
+                            mount.hovered.set(None);
+                            return;
+                        }
+                        if event.pointer_type() == "mouse" {
+                            let next = mount.control(event.as_ref());
+                            if mount.hovered.replace(next) != next && next.is_some() {
+                                log_error(mount.input(event.as_ref(), Input::Hover).map(|_| ()));
+                            }
+                        }
+                    }),
+                )?;
+            }
+        }
 
         for (&id, panel) in &mount.panels {
             for name in ["cancel", "close"] {
@@ -352,7 +535,7 @@ impl Mount {
     fn control(&self, event: &Event) -> Option<NodeId> {
         event.composed_path().iter().find_map(|target| {
             let target = target.dyn_into::<js_sys::Object>().ok()?;
-            let value = self.buttons.get(&target);
+            let value = self.controls.get(&target);
             let identity = value.dyn_into::<js_sys::Array>().ok()?;
             Some(NodeId::from_raw(
                 identity.get(0).as_f64()? as u32,
@@ -361,9 +544,9 @@ impl Mount {
         })
     }
 
-    fn activate(self: &Rc<Self>, event: &Event) -> Result<(), JsValue> {
+    fn input(self: &Rc<Self>, event: &Event, input: Input<'_>) -> Result<bool, JsValue> {
         if event.default_prevented() || self.projecting.get() || !self.root.is_connected() {
-            return Ok(());
+            return Ok(false);
         }
         if self
             .router
@@ -372,19 +555,24 @@ impl Mount {
                 !path_has(event, owner.panels[&layer.panel].element.as_ref())
             })
         {
-            return Ok(());
+            return Ok(false);
         }
         let Some(control) = self.control(event) else {
-            return Ok(());
+            return Ok(false);
         };
         let target = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
-            overlay::activate(&mut tree, control, viewport(&self.router.document))
+            let viewport = viewport(&self.router.document);
+            if input == Input::Activate && matches!(tree.get(control)?.kind, NodeKind::Button(_)) {
+                overlay::activate(&mut tree, control, viewport)
+            } else {
+                overlay::route(&mut tree, control, input, viewport)
+            }
         });
         if let Some(target) = target {
             self.router.refresh_owner(&self.owner, false)?;
             self.router.focus(&self.owner, target);
         }
-        Ok(())
+        Ok(target.is_some())
     }
 
     fn dismiss(self: &Rc<Self>, outside: bool, restore: bool) -> Result<(), JsValue> {
@@ -446,6 +634,11 @@ impl Mount {
                 self.shadow_style.replace(Some(style));
             }
         }
+        if let Ok(tree) = self.owner.try_borrow() {
+            for output in &self.outputs {
+                output.sync(&tree)?;
+            }
+        }
         let desired: Vec<_> = desired
             .iter()
             .copied()
@@ -463,17 +656,24 @@ impl Mount {
             }
         }
         let mut focus = None;
-        for layer in &desired {
+        for &layer in &desired {
+            let mut layer = layer;
             let panel = &self.panels[&layer.panel];
             if let Ok(tree) = self.owner.try_borrow() {
-                panel.set_layer(&tree, *layer)?;
+                overlay::place(
+                    &tree,
+                    &mut layer,
+                    viewport(&self.router.document),
+                    bounds(panel.trigger.as_ref()),
+                );
+                panel.set_layer(&tree, layer)?;
             }
             if previous.contains(&layer.panel) && self.router.is_shown(self, layer.panel) {
-                self.router.update(self, *layer);
+                self.router.update(self, layer);
                 continue;
             }
             panel.show(layer.modal)?;
-            self.router.push(self, *layer);
+            self.router.push(self, layer);
             focus = Some(layer.focus.unwrap_or(layer.panel));
         }
         self.shown
@@ -800,6 +1000,28 @@ fn log_error(result: Result<(), JsValue>) {
 }
 
 impl Router {
+    fn inside_anchor_ancestry(&self, mount: &Mount, top: Layer, event: &Event) -> bool {
+        let Ok(tree) = mount.owner.try_borrow() else {
+            return false;
+        };
+        overlay::anchored(&tree, top.panel)
+            && self.layers.borrow().iter().any(|entry| {
+                let Some(parent) = entry.mount.upgrade() else {
+                    return false;
+                };
+                let layer = entry.layer;
+                if layer.panel == top.panel
+                    || !Rc::ptr_eq(&mount.owner, &parent.owner)
+                    || !overlay::anchored(&tree, layer.panel)
+                    || !overlay::contains(&tree, layer.panel, top.trigger)
+                {
+                    return false;
+                }
+                let panel = &parent.panels[&layer.panel];
+                path_has(event, panel.element.as_ref()) || path_has(event, panel.trigger.as_ref())
+            })
+    }
+
     fn accepts(&self, event: &Event, panel: &Element) -> bool {
         let own_modal = popup_modal(panel);
         let event_modal = modal_in_path(event);
@@ -883,7 +1105,9 @@ impl Router {
         let inside = path_has(event, panel.element.as_ref())
             && (!originated_at_panel || inside_rect(panel.element.as_ref(), point.x, point.y));
         if !inside {
-            if path_has(event, panel.trigger.as_ref()) {
+            if path_has(event, panel.trigger.as_ref())
+                || self.inside_anchor_ancestry(&mount, layer, event)
+            {
                 return;
             }
             if layer.modal {

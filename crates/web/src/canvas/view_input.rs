@@ -47,7 +47,10 @@ pub(super) fn project_hits(
     let interactive: Vec<_> = layouts
         .iter()
         .enumerate()
-        .filter(|(_, layout)| is_interactive(tree, layout.node))
+        .filter(|(_, layout)| {
+            is_interactive(tree, layout.node)
+                && !mikui_core::components::overlay::routed(tree, layout.node)
+        })
         .collect();
     if interactive.is_empty() {
         return;

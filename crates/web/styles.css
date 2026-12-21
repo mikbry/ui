@@ -273,6 +273,9 @@
   :where(p.font-semibold) { font-weight: 600; }
   :where(p.text-center) { text-align: center; }
   :where(p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
+  :where(p.text-destructive) { color: var(--destructive); }
+  :where(p.font-medium) { font-weight: 500; }
+  :where(p.text-xs) { font-size: .75rem; line-height: 1rem; }
   :where(p.text-sm) { font-size: .875rem; }
 
   :where(.card) {

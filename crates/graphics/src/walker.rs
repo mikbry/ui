@@ -2567,11 +2567,21 @@ enum WalkTree<'a> {
     Write(&'a mut AppTree),
 }
 
+impl WalkTree<'_> {
+    fn tree(&self) -> &AppTree {
+        match self {
+            Self::Read(tree) => tree,
+            Self::Write(tree) => tree,
+        }
+    }
+}
+
 /// Apply each live `ScrollArea`'s scroll offset (#328) to its descendants'
 /// already-computed rects, so painting, per-node layouts, and hit-testing
 /// all agree on the scrolled position with no separate offset bookkeeping
 /// downstream — see [`mikui_layout::LayoutResult::translate`]'s doc
-/// comment. Runs once per frame, right after `compute_layout` and before
+/// comment. Runs for the normal flow and separately for each positioned
+/// fixed subtree, before
 /// any painting.
 ///
 /// Returns the *clamped* offset actually applied per `ScrollArea` id —
@@ -2607,6 +2617,7 @@ enum WalkTree<'a> {
 fn apply_scroll_offsets(
     tree: &AppTree,
     layout: &mut mikui_layout::LayoutResult,
+    nodes: impl Iterator<Item = NodeId>,
     scroll_offsets: &HashMap<NodeId, f32>,
     border_width: f32,
     corner_radius: f32,
@@ -2636,7 +2647,7 @@ fn apply_scroll_offsets(
     let mut content_lens = HashMap::with_capacity(scroll_offsets.len());
     let mut pending_shifts: Vec<(Vec<NodeId>, mikui_layout::Point)> =
         Vec::with_capacity(scroll_offsets.len());
-    for node in tree.nodes() {
+    for node in nodes.filter_map(|node| tree.get(node)) {
         if conversation::is_attachment_group(node) {
             let Some(rect) = node_rect(layout, node.id) else {
                 continue;
@@ -2801,21 +2812,22 @@ fn apply_scroll_offsets(
 pub fn natural_content_height(tree: &AppTree, layouts: &[NodeLayout]) -> f32 {
     layouts
         .iter()
-        .filter(|l| {
-            !has_scroll_area_ancestor(tree, l.node) && !is_in_alert_dialog_panel(tree, l.node)
-        })
+        .filter(|l| !has_scroll_area_ancestor(tree, l.node) && !is_in_floating_panel(tree, l.node))
         .map(|l| l.rect.height_end())
         .fold(0.0_f32, f32::max)
 }
 
-fn is_in_alert_dialog_panel(tree: &AppTree, id: NodeId) -> bool {
+fn is_in_floating_panel(tree: &AppTree, id: NodeId) -> bool {
     let mut node = tree.get(id);
     while let Some(current) = node {
-        if current
-            .class
-            .raw()
-            .split_whitespace()
-            .any(|token| token == "alert-dialog-panel")
+        if tree
+            .presentation::<mikui_runtime::view_geometry::OutOfFlow>(current.id)
+            .is_some()
+            || current
+                .class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "alert-dialog-panel")
         {
             return true;
         }
@@ -3182,24 +3194,15 @@ fn walk_app_tree_inner_with_snapshot(
     };
     let mut focused_node = options.focused_node;
     let visible = modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
-    let (tree, mut layout_result, sidebar_overlay, layers) = match source {
-        WalkTree::Read(tree) => {
-            let mut layout = mikui_layout::compute_layout(tree, viewport, &registered_measure);
-            let layers = fixed_layers::open(tree, visible);
-            for layer in &layers {
-                layout.insert_fixed(
-                    tree,
-                    &registered_measure,
-                    viewport.width,
-                    layer.panel,
-                    fixed_layers::layout_rect(layer.rect),
-                );
-            }
-            (tree, layout, None, layers)
-        }
+    let mut source = source;
+    let (mut layout_result, sidebar_overlay) = match &mut source {
+        WalkTree::Read(tree) => (
+            mikui_layout::compute_layout(tree, viewport, &registered_measure),
+            None,
+        ),
         WalkTree::Write(tree) => {
             let overlay = crate::sidebar::overlay(tree, viewport);
-            let mut layout = mikui_layout::flex::compute_windowed_layout_with_overlay(
+            let layout = mikui_layout::flex::compute_windowed_layout_with_overlay(
                 tree,
                 viewport,
                 &registered_measure,
@@ -3207,31 +3210,93 @@ fn walk_app_tree_inner_with_snapshot(
                 overlay,
             )
             .map_err(|error| MikuiError::Rendering(error.to_string()))?;
-            let layers = fixed_layers::open(tree, visible);
-            for layer in &layers {
-                layout
-                    .insert_windowed_fixed(
-                        tree,
-                        &registered_measure,
-                        viewport.width,
-                        options.scroll_offsets,
-                        layer.panel,
-                        fixed_layers::layout_rect(layer.rect),
-                    )
-                    .map_err(|error| MikuiError::Rendering(error.to_string()))?;
-            }
-            // Window reconciliation can free the focused row. Paint and
-            // capture the same live identity, even when its slot is reused.
-            focused_node = focused_node.filter(|&id| tree.get(id).is_some());
-            (&*tree, layout, overlay, layers)
+            (layout, overlay)
         }
     };
+    let tree = source.tree();
+    focused_node = focused_node.filter(|&id| tree.get(id).is_some());
     crate::components::navigation_menu::retained::place_controls(
         tree,
         &mut layout_result,
         focused_node,
         options.viewport.width,
     );
+    let generic_dialog = alert_dialog_panel(tree).and_then(|(trigger, panel)| {
+        if !mikui_core::components::dialog::is_dialog(tree, trigger) {
+            return None;
+        }
+        let visible = mikui_layout::Rect::new(
+            mikui_layout::Point::new(visible.origin.x, visible.origin.y),
+            mikui_layout::Size::new(visible.size.width, visible.size.height),
+        );
+        layout_result
+            .insert_dialog(tree, &registered_measure, viewport.width, panel.id, visible)
+            .map(|(rect, footer)| (trigger, rect, footer))
+    });
+    let mut layers = fixed_layers::open(tree, visible);
+    let hairline = options.theme.tokens.spacing.stroke_width_hairline;
+    let radius = options.theme.scroll_area_container().corner_radius;
+    let (mut clamped_scroll_offsets, mut scroll_content_lens, mut scroll_viewports) =
+        apply_scroll_offsets(
+            tree,
+            &mut layout_result,
+            tree.nodes().map(|node| node.id),
+            options.scroll_offsets,
+            hairline,
+            radius,
+        );
+    for layer in &mut layers {
+        if !fixed_layers::place(
+            source.tree(),
+            layer,
+            visible,
+            &layout_result,
+            &scroll_viewports,
+        ) {
+            continue;
+        }
+        let bounds = fixed_layers::layout_rect(layer.rect);
+        match &mut source {
+            WalkTree::Read(tree) => layout_result.insert_fixed(
+                tree,
+                &registered_measure,
+                viewport.width,
+                layer.panel,
+                bounds,
+            ),
+            WalkTree::Write(tree) => layout_result
+                .insert_windowed_fixed(
+                    tree,
+                    &registered_measure,
+                    viewport.width,
+                    options.scroll_offsets,
+                    layer.panel,
+                    bounds,
+                )
+                .map_err(|error| MikuiError::Rendering(error.to_string()))?,
+        }
+        if layout_result.get(layer.panel).is_none() {
+            continue;
+        }
+        let tree = source.tree();
+        let nodes = subtree_node_ids(tree, layer.panel, false)
+            .into_iter()
+            .chain(std::iter::once(layer.panel));
+        let (offsets, lengths, viewports) = apply_scroll_offsets(
+            tree,
+            &mut layout_result,
+            nodes,
+            options.scroll_offsets,
+            hairline,
+            radius,
+        );
+        clamped_scroll_offsets.extend(offsets);
+        scroll_content_lens.extend(lengths);
+        scroll_viewports.extend(viewports);
+    }
+    // A fixed panel can also materialize rows, retiring the old focus.
+    let tree = source.tree();
+    focused_node = focused_node.filter(|&id| tree.get(id).is_some());
     // A command highlight can move without revising either item button.
     let highlighted_node = focused_node
         .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
@@ -3264,27 +3329,6 @@ fn walk_app_tree_inner_with_snapshot(
         }
         Some(cache)
     });
-    let generic_dialog = alert_dialog_panel(tree).and_then(|(trigger, panel)| {
-        if !mikui_core::components::dialog::is_dialog(tree, trigger) {
-            return None;
-        }
-        let visible = modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
-        let visible = mikui_layout::Rect::new(
-            mikui_layout::Point::new(visible.origin.x, visible.origin.y),
-            mikui_layout::Size::new(visible.size.width, visible.size.height),
-        );
-        layout_result
-            .insert_dialog(tree, &registered_measure, viewport.width, panel.id, visible)
-            .map(|(rect, footer)| (trigger, rect, footer))
-    });
-    let (clamped_scroll_offsets, scroll_content_lens, scroll_viewports) = apply_scroll_offsets(
-        tree,
-        &mut layout_result,
-        options.scroll_offsets,
-        options.theme.tokens.spacing.stroke_width_hairline,
-        options.theme.scroll_area_container().corner_radius,
-    );
-
     {
         let mut ctx = WgpuRenderCtx {
             tree,
@@ -4373,6 +4417,13 @@ fn render_view(
     let style = &node.resolved;
 
     let surface = tree.presentation::<mikui_style::element::Surface>(node.id);
+    fixed_layers::project_view_hit(
+        tree,
+        node.id,
+        rect,
+        surface.map_or(0.0, |surface| surface.radius),
+        ctx.hits,
+    );
     if let Some(surface) = surface {
         let fill = preformatted::color(surface.fill, ctx.theme);
         ctx.scene.quad(Quad {

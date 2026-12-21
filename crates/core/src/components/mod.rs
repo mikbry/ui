@@ -63,6 +63,7 @@ pub mod dialog;
 pub mod direction;
 pub mod disclosure;
 pub mod drawer;
+pub mod dropdown_menu;
 #[doc(hidden)]
 pub mod element_command;
 pub mod empty;
@@ -141,6 +142,7 @@ pub use command::*;
 pub use conversation::*;
 pub use dialog::{Dialog, DialogWidth};
 pub use drawer::Drawer;
+pub use dropdown_menu::{DropdownMenu, MenuEntry, MenuWidth};
 // Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
 // share their names with `command`'s own (by design — both are the
 // backend-facing half of the shared `highlighted_button_id` dispatcher,
@@ -356,6 +358,7 @@ impl LoweringRegistry {
         reg.register::<AlertDialog>();
         reg.register::<Dialog>();
         reg.register::<Drawer>();
+        reg.register::<DropdownMenu>();
         reg
     }
 

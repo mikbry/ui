@@ -2712,7 +2712,9 @@ impl WgpuApp {
                 self.update_slider_drag(cursor);
                 self.extend_text_field_drag_selection(cursor.x);
                 self.update_navigation_hover();
+                let previous = self.hovered_node;
                 self.update_hovered_node();
+                self.route_anchored_hover(previous);
                 self.update_chart_hover();
                 self.update_cursor_icon();
             }
@@ -3706,6 +3708,7 @@ impl WgpuApp {
             }
             matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
                 || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger" || type_name == "chart")
+                || mikui_core::components::overlay::routed(core_ref.tree(), id)
                 || node.resolved.hover.is_some()
         });
         if filtered_hover == self.hovered_node {
@@ -8351,8 +8354,11 @@ impl ApplicationHandler for WgpuApp {
                 // every other cursor motion. Independent of the M2 bridge
                 // above: this must redraw on every platform, not just
                 // macOS during an active resize.
+                let previous = self.hovered_node;
+                let hovered = self.update_hovered_node();
                 if self.update_navigation_hover()
-                    | self.update_hovered_node()
+                    | hovered
+                    | self.route_anchored_hover(previous)
                     | self.update_chart_hover()
                 {
                     self.rebuild_scene_from_tree();
@@ -8434,6 +8440,19 @@ impl ApplicationHandler for WgpuApp {
                     && self.apply_sidebar_shortcut(&event.logical_key, event.repeat, is_synthetic)
                 {
                     self.rebuild_scene_from_tree();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                    return;
+                }
+                if !is_synthetic
+                    && event.state == ElementState::Pressed
+                    && self.route_anchored_key(
+                        event.physical_key,
+                        event.text.as_deref(),
+                        event.repeat,
+                    )
+                {
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
                     }

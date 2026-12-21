@@ -51,13 +51,21 @@ impl PartialEq for ViewInput {
 
 impl ViewInput {
     pub fn interactive(tree: &AppTree, target: NodeId) -> bool {
-        Self::owner(tree, target, false)
-            .and_then(|root| tree.binding::<Self>(root))
-            .is_some_and(|input| input.interactive.contains(&target))
+        super::overlay::routed(tree, target)
+            && matches!(
+                tree.get(target).map(|n| &n.kind),
+                Some(mikui_runtime::NodeKind::View(_))
+            )
+            || Self::owner(tree, target, false)
+                .and_then(|root| tree.binding::<Self>(root))
+                .is_some_and(|input| input.interactive.contains(&target))
     }
 
     /// The current tab stop in an explicitly managed group of views.
     pub fn focus_target(tree: &AppTree, target: NodeId) -> Option<NodeId> {
+        if super::overlay::routed(tree, target) {
+            return super::overlay::routed_focus(tree, target);
+        }
         let root = Self::owner(tree, target, false)?;
         let input = tree.binding::<Self>(root)?;
         input

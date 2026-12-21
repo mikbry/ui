@@ -1,0 +1,15 @@
+[
+  {"id": "demo", "label": "Preview", "height": 120},
+  {"id": "basic", "label": "Basic", "height": 120},
+  {"id": "submenu", "label": "Submenu", "height": 120},
+  {"id": "shortcuts", "label": "Shortcuts", "height": 120},
+  {"id": "icons", "label": "Icons", "height": 120},
+  {"id": "checkboxes", "label": "Checkboxes", "height": 120},
+  {"id": "checkboxes-icons", "label": "Checkboxes Icons", "height": 120},
+  {"id": "radio-group", "label": "Radio Group", "height": 120},
+  {"id": "radio-icons", "label": "Radio Icons", "height": 120},
+  {"id": "destructive", "label": "Destructive", "height": 120},
+  {"id": "avatar", "label": "Avatar", "height": 120},
+  {"id": "complex", "label": "Complex", "height": 120},
+  {"id": "rtl", "label": "RTL", "height": 120}
+]

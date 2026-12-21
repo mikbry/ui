@@ -4,7 +4,7 @@
 use super::{focus_order, sync_text_field_focus_for_tab, CanvasApp};
 use mikui_core::components::overlay::{self, Bounds, Layer};
 use mikui_graphics::types::{rect_contains_rounded, CornerRadii};
-use mikui_graphics::{hit_test, HitTestEntry, Point, Rect, ScrollState, Size};
+use mikui_graphics::{hit_test, HitTestEntry, NodeLayout, Point, Rect, ScrollState, Size};
 use mikui_runtime::{tree_access_semantics, AccessRole, AppTree, NodeId, NodeKind};
 use wasm_bindgen::{closure::Closure, JsCast};
 
@@ -16,6 +16,7 @@ pub(super) struct Input {
     escape_held: bool,
     touch_action: Option<(String, String)>,
     restore_trigger: Option<NodeId>,
+    hovered_control: Option<NodeId>,
 }
 
 struct Gesture {
@@ -117,7 +118,9 @@ fn rect(layer: Layer) -> Rect {
 }
 
 fn contains_point(layer: Layer, point: Point) -> bool {
-    rect_contains_rounded(rect(layer), CornerRadii::all(layer.radius), point)
+    layer.rect.width > 0.0
+        && layer.rect.height > 0.0
+        && rect_contains_rounded(rect(layer), CornerRadii::all(layer.radius), point)
 }
 
 impl Input {
@@ -159,7 +162,48 @@ impl Input {
             }
         });
         self.layers = layers;
+        if self.anchored_branch(tree).is_empty() {
+            self.hovered_control = None;
+        }
         interrupted
+    }
+
+    fn anchored_branch(&self, tree: &AppTree) -> &[Layer] {
+        let mut start = self.layers.len();
+        if self
+            .top()
+            .is_none_or(|layer| !overlay::anchored(tree, layer.panel))
+        {
+            return &self.layers[start..];
+        }
+        start -= 1;
+        while start > 0 {
+            let child = self.layers[start];
+            let parent = self.layers[start - 1];
+            if !overlay::anchored(tree, parent.panel)
+                || !overlay::contains(tree, parent.panel, child.trigger)
+            {
+                break;
+            }
+            start -= 1;
+        }
+        &self.layers[start..]
+    }
+
+    fn is_outside(&self, tree: &AppTree, point: Point, hit: Option<NodeId>) -> bool {
+        let branch = self.anchored_branch(tree);
+        if branch.is_empty() {
+            return self
+                .top()
+                .is_some_and(|layer| !contains_point(layer, point) && hit != Some(layer.trigger));
+        }
+        !branch
+            .iter()
+            .any(|&layer| contains_point(layer, point) || hit == Some(layer.trigger))
+    }
+
+    pub(super) fn clear_hovered_control(&mut self) {
+        self.hovered_control = None;
     }
 
     fn restore_target(
@@ -217,13 +261,16 @@ impl Input {
 
     pub(super) fn allows_anchor(&self, tree: &AppTree, id: NodeId, bounds: Rect) -> bool {
         let start = self.owner(tree, id).map_or(0, |index| index + 1);
-        self.layers[start..].iter().all(|&layer| {
-            let other = rect(layer);
-            bounds.width_end() <= other.origin.x
-                || other.width_end() <= bounds.origin.x
-                || bounds.height_end() <= other.origin.y
-                || other.height_end() <= bounds.origin.y
-        })
+        self.layers[start..]
+            .iter()
+            .filter(|layer| layer.rect.width > 0.0 && layer.rect.height > 0.0)
+            .all(|&layer| {
+                let other = rect(layer);
+                bounds.width_end() <= other.origin.x
+                    || other.width_end() <= bounds.origin.x
+                    || bounds.height_end() <= other.origin.y
+                    || other.height_end() <= bounds.origin.y
+            })
     }
 
     pub(super) fn owns(&self, pointer: i32) -> bool {
@@ -272,8 +319,27 @@ impl CanvasApp {
         overlay::reconcile(self.core.tree_mut(), bounds(full));
         let mut layers = overlay::layers(self.core.tree(), bounds(full));
         let visible = (!layers.is_empty()).then(|| self.visible_viewport());
-        if let Some(viewport) = visible.filter(|&viewport| viewport != full) {
-            layers = overlay::layers(self.core.tree(), bounds(viewport));
+        if let Some(viewport) = visible {
+            if viewport != full {
+                layers = overlay::layers(self.core.tree(), bounds(viewport));
+            }
+            for layer in layers
+                .iter_mut()
+                .filter(|layer| overlay::anchored(self.core.tree(), layer.panel))
+            {
+                if let Some(trigger) = self
+                    .layouts
+                    .iter()
+                    .find(|layout| layout.node == layer.trigger)
+                {
+                    overlay::place(
+                        self.core.tree(),
+                        layer,
+                        bounds(viewport),
+                        bounds(trigger.rect),
+                    );
+                }
+            }
         }
 
         if self
@@ -285,6 +351,72 @@ impl CanvasApp {
         self.overlay.viewport = visible;
         self.project_overlay_touch_action();
         visible
+    }
+
+    pub(super) fn project_overlay_panel_bounds(&mut self, layouts: &[NodeLayout]) {
+        for layer in &mut self.overlay.layers {
+            if overlay::anchored(self.core.tree(), layer.panel) {
+                if let Some(panel) = layouts.iter().find(|layout| layout.node == layer.panel) {
+                    layer.rect = bounds(panel.rect);
+                } else {
+                    // Graphics omits a panel when its anchor is fully
+                    // clipped. Its provisional rect cannot receive input.
+                    layer.rect.width = 0.0;
+                    layer.rect.height = 0.0;
+                }
+            }
+        }
+    }
+
+    pub(super) fn hover_overlay_control(&mut self, cursor: Point) {
+        if self.overlay.anchored_branch(self.core.tree()).is_empty() {
+            return;
+        }
+        let target = hit_test(&self.hit_tests, cursor)
+            .map(|hit| hit.node)
+            .filter(|&id| {
+                self.overlay_hit_allowed(id, cursor) && overlay::routed(self.core.tree(), id)
+            });
+        if target == self.overlay.hovered_control {
+            return;
+        }
+        self.overlay.hovered_control = target;
+        if let Some(control) = target {
+            self.route_overlay(control, overlay::Input::Hover);
+        }
+    }
+
+    pub(super) fn close_anchored_overlays_on_blur(&mut self) -> bool {
+        let branch_len = self.overlay.anchored_branch(self.core.tree()).len();
+        if branch_len == 0 || overlay::dismiss(self.core.tree_mut(), true).is_none() {
+            return false;
+        }
+        // Native focus has left the canvas, so the closed chain no longer
+        // participates in overlay focus restoration.
+        self.overlay
+            .layers
+            .truncate(self.overlay.layers.len() - branch_len);
+        self.overlay.clear_hovered_control();
+        true
+    }
+
+    pub(super) fn route_overlay(&mut self, control: NodeId, event: overlay::Input<'_>) -> bool {
+        if !self.overlay_node_allowed(control)
+            || !overlay::routed(self.core.tree(), control)
+            || !self.layouts.iter().any(|layout| layout.node == control)
+        {
+            return false;
+        }
+        let viewport = bounds(
+            self.overlay
+                .viewport
+                .unwrap_or_else(|| self.visible_viewport()),
+        );
+        let Some(focus) = overlay::route(self.core.tree_mut(), control, event, viewport) else {
+            return false;
+        };
+        self.focus_overlay_target(focus);
+        true
     }
 
     fn project_overlay_touch_action(&mut self) {
@@ -403,6 +535,12 @@ impl CanvasApp {
     }
 
     pub(super) fn activate_overlay(&mut self, control: NodeId) -> bool {
+        if matches!(
+            self.core.tree().get(control).map(|node| &node.kind),
+            Some(NodeKind::View(_))
+        ) {
+            return self.route_overlay(control, overlay::Input::Activate);
+        }
         if !self.overlay_node_allowed(control)
             || (self.overlay.top().is_none() && !overlay::is_trigger(self.core.tree(), control))
         {
@@ -428,7 +566,7 @@ impl CanvasApp {
         };
         let blocked = !self.overlay.permits_position(point);
         let hit = hit_test(&self.hit_tests, point).map(|hit| hit.node);
-        let outside = !contains_point(layer, point) && hit != Some(layer.trigger);
+        let outside = self.overlay.is_outside(self.core.tree(), point, hit);
         if outside && layer.dismiss_outside {
             if let Some(focus) = overlay::dismiss(self.core.tree_mut(), true) {
                 self.focus_overlay_target(focus);
@@ -755,5 +893,66 @@ mod tests {
         }];
         assert_eq!(input.restore_target(tree, &layouts, None), Some(fallback));
         assert_eq!(input.restore_target(tree, &layouts, None), None);
+    }
+    #[wasm_bindgen_test]
+    fn submenu_keeps_its_anchored_parent_and_root_trigger_inside_the_branch() {
+        use mikui_core::components::{
+            dropdown_menu::{DropdownMenu, MenuEntry},
+            Button, Mikui,
+        };
+
+        let mut app = Mikui::new().child(DropdownMenu::new(Button::new("Open")).entries([
+            MenuEntry::new("Send").submenu([MenuEntry::new("Email")]),
+            MenuEntry::new("Settings"),
+        ]));
+        let tree = app.tree_mut();
+        let trigger = tree
+            .nodes()
+            .find(|node| matches!(node.kind, NodeKind::Button(_)))
+            .unwrap()
+            .id;
+        let viewport = Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        assert!(overlay::activate(tree, trigger, viewport).is_some());
+        let child_trigger = tree
+            .nodes()
+            .find(|node| node.id != trigger && overlay::is_trigger(tree, node.id))
+            .unwrap()
+            .id;
+        assert!(overlay::route(tree, child_trigger, overlay::Input::Hover, viewport).is_some());
+        let mut input = Input {
+            layers: overlay::layers(tree, viewport),
+            ..Input::default()
+        };
+        assert_eq!(input.layers.len(), 2);
+        input.layers[0].rect = Bounds {
+            x: 20.0,
+            y: 40.0,
+            width: 130.0,
+            height: 100.0,
+        };
+        input.layers[1].rect = Bounds {
+            x: 150.0,
+            y: 40.0,
+            width: 130.0,
+            height: 100.0,
+        };
+        assert!(!input.is_outside(tree, Point::new(50.0, 60.0), None));
+        assert!(!input.is_outside(tree, Point::new(190.0, 60.0), None));
+        assert!(!input.is_outside(tree, Point::new(30.0, 10.0), Some(trigger)));
+        assert!(input.is_outside(tree, Point::new(300.0, 60.0), None));
+
+        // A clipped descendant has no input geometry. Its parent remains
+        // live even if the core still retains the descendant's open state.
+        input.layers[1].rect.width = 0.0;
+        input.layers[1].rect.height = 0.0;
+        assert!(input
+            .at(Point::new(150.0, 40.0))
+            .is_none_or(|index| index == 0));
+        assert!(!input.is_outside(tree, Point::new(50.0, 60.0), None));
     }
 }

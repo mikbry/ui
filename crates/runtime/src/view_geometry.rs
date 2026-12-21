@@ -7,6 +7,8 @@ pub struct ViewGeometry {
     pub height: Option<u32>,
     pub gap: Option<u32>,
     pub padding: Option<u32>,
+    /// Override horizontal padding without changing the block axis.
+    pub padding_inline: Option<u32>,
     /// Allocate the available main axis evenly among visible children.
     pub equal_children: bool,
     /// Grow within a flex parent from a zero main-axis basis.

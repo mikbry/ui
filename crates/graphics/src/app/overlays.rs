@@ -1,9 +1,9 @@
 //! Translate native window input and focus into shared overlay transitions.
 
-use super::WgpuApp;
+use super::{KeyCode, PhysicalKey, WgpuApp};
 use crate::types::{rect_contains_rounded, CornerRadii, Point, Rect, Size};
-use mikui_core::components::overlay::{self, Bounds, Layer};
-use mikui_runtime::{AppTree, NodeId};
+use mikui_core::components::overlay::{self, Bounds, Input, Layer};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 fn contains_point(layer: &Layer, point: Point) -> bool {
     let bounds = layer.rect;
@@ -38,6 +38,27 @@ impl WgpuApp {
         }
     }
 
+    fn overlay_layers(&self, tree: &AppTree) -> Vec<Layer> {
+        let mut layers = overlay::layers(tree, self.overlay_bounds());
+        layers.retain_mut(|layer| {
+            if !overlay::anchored(tree, layer.panel) {
+                return true;
+            }
+            let Some(frame) = self.layouts.iter().find(|frame| frame.node == layer.panel) else {
+                return false;
+            };
+            let rect = frame.rect;
+            layer.rect = Bounds {
+                x: rect.origin.x,
+                y: rect.origin.y,
+                width: rect.size.width,
+                height: rect.size.height,
+            };
+            true
+        });
+        layers
+    }
+
     pub(super) fn has_fixed_overlay(&self) -> bool {
         self.core.as_ref().is_some_and(|core| {
             !overlay::layers(core.borrow().tree(), self.overlay_bounds()).is_empty()
@@ -50,10 +71,64 @@ impl WgpuApp {
 
     pub(super) fn activate_overlay(&mut self, control: NodeId) -> bool {
         let bounds = self.overlay_bounds();
+        let focus = self.core.as_ref().and_then(|core| {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            if matches!(tree.get(control)?.kind, NodeKind::View(_)) {
+                overlay::route(tree, control, Input::Activate, bounds)
+            } else {
+                overlay::activate(tree, control, bounds)
+            }
+        });
+        self.finish_overlay_transition(focus)
+    }
+
+    pub(super) fn route_anchored_key(
+        &mut self,
+        code: PhysicalKey,
+        text: Option<&str>,
+        repeat: bool,
+    ) -> bool {
+        if self.alt_held || self.ctrl_held || self.cmd_held {
+            return false;
+        }
+        let Some(target) = self.focused_node else {
+            return false;
+        };
+        let key = match code {
+            PhysicalKey::Code(KeyCode::ArrowRight) => "ArrowRight",
+            PhysicalKey::Code(KeyCode::ArrowLeft) => "ArrowLeft",
+            PhysicalKey::Code(KeyCode::ArrowDown) => "ArrowDown",
+            PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
+            PhysicalKey::Code(KeyCode::Home) => "Home",
+            PhysicalKey::Code(KeyCode::End) => "End",
+            PhysicalKey::Code(KeyCode::Tab) => "Tab",
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !repeat => "Enter",
+            PhysicalKey::Code(KeyCode::Space) if !repeat => " ",
+            _ => {
+                let Some(text) =
+                    text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+                else {
+                    return false;
+                };
+                text
+            }
+        };
+        self.route_anchored_input(target, Input::Key(key))
+    }
+
+    pub(super) fn route_anchored_hover(&mut self, previous: Option<NodeId>) -> bool {
+        self.hovered_node.is_some_and(|target| {
+            Some(target) != previous && self.route_anchored_input(target, Input::Hover)
+        })
+    }
+
+    fn route_anchored_input(&mut self, target: NodeId, event: Input<'_>) -> bool {
+        let bounds = self.overlay_bounds();
         let focus = self
             .core
             .as_ref()
-            .and_then(|core| overlay::activate(core.borrow_mut().tree_mut(), control, bounds));
+            .and_then(|core| overlay::route(core.borrow_mut().tree_mut(), target, event, bounds));
         self.finish_overlay_transition(focus)
     }
 
@@ -126,28 +201,63 @@ impl WgpuApp {
         if !self.overlay_allows(tree, id) {
             return false;
         }
-        let layers = overlay::layers(tree, self.overlay_bounds());
+        let layers = self.overlay_layers(tree);
         let visible = layers.iter().rfind(|layer| contains_point(layer, cursor));
         visible.is_none_or(|layer| overlay::contains(tree, layer.panel, id))
     }
 
     pub(super) fn overlay_allows_point(&self, cursor: Point) -> bool {
         let Some(core) = &self.core else { return true };
-        let layers = overlay::layers(core.borrow().tree(), self.overlay_bounds());
+        let layers = self.overlay_layers(core.borrow().tree());
         permits_point(&layers, cursor)
     }
 
     /// The backdrop press owns its release, including a non-dismissing modal.
     pub(super) fn overlay_outside_press(&mut self, cursor: Point) -> Option<bool> {
-        let layers = overlay::layers(self.core.as_ref()?.borrow().tree(), self.overlay_bounds());
-        let top = layers.last()?;
-        if contains_point(top, cursor) {
-            return None;
-        }
-        if top.dismiss_outside && self.dismiss_overlay(true) {
+        let (dismiss, block) = {
+            let core = self.core.as_ref()?.borrow();
+            let tree = core.tree();
+            let layers = self.overlay_layers(tree);
+            let top = layers
+                .last()
+                .copied()
+                .or_else(|| overlay::layers(tree, self.overlay_bounds()).pop())?;
+            if overlay::anchored(tree, top.panel) {
+                let hit = crate::pointer::hit_test(&self.hit_tests, cursor);
+                let modal = layers
+                    .iter()
+                    .rposition(|layer| layer.modal)
+                    .unwrap_or_default();
+                if let Some(at) = layers[modal..]
+                    .iter()
+                    .rfind(|layer| contains_point(layer, cursor))
+                {
+                    if !overlay::anchored(tree, at.panel)
+                        || hit.is_some_and(|hit| overlay::contains(tree, at.panel, hit.node))
+                    {
+                        return None;
+                    }
+                    // Padding, separators and disabled rows own the press
+                    // without passing it to a control beneath the panel.
+                    (false, true)
+                } else if hit.is_some_and(|hit| {
+                    overlay::routed(tree, hit.node) && overlay::is_trigger(tree, hit.node)
+                }) {
+                    // Let the trigger toggle on release.
+                    return None;
+                } else {
+                    (top.dismiss_outside, !permits_point(&layers, cursor))
+                }
+            } else if contains_point(&top, cursor) {
+                return None;
+            } else {
+                (top.dismiss_outside, !permits_point(&layers, cursor))
+            }
+        };
+        if dismiss && self.dismiss_overlay(true) {
             return Some(true);
         }
-        (!permits_point(&layers, cursor)).then(|| self.cancel_pending_gestures())
+        block.then(|| self.cancel_pending_gestures())
     }
 }
 
@@ -160,6 +270,82 @@ mod tests {
     };
     use mikui_core::components::{Button, Drawer, Mikui, TextField};
     use std::{cell::Cell, rc::Rc, time::Instant};
+
+    #[test]
+    fn native_anchored_layers_route_trigger_hover_keys_and_row_click_once() {
+        use mikui_core::components::{icon::fixture, DropdownMenu, MenuEntry};
+        let opens = Rc::new(Cell::new(0));
+        let selected = Rc::new(Cell::new(0));
+        let on_trigger = opens.clone();
+        let on_select = selected.clone();
+        let core = Mikui::new().child(
+            DropdownMenu::new(Button::new("Open").on_press(move || {
+                on_trigger.set(on_trigger.get() + 1);
+            }))
+            .entries([
+                MenuEntry::new("Apply")
+                    .icon(fixture::check_document())
+                    .on_select(move || {
+                        on_select.set(on_select.get() + 1);
+                    }),
+                MenuEntry::new("More").submenu([MenuEntry::new("Details")]),
+            ]),
+        );
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(core.tree(), root).unwrap();
+        let rows = &core.tree().get(panel).unwrap().children;
+        let item = rows[0];
+        let (branch, nested_panel) = overlay::parts(core.tree(), rows[1]).unwrap();
+        let icon = core.tree().get(item).unwrap().children[0];
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+
+        let center = |app: &WgpuApp, id| {
+            app.layouts
+                .iter()
+                .find(|frame| frame.node == id)
+                .unwrap()
+                .rect
+                .center()
+        };
+        let click = |app: &mut WgpuApp, id| {
+            let point = center(app, id);
+            app.handle_mouse_press(point, Instant::now());
+            assert!(app.handle_mouse_release(point));
+        };
+        click(&mut app, trigger);
+        assert_eq!(opens.get(), 1);
+        assert_eq!(app.focused_node(), Some(item));
+
+        let point = center(&app, branch);
+        app.pointer
+            .update_cursor_raw(point.x as f64, point.y as f64);
+        let previous = app.hovered_node;
+        assert!(app.update_hovered_node());
+        assert_eq!(app.hovered_node, Some(branch));
+        assert!(app.route_anchored_hover(previous));
+        assert!(app.layouts.iter().any(|frame| frame.node == nested_panel));
+        assert!(!app.route_anchored_hover(Some(branch)));
+
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::ArrowLeft), None, false));
+        assert_eq!(app.focused_node(), Some(branch));
+        assert!(!app.layouts.iter().any(|frame| frame.node == nested_panel));
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::KeyA), Some("a"), false));
+        assert_eq!(app.focused_node(), Some(item));
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::ArrowDown), None, false));
+        assert_eq!(app.focused_node(), Some(branch));
+        assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::ArrowRight), None, false));
+        assert!(app.layouts.iter().any(|frame| frame.node == nested_panel));
+        // A press on a row in the parent panel still works with a child open.
+        click(&mut app, icon);
+        assert_eq!(selected.get(), 1);
+        assert_eq!(app.focused_node(), Some(trigger));
+        assert!(!app.has_fixed_overlay());
+        click(&mut app, trigger);
+        click(&mut app, trigger);
+        assert_eq!(opens.get(), 3);
+        assert!(!app.has_fixed_overlay());
+    }
 
     #[test]
     fn native_overlay_reconciles_hidden_triggers_and_keeps_protected_backdrops_open() {

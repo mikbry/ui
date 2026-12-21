@@ -1126,6 +1126,7 @@ impl CanvasApp {
             }
         };
         let blend_space = options.blend_space;
+        self.project_overlay_panel_bounds(&output.layouts);
         self.hit_tests = output.hit_tests;
         if self.input_views.iter().any(|&id| {
             self.core
@@ -1623,6 +1624,7 @@ impl CanvasApp {
                 self.move_overlay_scroll(point, pointer_id);
             }
             if buttons == 0 && self.mouse_input_allowed_given_open_alert_dialog(point) {
+                self.hover_overlay_control(point);
                 if let Some(hit) = hit_test(&self.hit_tests, point).filter(|hit| {
                     hit.value_rect.is_none() && self.overlay_hit_allowed(hit.node, point)
                 }) {
@@ -2942,6 +2944,39 @@ impl CanvasApp {
             && !event.ctrl_key()
             && !event.meta_key()
             && !event.is_composing()
+            && dom_key != "Escape"
+            && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
+        {
+            if let Some(node) = self.focused_node {
+                let routed = mikui_core::components::overlay::routed(self.core.tree(), node);
+                if routed
+                    && event.repeat()
+                    && button_activation_key(event).is_some()
+                    && matches!(
+                        self.core.tree().get(node).map(|node| &node.kind),
+                        Some(NodeKind::View(_))
+                    )
+                {
+                    event.prevent_default();
+                    return None;
+                }
+                if routed
+                    && self
+                        .route_overlay(node, mikui_core::components::overlay::Input::Key(&dom_key))
+                {
+                    self.rebuild_and_render();
+                    if dom_key == "Tab" {
+                        return Some(PendingKeyOp::Tab);
+                    }
+                    event.prevent_default();
+                    return None;
+                }
+            }
+        }
+        if !event.alt_key()
+            && !event.ctrl_key()
+            && !event.meta_key()
+            && !event.is_composing()
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
         {
             if let Some(node) = self.focused_node {
@@ -3685,7 +3720,11 @@ impl CanvasApp {
             let _ = self.canvas.release_pointer_capture(pointer);
         }
         let menu_closed = self.dropdowns.close();
-        if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) || menu_closed {
+        let anchored_closed = self.close_anchored_overlays_on_blur();
+        if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node)
+            || menu_closed
+            || anchored_closed
+        {
             // #457: no fade to animate into idle chrome on a canvas blur.
             self.focus_ring_fade_anchor_ms = None;
             self.disarm_focus_ring_fade_frame();
@@ -3802,6 +3841,7 @@ impl CanvasApp {
         // element is actually under the cursor), leaving the drag state
         // preserved here with no event left to ever complete it.
         self.pointer.on_cursor_left();
+        self.overlay.clear_hovered_control();
         self.rebuild_and_render();
     }
 

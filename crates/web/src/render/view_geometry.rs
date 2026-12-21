@@ -37,6 +37,7 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         ("height", geometry.height),
         ("gap", geometry.gap),
         ("padding", geometry.padding),
+        ("padding-inline", geometry.padding_inline),
     ] {
         if let Some(px) = value {
             style.set_property(property, &format!("{px}px"))?;

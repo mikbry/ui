@@ -169,3 +169,13 @@ Imports resolve locally to the Rhea controls and mobile hook. The viewer mounts
 the examples in [documentation order](drawer-examples.tsx), selects the blue
 theme and provides the Sonner toaster for delivery confirmations. The responsive
 profile uses the Rhea Dialog on desktop.
+
+## Dropdown Menu
+
+The thirteen [Dropdown Menu examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/dropdown-menu.mdx)
+use the pinned React sources under the upstream [MIT license](LICENSE.md)
+and the existing [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/dropdown-menu.json).
+The RTL example keeps the upstream English, Arabic, and Hebrew translations.
+It uses the shared language selector and a Nova recipe with logical inline
+spacing and submenu placement. The avatar trigger has an accessible name and
+uses the shared local copy of the shadcn profile image.

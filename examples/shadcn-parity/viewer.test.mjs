@@ -130,24 +130,24 @@ test('documented pages cover the pinned upstream examples in their original orde
 test('example sources separate headless transitions from style recipes and runtime storage', () => {
   const { sources, examples } = collectSources();
   const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer']) {
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu']) {
     const module = component.replaceAll('-', '_');
     for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
       const row = examples[component + '/' + id];
       const paths = Object.values(row.rust).map(key => sources[key].path);
       assert.ok(paths.includes('crates/style/src/' + module + '.rs'), component + '/' + id);
-      if (['accordion', 'carousel', 'code-block', 'data-table', 'drawer'].includes(component)) {
-        const model = 'crates/core/src/headless/' + (component === 'drawer' ? 'surface' : module) + '.rs';
+      if (['accordion', 'carousel', 'code-block', 'data-table', 'drawer', 'dropdown-menu'].includes(component)) {
+        const model = 'crates/core/src/headless/' + ({drawer:'surface', 'dropdown-menu':'menu'}[component] ?? module) + '.rs';
         assert.ok(paths.includes(model), component + '/' + id);
         assert.doesNotMatch(read(model), /mikui_style::|mikui_(graphics|web|layout)::|\.class\("/);
       }
     }
   }
   for (const file of ['canvas.rs', 'render.rs', 'canvas/view_input.rs', 'render/view_input.rs']) {
-    assert.doesNotMatch(read('crates/web/src/' + file), /\b(?:carousel|code_block|data_table)\b/i, file);
+    assert.doesNotMatch(read('crates/web/src/' + file), /\b(?:carousel|code_block|data_table|dropdown_menu|DropdownMenu)\b/i, file);
   }
   for (const file of ['crates/runtime/src/lib.rs', 'crates/runtime/src/tree.rs', 'crates/runtime/src/props.rs', 'crates/layout/src/flex.rs']) {
-    assert.doesNotMatch(read(file), /\b(?:carousel|code_block|data_table|CarouselState|CodeContent|TableBinding|ButtonMetrics|AlertPalette|BadgePalette)\b/, file);
+    assert.doesNotMatch(read(file), /\b(?:carousel|code_block|data_table|dropdown_menu|DropdownMenu|CarouselState|CodeContent|TableBinding|ButtonMetrics|AlertPalette|BadgePalette)\b/, file);
   }
 });
 
@@ -172,6 +172,21 @@ test('Drawer sources include the active recipes and keep presentation out of the
     // The existing Bubble reaction positioning is listed in RECIPE-MIGRATION.
     const current = file === 'layout/src/flex.rs'
       ? production.replace('class_has_token(node, "bubble-rhea")', '') : production;
-    assert.doesNotMatch(current, /\b(?:Drawer|drawer|RadioCards|radio_cards|nova|rhea)\b/, file);
+    assert.doesNotMatch(current, /\b(?:DropdownMenu|dropdown_menu|Drawer|drawer|RadioCards|radio_cards|nova|rhea)\b/, file);
+  }
+});
+
+test('Dropdown Menu shows the actual recipes, routing and reference for every row', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_dropdown_menu.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|nova|rhea|recipe|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-dropdown-menu-rows.json')) {
+    const {rust, ref} = examples['dropdown-menu/' + id];
+    assert.match(sources[rust['Actions and selection']].code, /level\.model\.select/);
+    assert.match(sources[rust['Menu recipe']].code, /nested_elevation/);
+    assert.match(sources[rust['WebGPU layout']].code, /overlay::place/);
+    assert.match(sources[rust['DOM anchor']].code, /overlay::place/);
+    assert.ok(sources[ref.Example].path.endsWith('/dropdown-menu-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/dropdown-menu' + (id === 'rtl' ? '-rtl' : '') + '.tsx'));
   }
 });

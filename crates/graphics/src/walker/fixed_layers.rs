@@ -2,15 +2,54 @@ use super::*;
 use mikui_core::components::overlay::{self, Bounds, Layer};
 
 pub(super) fn open(tree: &AppTree, viewport: Rect) -> Vec<Layer> {
-    overlay::layers(
-        tree,
-        Bounds {
-            x: viewport.origin.x,
-            y: viewport.origin.y,
-            width: viewport.size.width,
-            height: viewport.size.height,
-        },
-    )
+    overlay::layers(tree, bounds(viewport))
+}
+
+fn bounds(rect: Rect) -> Bounds {
+    Bounds {
+        x: rect.origin.x,
+        y: rect.origin.y,
+        width: rect.size.width,
+        height: rect.size.height,
+    }
+}
+
+/// Resolve against post-scroll geometry, including earlier fixed layers.
+pub(super) fn place(
+    tree: &AppTree,
+    layer: &mut Layer,
+    viewport: Rect,
+    layout: &mikui_layout::LayoutResult,
+    scroll: &HashMap<NodeId, ScrollAreaViewport>,
+) -> bool {
+    use mikui_runtime::view_geometry::OutOfFlow;
+
+    if !overlay::anchored(tree, layer.panel) {
+        return true;
+    }
+    let Some(anchor) = node_rect(layout, layer.trigger) else {
+        return false;
+    };
+    let mut visible = anchor.intersect(viewport);
+    let mut parent = tree.get(layer.trigger).and_then(|node| node.parent);
+    while let Some(node) = parent.and_then(|id| tree.get(id)) {
+        if let Some(viewport) = scroll.get(&node.id) {
+            visible = visible.intersect(viewport.rect);
+        }
+        if tree.presentation::<OutOfFlow>(node.id).is_some() {
+            let Some(panel) = node_rect(layout, node.id) else {
+                return false;
+            };
+            visible = visible.intersect(panel);
+            break;
+        }
+        parent = node.parent;
+    }
+    if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+        return false;
+    }
+    overlay::place(tree, layer, bounds(viewport), bounds(anchor));
+    true
 }
 
 pub(super) fn layout_rect(bounds: Bounds) -> mikui_layout::Rect {
@@ -18,6 +57,43 @@ pub(super) fn layout_rect(bounds: Bounds) -> mikui_layout::Rect {
         mikui_layout::Point::new(bounds.x, bounds.y),
         mikui_layout::Size::new(bounds.width, bounds.height),
     )
+}
+
+fn view_hit(node: NodeId, rect: Rect, radius: f32, disabled: bool) -> HitTestEntry {
+    HitTestEntry {
+        node,
+        rect,
+        action: None,
+        disabled,
+        corner_radii: CornerRadii::all(radius),
+        clip_rect: None,
+        rounded_clip: None,
+        value_rect: None,
+        transform: None,
+    }
+}
+
+/// A routed View owns a hit region regardless of its decorative children.
+/// Appending before children gives descendants their usual paint priority.
+pub(super) fn project_view_hit(
+    tree: &AppTree,
+    node: NodeId,
+    rect: Rect,
+    radius: f32,
+    hits: &mut Vec<HitTestEntry>,
+) {
+    use mikui_runtime::view_geometry::ElementAttributes;
+    if !overlay::routed(tree, node) || rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+        return;
+    }
+    let disabled =
+        tree.presentation::<ElementAttributes>(node)
+            .is_some_and(|attributes| {
+                attributes.0.iter().any(|(name, value)| {
+                    *name == "aria-disabled" && value.eq_ignore_ascii_case("true")
+                })
+            });
+    hits.push(view_hit(node, rect, radius, disabled));
 }
 
 pub(super) fn paint(
@@ -61,6 +137,41 @@ pub(super) fn paint(
             });
         }
         let radii = CornerRadii::all(layer.radius.max(0.0));
+        if let Some(elevation) = tree.presentation::<mikui_style::element::Elevation>(layer.panel) {
+            use crate::components::shadow::{emit_shadow, painter_falloff};
+            ctx.scene.push_clip(visible);
+            for shadow in elevation.shadows.into_iter().rev() {
+                let [r, g, b, a] = shadow.color;
+                let (blur_radius, spread) = painter_falloff(shadow.blur, shadow.spread);
+                emit_shadow(
+                    ctx.scene,
+                    crate::types::Shadow {
+                        rect,
+                        blur_radius,
+                        spread,
+                        corner_radii: radii,
+                        color: crate::theme::css_neutral_fill(
+                            Color::rgba(r, g, b, a),
+                            backdrop,
+                            ctx.blend_space,
+                        ),
+                        offset_x: shadow.offset_x,
+                        offset_y: shadow.offset_y,
+                    },
+                );
+            }
+            ctx.scene.quad(Quad {
+                rect: rect.expand(elevation.ring_width),
+                fill: crate::theme::css_neutral_fill(
+                    foreground.with_alpha(elevation.ring_alpha),
+                    backdrop,
+                    ctx.blend_space,
+                ),
+                corner_radii: CornerRadii::all(layer.radius + elevation.ring_width),
+                stroke: None,
+            });
+            ctx.scene.pop_clip();
+        }
         ctx.scene.push_clip(clipped);
         ctx.scene.quad(Quad {
             rect,
@@ -70,6 +181,12 @@ pub(super) fn paint(
         });
         ctx.scene.push_clip_rounded(rect, radii);
 
+        if overlay::anchored(tree, layer.panel) {
+            // Padding and separators cover the page just like the rows.
+            let mut background_hit = view_hit(layer.panel, rect, layer.radius, true);
+            background_hit.clip_rect = Some(clipped);
+            ctx.hits.push(background_hit);
+        }
         let hit_start = ctx.hits.len();
         ctx.current_foreground = foreground;
         ctx.current_background = background;
@@ -92,4 +209,127 @@ pub(super) fn paint(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_core::components::{
+        icon::fixture, Button, DropdownMenu, MenuEntry, Mikui, ScrollArea, View,
+    };
+
+    #[test]
+    fn anchored_layers_follow_scrolled_triggers_and_publish_one_hit_per_row() {
+        let mut core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-64 h-40 p-2 flex flex-col")
+                .child(View::new().class("h-24"))
+                .child(DropdownMenu::new(Button::new("Open")).entries([
+                    MenuEntry::new("Edit").icon(fixture::check_document()),
+                    MenuEntry::new("More").submenu([MenuEntry::new("Details")]),
+                    MenuEntry::new("Unavailable").disabled(true),
+                ]))
+                .child(View::new().class("h-96")),
+        );
+        let tree = core.tree_mut();
+        let scroll = tree.get(tree.root()).unwrap().children[0];
+        let menu = tree.get(scroll).unwrap().children[1];
+        let (trigger, panel) = overlay::parts(tree, menu).unwrap();
+        let rows = &tree.get(panel).unwrap().children;
+        let item = rows[0];
+        let (branch, nested_panel) = overlay::parts(tree, rows[1]).unwrap();
+        let disabled = rows[2];
+        let size = Size::new(700.0, 620.0);
+        let visible = Rect::new(Point::new(9.0, 35.0), Size::new(640.0, 460.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text = mikui_text::BitmapTextSystem::new();
+        let render = |tree: &mut AppTree, offset| {
+            let options = WalkOptions {
+                viewport: size,
+                theme: WgpuTheme::default(),
+                text_system: &text,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::from([(scroll, offset)]),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible)
+                .unwrap()
+                .0
+        };
+        let frame = |out: &WalkOutput, id| {
+            out.layouts
+                .iter()
+                .find(|frame| frame.node == id)
+                .unwrap()
+                .rect
+        };
+        let closed = render(tree, 0.0);
+        overlay::activate(tree, trigger, bounds(visible)).unwrap();
+        overlay::route(tree, branch, overlay::Input::Activate, bounds(visible)).unwrap();
+        let start = render(tree, 0.0);
+        let shifted = render(tree, 23.0);
+        for id in [trigger, panel, branch, nested_panel] {
+            assert_eq!(
+                frame(&start, id).origin.y - frame(&shifted, id).origin.y,
+                23.0
+            );
+        }
+        let placed_layers = open(tree, visible);
+        for layer in placed_layers {
+            let mut placed = layer;
+            overlay::place(
+                tree,
+                &mut placed,
+                bounds(visible),
+                bounds(frame(&shifted, layer.trigger)),
+            );
+            assert_eq!(bounds(frame(&shifted, layer.panel)), placed.rect);
+        }
+        let icon = tree.get(item).unwrap().children[0];
+        let label = tree
+            .get(tree.get(item).unwrap().children[1])
+            .unwrap()
+            .children[0];
+        for child in [icon, label] {
+            let hit = crate::pointer::hit_test(&shifted.hit_tests, frame(&shifted, child).center())
+                .unwrap();
+            assert_eq!(hit.node, item);
+        }
+        assert_eq!(
+            shifted
+                .hit_tests
+                .iter()
+                .filter(|hit| hit.node == item)
+                .count(),
+            1
+        );
+        assert!(
+            crate::pointer::hit_test(&shifted.hit_tests, frame(&shifted, disabled).center())
+                .is_none()
+        );
+        assert_eq!(
+            natural_content_height(tree, &shifted.layouts),
+            natural_content_height(tree, &closed.layouts)
+        );
+
+        let panel_rect = frame(&shifted, panel);
+        let padding = Point::new(panel_rect.width_end() - 1.0, panel_rect.center().y);
+        let backdrop = crate::pointer::hit_entry(&shifted.hit_tests, padding).unwrap();
+        assert_eq!(backdrop.node, panel);
+        assert!(backdrop.disabled);
+
+        let clipped = render(tree, 300.0);
+        assert!(clipped
+            .layouts
+            .iter()
+            .all(|frame| frame.node != panel && frame.node != nested_panel));
+    }
 }

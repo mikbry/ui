@@ -45,6 +45,8 @@ import dataTableRows from "../viewer-data-table-rows.json"
 import directionRows from "../viewer-direction-rows.json"
 import { contextMenuExamples } from "./context-menu-examples"
 import contextMenuRows from "../viewer-context-menu-rows.json"
+import { dropdownMenuExamples } from "./dropdown-menu-examples"
+import dropdownMenuRows from "../viewer-dropdown-menu-rows.json"
 import { drawerExamples } from "./drawer-examples"
 import drawerRows from "../viewer-drawer-rows.json"
 import { dialogExamples } from "./dialog-examples"
@@ -224,6 +226,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["data-table", { rows: dataTableRows, examples: { ...dataTableExamples, rtl: <RtlExample>{dataTableExamples.rtl}</RtlExample> } }],
   ["direction", { rows: directionRows, examples: { rtl: <RtlExample>{cardExamples.rtl}</RtlExample> } }],
   ["context-menu", { rows: contextMenuRows, examples: contextMenuExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["dropdown-menu", { rows: dropdownMenuRows, examples: dropdownMenuExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["drawer", { rows: drawerRows, examples: drawerExamples }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],

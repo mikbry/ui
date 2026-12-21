@@ -70,6 +70,8 @@ mod viewer_direction;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_drawer;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_dropdown_menu;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
@@ -1615,6 +1617,48 @@ mod canvas_demo {
     }
 
     #[wasm_bindgen]
+    pub fn debug_dropdown_menus() -> String {
+        use mikui_core::components::overlay::{self, Bounds};
+        use mikui_runtime::{view_geometry::ElementAttributes, NodeKind};
+        use serde_json::json;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else { return "{}".into() };
+            let [x,y,width,height] = canvas.debug_overlay_viewport();
+            let focused = canvas.debug_focused_control_center();
+            canvas.inspect(|tree, layouts| {
+                let viewport = Bounds { x,y,width,height };
+                let layers = overlay::layers(tree,viewport);
+                let mut controls = Vec::new();
+                for layout in layouts {
+                    let id = layout.node;
+                    if !overlay::routed(tree,id) { continue; }
+                    let Some(node) = tree.get(id) else { continue };
+                    let attr = |name| tree.presentation::<ElementAttributes>(id)?
+                        .0.iter().find(|(k,_)| *k == name).map(|(_,value)|value.as_str());
+                    let name = match &node.kind {
+                        NodeKind::Button(props) => props.label.as_str(),
+                        _ => attr("aria-label").unwrap_or_default(),
+                    };
+                    let r = layout.rect;
+                    let x = r.origin.x + r.size.width / 2.;
+                    let y = r.origin.y + r.size.height / 2.;
+                    let layer = layers.iter().rposition(|l| overlay::contains(tree,l.panel,id));
+                    controls.push(json!({
+                        "name":name,"x":x,"y":y,"width":r.size.width,"height":r.size.height,
+                        "layer":layer, "checked":attr("aria-checked").map(|v| v=="true"),
+                        "disabled":attr("aria-disabled")==Some("true"), "focused":focused==Some([x,y]),
+                    }));
+                }
+                let rects = layers.iter().filter_map(|l| {
+                    let r=layouts.iter().find(|layout| layout.node==l.panel)?.rect;
+                    Some(json!({"x":r.origin.x,"y":r.origin.y,"width":r.size.width,"height":r.size.height}))
+                }).collect::<Vec<_>>();
+                json!({"controls":controls,"layers":rects}).to_string()
+            })
+        })
+    }
+
+    #[wasm_bindgen]
     pub fn debug_drawers() -> String {
         CANVAS_HANDLE.with_borrow(|slot| {
             slot.as_ref()
@@ -2024,6 +2068,7 @@ mod canvas_demo {
                     | "context-menu"
                     | "direction"
                     | "drawer"
+                    | "dropdown-menu"
                     | "data-table"
                     | "command"
                     | "combobox"

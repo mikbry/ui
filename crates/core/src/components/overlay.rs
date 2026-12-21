@@ -8,6 +8,9 @@ use crate::{
 };
 use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 use mikui_style::element::PanelRecipe;
+mod anchor;
+pub use anchor::{anchored, outputs, place, route, routed, Input};
+pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorSpec};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bounds {
@@ -143,6 +146,9 @@ fn inset_bounds(view: Bounds, inset: f32) -> Bounds {
 fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
     let b = tree.binding::<Binding>(root)?;
     let (trigger, panel) = parts(tree, root)?;
+    if let Some(spec) = tree.binding::<AnchorSpec>(panel) {
+        return Some(spec.layer(tree, root, trigger, panel, viewport));
+    }
     let recipe = tree.presentation::<PanelRecipe>(panel)?;
     let edge = if viewport.width >= recipe.breakpoint {
         b.wide.unwrap_or(b.edge)
@@ -287,9 +293,21 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
 
 /// Returns the requested focus target if this button participates in a transition.
 pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
+    if routed(tree, control) {
+        return route(tree, control, Input::Activate, viewport);
+    }
+    open_control(tree, control, viewport)
+}
+
+pub(crate) fn open_control(
+    tree: &mut AppTree,
+    control: NodeId,
+    viewport: Bounds,
+) -> Option<NodeId> {
     let role = *tree.binding::<Control>(control)?;
     reconcile(tree, viewport);
-    if !matches!(&tree.get(control)?.kind,NodeKind::Button(button) if !button.disabled)
+    if !(matches!(&tree.get(control)?.kind,NodeKind::Button(button) if !button.disabled)
+        || (routed(tree, control) && matches!(tree.get(control)?.kind, NodeKind::View(_))))
         || tree.is_hidden_at_viewport(control, viewport.width)
     {
         return None;
@@ -336,9 +354,16 @@ pub fn dismiss(tree: &mut AppTree, outside: bool) -> Option<NodeId> {
     if outside && !stack.top()?.dismiss.outside_press {
         return None;
     }
-    let top = stack.pop()?;
-    let (trigger, panel) = parts(tree, top.node)?;
-    super::view::set_visible(tree, panel, false);
+    let mut trigger;
+    loop {
+        let top = stack.pop()?;
+        let (control, panel) = parts(tree, top.node)?;
+        trigger = control;
+        super::view::set_visible(tree, panel, false);
+        if !outside || !tree.binding::<AnchorSpec>(panel).is_some_and(|s| s.nested) {
+            break;
+        }
+    }
     tree.set_binding(tree.root(), stack);
     Some(trigger)
 }

@@ -51,6 +51,7 @@ pub mod collapsible;
 mod contrast;
 pub mod data_table;
 pub mod drawer;
+pub mod dropdown_menu;
 pub mod element;
 mod material;
 pub mod recipe;

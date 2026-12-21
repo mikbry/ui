@@ -13,6 +13,7 @@ pub mod dialog;
 pub mod drawer;
 pub mod dropdown;
 pub mod input_otp;
+pub mod menu;
 pub mod menu_list;
 pub mod menubar;
 pub mod navigation_menu;
