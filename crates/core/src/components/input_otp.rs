@@ -64,6 +64,9 @@ impl InputOtp {
         self
     }
 
+    /// With projected slots, supplying a class delegates the container width
+    /// to the host stylesheet. The bundled defaults supply the slot width
+    /// until an application rule overrides it.
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self

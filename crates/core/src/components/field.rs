@@ -303,7 +303,7 @@ pub(super) fn field_geometry(width: Option<FieldWidth>, class: &str) -> ViewGeom
     }
 }
 
-pub(super) fn has_width_override(class: &str) -> bool {
+fn has_width_override(class: &str) -> bool {
     class.split_whitespace().any(|token| {
         token
             .rsplit(':')

@@ -141,7 +141,9 @@ pub(super) fn lower(
     };
     let root = tree.push_view(parent, format!("{} {} {}", recipe.root, class, input.class))?;
     part(tree, root, "input-otp-container");
-    if intrinsic && !crate::components::field::has_width_override(&input.class) {
+    // Any caller class can define a width, including application CSS that
+    // the utility parser does not know. Leave those defaults in the CSS layer.
+    if intrinsic && input.class.trim().is_empty() {
         tree.set_presentation(root, mikui_style::element::IntrinsicWidth(row_width));
     }
     if let Some(rtl) = options.rtl {

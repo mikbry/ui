@@ -226,3 +226,35 @@ fn empty_slots_have_intrinsic_width_without_optional_css() {
     drop(mount);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn host_class_can_size_the_projected_container() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app
+        .child(InputOtp::new(4).display_slots().class("compact-otp"))
+        .mount()
+        .unwrap();
+    let container = mount
+        .root()
+        .query_selector(".compact-otp")
+        .unwrap()
+        .unwrap();
+    let style = document().create_element("style").unwrap();
+    document().head().unwrap().append_child(&style).unwrap();
+    style.set_text_content(Some(".compact-otp { width: 96px }"));
+    assert_eq!(container.get_bounding_client_rect().width(), 96.0);
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    assert_eq!(container.get_bounding_client_rect().width(), 128.0);
+    style.set_text_content(Some(&format!(
+        "{} .compact-otp {{ width: 96px }}",
+        mikui_web::DEFAULT_COMPONENT_CSS
+    )));
+    assert_eq!(container.get_bounding_client_rect().width(), 96.0);
+    style.remove();
+    drop(mount);
+    host.remove();
+}
