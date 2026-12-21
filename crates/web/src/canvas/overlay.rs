@@ -242,6 +242,16 @@ impl Input {
         )
     }
 
+    // A disabled-only popup has no routed focus stop. Tab still closes
+    // the chain before continuing from the trigger in document order.
+    pub(super) fn tab_from_panel(&self, tree: &mut AppTree, focused: NodeId) -> Option<NodeId> {
+        let layer = self.top()?;
+        if layer.panel != focused || !overlay::anchored(tree, layer.panel) {
+            return None;
+        }
+        overlay::dismiss(tree, true)
+    }
+
     pub(super) fn top(&self) -> Option<Layer> {
         self.layers.last().copied()
     }
@@ -963,6 +973,34 @@ mod tests {
             None,
         );
     }
+    #[wasm_bindgen_test]
+    fn tab_from_a_disabled_only_panel_returns_its_trigger() {
+        use mikui_core::components::{Button, DropdownMenu, MenuEntry, Mikui};
+        let mut app = Mikui::new().child(
+            DropdownMenu::new(Button::new("Open"))
+                .entries([MenuEntry::new("Unavailable").disabled(true)]),
+        );
+        let tree = app.tree_mut();
+        let trigger = tree
+            .nodes()
+            .find(|node| matches!(node.kind, NodeKind::Button(_)))
+            .unwrap()
+            .id;
+        let viewport = Bounds {
+            x: 0.,
+            y: 0.,
+            width: 380.,
+            height: 240.,
+        };
+        let panel = overlay::activate(tree, trigger, viewport).unwrap();
+        let input = Input {
+            layers: overlay::layers(tree, viewport),
+            ..Default::default()
+        };
+        assert_eq!(input.tab_from_panel(tree, panel), Some(trigger));
+        assert!(overlay::layers(tree, viewport).is_empty());
+    }
+
     #[wasm_bindgen_test]
     fn submenu_keeps_its_anchored_parent_and_root_trigger_inside_the_branch() {
         use mikui_core::components::{

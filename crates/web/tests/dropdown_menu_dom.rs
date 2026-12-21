@@ -3,10 +3,13 @@
 use mikui_core::components::{DropdownMenu, MenuEntry};
 use mikui_runtime::NodeKind;
 use mikui_web::prelude::*;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
-use web_sys::{Element, HtmlElement, KeyboardEvent, KeyboardEventInit};
+use web_sys::{Element, Event, HtmlElement, KeyboardEvent, KeyboardEventInit};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -143,6 +146,114 @@ fn held_activation_does_not_open_or_toggle_menu_again() {
         document().active_element().unwrap(),
         Element::from(element(&mount, ITEM))
     );
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn clipping_a_submenu_anchor_dismisses_only_its_branch_and_restores_visible_focus() {
+    let (host, app) = host_app();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().head().unwrap().append_child(&style).unwrap();
+    let calls = Rc::new(Cell::new(0));
+    let action = calls.clone();
+    let entries = [MenuEntry::new("Recent").submenu([
+        MenuEntry::new("Open recent file").on_select(move || action.set(action.get() + 1))
+    ])]
+    .into_iter()
+    .chain((1..80).map(|row| MenuEntry::new(format!("Item {row}"))));
+    let mount = app
+        .child(DropdownMenu::new(Button::new("Options")).entries(entries))
+        .mount()
+        .unwrap();
+    let trigger = element(&mount, TRIGGER);
+    let menu = element(&mount, MENU);
+    let branch = element(&mount, "[data-slot=dropdown-menu-sub-trigger]");
+    let submenu = element(&mount, "[data-slot=dropdown-menu-sub-content]");
+    let child = element(&mount, "[aria-label='Open recent file']");
+    let scroller: HtmlElement = branch
+        .closest(".scroll-area")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    trigger.click();
+    assert!(scroller.scroll_height() > scroller.client_height());
+
+    for deliver_scroll in [false, true] {
+        scroller.set_scroll_top(0);
+        branch.click();
+        assert!(submenu.matches(":popover-open").unwrap());
+        assert_eq!(
+            document().active_element().unwrap(),
+            Element::from(child.clone())
+        );
+        scroller.set_scroll_top(scroller.scroll_height());
+        assert!(
+            branch.get_bounding_client_rect().bottom() < scroller.get_bounding_client_rect().top()
+        );
+        if deliver_scroll {
+            scroller
+                .dispatch_event(&Event::new("scroll").unwrap())
+                .unwrap();
+        } else {
+            keydown(&child, "Enter", false);
+        }
+        assert!(!submenu.matches(":popover-open").unwrap());
+        assert!(menu.matches(":popover-open").unwrap());
+        let focused = document().active_element().unwrap();
+        assert!(menu.contains(Some(&focused)));
+        assert_eq!(focused.get_attribute("role").as_deref(), Some("menuitem"));
+        assert!(
+            focused.get_bounding_client_rect().bottom() > scroller.get_bounding_client_rect().top()
+        );
+        assert!(
+            branch.get_bounding_client_rect().bottom() < scroller.get_bounding_client_rect().top()
+        );
+        assert_eq!(calls.get(), 0);
+    }
+    let focused = document().active_element().unwrap().dyn_into().unwrap();
+    assert!(keydown(&focused, "Enter", false).default_prevented());
+    assert!(!menu.matches(":popover-open").unwrap());
+    drop(mount);
+    style.remove();
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn tab_dismisses_a_menu_whose_only_item_is_disabled() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(
+            DropdownMenu::new(Button::new("Options"))
+                .entries([MenuEntry::new("Unavailable").disabled(true)]),
+        )
+        .mount()
+        .unwrap();
+    let trigger = element(&mount, TRIGGER);
+    let menu = element(&mount, MENU);
+    for shift in [false, true] {
+        trigger.click();
+        assert!(menu.matches(":popover-open").unwrap());
+        assert_eq!(
+            document().active_element().unwrap(),
+            Element::from(menu.clone())
+        );
+        let init = KeyboardEventInit::new();
+        init.set_key("Tab");
+        init.set_shift_key(shift);
+        init.set_bubbles(true);
+        init.set_cancelable(true);
+        let event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+        menu.dispatch_event(&event).unwrap();
+        assert!(!event.default_prevented());
+        assert!(!menu.matches(":popover-open").unwrap());
+        assert_eq!(
+            document().active_element().unwrap(),
+            Element::from(trigger.clone())
+        );
+    }
     drop(mount);
     host.remove();
 }

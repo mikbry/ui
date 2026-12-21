@@ -292,6 +292,7 @@ export function collectSources() {
         if (id === 'input-group') {
           rust['Input Group'] = excerpt('crates/core/src/components/input_group.rs');
           rust.Kbd = excerpt('crates/core/src/components/kbd.rs');
+          rust['DOM add-on spacing'] = excerpt('crates/web/styles.css', /^  :where\(\.input-group-row > \.input-group-addon-icon\)/, /^  :where\(\.input-group-row > p:first-child/, -1);
           rust['Editor and add-on measurement'] = excerpt('crates/layout/src/flex/input_group.rs');
           ref.InputGroup = tsx('ui/input-group');
           ref.Kbd = tsx('ui/kbd');

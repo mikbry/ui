@@ -130,14 +130,65 @@ fn viewport(document: &Document) -> Bounds {
     }
 }
 
-fn bounds(element: &Element) -> Bounds {
-    let rect = element.get_bounding_client_rect();
-    Bounds {
-        x: rect.x() as f32,
-        y: rect.y() as f32,
-        width: rect.width() as f32,
-        height: rect.height() as f32,
+fn visible_anchor(element: &Element, frame: Bounds) -> Option<Bounds> {
+    let window = element.owner_document()?.default_view()?;
+    if !element.is_connected() {
+        return None;
     }
+    let rect = element.get_bounding_client_rect();
+    let mut left = rect.left().max(f64::from(frame.x));
+    let mut top = rect.top().max(f64::from(frame.y));
+    let mut right = rect.right().min(f64::from(frame.x + frame.width));
+    let mut bottom = rect.bottom().min(f64::from(frame.y + frame.height));
+    let mut current = element.clone();
+    // A native top-layer panel escapes its DOM ancestors' overflow, but
+    // its descendants are still clipped by any scrollports inside it.
+    while right > left && bottom > top && !current.matches(":popover-open, :modal").ok()? {
+        let parent = current.parent_element().or_else(|| {
+            current
+                .get_root_node()
+                .dyn_into::<web_sys::ShadowRoot>()
+                .ok()
+                .map(|root| root.host())
+        });
+        let Some(parent) = parent else { break };
+        let style = window.get_computed_style(&parent).ok()??;
+        let clip_x = style.get_property_value("overflow-x").ok()? != "visible";
+        let clip_y = style.get_property_value("overflow-y").ok()? != "visible";
+        if clip_x || clip_y {
+            let rect = parent.get_bounding_client_rect();
+            let scale = |extent: f64, layout| {
+                if layout > 0 {
+                    extent / f64::from(layout)
+                } else {
+                    1.
+                }
+            };
+            let (sx, sy) = parent.dyn_ref::<HtmlElement>().map_or((1., 1.), |html| {
+                (
+                    scale(rect.width(), html.offset_width()),
+                    scale(rect.height(), html.offset_height()),
+                )
+            });
+            if clip_x {
+                let edge = rect.left() + f64::from(parent.client_left()) * sx;
+                left = left.max(edge);
+                right = right.min(edge + f64::from(parent.client_width()) * sx);
+            }
+            if clip_y {
+                let edge = rect.top() + f64::from(parent.client_top()) * sy;
+                top = top.max(edge);
+                bottom = bottom.min(edge + f64::from(parent.client_height()) * sy);
+            }
+        }
+        current = parent;
+    }
+    (right > left && bottom > top).then_some(Bounds {
+        x: left as f32,
+        y: top as f32,
+        width: (right - left) as f32,
+        height: (bottom - top) as f32,
+    })
 }
 
 /// Keeps the previously projected properties so an update can remove a
@@ -575,13 +626,30 @@ impl Mount {
         let Some(control) = self.control(event) else {
             return Ok(false);
         };
+        let frame = viewport(&self.router.document);
+        if input != Input::Hover
+            && self
+                .owner
+                .try_borrow()
+                .is_ok_and(|tree| overlay::routed(&tree, control))
+        {
+            // Scroll events can still be queued when a keyboard event reaches
+            // the previously focused row. Reconcile before routing that input.
+            self.router.refresh_owner(&self.owner, false)?;
+            if self
+                .elements
+                .get(&control)
+                .is_none_or(|element| visible_anchor(element, frame).is_none())
+            {
+                return Ok(true);
+            }
+        }
         let mut actions = Vec::new();
         let target = self.owner.try_borrow_mut().ok().and_then(|mut tree| {
-            let viewport = viewport(&self.router.document);
             if overlay::routed(&tree, control) {
-                overlay::route_deferred(&mut tree, control, input, viewport, &mut actions)
+                overlay::route_deferred(&mut tree, control, input, frame, &mut actions)
             } else if input == Input::Activate {
-                overlay::activate(&mut tree, control, viewport)
+                overlay::activate(&mut tree, control, frame)
             } else {
                 None
             }
@@ -685,12 +753,12 @@ impl Mount {
             let mut layer = layer;
             let panel = &self.panels[&layer.panel];
             if let Ok(tree) = self.owner.try_borrow() {
-                overlay::place(
-                    &tree,
-                    &mut layer,
-                    viewport(&self.router.document),
-                    bounds(panel.trigger.as_ref()),
-                );
+                if overlay::anchored(&tree, layer.panel) {
+                    let frame = viewport(&self.router.document);
+                    if let Some(anchor) = visible_anchor(panel.trigger.as_ref(), frame) {
+                        overlay::place(&tree, &mut layer, frame, anchor);
+                    }
+                }
                 panel.set_layer(&tree, layer)?;
             }
             if previous.contains(&layer.panel) && self.router.is_shown(self, layer.panel) {
@@ -932,16 +1000,6 @@ impl Router {
         let old_modal = self
             .top_matching(|layer| layer.modal)
             .filter(|(mount, _)| Rc::ptr_eq(&mount.owner, owner));
-        let (reconciled, desired) = match owner.try_borrow_mut() {
-            Ok(mut tree) => {
-                let viewport = viewport(&self.document);
-                (
-                    overlay::reconcile(&mut tree, viewport),
-                    overlay::layers(&tree, viewport),
-                )
-            }
-            Err(_) => return Ok(()),
-        };
         let mounts: Vec<_> = self
             .mounts
             .borrow()
@@ -949,10 +1007,73 @@ impl Router {
             .filter_map(Weak::upgrade)
             .filter(|mount| Rc::ptr_eq(&mount.owner, owner))
             .collect();
+        let frame = viewport(&self.document);
+        let panel = |id| mounts.iter().find_map(|mount| mount.panels.get(&id));
+        let (reconciled, desired, focus_lost) = {
+            let Ok(mut tree) = owner.try_borrow_mut() else {
+                return Ok(());
+            };
+            let reconciled = overlay::reconcile(&mut tree, frame);
+            let before = overlay::layers(&tree, frame);
+            let clipped = overlay::reconcile_anchors(&mut tree, |id| {
+                panel(id).is_some_and(|p| {
+                    p.element.is_connected() && visible_anchor(&p.trigger, frame).is_some()
+                })
+            });
+            let (desired, focus_lost) = if clipped {
+                let desired = overlay::layers(&tree, frame);
+                let focus_lost = before.into_iter().rev().find(|layer| {
+                    !desired.iter().any(|kept| kept.panel == layer.panel)
+                        && panel(layer.panel).is_some_and(|p| {
+                            focused_element(&p.element).is_some_and(|target| {
+                                super::shadow_including_contains(&p.element, &target)
+                            })
+                        })
+                });
+                (desired, focus_lost)
+            } else {
+                (before, None)
+            };
+            (reconciled, desired, focus_lost)
+        };
         // Nested layers can be rendered by a different row than their owner
         // panel. Reproject all parts of this tree on each Core transition.
         for mount in &mounts {
             mount.refresh(&desired, initialize)?;
+        }
+        if let Some(lost) = focus_lost {
+            let target = owner.try_borrow().ok().and_then(|tree| {
+                let parent = desired
+                    .iter()
+                    .rfind(|layer| overlay::contains(&tree, layer.panel, lost.trigger))?;
+                let visible = |id| {
+                    mounts.iter().any(|mount| {
+                        mount.elements.get(&id).is_some_and(|element| {
+                            element.dyn_ref::<HtmlElement>().is_some_and(focusable)
+                                && visible_anchor(element, frame).is_some()
+                        })
+                    })
+                };
+                Some(
+                    parent
+                        .focus
+                        .filter(|&id| visible(id))
+                        .or_else(|| {
+                            overlay::outputs(&tree, parent.root)
+                                .iter()
+                                .copied()
+                                .find(|&id| {
+                                    overlay::contains(&tree, parent.panel, id)
+                                        && overlay::routed(&tree, id)
+                                        && visible(id)
+                                })
+                        })
+                        .unwrap_or(parent.panel),
+                )
+            });
+            if let Some(target) = target {
+                self.focus(owner, target);
+            }
         }
         if let Some((old_mount, layer)) = old_modal.filter(|_| reconciled) {
             if !self.is_shown(&old_mount, layer.panel) {
@@ -1083,6 +1204,16 @@ impl Router {
                 log_error(mount.dismiss(false, true));
             }
         } else if key.key() == "Tab" {
+            // A panel with no enabled row receives focus directly. There is
+            // no routed row to close the chain and restore its trigger.
+            if event.composed_path().get(0) == *panel.unchecked_ref::<JsValue>()
+                && mount
+                    .owner
+                    .try_borrow()
+                    .is_ok_and(|tree| overlay::anchored(&tree, layer.panel))
+            {
+                log_error(mount.dismiss(true, true));
+            }
             if let Some((owner, modal)) = self.top_matching(|layer| layer.modal) {
                 let panel = &owner.panels[&modal.panel].element;
                 if self.accepts(event, panel.as_ref()) {

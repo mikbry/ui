@@ -2601,10 +2601,15 @@ fn push_scroll_area_lines(
     let total_pages = total_lines.div_ceil(page_lines).max(1);
 
     let mut page = scroll.page_for(area_id).min(total_pages - 1);
+    // The projected rows are still unpaged here, so a focus target can
+    // select its own page before we discard the other pages' controls.
     if let Some(index) = stats.resize_focus.and_then(|focus| {
         scoped_selectables.iter().position(|control| match control {
             Selectable::ResizeHandle(handle) => handle.node == focus,
             Selectable::Chart { node, .. } => *node == focus,
+            Selectable::Button(button) => {
+                button.node == focus && mikui_core::components::overlay::routed(tree, focus)
+            }
             _ => false,
         })
     }) {
@@ -2614,7 +2619,8 @@ fn push_scroll_area_lines(
             .filter_map(|(row, line)| {
                 let readout =
                     matches!(line, Line::Chart { index: chart, color: Some(_), .. } if *chart == index);
-                (readout || line.has_divider(index)).then_some(row / page_lines)
+                (readout || line.has_divider(index) || line.any_control(|control| control == index))
+                    .then_some(row / page_lines)
             })
             .min_by_key(|candidate| candidate.abs_diff(page));
         if let Some(focused_page) = focused_page {

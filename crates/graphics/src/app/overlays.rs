@@ -131,11 +131,20 @@ impl WgpuApp {
     }
 
     pub(super) fn dismiss_anchored_on_tab(&mut self) -> bool {
-        self.focused_node
-            .is_some_and(|target| self.route_anchored_input(target, Input::Key("Tab")))
+        let anchored = self.core.as_ref().is_some_and(|core| {
+            let core = core.borrow();
+            let tree = core.tree();
+            overlay::layers(tree, self.overlay_bounds())
+                .last()
+                .is_some_and(|layer| overlay::anchored(tree, layer.panel))
+        });
+        anchored && self.dismiss_overlay(true)
     }
 
     pub(super) fn route_anchored_hover(&mut self, previous: Option<NodeId>) -> bool {
+        if self.scroll_drag.is_some() {
+            return false;
+        }
         self.hovered_node.is_some_and(|target| {
             Some(target) != previous && self.route_anchored_input(target, Input::Hover)
         })
@@ -180,6 +189,7 @@ impl WgpuApp {
 
     fn finish_overlay_transition(&mut self, focus: Option<NodeId>) -> bool {
         let Some(focus) = focus else { return false };
+        self.cancel_pending_gestures();
         self.set_overlay_focus(Some(focus));
         // New panel descendants need real layout before scrolling can reveal
         // the selected item or first editor.
@@ -191,7 +201,6 @@ impl WgpuApp {
     }
 
     fn set_overlay_focus(&mut self, focus: Option<NodeId>) {
-        self.cancel_pending_gestures();
         let focus = focus.filter(|&target| {
             self.core.as_ref().is_some_and(|core| {
                 let core = core.borrow();
@@ -229,6 +238,7 @@ impl WgpuApp {
                         .map(|layer| layer.focus.unwrap_or(layer.panel))
                 })
         };
+        self.cancel_pending_gestures();
         self.set_overlay_focus(focus);
     }
 
@@ -284,6 +294,9 @@ impl WgpuApp {
                 })
         };
         let focus = focus.or_else(|| self.focus_order().into_iter().find(|&id| visible(id)));
+        // The layout pass has already retired drags whose scroll area is
+        // gone. Keep the surviving drag that caused the focus change.
+        self.cancel_gestures_except_scroll_drag();
         self.set_overlay_focus(focus);
         true
     }
@@ -388,6 +401,22 @@ mod tests {
     use mikui_core::components::{Button, Drawer, Mikui, TextField};
     use std::{cell::Cell, rc::Rc, time::Instant};
 
+    fn scroll_thumb_center(app: &WgpuApp, area: NodeId) -> Point {
+        let frame = app.scroll_viewports[&area];
+        crate::components::scroll_area_regions(
+            frame.rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            frame.corner_radius,
+            &crate::scroll::ScrollState::new(
+                app.scroll_content_lens[&area],
+                frame.rect.size.height,
+            ),
+            app.theme.scrollbar().min_thumb_len,
+        )
+        .thumb_rect
+        .center()
+    }
+
     #[test]
     fn native_anchored_layers_drop_clipped_menus_before_key_activation() {
         use mikui_core::components::{DropdownMenu, MenuEntry, ScrollArea, View};
@@ -488,6 +517,31 @@ mod tests {
     }
 
     #[test]
+    fn native_tab_dismisses_menu_with_only_disabled_entries() {
+        use mikui_core::components::{DropdownMenu, MenuEntry};
+
+        let core = Mikui::new()
+            .child(Button::new("Before").on_press(|| {}))
+            .child(
+                DropdownMenu::new(Button::new("Open"))
+                    .entries([MenuEntry::new("Unavailable").disabled(true)]),
+            )
+            .child(Button::new("After").on_press(|| {}));
+        let roots = &core.tree().get(core.tree().root()).unwrap().children;
+        let (before, root, after) = (roots[0], roots[1], roots[2]);
+        let (trigger, panel) = overlay::parts(core.tree(), root).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        for (reverse, expected) in [(false, after), (true, before)] {
+            assert!(app.activate_overlay(trigger));
+            assert_eq!(app.focused_node(), Some(panel));
+            assert!(app.apply_tab_press(reverse));
+            assert!(!app.has_fixed_overlay());
+            assert_eq!(app.focused_node(), Some(expected));
+        }
+    }
+
+    #[test]
     fn native_anchored_layers_reveal_offscreen_keyboard_targets_inside_tall_panels() {
         use mikui_core::components::{DropdownMenu, MenuEntry};
 
@@ -504,17 +558,7 @@ mod tests {
         assert!(app.activate_overlay(trigger));
         let frame = app.scroll_viewports[&viewport];
         assert_eq!(app.scroll_area_at(frame.rect.center()).unwrap().0, viewport);
-        let scrollbar = crate::components::scroll_area_regions(
-            frame.rect,
-            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            frame.corner_radius,
-            &crate::scroll::ScrollState::new(
-                app.scroll_content_lens[&viewport],
-                frame.rect.size.height,
-            ),
-            app.theme.scrollbar().min_thumb_len,
-        );
-        let thumb = scrollbar.thumb_rect.center();
+        let thumb = scroll_thumb_center(&app, viewport);
         app.handle_mouse_press(thumb, Instant::now());
         assert_eq!(app.scroll_drag.as_ref().map(|(id, _)| *id), Some(viewport));
         assert!(app.update_scroll_thumb_drag(Point::new(thumb.x, thumb.y + 20.0)));
@@ -531,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn native_clipped_submenu_restores_input_to_visible_parent_rows() {
+    fn native_parent_thumb_drag_continues_when_its_submenu_is_clipped() {
         use mikui_core::components::{DropdownMenu, MenuEntry};
 
         let rows = std::iter::once(MenuEntry::new("More").submenu([MenuEntry::new("Nested")]))
@@ -548,9 +592,38 @@ mod tests {
         assert!(app.activate_overlay(trigger));
         assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::ArrowRight), None, false));
         assert!(app.layouts.iter().any(|frame| frame.node == nested_panel));
-        assert!(app.scroll_area_by(viewport, 60.0));
+        let thumb = scroll_thumb_center(&app, viewport);
+        app.handle_mouse_press(thumb, Instant::now());
+        assert_eq!(app.scroll_drag.as_ref().map(|(id, _)| *id), Some(viewport));
+
+        assert!(app.update_scroll_thumb_drag(Point::new(thumb.x, thumb.y + 24.0)));
+        app.rebuild_scene_from_tree();
         assert!(app.layouts.iter().all(|frame| frame.node != nested_panel));
         assert!(app.has_fixed_overlay());
+        let clipped_offset = app.scroll_offsets[&viewport];
+
+        // A drag still owns the pointer when the cursor crosses a row.
+        let visible_row = app.focused_node().unwrap();
+        let row_point = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == visible_row)
+            .unwrap()
+            .visible_anchor(app.scene.viewport)
+            .unwrap()
+            .center();
+        app.pointer
+            .update_cursor_raw(row_point.x as f64, row_point.y as f64);
+        app.update_hovered_node();
+        assert_eq!(app.hovered_node, Some(visible_row));
+        assert!(!app.route_anchored_hover(None));
+
+        let farther = Point::new(thumb.x, thumb.y + 44.0);
+        assert!(app.update_scroll_thumb_drag(farther));
+        assert!(app.scroll_offsets[&viewport] > clipped_offset);
+        app.handle_mouse_release(farther);
+        assert!(app.scroll_drag.is_none());
+
         assert!(app.route_anchored_key(PhysicalKey::Code(KeyCode::End), None, false));
         assert_eq!(app.focused_node(), Some(last));
     }

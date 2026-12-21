@@ -129,8 +129,9 @@ function LanguagePreview({ children }: { children: ReactNode }) {
 }
 
 function RtlExample({ children }: { children: ReactNode }) {
+  const language = new URLSearchParams(location.search).get("lang")
   return (
-    <LanguageProvider defaultLanguage="ar">
+    <LanguageProvider defaultLanguage={language === "he" || language === "en" ? language : "ar"}>
       <LanguagePreview>{children}</LanguagePreview>
     </LanguageProvider>
   )

@@ -27,6 +27,13 @@ impl Mikui {
         if !overlay::routed(self.core.tree(), node) || button.disabled {
             return false;
         }
+        // A closing activation restores the cursor to the trigger while
+        // the terminal may still be repeating the very same key press.
+        if key.kind == KeyEventKind::Repeat
+            && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+        {
+            return true;
+        }
         let is_row = matches!(
             self.core.tree().get(node).map(|n| &n.kind),
             Some(mikui_runtime::NodeKind::View(_))
@@ -45,9 +52,6 @@ impl Mikui {
             KeyCode::Char(c) => c.encode_utf8(&mut buf),
             _ => return false,
         };
-        if key.kind == KeyEventKind::Repeat && matches!(name, "Enter" | " ") {
-            return true;
-        }
         let bounds = self.surface_bounds();
         if let Some(target) = overlay::route(
             self.core.tree_mut(),
@@ -80,7 +84,7 @@ impl Mikui {
 
     fn project_surface(&mut self, target: NodeId) {
         self.stop_editing();
-        self.build_layout();
+        self.build_layout_following(Some(target));
         if let Some(index) = self
             .selectables
             .iter()
@@ -127,6 +131,68 @@ mod tests {
         app.activate_selected();
         assert_eq!(calls.get(), 1);
         assert_eq!(app.selectables[app.app.selected_index()].id(), trigger);
+    }
+
+    #[test]
+    fn end_reveals_the_final_action_before_enter_activates_it() {
+        use super::super::{KeyCode, KeyEvent, KeyModifiers};
+        use mikui_core::components::{DropdownMenu, MenuEntry};
+        let activated = Rc::new(Cell::new(None));
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(
+                DropdownMenu::new(Button::new("Open")).entries((1..=15).map(|i| {
+                    let activated = activated.clone();
+                    MenuEntry::new(format!("Action {i}")).on_select(move || activated.set(Some(i)))
+                })),
+            );
+        app.handle_resize((80, 12));
+        app.handle_enter();
+        let selected = |app: &Mikui| {
+            app.selectables[app.app.selected_index()]
+                .label()
+                .to_string()
+        };
+        assert_eq!(selected(&app), "Action 1");
+        assert!(app.selectables.iter().all(|row| row.label() != "Action 15"));
+
+        assert!(app.route_surface_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)));
+        assert_eq!(selected(&app), "Action 15");
+        assert!(app.route_surface_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)));
+        assert_eq!(selected(&app), "Action 1");
+        assert!(app.route_surface_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)));
+        assert!(app.route_surface_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        assert_eq!(activated.get(), Some(15));
+        assert_eq!(selected(&app), "Open");
+    }
+
+    #[test]
+    fn repeated_activation_does_not_reopen_the_menu() {
+        use super::super::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+        use mikui_core::components::{DropdownMenu, MenuEntry};
+
+        for code in [KeyCode::Enter, KeyCode::Char(' ')] {
+            let calls = Rc::new(Cell::new(0));
+            let counter = calls.clone();
+            let mut app =
+                Mikui::new()
+                    .unwrap()
+                    .child(DropdownMenu::new(Button::new("Open")).entries([
+                        MenuEntry::new("Action").on_select(move || counter.set(counter.get() + 1)),
+                    ]));
+            app.handle_resize((80, 24));
+            app.handle_enter();
+            assert!(app.route_surface_key(KeyEvent::new(code, KeyModifiers::NONE)));
+            assert!(app.route_surface_key(KeyEvent::new_with_kind(
+                code,
+                KeyModifiers::NONE,
+                KeyEventKind::Repeat,
+            )));
+            assert_eq!(calls.get(), 1);
+            assert!(overlay::navigation_panel(app.core.tree()).is_none());
+            app.handle_enter();
+            assert!(overlay::navigation_panel(app.core.tree()).is_some());
+        }
     }
 
     #[test]

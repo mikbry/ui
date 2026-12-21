@@ -2959,6 +2959,13 @@ impl CanvasApp {
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
         {
             if let Some(node) = self.focused_node {
+                if dom_key == "Tab" {
+                    if let Some(trigger) = self.overlay.tab_from_panel(self.core.tree_mut(), node) {
+                        self.focus_overlay_target(trigger);
+                        self.rebuild_and_render();
+                        return Some(PendingKeyOp::Tab);
+                    }
+                }
                 let routed = mikui_core::components::overlay::routed(self.core.tree(), node);
                 if routed
                     && event.repeat()

@@ -166,6 +166,13 @@ impl LowerToTree for Empty {
         let mut support = self.support.take();
         let mut footer = self.footer.take();
         let (outline, muted) = (self.outline, self.muted);
+        // An inline width would win over the caller's width utility on DOM.
+        let use_default_width = !self.class.split_whitespace().any(|token| {
+            token
+                .rsplit(':')
+                .next()
+                .is_some_and(|utility| utility.starts_with("w-"))
+        });
         let class = format!("{} {}", recipe.root, self.class);
 
         // A later child can fail after media or content registered handlers.
@@ -177,7 +184,7 @@ impl LowerToTree for Empty {
                     root,
                     ViewGeometry {
                         fill: muted,
-                        full_width: true,
+                        full_width: use_default_width,
                         ..ViewGeometry::default()
                     },
                 );
@@ -285,6 +292,27 @@ mod tests {
 
     fn decorative_icon() -> Icon {
         Icon::from_document(dot(), IconLabel::Decorative)
+    }
+
+    #[test]
+    fn caller_width_takes_precedence_over_the_default_stretch() {
+        let app = Mikui::new()
+            .child(Empty::new("No files").class("w-64"))
+            .child(Empty::new("No files"));
+        let tree = app.tree();
+        let children = &tree.get(tree.root()).unwrap().children;
+        assert_eq!(tree.get(children[0]).unwrap().resolved.width, Some(64));
+        assert!(
+            !tree
+                .presentation::<ViewGeometry>(children[0])
+                .unwrap()
+                .full_width
+        );
+        assert!(
+            tree.presentation::<ViewGeometry>(children[1])
+                .unwrap()
+                .full_width
+        );
     }
 
     #[test]

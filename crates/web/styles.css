@@ -1065,6 +1065,11 @@
   /* A text add-on runs straight into its action: its own padding is the gap. */
   :where(.input-group-row > p:has(+ button)) { padding-inline-end: 0.75rem; }
   :where(.input-group-row > p + button) { margin-inline-start: 0; }
+  :where(.input-group-row > .input-group-addon-icon) { color: var(--muted-foreground); }
+  :where(.input-group-row > .input-group-addon-icon:first-child) { margin-inline-start: .5rem; }
+  :where(.input-group-row > .input-group-addon-icon:last-child) { margin-inline-end: .5rem; }
+  :where(.input-group-row > .kbd:first-child) { margin-inline-start: .35rem; }
+  :where(.input-group-row > .kbd:last-child) { margin-inline-end: .35rem; }
   :where(.input-group-row > p:first-child) { padding-inline-start: 0.75rem; }
   :where(.input-group-row > p:last-child) { padding-inline-end: 0.75rem; }
   :where(.input-group-row > :first-child:has(~ button ~ [data-slot="input-group-control"]),

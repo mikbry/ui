@@ -3968,8 +3968,14 @@ impl WgpuApp {
     /// release must not run click-miss handling against the new focus.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_pending_gestures(&mut self) -> bool {
+        let scroll_ended = self.end_scroll_thumb_drag();
+        self.cancel_gestures_except_scroll_drag() || scroll_ended
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cancel_gestures_except_scroll_drag(&mut self) -> bool {
         self.cancel_context_press();
-        if self.left_press == LeftPress::Active {
+        if self.left_press == LeftPress::Active && self.scroll_drag.is_none() {
             self.left_press = LeftPress::Cancelled;
         }
         self.comboboxes.press = None;
@@ -3977,9 +3983,8 @@ impl WgpuApp {
         self.text_field_drag = None;
         self.text_field_click_gesture = None;
         self.key_pressed_button = None;
-        let scroll_ended = self.end_scroll_thumb_drag();
         let slider_ended = self.end_slider_drag();
-        self.update_armed_node() || scroll_ended || slider_ended
+        self.update_armed_node() || slider_ended
     }
 
     /// Apply a real `Escape` `KeyDown` — user-driven cancel. Clears the

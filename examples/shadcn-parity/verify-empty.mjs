@@ -42,6 +42,11 @@ async function verify(cdp, host) {
       assert.ok(match.width>0 && match.height>0 && match.x>=-1 && match.x+match.width<=width+1,host+' outside frame '+JSON.stringify(match));
     }
     assert.equal(all.filter(e=>e.kind==='image' && Math.abs(e.width-48)<1).length,4,host+' avatar sizes');
+    if (!gpu) {
+      const tiles=await read(`[...document.querySelectorAll('[data-slot=empty] [data-variant=icon]')]
+        .map(tile=>[tile.offsetWidth,tile.offsetHeight])`);
+      assert.deepEqual(tiles,Array(4).fill([32,32]),host+' icon tile dimensions');
+    }
     const destinations=await read(gpu
       ? `[...document.querySelectorAll('[data-mikui-canvas-link]')].map(e=>[e.getAttribute('aria-label'),e.getAttribute('href')])`
       : `[...document.querySelectorAll('[data-slot=empty] a')].map(e=>[e.textContent.trim(),e.getAttribute('href')])`);
@@ -82,5 +87,13 @@ async function verify(cdp, host) {
 try {
   for(const host of process.argv.length>2 ? process.argv.slice(2) : Object.keys(hosts)) {
     await withPage('http://127.0.0.1:'+port+'/'+hosts[host]+'?component=empty',cdp=>verify(cdp,host));
+    await withPage('http://127.0.0.1:'+port+'/'+hosts[host]+'?component=empty&lang=he&theme=dark',async cdp=>{
+      await cdp.send('Emulation.setDeviceMetricsOverride',{width:360,height:2920,deviceScaleFactor:1,mobile:false});
+      await delay(450);
+      const hebrew = await evaluate(cdp, host==='gpu'
+        ? "import('./pkg-canvas/shadcn_parity.js').then(m=>JSON.parse(m.debug_example_elements()).some(e=>e.text==='אין פרויקטים עדיין'))"
+        : "document.body.textContent.includes('אין פרויקטים עדיין')", {awaitPromise:true});
+      assert.ok(hebrew,host+' Hebrew dark preview');
+    });
   }
 } finally {closeServer();}

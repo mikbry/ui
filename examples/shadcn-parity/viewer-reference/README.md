@@ -191,3 +191,7 @@ of the upstream images. The search field has an accessible name, and the RTL
 example keeps the pinned translations and shared language selector.
 The viewer centers the previews, keeps the outline preview's responsive
 inset, and reserves additional row space for the RTL selector.
+
+The reference language provider accepts the same initial `?lang=he`, `?lang=ar`
+and `?lang=en` as the Mik/ui panes. Without an explicit selection it starts
+in Arabic. The reference selector remains interactive.
