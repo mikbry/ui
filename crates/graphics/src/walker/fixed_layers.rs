@@ -31,7 +31,8 @@ pub(super) fn paint(
 ) -> Result<(), MikuiError> {
     let visible = viewport.intersect(Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport));
     let foreground = seed_ambient_foreground(ctx.theme);
-    let background = ctx.theme.tokens.surface.with_alpha(1.0);
+    let backdrop = ctx.current_background;
+    let background = ctx.theme.tokens.card_fill.with_alpha(1.0);
     for layer in layers {
         let Some(node) = tree.get(layer.panel) else {
             continue;
@@ -50,7 +51,11 @@ pub(super) fn paint(
         if alpha > 0.0 {
             ctx.scene.quad(Quad {
                 rect: visible,
-                fill: Color::rgba(0.0, 0.0, 0.0, alpha),
+                fill: crate::theme::css_neutral_fill(
+                    Color::rgba(0.0, 0.0, 0.0, alpha),
+                    backdrop,
+                    ctx.blend_space,
+                ),
                 corner_radii: CornerRadii::all(0.0),
                 stroke: None,
             });

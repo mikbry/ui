@@ -101,6 +101,8 @@ pub(crate) mod combobox;
 #[cfg(not(target_arch = "wasm32"))]
 mod navigation_menu;
 #[cfg(not(target_arch = "wasm32"))]
+mod overlays;
+#[cfg(not(target_arch = "wasm32"))]
 mod sidebar;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab;
@@ -1954,6 +1956,7 @@ impl WgpuApp {
             );
             self.popovers.reconcile(core.borrow().tree());
         }
+        self.reconcile_overlays();
         // #473 review follow-up: a resize (or any other rebuild) can cross
         // an `sm:`/`md:` breakpoint and hide the currently-focused
         // `TextField` — directly, or via a `hidden sm:block` ancestor —
@@ -3345,7 +3348,10 @@ impl WgpuApp {
         self.scroll_areas
             .iter()
             .copied()
-            .filter(|(_, rect)| crate::types::rect_contains(*rect, cursor))
+            .filter(|(id, rect)| {
+                crate::types::rect_contains(*rect, cursor)
+                    && self.overlay_allows_scroll_at(*id, cursor)
+            })
             .min_by(|(_, a), (_, b)| {
                 (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
             })
@@ -3540,6 +3546,9 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
         for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
+            if !self.overlay_allows_scroll_at(scroll_id, cursor) {
+                continue;
+            }
             // #513 review round 8: `viewport` is the walk's *one*
             // computation of the border-inset content space
             // (`walker::apply_scroll_offsets`), published through
@@ -3831,6 +3840,7 @@ impl WgpuApp {
         };
         let core_ref = core.borrow();
         let tree = core_ref.tree();
+        let panel = mikui_core::components::overlay::modal_panel(tree);
         // #672 round 2: while an `AlertDialog` is open, Tab is trapped
         // to its own two buttons — a real modal dialog's focus never
         // reaches the rest of the page at all. Reusing this same
@@ -3838,9 +3848,14 @@ impl WgpuApp {
         // modal case means `apply_tab_press`'s existing wrap-at-both-
         // ends logic already cycles Cancel↔Action correctly for free,
         // with no second copy of that arithmetic to keep in sync.
-        if let Some(trigger_id) = mikui_core::components::alert_dialog::open_trigger_ids(tree)
-            .into_iter()
-            .next()
+        if let Some(trigger_id) = panel
+            .is_none()
+            .then(|| {
+                mikui_core::components::alert_dialog::open_trigger_ids(tree)
+                    .into_iter()
+                    .next()
+            })
+            .flatten()
         {
             if mikui_core::components::dialog::is_dialog(tree, trigger_id) {
                 return mikui_core::components::dialog::focus_stops(tree, trigger_id);
@@ -3883,7 +3898,12 @@ impl WgpuApp {
             if collection.is_some_and(|spec| spec.count == 0) {
                 return;
             }
-            if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
+            let interactive_view = matches!(node.kind, NodeKind::View(_))
+                && mikui_core::components::view_input::ViewInput::focus_target(tree, id)
+                    == Some(id);
+            if walked.contains(&id)
+                && (interactive_view || crate::walker::is_keyboard_focusable(node))
+            {
                 out.push(id);
             }
             if let Some(spec) = collection {
@@ -3919,11 +3939,16 @@ impl WgpuApp {
         let mut order = Vec::new();
         visit(
             tree,
-            self.sidebar_modal().unwrap_or_else(|| tree.root()),
+            panel
+                .or_else(|| self.sidebar_modal())
+                .unwrap_or_else(|| tree.root()),
             self.scene.viewport.width,
             &walked,
             &mut order,
         );
+        if order.is_empty() {
+            order.extend(panel.filter(|id| walked.contains(id)));
+        }
         order
     }
 
@@ -3983,6 +4008,12 @@ impl WgpuApp {
                 return true;
             }
             return self.close_popover();
+        }
+        if !self.has_open_alert_dialog()
+            && self.has_fixed_overlay()
+            && (self.close_focused_open_select() || self.dismiss_overlay(false))
+        {
+            return true;
         }
         if self.sidebar_modal().is_some() && !self.has_open_alert_dialog() {
             // Only a focused disclosure inside this drawer can consume its
@@ -4603,7 +4634,9 @@ impl WgpuApp {
         {
             return None;
         }
-        KeyboardActivation::is_actionable(tree, id, self.scene.viewport.width).then_some(id)
+        (self.overlay_allows(tree, id)
+            && KeyboardActivation::is_actionable(tree, id, self.scene.viewport.width))
+        .then_some(id)
     }
 
     /// Cancel on eligibility/kind/generation or focus loss observed by the
@@ -4672,10 +4705,13 @@ impl WgpuApp {
             let Some(action) = outcome else {
                 return armed_changed;
             };
+            let before = self.tree_identity();
             if let Some(action) = action {
                 self.fire_action_id(action);
             }
-            self.finish_button_activation(id);
+            if self.same_tree(&before) {
+                self.finish_button_activation(id);
+            }
             // A Toggle can mutate even without a handler or a visual arm
             // change (for example while the pointer holds the same target).
             true
@@ -4693,6 +4729,7 @@ impl WgpuApp {
         self.close_alert_dialog_if_button_is_its_own(id);
         self.activate_sidebar(id);
         self.activate_popover(id);
+        self.activate_overlay(id);
     }
 
     /// The identity of the current tree, to tell whether a handler replaced it.
@@ -4851,7 +4888,10 @@ impl WgpuApp {
         let mut areas = Vec::new();
         let mut id = id;
         while let Some(node) = tree.get(id) {
-            if matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == mikui_core::components::popover::TYPE_NAME)
+            if tree
+                .presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
+                .is_some()
+                || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == mikui_core::components::popover::TYPE_NAME)
             {
                 break;
             }
@@ -5347,10 +5387,12 @@ impl WgpuApp {
             let tree = core_ref.tree();
 
             if let Some(focused) = self.focused_node {
-                if matches!(
-                    tree.get(focused).map(|node| &node.kind),
-                    Some(NodeKind::ScrollArea(_))
-                ) {
+                if self.overlay_allows(tree, focused)
+                    && matches!(
+                        tree.get(focused).map(|node| &node.kind),
+                        Some(NodeKind::ScrollArea(_))
+                    )
+                {
                     if let Some(hit) = self.scroll_areas.iter().find(|&&(sid, _)| sid == focused) {
                         return Some(*hit);
                     }
@@ -5359,7 +5401,14 @@ impl WgpuApp {
 
             if let Some(mut id) = tree.focused_text_field() {
                 while let Some(node) = tree.get(id) {
-                    if matches!(node.kind, NodeKind::ScrollArea(_)) {
+                    if tree
+                        .presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
+                        .is_some()
+                    {
+                        break;
+                    }
+                    if matches!(node.kind, NodeKind::ScrollArea(_)) && self.overlay_allows(tree, id)
+                    {
                         if let Some(hit) = self.scroll_areas.iter().find(|&&(sid, _)| sid == id) {
                             return Some(*hit);
                         }
@@ -5372,6 +5421,51 @@ impl WgpuApp {
         }
         let cursor = self.pointer.cursor_logical(self.cursor_scale_factor())?;
         self.scroll_area_at(cursor)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_view_input_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
+        use mikui_core::components::view_input::{ViewEvent, ViewInput};
+        if self.alt_held || self.ctrl_held || self.cmd_held {
+            return false;
+        }
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowRight) => "ArrowRight",
+            PhysicalKey::Code(KeyCode::ArrowLeft) => "ArrowLeft",
+            PhysicalKey::Code(KeyCode::ArrowDown) => "ArrowDown",
+            PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
+            PhysicalKey::Code(KeyCode::Home) => "Home",
+            PhysicalKey::Code(KeyCode::End) => "End",
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !repeat => "Enter",
+            PhysicalKey::Code(KeyCode::Space) if !repeat => " ",
+            _ => return false,
+        };
+        let (Some(id), Some(core)) = (self.focused_node, &self.core) else {
+            return false;
+        };
+        let next = {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            if !self.overlay_allows(tree, id) || !ViewInput::interactive(tree, id) {
+                return false;
+            }
+            let Some(root) = ViewInput::owner(tree, id, false) else {
+                return false;
+            };
+            if !ViewInput::dispatch(
+                tree,
+                root,
+                ViewEvent::Key(id, key),
+                self.scene.viewport.width,
+            ) {
+                return false;
+            }
+            ViewInput::focus_target(tree, id)
+        };
+        if let Some(next) = next.filter(|&next| next != id) {
+            self.focus_tab_stop(next);
+        }
+        true
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -6137,6 +6231,9 @@ impl WgpuApp {
         if let Some(changed) = self.route_menubar_press(cursor) {
             return changed || needs_redraw;
         }
+        if let Some(changed) = self.overlay_outside_press(cursor) {
+            return changed || needs_redraw;
+        }
         if self.sidebar_outside(cursor) && self.popovers.top().is_none() {
             return self.close_sidebar_modal() || needs_redraw;
         }
@@ -6295,6 +6392,9 @@ impl WgpuApp {
             self.pointer.cancel();
             return self.update_armed_node();
         }
+        if !self.overlay_allows_point(cursor) {
+            return self.cancel_pending_gestures();
+        }
         if self.combobox_release(cursor) {
             return true;
         }
@@ -6403,6 +6503,7 @@ impl WgpuApp {
             .then(|| self.trigger_of_menu_item(click.node))
             .flatten()
             .map(|trigger| (trigger, self.tree_identity()));
+        let before = self.tree_identity();
         let fired = self.open_combobox(click.node)
             || self.activate_navigation_control(click.node)
             || self.fire_action(click, cursor);
@@ -6420,6 +6521,7 @@ impl WgpuApp {
         let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
         let sidebar_toggled = self.activate_sidebar(click.node);
         let popover_toggled = self.activate_popover(click.node);
+        let overlay_changed = self.same_tree(&before) && self.activate_overlay(click.node);
         // The click already closed the menu above, before this item's action
         // ran. Like Enter and a native Press, it hands focus back to the trigger.
         let menu_focus_restored = match menu_trigger {
@@ -6439,6 +6541,7 @@ impl WgpuApp {
             || disclosure_toggled
             || sidebar_toggled
             || popover_toggled
+            || overlay_changed
             || menu_focus_restored
     }
 
@@ -8455,6 +8558,7 @@ impl ApplicationHandler for WgpuApp {
                             event.text.as_deref(),
                         )
                         || (!is_synthetic && self.apply_slider_key(event.physical_key))
+                        || self.apply_focused_view_input_key(event.physical_key, event.repeat)
                         || self.apply_custom_control_key_down(event.physical_key, event.repeat)
                         || self.apply_key_to_scroll_area(event.physical_key);
                     if changed {

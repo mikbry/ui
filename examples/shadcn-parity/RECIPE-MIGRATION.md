@@ -11,6 +11,7 @@ This inventory tracks the published baseline `8788c78a1` and the Drawer incremen
 | `examples/shadcn-parity/src/viewer_{badge,bubble,card,checkbox,code_block,combobox,data_table}.rs` | Direct builder calls and the local Combobox `nova()` helper | Select the pinned recipe through Kit. Retain the actual upstream style per example. |
 | `crates/graphics/src/{bridge,walker}.rs`, `crates/web/src/{measure,render}.rs` | Read branded props for measurement or rendering | Supply typed element geometry and paint. Keep measurement consistent with drawing and hit testing. |
 | `crates/web/src/render.rs`, `crates/graphics/src/walker.rs` | Both call Badge and Button recipes. DOM also calls Accordion and Alert recipes. | Resolve component recipes before rendering. Keep generic element presentation and platform behavior in each host. |
+| `crates/layout/src/flex.rs`, `crates/graphics/src/walker/conversation.rs` | Read `bubble-rhea` for reaction placement and `bubble-rhea-content` for paint | Move offsets and fill choices to the Bubble recipe and expose positioning and paint as generic element values. |
 
 ## Ownership and regression checks
 

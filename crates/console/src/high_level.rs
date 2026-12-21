@@ -35,6 +35,7 @@ use crate::terminal_text::{clip_to_columns, cluster_width, column_width, graphem
 mod combobox;
 mod context_menu;
 mod menubar;
+mod overlay;
 mod popover;
 #[cfg(test)]
 mod retained_tests;
@@ -520,6 +521,7 @@ impl Mikui {
                     KeyCode::BackTab => {
                         self.app.focus_prev_scroll_area(&self.scroll_area_ids);
                     }
+                    KeyCode::Esc if self.dismiss_surface() => {}
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
                 },
@@ -773,8 +775,14 @@ impl Mikui {
         let Some(action_id) = selectable.on_activate() else {
             return;
         };
+        let button = match selectable {
+            Selectable::Button(button) => Some(button.node),
+            _ => None,
+        };
         self.fire_action(action_id);
-        self.build_layout();
+        if !button.is_some_and(|id| self.activate_surface(id)) {
+            self.build_layout();
+        }
     }
 
     fn fire_action(&mut self, action_id: mikui_runtime::ActionId) {
@@ -1546,9 +1554,13 @@ impl Mikui {
         let selected_identity = previously_selected.map(Selectable::id);
         let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
+        let bounds = self.surface_bounds();
+        mikui_core::components::overlay::reconcile(self.core.tree_mut(), bounds);
+        let modal = mikui_core::components::overlay::modal_panel(self.core.tree()).is_some();
         let cached = self
             .retained_layout
             .as_mut()
+            .filter(|_| !modal)
             .and_then(|cache| cache.build(self.core.tree(), (width, height)));
         let retained_rows = cached.is_some();
         let (mut layout, mut selectables, stats) = cached.unwrap_or_else(|| {

@@ -4372,13 +4372,20 @@ fn render_view(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
-    if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(node.id) {
+    let surface = tree.presentation::<mikui_style::element::Surface>(node.id);
+    if let Some(surface) = surface {
+        let fill = preformatted::color(surface.fill, ctx.theme);
         ctx.scene.quad(Quad {
             rect,
-            fill: preformatted::color(surface.fill, ctx.theme),
+            fill: crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space),
             corner_radii: CornerRadii::all(surface.radius),
             stroke: surface.stroke.map(|(color, width)| crate::types::Stroke {
-                color: preformatted::color(color, ctx.theme),
+                color: crate::theme::stroke_for_blend_space(
+                    preformatted::color(color, ctx.theme),
+                    fill,
+                    ctx.current_background,
+                    ctx.blend_space,
+                ),
                 width,
             }),
         });
@@ -4530,6 +4537,17 @@ fn render_view(
         conversation::finish_attachment_group(ctx, node, rect, first_hit);
     }
     walked?;
+
+    if ctx.focused_node == Some(node.id)
+        && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
+    {
+        emit_inset_focus_ring(
+            ctx.scene,
+            rect,
+            surface.map_or(0.0, |surface| surface.radius),
+            ctx.theme.tokens.primary_ring,
+        );
+    }
 
     ctx.current_foreground = saved_foreground;
     ctx.current_background = saved_background;
@@ -7525,6 +7543,62 @@ mod tests {
     }
 
     #[test]
+    fn interactive_view_focus_ring_is_independent_of_selection() {
+        use mikui_core::components::RadioCards;
+
+        let core = CoreMikui::new().child(
+            RadioCards::new("Delivery")
+                .option("Standard", "Two days")
+                .option("Express", "Tomorrow"),
+        );
+        let tree = core.tree();
+        let radio = tree.get(tree.root()).unwrap().children[0];
+        let first = tree.get(radio).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let walk = |focused_node| {
+            walk_app_tree(
+                tree,
+                &registry,
+                &WalkOptions {
+                    viewport: Size::new(480.0, 340.0),
+                    theme: WgpuTheme::default(),
+                    text_system: &text_system,
+                    slug_font_id: None,
+                    slug_font_id_bold: None,
+                    slug_font_id_medium: None,
+                    caret_visible: true,
+                    focus_ring_fade_delta: 1.0,
+                    scroll_offsets: &HashMap::new(),
+                    hovered_node: None,
+                    armed_node: None,
+                    focused_node,
+                    root_backdrop: None,
+                    blend_space: BlendSpace::Linear,
+                },
+            )
+            .unwrap()
+        };
+        let blurred = walk(None);
+        let focused = walk(Some(first));
+        let rect = focused
+            .layouts
+            .iter()
+            .find(|frame| frame.node == first)
+            .unwrap()
+            .rect;
+        let ring_count = |out: &WalkOutput| {
+            out.scene.primitives.iter().filter(|primitive| {
+            matches!(primitive, Primitive::Quad(quad) if quad.rect == rect.expand(-2.0)
+                && quad.fill == Color::TRANSPARENT
+                && quad.stroke.is_some_and(|stroke| stroke.color == WgpuTheme::default().tokens.primary_ring))
+        }).count()
+        };
+        assert_eq!(ring_count(&blurred), 0);
+        assert_eq!(ring_count(&focused), 1);
+    }
+
+    #[test]
     fn element_geometry_full_width_button_paints_and_hits_the_expanded_box() {
         use mikui_runtime::view_geometry::ViewGeometry;
 
@@ -7706,8 +7780,13 @@ mod tests {
             assert_eq!(close_hit.clip_rect, Some(rect));
             assert!(close_hit.rounded_clip.is_some());
             assert_eq!(open.hit_tests.iter().any(|hit| hit.node == outside), !modal);
+            let dim = crate::theme::css_neutral_fill(
+                Color::rgba(0., 0., 0., layer.backdrop_alpha),
+                seed_ambient_background(&options.theme, options.root_backdrop),
+                options.blend_space,
+            );
             assert_eq!(open.scene.primitives.iter().filter(|primitive| {
-                matches!(primitive, Primitive::Quad(quad) if quad.rect == visible && quad.fill.a == layer.backdrop_alpha)
+                matches!(primitive, Primitive::Quad(quad) if quad.rect == visible && quad.fill == dim)
             }).count(), usize::from(modal));
         }
     }

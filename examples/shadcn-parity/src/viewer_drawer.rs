@@ -180,33 +180,50 @@ fn dialog() -> Drawer {
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 pub(super) fn inspect(canvas: &mikui_web::canvas::CanvasHandle) -> String {
     use mikui_core::components::overlay::{self, Bounds};
-    use mikui_runtime::NodeKind;
+    use mikui_core::components::view_input::ViewInput;
+    use mikui_runtime::{view_geometry::ElementAttributes, NodeKind};
     use serde_json::json;
+
     let [x, y, width, height] = canvas.debug_overlay_viewport();
-    canvas.inspect(|tree,layouts|{
-        let viewport=Bounds{x,y,width,height};
-        let layers=overlay::layers(tree,viewport);
-        let controls=layouts.iter().filter_map(|layout|{
-            let node=tree.get(layout.node)?;
-            let name=match &node.kind {
-                NodeKind::Button(props)=>props.label.clone(),
-                NodeKind::TextField(props)=>props.value.clone(),
-                NodeKind::View(_) if mikui_core::components::view_input::ViewInput::interactive(tree,node.id) => {
-                    let attributes=tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(node.id)?;
-                    attributes.0.iter().find(|(k,_)|*k=="aria-label")?.1.clone()
-                },
-                _=>return None,
-            };
-            let rect=layout.rect;
-            let layer=layers.iter().rposition(|l|overlay::contains(tree,l.panel,node.id));
-            let selected=mikui_core::components::view_input::ViewInput::focus_target(tree,node.id)==Some(node.id);
-            Some(json!({"name":name,"selected":selected,"layer":layer,"x":rect.origin.x+rect.size.width/2.,"y":rect.origin.y+rect.size.height/2.,"height":rect.size.height}))
+    canvas.inspect(|tree, layouts| {
+        let viewport = Bounds {
+            x,
+            y,
+            width,
+            height,
+        };
+        let layers = overlay::layers(tree, viewport);
+        let controls = layouts
+            .iter()
+            .filter_map(|layout| {
+                let node = tree.get(layout.node)?;
+                let name = match &node.kind {
+                    NodeKind::Button(props) => &props.label,
+                    NodeKind::TextField(props) => &props.value,
+                    NodeKind::View(_) if ViewInput::interactive(tree, node.id) => {
+                        let attributes = tree.presentation::<ElementAttributes>(node.id)?;
+                        &attributes.0.iter().find(|(key, _)| *key == "aria-label")?.1
+                    }
+                    _ => return None,
+                };
+                let rect = layout.rect;
+                let layer = layers
+                    .iter()
+                    .rposition(|l| overlay::contains(tree, l.panel, node.id));
+                let selected = ViewInput::focus_target(tree, node.id) == Some(node.id);
+                Some(json!({
+                    "name": name, "selected": selected, "layer": layer,
+                    "x": rect.origin.x + rect.size.width / 2.,
+                    "y": rect.origin.y + rect.size.height / 2.,
+                    "height": rect.size.height,
+                }))
+            })
+            .collect::<Vec<_>>();
+        let surfaces = layers.iter().map(|layer| {
+            let r = layer.rect;
+            json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "modal": layer.modal})
         }).collect::<Vec<_>>();
-        let surfaces=layers.iter().map(|l|{
-            let r=l.rect;
-            json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height,"modal":l.modal})
-        }).collect::<Vec<_>>();
-        json!({"controls":controls,"layers":surfaces}).to_string()
+        json!({"controls": controls, "layers": surfaces}).to_string()
     })
 }
 

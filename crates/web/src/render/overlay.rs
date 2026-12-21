@@ -42,10 +42,25 @@ pub(super) fn capture(
     owner: &Rc<RefCell<AppTree>>,
     render: impl FnOnce() -> Result<Element, JsValue>,
 ) -> Result<Element, JsValue> {
-    let parts: Vec<_> = tree
-        .nodes()
-        .filter_map(|node| overlay::parts(tree, node.id))
-        .collect();
+    capture_subtree(tree, owner, tree.root(), render)
+}
+
+/// A windowed row gets the same projection as an ordinary mount. Scan only
+/// its subtree and keep the projection inside the row's listener capture.
+pub(super) fn capture_subtree(
+    tree: &AppTree,
+    owner: &Rc<RefCell<AppTree>>,
+    root: NodeId,
+    render: impl FnOnce() -> Result<Element, JsValue>,
+) -> Result<Element, JsValue> {
+    let mut parts = Vec::new();
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        if let Some(node) = tree.get(id) {
+            parts.extend(overlay::parts(tree, id));
+            pending.extend(&node.children);
+        }
+    }
     if parts.is_empty() {
         return render();
     }
@@ -85,7 +100,7 @@ fn overlay_style(document: &Document) -> Result<Element, JsValue> {
         ":where(dialog[data-mikui-floating-view]){",
         "position:fixed;inset:auto;margin:0;padding:0;border:0;",
         "box-sizing:border-box;min-width:0;min-height:0;max-width:none;max-height:none;",
-        "background:var(--background,Canvas);color:var(--foreground,CanvasText);",
+        "background:var(--popover,var(--card,var(--background,Canvas)));color:var(--popover-foreground,var(--card-foreground,var(--foreground,CanvasText)));",
         "overflow:auto;overscroll-behavior:contain;",
         "}",
         ":where(dialog[data-mikui-floating-view])::backdrop{",
@@ -316,12 +331,16 @@ impl Mount {
             )?;
         }
 
-        mount.router.mounts.borrow_mut().push(Rc::downgrade(&mount));
+        {
+            let mut mounts = mount.router.mounts.borrow_mut();
+            mounts.retain(|entry| entry.strong_count() > 0);
+            mounts.push(Rc::downgrade(&mount));
+        }
         if let Some(window) = document.default_view() {
             let weak = Rc::downgrade(&mount);
             let initialize = Closure::once_into_js(move || {
                 if let Some(mount) = weak.upgrade() {
-                    log_error(mount.refresh(true));
+                    log_error(mount.router.refresh_owner(&mount.owner, true));
                 }
             });
             window.request_animation_frame(initialize.unchecked_ref())?;
@@ -362,8 +381,8 @@ impl Mount {
             overlay::activate(&mut tree, control, viewport(&self.router.document))
         });
         if let Some(target) = target {
-            self.refresh(false)?;
-            self.focus(target);
+            self.router.refresh_owner(&self.owner, false)?;
+            self.router.focus(&self.owner, target);
         }
         Ok(())
     }
@@ -375,9 +394,9 @@ impl Mount {
             .ok()
             .and_then(|mut tree| overlay::dismiss(&mut tree, outside));
         if let Some(next) = next {
-            self.refresh(false)?;
+            self.router.refresh_owner(&self.owner, false)?;
             if restore {
-                self.focus(next);
+                self.router.focus(&self.owner, next);
             }
         }
         Ok(())
@@ -388,8 +407,8 @@ impl Mount {
             overlay::swipe(&mut tree, dx, dy, viewport(&self.router.document))
         });
         if let Some(next) = next {
-            self.refresh(false)?;
-            self.focus(next);
+            self.router.refresh_owner(&self.owner, false)?;
+            self.router.focus(&self.owner, next);
         }
         Ok(next.is_some())
     }
@@ -410,16 +429,16 @@ impl Mount {
         }
     }
 
-    fn refresh(self: &Rc<Self>, initialize: bool) -> Result<(), JsValue> {
+    fn refresh(self: &Rc<Self>, desired: &[Layer], initialize: bool) -> Result<(), JsValue> {
         if !self.root.is_connected() || self.projecting.replace(true) {
             return Ok(());
         }
-        let result = self.project(initialize);
+        let result = self.project(desired, initialize);
         self.projecting.set(false);
         result
     }
 
-    fn project(self: &Rc<Self>, initialize: bool) -> Result<(), JsValue> {
+    fn project(self: &Rc<Self>, desired: &[Layer], initialize: bool) -> Result<(), JsValue> {
         if self.shadow_style.borrow().is_none() {
             if let Ok(shadow) = self.root.get_root_node().dyn_into::<web_sys::ShadowRoot>() {
                 let style = overlay_style(&self.router.document)?;
@@ -427,15 +446,15 @@ impl Mount {
                 self.shadow_style.replace(Some(style));
             }
         }
-        let mut desired = match self.owner.try_borrow() {
-            Ok(tree) => overlay::layers(&tree, viewport(&self.router.document)),
-            Err(_) => return Ok(()),
-        };
-        desired.retain(|layer| {
-            self.panels
-                .get(&layer.panel)
-                .is_some_and(|p| p.element.is_connected())
-        });
+        let desired: Vec<_> = desired
+            .iter()
+            .copied()
+            .filter(|layer| {
+                self.panels
+                    .get(&layer.panel)
+                    .is_some_and(|p| p.element.is_connected())
+            })
+            .collect();
         let previous = self.shown.borrow().clone();
         for &id in previous.iter().rev() {
             if !desired.iter().any(|layer| layer.panel == id) {
@@ -470,6 +489,11 @@ impl Drop for Mount {
     fn drop(&mut self) {
         for id in self.shown.get_mut().iter().rev() {
             let _ = self.panels[id].hide();
+        }
+        if !self.shown.get_mut().is_empty() {
+            if let Ok(mut tree) = self.owner.try_borrow_mut() {
+                overlay::reconcile(&mut tree, viewport(&self.router.document));
+            }
         }
         if let Some(style) = self.shadow_style.get_mut().take() {
             style.remove();
@@ -661,6 +685,75 @@ impl Router {
             .retain(|entry| entry.layer.panel != id || !entry.mount.ptr_eq(&Rc::downgrade(mount)));
     }
 
+    fn focus(&self, owner: &Rc<RefCell<AppTree>>, target: NodeId) {
+        let mount = self
+            .mounts
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|mount| {
+                Rc::ptr_eq(&mount.owner, owner)
+                    && mount
+                        .elements
+                        .get(&target)
+                        .is_some_and(|element| element.is_connected())
+            });
+        if let Some(mount) = mount {
+            mount.focus(target);
+        }
+    }
+
+    fn refresh_owner(&self, owner: &Rc<RefCell<AppTree>>, initialize: bool) -> Result<(), JsValue> {
+        let old_modal = self
+            .top_matching(|layer| layer.modal)
+            .filter(|(mount, _)| Rc::ptr_eq(&mount.owner, owner));
+        let (reconciled, desired) = match owner.try_borrow_mut() {
+            Ok(mut tree) => {
+                let viewport = viewport(&self.document);
+                (
+                    overlay::reconcile(&mut tree, viewport),
+                    overlay::layers(&tree, viewport),
+                )
+            }
+            Err(_) => return Ok(()),
+        };
+        let mounts: Vec<_> = self
+            .mounts
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|mount| Rc::ptr_eq(&mount.owner, owner))
+            .collect();
+        // Nested layers can be rendered by a different row than their owner
+        // panel. Reproject all parts of this tree on each Core transition.
+        for mount in &mounts {
+            mount.refresh(&desired, initialize)?;
+        }
+        if let Some((old_mount, layer)) = old_modal.filter(|_| reconciled) {
+            if !self.is_shown(&old_mount, layer.panel) {
+                if let Some((new_mount, new_layer)) = self.top_matching(|layer| layer.modal) {
+                    new_mount.focus(new_layer.focus.unwrap_or(new_layer.panel));
+                } else if let Some(trigger) = old_mount
+                    .panels
+                    .get(&layer.panel)
+                    .map(|p| &p.trigger)
+                    .filter(|e| focusable(e))
+                {
+                    trigger.focus()?;
+                } else {
+                    let root = old_mount
+                        .root
+                        .closest(&format!("[{}]", super::ROOT_MARKER_ATTR))?
+                        .unwrap_or_else(|| old_mount.root.clone());
+                    if let Some(target) = tab_stops(&root).first() {
+                        target.focus()?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn refresh(&self) {
         let mounts: Vec<_> = self
             .mounts
@@ -671,9 +764,10 @@ impl Router {
         self.mounts
             .borrow_mut()
             .retain(|mount| mount.strong_count() > 0);
+        let mut refreshed = std::collections::HashSet::new();
         for mount in mounts {
-            if !mount.shown.borrow().is_empty() {
-                log_error(mount.refresh(false));
+            if !mount.shown.borrow().is_empty() && refreshed.insert(Rc::as_ptr(&mount.owner)) {
+                log_error(self.refresh_owner(&mount.owner, false));
             }
         }
     }

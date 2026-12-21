@@ -31,7 +31,7 @@ Sol's independent reviews requested changes. Regression tests cover the followin
 - Code Block reserves room for actions on narrow screens. Only swipe surfaces suppress browser text selection.
 - Data Table counts preselected rows across pages. Collapsible preserves live classes and gives caller backgrounds precedence.
 
-Review the new head independently before approval. Continue testing tree edits through each host. The last review reproduced the removed-slide issue on native Graphics.
+The sixth review approved the focused Carousel child-list fix at `8788c78a1`. The seventh review requested changes on Drawer at `f883fb35d`. Regression tests now exercise hidden modal cleanup, native and console activation, touch scrolling and drag ownership, windowed DOM row lifetimes and WebGPU focus rings. Continue testing live tree edits and request a full review before approval.
 
 Carousel, Code Block and Data Table now keep their models in core. Generic browser adapters forward control, swipe, resize and timer events to bindings in core. Code Block uses an in-flow header for untitled actions. Clipboard and download commands are connected in the browser. Native and console command support needs separate verification. The runtime still retains opaque bindings for the lifetime of a node. Their concrete types and transitions belong in core. Continue checking other components for direct renderer decisions before moving on. Audit the existing custom disclosure trigger and renderer-specific Calendar, Combobox and Command paths against ADR 0018.
 
@@ -41,13 +41,19 @@ The 25 pages from Accordion through Drawer have 201 row descriptors. The pin sti
 
 - Chrome interaction checks have run on Accordion, Alert Dialog, Attachment, Avatar, Breadcrumb, Bubble, Button, Calendar, Card, Carousel, Chart, Checkbox, Code Block, Collapsible, Combobox, Command, Context Menu, Data Table, Date Picker, Dialog, Direction and Drawer. Static checks in the viewer cover Alert, Badge and Aspect Ratio. Recheck all after changes to shared components.
 - After `8788c78a1`, Drawer adds demo, sides, swipe-handle, nested, non-modal, snap-points and dialog. Chrome exercised all seven rows in all three panes, including delivery choice by pointer and keyboard, focus return, four nested layers, outside interaction, Escape and reopening after resize. The DOM and WebGPU checks also drag between snap points. Top placement has a Core test. The pinned side example opens on the left.
-- Drawer still differs in backdrop blur and opacity, badge and type metrics, intrinsic height, nested animation and swipe physics. The responsive profile uses a centered surface on desktop and a local save action. Check the reference form submission, close affordance and focus behavior separately. Native and console overlay behavior remains unverified.
+- Drawer still differs in backdrop blur and opacity, badge and type metrics, intrinsic height, nested animation and swipe physics. The responsive profile uses a centered surface on desktop and a local save action. Check the reference form submission, close affordance and focus behavior separately. Native Graphics and console tests cover opening, confinement, callback delivery and dismissal. Manual native and terminal interaction checks remain open.
 - The next pages are Dropdown Menu, Empty, Field, Hover Card and Input. Follow the remaining order in the pinned inventory.
 - Attachment uses a browser-hosted dialog in the canvas pane. Verify touch dragging and loading shimmer. Bubble uses a monochrome emoji fallback. Calendar uses editable text for time on canvas and its outer border is missing. Carousel snaps without Embla easing.
 - Code Block uses Rust tokenization instead of the reference's Shiki grammars. Check token colors, title icons, copied feedback, wrapped lines, code selection, horizontal scrolling, and the complete multi-block streaming and Markdown replay sequences. Preserve offline operation.
 - Command uses substring matching. Compare fuzzy ranking against cmdk. Command dialogs and Date Picker calendars use the browser host over canvas. Date Picker supports common civil dates and phrases, with an editable text time field in WebGPU. Compare to the full chrono-node grammar.
 - Check time and date parsing, modal focus and dismissal, popover clipping, and direction changes through actual inputs. Review Data Table on narrow screens including keyboard horizontal scrolling, cell widths, column selection and row menus.
 - Before marking a page complete, ensure examples contain no CSS or coordinates added solely to imitate the reference. Put behavior and styling into production components, themes, and renderers. Only shared comparison geometry belongs in the viewer.
+
+## Drawer validation
+
+- All 25 documented pages loaded in all three panes and the browser interaction runner completed. The expanded Drawer test also covers restoring the blue accent through dark and light changes, scrolling the delivery list with touch on a short viewport and dragging from Close without changing the snap position.
+- Core tests cover four edges, overlay visibility, nested focus, choice retention and snapping. Web tests cover late row mounts, eviction, listener disposal and fallback focus. The WebGPU smoke suite and the live Checkbox and Text Field suites passed locally.
+- The standalone computed-style gate still fails locally on 12 scrollbar comparisons. The native scrollbar leaves 307 px for the row against 318 px in the reference. The saved baseline reported the same differences. The existing allowlist covers a 308 px row. Keep the gate and allowance unchanged.
 
 ## Adding a page
 

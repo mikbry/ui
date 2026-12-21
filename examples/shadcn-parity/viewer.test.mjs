@@ -150,3 +150,28 @@ test('example sources separate headless transitions from style recipes and runti
     assert.doesNotMatch(read(file), /\b(?:carousel|code_block|data_table|CarouselState|CodeContent|TableBinding|ButtonMetrics|AlertPalette|BadgePalette)\b/, file);
   }
 });
+
+test('Drawer sources include the active recipes and keep presentation out of the samples', () => {
+  const { sources, examples } = collectSources();
+  const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const sample = read('examples/shadcn-parity/src/viewer_drawer.rs').split('#[cfg(')[0];
+  assert.doesNotMatch(sample, /\.(?:class|nova|rhea|recipe|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-drawer-rows.json')) {
+    const {rust, ref} = examples['drawer/' + id];
+    const code = key => sources[key].code;
+    assert.match(code(rust['DOM theme selection']), /data-mikui-accent/);
+    assert.match(code(rust['WebGPU accent']), /button_default_idle_fill/);
+    assert.match(code(rust['Overlay behavior']), /fn reconcile\(/);
+    assert.match(sources[ref.Component].path, /ui\/rhea\/drawer\.tsx$/);
+    if (id === 'demo') assert.match(code(ref.Options), /RadioGroupItem/);
+    if (id === 'dialog') assert.match(code(ref.Dialog), /DialogContent/);
+  }
+  for (const file of ['web/src/render/overlay.rs', 'web/src/canvas/overlay.rs',
+    'graphics/src/walker/fixed_layers.rs', 'runtime/src/view_geometry.rs', 'layout/src/flex.rs']) {
+    const production = read('crates/' + file).split('#[cfg(test)]')[0];
+    // The existing Bubble reaction positioning is listed in RECIPE-MIGRATION.
+    const current = file === 'layout/src/flex.rs'
+      ? production.replace('class_has_token(node, "bubble-rhea")', '') : production;
+    assert.doesNotMatch(current, /\b(?:Drawer|drawer|RadioCards|radio_cards|nova|rhea)\b/, file);
+  }
+});

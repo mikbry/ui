@@ -1,11 +1,11 @@
 //! Browser input for the core overlay stack. Panel geometry and transitions
 //! come from core. This adapter keeps DOM pointer ownership and focus.
 
-use super::{sync_text_field_focus_for_tab, CanvasApp};
+use super::{focus_order, sync_text_field_focus_for_tab, CanvasApp};
 use mikui_core::components::overlay::{self, Bounds, Layer};
 use mikui_graphics::types::{rect_contains_rounded, CornerRadii};
-use mikui_graphics::{hit_test, Point, Rect, Size};
-use mikui_runtime::{AppTree, NodeId};
+use mikui_graphics::{hit_test, HitTestEntry, Point, Rect, ScrollState, Size};
+use mikui_runtime::{tree_access_semantics, AccessRole, AppTree, NodeId, NodeKind};
 use wasm_bindgen::{closure::Closure, JsCast};
 
 #[derive(Default)]
@@ -15,6 +15,7 @@ pub(super) struct Input {
     gesture: Option<Gesture>,
     escape_held: bool,
     touch_action: Option<(String, String)>,
+    restore_trigger: Option<NodeId>,
 }
 
 struct Gesture {
@@ -25,6 +26,78 @@ struct Gesture {
 enum Press {
     Backdrop,
     Swipe { root: NodeId, start: Point },
+    Scroll(TouchScroll),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanAxis {
+    Pending,
+    Vertical,
+    Other,
+}
+
+struct TouchScroll {
+    layer: NodeId,
+    area: NodeId,
+    start: Point,
+    offset: f32,
+    axis: PanAxis,
+}
+
+impl TouchScroll {
+    /// Resolve intent once, after a small CSS-pixel slop. Keep the original
+    /// offset so resizes and clamping cannot accumulate rounding errors.
+    fn offset_at(&mut self, point: Point) -> Option<f32> {
+        const TOUCH_SLOP: f32 = 6.0;
+        let dx = point.x - self.start.x;
+        let dy = point.y - self.start.y;
+        if self.axis == PanAxis::Pending && dx.hypot(dy) >= TOUCH_SLOP {
+            self.axis = if dy.abs() > dx.abs() {
+                PanAxis::Vertical
+            } else {
+                PanAxis::Other
+            };
+        }
+        (self.axis == PanAxis::Vertical).then_some(self.offset - dy)
+    }
+}
+
+/// Keep native control ownership even when the hit is a disabled blocker.
+fn press_hit(hits: &[HitTestEntry], point: Point) -> Option<&HitTestEntry> {
+    hits.iter().rev().find(|hit| {
+        if hit.disabled {
+            let active = HitTestEntry {
+                disabled: false,
+                ..(*hit).clone()
+            };
+            hit_test(std::slice::from_ref(&active), point).is_some()
+        } else {
+            hit_test(std::slice::from_ref(hit), point).is_some()
+        }
+    })
+}
+
+fn press_role(tree: &AppTree, hit: Option<&HitTestEntry>) -> (bool, bool) {
+    let Some(hit) = hit else {
+        return (false, false);
+    };
+    let Some(node) = tree.get(hit.node) else {
+        return (false, false);
+    };
+    let semantics = tree_access_semantics(tree, node);
+    let direct = matches!(
+        semantics.role,
+        AccessRole::TextField | AccessRole::Textarea | AccessRole::Slider
+    );
+    let control = direct
+        || hit.disabled
+        || hit.action.is_some()
+        || matches!(node.kind, NodeKind::Button(_))
+        || mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
+        || crate::canvas::links::control_link(tree, node.id).is_some()
+        || (!matches!(semantics.role, AccessRole::ScrollView)
+            && (semantics.focusable || !semantics.actions.is_empty()));
+    (control, direct)
 }
 
 fn bounds(rect: Rect) -> Bounds {
@@ -48,6 +121,62 @@ fn contains_point(layer: Layer, point: Point) -> bool {
 }
 
 impl Input {
+    /// Reconcile the DOM gesture against the core stack snapshot. Keep
+    /// consuming a disappearing layer's held press until its real release.
+    fn set_layers(
+        &mut self,
+        tree: &AppTree,
+        layers: Vec<Layer>,
+        focused: Option<NodeId>,
+        width: f32,
+    ) -> bool {
+        if let Some(removed) = self
+            .layers
+            .iter()
+            .rev()
+            .find(|old| !layers.iter().any(|layer| layer.root == old.root))
+        {
+            let focus_lost = focused.is_none_or(|id| {
+                tree.get(id).is_none()
+                    || tree.is_hidden_at_viewport(id, width)
+                    || overlay::contains(tree, removed.panel, id)
+            });
+            if focus_lost {
+                self.restore_trigger = Some(removed.trigger);
+            }
+        }
+        let interrupted = self.gesture.as_mut().is_some_and(|gesture| {
+            let owner = match &gesture.press {
+                Press::Backdrop => None,
+                Press::Swipe { root, .. } => Some(*root),
+                Press::Scroll(pan) => Some(pan.layer),
+            };
+            if owner.is_some_and(|root| !layers.iter().any(|layer| layer.root == root)) {
+                gesture.press = Press::Backdrop;
+                true
+            } else {
+                false
+            }
+        });
+        self.layers = layers;
+        interrupted
+    }
+
+    fn restore_target(
+        &mut self,
+        tree: &AppTree,
+        layouts: &[mikui_graphics::NodeLayout],
+        focused: Option<NodeId>,
+    ) -> Option<NodeId> {
+        let trigger = self.restore_trigger.take()?;
+        let order = focus_order(tree, layouts);
+        [Some(trigger), focused]
+            .into_iter()
+            .flatten()
+            .find(|id| order.contains(id) && self.permits_node(tree, *id))
+            .or_else(|| order.into_iter().find(|&id| self.permits_node(tree, id)))
+    }
+
     pub(super) fn top(&self) -> Option<Layer> {
         self.layers.last().copied()
     }
@@ -140,27 +269,35 @@ impl CanvasApp {
             Point::new(0.0, 0.0),
             Size::new(self.logical_size.0, self.logical_size.1),
         );
+        overlay::reconcile(self.core.tree_mut(), bounds(full));
         let mut layers = overlay::layers(self.core.tree(), bounds(full));
         let visible = (!layers.is_empty()).then(|| self.visible_viewport());
         if let Some(viewport) = visible.filter(|&viewport| viewport != full) {
             layers = overlay::layers(self.core.tree(), bounds(viewport));
         }
-        self.overlay.layers = layers;
+
+        if self
+            .overlay
+            .set_layers(self.core.tree(), layers, self.focused_node, full.size.width)
+        {
+            self.pointer.cancel();
+        }
         self.overlay.viewport = visible;
         self.project_overlay_touch_action();
         visible
     }
 
     fn project_overlay_touch_action(&mut self) {
-        let swipe = self
-            .overlay
-            .top()
-            .is_some_and(|layer| layer.swipe.is_some());
-        if swipe == self.overlay.touch_action.is_some() {
+        let owns_touch = self.overlay.modal().is_some()
+            || self
+                .overlay
+                .top()
+                .is_some_and(|layer| layer.swipe.is_some());
+        if owns_touch == self.overlay.touch_action.is_some() {
             return;
         }
         let style = self.canvas.style();
-        if swipe {
+        if owns_touch {
             let value = style.get_property_value("touch-action").unwrap_or_default();
             let priority = style.get_property_priority("touch-action");
             if style.set_property("touch-action", "none").is_ok() {
@@ -254,6 +391,17 @@ impl CanvasApp {
         }
     }
 
+    pub(super) fn restore_focus_after_overlay_reconcile(&mut self) -> bool {
+        let target =
+            self.overlay
+                .restore_target(self.core.tree(), &self.layouts, self.focused_node);
+        if let Some(target) = target.filter(|&id| Some(id) != self.focused_node) {
+            self.focus_overlay_target(target);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn activate_overlay(&mut self, control: NodeId) -> bool {
         if !self.overlay_node_allowed(control)
             || (self.overlay.top().is_none() && !overlay::is_trigger(self.core.tree(), control))
@@ -301,34 +449,116 @@ impl CanvasApp {
         blocked
     }
 
-    pub(super) fn begin_overlay_swipe(&mut self, point: Point, pointer: i32) {
-        let Some(layer) = self
-            .overlay
-            .top()
-            .filter(|&layer| layer.swipe.is_some() && contains_point(layer, point))
-        else {
+    pub(super) fn begin_overlay_gesture(&mut self, point: Point, pointer: i32, touch: bool) {
+        let Some(index) = self.overlay.at(point) else {
             return;
         };
-        self.overlay.gesture = Some(Gesture {
-            pointer,
-            press: Press::Swipe {
+        let layer = self.overlay.layers[index];
+        let (control, direct) = press_role(self.core.tree(), press_hit(&self.hit_tests, point));
+        if direct {
+            return;
+        }
+        let scroll = self.overlay_scroll_area_at(point);
+        let press = if let Some(area) = scroll.filter(|_| touch) {
+            Press::Scroll(TouchScroll {
+                layer: layer.root,
+                area,
+                start: point,
+                offset: self.scroll_offsets.get(&area).copied().unwrap_or_default(),
+                axis: PanAxis::Pending,
+            })
+        } else if scroll.is_none()
+            && !control
+            && self.swipe_start.is_none()
+            && self
+                .overlay
+                .top()
+                .is_some_and(|top| top.root == layer.root && top.swipe.is_some())
+        {
+            Press::Swipe {
                 root: layer.root,
                 start: point,
-            },
-        });
+            }
+        } else {
+            return;
+        };
+        self.overlay.gesture = Some(Gesture { pointer, press });
         let _ = self.canvas.set_pointer_capture(pointer);
     }
 
-    pub(super) fn end_overlay_swipe(&mut self, point: Point, pointer: i32) -> bool {
+    fn overlay_scroll_area_at(&self, point: Point) -> Option<NodeId> {
+        let tree = self.core.tree();
+        let candidates = self.scroll_areas.iter().rev().filter_map(|&(id, _)| {
+            let viewport = self.scroll_viewports.get(&id)?;
+            let overflowing = self
+                .scroll_content_lens
+                .get(&id)
+                .is_some_and(|len| *len > viewport.rect.size.height);
+            (overflowing
+                && self.overlay_hit_allowed(id, point)
+                && rect_contains_rounded(
+                    viewport.rect,
+                    CornerRadii::all(viewport.corner_radius),
+                    point,
+                ))
+            .then_some(id)
+        });
+        candidates.reduce(|front, next| {
+            if overlay::contains(tree, front, next) {
+                next
+            } else {
+                front
+            }
+        })
+    }
+
+    pub(super) fn move_overlay_scroll(&mut self, point: Point, pointer: i32) {
+        let Some(Gesture {
+            pointer: owner,
+            press: Press::Scroll(pan),
+        }) = &mut self.overlay.gesture
+        else {
+            return;
+        };
+        if *owner != pointer {
+            return;
+        }
+        let offset = pan.offset_at(point);
+        if pan.axis != PanAxis::Pending {
+            self.pointer.cancel();
+        }
+        let (area, layer) = (pan.area, pan.layer);
+        let Some(offset) = offset else { return };
+        self.swipe_start = None;
+        if self
+            .overlay
+            .owner(self.core.tree(), area)
+            .is_none_or(|index| self.overlay.layers[index].root != layer)
+        {
+            return;
+        }
+        if let (Some(viewport), Some(&content)) = (
+            self.scroll_viewports.get(&area),
+            self.scroll_content_lens.get(&area),
+        ) {
+            let mut scroll = ScrollState::new(content, viewport.rect.size.height);
+            scroll.scroll_to(offset);
+            self.scroll_offsets.insert(area, scroll.offset());
+        }
+    }
+
+    pub(super) fn finish_overlay_gesture(&mut self, point: Point, pointer: i32) -> bool {
         if !self.overlay.owns(pointer) {
             return false;
         }
-        let Some(Gesture {
-            press: Press::Swipe { root, start },
-            ..
-        }) = self.overlay.gesture.take()
-        else {
+        self.move_overlay_scroll(point, pointer);
+        let Some(gesture) = self.overlay.gesture.take() else {
             return false;
+        };
+        let (root, start) = match gesture.press {
+            Press::Swipe { root, start } => (root, start),
+            Press::Scroll(pan) => return pan.axis == PanAxis::Vertical,
+            Press::Backdrop => return true,
         };
         let Some(layer) = self.overlay.top().filter(|layer| layer.root == root) else {
             return false;
@@ -453,5 +683,77 @@ mod tests {
         assert!(!input.release_backdrop(9));
         assert!(input.release_backdrop(7));
         assert!(!input.release_backdrop(7));
+    }
+    #[wasm_bindgen_test]
+    fn touch_pan_waits_for_vertical_intent_and_preserves_a_small_tap() {
+        let tree = AppTree::new();
+        let mut pan = TouchScroll {
+            layer: tree.root(),
+            area: tree.root(),
+            start: Point::new(25.0, 40.0),
+            offset: 15.0,
+            axis: PanAxis::Pending,
+        };
+        assert_eq!(pan.offset_at(Point::new(26.0, 37.0)), None);
+        assert!(pan.axis == PanAxis::Pending);
+        assert_eq!(pan.offset_at(Point::new(25.0, 23.0)), Some(32.0));
+        assert_eq!(pan.offset_at(Point::new(85.0, 20.0)), Some(35.0));
+    }
+
+    #[wasm_bindgen_test]
+    fn hidden_layer_releases_pointer_ownership_and_restores_a_visible_focus_stop() {
+        use mikui_core::components::{Button, Drawer, Mikui, View};
+
+        let mut app = Mikui::new()
+            .child(
+                View::new().class("md:hidden").child(
+                    Drawer::new(Button::new("Open"), "Details")
+                        .dismiss_outside(false)
+                        .close(Button::new("Close")),
+                ),
+            )
+            .child(Button::new("Visible").on_press(|| {}));
+        let tree = app.tree_mut();
+        let trigger = tree
+            .nodes()
+            .find(|node| overlay::is_trigger(tree, node.id))
+            .unwrap()
+            .id;
+        let fallback = tree.get(tree.root()).unwrap().children[1];
+        let narrow = Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 800.0,
+        };
+        let wide = Bounds {
+            width: 900.0,
+            ..narrow
+        };
+        let focused = overlay::activate(tree, trigger, narrow).unwrap();
+        let layers = overlay::layers(tree, narrow);
+        let mut input = Input {
+            gesture: Some(Gesture {
+                pointer: 7,
+                press: Press::Swipe {
+                    root: layers[0].root,
+                    start: Point::new(10.0, 20.0),
+                },
+            }),
+            layers,
+            ..Input::default()
+        };
+
+        assert!(overlay::reconcile(tree, wide));
+        assert!(input.set_layers(tree, overlay::layers(tree, wide), Some(focused), wide.width));
+        assert!(input.modal().is_none());
+        assert!(!input.release_backdrop(9));
+        assert!(input.release_backdrop(7));
+        let layouts = [mikui_graphics::NodeLayout {
+            node: fallback,
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 32.0)),
+        }];
+        assert_eq!(input.restore_target(tree, &layouts, None), Some(fallback));
+        assert_eq!(input.restore_target(tree, &layouts, None), None);
     }
 }

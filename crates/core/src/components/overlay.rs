@@ -61,8 +61,9 @@ pub(crate) fn bind(tree: &mut AppTree, root: NodeId, binding: Binding, recipe: P
 
 pub fn parts(tree: &AppTree, root: NodeId) -> Option<(NodeId, NodeId)> {
     let b = tree.binding::<Binding>(root)?;
-    tree.get(b.trigger)?;
-    tree.get(b.panel)?;
+    if tree.get(b.trigger)?.parent != Some(root) || tree.get(b.panel)?.parent != Some(root) {
+        return None;
+    }
     Some((b.trigger, b.panel))
 }
 
@@ -96,12 +97,12 @@ fn stack(tree: &AppTree) -> OverlayStack {
     stack
 }
 
-fn owned(tree: &AppTree, panel: NodeId) -> Vec<NodeId> {
+fn owned(tree: &AppTree, panel: NodeId, width: f32) -> Vec<NodeId> {
     let mut controls = Vec::new();
     let mut pending = vec![panel];
     while let Some(id) = pending.pop() {
         let Some(node) = tree.get(id) else { continue };
-        if id != panel && (node.resolved.hidden || is_panel(tree, id)) {
+        if id != panel && (node.resolved.at_viewport(width).hidden || is_panel(tree, id)) {
             continue;
         }
         let focusable = match &node.kind {
@@ -150,7 +151,8 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
     };
     let side = matches!(edge, Edge::Left | Edge::Right);
     let center = edge == Edge::Center;
-    let wide_side = viewport.width >= recipe.side_breakpoint;
+    let viewport_width = viewport.width;
+    let wide_side = viewport_width >= recipe.side_breakpoint;
     let viewport = if center {
         viewport
     } else {
@@ -208,8 +210,49 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
         backdrop_alpha: if b.modal { recipe.backdrop_alpha } else { 0. },
         radius: recipe.radius,
         swipe: (!center).then_some(edge),
-        focus: owned(tree, panel).first().copied(),
+        focus: owned(tree, panel, viewport_width).first().copied(),
     })
+}
+
+fn visible(tree: &AppTree, root: NodeId, viewport: Bounds) -> bool {
+    parts(tree, root).is_some_and(|(trigger, panel)| {
+        contains(tree, tree.root(), root)
+            && !tree.is_hidden_at_viewport(trigger, viewport.width)
+            && !tree.is_hidden_at_viewport(panel, viewport.width)
+    })
+}
+
+/// Discard unavailable surfaces before host input or focus projection. Walk
+/// parents first so closing a removed trigger also invalidates nested layers.
+/// Returning to the original viewport must not resurrect a dismissed modal.
+pub fn reconcile(tree: &mut AppTree, viewport: Bounds) -> bool {
+    let Some(stack) = tree.binding::<OverlayStack>(tree.root()) else {
+        return false;
+    };
+    if stack.entries().all(|e| visible(tree, e.node, viewport)) {
+        return false;
+    }
+    let mut next = stack.clone();
+    let roots = stack.entries().map(|e| e.node).collect::<Vec<_>>();
+    for root in roots {
+        if !visible(tree, root, viewport) {
+            next.remove(root);
+            if let Some(panel) = tree.binding::<Binding>(root).map(|b| b.panel) {
+                super::view::set_visible(tree, panel, false);
+            }
+        }
+    }
+    tree.set_binding(tree.root(), next);
+    true
+}
+
+/// The subtree available for sequential navigation on a non-spatial host.
+pub fn modal_panel(tree: &AppTree) -> Option<NodeId> {
+    tree.binding::<OverlayStack>(tree.root())?
+        .entries()
+        .rev()
+        .filter(|entry| entry.modal)
+        .find_map(|entry| parts(tree, entry.node).map(|(_, panel)| panel))
 }
 
 pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
@@ -218,6 +261,7 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
     };
     let mut layers: Vec<_> = stack
         .entries()
+        .filter(|entry| visible(tree, entry.node, viewport))
         .filter_map(|entry| layer(tree, entry.node, viewport))
         .collect();
     // Reveal an edge of the parent under each nested surface.
@@ -244,16 +288,15 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
 /// Returns the requested focus target if this button participates in a transition.
 pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
     let role = *tree.binding::<Control>(control)?;
+    reconcile(tree, viewport);
     if !matches!(&tree.get(control)?.kind,NodeKind::Button(button) if !button.disabled)
         || tree.is_hidden_at_viewport(control, viewport.width)
     {
         return None;
     }
     let mut stack = stack(tree);
-    if let Some(top) = stack.top() {
-        if top.modal && !contains(tree, parts(tree, top.node)?.1, control) {
-            return None;
-        }
+    if modal_panel(tree).is_some_and(|panel| !contains(tree, panel, control)) {
+        return None;
     }
     let root = match role {
         Control::Close(root) => {
@@ -273,7 +316,7 @@ pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option
     stack.push(OverlayEntry {
         node: root,
         rect: Rect::new(Point::new(r.x, r.y), Size::new(r.width, r.height)),
-        owned: owned(tree, entry.panel),
+        owned: owned(tree, entry.panel, viewport.width),
         dismiss: DismissOn {
             escape: true,
             outside_press: entry.dismiss_outside,

@@ -1319,8 +1319,8 @@ mod web {
                 "attachment" | "bubble" | "code-block" | "drawer"
             ) {
                 document
-                    .body()
-                    .unwrap()
+                    .get_element_by_id("app")
+                    .ok_or_else(|| JsValue::from_str("Missing viewer mount"))?
                     .set_attribute("data-mikui-accent", "blue")?;
             }
             mikui_web::Mikui::new()?

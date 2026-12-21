@@ -14,8 +14,8 @@ async function verify(cdp, host) {
   const point = (type, x, y, buttons = 0) => cdp.send('Input.dispatchMouseEvent',
     { type, x, y, button:'left', buttons, clickCount:1 });
   const settle = () => delay(ref ? 580 : 125);
-  async function size(width) {
-    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor:1, mobile:false});
+  async function size(width, height=900) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
     await settle();
   }
   async function click(target) {
@@ -24,6 +24,27 @@ async function verify(cdp, host) {
     await point('mouseMoved',x,y);
     await point('mousePressed',x,y,1);
     await point('mouseReleased',x,y);
+    await settle();
+  }
+  async function dragUp(target, distance, touch=false) {
+    assert.ok(target,host+' missing drag target');
+    const {x,y}=target;
+    if (touch) {
+      await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true, maxTouchPoints:1});
+      try {
+        await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y,id:1}]});
+        for(let i=1;i<=12;i++) {
+          await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:y-distance*i/12,id:1}]});
+        }
+        await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+      } finally {
+        await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
+      }
+    } else {
+      await point('mousePressed',x,y,1);
+      for(let i=1;i<=12;i++) await point('mouseMoved',x,y-distance*i/12,1);
+      await point('mouseReleased',x,y-distance);
+    }
     await settle();
   }
   async function key(key, windowsVirtualKeyCode) {
@@ -83,6 +104,19 @@ async function verify(cdp, host) {
     assert.deepEqual(choices.map(c=>c.selected),choices.map((_,i)=>i===selected),host+' selected choice');
     return choices;
   }
+  if(host==='dom') {
+    // The accent belongs inside the outer theme scope. A dark theme switch
+    // must not replace the panel's primary token with the page default.
+    for(const value of ['dark','light']) {
+      await read("window.postMessage({type:'theme',value:'"+value+"'},'*')");
+      await settle();
+      const colors=await read(`(() => {
+        const token=el=>getComputedStyle(el).getPropertyValue('--primary').trim();
+        return [token(document.querySelector('dialog[open]')),token(document.body)];
+      })()`);
+      assert.ok(colors[0] && colors[0]!==colors[1],host+' accent '+value);
+    }
+  }
   await click((await options(0))[1]);
   await options(1);
   await key('ArrowDown',40);
@@ -94,6 +128,19 @@ async function verify(cdp, host) {
   await options(2);
   await escape();
   await visible(0);
+  if(gpu) {
+    const scrollOffset=()=>read("import('./pkg-canvas/shadcn_parity.js').then(m=>m.debug_scroll_offset_sum())");
+    await size(360,420);
+    const short=await open('demo');
+    const start=(await options(2)).find(choice=>choice.selected);
+    const before=await scrollOffset();
+    await dragUp(start,92,true);
+    assert.ok(await scrollOffset()>before+12,host+' touch pans the overflowing delivery choices');
+    assert.equal((await visible(1)).layers[0].height,short.height,host+' touch pan preserves the layer extent');
+    await options(2);
+    await escape();
+    await size(360);
+  }
   const side=await open('sides');
   assert.ok(side.x < 32 && side.width < 360 && side.height>800,host+' left');
   await click({x:350,y:80});
@@ -113,12 +160,16 @@ async function verify(cdp, host) {
   await action('Close');
   await visible(0);
   const compact=await open('snap-points');
+  if(gpu) {
+    const close=(await visible(1)).controls.find(c=>c.layer===0 && c.name==='Close');
+    for(const touch of [false,true]) {
+      await dragUp(close,100,touch);
+      assert.equal((await visible(1)).layers[0].height,compact.height,
+        host+' drag from Close preserves the snap point ('+(touch?'touch':'mouse')+')');
+    }
+  }
   if(!ref) {
-    const x=compact.x+compact.width/2, y=compact.y+18;
-    await point('mousePressed', x,y,1);
-    for(let i=1;i<=12;i++) await point('mouseMoved',x,y-i*12,1);
-    await point('mouseReleased',x,y-144);
-    await settle();
+    await dragUp({x:compact.x+compact.width/2,y:compact.y+18},144);
     const expanded=(await visible(1)).layers[0];
     assert.ok(expanded.height>compact.height,host+' snap '+JSON.stringify({compact,expanded}));
   }

@@ -1195,6 +1195,9 @@ impl CanvasApp {
         // `apply_key_to_scroll_area` always read this frame's fresh
         // border-inset geometry, never a stale one.
         self.scroll_viewports = output.scroll_viewports;
+        if self.restore_focus_after_overlay_reconcile() {
+            return self.rebuild_scene();
+        }
 
         // #374 review round 5: grow the canvas element itself to its
         // content's natural (unclamped) height instead of emulating page
@@ -1616,6 +1619,9 @@ impl CanvasApp {
         self.pointer.update_cursor_raw(x, y);
         if let Some(point) = self.pointer.cursor_logical(self.device_pixel_ratio) {
             self.dropdowns.pointer_move(point);
+            if buttons != 0 {
+                self.move_overlay_scroll(point, pointer_id);
+            }
             if buttons == 0 && self.mouse_input_allowed_given_open_alert_dialog(point) {
                 if let Some(hit) = hit_test(&self.hit_tests, point).filter(|hit| {
                     hit.value_rect.is_none() && self.overlay_hit_allowed(hit.node, point)
@@ -1651,7 +1657,7 @@ impl CanvasApp {
     /// own id — needed both to capture it when a drag actually begins (see
     /// [`CanvasApp::drag_pointer_id`]'s own doc) and for multi-pointer
     /// isolation below.
-    fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32) {
+    fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32, touch: bool) {
         // #446 follow-up (codex review): multi-pointer isolation — a
         // second simultaneous pointer (multi-touch, pen+touch) must not
         // hijack a drag some other pointer already owns. Neither
@@ -1876,16 +1882,8 @@ impl CanvasApp {
         // ([`CanvasApp::handle_text_field_focus_click`], extended to
         // admit this node kind) with no extra bookkeeping needed.
         self.place_textarea_caret(armed, cursor);
-        if self.drag_pointer_id.is_none()
-            && self.swipe_start.is_none()
-            && !armed.is_some_and(|id| {
-                matches!(
-                    self.core.tree().get(id).map(|node| &node.kind),
-                    Some(NodeKind::Custom { type_name, .. }) if type_name == "textarea"
-                )
-            })
-        {
-            self.begin_overlay_swipe(cursor, pointer_id);
+        if self.drag_pointer_id.is_none() {
+            self.begin_overlay_gesture(cursor, pointer_id, touch);
         }
         self.rebuild_and_render();
     }
@@ -2070,7 +2068,7 @@ impl CanvasApp {
             return;
         }
         self.pointer_press_active = false;
-        if self.end_overlay_swipe(precheck_cursor, pointer_id) {
+        if self.finish_overlay_gesture(precheck_cursor, pointer_id) {
             self.swipe_start = None;
             self.pointer.update_cursor_raw(x, y);
             self.rebuild_and_render();
@@ -7323,7 +7321,9 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            CanvasApp::update(&app, |app| app.on_pointer_down(x, y, event.pointer_id()));
+            CanvasApp::update(&app, |app| {
+                app.on_pointer_down(x, y, event.pointer_id(), event.pointer_type() == "touch");
+            });
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());

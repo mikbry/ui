@@ -1242,7 +1242,10 @@ pub(crate) fn walk_tree_with_size(
         resize_focus,
         ..ScrollStats::default()
     };
-    let Some(root) = tree.get(tree.root()) else {
+    // A terminal presents a modal as its own page. Walk only that subtree
+    // so the cursor and keyboard cannot reach covered controls.
+    let scope = mikui_core::components::overlay::modal_panel(tree).unwrap_or(tree.root());
+    let Some(root) = tree.get(scope) else {
         return stats;
     };
     // #267 review follow-up: the root's own `transform.opacity` (settable

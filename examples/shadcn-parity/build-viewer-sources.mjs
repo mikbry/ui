@@ -247,6 +247,10 @@ export function collectSources() {
         rust['Headless gestures'] = excerpt('crates/core/src/headless/surface.rs');
         rust['Overlay behavior'] = excerpt('crates/core/src/components/overlay.rs');
         rust['Drawer recipe'] = excerpt('crates/style/src/drawer.rs');
+        rust['Button recipe'] = excerpt('crates/style/src/button.rs');
+        rust['DOM theme selection'] = excerpt(fixture + 'src/lib.rs', /^    pub fn start\(\) -> Result/, /^            mikui_web::Mikui::new/);
+        rust['Accent tokens'] = excerpt('crates/web/styles.css', /^  :where\(\[data-mikui-accent/, /^  :where\(\.kbd,/, -2);
+        rust['WebGPU accent'] = excerpt('crates/graphics/src/theme.rs', /^    pub fn with_blue_accent/, /^    }/);
         rust['DOM overlay'] = excerpt('crates/web/src/render/overlay.rs');
         rust['WebGPU overlay'] = excerpt('crates/graphics/src/walker/fixed_layers.rs');
         rust['Canvas input'] = excerpt('crates/web/src/canvas/overlay.rs');
@@ -258,8 +262,18 @@ export function collectSources() {
           rust['Control routing'] = excerpt('crates/core/src/components/view_input.rs');
           rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
           ref.Options = tsx('ui/rhea/radio-group');
+          ref.Field = tsx('ui/rhea/field');
+          ref.Badge = tsx('ui/rhea/badge');
         }
-        if (id === 'dialog') ref.Dialog = tsx('ui/rhea/dialog');
+        if (id === 'demo' || id === 'nested') ref['Mobile breakpoint'] = excerpt(reference + 'use-mobile.ts');
+        if (id === 'dialog') {
+          rust.Field = excerpt('crates/core/src/components/field.rs', /^impl Field /, /^}$/);
+          rust.Input = excerpt('crates/core/src/components/text_field.rs', /^impl TextField /, /^}$/);
+          ref.Dialog = tsx('ui/rhea/dialog');
+          ref.Input = tsx('ui/rhea/input');
+          ref.Label = tsx('ui/rhea/label');
+          ref['Desktop breakpoint'] = tsx('use-media-query');
+        }
         ref.Button = tsx('ui/rhea/button');
       }
       if (component === 'dialog') {

@@ -173,3 +173,57 @@ fn choice_group_projects_one_tab_stop_and_replaces_removed_selection_without_an_
     }
     assert_eq!(&*actions.borrow(), &[1, 2]);
 }
+
+#[test]
+fn hidden_or_detached_modal_cannot_keep_the_input_gate_or_reappear_on_resize() {
+    use mikui_core::components::View;
+    let nested = Drawer::new(Button::new("More"), "Nested").close(Button::new("Done"));
+    let parent = Drawer::new(Button::new("Open"), "First")
+        .dismiss_outside(false)
+        .footer(nested)
+        .close(Button::new("Exit"));
+    let mut app = Mikui::new().child(View::new().class("md:hidden").child(parent));
+    let tree = app.tree_mut();
+    let open = button(tree, "Open");
+    let more = button(tree, "More");
+    let narrow = viewport(360.);
+    let wide = viewport(900.);
+    overlay::activate(tree, open, narrow).unwrap();
+    overlay::activate(tree, more, narrow).unwrap();
+    assert_eq!(overlay::layers(tree, narrow).len(), 2);
+    assert!(overlay::layers(tree, wide).is_empty());
+    assert!(overlay::reconcile(tree, wide));
+    assert!(overlay::modal_panel(tree).is_none());
+    assert!(!overlay::reconcile(tree, wide));
+    assert!(overlay::layers(tree, narrow).is_empty());
+    overlay::activate(tree, open, narrow).unwrap();
+    let panel = overlay::modal_panel(tree).unwrap();
+    tree.remove_node(open);
+    assert!(overlay::reconcile(tree, narrow));
+    assert!(tree.get(panel).unwrap().resolved.hidden);
+    assert!(overlay::modal_panel(tree).is_none());
+}
+
+#[test]
+fn responsive_focus_skips_hidden_controls_and_a_nonmodal_child_keeps_parent_modal() {
+    let child = Drawer::new(Button::new("Details"), "Extra")
+        .modal(false)
+        .close(Button::new("Done"));
+    let parent = Drawer::new(Button::new("Show"), "Info")
+        .footer(Button::new("Compact").class("md:hidden").on_press(|| {}))
+        .footer(child)
+        .close(Button::new("Cancel"));
+    let other = Drawer::new(Button::new("Outside"), "Extra").close(Button::new("Hide"));
+    let mut app = Mikui::new().child(parent).child(other);
+    let tree = app.tree_mut();
+    let (open, details, outside) = (
+        button(tree, "Show"),
+        button(tree, "Details"),
+        button(tree, "Outside"),
+    );
+    let wide = viewport(775.);
+    assert_eq!(overlay::activate(tree, open, wide), Some(details));
+    overlay::activate(tree, details, wide).unwrap();
+    assert_eq!(overlay::activate(tree, outside, wide), None);
+    assert_eq!(overlay::layers(tree, wide).len(), 2);
+}
