@@ -400,13 +400,33 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
     let group = elements(mount.root()).remove(0);
     let columns = elements(&elements(&group)[0]);
     assert!(columns[0].has_attribute("hidden"));
+    let width = web_sys::window()
+        .unwrap()
+        .inner_width()
+        .unwrap()
+        .as_f64()
+        .unwrap();
+    let band = usize::from(width >= 640.) + usize::from(width >= 768.);
+    let root = mount.tree().root();
+    let group_id = children(&mount, root)[0];
+    let row_id = children(&mount, group_id)[0];
+    let wrappers = children(&mount, row_id);
     for (column, expected) in [(1, [true, false, true]), (2, [false, true, true])] {
         let wrapper = &columns[column];
-        assert!(!wrapper.has_attribute("hidden"));
+        let id = wrappers[column];
+        assert!(
+            matches!(mount.insert_child(id, None, Text::new("extra")), Err(DomUpdateError::UnsupportedScope(node)) if node == id)
+        );
+        assert_eq!(wrapper.child_element_count(), 1);
+        assert_eq!(wrapper.has_attribute("hidden"), expected[band]);
         assert_eq!(
-            ["base", "sm", "md"]
-                .map(|band| wrapper.has_attribute(&format!("data-mikui-hide-{band}"))),
-            expected
+            wrapper
+                .unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value("display")
+                .unwrap()
+                == "none",
+            expected[band]
         );
         let link = wrapper.query_selector("a").unwrap().unwrap();
         assert!(!link.has_attribute("hidden"));
@@ -418,6 +438,29 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
             "flex"
         );
     }
+    columns[1].set_attribute("data-resize-probe", "").unwrap();
+    let states = js_sys::eval(
+        r#"(() => {
+        const node = document.querySelector('[data-resize-probe]');
+        const saved = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+        try {
+            return [320, 640, 767, 768, 700].map(width => {
+                Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+                window.dispatchEvent(new Event('resize'));
+                return getComputedStyle(node).display === 'none';
+            }).join(',');
+        } finally {
+            if (saved) Object.defineProperty(window, 'innerWidth', saved);
+            else delete window.innerWidth;
+            window.dispatchEvent(new Event('resize'));
+        }
+    })()"#,
+    )
+    .unwrap();
+    assert_eq!(
+        states.as_string().as_deref(),
+        Some("true,false,false,true,false")
+    );
     drop(mount);
     host.remove();
 }

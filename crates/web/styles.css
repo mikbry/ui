@@ -278,17 +278,6 @@
     width: var(--mikui-view-width);
   }
 
-  /* Structural wrappers follow the same viewport bands as ResolvedStyle. */
-  @media (width < 640px) {
-    [data-mikui-hide-base] { display: none !important; }
-  }
-  @media (640px <= width < 768px) {
-    [data-mikui-hide-sm] { display: none !important; }
-  }
-  @media (width >= 768px) {
-    [data-mikui-hide-md] { display: none !important; }
-  }
-
   :where([data-equal-children] > *) {
     flex: 1 1 0;
     min-width: 0;

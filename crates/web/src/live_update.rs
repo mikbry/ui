@@ -1906,7 +1906,10 @@ fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), Do
 fn check_unprojected(tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
     let mut current = Some(id);
     while let Some(node) = current {
-        if tree.binding::<EditorProjection>(node).is_some()
+        if tree
+            .presentation::<mikui_runtime::view_geometry::FollowChildVisibility>(node)
+            .is_some()
+            || tree.binding::<EditorProjection>(node).is_some()
             || tree
                 .binding::<mikui_core::headless::link::Link>(node)
                 .is_some()

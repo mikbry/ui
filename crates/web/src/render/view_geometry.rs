@@ -51,27 +51,24 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("overflow-y", "auto")?;
     }
     if let Some(child) = FollowChildVisibility::source(tree, id) {
-        let hidden = [
-            0.,
-            mikui_runtime::BREAKPOINT_SM_PX,
-            mikui_runtime::BREAKPOINT_MD_PX,
-        ]
-        .map(|width| child.at_viewport(width).hidden);
-        if hidden == [true; 3] {
+        let window = element.owner_document().and_then(|doc| doc.default_view());
+        let hidden = child
+            .at_viewport(super::viewport_width_px(window.as_ref()))
+            .hidden;
+        if hidden {
             super::set_hidden_display(element, true)?;
-        } else {
-            for (name, hide) in [
-                "data-mikui-hide-base",
-                "data-mikui-hide-sm",
-                "data-mikui-hide-md",
-            ]
-            .into_iter()
-            .zip(hidden)
-            {
-                if hide {
-                    element.set_attribute(name, "")?;
-                }
-            }
+        }
+        let responsive = child.sm.as_ref().and_then(|value| value.hidden).is_some()
+            || child.md.as_ref().and_then(|value| value.hidden).is_some();
+        if let Some(window) = window.filter(|_| responsive) {
+            let child = child.clone();
+            let wrapper = element.clone();
+            let viewport = window.clone();
+            let resize = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                let width = super::viewport_width_px(Some(&viewport));
+                let _ = super::set_hidden_display(&wrapper, child.at_viewport(width).hidden);
+            });
+            super::windowed::listen_for_element(element, &window, "resize", false, resize)?;
         }
     }
     let Some(geometry) = tree.presentation::<ViewGeometry>(id) else {

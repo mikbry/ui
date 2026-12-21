@@ -88,17 +88,6 @@ async function verify(cdp, host, language) {
         if (host==='dom' && id==='image') {
           const linksInList = await read(`document.querySelector(${where(id)}).querySelectorAll('[role=list] > [role=listitem] > a[href="#"]').length`);
           assert.equal(linksInList,3,'each song belongs to a list item and keeps its native anchor');
-          const hiddenBands = await read(`(()=>{
-            const wrapper = document.querySelector(${where(id)}).querySelector('[role=listitem]');
-            return ['base','sm','md'].map(band=>{
-              const key = 'data-mikui-hide-'+band;
-              wrapper.setAttribute(key,'');
-              const hidden = getComputedStyle(wrapper).display==='none';
-              wrapper.removeAttribute(key);
-              return hidden;
-            });
-          })()`);
-          assert.deepEqual(hiddenBands,[width<640,width>=640 && width<768,width>=768],'responsive wrapper at '+width);
         }
         assert.equal(state.items.length,id==='dropdown'?0:id==='image'?3:expected.length+(id==='rtl'?1:0),host+' '+id+' item count');
       }
