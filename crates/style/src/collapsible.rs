@@ -1,14 +1,30 @@
 //! The optional open-state highlight belongs to the collapsible recipe.
 
 pub fn collapsible(highlight: bool, open: bool, class: &str) -> String {
-    let appearance = match (highlight, open) {
-        (true, true) => "collapsible-highlight bg-muted",
-        (true, false) => "collapsible-highlight",
-        _ => "",
+    let appearance = if highlight {
+        "collapsible-highlight"
+    } else {
+        ""
     };
-    ["collapsible-composed", appearance, class]
+    let base = ["collapsible-composed", appearance, class]
         .into_iter()
         .filter(|value| !value.is_empty())
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    if highlight && open {
+        set_highlight(&base, true)
+    } else {
+        base
+    }
+}
+
+/// Add or remove just the recipe's open-state token on the current element.
+pub fn set_highlight(class: &str, open: bool) -> String {
+    let mut tokens = class.split_whitespace().collect::<Vec<_>>();
+    if open {
+        tokens.push("bg-muted");
+    } else if let Some(i) = tokens.iter().rposition(|token| *token == "bg-muted") {
+        tokens.remove(i);
+    }
+    tokens.join(" ")
 }

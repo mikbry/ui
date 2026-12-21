@@ -40,3 +40,23 @@ fn retained_table_keeps_one_model_across_sort_page_and_filter() {
     tree.remove_node(root);
     assert!(ViewUpdate::refresh(tree, root).is_none());
 }
+
+#[test]
+fn summary_includes_prechecked_rows_before_their_page_is_visited() {
+    use mikui_core::components::Checkbox;
+    let mut view = DataTableView::new(
+        TableController::default(),
+        TextField::new(""),
+        Button::new("Columns"),
+        TableRow::new().cell(TableCell::header_text("Selection")),
+    )
+    .page_size(1);
+    for (name, checked) in [("First", false), ("Second", true)] {
+        let cell = TableCell::new().child(Checkbox::new().select_table_row().checked(checked));
+        view = view.row(name, name, TableRow::new().cell(cell));
+    }
+    let app = Mikui::new().child(view);
+    let tree = app.tree();
+    let root = tree.get(tree.root()).unwrap().children[0];
+    assert_eq!(binding(tree, root).unwrap().model.filtered_counts(), (1, 2));
+}

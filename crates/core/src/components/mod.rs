@@ -97,6 +97,7 @@ pub mod toggle;
 pub mod toggle_group;
 pub mod tooltip;
 pub mod view;
+pub mod view_input;
 
 pub use accordion::*;
 pub use alert::*;

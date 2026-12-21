@@ -1139,6 +1139,7 @@ impl AppTree {
         value: T,
     ) {
         if self.get(id).is_none() {
+            self.retire(value);
             return;
         }
         let items = &mut self.nodes[id.index as usize].attachments;
@@ -1147,6 +1148,7 @@ impl AppTree {
             .find(|item| item.kind == kind && item.value.is::<T>())
         {
             if item.value.downcast_ref() == Some(&value) {
+                self.retire(value);
                 return;
             }
             let old = std::mem::replace(&mut item.value, std::rc::Rc::new(value));

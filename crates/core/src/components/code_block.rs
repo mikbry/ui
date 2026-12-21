@@ -6,7 +6,8 @@ use super::{
 pub use crate::headless::code_block::{CodeAction, CodeContent, CodeLine, LineVariant, Tone};
 use crate::headless::ButtonVariant;
 use mikui_runtime::{
-    view_geometry::ElementAttributes, AppTree, ClassParseError, Direction, NodeId, TextVariant,
+    view_geometry::{ElementAttributes, ViewGeometry},
+    AppTree, ClassParseError, Direction, NodeId, TextVariant,
 };
 use mikui_style::{
     code_block::{code_block, CodeBlockRecipe},
@@ -104,8 +105,8 @@ impl LowerToTree for CodeBlock {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let root = tree.push_view(parent, format!("w-full flex flex-col {}", self.class))?;
         let recipe = code_block(self.small, self.destructive);
+        let root = tree.push_view(parent, format!("{} {}", recipe.root, self.class))?;
         tree.set_presentation(root, recipe.surface);
         part(tree, root, "code-block", true);
 
@@ -116,29 +117,27 @@ impl LowerToTree for CodeBlock {
                 .iter()
                 .any(|(action, _)| *action != CodeAction::Expand)
         {
-            let pad = recipe.padding / 4;
-            let top = if self.content.title.is_empty() {
-                recipe.action_padding_top / 4
-            } else {
-                pad
-            };
-            let header = tree.push_view(
-                root,
-                format!("flex flex-row w-full items-center justify-between px-{pad} pt-{top}"),
-            )?;
+            let header = tree.push_view(root, recipe.header(!self.content.title.is_empty()))?;
             part(tree, header, "code-block-header", false);
-            if self.content.title.is_empty() {
-                tree.push_view(header, "flex-1")?;
-            } else {
+            let leading = tree.push_view(header, "flex")?;
+            tree.set_presentation(
+                leading,
+                ViewGeometry {
+                    fill: true,
+                    clip: true,
+                    ..Default::default()
+                },
+            );
+            if !self.content.title.is_empty() {
                 let title = tree.push_text(
-                    header,
+                    leading,
                     &self.content.title,
                     TextVariant::Body,
-                    if self.small { "text-xs" } else { "text-sm" },
+                    recipe.title,
                 )?;
                 part(tree, title, "code-block-title", false);
             }
-            let actions = tree.push_view(header, "flex flex-row items-center gap-1")?;
+            let actions = tree.push_view(header, recipe.actions)?;
             part(tree, actions, "code-block-actions", false);
             for (action, button) in &mut self.controls {
                 if *action != CodeAction::Expand {
@@ -151,13 +150,7 @@ impl LowerToTree for CodeBlock {
         tree.set_direction(body, Some(Direction::Ltr));
         part(tree, body, "code-block-content", false);
         if self.controls.iter().any(|(a, _)| *a == CodeAction::Expand) {
-            let footer = tree.push_view(
-                root,
-                format!(
-                    "flex flex-row w-full justify-center pb-{}",
-                    recipe.padding / 4
-                ),
-            )?;
+            let footer = tree.push_view(root, recipe.footer())?;
             part(tree, footer, "code-block-footer", false);
             for (action, button) in &mut self.controls {
                 if *action == CodeAction::Expand {
@@ -284,6 +277,11 @@ impl CodeBlockMount {
                 + 2
         });
         let gutter = line_digits as f32 * recipe.cell;
+        let (padding_top, padding_bottom) = recipe.body_padding(
+            !state.title.is_empty(),
+            self.controls.iter().any(|(a, _)| *a != CodeAction::Expand),
+            expandable,
+        );
         tree.set_presentation(
             self.body,
             PreformattedText {
@@ -293,19 +291,8 @@ impl CodeBlockMount {
                 line_height: recipe.line_height,
                 cell: recipe.cell,
                 padding: recipe.padding as f32,
-                padding_top: match (
-                    state.title.is_empty(),
-                    self.controls.iter().any(|(a, _)| *a != CodeAction::Expand),
-                ) {
-                    (true, true) => 0.0,
-                    (false, _) => recipe.padding as f32 / 2.0,
-                    (true, false) => recipe.padding as f32,
-                },
-                padding_bottom: if expandable {
-                    recipe.padding as f32 / 2.0
-                } else {
-                    recipe.padding as f32
-                },
+                padding_top,
+                padding_bottom,
                 gutter,
                 wrap: state.wrap,
                 max_height: max_height.map(|height| height as f32),

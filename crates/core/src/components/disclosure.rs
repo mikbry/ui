@@ -307,17 +307,7 @@ pub fn disclosure_label(label: &str, open: bool) -> String {
 /// [`layout_axis_tokens`] [`push_disclosure_trigger`] seeds it with on
 /// the very first toggle).
 pub(crate) fn set_disclosure_content_open(tree: &mut AppTree, content_id: NodeId, open: bool) {
-    let Some(current) = tree.get(content_id).map(|n| n.class.raw().to_string()) else {
-        return;
-    };
-    let mut tokens: Vec<&str> = current
-        .split_whitespace()
-        .filter(|&t| t != "hidden")
-        .collect();
-    if !open {
-        tokens.push("hidden");
-    }
-    let _ = tree.set_class(content_id, &tokens.join(" "));
+    super::view::set_visible(tree, content_id, open);
 }
 
 /// Native/console/canvas/web entry point for every disclosure trigger
@@ -343,15 +333,12 @@ pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<Action
         if props["composed"] == true {
             let panel = content_id_of(tree, id)?;
             let highlight = serde_json::from_value::<NodeId>(props["highlight_root"].clone()).ok();
-            let appearance = highlight.map(|root| {
-                (
+            let appearance = highlight.and_then(|root| {
+                let current = tree.get(root)?.class.raw();
+                Some((
                     root,
-                    mikui_style::collapsible::collapsible(
-                        true,
-                        !state.open,
-                        props["base_class"].as_str().unwrap_or_default(),
-                    ),
-                )
+                    mikui_style::collapsible::set_highlight(current, !state.open),
+                ))
             });
             write_disclosure_open(tree, id, !state.open);
             set_disclosure_content_open(tree, panel, !state.open);

@@ -48,7 +48,6 @@ use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod avatar;
 mod calendar;
-mod carousel;
 mod chart;
 mod combobox;
 mod composed_disclosure;
@@ -68,6 +67,7 @@ mod recipe;
 mod rich_context_menu;
 mod toggle_group;
 mod view_geometry;
+mod view_input;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -617,7 +617,7 @@ fn render_node(
             wire_tabs_panel_aria(&el);
             dialog::wire(document, tree, owner, node, &el)?;
             live_view::wire(&el, tree, owner, id)?;
-            carousel::wire(&el, tree, owner, id)?;
+            view_input::wire(&el, tree, owner, id)?;
             if let Some(parts) = node
                 .children
                 .first()
@@ -6995,6 +6995,13 @@ impl NativeTextField {
         })
     }
 
+    fn lacks_selection_api(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
+        Ok(matches!(
+            self.input_type.call0(input)?.as_string().as_deref(),
+            Some("email" | "time")
+        ))
+    }
+
     pub(crate) fn is_text(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
         Ok(self.input_type.call0(input)?.as_string().as_deref() == Some("text"))
     }
@@ -7092,7 +7099,7 @@ impl NativeTextField {
         &self,
         input: &HtmlInputElement,
     ) -> Result<InputSelection, JsValue> {
-        if matches!(input.type_().as_str(), "email" | "time") {
+        if self.lacks_selection_api(input)? {
             let end = self.read_value(input)?.encode_utf16().count() as u32;
             return Ok(InputSelection {
                 start: end,
@@ -7118,7 +7125,7 @@ impl NativeTextField {
         input: &HtmlInputElement,
         selection: &InputSelection,
     ) -> Result<(), JsValue> {
-        if matches!(input.type_().as_str(), "email" | "time") {
+        if self.lacks_selection_api(input)? {
             return Ok(());
         }
         self.set_selection_range

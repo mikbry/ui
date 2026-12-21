@@ -132,7 +132,7 @@ impl LowerToTree for DataTableView {
             .get(1)
             .copied()
             .unwrap_or(table);
-        let rows = self
+        let rows: Vec<_> = self
             .source
             .drain(..)
             .zip(&tree.get(body).unwrap().children)
@@ -159,14 +159,16 @@ impl LowerToTree for DataTableView {
         let previous =
             page(&self.previous, TableAction::Previous).lower_to_tree(tree, footer, registry)?;
         let next = page(&self.next, TableAction::Next).lower_to_tree(tree, footer, registry)?;
+        let model = DataTable::new(rows, self.page_size)
+            .expect("row identities and page size checked by builder")
+            .with_initial_selection(|row| super::checkbox::table_row_selected(tree, row.node));
         tree.set_binding(
             root,
             TableBinding {
                 controller: self.controller.clone(),
                 table,
                 body,
-                model: DataTable::new(rows, self.page_size)
-                    .expect("row identities and page size checked by builder"),
+                model,
                 filter,
                 summary,
                 summary_format: self.summary.clone(),
@@ -184,22 +186,6 @@ impl LowerToTree for DataTableView {
     }
 }
 
-fn hide(tree: &mut AppTree, id: NodeId, hidden: bool) {
-    let Some(node) = tree.get(id) else { return };
-    if node.resolved.hidden == hidden {
-        return;
-    }
-    let mut classes = node
-        .class
-        .raw()
-        .split_whitespace()
-        .filter(|c| *c != "hidden")
-        .collect::<Vec<_>>();
-    if hidden {
-        classes.push("hidden");
-    }
-    let _ = tree.set_class(id, &classes.join(" "));
-}
 fn disable(tree: &mut AppTree, id: NodeId, disabled: bool) {
     if let Some(NodeKind::Button(props)) = tree.get(id).map(|n| &n.kind) {
         let label = props.label.clone();
@@ -250,9 +236,9 @@ pub fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
     let header = tree.get(binding.table)?.children.first().copied()?;
     let heading = tree.get(header)?.children.first().copied()?;
     for row in model.rows().iter().map(|r| r.node).chain([heading]) {
-        hide(tree, row, row != heading && !visible.contains(&row));
+        super::view::set_visible(tree, row, row == heading || visible.contains(&row));
         for (index, cell) in tree.get(row)?.children.clone().into_iter().enumerate() {
-            hide(tree, cell, model.hidden_columns().contains(&index));
+            super::view::set_visible(tree, cell, !model.hidden_columns().contains(&index));
         }
     }
     let (selected, total) = model.filtered_counts();
@@ -261,7 +247,7 @@ pub fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {
         .replace("{selected}", &selected.to_string())
         .replace("{total}", &total.to_string());
     tree.set_text(binding.summary, &summary);
-    hide(tree, binding.empty, total != 0);
+    super::view::set_visible(tree, binding.empty, total == 0);
     disable(tree, binding.previous, model.page() <= 1);
     disable(tree, binding.next, model.page() >= model.pages());
     super::checkbox::sync_table_selection(tree, binding.table);

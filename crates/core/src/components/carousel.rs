@@ -1,4 +1,5 @@
 //! Lower a Carousel into ordinary Views, Buttons and Text.
+use super::view_input::{ViewEvent, ViewInput};
 use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
 use crate::headless::{carousel::Model, CarouselOrientation};
 use mikui_runtime::{
@@ -101,21 +102,14 @@ impl LowerToTree for Carousel {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let vertical = self.orientation == CarouselOrientation::Vertical;
-        let root = tree.push_view(parent, "flex flex-col items-center")?;
-        let controls = tree.push_view(
-            root,
-            if vertical {
-                "flex flex-col items-center"
-            } else {
-                "flex items-center"
-            },
-        )?;
+        let root = tree.push_view(parent, self.recipe.root)?;
+        let controls = tree.push_view(root, self.recipe.controls(vertical))?;
         let previous = self.previous.lower_to_tree(tree, controls, registry)?;
-        let track = tree.push_view(controls, if vertical { "flex flex-col" } else { "flex" })?;
+        let track = tree.push_view(controls, self.recipe.track(vertical))?;
         let count = self.slides.len();
-        for (index, child) in self.slides.drain(..).enumerate() {
-            let item = tree.push_view(track, "flex flex-col")?;
-            registry.lower_boxed(child, tree, item)?;
+        for (index, child) in self.slides.iter_mut().enumerate() {
+            let item = tree.push_view(track, self.recipe.slide)?;
+            registry.lower(child.as_mut(), tree, item)?;
             if vertical {
                 tree.set_presentation(
                     item,
@@ -193,6 +187,25 @@ impl LowerToTree for Carousel {
                 visible: self.visible,
             },
         );
+        let outputs = [root, previous, next]
+            .into_iter()
+            .chain(caption)
+            .chain(
+                tree.get(track)
+                    .into_iter()
+                    .flat_map(|node| node.children.iter().copied()),
+            )
+            .collect();
+        tree.set_binding(
+            root,
+            ViewInput {
+                controls: vec![previous, next],
+                swipe_surface: Some(track),
+                interval: autoplay_delay(tree, root),
+                outputs,
+                handle: input,
+            },
+        );
         navigate(tree, root, Navigation::Resize, 0.0);
         Ok(root)
     }
@@ -239,28 +252,20 @@ pub enum Navigation<'a> {
     Autoplay,
 }
 
-fn controls_root(tree: &AppTree, id: NodeId) -> Option<NodeId> {
-    let controls = tree.get(id)?.parent?;
-    let root = tree.get(controls)?.parent?;
-    (parts(tree, root)?.controls == controls).then_some(root)
-}
-
-pub fn root_for_track(tree: &AppTree, track: NodeId) -> Option<NodeId> {
-    let root = controls_root(tree, track)?;
-    (parts(tree, root)?.track == track).then_some(root)
-}
-
-pub fn trigger(tree: &AppTree, id: NodeId) -> Option<(NodeId, Navigation<'static>)> {
-    let root = controls_root(tree, id)?;
-    let controls = parts(tree, root)?;
-    let navigation = if controls.previous == id {
-        Navigation::Previous
-    } else if controls.next == id {
-        Navigation::Next
-    } else {
-        return None;
+fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> bool {
+    let Some(parts) = parts(tree, root) else {
+        return false;
     };
-    Some((root, navigation))
+    let action = match event {
+        ViewEvent::Activate(id) if id == parts.previous => Navigation::Previous,
+        ViewEvent::Activate(id) if id == parts.next => Navigation::Next,
+        ViewEvent::Key(id, key) if id == parts.previous || id == parts.next => Navigation::Key(key),
+        ViewEvent::Activate(_) | ViewEvent::Key(..) => return false,
+        ViewEvent::Swipe { dx, dy } => Navigation::Swipe { dx, dy },
+        ViewEvent::Resize => Navigation::Resize,
+        ViewEvent::Tick => Navigation::Autoplay,
+    };
+    navigate(tree, root, action, width)
 }
 
 pub fn navigate(tree: &mut AppTree, root: NodeId, action: Navigation<'_>, viewport: f32) -> bool {
@@ -272,7 +277,7 @@ pub fn navigate(tree: &mut AppTree, root: NodeId, action: Navigation<'_>, viewpo
         return false;
     };
     let vertical = binding.model.orientation() == CarouselOrientation::Vertical;
-    let requested = binding.visible[usize::from(viewport >= 1024.0)];
+    let requested = binding.recipe.visible_count(viewport, binding.visible);
     let visible = slides.len().min(requested);
     let stops = slides.len().saturating_sub(visible) + usize::from(!slides.is_empty());
     binding.model.set_slide_count(stops);
@@ -301,12 +306,7 @@ pub fn navigate(tree: &mut AppTree, root: NodeId, action: Navigation<'_>, viewpo
 
     let first = model.selected().unwrap_or_default();
     for (index, id) in slides.into_iter().enumerate() {
-        let class = if (first..first + visible).contains(&index) {
-            "flex flex-col"
-        } else {
-            "hidden flex flex-col"
-        };
-        tree.set_class(id, class).expect("constant slide classes");
+        super::view::set_visible(tree, id, (first..first + visible).contains(&index));
     }
     for (id, disabled) in [
         (parts.previous, !model.can_previous()),
@@ -444,6 +444,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn input_is_scoped_to_its_own_controls_and_swipe_surface() {
+        let view = || {
+            Carousel::new(Button::new("Previous"), Button::new("Next"))
+                .slide(Text::new("one"))
+                .slide(Text::new("two"))
+        };
+        let mut app = Mikui::new().child(view()).child(view());
+        let tree = app.tree_mut();
+        let roots = tree.get(tree.root()).unwrap().children.clone();
+        let (root, other) = (roots[0], roots[1]);
+        let controls = parts(tree, root).unwrap();
+        assert_eq!(ViewInput::owner(tree, controls.next, false), Some(root));
+        assert_eq!(ViewInput::owner(tree, controls.track, true), Some(root));
+        assert_eq!(ViewInput::owner(tree, controls.track, false), None);
+        let activate = ViewEvent::Activate(controls.next);
+        assert!(!ViewInput::dispatch(tree, other, activate, 320.0));
+        assert!(ViewInput::dispatch(tree, root, activate, 320.0));
+        assert_eq!(selection(tree, root), Some(1));
+        assert_eq!(selection(tree, other), Some(0));
     }
 
     #[test]

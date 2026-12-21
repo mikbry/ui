@@ -106,6 +106,25 @@ impl ViewUpdate {
     }
 }
 
+/// Toggle visibility without replacing classes supplied after mounting.
+pub(crate) fn set_visible(tree: &mut AppTree, id: NodeId, visible: bool) {
+    let Some(node) = tree.get(id) else { return };
+    if node.resolved.hidden != visible {
+        return;
+    }
+    let mut class = node
+        .class
+        .raw()
+        .split_whitespace()
+        .filter(|token| *token != "hidden")
+        .collect::<Vec<_>>();
+    if !visible {
+        class.push("hidden");
+    }
+    let class = class.join(" ");
+    let _ = tree.set_class(id, &class);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

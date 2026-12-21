@@ -167,13 +167,13 @@ use web_sys::HtmlCanvasElement;
 #[path = "canvas/attachment.rs"]
 mod attachment;
 mod calendar;
-mod carousel;
 mod combobox;
 #[path = "canvas/dropdown.rs"]
 mod dropdown;
 mod element_presentation;
 #[path = "canvas_links.rs"]
 mod links;
+mod view_input;
 pub use dropdown::{CanvasDropdown, CanvasDropdownItem};
 
 /// Error surfaced by [`mount`] — the Rust-side half of the unsupported-
@@ -614,9 +614,10 @@ struct CanvasApp {
     comboboxes: combobox::Comboboxes,
     popovers: mikui_core::components::popover::Popovers,
     dismissed_tooltip: Option<NodeId>,
-    carousels: Vec<NodeId>,
+    input_views: Vec<NodeId>,
+    input_intervals: Vec<view_input::Interval>,
     live_views: Vec<NodeId>,
-    slide_drag: Option<(NodeId, Point, i32)>,
+    swipe_start: Option<(NodeId, Point, i32)>,
     browser_dialogs: HashMap<NodeId, Rc<crate::dialog::WebDialog>>,
     browser_date_pickers: HashMap<NodeId, attachment::BrowserDatePicker>,
 }
@@ -1417,7 +1418,7 @@ impl CanvasApp {
     fn resize(&mut self, css_width: f64, css_height: f64, device_pixel_ratio: f64) {
         self.device_pixel_ratio = device_pixel_ratio.max(0.0001);
         self.logical_size = (css_width.max(0.0) as f32, css_height.max(0.0) as f32);
-        self.resize_carousels();
+        self.resize_input_views();
         // #385 review round 5: `confirm_dialog`'s own geometry is computed
         // once, at `open` time, against whatever `logical_size` was then —
         // nothing revisited it on a later resize, so a shrinking canvas
@@ -1740,8 +1741,8 @@ impl CanvasApp {
             return;
         }
         self.key_pressed_button = None;
-        if !self.carousels.is_empty() {
-            self.carousel_press(precheck_cursor, pointer_id);
+        if !self.input_views.is_empty() {
+            self.begin_swipe(precheck_cursor, pointer_id);
         }
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
@@ -2030,7 +2031,7 @@ impl CanvasApp {
         let (pressed_node, click) =
             self.pointer
                 .on_release_with_tree(&self.hit_tests, cursor, Some(self.core.tree()));
-        let click = if self.carousel_release(cursor, pointer_id) {
+        let click = if self.end_swipe(cursor, pointer_id) {
             None
         } else {
             click
@@ -2097,7 +2098,7 @@ impl CanvasApp {
             // `AccordionItem`) toggles it, same ordering as the
             // `AlertDialog` open/close calls just above.
             self.element_command(click.node);
-            self.carousel_control(click.node, None);
+            self.dispatch_view_control(click.node, None);
             self.toggle_disclosure_if_trigger(click.node);
         }
         self.rebuild_and_render();
@@ -2825,7 +2826,7 @@ impl CanvasApp {
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
             && self
                 .focused_node
-                .is_some_and(|node| self.carousel_control(node, Some(&dom_key)))
+                .is_some_and(|node| self.dispatch_view_control(node, Some(&dom_key)))
         {
             event.prevent_default();
             self.rebuild_and_render();
@@ -3472,7 +3473,7 @@ impl CanvasApp {
             self.open_browser_dialog(id);
             self.open_browser_date_picker(id);
             self.element_command(id);
-            self.carousel_control(id, None);
+            self.dispatch_view_control(id, None);
             self.dropdowns.toggle(id);
             self.toggle_popover(id);
             let generic_dialog =
@@ -3746,8 +3747,8 @@ impl CanvasApp {
             return;
         }
         self.comboboxes.cancel(pointer_id);
-        if self.slide_drag.is_some_and(|(_, _, id)| id == pointer_id) {
-            self.slide_drag = None;
+        if self.swipe_start.is_some_and(|(_, _, id)| id == pointer_id) {
+            self.swipe_start = None;
         }
         if self.dropdowns.cancel_press(pointer_id) {
             self.rebuild_and_render();
@@ -6938,9 +6939,10 @@ pub async fn mount_with_render_mode(
         comboboxes: combobox::Comboboxes::default(),
         popovers: mikui_core::components::popover::Popovers::default(),
         dismissed_tooltip: None,
-        carousels: Vec::new(),
+        input_views: Vec::new(),
+        input_intervals: Vec::new(),
         live_views: Vec::new(),
-        slide_drag: None,
+        swipe_start: None,
         browser_dialogs: HashMap::new(),
         browser_date_pickers: HashMap::new(),
     };
@@ -7363,7 +7365,7 @@ fn wire_listeners(
             .collect()
     };
     app.borrow_mut().live_views = live_views;
-    carousel::start(app);
+    view_input::start(app);
     start_caret_blink_timer(app);
     // #457 review follow-up: no always-on timer for the focus-ring fade —
     // `CanvasApp::arm_focus_ring_fade_frame` schedules its own

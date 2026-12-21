@@ -143,6 +143,9 @@ test('example sources separate headless transitions from style recipes and runti
       }
     }
   }
+  for (const file of ['canvas.rs', 'render.rs', 'canvas/view_input.rs', 'render/view_input.rs']) {
+    assert.doesNotMatch(read('crates/web/src/' + file), /\b(?:carousel|code_block|data_table)\b/i, file);
+  }
   for (const file of ['crates/runtime/src/lib.rs', 'crates/runtime/src/tree.rs', 'crates/runtime/src/props.rs', 'crates/layout/src/flex.rs']) {
     assert.doesNotMatch(read(file), /\b(?:carousel|code_block|data_table|CarouselState|CodeContent|TableBinding|ButtonMetrics|AlertPalette|BadgePalette)\b/, file);
   }

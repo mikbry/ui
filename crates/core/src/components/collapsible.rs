@@ -252,7 +252,6 @@ impl Collapsible {
             props["panel"] = serde_json::json!(panel);
             if self.highlight_open {
                 props["highlight_root"] = serde_json::json!(root);
-                props["base_class"] = serde_json::json!(class);
             }
             props["on_toggle_action"] = serde_json::json!(action);
             tree.set_custom_props(trigger, &props);

@@ -207,6 +207,17 @@ impl<R: DataTableRow> DataTable<R> {
         }
     }
 
+    /// Initialize selection across all pages before accepting user actions.
+    pub(crate) fn with_initial_selection(mut self, checked: impl Fn(&R) -> bool) -> Self {
+        self.selected = self
+            .rows
+            .iter()
+            .filter(|row| checked(row))
+            .map(|row| row.id().to_owned())
+            .collect();
+        self
+    }
+
     /// Ignore stale, off-page and disabled targets.
     pub fn set_selected(&mut self, id: &str, checked: bool) -> bool {
         if !self.visible().any(|r| r.id() == id && !r.disabled()) {

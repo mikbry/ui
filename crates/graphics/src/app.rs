@@ -1192,6 +1192,11 @@ impl WgpuApp {
         registry: WgpuRendererRegistry,
     ) -> Self {
         let mut app = Self::new(Scene::new(Size::new(1280.0, 720.0)));
+        let mut core = core;
+        mikui_core::components::view_input::ViewInput::resize_all(
+            core.tree_mut(),
+            app.scene.viewport.width,
+        );
         app.core = Some(Rc::new(RefCell::new(core)));
         app.registry = Some(registry);
         app
@@ -2850,8 +2855,15 @@ impl WgpuApp {
         }
         self.toasts.cancel();
         self.scene.viewport = new_viewport;
+        self.project_viewport(new_viewport.width);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_viewport(&self, width: f32) {
         if let Some(core) = self.core.as_ref() {
-            core.borrow_mut().tree_mut().mark_dirty();
+            let mut core = core.borrow_mut();
+            mikui_core::components::view_input::ViewInput::resize_all(core.tree_mut(), width);
+            core.tree_mut().mark_dirty();
         }
     }
 
@@ -2951,9 +2963,7 @@ impl WgpuApp {
         self.toasts.cancel();
         if self.core.is_some() {
             self.scene = Scene::new(new_viewport);
-            if let Some(core) = self.core.as_ref() {
-                core.borrow_mut().tree_mut().mark_dirty();
-            }
+            self.project_viewport(new_viewport.width);
             self.rebuild_scene_from_tree();
         } else {
             self.scene.viewport = new_viewport;
@@ -14163,6 +14173,60 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn responsive_views_receive_initial_and_updated_viewport_widths() {
+        use mikui_core::components::{carousel::parts, Button, Carousel, Mikui, Text};
+        let carousel = Carousel::new(Button::new("Prev"), Button::new("Next"))
+            .visible(1, 3)
+            .slide(Text::new("A"))
+            .slide(Text::new("B"))
+            .slide(Text::new("C"));
+        let core = Mikui::new().child(carousel);
+        let tree = core.tree();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let slides = tree
+            .get(parts(tree, root).unwrap().track)
+            .unwrap()
+            .children
+            .clone();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let visible = |app: &WgpuApp| {
+            app.layouts
+                .iter()
+                .filter(|l| slides.contains(&l.node))
+                .count()
+        };
+        app.rebuild_scene_from_tree();
+        assert_eq!(visible(&app), 3);
+        app.resize_scene_viewport(Size::new(320., 600.));
+        assert_eq!(visible(&app), 1);
+        app.queue_viewport_resize(Size::new(1200., 600.));
+        app.rebuild_scene_from_tree();
+        assert_eq!(visible(&app), 3);
+    }
+
+    #[test]
+    fn long_code_title_leaves_room_for_actions_on_narrow_viewports() {
+        use mikui_core::components::{code_block::CodeAction, Button, CodeBlock, Mikui};
+        let block = CodeBlock::new("hello")
+            .title("x".repeat(90))
+            .action(CodeAction::Copy, Button::new("Copy"));
+        let core = Mikui::new().child(block);
+        let action = core
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
+            .unwrap()
+            .id;
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(320., 600.));
+        let rect = app.layouts.iter().find(|l| l.node == action).unwrap().rect;
+        assert!(
+            rect.origin.x >= 0. && rect.size.width > 0. && rect.origin.x + rect.size.width <= 320.,
+            "{rect:?}"
+        );
+    }
+
     #[test]
     fn rebuild_scene_from_tree_runs_the_walker() {
         use mikui_core::components::{Mikui as CoreMikui, Text};

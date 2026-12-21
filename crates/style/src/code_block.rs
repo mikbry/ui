@@ -3,6 +3,9 @@ use crate::element::{Paint, Surface};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CodeBlockRecipe {
+    pub root: &'static str,
+    pub title: &'static str,
+    pub actions: &'static str,
     pub surface: Surface,
     pub text: Paint,
     pub muted: Paint,
@@ -23,6 +26,9 @@ pub struct CodeBlockRecipe {
 pub fn code_block(small: bool, destructive: bool) -> CodeBlockRecipe {
     let font_size = if small { 12.0 } else { 14.0 };
     CodeBlockRecipe {
+        root: "w-full flex flex-col",
+        title: if small { "text-xs" } else { "text-sm" },
+        actions: "flex flex-row items-center gap-1 shrink-0",
         surface: Surface {
             fill: if destructive {
                 Paint::DestructiveTint {
@@ -67,5 +73,37 @@ pub fn code_block(small: bool, destructive: bool) -> CodeBlockRecipe {
         action_padding_top: if small { 4 } else { 8 },
         line_height: font_size * 1.625,
         cell: font_size * 0.60,
+    }
+}
+
+impl CodeBlockRecipe {
+    pub fn header(self, titled: bool) -> String {
+        let pad = self.padding / 4;
+        let top = if titled {
+            pad
+        } else {
+            self.action_padding_top / 4
+        };
+        format!("flex flex-row w-full items-center justify-between px-{pad} pt-{top}")
+    }
+
+    pub fn footer(self) -> String {
+        format!(
+            "flex flex-row w-full justify-center pb-{}",
+            self.padding / 4
+        )
+    }
+
+    pub fn body_padding(self, titled: bool, has_actions: bool, expandable: bool) -> (f32, f32) {
+        let padding = self.padding as f32;
+        let top = if titled {
+            padding / 2.0
+        } else if has_actions {
+            0.0
+        } else {
+            padding
+        };
+        let bottom = if expandable { padding / 2.0 } else { padding };
+        (top, bottom)
     }
 }

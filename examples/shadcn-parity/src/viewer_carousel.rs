@@ -104,3 +104,32 @@ fn rtl() -> View {
             .child(slides(language, "text-4xl", false))
     })
 }
+
+#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+pub(super) fn debug_carousels(canvas: &mikui_web::canvas::CanvasHandle) -> String {
+    use mikui_core::components::carousel::{parts, selection};
+    canvas.inspect(|tree,layouts| {
+        let center = |node| {
+            layouts.iter().find(|l| l.node == node).map(|layout| {
+            let r = layout.rect;
+            serde_json::json!({"x": r.origin.x + r.size.width / 2.0, "y": r.origin.y + r.size.height / 2.0})
+        })
+        };
+        let result = tree.nodes().filter_map(|node| {
+ let root=node.id;
+                let parts = parts(tree, root)?;
+                let visible = tree
+                    .get(parts.track)?
+                    .children
+                    .iter()
+                    .filter(|slide| center(**slide).is_some())
+                    .count();
+                Some(serde_json::json!({
+                    "back": center(parts.previous), "next": center(parts.next),
+                    "track": center(parts.track), "visible": visible, "index": selection(tree, root)
+                }))
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_string(&result).unwrap()
+    })
+}

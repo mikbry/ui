@@ -1,3 +1,4 @@
+use super::view::set_visible;
 use std::rc::Rc;
 
 use mikui_runtime::{
@@ -347,21 +348,6 @@ pub fn list_for_query(tree: &AppTree, query: NodeId) -> Option<NodeId> {
         }
     }
     node.parent
-}
-
-fn set_visible(tree: &mut AppTree, id: NodeId, visible: bool) {
-    let Some(node) = tree.get(id) else { return };
-    let mut class = node
-        .class
-        .raw()
-        .split_whitespace()
-        .filter(|token| *token != "hidden")
-        .collect::<Vec<_>>();
-    if !visible {
-        class.push("hidden");
-    }
-    let class = class.join(" ");
-    let _ = tree.set_class(id, &class);
 }
 
 fn refilter(tree: &mut AppTree, leaf_id: NodeId, query: &str) {

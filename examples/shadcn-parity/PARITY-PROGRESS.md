@@ -22,7 +22,9 @@ Read [ADR 0018](../../docs/architecture/0018-vocabulary-and-layers.md) and [ADR 
 
 The first independent review of #1280 requested changes. The sidebar intentionally follows the newer requirement for alphabetical upstream pages with Button Group inside Button. Added coverage for hidden Collapsible labels and native focus in both stacked and wide layouts. Verify the complete inventory before requesting final approval.
 
-Carousel, Code Block and Data Table now keep their models in core. Carousel still has browser input and timer adapters. Code Block uses an in-flow header for untitled actions. Clipboard and download commands are connected in the browser. Native and console command support needs separate verification. Continue checking other components for direct renderer decisions before moving on.
+Sol's second independent review requested changes on `34f740f11`. Regression tests now cover all six findings. The code clips long Code Block titles and reserves room for actions, retains unvisited slides on failed lowering, defers equal and stale attachment drops, projects viewport changes on native Graphics, counts preselected rows across pages, and preserves live Collapsible classes. Recheck the new head independently before approval.
+
+Carousel, Code Block and Data Table now keep their models in core. Generic browser adapters forward control, swipe, resize and timer events to bindings in core. Code Block uses an in-flow header for untitled actions. Clipboard and download commands are connected in the browser. Native and console command support needs separate verification. The runtime still retains opaque bindings for the lifetime of a node. Their concrete types and transitions belong in core. Continue checking other components for direct renderer decisions before moving on. Audit the existing custom disclosure trigger and renderer-specific Calendar, Combobox and Command paths against ADR 0018.
 
 ## Current batch
 

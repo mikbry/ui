@@ -198,6 +198,9 @@ export function collectSources() {
         rust['WebGPU text'] = excerpt('crates/graphics/src/walker/preformatted.rs');
         ref['Syntax highlighting'] = excerpt(reference + 'use-highlighted-code.ts');
       }
+      if (['accordion', 'alert-dialog', 'carousel', 'collapsible', 'command', 'data-table'].includes(component)) {
+        rust['View visibility'] = excerpt('crates/core/src/components/view.rs', /^pub\(crate\) fn set_visible/, /^}/);
+      }
       if (component === 'collapsible') {
         rust['Collapsible recipe'] = excerpt('crates/style/src/collapsible.rs');
         rust['Collapsible API'] = excerpt('crates/core/src/components/collapsible.rs');
@@ -261,10 +264,11 @@ export function collectSources() {
       }
       if (component === 'carousel') {
         rust['Carousel API'] = excerpt('crates/core/src/components/carousel.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['View events'] = excerpt('crates/core/src/components/view_input.rs');
         rust['Headless navigation'] = excerpt('crates/core/src/headless/carousel.rs');
         rust['Carousel recipe'] = excerpt('crates/style/src/carousel.rs');
-        rust['DOM projection'] = excerpt('crates/web/src/render/carousel.rs');
-        rust['Canvas input'] = excerpt('crates/web/src/canvas/carousel.rs');
+        rust['DOM projection'] = excerpt('crates/web/src/render/view_input.rs');
+        rust['Canvas input'] = excerpt('crates/web/src/canvas/view_input.rs');
         rust['WebGPU layout'] = excerpt('crates/layout/src/flex_view_geometry.rs');
         ref.Card = tsx('ui/card');
         ref.Button = tsx('ui/button');
