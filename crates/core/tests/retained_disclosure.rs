@@ -7,7 +7,11 @@ fn toggling_preserves_classes_added_after_mount() {
     let layout = View::new()
         .child(CollapsibleTrigger::new(Button::new("Open")))
         .child(CollapsibleContent::new());
-    let mut app = Mikui::new().child(Collapsible::composed(layout).highlight_open(true));
+    let mut app = Mikui::new().child(
+        Collapsible::composed(layout)
+            .highlight_open(true)
+            .class("bg-transparent"),
+    );
     let tree = app.tree_mut();
     let root = tree.get(tree.root()).unwrap().children[0];
     let wrapper = tree.get(root).unwrap().children[0];
@@ -18,6 +22,10 @@ fn toggling_preserves_classes_added_after_mount() {
         toggle_disclosure(tree, trigger).unwrap();
         let class = tree.get(root).unwrap().class.raw();
         assert!(class.contains("p-8"));
+        assert_eq!(
+            tree.get(root).unwrap().resolved.background,
+            Some(mikui_runtime::ColorRole::Transparent)
+        );
         assert_eq!(class.contains("bg-muted"), open);
     }
 }

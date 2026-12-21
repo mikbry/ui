@@ -108,6 +108,13 @@ pub(super) fn wire(
     }
     if let Some(surface) = input.swipe_surface {
         let track = find(surface)?;
+        // A clipped view is still selectable unless it owns a swipe gesture.
+        let style = super::table_element_style(&track)?;
+        style.set_property("user-select", "none")?;
+        let vertical = tree
+            .get(surface)
+            .is_some_and(|node| node.resolved.flex_column);
+        style.set_property("touch-action", if vertical { "pan-x" } else { "pan-y" })?;
         for kind in ["pointerdown", "pointerup", "pointercancel"] {
             let projection = p.clone();
             let pointer = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {

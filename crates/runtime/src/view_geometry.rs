@@ -13,7 +13,7 @@ pub struct ViewGeometry {
     pub fill: bool,
     /// Use the available inline width up to the maximum width.
     pub full_width: bool,
-    /// Contain content and allow native panning along the cross axis.
+    /// Clip content to the view bounds independently of input handling.
     pub clip: bool,
 }
 

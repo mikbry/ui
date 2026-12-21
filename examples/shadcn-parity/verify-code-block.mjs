@@ -16,6 +16,11 @@ async function verify(cdp,gpu) {
   const read = expression => evaluate(cdp,expression,{awaitPromise:true});
   await cdp.send('Emulation.setDeviceMetricsOverride',{width:320,height,deviceScaleFactor:1,mobile:false});
   await delay(500);
+  if (!gpu) {
+    const titles = await read(`Array.from(document.querySelectorAll('[data-slot=code-block-title]'),
+      el => getComputedStyle(el).userSelect)`);
+    assert.ok(titles.length > 0 && titles.every(value => value !== 'none'), 'Code Block titles remain selectable');
+  }
   async function blocks(id) {
     const {top,bottom}=bounds[id];
     if (gpu) return (await read(readGpu)).filter(b=>b.y >= top && b.y < bottom);

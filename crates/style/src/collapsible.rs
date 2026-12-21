@@ -22,8 +22,9 @@ pub fn collapsible(highlight: bool, open: bool, class: &str) -> String {
 pub fn set_highlight(class: &str, open: bool) -> String {
     let mut tokens = class.split_whitespace().collect::<Vec<_>>();
     if open {
-        tokens.push("bg-muted");
-    } else if let Some(i) = tokens.iter().rposition(|token| *token == "bg-muted") {
+        // Caller-supplied background tokens retain precedence over the recipe.
+        tokens.insert(0, "bg-muted");
+    } else if let Some(i) = tokens.iter().position(|token| *token == "bg-muted") {
         tokens.remove(i);
     }
     tokens.join(" ")

@@ -58,15 +58,6 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     }
     if geometry.clip {
         style.set_property("overflow", "hidden")?;
-        style.set_property("user-select", "none")?;
-        style.set_property(
-            "touch-action",
-            if node.resolved.flex_column {
-                "pan-x"
-            } else {
-                "pan-y"
-            },
-        )?;
     }
     Ok(())
 }
