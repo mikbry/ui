@@ -269,6 +269,9 @@ async function verify(cdp) {
   for (const id of ids) {
     await evaluate(cdp, `document.querySelector('nav [data-component="${id}"]').click()`);
     const status = await loaded(cdp, id);
+    assert.equal(await evaluate(cdp,
+      "document.activeElement.matches('iframe[src*=\"shadcn.html\"]')"), false,
+      id + ' reference must not steal focus while mounting');
     const [dom, reference, webgpu] = status;
     coverage[id] = { dom, reference, webgpu, documentedExamples: pages[id].length,
       missingExamples: sections[id] ? [] : pages[id] };

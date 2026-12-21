@@ -8,7 +8,7 @@ use crate::{
 };
 use mikui_runtime::{
     view_geometry::{ElementAttributes, ViewGeometry},
-    AppTree, ClassParseError, NodeId, TextVariant,
+    AppTree, ClassParseError, Direction, NodeId, TextVariant,
 };
 use mikui_style::slider as style;
 
@@ -83,6 +83,7 @@ impl LowerToTree for RangeSlider {
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let root = tree.push_view(parent, style::GROUP)?;
+        let disabled = self.disabled || tree.inherits_disabled(root);
         let model = Model::new(self.min, self.max, self.step, self.values);
         tree.set_presentation(
             root,
@@ -113,15 +114,15 @@ impl LowerToTree for RangeSlider {
             ]),
         );
         let first = tree.push_view(track, style::BAR)?;
-        let left = tree.push_view(track, style::THUMB)?;
+        let lower = tree.push_view(track, style::THUMB)?;
         let middle = tree.push_view(track, style::BAR)?;
-        let right = tree.push_view(track, style::THUMB)?;
+        let upper = tree.push_view(track, style::THUMB)?;
         let last = tree.push_view(track, style::BAR)?;
         let parts = Parts {
             model,
-            disabled: self.disabled,
+            disabled,
             bars: [first, middle, last],
-            handles: [left, right],
+            handles: [lower, upper],
             label: self.label.clone(),
             output,
         };
@@ -132,11 +133,11 @@ impl LowerToTree for RangeSlider {
             tree.set_presentation(handle, style::thumb());
         }
         project(tree, &parts);
-        if self.disabled {
+        if disabled {
             tree.set_opacity(root, style::DISABLED_OPACITY);
             return Ok(root);
         }
-        let controls = vec![track, left, right];
+        let controls = vec![track, lower, upper];
         let outputs = parts
             .bars
             .into_iter()
@@ -233,6 +234,11 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
             let Some(index) = parts.handles.iter().position(|&handle| handle == id) else {
                 return false;
             };
+            let key = match (tree.direction(id), key) {
+                (Direction::Rtl, "ArrowLeft") => "ArrowRight",
+                (Direction::Rtl, "ArrowRight") => "ArrowLeft",
+                (_, key) => key,
+            };
             if !parts.model.key(index, key) {
                 return false;
             }
@@ -249,7 +255,7 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::Mikui;
+    use crate::components::{Mikui, View};
     use mikui_runtime::NodeKind;
     #[test]
     fn labelled_range_updates_text_semantics_and_weights() {
@@ -299,6 +305,42 @@ mod tests {
                 .into_iter()
                 .sum::<u16>(),
             u16::MAX
+        );
+    }
+
+    #[test]
+    fn horizontal_keys_follow_the_live_inherited_direction() {
+        let mut app = Mikui::new().child(
+            View::new()
+                .direction(Direction::Rtl)
+                .child(RangeSlider::new("Size", [20., 80.])),
+        );
+        let tree = app.tree_mut();
+        let parent = tree.get(tree.root()).unwrap().children[0];
+        let root = tree.get(parent).unwrap().children[0];
+        let lower = tree.binding::<Parts>(root).unwrap().handles[0];
+        for (key, value) in [("ArrowLeft", 21.), ("ArrowRight", 20.), ("ArrowUp", 21.)] {
+            assert!(ViewInput::dispatch(
+                tree,
+                root,
+                ViewEvent::Key(lower, key),
+                320.
+            ));
+            assert_eq!(
+                tree.binding::<Parts>(root).unwrap().model.values(),
+                [value, 80.]
+            );
+        }
+        tree.set_direction(parent, Some(Direction::Ltr));
+        assert!(ViewInput::dispatch(
+            tree,
+            root,
+            ViewEvent::Key(lower, "ArrowLeft"),
+            320.
+        ));
+        assert_eq!(
+            tree.binding::<Parts>(root).unwrap().model.values(),
+            [20., 80.]
         );
     }
 }

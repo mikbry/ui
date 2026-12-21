@@ -83,12 +83,13 @@ impl LowerToTree for RadioCards {
     ) -> Result<NodeId, ClassParseError> {
         let style = choice(false);
         let root = tree.push_view(parent, style.group)?;
+        let disabled = self.disabled || tree.inherits_disabled(root);
         tree.set_presentation(
             root,
             ElementAttributes(vec![
                 ("role", "radiogroup".into()),
                 ("aria-label", self.name.clone()),
-                ("aria-disabled", self.disabled.to_string()),
+                ("aria-disabled", disabled.to_string()),
             ]),
         );
         let mut items = Vec::new();
@@ -139,8 +140,8 @@ impl LowerToTree for RadioCards {
             .flat_map(|item| [item.control, item.mark])
             .collect();
         let selected = controls.get(self.selected).or(controls.first()).copied();
-        project(tree, &items, selected, self.disabled);
-        if self.disabled {
+        project(tree, &items, selected, disabled);
+        if disabled {
             return Ok(root);
         }
         tree.set_binding(root, Items(items));

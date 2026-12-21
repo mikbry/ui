@@ -8,7 +8,7 @@ use mikui_graphics::{
 };
 use mikui_runtime::{
     view_geometry::{ElementAttributes, OutOfFlow, ViewGeometry},
-    AppTree, NodeId, NodeKind,
+    AppTree, Direction, NodeId, NodeKind,
 };
 use std::{cell::RefCell, cmp::Reverse, collections::HashMap, rc::Rc, sync::Arc};
 use wasm_bindgen::{closure::Closure, JsCast};
@@ -282,8 +282,13 @@ impl CanvasApp {
             .and_then(|m| m.inverse())
             .map_or(point, |transform| transform.apply(point))
             .x;
-        let fraction = ((inline - surface.rect.origin.x) / surface.rect.size.width).clamp(0.0, 1.0);
         let width = surface.rect.size.width;
+        let distance = if tree.direction(drag.surface) == Direction::Rtl {
+            surface.rect.width_end() - inline
+        } else {
+            inline - surface.rect.origin.x
+        };
+        let fraction = (distance / width).clamp(0.0, 1.0);
         let handled = ViewInput::dispatch(
             self.core.tree_mut(),
             drag.root,

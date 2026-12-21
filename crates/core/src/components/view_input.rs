@@ -63,19 +63,25 @@ impl PartialEq for ViewInput {
 
 impl ViewInput {
     pub fn interactive(tree: &AppTree, target: NodeId) -> bool {
-        super::overlay::routed(tree, target)
+        if super::overlay::routed(tree, target)
             && matches!(
                 tree.get(target).map(|n| &n.kind),
                 Some(mikui_runtime::NodeKind::View(_))
             )
-            || Self::owner(tree, target, false)
-                .and_then(|root| tree.binding::<Self>(root))
-                .is_some_and(|input| input.interactive.contains(&target))
+        {
+            return !tree.inherits_disabled(target);
+        }
+        Self::owner(tree, target, false)
+            .and_then(|root| tree.binding::<Self>(root))
+            .is_some_and(|input| input.interactive.contains(&target))
     }
 
     /// The current tab stop in an explicitly managed group of views.
     pub fn focus_target(tree: &AppTree, target: NodeId) -> Option<NodeId> {
         if super::overlay::routed(tree, target) {
+            if tree.inherits_disabled(target) {
+                return None;
+            }
             return super::overlay::routed_focus(tree, target);
         }
         let root = Self::owner(tree, target, false)?;
@@ -109,6 +115,9 @@ impl ViewInput {
     }
 
     pub fn dispatch(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> bool {
+        if tree.inherits_disabled(root) {
+            return false;
+        }
         let Some(input) = tree.binding::<Self>(root) else {
             return false;
         };
@@ -127,6 +136,9 @@ impl ViewInput {
 
     /// Find a binding on a live ancestor, keeping nested views independent.
     pub fn owner(tree: &AppTree, target: NodeId, swipe: bool) -> Option<NodeId> {
+        if tree.inherits_disabled(target) {
+            return None;
+        }
         let mut current = tree.get(target)?.parent;
         while let Some(id) = current {
             if let Some(input) = tree.binding::<Self>(id) {

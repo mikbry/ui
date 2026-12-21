@@ -1,6 +1,6 @@
 //! Route input for views that opt in to a core event binding.
 use mikui_core::components::view_input::{ViewEvent, ViewInput};
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, Direction, NodeId};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -115,8 +115,13 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
             if rect.width() <= 0.0 {
                 return;
             }
-            let fraction =
-                ((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0) as f32;
+            let x = f64::from(event.client_x());
+            let distance = if p.owner.borrow().direction(surface) == Direction::Rtl {
+                rect.right() - x
+            } else {
+                x - rect.left()
+            };
+            let fraction = (distance / rect.width()).clamp(0.0, 1.0) as f32;
             if p.change(ViewEvent::Drag {
                 surface,
                 width: rect.width() as f32,

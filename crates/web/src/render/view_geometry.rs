@@ -20,7 +20,8 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("border", "0")?;
         style.set_property("background", "transparent")?;
         style.set_property("min-height", "0")?;
-        style.set_property("flex", "1 1 0")?;
+        style.set_property("flex", "1 1 auto")?;
+        style.set_property("overflow-y", "auto")?;
     }
     let Some(geometry) = tree.presentation::<ViewGeometry>(id) else {
         return Ok(());

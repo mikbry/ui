@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, ViewGeometry},
+    view_geometry::{ElementAttributes, Frameless, ViewGeometry},
     AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass, TextVariant,
 };
 use serde_json::json;
@@ -194,6 +194,7 @@ impl HoverCard {
         };
         let mut children = std::mem::take(&mut self.children);
         let content = std::mem::take(&mut self.content);
+        let heading = self.heading.take().filter(|title| !title.trim().is_empty());
         self.retired.edit(tree, |draft| {
             let result = (|| {
                 let root = draft.push_view(parent, std::mem::take(&mut self.class))?;
@@ -208,10 +209,26 @@ impl HoverCard {
                 }
                 draft.set_presentation(control, ElementAttributes(attributes));
                 let panel = draft.push_view(root, format!("hidden {}", style.panel))?;
-                part(draft, panel, "hover-card-content");
+                let trigger_name = match &draft.get(control).expect("just lowered").kind {
+                    NodeKind::Button(props) => props.details.as_ref()
+                        .and_then(|details| details.accessible_name.as_deref())
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or(&props.label),
+                    _ => "",
+                };
+                let name = heading.as_deref().or_else(|| (!trigger_name.trim().is_empty()).then_some(trigger_name)).unwrap_or("Preview");
+                draft.set_presentation(panel, ElementAttributes(vec![
+                    ("data-slot", "hover-card-content".into()),
+                    ("aria-label", name.into()),
+                ]));
                 draft.set_presentation(panel, style.elevation);
+                draft.set_presentation(panel, ViewGeometry::default());
+                let viewport = draft.push_scroll_area(panel, style.viewport)?;
+                draft.set_presentation(viewport, Frameless);
+                part(draft, viewport, "hover-card-viewport");
+                let body = draft.push_view(viewport, style.content)?;
                 draft.set_presentation(
-                    panel,
+                    body,
                     ViewGeometry {
                         padding: Some(style.padding),
                         gap: Some(if self.detail.is_some() {
@@ -222,22 +239,25 @@ impl HoverCard {
                         ..Default::default()
                     },
                 );
-                if let Some(heading) = self.heading.take() {
+                if let Some(heading) = heading {
                     let id = draft.push_text(
-                        panel,
+                        body,
                         heading,
-                        TextVariant::Body,
+                        TextVariant::Heading4,
                         if self.title_emphasis {
                             style.title
                         } else {
                             style.heading
                         },
                     )?;
-                    part(draft, id, "hover-card-heading");
+                    draft.set_presentation(id, ElementAttributes(vec![
+                        ("data-slot", "hover-card-heading".into()),
+                        ("data-mikui-overlay-title", String::new()),
+                    ]));
                 }
                 if !content.is_empty() {
                     let id = draft.push_text(
-                        panel,
+                        body,
                         content,
                         TextVariant::Body,
                         if self.muted_content {
@@ -249,11 +269,11 @@ impl HoverCard {
                     part(draft, id, "hover-card-description");
                 }
                 if let Some(detail) = self.detail.take() {
-                    let id = draft.push_text(panel, detail, TextVariant::Caption, style.detail)?;
+                    let id = draft.push_text(body, detail, TextVariant::Caption, style.detail)?;
                     part(draft, id, "hover-card-detail");
                 }
                 if children.children_len() > 0 {
-                    children.lower_to_tree(draft, panel, registry)?;
+                    children.lower_to_tree(draft, body, registry)?;
                 }
                 overlay::bind_anchor(
                     draft,

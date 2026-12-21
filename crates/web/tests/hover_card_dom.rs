@@ -5,7 +5,7 @@
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
 use mikui_core::components::{Button, HoverCard, Mikui as CoreMikui};
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, NodeId, NodeKind, TextVariant};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use std::cell::RefCell;
@@ -55,21 +55,22 @@ fn trigger_node_id(tree: &Rc<RefCell<AppTree>>) -> NodeId {
     tree_ref.get(wrapper_id).unwrap().children[0]
 }
 
-fn mount_rich_preview() -> (mikui_web::DomMount, web_sys::HtmlElement) {
+fn mount_retained_preview(card: HoverCard) -> (mikui_web::DomMount, web_sys::HtmlElement) {
     let host = element(r#"<div id="app"></div>"#);
     let app = mikui_web::prelude::Mikui::new().unwrap();
     host.remove_attribute("id").unwrap();
-    let mount = app
-        .child(
-            HoverCard::with_trigger(Button::new("Product"))
-                .open_delay(Duration::from_millis(30))
-                .close_delay(Duration::from_millis(30))
-                .heading("Details")
-                .child(Button::new("View product").on_press(|| {})),
-        )
-        .mount()
-        .unwrap();
+    let mount = app.child(card).mount().unwrap();
     (mount, host)
+}
+
+fn mount_rich_preview() -> (mikui_web::DomMount, web_sys::HtmlElement) {
+    mount_retained_preview(
+        HoverCard::with_trigger(Button::new("Product"))
+            .open_delay(Duration::from_millis(30))
+            .close_delay(Duration::from_millis(30))
+            .heading("Details")
+            .child(Button::new("View product").on_press(|| {})),
+    )
 }
 
 fn preview_element(mount: &mikui_web::DomMount, selector: &str) -> web_sys::HtmlElement {
@@ -111,6 +112,22 @@ async fn rich_preview_uses_hover_delay_and_remains_open_across_its_interactive_c
     mouse_boundary(&trigger, "pointerenter");
     sleep_ms(70).await;
     assert!(panel.matches(":popover-open").unwrap());
+    let heading = preview_element(&mount, "h4[data-slot=hover-card-heading]");
+    assert!(!heading.id().is_empty());
+    assert_eq!(
+        panel.get_attribute("aria-labelledby").as_deref(),
+        Some(heading.id().as_str())
+    );
+    assert_eq!(heading.text_content().as_deref(), Some("Details"));
+    let heading_id = mount.tree().nodes().find(|node| {
+        matches!(&node.kind, NodeKind::Text(text) if text.variant == TextVariant::Heading4 && text.content == "Details")
+    }).unwrap().id;
+    assert!(mount.set_text(heading_id, "Updated details").unwrap());
+    assert_eq!(heading.text_content().as_deref(), Some("Updated details"));
+    assert_eq!(
+        panel.get_attribute("aria-labelledby").as_deref(),
+        Some(heading.id().as_str())
+    );
     let height = panel.get_bounding_client_rect().height();
     assert!(
         (20.0..140.0).contains(&height),
@@ -128,6 +145,39 @@ async fn rich_preview_uses_hover_delay_and_remains_open_across_its_interactive_c
     assert!(panel.matches(":popover-open").unwrap());
     sleep_ms(70).await;
     assert!(!panel.matches(":popover-open").unwrap());
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn tall_preview_without_heading_uses_trigger_name_and_scrolls_to_its_action() {
+    let (mount, host) = mount_retained_preview(
+        HoverCard::with_trigger(Button::new("Product"))
+            .open_delay(Duration::ZERO)
+            .content("Long preview content continues on the next line. ".repeat(100))
+            .child(Button::new("View product").on_press(|| {})),
+    );
+    let trigger = preview_element(&mount, "[data-slot=hover-card-trigger]");
+    let panel = preview_element(&mount, "[data-slot=hover-card-content]");
+    let viewport = preview_element(&mount, "[data-slot=hover-card-viewport]");
+    let action = preview_element(&mount, "[data-slot=hover-card-content] button");
+    mouse_boundary(&trigger, "pointerenter");
+    sleep_ms(50).await;
+    assert!(panel.matches(":popover-open").unwrap());
+    assert_eq!(
+        panel.get_attribute("aria-label").as_deref(),
+        Some("Product")
+    );
+    assert!(viewport.scroll_height() > viewport.client_height());
+    let before = action.get_bounding_client_rect().bottom();
+    viewport.set_scroll_top(viewport.scroll_height());
+    sleep_ms(70).await;
+    assert!(viewport.scroll_top() > 0);
+    assert!(action.get_bounding_client_rect().bottom() < before);
+    assert!(
+        action.get_bounding_client_rect().bottom()
+            <= viewport.get_bounding_client_rect().bottom() + 1.0
+    );
     drop(mount);
     host.remove();
 }
@@ -417,7 +467,7 @@ fn element(html: &str) -> web_sys::HtmlElement {
 
 fn portal() -> Option<web_sys::HtmlElement> {
     document()
-        .query_selector("[data-slot=hover-card-content]")
+        .query_selector(".mikui-hover-card-content[data-slot=hover-card-content]")
         .expect("query")
         .and_then(|e| e.dyn_into().ok())
 }

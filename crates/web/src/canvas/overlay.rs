@@ -458,35 +458,61 @@ impl Input {
             )
             && self.cancel(pointer)
     }
+
+    fn timed_target(
+        &self,
+        tree: &AppTree,
+        link: Option<NodeId>,
+        cursor: Option<Point>,
+        hit: Option<NodeId>,
+    ) -> Option<NodeId> {
+        // The native link proxy receives pointer events instead of the canvas.
+        // Its hover state is authoritative even when the canvas has no cursor.
+        if let Some(id) = link {
+            return self
+                .permits_node(tree, id)
+                .then(|| overlay::hover_trigger_for(tree, id))
+                .flatten();
+        }
+        let cursor = cursor?;
+        // A nested control wins over the containing panel. Empty panel space
+        // still holds its own anchor open.
+        hit.filter(|&id| self.permits_hit(tree, id, cursor))
+            .and_then(|id| overlay::hover_trigger_for(tree, id))
+            .or_else(|| {
+                let panel = self.layers[self.at(cursor)?].panel;
+                overlay::hover_trigger_for(tree, panel)
+            })
+    }
+
+    fn timed_active(&self, tree: &AppTree, trigger: NodeId, target: Option<NodeId>) -> bool {
+        target.is_some_and(|id| {
+            trigger == id
+                || self.layers.iter().any(|layer| {
+                    layer.trigger == trigger && overlay::contains(tree, layer.panel, id)
+                })
+        })
+    }
 }
 
 impl CanvasApp {
-    fn timed_target(&self) -> Option<NodeId> {
-        let tree = self.core.tree();
-        let cursor = self.pointer.cursor_logical(self.device_pixel_ratio)?;
-        if let Some(index) = self.overlay.at(cursor) {
-            let panel = self.overlay.layers[index].panel;
-            if let Some(trigger) = overlay::hover_trigger_for(tree, panel) {
-                return Some(trigger);
-            }
-        }
-        let id = hit_test(&self.hit_tests, cursor)?.node;
-        if !self.overlay_hit_allowed(id, cursor) {
-            return None;
-        }
-        overlay::hover_trigger_for(tree, id)
-    }
-
     fn refresh_timed_anchors(&mut self) {
         let Some(clock) = &self.overlay.clock else {
             return;
         };
         let previous = clock.last_target;
         let tree = self.core.tree();
-        let target = self.timed_target().or_else(|| {
-            self.focused_node
-                .and_then(|id| overlay::hover_trigger_for(tree, id))
-        });
+        let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
+        let hit = cursor
+            .and_then(|pos| hit_test(&self.hit_tests, pos))
+            .map(|hit| hit.node);
+        let target = self
+            .overlay
+            .timed_target(tree, self.links.hovered, cursor, hit)
+            .or_else(|| {
+                self.focused_node
+                    .and_then(|id| overlay::hover_trigger_for(tree, id))
+            });
         // Deliver leave before enter. A pending close still needs wakeups
         // while its layer remains visible. No full tree scan on redraw.
         let mut triggers = Vec::new();
@@ -509,7 +535,7 @@ impl CanvasApp {
         let viewport = self.visible_viewport();
         let mut next = None;
         for trigger in triggers {
-            let active = Some(trigger) == target
+            let active = self.overlay.timed_active(self.core.tree(), trigger, target)
                 && !self.confirm_dialog.is_open()
                 && self.overlay_node_allowed(trigger)
                 && self
@@ -1038,6 +1064,61 @@ mod tests {
             swipe: Some(overlay::Edge::Bottom),
             focus: None,
         }
+    }
+
+    #[wasm_bindgen_test]
+    fn native_link_and_nested_hits_keep_their_timed_ancestors_open() {
+        use mikui_core::components::{Button, HoverCard, Mikui};
+
+        let mut app = Mikui::new().child(
+            HoverCard::with_trigger(Button::new("Profile").link("/profile"))
+                .open_delay(Duration::ZERO)
+                .close_delay(Duration::ZERO)
+                .child(Button::new("Details").link("/details"))
+                .child(
+                    HoverCard::with_trigger(Button::new("Submenu"))
+                        .open_delay(Duration::ZERO)
+                        .content("Nested content"),
+                ),
+        );
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (outer, panel) = overlay::parts(tree, root).unwrap();
+        let inner = overlay::hover_triggers(tree)
+            .into_iter()
+            .find(|&id| id != outer)
+            .unwrap();
+        let details = tree
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Button(props) if props.label == "Details"))
+            .unwrap()
+            .id;
+        let mut input = Input::default();
+        let viewport = Bounds {
+            x: 0.,
+            y: 0.,
+            width: 800.,
+            height: 600.,
+        };
+        let target = input.timed_target(tree, Some(outer), None, None);
+        assert_eq!(target, Some(outer));
+        assert!(overlay::update_hover_anchor(tree, outer, true, Duration::ZERO, viewport).0);
+        input.layers.push(layer(panel, outer, 40., false));
+        assert_eq!(
+            input.timed_target(tree, Some(details), None, None),
+            Some(outer)
+        );
+        let cursor = Some(Point::new(56., 130.));
+        assert_eq!(input.timed_target(tree, None, cursor, None), Some(outer));
+        let nested = input.timed_target(tree, None, cursor, Some(inner));
+        assert_eq!(nested, Some(inner));
+        for trigger in [outer, inner] {
+            let active = input.timed_active(tree, trigger, nested);
+            assert!(active);
+            overlay::update_hover_anchor(tree, trigger, active, Duration::from_secs(1), viewport);
+        }
+        assert_eq!(overlay::layers(tree, viewport).len(), 2);
+        assert!(!input.timed_active(tree, outer, None));
     }
 
     #[wasm_bindgen_test]

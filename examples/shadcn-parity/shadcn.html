@@ -338,7 +338,10 @@
       // #276: the Input Group ring is painted on the group, not the editor.
       const ringElement = (el) => (focusMode === 'input-group' ? el.closest('[data-slot="input-group"]') : el);
       const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(ringElement(focusTarget)) : null;
-      focusTarget.focus();
+      // Only the standalone fixture owns a focus sample. In an embedded
+      // pane the target is hidden and will be removed during isolation.
+      const captureFocus = !viewer || computedMode;
+      if (captureFocus) focusTarget.focus();
       const disabled = document.querySelector('[data-variant="default"][disabled]');
       const card = document.querySelector('[data-slot="card"]');
 
@@ -360,7 +363,7 @@
       assert(disabledInput.disabled, 'disabled input has the native disabled attribute');
       assert(getComputedStyle(disabledInput).opacity === '0.5', 'disabled input opacity');
       assert(invalidInput.getAttribute('aria-invalid') === 'true', 'invalid input sets aria-invalid');
-      assert(document.activeElement === focusTarget, `focus mode "${focusMode}" target is the active element`);
+      if (captureFocus) assert(document.activeElement === focusTarget, `focus mode "${focusMode}" target is the active element`);
       assert(scrollViewport.scrollHeight > scrollViewport.clientHeight, 'scroll area content overflows its bounded height');
 
       // #362: a small, hand-written routine — no React/Radix runtime — that

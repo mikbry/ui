@@ -244,6 +244,91 @@ mod tests {
         Button, DropdownMenu, MenuEntry, Mikui, ScrollArea, View,
     };
 
+    fn walk(
+        tree: &mut AppTree,
+        size: Size,
+        visible: Rect,
+        scroll_offsets: &HashMap<NodeId, f32>,
+    ) -> WalkOutput {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text = mikui_text::BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: size,
+            theme: WgpuTheme::default(),
+            text_system: &text,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn height_constrained_preview_scrolls_to_an_action_after_wrapped_content() {
+        let mut core = Mikui::new().child(
+            HoverCard::with_trigger(Button::new("Open"))
+                .heading("Details")
+                .content(
+                    "This paragraph contains more than a short preview can display. ".repeat(12),
+                )
+                .child(Button::new("Apply").on_press(|| {}))
+                .open_delay(std::time::Duration::ZERO),
+        );
+        let tree = core.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(tree, root).unwrap();
+        let area = tree.get(panel).unwrap().children[0];
+        let action = tree
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Button(props) if props.label == "Apply"))
+            .unwrap()
+            .id;
+        let size = Size::new(340.0, 144.0);
+        let visible = Rect::new(Point::new(0.0, 0.0), size);
+        assert!(
+            overlay::update_hover_anchor(
+                tree,
+                trigger,
+                true,
+                std::time::Duration::ZERO,
+                bounds(visible)
+            )
+            .0
+        );
+
+        let initially = walk(tree, size, visible, &HashMap::new());
+        assert!(
+            initially.scroll_content_lens[&area]
+                > initially.scroll_viewports[&area].rect.size.height
+        );
+        assert!(!initially
+            .hit_tests
+            .iter()
+            .any(|hit| hit.node == action && hit.visible_anchor(size).is_some()));
+
+        let scrolled = walk(tree, size, visible, &HashMap::from([(area, 10_000.0)]));
+        assert!(scrolled.scroll_offsets[&area] > 0.0);
+        let action_rect = scrolled
+            .layouts
+            .iter()
+            .find(|frame| frame.node == action)
+            .unwrap()
+            .rect;
+        let hit = crate::pointer::hit_test(&scrolled.hit_tests, action_rect.center()).unwrap();
+        assert_eq!(hit.node, action);
+        assert!(hit.action.is_some());
+    }
+
     #[test]
     fn intrinsic_fixed_panel_measures_again_after_side_fit_narrows_it() {
         let mut core = Mikui::new().child(
@@ -259,7 +344,9 @@ mod tests {
         let row = tree.get(tree.root()).unwrap().children[0];
         let root = tree.get(row).unwrap().children[0];
         let (trigger, panel) = overlay::parts(tree, root).unwrap();
-        let body = tree.get(panel).unwrap().children[1];
+        let viewport = tree.get(panel).unwrap().children[0];
+        let content = tree.get(viewport).unwrap().children[0];
+        let body = tree.get(content).unwrap().children[1];
         let size = Size::new(320.0, 360.0);
         let visible = Rect::new(Point::new(0.0, 0.0), size);
         assert!(
@@ -273,26 +360,7 @@ mod tests {
             .0
         );
 
-        let registry = WgpuRendererRegistry::with_defaults();
-        let text = mikui_text::BitmapTextSystem::new();
-        let options = WalkOptions {
-            viewport: size,
-            theme: WgpuTheme::default(),
-            text_system: &text,
-            slug_font_id: None,
-            slug_font_id_bold: None,
-            slug_font_id_medium: None,
-            caret_visible: true,
-            focus_ring_fade_delta: 1.0,
-            scroll_offsets: &HashMap::new(),
-            hovered_node: None,
-            armed_node: None,
-            focused_node: None,
-            root_backdrop: None,
-            blend_space: BlendSpace::Linear,
-        };
-        let (output, _) =
-            walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible).unwrap();
+        let output = walk(tree, size, visible, &HashMap::new());
         let rect = |id| {
             output
                 .layouts
@@ -306,7 +374,8 @@ mod tests {
         let trigger_rect = rect(trigger);
         assert!(panel_rect.size.width < 256.0);
         assert!(body_rect.size.height > 40.0);
-        assert!((panel_rect.height_end() - body_rect.height_end() - 10.0).abs() < 0.1);
+        let clip = output.scroll_viewports[&viewport].rect;
+        assert!((clip.height_end() - body_rect.height_end() - 10.0).abs() < 0.1);
         assert!(panel_rect.intersect(trigger_rect).size.width <= 0.0);
         assert_eq!(
             crate::pointer::hit_test(&output.hit_tests, trigger_rect.center())
@@ -340,28 +409,8 @@ mod tests {
         let disabled = rows[2];
         let size = Size::new(700.0, 620.0);
         let visible = Rect::new(Point::new(9.0, 35.0), Size::new(640.0, 460.0));
-        let registry = WgpuRendererRegistry::with_defaults();
-        let text = mikui_text::BitmapTextSystem::new();
         let render = |tree: &mut AppTree, offset| {
-            let options = WalkOptions {
-                viewport: size,
-                theme: WgpuTheme::default(),
-                text_system: &text,
-                slug_font_id: None,
-                slug_font_id_bold: None,
-                slug_font_id_medium: None,
-                caret_visible: true,
-                focus_ring_fade_delta: 1.0,
-                scroll_offsets: &HashMap::from([(scroll, offset)]),
-                hovered_node: None,
-                armed_node: None,
-                focused_node: None,
-                root_backdrop: None,
-                blend_space: BlendSpace::Linear,
-            };
-            walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible)
-                .unwrap()
-                .0
+            walk(tree, size, visible, &HashMap::from([(scroll, offset)]))
         };
         let frame = |out: &WalkOutput, id| {
             out.layouts

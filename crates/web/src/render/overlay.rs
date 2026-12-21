@@ -109,6 +109,7 @@ fn overlay_style(document: &Document) -> Result<Element, JsValue> {
         "background:rgb(0 0 0 / var(--mikui-overlay-backdrop,0));",
         "}",
         ":where(dialog[data-mikui-floating-view]:popover-open)::backdrop{pointer-events:none}",
+        ":where(dialog[data-mikui-floating-view] [data-mikui-overlay-title]){margin:0}",
         ":where(dialog[data-mikui-can-swipe] [data-overlay-swipe-handle]){touch-action:none}",
         "}",
     )));
@@ -338,6 +339,27 @@ impl Panel {
         let element: HtmlDialogElement = element.unchecked_into();
         if element.id().is_empty() {
             element.set_id(&name);
+        }
+        if !element.has_attribute("aria-labelledby") {
+            let panel: &Element = element.as_ref();
+            let titles = panel.query_selector_all("[data-mikui-overlay-title]")?;
+            for index in 0..titles.length() {
+                let Some(title) = titles
+                    .item(index)
+                    .and_then(|node| node.dyn_into::<Element>().ok())
+                else {
+                    continue;
+                };
+                // A nested floating panel names itself independently.
+                if title.closest("dialog")?.as_ref() != Some(panel) {
+                    continue;
+                }
+                if title.id().is_empty() {
+                    title.set_id(&format!("{name}-title"));
+                }
+                element.set_attribute("aria-labelledby", &title.id())?;
+                break;
+            }
         }
         trigger.set_attribute("aria-controls", &element.id())?;
         if hover.is_none() && !trigger.has_attribute("aria-haspopup") {
