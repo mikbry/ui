@@ -106,7 +106,11 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         // width available even to hosts without the optional stylesheet.
         style.set_property("width", &format!("{}px", width.0))?;
     } else if !geometry.full_width && !geometry.fill {
-        if let Some(width) = mikui_layout::explicit_width_px(&node.resolved) {
+        let width = mikui_layout::explicit_width_px(&node.resolved).or_else(|| {
+            tree.presentation::<mikui_style::element::FallbackWidth>(id)
+                .map(|fallback| fallback.0 as f32)
+        });
+        if let Some(width) = width {
             // Supply a default in the component layer so responsive utility
             // rules remain free to override the width at their breakpoint.
             element.set_attribute("data-mikui-view-width", "")?;

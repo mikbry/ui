@@ -108,6 +108,11 @@ pub struct DashedBorder {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IntrinsicWidth(pub u32);
 
+/// Base width used by the default stylesheet when no explicit width is
+/// resolved, including before a responsive utility becomes active.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FallbackWidth(pub u32);
+
 /// Preferred paragraph rhythm and wrapping on hosts with a text layout engine.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paragraph {

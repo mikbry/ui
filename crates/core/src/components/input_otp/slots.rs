@@ -146,8 +146,12 @@ pub(super) fn lower(
     part(tree, root, "input-otp-container");
     // Any caller class can define a width, including application CSS that
     // the utility parser does not know. Leave those defaults in the CSS layer.
-    if intrinsic && !host_sized {
-        tree.set_presentation(root, mikui_style::element::IntrinsicWidth(row_width));
+    if intrinsic {
+        if host_sized {
+            tree.set_presentation(root, mikui_style::element::FallbackWidth(row_width));
+        } else {
+            tree.set_presentation(root, mikui_style::element::IntrinsicWidth(row_width));
+        }
     }
     if let Some(rtl) = options.rtl {
         tree.set_direction(

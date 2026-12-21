@@ -239,6 +239,16 @@ fn host_class_can_size_the_projected_container() {
         .child(InputOtp::new(4).large(true).class("large-otp"))
         .child(InputOtp::new(4).display_slots().class("w-24 regular-width"))
         .child(InputOtp::new(4).large(true).class("w-24 large-width"))
+        .child(
+            InputOtp::new(4)
+                .display_slots()
+                .class("md:w-24 responsive-otp"),
+        )
+        .child(
+            InputOtp::new(4)
+                .large(true)
+                .class("md:w-24 responsive-large"),
+        )
         .mount()
         .unwrap();
     let container = mount
@@ -252,6 +262,27 @@ fn host_class_can_size_the_projected_container() {
     style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
     assert_eq!(container.get_bounding_client_rect().width(), 128.0);
     assert_eq!(large.get_bounding_client_rect().width(), 176.0);
+    let responsive = mount
+        .root()
+        .query_selector(".responsive-otp")
+        .unwrap()
+        .unwrap();
+    let responsive_large = mount
+        .root()
+        .query_selector(".responsive-large")
+        .unwrap()
+        .unwrap();
+    for (breakpoint, regular_px, large_px) in [(100000, 128.0, 176.0), (1, 96.0, 96.0)] {
+        style.set_text_content(Some(&format!(
+            r"{} @media (min-width: {breakpoint}px) {{ .md\:w-24 {{ width: 96px }} }} .w-32 {{ width: 128px }} .w-44 {{ width: 176px }}",
+            mikui_web::DEFAULT_COMPONENT_CSS
+        )));
+        assert_eq!(responsive.get_bounding_client_rect().width(), regular_px);
+        assert_eq!(
+            responsive_large.get_bounding_client_rect().width(),
+            large_px
+        );
+    }
     for defaults in ["", mikui_web::DEFAULT_COMPONENT_CSS] {
         style.set_text_content(Some(&format!(
             "{defaults} .w-24 {{ width: 96px }} .w-32 {{ width: 128px }} .w-44 {{ width: 176px }}"
