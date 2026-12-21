@@ -286,6 +286,7 @@ impl Item {
             let column = view_part(tree, row, "", "item-content")?;
             let text = tree.push_text(column, secondary, TextVariant::Caption, recipe.secondary)?;
             part(tree, text, "item-description");
+            tree.set_presentation(text, recipe.description_lines);
         }
         if !self.actions.is_empty() {
             let actions = view_part(tree, row, recipe.actions, "item-actions")?;
@@ -628,7 +629,14 @@ impl ItemGroup {
                 row
             };
             let id = item.lower_to_tree(tree, parent, registry)?;
-            let list_item = if parent == row { id } else { parent };
+            let list_item = if parent == row {
+                id
+            } else {
+                if tree.get(id).is_some_and(|node| node.resolved.hidden) {
+                    super::view::set_visible(tree, parent, false);
+                }
+                parent
+            };
             let mut attributes = tree
                 .presentation::<ElementAttributes>(list_item)
                 .cloned()

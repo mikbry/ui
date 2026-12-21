@@ -156,6 +156,38 @@ fn passive_rows_become_links_and_nested_controls_keep_their_own_actions() {
 }
 
 #[test]
+fn hidden_link_wrappers_do_not_take_column_space_and_both_descriptions_clamp() {
+    use mikui_style::element::LineClamp;
+    let app = Mikui::new().child(
+        ItemGroup::new()
+            .columns(2)
+            .item(
+                Item::new("Visible")
+                    .description("Primary")
+                    .secondary("Secondary"),
+            )
+            .item(Item::new("Hidden").link("#hidden").class("hidden")),
+    );
+    let tree = app.tree();
+    let row = tree.get(root_item(tree)).unwrap().children[0];
+    let [visible, hidden] = tree.get(row).unwrap().children[..] else {
+        panic!()
+    };
+    assert!(tree.get(hidden).unwrap().resolved.hidden);
+    let layout = compute_layout(tree, Size::new(320., 320.), &FixtureMeasure);
+    assert_eq!(
+        layout.get(visible).unwrap().size.width,
+        layout.get(row).unwrap().size.width
+    );
+    let limits = tree
+        .nodes()
+        .filter(|node| attribute(tree, node.id, "data-slot") == Some("item-description"))
+        .map(|node| tree.presentation::<LineClamp>(node.id).unwrap().0.get())
+        .collect::<Vec<_>>();
+    assert_eq!(limits, [2, 2]);
+}
+
+#[test]
 fn three_equal_columns_keep_square_header_images_at_narrow_and_wide_widths() {
     let cover = |title| {
         Item::new(title).header_image(Image::from_texture(TextureHandle(1), 128, 64).alt(title))
