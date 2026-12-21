@@ -1,0 +1,77 @@
+//! Single-component scenes for the interactive viewer. Without a selection,
+//! the existing capture and measurement pages retain the full fixture.
+use mikui_core::components::{Marker, View};
+use showcase_common as recipes;
+
+pub(super) fn selected() -> Option<String> {
+    let document = web_sys::window()?.document()?;
+    document.document_element()?.get_attribute("data-component")
+}
+
+pub(super) fn scene(id: &str) -> View {
+    match id {
+        "accordion" => return super::viewer_accordion::examples(),
+        "alert" => return super::viewer_alert::examples(),
+        "alert-dialog" => return super::viewer_alert_dialog::examples(),
+        "aspect-ratio" => return super::viewer_aspect_ratio::examples(),
+        "attachment" => return super::viewer_attachment::examples(),
+        "badge" => return super::viewer_badge::examples(),
+        "breadcrumb" => return super::viewer_breadcrumb::examples(),
+        "avatar" => return super::viewer_avatar::examples(),
+        "bubble" => return super::viewer_bubble::examples(),
+        "card" => return super::viewer_card::examples(),
+        "calendar" => return super::viewer_calendar::examples(),
+        "carousel" => return super::viewer_carousel::examples(),
+        "chart" => return super::viewer_chart::examples(),
+        "checkbox" => return super::viewer_checkbox::examples(),
+        "code-block" => return super::viewer_code_block::examples(),
+        "collapsible" => return super::viewer_collapsible::examples(),
+        "combobox" => return super::viewer_combobox::examples(),
+        "command" => return super::viewer_command::examples(),
+        "data-table" => return super::viewer_data_table::examples(),
+        "direction" => return super::viewer_direction::examples(),
+        "context-menu" => return super::viewer_context_menu::examples(),
+        "dialog" => return super::viewer_dialog::examples(),
+        "date-picker" => return super::viewer_date_picker::examples(),
+        "button" => return super::viewer_button::buttons(),
+        _ => {}
+    }
+    // Both renderers use the same inset and omit legacy capture classes.
+    let root = View::new().class("flex flex-col p-6");
+    match id {
+        // Reuse the standalone fixture rows now exposed by the docs sidebar.
+        "input-otp" => root.child(super::input_otps(false)),
+        "label" => root.child(super::labels(false)),
+        "pagination" => root.child(super::paginations(false)),
+        "switch" => root.child(super::toggles(false)),
+        "tabs" => root.child(super::tabs(false)),
+        "toggle" => root.child(recipes::toggles::toggle()),
+        "toggle-group" => root.child(recipes::toggles::group()),
+        "popover" => root.child(recipes::dimensions_popover()),
+        "menubar" => root.child(recipes::document_menubar()),
+        "input" => root.child(super::inputs(false)),
+        "field" => root.child(recipes::field_example()),
+        "input-group" => root.child(super::input_groups(false)),
+        "radio-group" => root.child(super::radio_groups(false)),
+        "select" => root.child(super::selects(false)),
+        "native-select" => root.child(recipes::native_select_examples()),
+        "slider" => root.child(super::sliders(false)),
+        "textarea" => root.child(super::textareas(false)),
+        "scroll-area" => root.child(super::scroll_area(false)),
+        "separator" => root.child(super::separators(false)),
+        "marker" => root.child(Marker::new("New messages")),
+        "message" => root.child(recipes::conversation()),
+        "table" => root.child(super::table(false)),
+        "kbd" => root.child(recipes::kbd::recipe()),
+        "item" => root.child(recipes::item::items(|_| {})),
+        "hover-card" => root.child(recipes::hover_card::recipe()),
+        "typography" => root.child(recipes::typography::preview()),
+        "empty" => root.child(recipes::empty::previews()),
+        "progress" => root.child(super::progress_recipe::rows(false)),
+        "skeleton" => root.child(super::skeletons(false)),
+        "spinner" => root.child(super::spinners(false)),
+        _ => root.child(mikui_core::components::Text::new(
+            "No browser preview available.",
+        )),
+    }
+}

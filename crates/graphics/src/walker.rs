@@ -142,10 +142,13 @@ use crate::types::{
     NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+mod avatar;
 mod button_group;
+mod calendar;
+mod context_surface;
 pub mod frames;
 pub(crate) mod hover_card;
-mod icon;
+pub(crate) mod icon;
 pub(crate) mod input_group;
 #[cfg(native_shell)]
 pub(crate) mod menubar;
@@ -153,6 +156,7 @@ pub(crate) mod menubar;
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
 mod cache_probe;
+mod code_block;
 mod conversation;
 #[cfg(test)]
 mod copy_cache_probe;
@@ -583,6 +587,8 @@ pub(crate) struct PreeditPaint<'a> {
 #[derive(Default)]
 pub(crate) struct WalkPaint<'a> {
     pub popovers: Option<&'a mikui_core::components::popover::Popovers>,
+    pub modal_viewport: Option<Rect>,
+    pub dismissed_tooltip: Option<NodeId>,
     pub preedit: Option<PreeditPaint<'a>>,
     // Only WgpuApp owns the trigger strip and its popup.
     #[cfg(native_shell)]
@@ -1039,6 +1045,23 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         Measured::new(width, self.theme.tokens.spacing.button_height)
     }
 
+    fn measure_button_node(
+        &self,
+        button: &mikui_runtime::ButtonProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let Some(details) = button
+            .details
+            .as_deref()
+            .filter(|details| details.uses_sized_recipe())
+        else {
+            return self.measure_button(&button.label, button.variant, style, max_width_px);
+        };
+        let parts = SizedButton::new(details, &button.label, self);
+        Measured::new(parts.width, parts.metrics.height as f32)
+    }
+
     /// A `TextField`'s height is fixed (#433: `theme.tokens.spacing.input_height`,
     /// matching shadcn `Input`'s `h-9` — previously derived from
     /// `InputStyle`'s line-height + padding, which landed short of the real
@@ -1138,6 +1161,9 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         }
         if type_name == "chart" {
             return crate::components::chart::measure(style, _max_width_px, props);
+        }
+        if type_name == "chart_tooltip" {
+            return crate::components::chart::measure_tooltip(props, _max_width_px);
         }
         if type_name == "progress" {
             return crate::components::progress_bar::measure(style, _max_width_px);
@@ -1276,6 +1302,24 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             );
             return Measured::new(size.width, size.height);
         }
+        if type_name == "badge" && props["nova"] == true {
+            use crate::components::badge_nova as badge;
+            let details = badge::details(props);
+            let label = props["label"].as_str().unwrap_or("badge");
+            let measured = self.measure_sized_text(
+                label,
+                badge::FONT_SIZE,
+                badge::LINE_HEIGHT,
+                TextAlign::Start,
+                None,
+                FontWeight::Medium,
+            );
+            return Measured::new(
+                (measured.size.width + badge::chrome_width(&details)).ceil(),
+                badge::HEIGHT,
+            );
+        }
+
         if type_name == "badge" {
             // #654: real-glyph-measured label width/height, against the
             // same `size`-resolved `WgpuTheme::badge_label_metrics`
@@ -1414,6 +1458,61 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 height,
             );
         }
+        if type_name == mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER {
+            let width = props["width"].as_f64().unwrap_or(304.0) as f32;
+            let height = props["height"].as_f64().unwrap_or(171.0) as f32;
+            return Measured::new(width.min(_max_width_px.unwrap_or(width)), height);
+        }
+        if type_name == "disclosure_trigger" && props["composed"] == true {
+            if let Some(button) = mikui_core::components::disclosure::button_presentation(props) {
+                let mut measured = self.measure_button_node(&button, style, _max_width_px);
+                measured.size.width =
+                    mikui_layout::explicit_width_px(style).unwrap_or(measured.size.width);
+                if props["full_width"] == true {
+                    measured.size.width = _max_width_px.unwrap_or(measured.size.width);
+                }
+                return measured;
+            }
+        }
+        if type_name == "disclosure_trigger" && props["accordion"] == true {
+            use crate::components::accordion;
+            let label = props["label"].as_str().unwrap_or("");
+            let inline_space = accordion::inline_space(props);
+            let text = self.measure_sized_text(
+                label,
+                accordion::FONT_SIZE,
+                accordion::LINE_HEIGHT,
+                TextAlign::Start,
+                _max_width_px.map(|width| (width - inline_space).max(0.0)),
+                FontWeight::Medium,
+            );
+            return Measured::new(
+                _max_width_px.unwrap_or(text.size.width + inline_space),
+                accordion::trigger_height(
+                    props,
+                    text.size.height,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                ),
+            );
+        }
+
+        if type_name == "alert_dialog_trigger" && props["panel_size"].is_string() {
+            let label = props["label"].as_str().unwrap_or("");
+            let variant =
+                serde_json::from_value(props["variant"].clone()).unwrap_or(ButtonVariant::Ghost);
+            let button = mikui_runtime::ButtonProps {
+                label: label.to_owned(),
+                variant,
+                on_press: None,
+                disabled: props["disabled"] == true,
+                details: Some(Box::new(mikui_runtime::ButtonDetails {
+                    size: Some(mikui_runtime::ButtonSize::Default),
+                    ..Default::default()
+                })),
+            };
+            return self.measure_button_node(&button, style, _max_width_px);
+        }
+
         if type_name == "context_menu_trigger"
             || type_name == "hover_card_trigger"
             || type_name == "alert_dialog_trigger"
@@ -1429,7 +1528,23 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             // doc) is a fixed-width monospace-ish prefix already baked
             // into the label this measures below.
             let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-            let label = if type_name == "disclosure_trigger" {
+            let label = if type_name == "disclosure_trigger" && props["preview"].is_object() {
+                use mikui_core::components::disclosure;
+                let label = disclosure::active_label(props);
+                let width = self
+                    .measure_sized_text(
+                        label,
+                        14.0,
+                        20.0,
+                        TextAlign::Start,
+                        None,
+                        FontWeight::Regular,
+                    )
+                    .size
+                    .width
+                    + 20.0;
+                return Measured::new(_max_width_px.map_or(width, |limit| limit.min(width)), 24.0);
+            } else if type_name == "disclosure_trigger" {
                 let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
                 std::borrow::Cow::Owned(mikui_core::components::disclosure::disclosure_label(
                     label, open,
@@ -1535,7 +1650,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             // explicit size), so it stays `props`-then-default only,
             // unlike `width`.
             let list_height = if props["open"] == true {
-                mikui_core::components::select::rows(props).count() as f32
+                mikui_core::components::select::visible_rows(props).count() as f32
                     * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
             } else {
                 0.0
@@ -1603,6 +1718,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             // — `CheckboxRenderer::render`'s own fix reads
             // `ctx.resolved_size`, but that size is only ever as wide/
             // tall as what this function returns.
+            let default_side = if props["nova"] == true { 16.0 } else { 18.0 };
             let width = mikui_layout::explicit_width_px(style)
                 .or_else(|| {
                     props
@@ -1610,7 +1726,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         .and_then(|v| v.as_f64())
                         .map(|v| v as f32)
                 })
-                .unwrap_or(18.0);
+                .unwrap_or(default_side);
             let height = mikui_layout::explicit_height_px(style)
                 .or_else(|| {
                     props
@@ -1618,7 +1734,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         .and_then(|v| v.as_f64())
                         .map(|v| v as f32)
                 })
-                .unwrap_or(18.0);
+                .unwrap_or(default_side);
             return Measured::new(width, height);
         }
         if type_name == "tabs" {
@@ -1775,6 +1891,15 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             .measure_button(label, variant, style, max_width_px)
     }
 
+    fn measure_button_node(
+        &self,
+        button: &mikui_runtime::ButtonProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf.measure_button_node(button, style, max_width_px)
+    }
+
     fn measure_text_field(
         &self,
         value: &str,
@@ -1895,7 +2020,7 @@ pub(crate) fn select_highlight_rect(tree: &AppTree, id: NodeId, mut rect: Rect) 
         .unwrap_or_default() as usize;
     // Group headings occupy a full row each, so locate the painted row
     // rather than using the option index directly.
-    let row = mikui_core::components::select::rows(props).position(|row| {
+    let row = mikui_core::components::select::visible_rows(props).position(|row| {
         matches!(row, mikui_core::components::select::Row::Option { index, .. } if index == highlight)
     })?;
     rect.size.height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
@@ -2037,6 +2162,42 @@ pub fn walk_app_tree_windowed(
     walk_app_tree_windowed_with_capabilities(tree, registry, options, cache, false)
 }
 
+/// Retained walk for embedded hosts whose visible region is smaller than the
+/// drawing surface.
+pub fn walk_app_tree_windowed_in_viewport(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    visible: Rect,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_windowed_with_overlays(tree, registry, options, visible, None, None)
+}
+
+/// The same embedded walk with the host's retained popover stack.
+pub fn walk_app_tree_windowed_with_overlays(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    visible: Rect,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    dismissed_tooltip: Option<NodeId>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_windowed_with_snapshot(
+        tree,
+        registry,
+        options,
+        None,
+        false,
+        WalkPaint {
+            modal_viewport: Some(visible),
+            popovers,
+            dismissed_tooltip,
+            ..WalkPaint::default()
+        },
+        None,
+    )
+}
+
 /// A live native renderer can isolate all disabled button chrome. Public
 /// walks use the blend-space-specific fallback in `render_button`.
 pub(crate) fn walk_app_tree_windowed_with_capabilities(
@@ -2072,6 +2233,8 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
         supports_disabled_layers,
         WalkPaint {
             popovers: None,
+            modal_viewport: None,
+            dismissed_tooltip: None,
             preedit,
             #[cfg(native_shell)]
             menubars: None,
@@ -2104,7 +2267,11 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
 
 pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
     match &node.kind {
-        NodeKind::Button(button) => !button.disabled && button.on_press.is_some(),
+        NodeKind::Button(button) => {
+            !button.disabled
+                && button.on_press.is_some()
+                && mikui_core::components::calendar::is_tab_stop(node)
+        }
         NodeKind::TextField(field) => !field.disabled,
         NodeKind::ScrollArea(_) => !node.children.is_empty(),
         NodeKind::Custom { type_name, props }
@@ -2135,6 +2302,9 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
         return mikui_core::components::menu_list::model(props)
             .selected_index()
             .is_some();
+    }
+    if type_name == "disclosure_trigger" && props["accordion"] == true {
+        return true;
     }
     !props
         .get("disabled")
@@ -2423,8 +2593,42 @@ fn apply_scroll_offsets(
     // only undo *its own* shift and not an inner nested `ScrollArea`'s.
     let mut clamped_offsets = HashMap::with_capacity(scroll_offsets.len());
     let mut content_lens = HashMap::with_capacity(scroll_offsets.len());
-    let mut pending_shifts: Vec<(Vec<NodeId>, f32)> = Vec::with_capacity(scroll_offsets.len());
+    let mut pending_shifts: Vec<(Vec<NodeId>, mikui_layout::Point)> =
+        Vec::with_capacity(scroll_offsets.len());
     for node in tree.nodes() {
+        if conversation::is_attachment_group(node) {
+            let Some(rect) = node_rect(layout, node.id) else {
+                continue;
+            };
+            let rtl = layout.is_rtl(node.id);
+            let extent = node
+                .children
+                .iter()
+                .filter_map(|&id| node_rect(layout, id))
+                .map(|child| {
+                    if rtl {
+                        rect.width_end() - child.origin.x
+                    } else {
+                        child.width_end() - rect.origin.x
+                    }
+                })
+                .fold(rect.size.width, f32::max);
+            let offset = scroll_offsets
+                .get(&node.id)
+                .copied()
+                .unwrap_or(0.0)
+                .clamp(0.0, (extent - rect.size.width).max(0.0));
+            clamped_offsets.insert(node.id, offset);
+            content_lens.insert(node.id, extent);
+            if offset != 0.0 {
+                let x = if rtl { offset } else { -offset };
+                pending_shifts.push((
+                    subtree_node_ids(tree, node.id, false),
+                    mikui_layout::Point::new(x, 0.0),
+                ));
+            }
+            continue;
+        }
         if !matches!(node.kind, NodeKind::ScrollArea(_)) {
             continue;
         }
@@ -2492,11 +2696,11 @@ fn apply_scroll_offsets(
         // see `LeafMeasure::scroll_area_inset`'s doc comment — so only the
         // live scroll amount itself needs undoing here, on the vertical
         // axis only (there is no horizontal scrolling).
-        pending_shifts.push((descendant_ids, -clamped));
+        pending_shifts.push((descendant_ids, mikui_layout::Point::new(0.0, -clamped)));
     }
     for (descendant_ids, shift) in pending_shifts {
         for descendant_id in descendant_ids {
-            layout.translate(descendant_id, mikui_layout::Point::new(0.0, shift));
+            layout.translate(descendant_id, shift);
         }
     }
     // #513 review round 8: this is the *one* computation of each
@@ -2519,6 +2723,12 @@ fn apply_scroll_offsets(
     // see for it.
     let mut viewports = HashMap::with_capacity(clamped_offsets.len());
     for &scroll_id in clamped_offsets.keys() {
+        if !tree
+            .get(scroll_id)
+            .is_some_and(|node| matches!(node.kind, NodeKind::ScrollArea(_)))
+        {
+            continue;
+        }
         if let Some(final_rect) = node_rect(layout, scroll_id) {
             viewports.insert(
                 scroll_id,
@@ -2550,9 +2760,27 @@ fn apply_scroll_offsets(
 pub fn natural_content_height(tree: &AppTree, layouts: &[NodeLayout]) -> f32 {
     layouts
         .iter()
-        .filter(|l| !has_scroll_area_ancestor(tree, l.node))
+        .filter(|l| {
+            !has_scroll_area_ancestor(tree, l.node) && !is_in_alert_dialog_panel(tree, l.node)
+        })
         .map(|l| l.rect.height_end())
         .fold(0.0_f32, f32::max)
+}
+
+fn is_in_alert_dialog_panel(tree: &AppTree, id: NodeId) -> bool {
+    let mut node = tree.get(id);
+    while let Some(current) = node {
+        if current
+            .class
+            .raw()
+            .split_whitespace()
+            .any(|token| token == "alert-dialog-panel")
+        {
+            return true;
+        }
+        node = current.parent.and_then(|id| tree.get(id));
+    }
+    false
 }
 
 /// True when any strict ancestor of `id` (not `id` itself) is a
@@ -2627,6 +2855,172 @@ pub(crate) fn walk_prepared_labels(
     ))
 }
 
+fn alert_dialog_panel(tree: &AppTree) -> Option<(NodeId, &mikui_runtime::Node)> {
+    mikui_core::components::alert_dialog::open_trigger_ids(tree)
+        .into_iter()
+        .find_map(|trigger| {
+            let wrapper = tree.get(tree.get(trigger)?.parent?)?;
+            let panel = tree.get(*wrapper.children.get(1)?)?;
+            panel
+                .class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "alert-dialog-panel")
+                .then_some((trigger, panel))
+        })
+}
+
+fn paint_alert_dialog_link(
+    ctx: &mut WgpuRenderCtx<'_>,
+    trigger: NodeId,
+    panel: &mikui_runtime::Node,
+    layout: &mut mikui_layout::LayoutResult,
+    layouts: &mut Vec<NodeLayout>,
+) {
+    let Some(NodeKind::Custom { props, .. }) = ctx.tree.get(trigger).map(|node| &node.kind) else {
+        return;
+    };
+    let Some(before) = props["description_link"]["before"].as_str() else {
+        return;
+    };
+    let Some(label) = props["description_link"]["label"].as_str() else {
+        return;
+    };
+    let Some(link) = mikui_core::components::alert_dialog::description_link_id(ctx.tree, trigger)
+    else {
+        return;
+    };
+    let Some(description) = panel.children.get(1).and_then(|id| ctx.tree.get(*id)) else {
+        return;
+    };
+    let NodeKind::Text(text) = &description.kind else {
+        return;
+    };
+    let Some(rect) = node_rect(layout, description.id) else {
+        return;
+    };
+    let Some(width) = layout.text_content_width_px(description.id) else {
+        return;
+    };
+    let font_size = text_font_size_px(text.variant, &description.resolved);
+    let line_height = leading_none_line_height_px(font_size, &description.resolved);
+    let spec = LayoutSpec {
+        font_id: ctx.slug_font_id.unwrap_or(FontId::BITMAP),
+        font_size_px: font_size,
+        line_height_px: line_height,
+        align: mikui_text::TextAlign::Center,
+        max_lines: Some((rect.size.height / line_height).floor().max(1.0) as usize),
+        ..LayoutSpec::default()
+    };
+    let start = before.chars().count() as u32;
+    let range = start..start + label.chars().count() as u32;
+    let mut link_rect: Option<Rect> = None;
+    for run in ctx.text_system.layout(&text.content, &spec, Some(width)) {
+        let mut glyphs = run
+            .glyphs
+            .iter()
+            .filter(|glyph| range.contains(&glyph.cluster));
+        let Some(first) = glyphs.next() else { continue };
+        let last = glyphs.next_back().unwrap_or(first);
+        let x = rect.origin.x + run.origin_x_px + first.x_px;
+        let baseline = rect.origin.y + run.line_y_baseline_px;
+        let line = Rect::new(
+            Point::new(x, baseline - run.line_ascent_px),
+            Size::new(last.x_px + last.x_advance_px - first.x_px, line_height),
+        );
+        ctx.scene.quad(Quad {
+            rect: Rect::new(
+                Point::new(x, baseline + 2.0),
+                Size::new(line.size.width, 1.0),
+            ),
+            fill: ctx.theme.tokens.muted_foreground,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        link_rect = Some(link_rect.map_or(line, |link_rect| link_rect.union(line)));
+    }
+    let Some(rect) = link_rect else { return };
+    if ctx.focused_node == Some(link) {
+        emit_focus_ring(ctx.scene, rect, 2.0, ctx.theme.tokens.primary_ring);
+    }
+    layout.insert_leaf_children(
+        panel.id,
+        [(
+            link,
+            mikui_layout::Rect::new(
+                mikui_layout::Point::new(rect.origin.x, rect.origin.y),
+                mikui_layout::Size::new(rect.size.width, rect.size.height),
+            ),
+        )],
+    );
+    layouts.push(NodeLayout { node: link, rect });
+    ctx.hits.push(HitTestEntry {
+        node: link,
+        rect,
+        action: None,
+        disabled: false,
+        corner_radii: CornerRadii::all(0.0),
+        clip_rect: None,
+        rounded_clip: None,
+        value_rect: None,
+        transform: None,
+    });
+}
+
+fn paint_alert_dialog(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, footer: Option<f32>) {
+    let theme = ctx.theme;
+    let radius = theme.card().corner_radius;
+    let stroke = Stroke {
+        color: theme.tokens.border,
+        width: theme.tokens.spacing.stroke_width_hairline,
+    };
+    ctx.scene.quad(Quad {
+        rect: Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport),
+        fill: Color::from_srgb_a(0.0, 0.0, 0.0, 0.10),
+        corner_radii: CornerRadii::all(0.0),
+        stroke: None,
+    });
+    ctx.scene.quad(Quad {
+        rect,
+        fill: theme.dialog().panel.fill,
+        corner_radii: CornerRadii::all(radius),
+        stroke: Some(stroke),
+    });
+    if let Some(footer) = footer {
+        ctx.scene.quad(Quad {
+            rect: Rect::new(
+                Point::new(rect.origin.x + stroke.width, footer),
+                Size::new(
+                    (rect.size.width - 2.0 * stroke.width).max(0.0),
+                    (rect.height_end() - footer - stroke.width).max(0.0),
+                ),
+            ),
+            fill: theme.tokens.muted.multiply_alpha(0.5),
+            corner_radii: CornerRadii {
+                top_left: 0.0,
+                top_right: 0.0,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+            stroke: None,
+        });
+        ctx.scene.quad(Quad {
+            rect: Rect::new(
+                Point::new(rect.origin.x + stroke.width, footer),
+                Size::new(
+                    (rect.size.width - 2.0 * stroke.width).max(0.0),
+                    stroke.width,
+                ),
+            ),
+            fill: stroke.color,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+    }
+    ctx.current_background = theme.dialog().panel.fill;
+    ctx.current_foreground = seed_ambient_foreground(theme);
+}
+
 struct WalkLayout<'a> {
     geometry: &'a mikui_layout::LayoutResult,
     text_measure: &'a WgpuLeafMeasure<'a>,
@@ -2662,6 +3056,8 @@ fn walk_app_tree_inner(
         supports_disabled_layers,
         WalkPaint {
             popovers: None,
+            modal_viewport: None,
+            dismissed_tooltip: None,
             preedit,
             #[cfg(native_shell)]
             menubars: None,
@@ -2690,6 +3086,8 @@ fn walk_app_tree_inner_with_snapshot(
     supports_disabled_layers: bool,
     WalkPaint {
         popovers,
+        modal_viewport,
+        dismissed_tooltip,
         preedit,
         #[cfg(native_shell)]
         menubars,
@@ -2792,6 +3190,19 @@ fn walk_app_tree_inner_with_snapshot(
             tape.retain(cache.entries.keys().copied().collect());
         }
         Some(cache)
+    });
+    let generic_dialog = alert_dialog_panel(tree).and_then(|(trigger, panel)| {
+        if !mikui_core::components::dialog::is_dialog(tree, trigger) {
+            return None;
+        }
+        let visible = modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
+        let visible = mikui_layout::Rect::new(
+            mikui_layout::Point::new(visible.origin.x, visible.origin.y),
+            mikui_layout::Size::new(visible.size.width, visible.size.height),
+        );
+        layout_result
+            .insert_dialog(tree, &registered_measure, viewport.width, panel.id, visible)
+            .map(|(rect, footer)| (trigger, rect, footer))
     });
     let (clamped_scroll_offsets, scroll_content_lens, scroll_viewports) = apply_scroll_offsets(
         tree,
@@ -2926,12 +3337,21 @@ fn walk_app_tree_inner_with_snapshot(
         }
         hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
 
+        paint_automatic_tooltip(
+            tree,
+            &mut ctx,
+            &measure,
+            options.viewport,
+            dismissed_tooltip,
+        );
+
         // The trigger has already been translated and clipped by its scroll
         // ancestors. Paint each panel *after* those clips, in opening order.
         let mut panels = popovers
             .into_iter()
             .flat_map(|owner| owner.panels())
             .peekable();
+        let visible = modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
         while let Some(parts) = panels.next() {
             use mikui_core::{components::popover, geometry as geo};
             let Some(anchor) = ctx
@@ -2939,13 +3359,15 @@ fn walk_app_tree_inner_with_snapshot(
                 .iter()
                 .find(|hit| hit.node == parts.trigger)
                 .and_then(|hit| hit.visible_anchor(options.viewport))
+                .map(|anchor| anchor.intersect(visible))
+                .filter(|anchor| anchor.size.width > 0.0 && anchor.size.height > 0.0)
             else {
                 break;
             };
             let Some(body) = tree.get(parts.body) else {
                 break;
             };
-            let width = viewport.width.min(288.0);
+            let width = visible.size.width.min(288.0);
             layout_result.insert_overlay(
                 tree,
                 &registered_measure,
@@ -2955,15 +3377,21 @@ fn walk_app_tree_inner_with_snapshot(
                 |size| {
                     let placed = popover::place(
                         geo::Rect::new(
-                            geo::Point::new(anchor.origin.x, anchor.origin.y),
+                            geo::Point::new(
+                                anchor.origin.x - visible.origin.x,
+                                anchor.origin.y - visible.origin.y,
+                            ),
                             geo::Size::new(anchor.size.width, anchor.size.height),
                         ),
                         geo::Size::new(size.width, size.height),
-                        geo::Size::new(viewport.width, viewport.height),
+                        geo::Size::new(visible.size.width, visible.size.height),
                         4.0,
                     );
                     mikui_layout::Rect::new(
-                        mikui_layout::Point::new(placed.origin.x, placed.origin.y),
+                        mikui_layout::Point::new(
+                            placed.origin.x + visible.origin.x,
+                            placed.origin.y + visible.origin.y,
+                        ),
                         mikui_layout::Size::new(placed.size.width, placed.size.height),
                     )
                 },
@@ -3021,6 +3449,60 @@ fn walk_app_tree_inner_with_snapshot(
                     hit.clip_rect
                         .map_or(rect, |existing| rect.intersect(existing)),
                 );
+            }
+        }
+        if let Some((trigger, panel)) = alert_dialog_panel(tree) {
+            let visible =
+                modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
+            let visible = mikui_layout::Rect::new(
+                mikui_layout::Point::new(visible.origin.x, visible.origin.y),
+                mikui_layout::Size::new(visible.size.width, visible.size.height),
+            );
+            let geometry = if mikui_core::components::dialog::is_dialog(tree, trigger) {
+                generic_dialog
+                    .filter(|(id, _, _)| *id == trigger)
+                    .map(|(_, rect, footer)| (rect, footer))
+            } else {
+                layout_result
+                    .insert_alert_dialog(
+                        tree,
+                        &registered_measure,
+                        viewport.width,
+                        panel.id,
+                        visible,
+                    )
+                    .map(|(rect, footer)| (rect, Some(footer)))
+            };
+            if let Some((rect, footer)) = geometry {
+                let rect = Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y),
+                    Size::new(rect.size.width, rect.size.height),
+                );
+                ctx.hits.clear();
+                paint_alert_dialog(&mut ctx, rect, footer);
+                ctx.scene.push_clip(rect);
+                render_view(
+                    tree,
+                    panel,
+                    &mut ctx,
+                    &WalkLayout {
+                        geometry: &layout_result,
+                        text_measure: &measure,
+                        labels,
+                    },
+                    rect,
+                    &mut layouts,
+                    None,
+                    &mut stats,
+                )?;
+                ctx.scene.pop_clip();
+                for hit in ctx.hits.iter_mut() {
+                    hit.clip_rect = Some(
+                        hit.clip_rect
+                            .map_or(rect, |existing| existing.intersect(rect)),
+                    );
+                }
+                paint_alert_dialog_link(&mut ctx, trigger, panel, &mut layout_result, &mut layouts);
             }
         }
     }
@@ -3091,12 +3573,24 @@ fn walk_children(
         // enough to show it — the same "layout and paint must agree"
         // discipline #437 established for `Input`'s font size.
         if node.resolved.at_viewport(ctx.viewport_width).hidden
+            || node.class.raw().split_whitespace().any(|token| {
+                matches!(
+                    token,
+                    "alert-dialog-panel" | "alert-dialog-description-link"
+                )
+            })
             || matches!(&node.kind, NodeKind::Custom { type_name, props }
                 if type_name == mikui_core::components::popover::TYPE_NAME || crate::sidebar::is_mobile(type_name, props))
         {
             continue;
         }
-        let rect = node_rect(layout.geometry, node.id);
+        let rect = if node.class.conversation()
+            == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger)
+        {
+            node.parent.and_then(|id| node_rect(layout.geometry, id))
+        } else {
+            node_rect(layout.geometry, node.id)
+        };
         if rect.is_none()
             && crate::components::navigation_menu::retained::props(
                 node,
@@ -3354,6 +3848,15 @@ fn walk_node_dispatch(
                 stats,
             )?;
         }
+        NodeKind::View(_) if avatar::is_avatar(node) => {
+            avatar::render(
+                node,
+                ctx,
+                layout,
+                rect.unwrap_or_else(fallback_rect),
+                layouts,
+            );
+        }
         NodeKind::View(_) => render_view(
             tree,
             node,
@@ -3435,19 +3938,42 @@ fn walk_node_dispatch(
                     transform: None,
                 });
             }
+            if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Label) {
+                if let Some((checkbox, _, disabled)) =
+                    crate::components::field_checkbox(tree, node.id)
+                {
+                    crate::components::checkbox_field_hit(ctx, checkbox, rect, 0.0, disabled);
+                }
+            }
             render_text(node, t, ctx, rect, layout, layouts)
         }
-        NodeKind::Button(b) => render_button(
-            node,
-            b,
-            ctx,
-            rect.unwrap_or_else(fallback_rect),
-            layouts,
-            button_group::Edges::for_button(tree, node, layout.geometry),
-            node.parent
-                .and_then(|p| layout.geometry.get(p))
-                .map(layout_rect_to_wgpu),
-        ),
+        NodeKind::Button(button)
+            if node.class.conversation()
+                == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger) =>
+        {
+            conversation::trigger(
+                ctx,
+                node,
+                button,
+                rect.unwrap_or_else(fallback_rect),
+                layouts,
+            );
+        }
+        NodeKind::Button(b) => {
+            render_button(
+                node,
+                b,
+                ctx,
+                layout.text_measure,
+                rect.unwrap_or_else(fallback_rect),
+                layouts,
+                button_group::Edges::for_button(tree, node, layout.geometry),
+                node.parent
+                    .and_then(|p| layout.geometry.get(p))
+                    .map(layout_rect_to_wgpu),
+            );
+            avatar::render_button_avatar(node, ctx, layout, layouts, b.disabled);
+        }
         NodeKind::TextField(f) => {
             // #351: a focused field's caret visibility is the host's own
             // blink-timer phase (`ctx.caret_visible`), which never touches
@@ -3483,6 +4009,33 @@ fn walk_node_dispatch(
         // after the normal walk, so it contributes no in-flow primitives or hits.
         NodeKind::Custom { type_name, .. }
             if type_name == mikui_core::components::ToastViewport::TYPE_NAME => {}
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER =>
+        {
+            context_surface::paint(
+                node,
+                props,
+                ctx,
+                rect.unwrap_or_else(fallback_rect),
+                layouts,
+            );
+        }
+        NodeKind::Custom { type_name, props }
+            if type_name == "disclosure_trigger" && props["composed"] == true =>
+        {
+            if let Some(button) = mikui_core::components::disclosure::button_presentation(props) {
+                render_button(
+                    node,
+                    &button,
+                    ctx,
+                    layout.text_measure,
+                    rect.unwrap_or_else(fallback_rect),
+                    layouts,
+                    button_group::Edges::default(),
+                    None,
+                );
+            }
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers may read state that lives outside the tree
             // (#229 — see the module docs): poison this subtree for caching
@@ -3631,6 +4184,90 @@ pub(crate) fn view_ambient_background(
     }
 }
 
+fn paint_automatic_tooltip(
+    tree: &AppTree,
+    ctx: &mut WgpuRenderCtx<'_>,
+    measure: &WgpuLeafMeasure<'_>,
+    viewport: Size,
+    dismissed: Option<NodeId>,
+) {
+    use mikui_core::{components::tooltip, geometry as geo};
+    let Some((trigger, props)) = [ctx.hovered_node, ctx.focused_node]
+        .into_iter()
+        .flatten()
+        .filter(|&id| Some(id) != dismissed)
+        .find_map(|id| tooltip::for_trigger(tree, id).map(|props| (id, props)))
+    else {
+        return;
+    };
+    let Some(anchor) = ctx
+        .hits
+        .iter()
+        .find(|entry| entry.node == trigger)
+        .and_then(|hit| hit.visible_anchor(viewport))
+    else {
+        return;
+    };
+    let label = tooltip::content(props);
+    let mut props = props.clone();
+    tooltip::write_anchor(
+        &mut props,
+        geo::Rect::new(
+            geo::Point::new(anchor.origin.x, anchor.origin.y),
+            geo::Size::new(anchor.size.width, anchor.size.height),
+        ),
+    );
+    let style = TextStyle {
+        font_size_px: 12.0,
+        line_height_px: 16.0,
+        align: TextAlign::Center,
+        color: ctx.theme.tokens.surface,
+        ..ctx.theme.body_style()
+    };
+    let width = measure
+        .measure_sized_text(
+            label,
+            12.0,
+            16.0,
+            TextAlign::Center,
+            None,
+            FontWeight::Regular,
+        )
+        .size
+        .width
+        + 24.0;
+    if props["content_width"].is_null() {
+        props["content_width"] = serde_json::json!(width.min(viewport.width));
+    }
+    if props["content_height"].is_null() {
+        props["content_height"] = serde_json::json!(28);
+    }
+    let placed = tooltip::rect(
+        &props,
+        geo::Point::default(),
+        geo::Size::new(viewport.width, viewport.height),
+    );
+    let rect = Rect::new(
+        Point::new(placed.origin.x, placed.origin.y),
+        Size::new(placed.size.width, placed.size.height),
+    );
+    ctx.scene.quad(Quad {
+        rect,
+        fill: ctx.theme.tokens.body_foreground,
+        corner_radii: CornerRadii::all(12.0),
+        stroke: None,
+    });
+    crate::components::label(
+        ctx.scene,
+        Rect::new(
+            Point::new(rect.origin.x, rect.origin.y + 6.0),
+            Size::new(rect.size.width, 16.0),
+        ),
+        label,
+        style,
+    );
+}
+
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::button`.
 fn render_view(
     tree: &AppTree,
@@ -3644,7 +4281,36 @@ fn render_view(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
+    if let Some(block) = tree.code_block(node.id) {
+        code_block::paint(ctx, rect, block);
+    }
+    crate::components::checkbox_field_option(ctx, node, rect);
     conversation::container(ctx, node, layout, rect);
+    let bubble = conversation::bubble_chrome(ctx, node, rect);
+    crate::components::accordion::container(ctx, node, rect);
+    let alert_media = node
+        .class
+        .raw()
+        .split_whitespace()
+        .any(|token| token == "alert-dialog-media");
+    let destructive_media = alert_media
+        && node
+            .class
+            .raw()
+            .split_whitespace()
+            .any(|token| token == "alert-dialog-media-destructive");
+    if alert_media {
+        ctx.scene.quad(Quad {
+            rect,
+            fill: if destructive_media {
+                ctx.theme.tokens.destructive.multiply_alpha(0.10)
+            } else {
+                ctx.theme.tokens.muted
+            },
+            corner_radii: CornerRadii::all(8.0),
+            stroke: None,
+        });
+    }
     let group = mikui_core::components::input_group::is_group(node);
 
     // `bg-card` (today the only class that sets `ResolvedStyle::background`)
@@ -3689,7 +4355,13 @@ fn render_view(
     // that set no color of their own — the same inheritance `mikui-web`
     // gets for free from CSS.
     let saved_foreground = ctx.current_foreground;
-    ctx.current_foreground = view_ambient_foreground(style, ctx.theme, ctx.current_foreground);
+    ctx.current_foreground = if destructive_media {
+        ctx.theme.tokens.destructive
+    } else if let Some((_, foreground)) = bubble {
+        foreground
+    } else {
+        view_ambient_foreground(style, ctx.theme, ctx.current_foreground)
+    };
 
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
     // dims toward that fill, same reasoning as `render_card` above — only
@@ -3697,8 +4369,10 @@ fn render_view(
     // with no `style.background` is fully transparent, so its children
     // see straight through to whatever's already inherited.
     let saved_background = ctx.current_background;
-    ctx.current_background =
-        view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space);
+    ctx.current_background = bubble.map_or_else(
+        || view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space),
+        |(fill, _)| fill,
+    );
 
     if group {
         if let Some(background) = input_group::chrome(ctx, node, rect) {
@@ -3712,6 +4386,17 @@ fn render_view(
     let grouped = matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
     let mut paint_order;
     let mut children = node.children.as_slice();
+    // Only the active slide window belongs to the track. Other children
+    // have no layout and must stay outside the fallback flow painter.
+    if let Some(parent) = node.parent {
+        if let Some(state) = tree.carousel(parent) {
+            if tree.get(parent).and_then(|n| n.children.get(1)) == Some(&node.id) {
+                let first = state.first(ctx.viewport_width, children.len());
+                let count = state.visible_count(ctx.viewport_width, children.len());
+                children = &children[first..(first + count).min(children.len())];
+            }
+        }
+    }
     if grouped {
         if let Some(index) = ctx
             .focused_node
@@ -3722,16 +4407,30 @@ fn render_view(
             children = &paint_order;
         }
     }
-    walk_children(
+    let attachment_group = conversation::is_attachment_group(node);
+    let first_hit = ctx.hits.len();
+    if attachment_group {
+        ctx.scene.push_clip(rect);
+    }
+    let walked = walk_children(
         tree,
         children,
         ctx,
         layout,
         rect.origin.x,
         layouts,
-        if grouped || group { None } else { cache },
+        if grouped || group || attachment_group {
+            None
+        } else {
+            cache
+        },
         stats,
-    )?;
+    );
+    if attachment_group {
+        ctx.scene.pop_clip();
+        conversation::finish_attachment_group(ctx, node, rect, first_hit);
+    }
+    walked?;
 
     ctx.current_foreground = saved_foreground;
     ctx.current_background = saved_background;
@@ -3957,11 +4656,11 @@ fn render_table_row(
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
-    // Same `bg-*` background-fill escape hatch `render_view` has — a row
-    // marked e.g. `bg-muted` (shadcn's `data-[state=selected]:bg-muted`
-    // equivalent, applied statically rather than from live selection
-    // state, which is out of this issue's scope) paints its own fill.
-    if let Some(role) = style.background {
+    let background = style.background.or_else(|| {
+        mikui_core::components::checkbox::table_row_selected(tree, node.id)
+            .then_some(mikui_runtime::ColorRole::Muted)
+    });
+    if let Some(role) = background {
         let fill = color_role_fill(role, ctx.theme);
         ctx.scene.primitives.push(Primitive::Quad(Quad {
             rect,
@@ -3976,7 +4675,7 @@ fn render_table_row(
         ctx.current_foreground = color_role_foreground(role, ctx.theme);
     }
     let saved_background = ctx.current_background;
-    if let Some(role) = style.background {
+    if let Some(role) = background {
         let fill = color_role_fill(role, ctx.theme);
         ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
     }
@@ -4075,6 +4774,11 @@ fn render_card(
     // doc comment for why a `Card` with no `hover:` class reproduces the
     // exact same fill/foreground this always painted before.
     let hovered = ctx.hovered_node == Some(node.id);
+    let composed = node
+        .class
+        .raw()
+        .split_whitespace()
+        .any(|token| token == "card-composed");
     let (mut style, foreground) = resolve_card_colors(
         ctx.theme,
         &node.resolved,
@@ -4082,6 +4786,10 @@ fn render_card(
         ctx.current_background,
         ctx.blend_space,
     );
+    if composed {
+        style.corner_radius = 12.0;
+        style.shadow = None;
+    }
     // #1240: the translucent `--border` is solved against the card's own
     // composited fill on this target, not left as the CSS alpha.
     let ambient = card_ambient_background(
@@ -4128,7 +4836,11 @@ fn render_card(
     let saved_background = ctx.current_background;
     ctx.current_background = ambient;
 
-    walk_children(
+    if composed {
+        ctx.scene
+            .push_clip_rounded(rect, CornerRadii::all(style.corner_radius));
+    }
+    let walked = walk_children(
         tree,
         &node.children,
         ctx,
@@ -4137,7 +4849,12 @@ fn render_card(
         layouts,
         cache,
         stats,
-    )?;
+    );
+
+    if composed {
+        ctx.scene.pop_clip();
+    }
+    walked?;
 
     ctx.current_foreground = saved_foreground;
     ctx.current_background = saved_background;
@@ -4293,7 +5010,14 @@ fn render_scroll_area(
         ctx.current_background,
         ctx.blend_space,
     );
-    card(ctx.scene, rect, container);
+    if !node
+        .class
+        .raw()
+        .split_whitespace()
+        .any(|token| token == "command-list")
+    {
+        card(ctx.scene, rect, container);
+    }
 
     // #336: scissor every primitive this subtree emits to the ScrollArea's
     // own box — without this, a scrolled-past child simply paints past the
@@ -5110,15 +5834,16 @@ pub(crate) fn resolve_button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
-    button_colors(theme, variant, size, input, false)
+    button_colors(theme, variant, size, input, false, false)
 }
 
-fn button_colors(
+pub(crate) fn button_colors(
     theme: &WgpuTheme,
     variant: ThemeButtonVariant,
     size: ButtonSize,
     input: ButtonColorInput<'_>,
     grouped: bool,
+    sized: bool,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
     // frame actually composites against, not a hardcoded
@@ -5130,6 +5855,54 @@ fn button_colors(
     // `composite_over` below rather than assuming one.
     let mut style =
         theme.button_style_for_blend_space(variant, size, input.blend_space, input.backdrop);
+    // Explicit sizes and adornments opt into the sized recipe. Plain
+    // buttons use the existing theme recipe.
+    if sized {
+        let tokens = &theme.tokens;
+        let dark = tokens.input_idle_fill_opacity;
+        match variant {
+            ThemeButtonVariant::Default => {
+                style.active_fill = crate::theme::css_neutral_fill(
+                    tokens.primary.with_alpha(0.8),
+                    input.backdrop,
+                    input.blend_space,
+                );
+            }
+            ThemeButtonVariant::Outline => {
+                // Nova uses bg-clip-padding. The border sits directly over the backdrop.
+                let border = tokens.border.lerp(tokens.input, dark);
+                style.idle_stroke =
+                    crate::theme::css_neutral_fill(border, input.backdrop, input.blend_space);
+                style.active_stroke = style.idle_stroke;
+            }
+            ThemeButtonVariant::Ghost => {
+                style.idle_fill = Color::TRANSPARENT;
+                style.idle_label = tokens.surface_foreground;
+            }
+            ThemeButtonVariant::Destructive => {
+                let danger = tokens.destructive.with_alpha(1.0);
+                let tint = |alpha| {
+                    composite_over(
+                        danger.with_alpha(alpha),
+                        input.backdrop,
+                        BlendSpace::SrgbDirect,
+                    )
+                };
+                style.idle_fill = tint(0.1 + 0.1 * dark);
+                style.active_fill = tint(0.2 + 0.1 * dark);
+                style.idle_label = danger;
+                style.active_label = danger;
+                style.focus_ring_color = danger.with_alpha(0.2 + 0.2 * dark);
+            }
+            ThemeButtonVariant::Secondary => {
+                style.idle_fill = tokens.secondary.with_alpha(1.0);
+                style.idle_label = tokens.secondary_foreground;
+                style.active_label = style.idle_label;
+                style.active_fill = style.idle_fill.lerp(tokens.surface_foreground, 0.05);
+            }
+            ThemeButtonVariant::Link => {}
+        }
+    }
     if grouped {
         style.corner_radius = (theme.tokens.spacing.radius_relaxed - 5.0).max(0.0);
         style.label_style.font_size_px = 14.0;
@@ -5215,7 +5988,7 @@ fn button_colors(
     let highlighted = input.highlighted && active_pair.is_none() && hover_pair.is_none();
     let (fallback_fill, stroke_color, fallback_label) = match (hovered_here || highlighted, variant)
     {
-        (true, ThemeButtonVariant::Destructive) => (
+        (true, ThemeButtonVariant::Destructive) if !sized => (
             // The dark:bg-destructive/60 utility follows the equally
             // specific hover utility in the compiled CSS.
             theme
@@ -5268,12 +6041,93 @@ fn button_colors(
     )
 }
 
+/// Intrinsic content dimensions used for both measuring and painting.
+struct SizedButton {
+    metrics: mikui_runtime::ButtonMetrics,
+    width: f32,
+    label_width: f32,
+    start: f32,
+    end: f32,
+    inline_bias: f32,
+}
+
+impl SizedButton {
+    fn new(
+        details: &mikui_runtime::ButtonDetails,
+        label: &str,
+        measure: &WgpuLeafMeasure<'_>,
+    ) -> Self {
+        let metrics = details.size.unwrap_or_default().metrics();
+        let inline = details.size == Some(mikui_runtime::ButtonSize::Inline);
+        let label_width = if label.is_empty() {
+            0.0
+        } else {
+            measure
+                .measure_sized_text(
+                    label,
+                    metrics.font_size,
+                    (metrics.font_size * 1.4).ceil(),
+                    TextAlign::Start,
+                    None,
+                    if inline {
+                        FontWeight::Regular
+                    } else {
+                        FontWeight::Medium
+                    },
+                )
+                .size
+                .width
+        };
+        let gap = if label.is_empty() {
+            0.0
+        } else {
+            metrics.gap as f32
+        };
+        let adornment = metrics.icon as f32 + gap;
+        let start = if details.has_start() { adornment } else { 0.0 };
+        let end = if details.has_end() { adornment } else { 0.0 };
+        let pad = |has_icon| {
+            if has_icon {
+                metrics.icon_padding
+            } else {
+                metrics.padding
+            }
+        };
+        let padding_start = pad(details.has_start()) as f32;
+        let padding_end = pad(details.has_end()) as f32;
+        let width = if metrics.square {
+            metrics.height as f32
+        } else {
+            let border = if inline { 0.0 } else { 2.0 };
+            border + label_width + start + end + padding_start + padding_end
+        };
+        Self {
+            metrics,
+            width,
+            label_width,
+            start,
+            end,
+            inline_bias: (padding_start - padding_end) / 2.0,
+        }
+    }
+
+    fn adornment_rect(&self, x: f32, rect: Rect) -> Rect {
+        let size = self.metrics.icon as f32;
+        Rect::new(
+            Point::new(x, rect.center().y - size / 2.0),
+            Size::new(size, size),
+        )
+    }
+}
+
 /// Renders [`mikui_runtime::NodeKind::Button`] — resolves its colors via
 /// [`resolve_button_colors`] (#589), then paints them.
+#[allow(clippy::too_many_arguments)]
 fn render_button(
     node: &mikui_runtime::Node,
     button: &mikui_runtime::ButtonProps,
     ctx: &mut WgpuRenderCtx<'_>,
+    measure: &WgpuLeafMeasure<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     edges: button_group::Edges,
@@ -5290,24 +6144,105 @@ fn render_button(
         });
         return;
     }
+    use mikui_core::components::calendar as calendar_model;
+    let calendar_day = calendar_model::has_token(node, calendar_model::DAY);
+    let booked = calendar_day && calendar_model::has_token(node, "calendar-unavailable");
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
-    let (style, fill, stroke_color, label_color, base_fill, base_stroke, base_label) =
-        button_colors(
-            theme,
-            variant,
-            ButtonSize::Default,
-            ButtonColorInput {
-                resolved: &node.resolved,
-                disabled: button.disabled,
-                hovered: ctx.hovered_node == Some(node.id),
-                armed: ctx.armed_node == Some(node.id),
-                highlighted: ctx.highlighted_node == Some(node.id),
-                backdrop: ctx.current_background,
-                blend_space: ctx.blend_space,
-            },
-            grouped,
-        );
+    let details = button.details.as_deref();
+    let sized = details
+        .filter(|details| details.uses_sized_recipe())
+        .map(|details| SizedButton::new(details, &button.label, measure));
+    let (
+        mut style,
+        mut fill,
+        mut stroke_color,
+        mut label_color,
+        mut base_fill,
+        mut base_stroke,
+        mut base_label,
+    ) = button_colors(
+        theme,
+        variant,
+        ButtonSize::Default,
+        ButtonColorInput {
+            resolved: &node.resolved,
+            disabled: button.disabled,
+            hovered: ctx.hovered_node == Some(node.id),
+            armed: ctx.armed_node == Some(node.id),
+            highlighted: ctx.highlighted_node == Some(node.id),
+            backdrop: ctx.current_background,
+            blend_space: ctx.blend_space,
+        },
+        grouped,
+        sized.is_some(),
+    );
+    if let Some(parts) = &sized {
+        let size = details.and_then(|d| d.size).unwrap_or_default();
+        style.corner_radius = match size {
+            mikui_runtime::ButtonSize::Xs | mikui_runtime::ButtonSize::IconXs => {
+                theme.tokens.spacing.radius_card.min(10.0)
+            }
+            mikui_runtime::ButtonSize::Sm | mikui_runtime::ButtonSize::IconSm => {
+                theme.tokens.spacing.radius_card.min(12.0)
+            }
+            _ => theme.tokens.spacing.radius_relaxed,
+        };
+        style.label_style.font_size_px = parts.metrics.font_size;
+        style.label_style.line_height_px = (parts.metrics.font_size * 1.4).ceil();
+    }
+    if details.is_some_and(|d| d.rounded) {
+        style.corner_radius = rect.size.height / 2.0;
+    }
+    if let Some((bubble_fill, ink, radius, border)) = conversation::bubble_colors(ctx, node) {
+        let hover = ctx.hovered_node == Some(node.id) && !button.disabled;
+        fill = if hover {
+            bubble_fill.lerp(theme.tokens.primary, 0.08)
+        } else {
+            bubble_fill
+        };
+        base_fill = fill;
+        label_color = ink;
+        base_label = ink;
+        stroke_color = border.unwrap_or(Color::TRANSPARENT);
+        base_stroke = stroke_color;
+        style.corner_radius = radius;
+        style.label_style.weight = FontWeight::Regular;
+    }
+    if calendar_day {
+        let selected = calendar_model::has_token(node, "calendar-selected");
+        let middle = calendar_model::has_token(node, "calendar-range-middle");
+        let today = calendar_model::has_token(node, "calendar-today");
+        if middle || (today && !selected) {
+            fill = theme.tokens.accent;
+            base_fill = fill;
+            label_color = theme.tokens.accent_foreground;
+            base_label = label_color;
+        }
+        if booked || calendar_model::has_token(node, "calendar-outside") && !selected && !middle {
+            label_color = theme.tokens.muted_foreground;
+            base_label = label_color;
+        }
+        if middle {
+            style.corner_radius = 0.0;
+        }
+        style.label_style.weight = FontWeight::Regular;
+        style.label_style.font_size_px = 14.0;
+        style.label_style.line_height_px = 18.0;
+    }
+    let inline = details.and_then(|d| d.size) == Some(mikui_runtime::ButtonSize::Inline);
+    if inline {
+        style.label_style.weight = FontWeight::Regular;
+    }
+    let focused = !button.disabled && ctx.focused_node == Some(node.id);
+    if focused && sized.is_some() {
+        stroke_color = style.focus_ring_color;
+    }
+    let hit_rect = rect;
+    let mut rect = rect;
+    if !button.disabled && sized.is_some() && ctx.armed_node == Some(node.id) {
+        rect.origin.y += 1.0;
+    }
 
     // #533: a disabled button on a pipeline with layer support paints its *enabled*-look
     // chrome into an offscreen layer instead of baking a dimmed color
@@ -5318,6 +6253,7 @@ fn render_button(
     // its bitmap halo together with the fill and stroke so a single opacity
     // blend sees the live backdrop behind all of them.
     let use_layer = button.disabled
+        && !booked
         && (ctx.supports_disabled_layers
             || (ctx.blend_space == BlendSpace::SrgbDirect
                 && variant == ThemeButtonVariant::Outline));
@@ -5396,6 +6332,7 @@ fn render_button(
     // anyway so a future variant that legitimately paints zero-width (no
     // border *drawn* at all, not merely a hairline) stays excluded too.
     let use_shader_group_opacity = button.disabled
+        && !booked
         && !use_layer
         && ctx.blend_space == BlendSpace::SrgbDirect
         && base_stroke.a > 0.0
@@ -5426,6 +6363,15 @@ fn render_button(
     // at all), but the *disabled* compositor only read back pixels inside
     // (`rect` + 1px), silently losing whatever glyph ink actually spilled
     // further than that.
+    let text_color = if inline && !button.disabled && button.variant == ButtonVariant::Link {
+        if ctx.hovered_node == Some(node.id) {
+            theme.tokens.surface_foreground
+        } else {
+            theme.tokens.muted_foreground
+        }
+    } else {
+        text_color
+    };
     let label_style = TextStyle {
         color: text_color,
         align: TextAlign::Center,
@@ -5496,7 +6442,7 @@ fn render_button(
     // (`WgpuApp::focus_order` checks `ButtonProps::disabled` directly), but
     // the check is kept here too so this paint path can never show a ring a
     // disabled button structurally cannot have focused in the first place.
-    if !button.disabled && ctx.focused_node == Some(node.id) {
+    if focused {
         crate::components::emit_focus_ring_with_radii(
             ctx.scene,
             rect,
@@ -5515,11 +6461,150 @@ fn render_button(
             Size::new(rect.size.width, label_rect.size.height),
         ));
     }
-    ctx.scene.text(Text {
-        rect: label_rect,
-        content: button.label.clone(),
-        style: label_style,
-    });
+    if calendar_day {
+        calendar::day_label(ctx.scene, rect, &button.label, label_style, booked);
+    } else if let (Some(details), Some(parts)) = (details, sized) {
+        let rtl = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
+        let indicator = match &node.kind {
+            NodeKind::Custom { props, .. } if props["composed"] == true => {
+                mikui_core::components::disclosure::leading_indicator(props)
+            }
+            _ => None,
+        };
+        let extra = indicator
+            .as_ref()
+            .map_or(0.0, |_| (parts.metrics.icon + parts.metrics.gap) as f32);
+        let left = if rtl { parts.end } else { parts.start + extra };
+        let content_width = parts.start + parts.label_width + parts.end + extra;
+        let bias = if rtl {
+            -parts.inline_bias
+        } else {
+            parts.inline_bias
+        };
+        let between = node.resolved.justify_between;
+        let align_start = between
+            || node
+                .class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "justify-start");
+        let start_pad = 1.0
+            + if details.has_start() || indicator.is_some() {
+                parts.metrics.icon_padding
+            } else {
+                parts.metrics.padding
+            } as f32;
+        let content_x = if align_start {
+            if rtl {
+                rect.width_end() - content_width - start_pad
+            } else {
+                rect.origin.x + start_pad
+            }
+        } else {
+            rect.origin.x + (rect.size.width - content_width) / 2.0 + bias
+        };
+        let text_x = content_x + left;
+        if let Some(indicator) = indicator {
+            let x = if rtl {
+                content_x + content_width - parts.metrics.icon as f32
+            } else {
+                content_x
+            };
+            icon::render_document(
+                &indicator,
+                ctx.scene,
+                parts.adornment_rect(x, rect),
+                text_color,
+            );
+        }
+        if !button.label.is_empty() {
+            ctx.scene.text(Text {
+                rect: Rect::new(
+                    Point::new(text_x, label_rect.origin.y),
+                    Size::new(parts.label_width, label_height),
+                ),
+                content: button.label.clone(),
+                style: label_style,
+            });
+            if !button.disabled
+                && !inline
+                && button.variant == ButtonVariant::Link
+                && ctx.hovered_node == Some(node.id)
+            {
+                ctx.scene.quad(Quad {
+                    rect: Rect::new(
+                        Point::new(text_x, label_rect.height_end() - 2.0),
+                        Size::new(parts.label_width, 1.0),
+                    ),
+                    fill: text_color,
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                });
+            }
+        }
+        for (position, icon) in [
+            (
+                mikui_runtime::ButtonIconPosition::Start,
+                &details.leading_icon,
+            ),
+            (
+                mikui_runtime::ButtonIconPosition::End,
+                &details.trailing_icon,
+            ),
+        ] {
+            let start = position == mikui_runtime::ButtonIconPosition::Start;
+            let icon_x = if !start && between {
+                let end_pad = if details.has_end() {
+                    parts.metrics.icon_padding
+                } else {
+                    parts.metrics.padding
+                } as f32
+                    + 1.0;
+                if rtl {
+                    rect.origin.x + end_pad
+                } else {
+                    rect.width_end() - end_pad - parts.metrics.icon as f32
+                }
+            } else if start != rtl {
+                content_x + if start { extra } else { 0.0 }
+            } else {
+                text_x + parts.label_width + parts.metrics.gap as f32
+            };
+            let icon_rect = parts.adornment_rect(icon_x, rect);
+            if details.loading == Some(position) {
+                crate::components::spinner::paint(ctx, icon_rect, text_color);
+            } else if let Some(icon) = icon {
+                icon::render_document(icon, ctx.scene, icon_rect, text_color);
+            }
+        }
+    } else {
+        ctx.scene.text(Text {
+            rect: label_rect,
+            content: button.label.clone(),
+            style: label_style,
+        });
+    }
+    if let Some(text) = details.and_then(|details| details.end_text.as_ref()) {
+        let inset = 8.0;
+        let rtl = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl;
+        ctx.scene.text(Text {
+            rect: Rect::new(
+                Point::new(rect.origin.x + inset, label_rect.origin.y),
+                Size::new((rect.size.width - 2.0 * inset).max(0.0), label_height),
+            ),
+            content: text.clone(),
+            style: TextStyle {
+                color: theme.tokens.muted_foreground,
+                align: if rtl {
+                    TextAlign::Start
+                } else {
+                    TextAlign::End
+                },
+                font_size_px: 12.0,
+                ..label_style
+            },
+        });
+    }
     if grouped {
         ctx.scene.pop_clip();
     }
@@ -5527,6 +6612,7 @@ fn render_button(
         ctx.scene.pop_layer();
     }
 
+    let rect = hit_rect;
     // The touch target (#186) is widened to the platform's minimum
     // size, independent of the painted `rect` — the layout size stays
     // untouched; the visible button doesn't need to grow for its tap area
@@ -5844,6 +6930,19 @@ fn render_text_field(
             crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
         // Committed text keeps its caret steady under reduced motion.
         (&committed, focused && (reduced_motion || ctx.caret_visible))
+    };
+    let masked;
+    let state = if field.kind == mikui_runtime::TextFieldKind::Password {
+        let text = state.text();
+        let mask_offset = |byte: usize| text[..byte].chars().count() * '•'.len_utf8();
+        masked = crate::text_edit::TextEditState::from_parts(
+            "•".repeat(text.chars().count()),
+            mask_offset(state.caret()),
+            state.anchor().map(mask_offset),
+        );
+        &masked
+    } else {
+        state
     };
     // A grouped editor squeezed narrow keeps its text inside its own box;
     // otherwise the placeholder runs over the add-ons beside it.
@@ -6204,6 +7303,7 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
         return match size {
+            mikui_runtime::style::TextSize::Xs => 12.0,
             mikui_runtime::style::TextSize::Sm => 14.0,
             mikui_runtime::style::TextSize::Lg => 18.0,
             mikui_runtime::style::TextSize::Xl3 => 30.0,
@@ -6355,6 +7455,96 @@ mod tests {
     }
 
     #[test]
+    fn attachment_group_scrolls_and_clips_hits_in_both_directions() {
+        use mikui_core::components::{Attachment, AttachmentGroup, View};
+        use mikui_runtime::conversation::ConversationSlot as Slot;
+
+        for direction in [mikui_runtime::Direction::Ltr, mikui_runtime::Direction::Rtl] {
+            let group = AttachmentGroup::new()
+                .class("w-40")
+                .child(
+                    Attachment::new("First")
+                        .class("w-32 shrink-0")
+                        .on_open(|| {}),
+                )
+                .child(
+                    Attachment::new("Second")
+                        .class("w-32 shrink-0")
+                        .on_open(|| {}),
+                );
+            let core = CoreMikui::new().child(View::new().direction(direction).child(group));
+            let tree = core.tree();
+            let group_id = tree
+                .nodes()
+                .find(|node| node.class.conversation() == Some(Slot::AttachmentGroup))
+                .unwrap()
+                .id;
+            let triggers: Vec<_> = tree
+                .nodes()
+                .filter(|node| node.class.conversation() == Some(Slot::AttachmentTrigger))
+                .map(|node| node.id)
+                .collect();
+            let scene = |offsets| {
+                let text = BitmapTextSystem::new();
+                let options = WalkOptions {
+                    viewport: Size::new(240.0, 100.0),
+                    theme: WgpuTheme::default(),
+                    text_system: &text,
+                    slug_font_id: None,
+                    slug_font_id_bold: None,
+                    slug_font_id_medium: None,
+                    caret_visible: true,
+                    focus_ring_fade_delta: 1.0,
+                    scroll_offsets: offsets,
+                    hovered_node: None,
+                    armed_node: None,
+                    focused_node: None,
+                    root_backdrop: None,
+                    blend_space: BlendSpace::Linear,
+                };
+                walk_app_tree(tree, &WgpuRendererRegistry::with_defaults(), &options).unwrap()
+            };
+            let empty_offsets = HashMap::new();
+            let before = scene(&empty_offsets);
+            let after = scene(&HashMap::from([(group_id, 82.0)]));
+            let rect = |frame: &WalkOutput, id| {
+                frame
+                    .layouts
+                    .iter()
+                    .find(|layout| layout.node == id)
+                    .unwrap()
+                    .rect
+            };
+            let viewport = rect(&after, group_id);
+            assert_eq!(viewport, rect(&before, group_id));
+            assert!(after.scroll_content_lens[&group_id] > viewport.size.width);
+            let shift = rect(&after, triggers[1]).origin.x - rect(&before, triggers[1]).origin.x;
+            let inline_sign = if direction == mikui_runtime::Direction::Rtl {
+                1.0
+            } else {
+                -1.0
+            };
+            assert_eq!(shift, inline_sign * 82.0);
+            let before_hit = before
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == triggers[1])
+                .unwrap();
+            let after_hit = after
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == triggers[1])
+                .unwrap();
+            assert_eq!(before_hit.clip_rect, Some(viewport));
+            assert_eq!(after_hit.clip_rect, Some(viewport));
+            assert!(
+                viewport.intersect(after_hit.rect).size.width
+                    > viewport.intersect(before_hit.rect).size.width
+            );
+        }
+    }
+
+    #[test]
     fn conversation_wraps_inside_a_bounded_column_and_keeps_actions_in_flow() {
         use mikui_core::components::{
             Attachment, Bubble, BubbleVariant, Button, Marker, MarkerVariant, Message,
@@ -6429,9 +7619,16 @@ mod tests {
             assert!(frame.scene.primitives.iter().any(|p| matches!(p, Primitive::Quad(q) if q.rect == bubble && q.fill == WgpuTheme::default().tokens.primary)));
             let open = rect(Slot::AttachmentTrigger);
             let save = rect(Slot::AttachmentAction);
-            assert!(
-                open.origin.y + open.size.height <= save.origin.y
-                    || open.origin.x + open.size.width <= save.origin.x
+            assert!(crate::types::rect_contains(open, save.center()));
+            assert_eq!(
+                pointer::hit_test(&frame.hit_tests, save.center())
+                    .unwrap()
+                    .node,
+                core.tree()
+                    .nodes()
+                    .find(|node| node.class.conversation() == Some(Slot::AttachmentAction))
+                    .unwrap()
+                    .id,
             );
             assert_eq!(
                 frame
@@ -7795,6 +8992,61 @@ mod tests {
         assert!(
             out.hit_tests.iter().all(|h| h.action.is_some()),
             "action must propagate to every hit entry registered for the button"
+        );
+    }
+
+    #[test]
+    fn adornment_only_button_matches_the_explicit_default_recipe() {
+        use mikui_runtime::{ButtonIconPosition, ButtonSize};
+
+        let adorned = || {
+            Button::new("Delete")
+                .variant(ButtonVariant::Destructive)
+                .icon(
+                    ButtonIconPosition::Start,
+                    mikui_runtime::status_document(false),
+                )
+                .on_press(|| {})
+        };
+
+        let implicit = CoreMikui::new().child(adorned());
+        let implicit_output = walk(&implicit);
+        let explicit_output = walk(&CoreMikui::new().child(adorned().size(ButtonSize::Default)));
+        assert_eq!(
+            implicit_output.layouts[0].rect,
+            explicit_output.layouts[0].rect
+        );
+        assert_eq!(
+            implicit_output.scene.primitives,
+            explicit_output.scene.primitives
+        );
+
+        let pointer_center = |output: &WalkOutput| {
+            let rect = output.layouts[0].rect;
+            Point::new(
+                rect.origin.x + rect.size.width / 2.0,
+                rect.origin.y + rect.size.height / 2.0,
+            )
+        };
+        assert_eq!(
+            pointer::cursor_for_hit(
+                implicit.tree(),
+                &implicit_output.hit_tests,
+                pointer_center(&implicit_output),
+            ),
+            pointer::PointerCursor::Default,
+        );
+
+        let legacy = CoreMikui::new().child(Button::new("Delete").on_press(|| {}));
+        let legacy_output = walk(&legacy);
+        assert_eq!(legacy_output.layouts[0].rect.size.height, BUTTON_HEIGHT_PX);
+        assert_eq!(
+            pointer::cursor_for_hit(
+                legacy.tree(),
+                &legacy_output.hit_tests,
+                pointer_center(&legacy_output),
+            ),
+            pointer::PointerCursor::Pointer,
         );
     }
 
@@ -14464,6 +15716,195 @@ mod tests {
             .expect("focused trigger must emit a ring Quad outside its own rect");
         assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
         assert!(ring.stroke.is_some(), "the ring must stroke");
+    }
+
+    #[test]
+    fn nova_badge_reserves_spinner_space_and_keeps_only_the_link_interactive() {
+        use mikui_core::components::{Badge, BadgePalette, ButtonIconPosition, View};
+        let core = CoreMikui::new().child(
+            View::new()
+                .class("flex items-center")
+                .child(Badge::new("One").nova())
+                .child(
+                    Badge::new("One")
+                        .palette(BadgePalette::BLUE)
+                        .spinner(ButtonIconPosition::End)
+                        .link("#one"),
+                ),
+        );
+        let output = walk(&core);
+        let [plain, link] = output
+            .layouts
+            .iter()
+            .filter(|layout| {
+                matches!(
+                    core.tree().get(layout.node).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if type_name == "badge"
+                )
+            })
+            .map(|layout| layout.rect)
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("two laid-out badges");
+        assert_eq!(plain.size.height, 20.0);
+        assert_eq!(link.size.height, 20.0);
+        assert_eq!(link.size.width - plain.size.width, 14.0);
+        assert_eq!(output.hit_tests.len(), 1);
+        assert_eq!(output.hit_tests[0].rect, link);
+        assert!(output.scene.primitives.iter().any(|primitive| matches!(primitive, Primitive::Text(text) if text.content == "One" && text.style.weight == FontWeight::Medium)));
+    }
+
+    #[test]
+    fn sized_alert_dialog_places_its_panel_and_inline_link_outside_normal_flow() {
+        use mikui_core::components::{alert_dialog, AlertDialog, AlertDialogSize, Button};
+
+        let mut core = CoreMikui::new()
+            .child(
+                AlertDialog::new("Delete chat")
+                    .size(AlertDialogSize::Sm)
+                    .title("Delete chat?")
+                    .description_link("View ", "Settings", "#", " to manage chat history."),
+            )
+            .child(Button::new("Following").on_press(|| {}));
+        let closed = walk(&core);
+        let trigger = core.tree().nodes().find_map(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger").then_some(node.id)
+        }).unwrap();
+        let following = core
+            .tree()
+            .nodes()
+            .find_map(|node| {
+                matches!(&node.kind, NodeKind::Button(props) if props.label == "Following")
+                    .then_some(node.id)
+            })
+            .unwrap();
+        let following_bounds = closed
+            .layouts
+            .iter()
+            .find(|layout| layout.node == following)
+            .unwrap()
+            .rect;
+        let natural_height = natural_content_height(core.tree(), &closed.layouts);
+        assert!(alert_dialog::open_alert_dialog(core.tree_mut(), trigger));
+        let open = walk(&core);
+        let open_bounds = open
+            .layouts
+            .iter()
+            .find(|layout| layout.node == following)
+            .unwrap()
+            .rect;
+        assert_eq!(open_bounds, following_bounds);
+        assert_eq!(
+            natural_content_height(core.tree(), &open.layouts),
+            natural_height
+        );
+        assert!(open
+            .hit_tests
+            .iter()
+            .all(|hit| alert_dialog::trigger_for(core.tree(), hit.node) == Some(trigger)));
+        let link = alert_dialog::description_link_id(core.tree(), trigger).unwrap();
+        let cancel = alert_dialog::cancel_button_id(core.tree(), trigger).unwrap();
+        let action = alert_dialog::action_button_id(core.tree(), trigger).unwrap();
+        let rect = |id| {
+            open.hit_tests
+                .iter()
+                .find(|hit| hit.node == id)
+                .unwrap()
+                .rect
+        };
+        let (link, cancel, action) = (rect(link), rect(cancel), rect(action));
+        assert_eq!(cancel.size.width, action.size.width);
+        assert_eq!(cancel.origin.y, action.origin.y);
+        assert!(link.origin.y < cancel.origin.y);
+        assert!(link.size.width < cancel.size.width);
+    }
+
+    #[test]
+    fn accordion_layout_wraps_labels_and_mirrors_its_chevron_reservation() {
+        use mikui_core::components::{Accordion, AccordionItem, Text, View};
+
+        let mut core = CoreMikui::new().child(
+            View::new().direction(mikui_runtime::Direction::Rtl).child(
+                Accordion::new()
+                    .bordered(true)
+                    .item(
+                        AccordionItem::new(
+                            "A deliberately long question that has to wrap on a narrow screen",
+                        )
+                        .open(true)
+                        .child(Text::new("Panel text").class("w-full text-sm")),
+                    )
+                    .item(AccordionItem::new("Disabled").disabled(true))
+                    .item(AccordionItem::new("Last")),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(220.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let painted = walk_app_tree(core.tree(), &registry, &options).unwrap();
+        let [first, middle, last] = painted.hit_tests.as_slice() else {
+            panic!("expected three triggers")
+        };
+        assert_eq!(first.rect.size.width, 218.0);
+        assert_eq!(first.rect.size.width, last.rect.size.width);
+        assert!(first.rect.size.height > last.rect.size.height);
+        assert!(middle.disabled);
+        let first_label = painted
+            .scene
+            .primitives
+            .iter()
+            .find_map(|primitive| match primitive {
+                Primitive::Text(text) if text.content.starts_with("A deliberately") => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(first_label.style.align, TextAlign::End);
+        assert_eq!(first_label.rect.origin.x - first.rect.origin.x, 33.0);
+        assert_eq!(
+            first.rect.origin.x + first.rect.size.width
+                - first_label.rect.origin.x
+                - first_label.rect.size.width,
+            17.0
+        );
+        let panel = painted
+            .scene
+            .primitives
+            .iter()
+            .find_map(|primitive| match primitive {
+                Primitive::Text(text) if text.content == "Panel text" => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        assert!(panel.rect.origin.y + panel.rect.size.height <= middle.rect.origin.y - 11.0);
+        assert!(mikui_core::components::disclosure::toggle_disclosure(
+            core.tree_mut(),
+            middle.node
+        )
+        .is_none());
+        assert!(
+            mikui_core::components::disclosure::toggle_disclosure(core.tree_mut(), last.node)
+                .is_some()
+        );
+        let closed = walk_app_tree(core.tree(), &registry, &options).unwrap();
+        assert!(closed.hit_tests[1].rect.origin.y < middle.rect.origin.y);
+        assert!(!closed.scene.primitives.iter().any(
+            |primitive| matches!(primitive, Primitive::Text(text) if text.content == "Panel text")
+        ));
     }
 
     /// #582 round 4: `DisclosureTriggerRenderer` (`Collapsible`/

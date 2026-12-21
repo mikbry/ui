@@ -1,0 +1,541 @@
+//! Native browser interaction for link-styled canvas controls. The scene
+//! still paints the complete control. An anchor follows its measured hit
+//! rectangle so the browser owns activation and the link context menu.
+
+use super::CanvasApp;
+use mikui_graphics::{HitTestEntry, Point, Rect, Size};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use web_sys::{Event, HtmlAnchorElement, HtmlElement};
+
+type Listener = Closure<dyn FnMut(Event)>;
+
+#[derive(Default)]
+pub(super) struct CanvasLinks {
+    layer: Option<HtmlElement>,
+    anchors: HashMap<NodeId, Anchor>,
+    pub(super) hovered: Option<NodeId>,
+    pressed: Option<(NodeId, i32)>,
+}
+
+struct Anchor {
+    element: HtmlAnchorElement,
+    listeners: Vec<(&'static str, Listener)>,
+}
+
+pub(super) struct Link<'a> {
+    href: &'a str,
+    name: &'a str,
+    new_tab: bool,
+    disabled: bool,
+}
+
+pub(super) fn control_link(tree: &AppTree, id: NodeId) -> Option<Link<'_>> {
+    match &tree.get(id)?.kind {
+        NodeKind::Button(button) => {
+            let details = button.details.as_ref()?;
+            Some(Link {
+                href: details.href.as_deref()?,
+                name: details.accessible_name.as_deref().unwrap_or(&button.label),
+                new_tab: details.link_new_tab,
+                disabled: button.disabled,
+            })
+        }
+        NodeKind::Custom { type_name, props } if type_name == "badge" => Some(Link {
+            href: props["href"].as_str()?,
+            name: props["label"].as_str().unwrap_or("badge"),
+            new_tab: false,
+            disabled: false,
+        }),
+        _ => None,
+    }
+}
+
+impl CanvasLinks {
+    pub(super) fn anchor(&self, id: NodeId) -> Option<&HtmlAnchorElement> {
+        self.anchors
+            .get(&id)
+            .map(|anchor| &anchor.element)
+            .filter(|element| element.has_attribute("href"))
+    }
+
+    pub(super) fn armed(&self) -> Option<NodeId> {
+        self.pressed
+            .map(|(node, _)| node)
+            .filter(|&node| self.hovered == Some(node))
+    }
+}
+
+impl CanvasApp {
+    pub(super) fn sync_native_links(&mut self, viewport: Size) {
+        let tree = self.core.tree();
+        let modal = mikui_core::components::alert_dialog::open_trigger_ids(tree)
+            .into_iter()
+            .next();
+        let mut current = HashSet::new();
+        for entry in &self.layouts {
+            let Some(link) = control_link(tree, entry.node).filter(|link| !link.disabled) else {
+                continue;
+            };
+            if self.confirm_dialog.is_open()
+                || modal.is_some_and(|trigger| {
+                    mikui_core::components::alert_dialog::trigger_for(tree, entry.node)
+                        != Some(trigger)
+                })
+            {
+                continue;
+            }
+            current.insert(entry.node);
+            let Some(parent) = self.canvas.parent_node() else {
+                continue;
+            };
+            let Some(document) = self.canvas.owner_document() else {
+                continue;
+            };
+            // The plane has no layout size. Sharing the canvas's DOM parent
+            // lets it follow ordinary page scrolling without a scroll handler.
+            let layer = if let Some(layer) = &self.links.layer {
+                layer
+            } else {
+                let Ok(element) = document.create_element("div").and_then(|el| {
+                    let element = el.dyn_into::<HtmlElement>()?;
+                    element.set_attribute(
+                        "style",
+                        "position:absolute;inset:0 auto auto 0;width:0;height:0;pointer-events:none",
+                    )?;
+                    parent.insert_before(&element, self.canvas.next_sibling().as_ref())?;
+                    Ok(element)
+                }) else {
+                    continue;
+                };
+                self.links.layer.insert(element)
+            };
+            let anchor = match self.links.anchors.entry(entry.node) {
+                std::collections::hash_map::Entry::Occupied(anchor) => anchor.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    let Ok(anchor) = Anchor::new(layer, entry.node, &self.self_weak) else {
+                        continue;
+                    };
+                    slot.insert(anchor)
+                }
+            };
+            anchor.update_metadata(link.href, link.name, link.new_tab);
+            // The first hit is the painted silhouette. Subsequent hits of
+            // the same node are only the enlarged touch-target strips.
+            let hit = self
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == entry.node && hit.rect == entry.rect);
+            let style = if anchor.element.has_attribute("href") {
+                hit.and_then(|hit| {
+                    let canvas = self.canvas.get_bounding_client_rect();
+                    let origin = layer.get_bounding_client_rect();
+                    let visible = visible_rect(hit, viewport)?;
+                    let actions = attachment_actions(tree, entry.node, &self.layouts);
+                    Some(anchor_style(
+                        hit,
+                        visible,
+                        canvas.left() - origin.left(),
+                        canvas.top() - origin.top(),
+                        !self.dropdowns.covers_link(visible),
+                        &actions,
+                    ))
+                })
+            } else {
+                None
+            };
+            set_attribute(
+                &anchor.element,
+                "style",
+                style.as_deref().unwrap_or("display:none"),
+            );
+        }
+
+        let had_link_focus = self
+            .focused_node
+            .is_some_and(|id| self.links.anchors.contains_key(&id));
+        self.links.anchors.retain(|id, _| current.contains(id));
+        if self.links.hovered.is_some_and(|id| !current.contains(&id)) {
+            self.links.hovered = None;
+        }
+        if self
+            .links
+            .pressed
+            .is_some_and(|(id, _)| !current.contains(&id))
+        {
+            self.links.pressed = None;
+        }
+        // Removing a focused element can suppress its blur event.
+        if had_link_focus
+            && self
+                .focused_node
+                .is_some_and(|id| self.links.anchor(id).is_none())
+        {
+            self.set_focused_node(None);
+        }
+        if let (Some(trigger), Some(id)) = (modal, self.focused_node) {
+            let is_modal_link = mikui_core::components::alert_dialog::description_link_id(
+                self.core.tree(),
+                trigger,
+            ) == Some(id);
+            if let Some(anchor) = self
+                .links
+                .anchor(id)
+                .filter(|anchor| is_modal_link && !anchor.matches(":focus").unwrap_or(false))
+                .cloned()
+            {
+                let owner = self.self_weak.clone();
+                let callback = Closure::once_into_js(move || {
+                    if owner.upgrade().is_some_and(|app| {
+                        app.try_borrow()
+                            .is_ok_and(|state| state.focused_node == Some(id))
+                    }) {
+                        let _ = anchor.focus();
+                    }
+                });
+                if let Some(window) = web_sys::window() {
+                    let _ = window.request_animation_frame(callback.unchecked_ref());
+                }
+            }
+        }
+    }
+
+    /// Keep synthetic canvas Tab order while letting an anchor hold real
+    /// browser focus for Enter, modifiers, and assistive technology.
+    pub(super) fn tab_to(owner: &Rc<RefCell<Self>>, target: NodeId) -> bool {
+        let (moved, anchor, canvas) = Self::update(owner, |app| {
+            let moved = app.apply_tab_press(target);
+            if moved {
+                app.rebuild_and_render();
+            }
+            (moved, app.links.anchor(target).cloned(), app.canvas.clone())
+        });
+        if let Some(anchor) = anchor {
+            let _ = anchor.focus();
+        } else if moved && !canvas.matches(":focus").unwrap_or(false) {
+            let _ = canvas.focus();
+        }
+        moved
+    }
+
+    pub(super) fn native_link_is_focus_visible(&self, id: NodeId) -> bool {
+        self.links
+            .anchor(id)
+            .is_none_or(|anchor| anchor.matches(":focus-visible").unwrap_or(false))
+    }
+}
+
+impl Anchor {
+    fn new(
+        layer: &HtmlElement,
+        node: NodeId,
+        owner: &Weak<RefCell<CanvasApp>>,
+    ) -> Result<Self, JsValue> {
+        let document = layer
+            .owner_document()
+            .ok_or_else(|| JsValue::from_str("link layer has no document"))?;
+        let element = document
+            .create_element("a")?
+            .dyn_into::<HtmlAnchorElement>()?;
+        element.set_attribute("data-mikui-canvas-link", "")?;
+        element.set_tab_index(-1);
+        let mut anchor = Self {
+            element,
+            listeners: Vec::new(),
+        };
+        anchor.listen("focus", owner, move |app, _| {
+            if app.try_borrow().is_ok() {
+                CanvasApp::update(app, |app| app.on_canvas_focus(node));
+            }
+        })?;
+        anchor.listen("blur", owner, move |app, event| {
+            let Ok(state) = app.try_borrow() else { return };
+            let to_canvas = event
+                .dyn_ref::<web_sys::FocusEvent>()
+                .and_then(|event| event.related_target())
+                .is_some_and(|target| target == *state.canvas.as_ref());
+            let clear = state.focused_node == Some(node) && !to_canvas;
+            drop(state);
+            if clear {
+                CanvasApp::update(app, CanvasApp::on_canvas_blur);
+            }
+        })?;
+        anchor.listen("keydown", owner, move |app, event| {
+            let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
+                return;
+            };
+            if event.key() == "Escape" {
+                let canvas = CanvasApp::update(app, |state| {
+                    mikui_core::components::alert_dialog::trigger_for(state.core.tree(), node)?;
+                    state.on_key_down(event);
+                    Some(state.canvas.clone())
+                });
+                if let Some(canvas) = canvas {
+                    let _ = canvas.focus();
+                }
+                return;
+            }
+            if event.key() != "Tab" {
+                return;
+            }
+            if let Some(target) = CanvasApp::tab_target(app, Some(node), event.shift_key()) {
+                if CanvasApp::tab_to(app, target) {
+                    event.prevent_default();
+                }
+            } else {
+                // Leave from the canvas's native Tab position so its two
+                // entry sentinels do not bounce focus back into the group.
+                let canvas = app.borrow().canvas.clone();
+                let _ = canvas.focus();
+            }
+        })?;
+        for kind in [
+            "pointerenter",
+            "pointerleave",
+            "pointerdown",
+            "pointerup",
+            "pointercancel",
+        ] {
+            anchor.listen(kind, owner, move |app, event| {
+                let Some(event) = event.dyn_ref::<web_sys::PointerEvent>() else {
+                    return;
+                };
+                CanvasApp::update(app, |app| {
+                    match kind {
+                        "pointerenter" => app.links.hovered = Some(node),
+                        "pointerdown" if event.button() == 0 => {
+                            app.links.pressed = Some((node, event.pointer_id()));
+                        }
+                        "pointerleave" | "pointerup" | "pointercancel" => {
+                            if kind != "pointerup" && app.links.hovered == Some(node) {
+                                app.links.hovered = None;
+                            }
+                            if app.links.pressed == Some((node, event.pointer_id())) {
+                                app.links.pressed = None;
+                            }
+                        }
+                        _ => return,
+                    }
+                    app.rebuild_and_render();
+                });
+            })?;
+        }
+        anchor.listen("wheel", owner, |app, event| {
+            let Some(event) = event.dyn_ref::<web_sys::WheelEvent>() else {
+                return;
+            };
+            if super::attachment::wheel_event(app, event) {
+                event.prevent_default();
+            }
+        })?;
+        layer.append_child(&anchor.element)?;
+        Ok(anchor)
+    }
+
+    fn listen(
+        &mut self,
+        kind: &'static str,
+        owner: &Weak<RefCell<CanvasApp>>,
+        mut handler: impl FnMut(&Rc<RefCell<CanvasApp>>, Event) + 'static,
+    ) -> Result<(), JsValue> {
+        let owner = owner.clone();
+        let listener = Closure::new(move |event: Event| {
+            if let Some(app) = owner.upgrade() {
+                handler(&app, event);
+            }
+        });
+        self.element
+            .add_event_listener_with_callback(kind, listener.as_ref().unchecked_ref())?;
+        self.listeners.push((kind, listener));
+        Ok(())
+    }
+
+    fn update_metadata(&self, href: &str, name: &str, new_tab: bool) {
+        if self.element.get_attribute("href").as_deref() != Some(href) {
+            self.element.set_href(href);
+            // Use the same resolved schemes as the DOM renderer.
+            if !matches!(
+                self.element.protocol().as_str(),
+                "http:" | "https:" | "file:" | "mailto:" | "tel:"
+            ) {
+                let _ = self.element.remove_attribute("href");
+            }
+        }
+        if new_tab {
+            set_attribute(&self.element, "target", "_blank");
+            set_attribute(&self.element, "rel", "noopener noreferrer");
+        } else {
+            let _ = self.element.remove_attribute("target");
+            let _ = self.element.remove_attribute("rel");
+        }
+        set_attribute(&self.element, "aria-label", name);
+    }
+}
+
+impl Drop for Anchor {
+    fn drop(&mut self) {
+        for (kind, listener) in &self.listeners {
+            let _ = self
+                .element
+                .remove_event_listener_with_callback(kind, listener.as_ref().unchecked_ref());
+        }
+        self.element.remove();
+    }
+}
+
+fn set_attribute(element: &HtmlAnchorElement, name: &str, value: &str) {
+    if element.get_attribute(name).as_deref() != Some(value) {
+        let _ = element.set_attribute(name, value);
+    }
+}
+
+fn visible_rect(hit: &HitTestEntry, viewport: Size) -> Option<Rect> {
+    let bound = Rect::new(Point::new(0.0, 0.0), viewport);
+    let clip = hit.clip_rect.map_or(bound, |clip| bound.intersect(clip));
+    let rect = if let Some(transform) = hit.transform {
+        transform.inverse()?;
+        transform.transform_rect_bounds(hit.rect)
+    } else {
+        hit.rect
+    };
+    let visible = rect.intersect(clip);
+    (visible.size.width > 0.0 && visible.size.height > 0.0).then_some(visible)
+}
+
+fn attachment_actions(
+    tree: &AppTree,
+    trigger: NodeId,
+    layouts: &[mikui_graphics::NodeLayout],
+) -> Vec<Rect> {
+    use mikui_runtime::conversation::ConversationSlot as Slot;
+
+    let Some(node) = tree
+        .get(trigger)
+        .filter(|node| node.class.conversation() == Some(Slot::AttachmentTrigger))
+    else {
+        return Vec::new();
+    };
+    let Some(attachment) = node.parent.and_then(|id| tree.get(id)) else {
+        return Vec::new();
+    };
+    attachment
+        .children
+        .iter()
+        .filter_map(|&id| tree.get(id))
+        .filter(|node| node.class.conversation() == Some(Slot::AttachmentActions))
+        .flat_map(|node| node.children.iter())
+        .filter_map(|&id| layouts.iter().find(|layout| layout.node == id))
+        .map(|layout| layout.rect)
+        .collect()
+}
+
+fn attachment_clip(rect: Rect, visible: Rect, actions: &[Rect]) -> String {
+    use std::fmt::Write;
+
+    let mut path = String::new();
+    for bounds in
+        std::iter::once(visible).chain(actions.iter().map(|action| action.intersect(visible)))
+    {
+        if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
+            let left = bounds.origin.x - rect.origin.x;
+            let top = bounds.origin.y - rect.origin.y;
+            let right = bounds.width_end() - rect.origin.x;
+            let bottom = bounds.height_end() - rect.origin.y;
+            let _ = write!(path, "M {left} {top} H {right} V {bottom} H {left} Z ");
+        }
+    }
+    // A native link sits above the canvas. Holes let the separate painted
+    // action controls keep their own click targets.
+    format!("clip-path:path(evenodd, '{path}');")
+}
+
+fn anchor_style(
+    hit: &HitTestEntry,
+    visible: Rect,
+    left: f64,
+    top: f64,
+    pointer_enabled: bool,
+    actions: &[Rect],
+) -> String {
+    let rect = if hit.transform.is_some() {
+        hit.rect
+    } else {
+        visible
+    };
+    let pointer_events = if pointer_enabled { "auto" } else { "none" };
+    let geometry = if let Some(transform) = hit.transform {
+        // The layout transform is about the canvas's origin. CSS transforms
+        // are about the link's own origin, so translate the local origin
+        // and project the screen-space clip back into that local box.
+        let inverse = transform
+            .inverse()
+            .expect("visible transform is invertible");
+        let origin = transform.apply(rect.origin);
+        let points = [
+            visible.origin,
+            Point::new(visible.width_end(), visible.origin.y),
+            Point::new(visible.width_end(), visible.height_end()),
+            Point::new(visible.origin.x, visible.height_end()),
+        ]
+        .map(|point| {
+            let point = inverse.apply(point);
+            format!(
+                "{}px {}px",
+                point.x - rect.origin.x,
+                point.y - rect.origin.y
+            )
+        });
+        format!(
+            "transform-origin:0 0;transform:matrix({},{},{},{},{},{});clip-path:polygon({});",
+            transform.a,
+            transform.b,
+            transform.c,
+            transform.d,
+            origin.x - rect.origin.x,
+            origin.y - rect.origin.y,
+            points.join(","),
+        )
+    } else if !actions.is_empty() {
+        attachment_clip(rect, visible, actions)
+    } else {
+        String::new()
+    };
+    let mut radii = hit.corner_radii;
+    if rect.origin.x > hit.rect.origin.x {
+        radii.top_left = 0.0;
+        radii.bottom_left = 0.0;
+    }
+    if rect.width_end() < hit.rect.width_end() {
+        radii.top_right = 0.0;
+        radii.bottom_right = 0.0;
+    }
+    if rect.origin.y > hit.rect.origin.y {
+        radii.top_left = 0.0;
+        radii.top_right = 0.0;
+    }
+    if rect.height_end() < hit.rect.height_end() {
+        radii.bottom_left = 0.0;
+        radii.bottom_right = 0.0;
+    }
+    format!(
+        concat!(
+            "position:absolute;display:block;pointer-events:{};cursor:pointer;outline:none;",
+            "background:transparent;padding:0;border:0;",
+            "left:{}px;top:{}px;width:{}px;height:{}px;",
+            "border-radius:{}px {}px {}px {}px;{}"
+        ),
+        pointer_events,
+        left + f64::from(rect.origin.x),
+        top + f64::from(rect.origin.y),
+        rect.size.width,
+        rect.size.height,
+        radii.top_left,
+        radii.top_right,
+        radii.bottom_right,
+        radii.bottom_left,
+        geometry,
+    )
+}

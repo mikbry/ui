@@ -289,6 +289,8 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
     // Scene transform index and pixels per Spinner path unit, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
@@ -310,8 +312,19 @@ pub struct WgpuRendererRegistry {
 }
 
 impl WgpuRendererRegistry {
+    /// Browser hosts drive animation from their own frame clock. Native
+    /// shells rotate the retained spinner transforms independently.
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_spinner_rotation(&mut self, radians: f32) {
+        if radians.is_finite() {
+            self.spinner_rotation = radians;
+        }
+    }
+
     pub fn new() -> Self {
         Self {
+            #[cfg(target_arch = "wasm32")]
+            spinner_rotation: 0.0,
             #[cfg(native_shell)]
             spinner_slots: Default::default(),
             #[cfg(native_shell)]
@@ -357,12 +370,13 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
-        #[cfg(native_shell)]
-        registry.register(crate::app::combobox::Renderer);
+        #[cfg(any(native_shell, target_arch = "wasm32"))]
+        registry.register(crate::components::combobox::Renderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
         registry.register(crate::components::progress_bar::ProgressRenderer);
         registry.register(crate::components::chart::ChartRenderer);
+        registry.register(crate::components::chart::ChartTooltipRenderer);
         registry.register(builtins::SkeletonRenderer);
         registry.register(crate::components::spinner::SpinnerRenderer);
         registry.register(builtins::BreadcrumbRenderer);
@@ -412,10 +426,10 @@ impl WgpuRendererRegistry {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
             }
-            #[cfg(native_shell)]
+            #[cfg(any(native_shell, target_arch = "wasm32"))]
             mikui_core::components::combobox::TYPE_NAME => {
                 self.combobox_geometry =
-                    TypeId::of::<T>() == TypeId::of::<crate::app::combobox::Renderer>()
+                    TypeId::of::<T>() == TypeId::of::<crate::components::combobox::Renderer>()
             }
             MENU => self.navigation_geometry[0] = TypeId::of::<T>() == TypeId::of::<MenuRenderer>(),
             CONTROL => {
@@ -530,7 +544,7 @@ pub mod builtins {
         BadgeSize, BadgeVariant, ButtonSize, CheckboxStyle, InputStyle, RadioGroupStyle,
         SegmentedStyle, SliderStyle, ToggleStyle,
     };
-    use crate::types::{CornerRadii, PanelLayout, Point, Quad, Rect, Size, Stroke};
+    use crate::types::{CornerRadii, Insets, PanelLayout, Point, Quad, Rect, Size, Stroke};
     use crate::walker::HitTestEntry;
     use crate::widgets::emit_focus_ring;
     use mikui_runtime::ButtonVariant;
@@ -580,7 +594,7 @@ pub mod builtins {
 
         fn render(
             &self,
-            _node: &Node,
+            node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
@@ -589,6 +603,26 @@ pub mod builtins {
                 .and_then(|v| v.as_str())
                 .unwrap_or("badge");
             let variant = badge_variant(props.get("variant").and_then(|v| v.as_str()));
+            if props["nova"] == true {
+                use crate::components::badge_nova as badge;
+                let size = ctx.resolved_size.unwrap_or_else(|| {
+                    let details = badge::details(props);
+                    let width = crate::components::measure_label_width(
+                        ctx.text_system,
+                        ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                        badge::FONT_SIZE,
+                        badge::LINE_HEIGHT,
+                        label,
+                    );
+                    Size::new(
+                        (width + badge::chrome_width(&details)).ceil(),
+                        badge::HEIGHT,
+                    )
+                });
+                let rect = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size);
+                badge::paint(ctx, node, props, rect, label, variant);
+                return Ok(WgpuRenderOutcome::ChildrenHandled);
+            }
             let size = badge_size(props.get("size").and_then(|v| v.as_str()));
             // #654: the natural content box — real-glyph-measured label
             // width/padding, against the same `size`-resolved metrics
@@ -680,12 +714,25 @@ pub mod builtins {
             "alert"
         }
 
+        fn container_insets(&self, node: &Node, _: &serde_json::Value) -> Option<Insets> {
+            (!node.children.is_empty()).then_some(Insets {
+                left: 11.0,
+                right: 11.0,
+                top: 9.0,
+                bottom: 9.0,
+            })
+        }
+
         fn render(
             &self,
-            _node: &Node,
+            node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
+            if !node.children.is_empty() {
+                crate::components::paint_alert_container(ctx, props);
+                return Ok(WgpuRenderOutcome::RecurseChildren);
+            }
             let title = props.get("title").and_then(|v| v.as_str()).unwrap_or("");
             let description = props
                 .get("description")
@@ -1192,6 +1239,8 @@ pub mod builtins {
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
             let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let variant =
+                serde_json::from_value(props["variant"].clone()).unwrap_or(ButtonVariant::Ghost);
             let disabled = props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
@@ -1213,9 +1262,9 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let (style, fill, stroke_color, label_color, ..) = crate::walker::resolve_button_colors(
+            let (mut style, fill, mut stroke_color, label_color, ..) = crate::walker::button_colors(
                 ctx.theme,
-                crate::walker::map_button_variant(ButtonVariant::Ghost),
+                crate::walker::map_button_variant(variant),
                 ButtonSize::Default,
                 crate::walker::ButtonColorInput {
                     resolved: &node.resolved,
@@ -1226,7 +1275,15 @@ pub mod builtins {
                     backdrop: ctx.current_background,
                     blend_space: ctx.blend_space,
                 },
+                false,
+                props["panel_size"].is_string(),
             );
+            if props["panel_size"].is_string() {
+                style.corner_radius = ctx.theme.tokens.spacing.radius_relaxed;
+                if !disabled && ctx.focused_node == Some(node.id) {
+                    stroke_color = style.focus_ring_color;
+                }
+            }
             let corner_radii = CornerRadii::all(style.corner_radius);
             ctx.scene.quad(Quad {
                 rect,
@@ -1312,9 +1369,18 @@ pub mod builtins {
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
-            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let label = mikui_core::components::disclosure::active_label(props);
             let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-            let label = mikui_core::components::disclosure::disclosure_label(label, open);
+            if props["accordion"] == true {
+                crate::components::accordion::trigger(ctx, node, props, label);
+                return Ok(WgpuRenderOutcome::ChildrenHandled);
+            }
+            let preview = props["preview"].is_object();
+            let label = if preview {
+                label.to_owned()
+            } else {
+                mikui_core::components::disclosure::disclosure_label(label, open)
+            };
             let disabled = props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
@@ -1351,15 +1417,17 @@ pub mod builtins {
                 },
             );
             let corner_radii = CornerRadii::all(style.corner_radius);
-            ctx.scene.quad(Quad {
-                rect,
-                fill,
-                corner_radii,
-                stroke: Some(Stroke {
-                    color: stroke_color,
-                    width: style.stroke_width.max(1.0),
-                }),
-            });
+            if !preview {
+                ctx.scene.quad(Quad {
+                    rect,
+                    fill,
+                    corner_radii,
+                    stroke: Some(Stroke {
+                        color: stroke_color,
+                        width: style.stroke_width.max(1.0),
+                    }),
+                });
+            }
             if !disabled && ctx.focused_node == Some(node.id) {
                 emit_focus_ring(
                     ctx.scene,
@@ -1368,22 +1436,47 @@ pub mod builtins {
                     style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
                 );
             }
-            let label_style = crate::types::TextStyle {
-                color: label_color,
-                align: crate::types::TextAlign::Center,
-                ..style.label_style
+            let label_style = if preview {
+                crate::types::TextStyle {
+                    color: ctx.theme.tokens.muted_foreground,
+                    font_size_px: 14.0,
+                    line_height_px: 20.0,
+                    align: crate::types::TextAlign::Start,
+                    ..ctx.theme.body_style()
+                }
+            } else {
+                crate::types::TextStyle {
+                    color: label_color,
+                    align: crate::types::TextAlign::Center,
+                    ..style.label_style
+                }
             };
             let label_height = label_style.line_height_px;
             crate::components::label(
                 ctx.scene,
                 Rect::new(
                     Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
-                    Size::new(width, label_height),
+                    Size::new(
+                        if preview {
+                            (width - 20.0).max(0.0)
+                        } else {
+                            width
+                        },
+                        label_height,
+                    ),
                 ),
                 &label,
                 label_style,
             );
 
+            if preview && width >= 20.0 {
+                crate::components::accordion::paint_chevron(
+                    ctx.scene,
+                    Point::new(rect.origin.x + width - 8.0, rect.origin.y + height * 0.5),
+                    open,
+                    label_style.color,
+                );
+            }
             ctx.hits.push(HitTestEntry {
                 node: node.id,
                 rect,
@@ -1995,14 +2088,54 @@ pub mod builtins {
                 .unwrap_or(ctx.cursor_y);
             let rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
-            let style = ctx.theme.checkbox();
-            let style = if disabled {
-                dim_checkbox_style(style, DISABLED_ALPHA_FACTOR)
-            } else {
-                style
+            let nova = props["nova"] == true;
+            let invalid = props["invalid"] == true;
+            let mut style = ctx.theme.checkbox();
+            if nova {
+                let input =
+                    ctx.theme
+                        .input_and_blend_space(false, ctx.blend_space, ctx.current_background);
+                style.idle_fill = input.fill;
+                style.border = if checked {
+                    ctx.theme.tokens.primary
+                } else {
+                    input.stroke
+                };
+                style.checked_fill = ctx.theme.tokens.primary;
+                style.indicator_fill = ctx.theme.tokens.primary_foreground;
+                style.corner_radius = 4.0;
+            }
+            if invalid && !checked {
+                style.border = ctx.theme.tokens.destructive;
+            }
+            if disabled {
+                style = dim_checkbox_style(style, DISABLED_ALPHA_FACTOR);
+            }
+            let regions = {
+                #[cfg(feature = "slug")]
+                {
+                    if nova {
+                        if checked {
+                            style.idle_fill = style.checked_fill;
+                        }
+                        let result =
+                            crate::components::checkbox(ctx.scene, rect, false, false, &style);
+                        if checked || indeterminate {
+                            let color = if checked {
+                                style.indicator_fill
+                            } else {
+                                ctx.current_foreground
+                            };
+                            crate::components::checkbox_check_mark(ctx.scene, rect, color);
+                        }
+                        result
+                    } else {
+                        crate::components::checkbox(ctx.scene, rect, checked, indeterminate, &style)
+                    }
+                }
+                #[cfg(not(feature = "slug"))]
+                crate::components::checkbox(ctx.scene, rect, checked, indeterminate, &style)
             };
-            let regions =
-                crate::components::checkbox(ctx.scene, rect, checked, indeterminate, &style);
 
             // #581 review round 3: `WgpuApp::focus_order`/`apply_tab_press`
             // now include an enabled `"checkbox"` as a real Tab stop (see
@@ -2471,7 +2604,7 @@ pub mod builtins {
             let selected = select::selected_index(props);
             let open = props["open"] == true;
             let rows: Vec<_> = if open {
-                select::rows(props).collect()
+                select::visible_rows(props).collect()
             } else {
                 Vec::new()
             };
@@ -2977,7 +3110,7 @@ mod tests {
         assert!(registry.has_renderer_for("checkbox"));
         assert!(registry.has_renderer_for("kbd"));
         assert!(registry.has_renderer_for("kbd_group"));
-        let has_editor = cfg!(native_shell);
+        let has_editor = cfg!(any(native_shell, target_arch = "wasm32"));
         assert_eq!(
             registry.has_renderer_for(mikui_core::components::combobox::TYPE_NAME),
             has_editor

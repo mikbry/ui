@@ -1453,6 +1453,16 @@ impl Default for WgpuTheme {
 }
 
 impl WgpuTheme {
+    /// Apply the blue accent pair while preserving the host surface.
+    pub fn with_blue_accent(mut self, dark: bool) -> Self {
+        let colors = ColorTokens::blue(dark);
+        self.tokens.primary = oklch_to_color(colors.primary);
+        self.tokens.primary_foreground = oklch_to_color(colors.primary_foreground);
+        self.tokens.secondary = oklch_to_color(colors.secondary);
+        self.tokens.secondary_foreground = oklch_to_color(colors.secondary_foreground);
+        self
+    }
+
     /// Apply the optional DOM semantic contrast colors to this theme (#204).
     /// Keeps authored geometry, typography and unsupported material colors.
     /// State alpha/compositing remains backend-owned; this is not a blanket

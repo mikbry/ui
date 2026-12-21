@@ -1,0 +1,162 @@
+# shadcn/ui Base Nova reference
+
+The comparison viewer embeds `index.html?component=button&theme=light`.
+With the parity directory served over HTTP, the same URL can be opened
+directly. See [reference.tsx](reference.tsx) for registered pages and previews. The `theme` parameter accepts `light`
+and `dark`.
+The reference builds locally from the vendored recipes, the npm lockfile, and the shared
+theme and Lato font files in the parity directory.
+
+```sh
+npm ci --prefix examples/shadcn-parity/viewer-reference
+npm run build --prefix examples/shadcn-parity/viewer-reference
+python3 -m http.server 8000 --directory examples/shadcn-parity
+```
+
+## Upstream sources
+
+The Button, Accordion, Alert and Alert Dialog docs select the **Base UI**
+implementation and the **Nova** style. The example sources and language
+selector are pinned to shadcn/ui revision `b37b8de86abf8da35698ac8a0249118959330ed6`. The original license
+is included. [Button docs at the pinned revision](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/button.mdx)
+[Example source](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/examples/base)
+[Language selector source](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/components/language-selector.tsx)
+
+The vendored `ui/` files come from the published Base Nova registry with
+its Nova Tailwind classes expanded into the recipes. The pinned source
+stores the primitive wrappers and Nova classes separately. The lockfile
+pins Base UI 1.6.0 and the React, icon and compiler versions used to render
+the examples. The legacy parity build's `new-york-v4` fixture uses the
+earlier Radix implementation. [Published Button recipe](https://ui.shadcn.com/r/styles/base-nova/button.json)
+[Base UI registry at the pinned revision](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui)
+[Nova style at the pinned revision](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/styles/style-nova.css)
+
+## Viewer adaptations
+
+- The embed sets row heights from the shared viewer descriptor. The Size examples stack inside the comparison columns. Go Back stays visible in the Button Group at both comparison widths.
+- The standalone icon and round arrow examples have accessible names. The RTL language picker is labeled and starts in Arabic. The RTL Button uses the upstream logical padding mapping.
+- Imports resolve locally. The registry's icon placeholders resolve to Lucide as in the Nova preview. The `cn` import uses the parity fixture's clsx and tailwind-merge helper.
+- The shared parity theme fixes the same tokens, font and starting cursor across the columns. The Menu and Select popovers use the shared card colors as their neutral popover palette.
+
+## Accordion, Alert and Alert Dialog
+
+These routes show every live example from the pinned documentation.
+The comparison reserves the same heading and side space as Button and
+aligns the examples at the top of each row. This keeps the accordion
+headings in place as their panels open. The RTL scenes share the language
+selector. The Accordion Card example uses the Nova Card recipe.
+[Accordion docs](https://ui.shadcn.com/docs/components/base/accordion)
+[Alert docs](https://ui.shadcn.com/docs/components/base/alert)
+[Alert Dialog docs](https://ui.shadcn.com/docs/components/base/alert-dialog)
+
+## Attachment
+
+The six Attachment rows use the pinned Base Rhea components and blue
+preview theme. Image thumbnails use local WebP versions of the three
+photographs in the upstream examples. The image preview links retain their
+upstream destinations. [Attachment docs](https://ui.shadcn.com/docs/components/base/attachment)
+[Published Rhea Attachment recipe](https://ui.shadcn.com/r/styles/base-rhea/attachment.json)
+[Photograph provenance](../images/attachment/README.md)
+
+## Select, Table and other previews
+
+Select and Table still use initial previews. [Select recipe](https://ui.shadcn.com/r/styles/base-nova/select.json)
+[Table recipe](https://ui.shadcn.com/r/styles/base-nova/table.json)
+
+The [row inventory](../viewer-examples.json) tracks all pages at the same revision.
+Calendar uses react-day-picker, Carousel uses Embla, Chart uses Recharts and
+Data Table uses TanStack Table. RTL examples share a DirectionProvider and
+a language selector. The Combobox RTL recipe reuses Nova with logical spacing.
+
+Bubble and Code Block use the Rhea recipes where the documentation selects
+that style. Code Block uses the local Shiki language modules and GitHub themes.
+Its Markdown example replays a recorded answer from the example source with
+a local timer. No AI service is contacted. The shared viewer row reserves
+space for expansion and keeps the corresponding examples aligned.
+
+The shared Rust icons use the [Lucide](LICENSE-lucide.txt) and [Tabler](LICENSE-tabler.txt) licenses.
+
+## Aspect Ratio
+
+The four [Aspect Ratio examples](https://ui.shadcn.com/docs/components/base/aspect-ratio)
+use the pinned source and the [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/aspect-ratio.json).
+The standalone reference replaces Next Image fill with an absolutely positioned
+HTML image. All three renderers read the same local copy of the
+[example image](https://avatar.vercel.sh/shadcn1) in `../assets/shadcn1.png`.
+
+## Avatar
+
+The ten [Avatar examples](https://ui.shadcn.com/docs/components/base/avatar)
+use the pinned source and [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/avatar.json).
+The Avatar badge uses logical inline-end placement. The menu trigger is labeled
+“Account menu.” All three panes use local copies of the profile pictures in
+`../assets/avatar`. The shadcn profile picture was converted from JPEG to PNG.
+[shadcn](https://github.com/shadcn.png?size=160),
+[evilrabbit](https://github.com/evilrabbit.png?size=160),
+[maxleiter](https://github.com/maxleiter.png?size=160),
+[pranathip](https://github.com/pranathip.png?size=160).
+
+## Breadcrumb
+
+The [Base UI demos](https://ui.shadcn.com/docs/components/base/breadcrumb)
+use the [Nova recipe](https://ui.shadcn.com/r/styles/base-nova/breadcrumb.json).
+Standalone anchors preserve the Next.js link destinations. DirectionProvider
+supplies the locale to the dropdown. The chevron uses the RTL rotation utility.
+
+## Card
+
+The six [Card examples](https://ui.shadcn.com/docs/components/base/card)
+use the pinned source, [Base Nova Card recipe](https://ui.shadcn.com/r/styles/base-nova/card.json),
+and existing local event cover shared with Aspect Ratio. The RTL example
+uses the shared language selector.
+
+## Checkbox
+
+The eight [Checkbox demos](https://ui.shadcn.com/docs/components/base/checkbox)
+use the pinned source and the [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/checkbox.json).
+The table checkboxes have accessible names that identify the rows they select.
+
+## Code Block
+
+The 25 [Code Block demos](https://ui.shadcn.com/docs/components/base/code-block)
+use the pinned source, [Base Rhea Code Block recipe](https://ui.shadcn.com/r/styles/base-rhea/code-block.json),
+and the Nova variant for RTL. The vendored Shiki hook and grammars tokenize
+locally. The Markdown replay streams the example's recorded answer in the
+browser. Code snippets that mention AI SDK calls are displayed as text.
+
+## Command
+
+The six [Command demos](https://ui.shadcn.com/docs/components/base/command)
+use the pinned source and [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/command.json).
+The command dialogs use the published Base Nova Dialog recipe. Filtering
+and keyboard navigation use the locked cmdk dependency.
+
+## Calendar
+
+The eleven [Calendar examples](https://ui.shadcn.com/docs/components/base/calendar)
+use the [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/calendar.json)
+with React DayPicker and date-fns pinned to the upstream lockfile. The day button
+passes its existing focus ref through to the underlying Button. The Persian
+example uses the local browser font stack in the standalone embed.
+
+## Collapsible
+
+The five [Collapsible examples](https://ui.shadcn.com/docs/components/base/collapsible)
+use the [Base Nova wrapper](https://ui.shadcn.com/r/styles/base-nova/collapsible.json).
+Order details fit the comparison pane. The settings controls have unique label
+associations and a named disclosure trigger. The folder chevron follows Base UI's
+`data-panel-open` state.
+
+## Date Picker
+
+The eight [Date Picker demos](https://ui.shadcn.com/docs/components/base/date-picker)
+use the pinned source and [Base Nova Popover recipe](https://ui.shadcn.com/r/styles/base-nova/popover.json)
+with the existing Base Nova Calendar. Natural-language parsing uses the locked
+chrono-node dependency in the browser.
+
+## Context Menu
+
+The eleven [Context Menu examples](https://ui.shadcn.com/docs/components/base/context-menu)
+use the [Base Nova recipe](https://ui.shadcn.com/r/styles/base-nova/context-menu.json).
+Menu rows and labels follow the pinned source. The triggers respond to right click
+and touch hold, and the RTL example uses the shared language selector.

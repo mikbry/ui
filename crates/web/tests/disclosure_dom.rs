@@ -7,7 +7,10 @@
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
-use mikui_core::components::{Accordion, AccordionItem, Collapsible, Mikui as CoreMikui, Text};
+use mikui_core::components::{
+    Accordion, AccordionItem, Collapsible, Mikui as CoreMikui, Text, View,
+};
+use mikui_core::layout::Direction;
 use mikui_runtime::AppTree;
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -62,6 +65,15 @@ fn computed_display(element: &web_sys::Element) -> String {
         .unwrap()
         .get_property_value("display")
         .unwrap()
+}
+
+fn accordion_panel(trigger: &web_sys::HtmlButtonElement) -> web_sys::Element {
+    let id = trigger
+        .get_attribute("aria-controls")
+        .expect("accordion controls its panel");
+    document()
+        .get_element_by_id(&id)
+        .expect("associated accordion panel")
 }
 
 fn dispatch_click(target: &web_sys::EventTarget) {
@@ -190,8 +202,8 @@ fn opening_the_second_accordion_item_in_single_mode_closes_the_first_already_mou
     let triggers = disclosure_triggers(&wrapper);
     let trigger_one = &triggers[0];
     let trigger_two = &triggers[1];
-    let content_one = trigger_one.next_element_sibling().expect("content one");
-    let content_two = trigger_two.next_element_sibling().expect("content two");
+    let content_one = accordion_panel(trigger_one);
+    let content_two = accordion_panel(trigger_two);
 
     assert_ne!(
         computed_display(&content_one),
@@ -238,6 +250,137 @@ fn opening_the_second_accordion_item_in_single_mode_closes_the_first_already_mou
     assert_ne!(controls_one, controls_two);
 
     let _ = tree;
+}
+
+#[wasm_bindgen_test]
+fn accordion_uses_headings_named_panels_and_decorative_chevrons() {
+    let (wrapper, _) = mount(
+        CoreMikui::new().child(
+            Accordion::new()
+                .multiple(true)
+                .item(
+                    AccordionItem::new("First")
+                        .open(true)
+                        .child(Text::new("Content A")),
+                )
+                .item(AccordionItem::new("Second").child(Text::new("Content B"))),
+        ),
+    );
+    let buttons = disclosure_triggers(&wrapper);
+    let trigger = &buttons[1];
+    let panel = accordion_panel(trigger);
+    let item = panel.parent_element().unwrap();
+    assert_eq!(
+        item.get_attribute("data-slot").as_deref(),
+        Some("accordion-item")
+    );
+    assert_eq!(trigger.parent_element().unwrap().tag_name(), "H3");
+    assert_eq!(panel.get_attribute("role").as_deref(), Some("region"));
+    assert_eq!(
+        panel.get_attribute("aria-labelledby").as_deref(),
+        Some(trigger.id().as_str())
+    );
+    assert_eq!(trigger.text_content().as_deref(), Some("Second"));
+    let icon = trigger
+        .query_selector("svg[data-slot=accordion-trigger-icon]")
+        .unwrap()
+        .unwrap();
+    assert_eq!(icon.get_attribute("aria-hidden").as_deref(), Some("true"));
+    let path = icon.first_element_child().unwrap();
+    let closed = path.get_attribute("d");
+    trigger.click();
+    assert_ne!(path.get_attribute("d"), closed);
+    assert_ne!(computed_display(&panel), "none");
+    assert_ne!(computed_display(&accordion_panel(&buttons[0])), "none");
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn disabled_accordion_item_can_take_focus_and_cannot_toggle() {
+    let (wrapper, _) = mount(
+        CoreMikui::new().child(
+            Accordion::new()
+                .item(AccordionItem::new("First").open(true))
+                .item(AccordionItem::new("Disabled").disabled(true))
+                .item(AccordionItem::new("Third")),
+        ),
+    );
+    let buttons = disclosure_triggers(&wrapper);
+    let disabled = &buttons[1];
+    assert!(!disabled.disabled());
+    assert_eq!(
+        disabled.get_attribute("aria-disabled").as_deref(),
+        Some("true")
+    );
+    buttons[0].focus().unwrap();
+    disabled.focus().unwrap();
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(disabled.as_ref())
+    );
+    dispatch_click(disabled);
+    assert_eq!(computed_display(&accordion_panel(disabled)), "none");
+    assert_eq!(
+        buttons[0].get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+    buttons[2].click();
+    assert_eq!(
+        buttons[0].get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        buttons[2].get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn production_accordion_styles_inset_bordered_rtl_items_and_keep_internal_rules() {
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().head().unwrap().append_child(&style).unwrap();
+    let (wrapper, _) = mount(
+        CoreMikui::new().child(
+            View::new().direction(Direction::Rtl).child(
+                Accordion::new()
+                    .bordered(true)
+                    .item(
+                        AccordionItem::new("ראשון")
+                            .open(true)
+                            .child(Text::new("תוכן")),
+                    )
+                    .item(AccordionItem::new("אחרון")),
+            ),
+        ),
+    );
+    let css = |element: &web_sys::Element, property| {
+        web_sys::window()
+            .unwrap()
+            .get_computed_style(element)
+            .unwrap()
+            .unwrap()
+            .get_property_value(property)
+            .unwrap()
+    };
+    let group = wrapper
+        .query_selector("[data-slot=accordion]")
+        .unwrap()
+        .unwrap();
+    let buttons = disclosure_triggers(&wrapper);
+    let panel = accordion_panel(&buttons[0]);
+    let first = panel.parent_element().unwrap();
+    let last = accordion_panel(&buttons[1]).parent_element().unwrap();
+    assert_eq!(css(&group, "border-top-width"), "1px");
+    assert_eq!(css(&group, "direction"), "rtl");
+    assert_eq!(css(&first, "border-bottom-width"), "1px");
+    assert_eq!(css(&last, "border-bottom-width"), "0px");
+    assert_eq!(css(&panel, "padding-inline-start"), "16px");
+    assert_eq!(css(&panel, "padding-block-end"), "10px");
+    assert_eq!(css(buttons[0].as_ref(), "height"), "42px");
+    wrapper.remove();
+    style.remove();
 }
 
 #[wasm_bindgen_test]

@@ -191,10 +191,15 @@ impl KeyboardActivation {
                     self.menu_selection?.1,
                 )
             }
-            ActivationKind::Button => match &tree.get(id)?.kind {
-                NodeKind::Button(button) => button.on_press,
-                _ => return None,
-            },
+            ActivationKind::Button => {
+                if mikui_core::components::calendar::activate(tree, id).is_some() {
+                    return Some(None);
+                }
+                match &tree.get(id)?.kind {
+                    NodeKind::Button(button) => button.on_press,
+                    _ => return None,
+                }
+            }
         })
     }
 }
@@ -221,7 +226,7 @@ fn select_target(props: &serde_json::Value, rect: Rect, cursor: Point) -> PressT
         return PressTarget::Trigger;
     }
     let row = ((cursor.y - top) / crate::components::SELECT_OPTION_ROW_HEIGHT_PX) as usize;
-    match select::rows(props).nth(row) {
+    match select::visible_rows(props).nth(row) {
         Some(Row::Option {
             index,
             disabled: false,
@@ -239,6 +244,12 @@ fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTa
     {
         Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
             select_target(props, hit.rect, cursor)
+        }
+        Some(NodeKind::Custom { type_name, props })
+            if type_name == "chart" && hit.value_rect.is_some() =>
+        {
+            let count = props["series"].as_array().map_or(0, Vec::len);
+            PressTarget::Option(segment_index_at(hit.rect, cursor.x, count))
         }
         _ => PressTarget::Node,
     }
@@ -476,6 +487,10 @@ pub fn cursor_for_hit(
         return PointerCursor::Default;
     };
     let node_kind = tree.get(hit.node).map(|node| &node.kind);
+    if matches!(node_kind, Some(NodeKind::Button(button)) if button.details.as_ref().is_some_and(|d| d.uses_sized_recipe() && d.href.is_none()))
+    {
+        return PointerCursor::Default;
+    }
     if matches!(node_kind, Some(NodeKind::TextField(_))) {
         return PointerCursor::Text;
     }
@@ -583,6 +598,9 @@ pub fn dispatch_custom_click(
     hit_rect: Rect,
     cursor: Point,
 ) -> Option<Option<ActionId>> {
+    if mikui_core::components::calendar::activate(tree, node).is_some() {
+        return Some(None);
+    }
     let type_name = match tree.get(node).map(|n| &n.kind) {
         Some(NodeKind::Custom { type_name, .. }) if is_dynamically_activated_custom(type_name) => {
             type_name.clone()
@@ -661,7 +679,17 @@ pub fn dispatch_custom_click(
         // action to fire — this always returns `Some(None)`, like
         // `toggle`'s own handler-less case.
         "chart" => {
-            crate::components::chart::point_at(tree, node, hit_rect, cursor);
+            if cursor.y < hit_rect.origin.y {
+                let Some(NodeKind::Custom { props, .. }) = tree.get(node).map(|node| &node.kind)
+                else {
+                    return None;
+                };
+                let count = props["series"].as_array().map_or(0, Vec::len);
+                let column = segment_index_at(hit_rect, cursor.x, count);
+                mikui_core::components::chart::select_series(tree, node, column);
+            } else {
+                crate::components::chart::point_at(tree, node, hit_rect, cursor);
+            }
             None
         }
         "slider" => {
@@ -918,21 +946,25 @@ pub fn text_field_caret_hit(
     x: f32,
 ) -> Option<(NodeId, String, usize)> {
     let node_id = target?;
-    let value = match tree.get(node_id).map(|node| &node.kind) {
-        Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
-        _ => return None,
+    let node = tree.get(node_id)?;
+    let NodeKind::TextField(field) = &node.kind else {
+        return None;
     };
+    if field.disabled {
+        return None;
+    }
+    let display = field.display_value();
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
     let style = crate::walker::input_group::editor_style(
         tree,
-        tree.get(node_id)?,
+        node,
         theme.input_for_viewport(true, viewport_width),
     );
-    let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
-    Some((node_id, value, caret))
+    let caret = caret_for_x(text_system, &display, font_id, style, field_rect, x);
+    Some((node_id, field.value.clone(), field.source_offset(caret)))
 }
 
 /// #571: like [`text_field_caret_hit`], but resolves `x` to the clicked
@@ -955,21 +987,25 @@ pub fn text_field_word_click_hit(
     x: f32,
 ) -> Option<(NodeId, String, usize)> {
     let node_id = target?;
-    let value = match tree.get(node_id).map(|node| &node.kind) {
-        Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
-        _ => return None,
+    let node = tree.get(node_id)?;
+    let NodeKind::TextField(field) = &node.kind else {
+        return None;
     };
+    if field.disabled {
+        return None;
+    }
+    let display = field.display_value();
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
     let style = crate::walker::input_group::editor_style(
         tree,
-        tree.get(node_id)?,
+        node,
         theme.input_for_viewport(true, viewport_width),
     );
-    let at = word_click_byte_at_x(text_system, &value, font_id, style, field_rect, x);
-    Some((node_id, value, at))
+    let at = word_click_byte_at_x(text_system, &display, font_id, style, field_rect, x);
+    Some((node_id, field.value.clone(), field.source_offset(at)))
 }
 
 /// Pixel-`(x, y)` → caret byte-offset hit-test for a `"textarea"` Custom

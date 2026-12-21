@@ -184,7 +184,7 @@ pub(super) fn render_icon(
         IconColor::Role(role) => color_role_foreground(role, ctx.theme),
     };
     #[cfg(feature = "slug")]
-    push_layers(ctx, &layers_of(&icon.image), rect, current);
+    push_layers(ctx.scene, &layers_of(&icon.image), rect, current);
     #[cfg(not(feature = "slug"))]
     if let Some(circles) = mikui_runtime::status_circles(&icon.image) {
         push_status_quads(ctx, circles, rect, current);
@@ -193,6 +193,24 @@ pub(super) fn render_icon(
         node: node.id,
         rect,
     });
+}
+
+/// Paint a button's decorative vector using its resolved foreground.
+pub fn render_document(
+    document: &mikui_runtime::IconDocument,
+    scene: &mut crate::types::Scene,
+    rect: Rect,
+    color: crate::types::Color,
+) {
+    #[cfg(feature = "slug")]
+    push_layers(
+        scene,
+        &layers_of(&mikui_runtime::IconImage::Document(document.clone())),
+        rect,
+        color,
+    );
+    #[cfg(not(feature = "slug"))]
+    let _ = (document, scene, rect, color);
 }
 
 /// Without the vector lane, each circle of a status icon is a quad whose
@@ -225,7 +243,7 @@ fn push_status_quads(
 }
 
 #[cfg(feature = "slug")]
-fn push_layers(ctx: &mut WgpuRenderCtx<'_>, parsed: &IconLayers, rect: Rect, current: Color) {
+fn push_layers(scene: &mut crate::types::Scene, parsed: &IconLayers, rect: Rect, current: Color) {
     let (min_x, min_y, vb_w, vb_h) = parsed.view_box;
     let side = rect.size.width.min(rect.size.height);
     // No viewBox and no size: one source unit is one logical pixel.
@@ -250,7 +268,7 @@ fn push_layers(ctx: &mut WgpuRenderCtx<'_>, parsed: &IconLayers, rect: Rect, cur
             Some(stroke) => (Some(stroke.clone()), color, None),
             None => (None, color, Some(color)),
         };
-        ctx.scene.vector_path(PlacedVectorPath {
+        scene.vector_path(PlacedVectorPath {
             path: Arc::clone(&layer.path),
             stroke,
             stroke_color,

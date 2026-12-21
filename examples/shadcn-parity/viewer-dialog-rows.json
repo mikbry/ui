@@ -1,0 +1,8 @@
+[
+  { "id": "demo", "label": "Preview", "height": 116 },
+  { "id": "close-button", "label": "Custom Close Button", "height": 116 },
+  { "id": "no-close-button", "label": "No Close Button", "height": 116 },
+  { "id": "sticky-footer", "label": "Sticky Footer", "height": 116 },
+  { "id": "scrollable-content", "label": "Scrollable Content", "height": 116 },
+  { "id": "rtl", "label": "RTL", "height": 200 }
+]

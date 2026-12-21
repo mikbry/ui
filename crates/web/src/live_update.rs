@@ -607,6 +607,14 @@ impl DomMount {
         let NodeKind::Button(props) = &node.kind else {
             return Err(DomUpdateError::UnsupportedScope(id));
         };
+        if !node.children.is_empty()
+            || props
+                .details
+                .as_ref()
+                .is_some_and(|d| d.has_start() || d.has_end() || d.href.is_some())
+        {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
         let button = self.dom.check_button_binding(&tree, id, props)?;
         let label_changed = props.label != label;
         let disabled_changed = props.disabled != disabled;

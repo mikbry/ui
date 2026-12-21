@@ -59,7 +59,7 @@ impl CalendarDate {
         }
     }
     // Zero-based ordinal; 0001-01-01 was Monday.
-    fn ordinal(self) -> i32 {
+    pub(super) fn ordinal(self) -> i32 {
         let y = i32::from(self.year) - 1;
         let mut days = y * 365 + y / 4 - y / 100 + y / 400;
         for month in 1..self.month {

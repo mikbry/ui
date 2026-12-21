@@ -159,6 +159,9 @@ pub use app::__debug_embedded_titlebar_window_attributes;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
+#[doc(hidden)]
+pub use components::accordion::paint_chevron as paint_disclosure_chevron;
+pub use components::chart::point_at as chart_point_at;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use high_level::Mikui;
 pub use pointer::{
@@ -184,8 +187,10 @@ pub use scroll::{ScrollState, WheelDelta};
 pub use text_edit::TextEditState;
 pub use toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
 pub use tooltip::TooltipState;
-#[doc(hidden)]
-pub use walker::windowed_tab_gaps;
+pub use walker::icon::render_document as paint_icon_document;
+pub use walker::{
+    walk_app_tree_windowed_in_viewport, walk_app_tree_windowed_with_overlays, windowed_tab_gaps,
+};
 
 pub use walker::{
     natural_content_height, walk_app_tree, walk_app_tree_cached, walk_app_tree_windowed,

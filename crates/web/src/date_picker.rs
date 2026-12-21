@@ -243,6 +243,9 @@ struct Projection {
     popup: HtmlElement,
     clear: HtmlElement,
     name: String,
+    custom_content: Option<HtmlElement>,
+    preserve_trigger: bool,
+    return_focus: Option<Rc<dyn Fn()>>,
 }
 impl Projection {
     fn live(&self) -> bool {
@@ -255,13 +258,15 @@ impl Projection {
     fn sync(&self) -> Result<(), JsValue> {
         self.trigger
             .set_attribute("aria-expanded", &self.model.is_open().to_string())?;
-        let text = self
-            .calendar
-            .selected()
-            .map_or_else(|| "Choose date".into(), |d| d.to_string());
-        self.trigger.set_text_content(Some(&text));
-        self.trigger
-            .set_attribute("aria-label", &format!("{}: {text}", self.name))?;
+        if !self.preserve_trigger {
+            let text = self
+                .calendar
+                .selected()
+                .map_or_else(|| "Choose date".into(), |d| d.to_string());
+            self.trigger.set_text_content(Some(&text));
+            self.trigger
+                .set_attribute("aria-label", &format!("{}: {text}", self.name))?;
+        }
         self.popup.set_hidden(!self.model.is_open());
         Ok(())
     }
@@ -326,7 +331,13 @@ impl Projection {
             self.popup.style().set_property("z-index", &z.to_string())?;
             self.sync()?;
             self.place()?;
-            self.calendar.focus_active()?;
+            if let Some(content) = &self.custom_content {
+                if let Some(day) = content.query_selector("button[data-day][tabindex='0']")? {
+                    day.unchecked_ref::<HtmlElement>().focus()?;
+                }
+            } else {
+                self.calendar.focus_active()?;
+            }
         }
         Ok(changed)
     }
@@ -334,7 +345,12 @@ impl Projection {
         // Synchronous focusin from closing the top picker must not dismiss a
         // lower picker as a second effect of the same Escape/selection event.
         self.layer.restoring.set(true);
-        let result = self.trigger.focus();
+        let result = if let Some(callback) = self.return_focus.clone() {
+            wasm_bindgen_futures::spawn_local(async move { callback() });
+            Ok(())
+        } else {
+            self.trigger.focus()
+        };
         self.layer.restoring.set(false);
         result
     }
@@ -444,6 +460,9 @@ impl WebDatePicker {
             popup,
             clear,
             name: name.into(),
+            custom_content: None,
+            preserve_trigger: false,
+            return_focus: None,
         }));
         let weak = Rc::downgrade(&projection);
         let notify = projection.borrow().calendar.notifier();
@@ -522,6 +541,45 @@ impl WebDatePicker {
         }
         Ok(owner)
     }
+    /// Reuse an existing native button as the anchored trigger.
+    pub fn adopt_trigger(&self, trigger: HtmlElement) -> Result<(), JsValue> {
+        let mut p = self.projection.borrow_mut();
+        trigger.set_attribute("aria-haspopup", "dialog")?;
+        trigger.set_attribute("aria-controls", &p.popup.id())?;
+        p.root.replace_child(&trigger, &p.trigger)?;
+        p.root.style().set_property("display", "contents")?;
+        p.trigger = trigger;
+        p.preserve_trigger = true;
+        p.sync()
+    }
+
+    pub fn popup_element(&self) -> HtmlElement {
+        self.projection.borrow().popup.clone()
+    }
+
+    pub fn trigger_element(&self) -> HtmlElement {
+        self.projection.borrow().trigger.clone()
+    }
+
+    /// Keep anchoring and dismissal while projecting a richer Calendar panel.
+    pub fn set_calendar_content(&self, content: HtmlElement) -> Result<(), JsValue> {
+        let mut p = self.projection.borrow_mut();
+        if let Some(existing) = p.custom_content.take() {
+            existing.remove();
+        }
+        p.calendar.element().set_hidden(true);
+        p.clear.set_hidden(true);
+        p.popup.append_child(&content)?;
+        p.custom_content = Some(content);
+        p.place()
+    }
+
+    /// Restore focus through the host's own trigger projection after Escape
+    /// or selection. The callback runs outside the current projection borrow.
+    pub fn set_return_focus(&self, callback: impl Fn() + 'static) {
+        self.projection.borrow_mut().return_focus = Some(Rc::new(callback));
+    }
+
     pub fn element(&self) -> HtmlElement {
         self.projection.borrow().root.clone()
     }

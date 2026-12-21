@@ -2223,6 +2223,8 @@ impl WgpuApp {
                             preedit,
                             menubars,
                             popovers: Some(&self.popovers),
+                            modal_viewport: None,
+                            dismissed_tooltip: None,
                         },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     );
@@ -3687,7 +3689,7 @@ impl WgpuApp {
                 }
             }
             matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
-                || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger")
+                || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger" || type_name == "chart")
                 || node.resolved.hover.is_some()
         });
         if filtered_hover == self.hovered_node {
@@ -3833,7 +3835,11 @@ impl WgpuApp {
             .into_iter()
             .next()
         {
+            if mikui_core::components::dialog::is_dialog(tree, trigger_id) {
+                return mikui_core::components::dialog::focus_stops(tree, trigger_id);
+            }
             return [
+                mikui_core::components::alert_dialog::description_link_id(tree, trigger_id),
                 mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id),
                 mikui_core::components::alert_dialog::action_button_id(tree, trigger_id),
             ]
@@ -4115,9 +4121,23 @@ impl WgpuApp {
             self.retire_hover_cards_for_modal();
             let cancel_id = {
                 let core_ref = core.borrow();
-                mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)
+                if mikui_core::components::dialog::is_dialog(core_ref.tree(), node_id) {
+                    mikui_core::components::dialog::focus_stops(core_ref.tree(), node_id)
+                        .first()
+                        .copied()
+                } else {
+                    mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)
+                }
             };
             self.restore_modal_focus(cancel_id.or(Some(node_id)));
+            if let Some(id) = cancel_id {
+                if matches!(
+                    core.borrow().tree().get(id).map(|node| &node.kind),
+                    Some(NodeKind::TextField(_))
+                ) {
+                    core.borrow_mut().tree_mut().focus_text_field(id);
+                }
+            }
         }
         opened
     }
@@ -4143,15 +4163,11 @@ impl WgpuApp {
         let Some(trigger_id) = trigger_id else {
             return false;
         };
-        let is_own_button = {
-            let core_ref = core.borrow();
-            let tree = core_ref.tree();
-            mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id)
-                == Some(button_id)
-                || mikui_core::components::alert_dialog::action_button_id(tree, trigger_id)
-                    == Some(button_id)
-        };
-        if !is_own_button {
+        if !mikui_core::components::alert_dialog::should_close_after_button(
+            core.borrow().tree(),
+            trigger_id,
+            button_id,
+        ) {
             return false;
         }
         let closed = mikui_core::components::alert_dialog::close_alert_dialog(
@@ -5120,21 +5136,20 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_chart_key(&mut self, key: PhysicalKey) -> bool {
-        use mikui_core::headless::ChartSelection;
-        let step = match key {
-            PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => ChartSelection::Next,
-            PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => ChartSelection::Previous,
-            PhysicalKey::Code(KeyCode::Home) => ChartSelection::First,
-            PhysicalKey::Code(KeyCode::End) => ChartSelection::Last,
+        let key = match key {
+            PhysicalKey::Code(KeyCode::ArrowRight) => "ArrowRight",
+            PhysicalKey::Code(KeyCode::ArrowDown) => "ArrowDown",
+            PhysicalKey::Code(KeyCode::ArrowLeft) => "ArrowLeft",
+            PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
+            PhysicalKey::Code(KeyCode::Home) => "Home",
+            PhysicalKey::Code(KeyCode::End) => "End",
+            PhysicalKey::Code(KeyCode::Escape) => "Escape",
             _ => return false,
         };
         let (Some(core), Some(focused)) = (&self.core, self.focused_node) else {
             return false;
         };
-        // select validates the focused source, including its type and data.
-        if mikui_core::components::chart::select(core.borrow_mut().tree_mut(), focused, step)
-            .is_none()
-        {
+        if !mikui_core::components::chart::select_key(core.borrow_mut().tree_mut(), focused, key) {
             return false;
         }
         self.scroll_into_view(focused);
@@ -5159,7 +5174,8 @@ impl WgpuApp {
         let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
             return false;
         };
-        if !matches!(core.borrow().tree().get(hit.node).map(|node| &node.kind),
+        if hit.value_rect.is_some()
+            || !matches!(core.borrow().tree().get(hit.node).map(|node| &node.kind),
             Some(NodeKind::Custom { type_name, .. }) if type_name == "chart")
             || !self.mouse_input_allowed_given_open_alert_dialog(cursor)
         {
@@ -7461,7 +7477,13 @@ impl WgpuApp {
             }
         }
 
-        core.borrow().tree().focused_text_field()?;
+        let focused = core.borrow().tree().focused_text_field()?;
+        if (ch.eq_ignore_ascii_case("c") || ch.eq_ignore_ascii_case("x"))
+            && matches!(core.borrow().tree().get(focused).map(|node| &node.kind),
+                Some(NodeKind::TextField(field)) if field.kind == mikui_runtime::TextFieldKind::Password)
+        {
+            return Some(false);
+        }
         if ch.eq_ignore_ascii_case("c") {
             if let Some(text) = self.copy_focused_editable_selection() {
                 let _ = platform_host.copy_to_clipboard(&text);

@@ -24,7 +24,12 @@ use super::label;
 use mikui_core::components::select::Row;
 
 pub(crate) fn trigger_height(props: &serde_json::Value) -> f32 {
-    if props["small"] == true {
+    if let Some(height) = props["trigger_height"]
+        .as_f64()
+        .filter(|height| (20.0..=48.0).contains(height))
+    {
+        height as f32
+    } else if props["small"] == true {
         32.0
     } else {
         DEFAULT_TRIGGER_HEIGHT_PX
@@ -107,14 +112,22 @@ pub(crate) fn paint(
             width: trigger_style.stroke_width,
         }),
     });
+    let compact = trigger_rect.size.height <= 28.0;
+    let left = if compact {
+        trigger_style.padding.left.min(7.0)
+    } else {
+        trigger_style.padding.left
+    };
     let mut right = trigger_style.padding.right;
     if native && trigger_rect.size.width >= 36.0 {
-        right = 36.0;
+        // Reserve the Base UI trigger's 16px icon, 6px gap and 8px end
+        // padding. The older 36px inset clipped labels that fit beside it.
+        right = if compact { 22.0 } else { 30.0 };
         // Two strokes keep the chevron independent of font coverage.
         let center = trigger_rect.center();
         for sign in [-1.0, 1.0] {
             let pivot = Point::new(
-                trigger_rect.origin.x + trigger_rect.size.width - 22.0 + sign * 2.0,
+                trigger_rect.origin.x + trigger_rect.size.width - (right - 8.0) + sign * 2.0,
                 center.y,
             );
             scene.push_transform(crate::types::NodeTransform {
@@ -137,12 +150,12 @@ pub(crate) fn paint(
     }
     let trigger_label_rect = Rect::new(
         Point::new(
-            trigger_rect.origin.x + trigger_style.padding.left,
+            trigger_rect.origin.x + left,
             trigger_rect.origin.y
                 + (trigger_rect.size.height - trigger_style.text_style.line_height_px) * 0.5,
         ),
         Size::new(
-            (trigger_rect.size.width - trigger_style.padding.left - right).max(0.0),
+            (trigger_rect.size.width - left - right).max(0.0),
             trigger_style.text_style.line_height_px,
         ),
     );

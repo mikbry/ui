@@ -1,3 +1,4 @@
+pub use mikui_runtime::TextFieldKind;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
 
 use super::{Component, LowerToTree, LoweringRegistry};
@@ -22,6 +23,8 @@ pub struct TextField {
     class: String,
     disabled: bool,
     invalid: bool,
+    kind: TextFieldKind,
+    required: bool,
     id: Option<String>,
 }
 
@@ -33,6 +36,8 @@ impl TextField {
             class: String::new(),
             disabled: false,
             invalid: false,
+            kind: TextFieldKind::Text,
+            required: false,
             id: None,
         }
     }
@@ -59,6 +64,20 @@ impl TextField {
         self
     }
 
+    /// Keep the value selectable while suppressing user edits.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        let mut tokens: Vec<_> = self
+            .class
+            .split_whitespace()
+            .filter(|&token| token != "readonly")
+            .collect();
+        if read_only {
+            tokens.push("readonly");
+        }
+        self.class = tokens.join(" ");
+        self
+    }
+
     /// Mark this field disabled: backends suppress focus/edit (`mikui-web`
     /// sets the native `disabled` attribute; `mikui-graphics`/`mikui-console`
     /// refuse to focus it and dim its chrome).
@@ -72,6 +91,16 @@ impl TextField {
     /// `mikui-graphics`/`mikui-console` give it their own documented visual cue.
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
+        self
+    }
+
+    pub fn kind(mut self, kind: TextFieldKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
         self
     }
 
@@ -117,17 +146,22 @@ impl LowerToTree for TextField {
         let id = self.id.take();
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(
-            tree.push_text_field_unchecked(
-                parent,
-                value,
-                placeholder,
-                style,
-                disabled,
-                invalid,
-                id,
-            ),
-        )
+        let node = tree.push_text_field_unchecked(
+            parent,
+            value,
+            placeholder,
+            style,
+            disabled,
+            invalid,
+            id,
+        );
+        if let Some(mikui_runtime::NodeKind::TextField(props)) =
+            tree.get_mut(node).map(|node| &mut node.kind)
+        {
+            props.kind = self.kind;
+            props.required = self.required;
+        }
+        Ok(node)
     }
 }
 
@@ -136,6 +170,29 @@ mod tests {
     use super::*;
     use crate::components::Mikui;
     use mikui_runtime::NodeKind;
+
+    #[test]
+    fn password_display_preserves_utf8_selection_boundaries() {
+        let app = Mikui::new().child(
+            TextField::new("a🦀é")
+                .kind(TextFieldKind::Password)
+                .required(true),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find_map(|node| match &node.kind {
+                NodeKind::TextField(field) => Some(field),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(field.display_value(), "•••");
+        assert_eq!(field.display_offset(5), 6);
+        assert_eq!(field.source_offset(6), 5);
+        assert_eq!(field.source_offset(9), 7);
+        assert_eq!(field.value, "a🦀é");
+        assert!(field.required);
+    }
 
     #[test]
     fn text_field_id_defaults_to_none() {

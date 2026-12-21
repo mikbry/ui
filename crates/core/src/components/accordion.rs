@@ -11,6 +11,7 @@ use crate::headless::Accordion as HeadlessAccordion;
 pub struct AccordionItem {
     trigger_label: String,
     open: bool,
+    disabled: bool,
     content: Vec<Box<dyn Component>>,
 }
 
@@ -19,12 +20,19 @@ impl AccordionItem {
         Self {
             trigger_label: trigger_label.into(),
             open: false,
+            disabled: false,
             content: Vec::new(),
         }
     }
 
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    /// Disable the trigger without removing its panel or changing its starting state.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -60,6 +68,7 @@ impl AccordionItem {
 pub struct Accordion {
     items: Vec<AccordionItem>,
     multiple: bool,
+    bordered: bool,
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_toggle: Option<std::rc::Rc<dyn Fn(Vec<bool>)>>,
@@ -70,6 +79,7 @@ impl Accordion {
         Self {
             items: Vec::new(),
             multiple: false,
+            bordered: false,
             class: String::new(),
             retired: Default::default(),
             on_toggle: None,
@@ -83,6 +93,12 @@ impl Accordion {
 
     pub fn multiple(mut self, multiple: bool) -> Self {
         self.multiple = multiple;
+        self
+    }
+
+    /// Surround the group with a rounded border and inset each item.
+    pub fn bordered(mut self, bordered: bool) -> Self {
+        self.bordered = bordered;
         self
     }
 
@@ -125,7 +141,17 @@ impl LowerToTree for Accordion {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let tree = &mut *self.retired.scope(tree);
-        let class = std::mem::take(&mut self.class);
+        let custom_class = std::mem::take(&mut self.class);
+        let chrome = if self.bordered {
+            "accordion-bordered border rounded-lg"
+        } else {
+            ""
+        };
+        let class = ["accordion flex flex-col w-full", chrome, &custom_class]
+            .into_iter()
+            .filter(|class| !class.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         let items = &mut self.items;
         let on_toggle = super::take_handler(tree, &mut self.on_toggle);
         let multiple = self.multiple;
@@ -157,7 +183,7 @@ impl LowerToTree for Accordion {
         for (index, item) in items.iter_mut().enumerate() {
             let open = normalized_open[index];
             let on_toggle_action = match (&on_toggle, &mirror) {
-                (Some(handler), Some(mirror)) => {
+                (Some(handler), Some(mirror)) if !item.disabled => {
                     let handler = Rc::clone(handler);
                     let mirror = Rc::clone(mirror);
                     Some(tree.actions_mut().register_local(move |ctx| {
@@ -176,11 +202,17 @@ impl LowerToTree for Accordion {
             let (_, content_id) = disclosure::push_disclosure_trigger(
                 tree,
                 wrapper_id,
-                std::mem::take(&mut item.trigger_label),
-                open,
-                false,
-                multiple,
-                on_toggle_action,
+                disclosure::Trigger {
+                    label: std::mem::take(&mut item.trigger_label),
+                    open,
+                    disabled: item.disabled,
+                    multiple,
+                    on_toggle_action,
+                    accordion: Some(disclosure::AccordionAppearance {
+                        divider: index + 1 < item_count,
+                        inset: self.bordered,
+                    }),
+                },
             )?;
 
             registry.lower_children(&mut item.content, tree, content_id)?;
@@ -259,6 +291,70 @@ mod tests {
         let wrapper = wrapper_id(&app);
         assert!(!content_hidden(&app, wrapper, 0));
         assert!(!content_hidden(&app, wrapper, 1));
+    }
+
+    #[test]
+    fn disabled_item_does_not_change_open_state_or_register_an_action() {
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let callback = Rc::clone(&observed);
+        let mut app = Mikui::new().child(
+            Accordion::new()
+                .item(AccordionItem::new("Open").open(true))
+                .item(AccordionItem::new("Disabled").disabled(true))
+                .item(AccordionItem::new("Next"))
+                .on_toggle(move |value| callback.borrow_mut().push(value)),
+        );
+        let wrapper = wrapper_id(&app);
+        let disabled = trigger_id(&app, wrapper, 1);
+        let NodeKind::Custom { props, .. } = &app.tree().get(disabled).unwrap().kind else {
+            panic!("expected a disclosure trigger");
+        };
+        assert_eq!(props["disabled"], true);
+        assert!(props["on_toggle_action"].is_null());
+        assert_eq!(
+            disclosure::toggle_disclosure(app.tree_mut(), disabled),
+            None
+        );
+        assert!(!content_hidden(&app, wrapper, 0));
+        assert!(observed.borrow().is_empty());
+    }
+
+    #[test]
+    fn bordered_accordion_keeps_panel_insets_and_internal_dividers_when_toggled() {
+        let mut app = Mikui::new().child(
+            Accordion::new()
+                .bordered(true)
+                .item(AccordionItem::new("First"))
+                .item(AccordionItem::new("Last")),
+        );
+        let wrapper = wrapper_id(&app);
+        let trigger = trigger_id(&app, wrapper, 0);
+        assert_eq!(
+            disclosure::toggle_disclosure(app.tree_mut(), trigger),
+            Some(None)
+        );
+        let group = app.tree().get(wrapper).unwrap();
+        assert!(group.resolved.border && group.resolved.rounded_lg);
+        for (index, children) in group.children.as_chunks::<2>().0.iter().enumerate() {
+            let item_trigger = app.tree().get(children[0]).unwrap();
+            let panel = app.tree().get(children[1]).unwrap();
+            let NodeKind::Custom { props, .. } = &item_trigger.kind else {
+                panic!("expected a disclosure trigger");
+            };
+            assert_eq!(props["accordion"], true);
+            assert_eq!(props["accordion_divider"], index == 0);
+            assert_eq!(props["accordion_inset"], true);
+            assert_eq!(panel.resolved.padding_x, Some(4));
+            assert_eq!(panel.resolved.hidden, index != 0);
+            assert_eq!(
+                panel
+                    .class
+                    .raw()
+                    .split_whitespace()
+                    .any(|token| token == "accordion-divider"),
+                index == 0
+            );
+        }
     }
 
     #[test]

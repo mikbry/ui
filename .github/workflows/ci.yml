@@ -1303,12 +1303,17 @@ jobs:
       # capture.mjs/compare-computed-styles.mjs already pass their own
       # `--disable-gpu` and don't need any of this.
       - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
-        # Locked React/Radix runtime for the pinned Checkbox reference.
-        # Tailwind's existing lock remains in web-showcase.
-        # Both references are built by build.sh below.
+        # The Radix Checkbox and Base UI Button have separate pinned runtimes.
         run: |
           npm ci --prefix examples/shadcn-parity/reference
+          npm ci --prefix examples/shadcn-parity/viewer-reference
           examples/shadcn-parity/build.sh
+      - name: Verify the component sidebar and Base UI Button viewer
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-gpu
+        run: |
+          node --test examples/shadcn-parity/viewer.test.mjs
+          node examples/shadcn-parity/verify-viewer.mjs
       - name: Browser launcher lifecycle controls
         run: node examples/shadcn-parity/verify-browser-startup.mjs
       - name: Checkbox reference readiness, late mount and failure paths
@@ -1359,7 +1364,9 @@ jobs:
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/webgpu-smoke.mjs
+        run: |
+          node examples/shadcn-parity/webgpu-smoke.mjs
+          node examples/shadcn-parity/verify-documented.mjs
       - name: Checkbox live DOM pixels and trusted input in all three panes
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu

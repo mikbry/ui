@@ -22,27 +22,35 @@ impl WgpuRenderable for SpinnerRenderer {
         let size = ctx
             .resolved_size
             .unwrap_or(Size::new(Spinner::SIZE, Spinner::SIZE));
-        let center = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size).center();
-        let unit = size.width.min(size.height) / 24.0;
+        let rect = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size);
         let style = node.resolved.at_viewport(ctx.viewport_width);
         let color = crate::walker::resolve_text_color(&style, ctx.theme, ctx.current_foreground);
-        if unit > 0.0 && color.a > 0.0 {
-            // Record only the built-in renderer's transforms. A replacement
-            // registered under the same name owns its own motion.
-            #[cfg(native_shell)]
-            if let Some(slots) = ctx.registry.spinner_slots.borrow_mut().as_mut() {
-                slots.push((ctx.scene.primitives.len(), unit));
-            }
-            ctx.scene.push_transform(NodeTransform {
-                pivot: center,
-                rotation: 0.0,
-                scale: 1.0,
-                opacity: 1.0,
-            });
-            arc(ctx.scene, center, unit, color);
-            ctx.scene.pop_transform();
-        }
+        paint(ctx, rect, color);
         Ok(WgpuRenderOutcome::ChildrenHandled)
+    }
+}
+
+pub(crate) fn paint(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, color: Color) {
+    let center = rect.center();
+    let unit = rect.size.width.min(rect.size.height) / 24.0;
+    if unit > 0.0 && color.a > 0.0 {
+        // Record only the built-in renderer's transforms. A replacement
+        // registered under the same name owns its own motion.
+        #[cfg(native_shell)]
+        if let Some(slots) = ctx.registry.spinner_slots.borrow_mut().as_mut() {
+            slots.push((ctx.scene.primitives.len(), unit));
+        }
+        ctx.scene.push_transform(NodeTransform {
+            pivot: center,
+            #[cfg(target_arch = "wasm32")]
+            rotation: ctx.registry.spinner_rotation,
+            #[cfg(not(target_arch = "wasm32"))]
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+        });
+        arc(ctx.scene, center, unit, color);
+        ctx.scene.pop_transform();
     }
 }
 

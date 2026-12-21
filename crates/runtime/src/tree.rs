@@ -405,9 +405,23 @@ impl TableCellProps {
 /// an edit (the new `value`/`caret`/`anchor`) crosses into the shared
 /// contract. `NodeKind` derives `Eq`, ruling out a raw float the same way
 /// `CardProps`/`ButtonProps` already do — nothing here needs one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFieldKind {
+    #[default]
+    Text,
+    Email,
+    Password,
+    Time,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextFieldProps {
     pub value: String,
+    #[serde(default)]
+    pub kind: TextFieldKind,
+    #[serde(default)]
+    pub required: bool,
     #[serde(default)]
     pub placeholder: String,
     pub caret: usize,
@@ -431,6 +445,40 @@ pub struct TextFieldProps {
 }
 
 impl TextFieldProps {
+    /// Value suitable for presentation without disclosing password glyphs.
+    pub fn display_value(&self) -> std::borrow::Cow<'_, str> {
+        if self.kind == TextFieldKind::Password {
+            "•".repeat(self.value.chars().count()).into()
+        } else {
+            self.value.as_str().into()
+        }
+    }
+
+    /// Convert a byte offset in the actual field value to its visual offset.
+    pub fn display_offset(&self, byte: usize) -> usize {
+        if self.kind == TextFieldKind::Password {
+            self.value
+                .char_indices()
+                .take_while(|(at, _)| *at < byte)
+                .count()
+                * '•'.len_utf8()
+        } else {
+            byte
+        }
+    }
+
+    /// Convert a byte offset in the displayed value back to the field value.
+    pub fn source_offset(&self, byte: usize) -> usize {
+        if self.kind == TextFieldKind::Password {
+            self.value
+                .char_indices()
+                .nth(byte / '•'.len_utf8())
+                .map_or(self.value.len(), |(at, _)| at)
+        } else {
+            byte
+        }
+    }
+
     /// New props with `value`'s caret at its end (byte length) and no
     /// selection — mirrors `TextEditState::new`'s default, and strips line
     /// breaks the same way (#312 is a single-line field).
@@ -439,6 +487,8 @@ impl TextFieldProps {
         let caret = value.len();
         Self {
             value,
+            kind: TextFieldKind::Text,
+            required: false,
             placeholder: String::new(),
             caret,
             anchor: None,
@@ -572,6 +622,8 @@ pub struct ButtonProps {
     pub on_press: Option<ActionId>,
     #[serde(default)]
     pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<crate::ButtonDetails>>,
 }
 
 /// Arena-backed scene graph. Every binding builds into this same shape.
@@ -621,6 +673,9 @@ struct Slot {
     generation: u32,
     node: Option<Node>,
     field: Option<FieldSlot>,
+    carousel: Option<Box<crate::carousel::CarouselState>>,
+    code_block: Option<Box<crate::code_block::CodeContent>>,
+    data_table: Option<Box<crate::data_table::TableBinding>>,
     // Keep scope metadata out of the exhaustive public ViewProps.
     direction: Option<Direction>,
     rich_text: Option<Box<crate::rich_text::RichText>>,
@@ -1032,6 +1087,45 @@ impl AppTree {
         slot.node.as_ref()
     }
 
+    /// Carousel presentation and current position belong to the live view.
+    pub fn carousel(&self, id: NodeId) -> Option<&crate::carousel::CarouselState> {
+        self.get(id)?;
+        self.nodes[id.index as usize].carousel.as_deref()
+    }
+
+    pub fn set_carousel(&mut self, id: NodeId, state: crate::carousel::CarouselState) {
+        if self.get(id).is_some() && self.carousel(id) != Some(&state) {
+            self.nodes[id.index as usize].carousel = Some(Box::new(state));
+            self.touch(id);
+        }
+    }
+
+    /// Code lines and scroll position belong to the live view.
+    pub fn code_block(&self, id: NodeId) -> Option<&crate::code_block::CodeContent> {
+        self.get(id)?;
+        self.nodes[id.index as usize].code_block.as_deref()
+    }
+
+    pub fn set_code_block(&mut self, id: NodeId, state: crate::code_block::CodeContent) {
+        if self.get(id).is_some() && self.code_block(id) != Some(&state) {
+            self.nodes[id.index as usize].code_block = Some(Box::new(state));
+            self.touch(id);
+        }
+    }
+
+    /// Table controls and row identities belong to the live view.
+    pub fn data_table(&self, id: NodeId) -> Option<&crate::data_table::TableBinding> {
+        self.get(id)?;
+        self.nodes[id.index as usize].data_table.as_deref()
+    }
+
+    pub fn set_data_table(&mut self, id: NodeId, state: crate::data_table::TableBinding) {
+        if self.get(id).is_some() && self.data_table(id) != Some(&state) {
+            self.nodes[id.index as usize].data_table = Some(Box::new(state));
+            self.touch(id);
+        }
+    }
+
     /// Composition belongs to the allocation, outside the public node and snapshot schemas.
     pub fn field_slot(&self, id: NodeId) -> Option<FieldSlot> {
         self.get(id)?;
@@ -1282,6 +1376,7 @@ impl AppTree {
             variant,
             on_press,
             disabled,
+            details: None,
         });
         self.alloc_and_attach(parent, kind, class)
     }
@@ -1617,6 +1712,7 @@ impl AppTree {
             let NodeKind::Button(button) = &mut node.kind else {
                 return false;
             };
+            let disabled = disabled || button.details.as_ref().is_some_and(|d| d.loading.is_some());
             if button.label == label && button.disabled == disabled {
                 false
             } else {
@@ -1751,6 +1847,16 @@ impl AppTree {
         caret: usize,
         anchor: Option<usize>,
     ) -> bool {
+        if self.get(id).is_some_and(|node| {
+            matches!(&node.kind, NodeKind::TextField(field) if field.value != value)
+                && node
+                    .class
+                    .raw()
+                    .split_whitespace()
+                    .any(|token| token == "readonly")
+        }) {
+            return false;
+        }
         self.update_text_field(id, value, caret, anchor, None)
     }
 
@@ -2121,6 +2227,9 @@ impl AppTree {
         slot.node = None;
         slot.rich_text = None;
         slot.field = None;
+        slot.carousel = None;
+        slot.code_block = None;
+        slot.data_table = None;
         slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
@@ -2155,6 +2264,9 @@ impl AppTree {
             self.nodes.push(Slot {
                 generation: 0,
                 field: None,
+                carousel: None,
+                code_block: None,
+                data_table: None,
                 rich_text: None,
                 direction: None,
                 node: Some(Node {

@@ -13,7 +13,7 @@ pub const TYPE_NAME: &str = "popover";
 /// The trigger stays in flow. The panel and its controls stay mounted across
 /// open/close so editing and callbacks use the same nodes as ordinary forms.
 pub struct Popover {
-    trigger: String,
+    trigger: Button,
     title: String,
     class: String,
     children: Vec<Box<dyn Component>>,
@@ -22,11 +22,17 @@ pub struct Popover {
 impl Popover {
     pub fn new(trigger: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
-            trigger: trigger.into(),
+            trigger: Button::new(trigger).variant(ButtonVariant::Outline),
             title: title.into(),
             class: String::new(),
             children: Vec::new(),
         }
+    }
+
+    /// Use a styled or icon-only button for the trigger.
+    pub fn trigger_button(mut self, trigger: Button) -> Self {
+        self.trigger = trigger;
+        self
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -51,10 +57,11 @@ impl LowerToTree for Popover {
     ) -> Result<NodeId, ClassParseError> {
         let root = tree.push_view(parent, std::mem::take(&mut self.class))?;
         let result = tree.with_owned_actions(root, |tree| {
-            Button::new(std::mem::take(&mut self.trigger))
-                .variant(ButtonVariant::Outline)
-                .on_press(|| {})
-                .lower_to_tree(tree, root, registry)?;
+            let mut trigger = std::mem::replace(&mut self.trigger, Button::new(""));
+            if trigger.on_press_handler().is_none() {
+                trigger = trigger.on_press(|| {});
+            }
+            trigger.lower_to_tree(tree, root, registry)?;
             let panel = tree.push_custom(root, TYPE_NAME, json!({"label": self.title}), "")?;
             let body = tree.push_card(panel, "flex flex-col gap-2 p-4")?;
             Text::new(std::mem::take(&mut self.title))

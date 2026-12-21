@@ -1,0 +1,91 @@
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+@import "./shadcn-tailwind.css";
+@import "./rhea-blue.css";
+
+@source "./examples";
+@source "./ui";
+@source "./language-selector.tsx";
+@source inline("bg-surface dark:bg-background");
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --color-surface: oklch(0.98 0 0);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-popover: var(--popover, var(--card));
+  --color-popover-foreground: var(--popover-foreground, var(--card-foreground));
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+}
+
+[data-row-layout] {
+  overflow-x: clip;
+}
+
+[data-row-layout] > [data-example] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding: 24px 8px 0;
+}
+
+[data-row-layout="center"] > [data-example] {
+  align-items: center;
+}
+
+[data-row-layout="start"] > [data-example] {
+  align-items: start;
+}
+
+[data-row-layout="start"] .rtl-example {
+  width: 100%;
+}
+
+.rtl-example {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.rtl-example > [dir] {
+  justify-content: center;
+}
+
+[data-viewer-content]:not([data-row-layout]) {
+  padding: 24px;
+}
+
+/* The published Chart preview removes the surrounding Card chrome. */
+html[data-component="chart"] [data-example="demo"] > [data-slot="card"] {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  box-shadow: none;
+}

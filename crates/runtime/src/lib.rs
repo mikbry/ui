@@ -58,7 +58,10 @@
 
 pub mod actions;
 pub mod animation;
+pub mod carousel;
+pub mod code_block;
 pub mod conversation;
+pub mod data_table;
 pub mod diff;
 pub mod icon;
 pub mod interact;
@@ -79,9 +82,10 @@ pub use animation::{
 pub use diff::{diff_keyed, DiffOp};
 pub use icon::{status_circles, status_document, IconDocument, IconImage};
 pub use props::{
-    ButtonVariant, ButtonVariantParseError, ImageFit, ImageFitParseError, ImageFormat,
-    TableCellKind, TableCellKindParseError, TableSectionKind, TableSectionKindParseError,
-    TextVariant, TextVariantParseError,
+    AlertColors, AlertPalette, BadgeColors, BadgePalette, ButtonDetails, ButtonIconPosition,
+    ButtonMetrics, ButtonSize, ButtonVariant, ButtonVariantParseError, ImageFit,
+    ImageFitParseError, ImageFormat, TableCellKind, TableCellKindParseError, TableSectionKind,
+    TableSectionKindParseError, TextVariant, TextVariantParseError,
 };
 pub use semantics::{
     access_semantics, custom_has_explicit_access_hint, tree_access_semantics, AccessAction,
@@ -93,8 +97,8 @@ pub use style::{
 };
 pub use tree::{
     AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, IconColor,
-    IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId, NodeKind, TextFieldProps,
-    TextProps, TextureHandle, Transform, ViewProps,
+    IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId, NodeKind, TextFieldKind,
+    TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
 };
 
 pub mod windowed;

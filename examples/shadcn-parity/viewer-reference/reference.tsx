@@ -1,0 +1,291 @@
+import { DirectionProvider } from "@base-ui/react/direction-provider"
+import { useEffect } from "react"
+import type { ReactNode } from "react"
+import { createRoot } from "react-dom/client"
+
+import aspectRatioRows from "../viewer-aspect-ratio-rows.json"
+import AspectRatioDemo from "./examples/aspect-ratio-demo"
+import { AspectRatioPortrait } from "./examples/aspect-ratio-portrait"
+import { AspectRatioSquare } from "./examples/aspect-ratio-square"
+import { AspectRatioRtl } from "./examples/aspect-ratio-rtl"
+import accordionRows from "../viewer-accordion-rows.json"
+import alertDialogRows from "../viewer-alert-dialog-rows.json"
+import alertRows from "../viewer-alert-rows.json"
+import attachmentRows from "../viewer-attachment-rows.json"
+import avatarRows from "../viewer-avatar-rows.json"
+import { avatarExamples } from "./avatar-examples"
+import badgeRows from "../viewer-badge-rows.json"
+import { badgeExamples } from "./badge-examples"
+import breadcrumbRows from "../viewer-breadcrumb-rows.json"
+import { BreadcrumbDemo } from "./examples/breadcrumb-demo"
+import { BreadcrumbBasic } from "./examples/breadcrumb-basic"
+import { BreadcrumbSeparatorDemo } from "./examples/breadcrumb-separator"
+import { BreadcrumbDropdown } from "./examples/breadcrumb-dropdown"
+import { BreadcrumbEllipsisDemo } from "./examples/breadcrumb-ellipsis"
+import { BreadcrumbLinkDemo } from "./examples/breadcrumb-link"
+import { BreadcrumbRtl } from "./examples/breadcrumb-rtl"
+import { Toaster } from "sonner"
+import { bubbleExamples } from "./bubble-examples"
+import bubbleRows from "../viewer-bubble-rows.json"
+import { calendarExamples } from "./calendar-examples"
+import { chartExamples } from "./chart-examples"
+import chartRows from "../viewer-chart-rows.json"
+import { checkboxExamples } from "./checkbox-examples"
+import checkboxRows from "../viewer-checkbox-rows.json"
+import { codeBlockExamples } from "./code-block-examples"
+import codeBlockRows from "../viewer-code-block-rows.json"
+import { collapsibleExamples } from "./collapsible-examples"
+import collapsibleRows from "../viewer-collapsible-rows.json"
+import { comboboxExamples } from "./combobox-examples"
+import comboboxRows from "../viewer-combobox-rows.json"
+import { commandExamples } from "./command-examples"
+import commandRows from "../viewer-command-rows.json"
+import { dataTableExamples } from "./data-table-examples"
+import dataTableRows from "../viewer-data-table-rows.json"
+import directionRows from "../viewer-direction-rows.json"
+import { contextMenuExamples } from "./context-menu-examples"
+import contextMenuRows from "../viewer-context-menu-rows.json"
+import { drawerExamples } from "./drawer-examples"
+import drawerRows from "../viewer-drawer-rows.json"
+import { dialogExamples } from "./dialog-examples"
+import dialogRows from "../viewer-dialog-rows.json"
+import { datePickerExamples } from "./date-picker-examples"
+import datePickerRows from "../viewer-date-picker-rows.json"
+import calendarRows from "../viewer-calendar-rows.json"
+import { cardExamples } from "./card-examples"
+import cardRows from "../viewer-card-rows.json"
+import carouselRows from "../viewer-carousel-rows.json"
+import CarouselDemo from "./examples/carousel-demo"
+import CarouselSize from "./examples/carousel-size"
+import CarouselSpacing from "./examples/carousel-spacing"
+import CarouselOrientation from "./examples/carousel-orientation"
+import CarouselApi from "./examples/carousel-api"
+import CarouselPlugin from "./examples/carousel-plugin"
+import { CarouselRtl } from "./examples/carousel-rtl"
+import buttonRows from "../viewer-button-rows.json"
+import { AccordionBasic } from "./examples/accordion-basic"
+import AccordionBorders from "./examples/accordion-borders"
+import AccordionCard from "./examples/accordion-card"
+import AccordionDemo from "./examples/accordion-demo"
+import AccordionDisabled from "./examples/accordion-disabled"
+import { AccordionMultiple } from "./examples/accordion-multiple"
+import { AccordionRtl } from "./examples/accordion-rtl"
+import AlertAction from "./examples/alert-action"
+import AlertBasic from "./examples/alert-basic"
+import AlertColors from "./examples/alert-colors"
+import AlertDemo from "./examples/alert-demo"
+import AlertDestructive from "./examples/alert-destructive"
+import { AlertDialogBasic } from "./examples/alert-dialog-basic"
+import AlertDialogDemo from "./examples/alert-dialog-demo"
+import { AlertDialogDestructive } from "./examples/alert-dialog-destructive"
+import { AlertDialogRtl } from "./examples/alert-dialog-rtl"
+import { AlertDialogSmall } from "./examples/alert-dialog-small"
+import { AlertDialogSmallWithMedia } from "./examples/alert-dialog-small-media"
+import { AlertDialogWithMedia } from "./examples/alert-dialog-media"
+import { AlertRtl } from "./examples/alert-rtl"
+import { AttachmentDemo } from "./examples/attachment-demo"
+import { AttachmentGroupDemo } from "./examples/attachment-group"
+import { AttachmentImage } from "./examples/attachment-image"
+import { AttachmentSizes } from "./examples/attachment-sizes"
+import { AttachmentStates } from "./examples/attachment-states"
+import { AttachmentTriggerDemo } from "./examples/attachment-trigger"
+import ButtonDefault from "./examples/button-default"
+import ButtonDemo from "./examples/button-demo"
+import ButtonDestructive from "./examples/button-destructive"
+import ButtonGhost from "./examples/button-ghost"
+import ButtonGroupDemo from "./examples/button-group-demo"
+import ButtonIcon from "./examples/button-icon"
+import ButtonLink from "./examples/button-link"
+import ButtonOutline from "./examples/button-outline"
+import ButtonRender from "./examples/button-render"
+import ButtonRounded from "./examples/button-rounded"
+import { ButtonRtl } from "./examples/button-rtl"
+import ButtonSecondary from "./examples/button-secondary"
+import ButtonSize from "./examples/button-size"
+import ButtonLoading from "./examples/button-spinner"
+import ButtonWithIcon from "./examples/button-with-icon"
+import { SelectPreview } from "./examples/select-preview"
+import { TablePreview } from "./examples/table-preview"
+import {
+  LanguageProvider,
+  LanguageSelector,
+  useLanguageContext,
+} from "./language-selector"
+
+function LanguagePreview({ children }: { children: ReactNode }) {
+  const { language, setLanguage } = useLanguageContext()!
+  return (
+    <div className="rtl-example">
+      <LanguageSelector value={language} onValueChange={setLanguage} />
+      <DirectionProvider direction={language === "en" ? "ltr" : "rtl"}>
+        {children}
+      </DirectionProvider>
+    </div>
+  )
+}
+
+function RtlExample({ children }: { children: ReactNode }) {
+  return (
+    <LanguageProvider defaultLanguage="ar">
+      <LanguagePreview>{children}</LanguagePreview>
+    </LanguageProvider>
+  )
+}
+
+const buttonExamples = {
+  demo: <ButtonDemo />,
+  size: <ButtonSize />,
+  default: <ButtonDefault />,
+  outline: <ButtonOutline />,
+  secondary: <ButtonSecondary />,
+  ghost: <ButtonGhost />,
+  destructive: <ButtonDestructive />,
+  link: <ButtonLink />,
+  icon: <ButtonIcon />,
+  "with-icon": <ButtonWithIcon />,
+  rounded: <ButtonRounded />,
+  spinner: <ButtonLoading />,
+  "button-group": <ButtonGroupDemo />,
+  "as-link": <ButtonRender />,
+  rtl: <RtlExample><ButtonRtl /></RtlExample>,
+}
+
+const aspectRatioExamples = {
+  demo: <AspectRatioDemo />,
+  square: <AspectRatioSquare />,
+  portrait: <AspectRatioPortrait />,
+  rtl: <RtlExample><AspectRatioRtl /></RtlExample>,
+}
+
+const accordionExamples = {
+  demo: <AccordionDemo />,
+  basic: <AccordionBasic />,
+  multiple: <AccordionMultiple />,
+  disabled: <AccordionDisabled />,
+  borders: <AccordionBorders />,
+  card: <AccordionCard />,
+  rtl: <RtlExample><AccordionRtl /></RtlExample>,
+}
+
+const alertExamples = {
+  demo: <AlertDemo />,
+  basic: <AlertBasic />,
+  destructive: <AlertDestructive />,
+  action: <AlertAction />,
+  "custom-colors": <AlertColors />,
+  rtl: <RtlExample><AlertRtl /></RtlExample>,
+}
+
+const alertDialogExamples = {
+  demo: <AlertDialogDemo />,
+  basic: <AlertDialogBasic />,
+  small: <AlertDialogSmall />,
+  media: <AlertDialogWithMedia />,
+  "small-with-media": <AlertDialogSmallWithMedia />,
+  destructive: <AlertDialogDestructive />,
+  rtl: <RtlExample><AlertDialogRtl /></RtlExample>,
+}
+
+const attachmentExamples = {
+  demo: <AttachmentDemo />,
+  image: <AttachmentImage />,
+  states: <AttachmentStates />,
+  sizes: <AttachmentSizes />,
+  group: <AttachmentGroupDemo />,
+  trigger: <AttachmentTriggerDemo />,
+}
+
+type ExampleRowsProps = {
+  rows: ReadonlyArray<{ id: string; label: string; height: number }>
+  examples: Readonly<Record<string, ReactNode>>
+}
+
+function ExampleRows({ rows, examples }: ExampleRowsProps) {
+  return rows.map(({ id, label, height }) => (
+    <section
+      aria-label={label}
+      data-example={id}
+      key={id}
+      style={{ height }}
+    >
+      {examples[id]}
+    </section>
+  ))
+}
+
+const documented = new Map<string, ExampleRowsProps>([
+  ["bubble", { rows: bubbleRows, examples: bubbleExamples() }],
+  ["chart", { rows: chartRows, examples: chartExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["checkbox", { rows: checkboxRows, examples: { ...checkboxExamples, rtl: <RtlExample>{checkboxExamples.rtl}</RtlExample> } }],
+  ["code-block", { rows: codeBlockRows, examples: { ...codeBlockExamples, rtl: <RtlExample>{codeBlockExamples.rtl}</RtlExample> } }],
+  ["collapsible", { rows: collapsibleRows, examples: collapsibleExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["combobox", { rows: comboboxRows, examples: comboboxExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["command", { rows: commandRows, examples: { ...commandExamples, rtl: <RtlExample>{commandExamples.rtl}</RtlExample> } }],
+  ["data-table", { rows: dataTableRows, examples: { ...dataTableExamples, rtl: <RtlExample>{dataTableExamples.rtl}</RtlExample> } }],
+  ["direction", { rows: directionRows, examples: { rtl: <RtlExample>{cardExamples.rtl}</RtlExample> } }],
+  ["context-menu", { rows: contextMenuRows, examples: contextMenuExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["drawer", { rows: drawerRows, examples: drawerExamples }],
+  ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
+  ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["card", { rows: cardRows, examples: { ...cardExamples, rtl: <RtlExample>{cardExamples.rtl}</RtlExample> } }],
+  ["carousel", { rows: carouselRows, examples: {
+    demo: <CarouselDemo />,
+    size: <CarouselSize />,
+    spacing: <CarouselSpacing />,
+    orientation: <CarouselOrientation />,
+    api: <CarouselApi />,
+    plugin: <CarouselPlugin />,
+    rtl: <RtlExample><CarouselRtl /></RtlExample>,
+  } }],
+  ["button", { rows: buttonRows, examples: buttonExamples }],
+  ["aspect-ratio", { rows: aspectRatioRows, examples: aspectRatioExamples }],
+  ["accordion", { rows: accordionRows, examples: accordionExamples }],
+  ["alert", { rows: alertRows, examples: alertExamples }],
+  ["alert-dialog", { rows: alertDialogRows, examples: alertDialogExamples }],
+  ["attachment", { rows: attachmentRows, examples: attachmentExamples }],
+  ["breadcrumb", { rows: breadcrumbRows, examples: {
+    demo: <BreadcrumbDemo />,
+    basic: <BreadcrumbBasic />,
+    separator: <BreadcrumbSeparatorDemo />,
+    dropdown: <BreadcrumbDropdown />,
+    ellipsis: <BreadcrumbEllipsisDemo />,
+    link: <BreadcrumbLinkDemo />,
+    rtl: <RtlExample><BreadcrumbRtl /></RtlExample>,
+  } }],
+  ["badge", { rows: badgeRows, examples: badgeExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["avatar", { rows: avatarRows, examples: avatarExamples(child => <RtlExample>{child}</RtlExample>) }],
+])
+
+const previews: ReadonlyMap<string, ReactNode> = new Map([
+  ["select", <SelectPreview />],
+  ["table", <TablePreview />],
+])
+
+function Reference({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    document.documentElement.dataset.smoke = "pass"
+  }, [])
+
+  return children
+}
+
+const requested = new URLSearchParams(location.search).get("component") ?? "button"
+const component = documented.has(requested) || previews.has(requested) ? requested : "button"
+const rows = documented.get(component)
+const root = document.querySelector<HTMLElement>("[data-viewer-content]")!
+document.documentElement.dataset.component = component
+if (rows) root.dataset.rowLayout = component === "button" ? "center" : "start"
+if (component === "chart") document.body.classList.add("theme-blue")
+if (component === "attachment" || component === "bubble" || component === "code-block" || component === "drawer") {
+  document.body.classList.add("theme-blue")
+  root.classList.add("bg-surface", "dark:bg-background")
+}
+
+
+createRoot(root).render(
+  <Reference>
+    {rows ? <ExampleRows {...rows} /> : previews.get(component)}
+    {(component === "bubble" || component === "drawer") && <Toaster theme={document.documentElement.classList.contains("dark") ? "dark" : "light"} />}
+  </Reference>
+)

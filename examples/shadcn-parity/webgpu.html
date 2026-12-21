@@ -303,7 +303,9 @@
     // `canvas_start()`, caught below in the same way.
     function showFallback(reason) {
       canvas.style.display = 'none';
+      canvas.removeAttribute('data-viewer-content');
       fallback.style.display = 'block';
+      if (params.has('component')) fallback.setAttribute('data-viewer-content', '');
       result.textContent = `UNSUPPORTED: ${reason}`;
       document.documentElement.dataset.smoke = 'unsupported';
     }
@@ -317,11 +319,14 @@
     // fixture.
     const simulateUnsupported = params.get('simulateUnsupportedWebgpu') === '1';
 
-    if (simulateUnsupported || !('gpu' in navigator)) {
+    const component = params.get('component');
+    if (component && !(await import('./viewer-pane.mjs')).prepareMikui(component, canvas)) {
+      // The pane already explains which host integration is missing.
+    } else if (simulateUnsupported || !('gpu' in navigator)) {
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, set_spinner_rotation, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -408,6 +413,10 @@
 
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
+        if (['button', 'spinner', 'attachment', 'badge'].includes(component)) {
+          const { animateSpinners } = await import('./viewer-pane.mjs');
+          await animateSpinners(canvas, component, set_spinner_rotation);
+        }
         // #484 review round 3: always set (not behind a `?` param) — cheap,
         // synchronous, and the thing a smoke test can actually assert
         // against to confirm the *canvas's* active theme (not just the

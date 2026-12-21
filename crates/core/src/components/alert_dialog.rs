@@ -3,7 +3,32 @@ use std::rc::Rc;
 use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::json;
 
-use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
+use super::{Button, ButtonSize, Component, Icon, LowerToTree, LoweringRegistry, Text, View};
+
+/// The width and layout of an alert dialog panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AlertDialogSize {
+    #[default]
+    Default,
+    Sm,
+}
+
+impl AlertDialogSize {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Sm => "sm",
+        }
+    }
+}
+
+struct DescriptionLink {
+    before: String,
+    label: String,
+    href: String,
+    after: String,
+}
 
 /// Cross-platform `Alert Dialog` (#582) — shadcn's `alert-dialog.tsx`.
 ///
@@ -30,8 +55,8 @@ use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
 /// didn't supply one via [`AlertDialog::on_cancel`]/[`AlertDialog::
 /// on_action`]), giving every backend one uniform "a `Button` inside an
 /// open dialog's content just fired — close the dialog" rule to apply
-/// after *any* click/Enter/Space on either, regardless of whether the
-/// caller's own callback does anything.
+/// after click/Enter/Space on Cancel or on an action configured to close,
+/// regardless of whether the caller supplied a callback.
 ///
 /// ## Why closing isn't done inside either button's own `on_press`
 ///
@@ -43,13 +68,10 @@ use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
 ///
 /// ## Scope decisions (#672 round 2)
 ///
-/// - No cursor-anchored/floating position, no scrim, no backdrop paint —
-///   same as `ContextMenu`/`HoverCard`: the content `View` renders as an
-///   ordinary in-flow sibling, zero-height while closed. Modality is
-///   enforced entirely through input handling (outside clicks swallowed,
-///   Tab trapped to the dialog's own two buttons, Escape closes) rather
-///   than through `crates/core/src/overlay.rs`/the #271/#652 shared
-///   overlay contract, which this component does not touch.
+/// - An explicit size selects themed modal panel chrome. Existing callers
+///   without a size or media retain the in-flow content and its original
+///   input behavior. Both presentations keep the whole content subtree
+///   mounted and restore trigger focus when the dialog is dismissed.
 /// - No nested/stacked alert dialogs — each backend's own "while any
 ///   dialog is open" input restriction assumes at most one open at once
 ///   (same single-dialog assumption a real modal UI almost always has in
@@ -63,6 +85,14 @@ pub struct AlertDialog {
     trigger_label: String,
     title: String,
     description: String,
+    description_link: Option<DescriptionLink>,
+    size: Option<AlertDialogSize>,
+    trigger_variant: Option<ButtonVariant>,
+    cancel_variant: ButtonVariant,
+    action_variant: ButtonVariant,
+    action_closes: bool,
+    media: Option<Icon>,
+    media_destructive: bool,
     cancel_label: String,
     action_label: String,
     class: String,
@@ -78,6 +108,14 @@ impl AlertDialog {
             trigger_label: trigger_label.into(),
             title: String::new(),
             description: String::new(),
+            description_link: None,
+            size: None,
+            trigger_variant: None,
+            cancel_variant: ButtonVariant::Outline,
+            action_variant: ButtonVariant::Primary,
+            action_closes: true,
+            media: None,
+            media_destructive: false,
             cancel_label: "Cancel".to_string(),
             action_label: "Continue".to_string(),
             class: String::new(),
@@ -95,6 +133,66 @@ impl AlertDialog {
 
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = description.into();
+        self.description_link = None;
+        self
+    }
+
+    /// Place a semantic link inside the description, between two text runs.
+    pub fn description_link(
+        mut self,
+        before: impl Into<String>,
+        label: impl Into<String>,
+        href: impl Into<String>,
+        after: impl Into<String>,
+    ) -> Self {
+        let link = DescriptionLink {
+            before: before.into(),
+            label: label.into(),
+            href: href.into(),
+            after: after.into(),
+        };
+        self.description = format!("{}{}{}", link.before, link.label, link.after);
+        self.description_link = Some(link);
+        self
+    }
+
+    /// Use the themed modal panel layout at the requested size.
+    pub fn size(mut self, size: AlertDialogSize) -> Self {
+        self.size = Some(size);
+        self
+    }
+
+    pub fn trigger_variant(mut self, variant: ButtonVariant) -> Self {
+        self.trigger_variant = Some(variant);
+        self
+    }
+
+    pub fn cancel_variant(mut self, variant: ButtonVariant) -> Self {
+        self.cancel_variant = variant;
+        self
+    }
+
+    pub fn action_variant(mut self, variant: ButtonVariant) -> Self {
+        self.action_variant = variant;
+        self
+    }
+
+    /// Choose whether activating the action also closes the dialog. Cancel
+    /// and Escape always close, and the action callback always runs on activation.
+    pub fn action_closes(mut self, closes: bool) -> Self {
+        self.action_closes = closes;
+        self
+    }
+
+    /// Show an icon in the dialog's header media slot.
+    pub fn media(mut self, icon: Icon) -> Self {
+        self.media = Some(icon);
+        self
+    }
+
+    /// Use the destructive color treatment for the media slot.
+    pub fn media_destructive(mut self, destructive: bool) -> Self {
+        self.media_destructive = destructive;
         self
     }
 
@@ -129,7 +227,8 @@ impl AlertDialog {
         self
     }
 
-    /// Fires when Action is activated, in addition to the dialog closing.
+    /// Fires when Action is activated. The dialog closes unless
+    /// [`Self::action_closes`] was set to `false`.
     pub fn on_action<F>(mut self, handler: F) -> Self
     where
         F: Fn() + 'static,
@@ -163,9 +262,28 @@ impl LowerToTree for AlertDialog {
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
 
+        let size = self
+            .size
+            .or_else(|| self.media.as_ref().map(|_| AlertDialogSize::Default));
+        let use_panel = size.is_some();
+        let trigger_variant = self.trigger_variant.unwrap_or(if use_panel {
+            ButtonVariant::Outline
+        } else {
+            ButtonVariant::Ghost
+        });
+        let description_link = self.description_link.take();
         let trigger_props = json!({
             "label": trigger_label,
             "open": false,
+            "panel_size": size.map(AlertDialogSize::as_str),
+            "variant": trigger_variant,
+            "action_closes": self.action_closes,
+            "description_link": description_link.as_ref().map(|link| json!({
+                "before": link.before,
+                "label": link.label,
+                "href": link.href,
+                "after": link.after,
+            })),
             // `mikui-console`'s own equivalent of `mikui-graphics`'s real
             // Tab-focus trap between the two real `Button` nodes (#672
             // round 2) — the console's cursor model has no per-`NodeId`
@@ -182,7 +300,12 @@ impl LowerToTree for AlertDialog {
             "alert-dialog-trigger",
         )?;
 
-        let content_style = StyleClass::from_str("hidden".to_string());
+        let content_class = match size {
+            Some(AlertDialogSize::Default) => "alert-dialog-panel hidden",
+            Some(AlertDialogSize::Sm) => "alert-dialog-panel alert-dialog-panel-sm hidden",
+            None => "hidden",
+        };
+        let content_style = StyleClass::from_str(content_class.to_owned());
         let _ = content_style.parse()?;
         let content_id = tree.push_view_unchecked(wrapper_id, content_style);
         // Fixed child order ([`AlertDialog`]'s own doc on why both
@@ -190,24 +313,64 @@ impl LowerToTree for AlertDialog {
         // `action_button_id` read `children[2]`/`children[3]` by this
         // exact position, same fixed-shape convention `content_id_of`
         // itself already relies on.
-        registry.lower_boxed(Box::new(Text::new(title)), tree, content_id)?;
-        registry.lower_boxed(Box::new(Text::new(description)), tree, content_id)?;
+        let title = Text::new(title);
+        let description = Text::new(description);
+        let (title, description) = if use_panel {
+            (
+                title
+                    .variant(mikui_runtime::TextVariant::Heading2)
+                    .class("alert-dialog-title text-base text-center font-medium"),
+                description
+                    .class("alert-dialog-description text-sm text-center text-muted-foreground"),
+            )
+        } else {
+            (title, description)
+        };
+        registry.lower_boxed(Box::new(title), tree, content_id)?;
+        registry.lower_boxed(Box::new(description), tree, content_id)?;
         let cancel_button = Button::new(cancel_label)
-            .variant(ButtonVariant::Outline)
+            .variant(self.cancel_variant)
             .on_press(move || {
                 if let Some(cb) = &on_cancel {
                     cb();
                 }
             });
+        let cancel_button = if use_panel {
+            cancel_button.size(ButtonSize::Default)
+        } else {
+            cancel_button
+        };
         registry.lower_boxed(Box::new(cancel_button), tree, content_id)?;
         let action_button = Button::new(action_label)
-            .variant(ButtonVariant::Primary)
+            .variant(self.action_variant)
             .on_press(move || {
                 if let Some(cb) = &on_action {
                     cb();
                 }
             });
+        let action_button = if use_panel {
+            action_button.size(ButtonSize::Default)
+        } else {
+            action_button
+        };
         registry.lower_boxed(Box::new(action_button), tree, content_id)?;
+        if let Some(icon) = self.media.take() {
+            let class = if self.media_destructive {
+                "alert-dialog-media alert-dialog-media-destructive flex items-center justify-center w-10 h-10"
+            } else {
+                "alert-dialog-media flex items-center justify-center w-10 h-10"
+            };
+            let media = View::new().class(class).child(icon);
+            registry.lower_boxed(Box::new(media), tree, content_id)?;
+        }
+        if let Some(link) = description_link {
+            let description_link = Button::new(link.label)
+                .class("alert-dialog-description-link")
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Sm)
+                .link(link.href);
+            registry.lower_boxed(Box::new(description_link), tree, content_id)?;
+        }
 
         Ok(wrapper_id)
     }
@@ -261,6 +424,32 @@ pub fn action_button_id(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
     content_id_of(tree, trigger_id).and_then(|id| tree.get(id)?.children.get(3).copied())
 }
 
+/// The optional hyperlink in the dialog's description.
+pub fn description_link_id(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
+    let content = tree.get(content_id_of(tree, trigger_id)?)?;
+    content.children.iter().copied().find(|&id| {
+        tree.get(id).is_some_and(|node| {
+            matches!(&node.kind, NodeKind::Button(props) if props.details.as_ref().is_some_and(|details| details.href.is_some()))
+                && node.class.raw().split_whitespace().any(|token| token == "alert-dialog-description-link")
+        })
+    })
+}
+
+/// Whether activating a dialog button also dismisses the modal.
+pub fn should_close_after_button(tree: &AppTree, trigger_id: NodeId, button_id: NodeId) -> bool {
+    let Some(NodeKind::Custom { type_name, props }) = tree.get(trigger_id).map(|node| &node.kind)
+    else {
+        return false;
+    };
+    if props["dialog"] == true {
+        return super::dialog::dismisses(tree, trigger_id, button_id);
+    }
+    type_name == "alert_dialog_trigger"
+        && (cancel_button_id(tree, trigger_id) == Some(button_id)
+            || (props["action_closes"].as_bool().unwrap_or(true)
+                && action_button_id(tree, trigger_id) == Some(button_id)))
+}
+
 fn write_trigger_props(tree: &mut AppTree, id: NodeId, open: bool, highlighted: usize) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
@@ -289,7 +478,7 @@ pub fn open_alert_dialog(tree: &mut AppTree, trigger_id: NodeId) -> bool {
     let changed = write_trigger_props(tree, trigger_id, true, 0);
     if changed {
         if let Some(content_id) = content_id_of(tree, trigger_id) {
-            let _ = tree.set_class(content_id, "");
+            super::disclosure::set_disclosure_content_open(tree, content_id, true);
         }
     }
     changed
@@ -308,7 +497,7 @@ pub fn close_alert_dialog(tree: &mut AppTree, trigger_id: NodeId) -> bool {
     let changed = write_trigger_props(tree, trigger_id, false, state.highlighted);
     if changed {
         if let Some(content_id) = content_id_of(tree, trigger_id) {
-            let _ = tree.set_class(content_id, "hidden");
+            super::disclosure::set_disclosure_content_open(tree, content_id, false);
         }
     }
     changed
@@ -363,16 +552,17 @@ pub fn trigger_for(tree: &AppTree, node: NodeId) -> Option<NodeId> {
         return Some(node);
     }
     let mut current = node;
-    for _ in 0..2 {
+    loop {
         let parent = tree.get(current)?.parent?;
         if let Some(&first_child) = tree.get(parent)?.children.first() {
-            if read_trigger_state(tree, first_child).is_some() {
+            if read_trigger_state(tree, first_child).is_some()
+                && tree.get(parent)?.children.get(1) == Some(&current)
+            {
                 return Some(first_child);
             }
         }
         current = parent;
     }
-    None
 }
 
 /// Every currently-open `AlertDialog` trigger, anywhere in the tree —
@@ -399,6 +589,50 @@ mod tests {
     fn trigger_id(app: &Mikui) -> NodeId {
         let wrapper = app.tree().get(app.tree().root()).unwrap().children[0];
         app.tree().get(wrapper).unwrap().children[0]
+    }
+
+    #[test]
+    fn styled_dialog_keeps_the_panel_and_optional_link_across_open_and_close() {
+        let mut app = Mikui::new().child(
+            AlertDialog::new("Delete")
+                .size(AlertDialogSize::Sm)
+                .description_link("Review ", "Settings", "#", " before deleting.")
+                .action_variant(ButtonVariant::Destructive)
+                .action_closes(false),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let children = &app.tree().get(root.children[0]).unwrap().children;
+        let (trigger, content) = (children[0], children[1]);
+        assert!(open_alert_dialog(app.tree_mut(), trigger));
+        let tree = app.tree();
+        let panel = tree.get(content).unwrap();
+        assert_eq!(
+            panel.class.raw(),
+            "alert-dialog-panel alert-dialog-panel-sm"
+        );
+        let cancel = cancel_button_id(tree, trigger).unwrap();
+        let action = action_button_id(tree, trigger).unwrap();
+        assert!(should_close_after_button(tree, trigger, cancel));
+        assert!(!should_close_after_button(tree, trigger, action));
+        let NodeKind::Button(props) = &tree.get(action).unwrap().kind else {
+            panic!("expected action button")
+        };
+        assert_eq!(props.variant, ButtonVariant::Destructive);
+        assert_eq!(description_link_id(tree, trigger), Some(panel.children[4]));
+        let NodeKind::Button(link) = &tree.get(panel.children[4]).unwrap().kind else {
+            panic!("expected a link")
+        };
+        assert_eq!(
+            link.details
+                .as_ref()
+                .and_then(|details| details.href.as_deref()),
+            Some("#")
+        );
+        assert!(close_alert_dialog(app.tree_mut(), trigger));
+        assert_eq!(
+            app.tree().get(content).unwrap().class.raw(),
+            "alert-dialog-panel alert-dialog-panel-sm hidden"
+        );
     }
 
     #[test]

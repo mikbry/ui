@@ -70,6 +70,8 @@ pub struct Field {
     invalid: bool,
     required: bool,
     disabled: bool,
+    checkbox_card: bool,
+    label_classes: String,
 }
 
 impl Field {
@@ -83,11 +85,24 @@ impl Field {
             invalid: false,
             required: false,
             disabled: false,
+            checkbox_card: false,
+            label_classes: String::new(),
         }
     }
 
     pub fn orientation(mut self, orientation: FieldOrientation) -> Self {
         self.orientation = orientation;
+        self
+    }
+
+    pub fn label_class(mut self, class: impl Into<String>) -> Self {
+        self.label_classes = class.into();
+        self
+    }
+
+    /// Make the whole field label a padded, clickable option. Applies to a checkbox.
+    pub fn checkbox_card(mut self) -> Self {
+        self.checkbox_card = true;
         self
     }
 
@@ -200,6 +215,8 @@ impl LowerToTree for Field {
         let grouped = matches!(self.control, FieldControl::RadioGroup(_));
         let leading = matches!(self.control, FieldControl::Checkbox(_))
             && self.orientation != FieldOrientation::Vertical;
+        let checkbox_card =
+            self.checkbox_card && matches!(&self.control, FieldControl::Checkbox(_));
         let control: &mut dyn LowerToTree = match &mut self.control {
             FieldControl::Input(c) => c,
             FieldControl::Checkbox(c) => c,
@@ -212,7 +229,11 @@ impl LowerToTree for Field {
             FieldOrientation::Vertical => "flex flex-col gap-3",
             FieldOrientation::Horizontal | FieldOrientation::Responsive => "flex gap-3",
         };
-        let field = tree.push_view(parent, class)?;
+        let field = if checkbox_card {
+            tree.push_view(parent, format!("{class} field-option p-2"))?
+        } else {
+            tree.push_view(parent, class)?
+        };
         let supplied = control.id().filter(|s| !s.trim().is_empty());
         let automatic_id = supplied.is_none();
         let id = supplied
@@ -221,7 +242,7 @@ impl LowerToTree for Field {
         // A horizontal checkbox leads its caption. Other controls follow
         // their label, with supporting text below the control.
         let mut label = Label::new(std::mem::take(&mut self.label));
-        if !grouped {
+        if !grouped && !checkbox_card {
             label = label.for_id(&id);
         }
         let content_class = if orientation == FieldOrientation::Vertical {
@@ -287,7 +308,8 @@ impl LowerToTree for Field {
             },
         );
         mark(tree, caption, FieldSlot::Label);
-        tree.set_class(caption, label_class(invalid))?;
+        let class = format!("{} {}", label_class(invalid), self.label_classes);
+        tree.set_class(caption, class.trim_end())?;
         if disabled {
             tree.set_opacity(caption, 0.5);
         }
@@ -312,6 +334,7 @@ impl LowerToTree for Field {
 #[derive(Default)]
 pub struct FieldGroup {
     items: Vec<GroupItem>,
+    class: String,
     retired: mikui_runtime::tree::Retired,
 }
 
@@ -325,6 +348,11 @@ enum GroupItem {
 impl FieldGroup {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
     }
 
     pub fn child(mut self, field: Field) -> Self {
@@ -355,7 +383,17 @@ impl FieldGroup {
         registry: &LoweringRegistry,
         disabled: bool,
     ) -> Result<NodeId, ClassParseError> {
-        let group = view(tree, parent, "flex flex-col gap-7", FieldSlot::Group)?;
+        let gap = if self
+            .class
+            .split_whitespace()
+            .any(|token| token.starts_with("gap-"))
+        {
+            ""
+        } else {
+            "gap-7"
+        };
+        let class = format!("flex flex-col {gap} {}", self.class);
+        let group = view(tree, parent, class.trim_end(), FieldSlot::Group)?;
         let tree = &mut *self.retired.scope(tree);
         for item in &mut self.items {
             match item {
@@ -406,6 +444,7 @@ impl LowerToTree for FieldGroup {
 /// A group named by a legend. Disabled state cascades through nested sets.
 pub struct FieldSet {
     legend: String,
+    description: String,
     group: FieldGroup,
     disabled: bool,
     compact: bool,
@@ -415,10 +454,16 @@ impl FieldSet {
     pub fn new(legend: impl Into<String>, group: FieldGroup) -> Self {
         Self {
             legend: legend.into(),
+            description: String::new(),
             group,
             disabled: false,
             compact: false,
         }
+    }
+
+    pub fn description(mut self, text: impl Into<String>) -> Self {
+        self.description = text.into();
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -468,6 +513,15 @@ impl LowerToTree for FieldSet {
                 compact: self.compact,
             },
         );
+        if !self.description.is_empty() {
+            let description = tree.push_text(
+                set,
+                std::mem::take(&mut self.description),
+                TextVariant::Body,
+                "text-sm text-muted-foreground",
+            )?;
+            mark(tree, description, FieldSlot::Description);
+        }
         self.group.lower(tree, set, registry, self.disabled)?;
         Ok(set)
     }

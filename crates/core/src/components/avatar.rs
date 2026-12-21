@@ -1,18 +1,197 @@
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
-use super::{Component, Image, LowerToTree, LoweringRegistry, Text, View};
+use super::{Component, Icon, Image, LowerToTree, LoweringRegistry, Text, View};
+
+/// The size of an Avatar using the component's circular presentation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum AvatarSize {
+    Sm,
+    #[default]
+    Default,
+    Lg,
+}
+
+impl AvatarSize {
+    /// Side of the circular image box, in logical pixels.
+    pub fn pixels(self) -> u32 {
+        match self {
+            Self::Sm => 24,
+            Self::Default => 32,
+            Self::Lg => 40,
+        }
+    }
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Sm => "avatar-size-sm",
+            Self::Default => "avatar-size-default",
+            Self::Lg => "avatar-size-lg",
+        }
+    }
+}
+
+/// The color treatment of a small status indicator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AvatarBadgeVariant {
+    #[default]
+    Default,
+    Success,
+}
+
+/// A passive status indicator shown on the Avatar's bottom inline edge.
+#[derive(Default)]
+pub struct AvatarBadge {
+    variant: AvatarBadgeVariant,
+    icon: Option<Icon>,
+    monochrome: bool,
+}
+
+impl AvatarBadge {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn variant(mut self, variant: AvatarBadgeVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    /// Add a glyph to medium and large status indicators.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Render the indicator and its glyph in grayscale.
+    pub fn monochrome(mut self, monochrome: bool) -> Self {
+        self.monochrome = monochrome;
+        self
+    }
+
+    fn view(self, size: AvatarSize) -> View {
+        let class = match self.variant {
+            AvatarBadgeVariant::Default => "avatar-badge",
+            AvatarBadgeVariant::Success => "avatar-badge avatar-badge-success",
+        };
+        let badge = View::new().class(if self.monochrome {
+            format!("{class} avatar-badge-monochrome")
+        } else {
+            class.to_owned()
+        });
+        match self.icon.filter(|_| size != AvatarSize::Sm) {
+            Some(icon) => badge.child(icon.size(8)),
+            None => badge,
+        }
+    }
+}
+
+/// A count or icon at the end of an [`AvatarGroup`].
+pub struct AvatarGroupCount {
+    label: String,
+    icon: Option<Icon>,
+}
+
+impl AvatarGroupCount {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+        }
+    }
+
+    /// Use an icon in place of the text count.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    fn view(self, size: AvatarSize) -> View {
+        let class = format!("avatar-group-count {}", size.token());
+        let count = View::new().class(avatar_class(size, &class));
+        match self.icon {
+            Some(icon) => count.child(icon.size(size.pixels() / 2)),
+            None => count.child(Text::new(self.label).class("avatar-fallback")),
+        }
+    }
+}
+
+/// Display avatars with overlapping inline edges in source order.
+#[derive(Default)]
+pub struct AvatarGroup {
+    avatars: Vec<Avatar>,
+    count: Option<AvatarGroupCount>,
+    class: String,
+}
+
+impl AvatarGroup {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn avatar(mut self, avatar: Avatar) -> Self {
+        self.avatars.push(avatar);
+        self
+    }
+
+    pub fn count(mut self, count: AvatarGroupCount) -> Self {
+        self.count = Some(count);
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Component for AvatarGroup {}
+
+impl LowerToTree for AvatarGroup {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let class = std::mem::take(&mut self.class);
+        let mut group =
+            View::new().class(format!("avatar-group flex items-center -space-x-2 {class}"));
+        let mut size = None;
+        for avatar in self.avatars.drain(..) {
+            let avatar_size = avatar.size.unwrap_or_default();
+            size = Some(size.map_or(avatar_size, |current: AvatarSize| current.max(avatar_size)));
+            group = group.child(avatar.size(avatar_size));
+        }
+        if let Some(count) = self.count.take() {
+            group = group.child(count.view(size.unwrap_or_default()));
+        }
+        group.lower_to_tree(tree, parent, registry)
+    }
+}
+
+fn avatar_class(size: AvatarSize, extra: &str) -> String {
+    let units = size.pixels() / 4;
+    format!(
+        "avatar-shaped {} w-{units} h-{units} shrink-0 {extra}",
+        size.token()
+    )
+}
 
 /// Cross-platform `Avatar` (#582) — an image with a fallback (initials),
 /// shadcn's `avatar.tsx` shape.
 ///
-/// The wrapper has exactly one visual child. With an image, the fallback
-/// becomes its accessible name and its text representation on Console.
-/// Without an image, the fallback is ordinary visible text. Decoding via
+/// The portrait shows an image or fallback initials, with an optional
+/// status badge. A caller-supplied image description takes precedence over
+/// the initials. Decoding via
 /// [`Image::from_encoded`] is synchronous, so omit [`Avatar::image`] on
 /// decode failure.
 pub struct Avatar {
     fallback: String,
     image: Option<Image>,
+    size: Option<AvatarSize>,
+    badge: Option<AvatarBadge>,
     class: String,
 }
 
@@ -21,6 +200,8 @@ impl Avatar {
         Self {
             fallback: fallback.into(),
             image: None,
+            size: None,
+            badge: None,
             class: String::new(),
         }
     }
@@ -29,6 +210,30 @@ impl Avatar {
     pub fn image(mut self, image: Image) -> Self {
         self.image = Some(image);
         self
+    }
+
+    /// Use the themed circular Avatar presentation at this size.
+    pub fn size(mut self, size: AvatarSize) -> Self {
+        self.size = Some(size);
+        self
+    }
+
+    /// Add a status indicator. Uses the default size unless one was specified.
+    pub fn badge(mut self, badge: AvatarBadge) -> Self {
+        self.badge = Some(badge);
+        self
+    }
+
+    pub(super) fn button_content(mut self) -> Self {
+        self.size = Some(self.size.unwrap_or_default());
+        self
+    }
+
+    pub(super) fn name(&self) -> &str {
+        self.image
+            .as_ref()
+            .and_then(Image::alternative_text)
+            .unwrap_or(&self.fallback)
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -47,12 +252,30 @@ impl LowerToTree for Avatar {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
-        let mut wrapper = View::new().class(format!("avatar {class}"));
+        let size = self
+            .size
+            .or_else(|| self.badge.as_ref().map(|_| AvatarSize::Default));
+        let style = match size {
+            Some(size) => avatar_class(size, &format!("avatar {class}")),
+            None => format!("avatar {class}"),
+        };
+        let mut wrapper = View::new().class(style);
         let fallback = std::mem::take(&mut self.fallback);
         wrapper = match self.image.take() {
-            Some(image) => wrapper.child(image.alt(fallback)),
+            Some(mut image) => {
+                if image.alternative_text().is_none() {
+                    image = image.alt(fallback);
+                }
+                if size.is_some() {
+                    image = image.fit(mikui_runtime::ImageFit::Cover);
+                }
+                wrapper.child(image)
+            }
             None => wrapper.child(Text::new(fallback).class("avatar-fallback")),
         };
+        if let (Some(badge), Some(size)) = (self.badge.take(), size) {
+            wrapper = wrapper.child(badge.view(size));
+        }
         wrapper.lower_to_tree(tree, parent, registry)
     }
 }
@@ -142,5 +365,32 @@ mod tests {
         let root = app.tree().get(app.tree().root()).unwrap();
         let wrapper = app.tree().get(root.children[0]).unwrap();
         assert_eq!(wrapper.class.raw(), "avatar h-10 w-10");
+    }
+
+    #[test]
+    fn sized_avatar_button_preserves_the_portrait_and_action_names() {
+        use crate::components::Button;
+        let portrait =
+            Image::from_texture(mikui_runtime::TextureHandle(7), 120, 160).alt("Jane Doe");
+        let app = Mikui::new().child(
+            Button::new("Account menu")
+                .avatar_content(Avatar::new("JD").image(portrait).size(AvatarSize::Lg))
+                .on_press(|| {}),
+        );
+        let tree = app.tree();
+        let button = tree
+            .get(tree.get(tree.root()).unwrap().children[0])
+            .unwrap();
+        let avatar = tree.get(button.children[0]).unwrap();
+        let image = tree.get(avatar.children[0]).unwrap();
+        let action = access_semantics(button);
+        assert_eq!(action.role, AccessRole::Button);
+        assert_eq!(action.name.as_deref(), Some("Account menu"));
+        assert!(action.focusable);
+        assert_eq!(avatar.resolved.width, Some(10));
+        assert_eq!(access_semantics(image).name.as_deref(), Some("Jane Doe"));
+        assert!(
+            matches!(&image.kind, NodeKind::Image(props) if props.fit == mikui_runtime::ImageFit::Cover)
+        );
     }
 }

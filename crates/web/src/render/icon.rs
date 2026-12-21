@@ -83,7 +83,11 @@ pub(super) fn render_icon(
     Ok(wrapper)
 }
 
-fn build_svg(document: &Document, size: u32, parsed: &VectorDocument) -> Result<Element, JsValue> {
+pub(crate) fn build_svg(
+    document: &Document,
+    size: u32,
+    parsed: &VectorDocument,
+) -> Result<Element, JsValue> {
     let svg = document.create_element_ns(Some(SVG_NS), "svg")?;
     svg.set_attribute("width", &size.to_string())?;
     svg.set_attribute("height", &size.to_string())?;

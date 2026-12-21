@@ -307,6 +307,27 @@ pub fn rows(props: &Value) -> impl Iterator<Item = Row<'_>> {
         })
 }
 
+/// Rows shown by a renderer with a bounded option panel. Native selects can
+/// continue to expose all options through `rows`.
+pub fn visible_rows(props: &Value) -> impl Iterator<Item = Row<'_>> {
+    let total = rows(props).count();
+    let limit = props["visible_rows"].as_u64().unwrap_or(total as u64) as usize;
+    let highlighted = props["highlighted"]
+        .as_u64()
+        .map(|value| value as usize)
+        .or_else(|| selected_index(props));
+    let first = if limit == 0 || total <= limit {
+        0
+    } else {
+        rows(props)
+            .position(|row| matches!(row, Row::Option { index, .. } if Some(index) == highlighted))
+            .unwrap_or(0)
+            .saturating_sub(limit / 2)
+            .min(total - limit)
+    };
+    rows(props).skip(first).take(limit)
+}
+
 pub fn selected_index(props: &Value) -> Option<usize> {
     props["selected"]
         .as_u64()
@@ -399,7 +420,9 @@ fn activate_with(
     if new_selected == selected {
         return None;
     }
-    serde_json::from_value(new_props["option_actions"][new_selected?].clone()).ok()
+    let index = new_selected?;
+    super::calendar::change_caption(tree, id, index);
+    serde_json::from_value(new_props["option_actions"][index].clone()).ok()
 }
 
 /// Restore a browser form's default without firing change callbacks.

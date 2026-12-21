@@ -47,14 +47,19 @@ pub mod badge;
 pub mod breadcrumb;
 pub mod button;
 pub mod button_group;
+pub mod calendar;
 pub mod card;
+pub mod carousel;
 pub mod chart;
 pub mod checkbox;
+pub mod code_block;
 pub mod collapsible;
 pub mod combobox;
 pub mod command;
 pub mod context_menu;
 pub mod conversation;
+pub mod data_table;
+pub mod dialog;
 pub mod direction;
 pub mod disclosure;
 pub mod empty;
@@ -100,14 +105,18 @@ pub use alert::*;
 // generic enough to risk a future collision too. Every backend calls
 // these through the fully-qualified `mikui_core::components::
 // alert_dialog::` path.
-pub use alert_dialog::AlertDialog;
+pub use alert_dialog::{AlertDialog, AlertDialogSize};
 pub use aspect_ratio::AspectRatio;
 pub use avatar::*;
 pub use badge::*;
 pub use breadcrumb::*;
 pub use button::*;
 pub use button_group::*;
+pub use calendar::Calendar;
 pub use card::*;
+pub use carousel::Carousel;
+pub use code_block::CodeBlock;
+pub use data_table::DataTableView;
 pub use direction::DirectionProvider;
 // `checkbox`/`toggle` both name their write-back helper `activate`, and
 // `radio_group`/`segmented_select`/`select`/`tabs` all name theirs
@@ -124,6 +133,7 @@ pub use collapsible::*;
 pub use combobox::Combobox;
 pub use command::*;
 pub use conversation::*;
+pub use dialog::{Dialog, DialogWidth};
 // Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
 // share their names with `command`'s own (by design — both are the
 // backend-facing half of the shared `highlighted_button_id` dispatcher,
@@ -285,6 +295,10 @@ impl LoweringRegistry {
         reg.register::<Button>();
         reg.register::<ButtonGroup>();
         reg.register::<Card>();
+        reg.register::<Calendar>();
+        reg.register::<Carousel>();
+        reg.register::<CodeBlock>();
+        reg.register::<DataTableView>();
         reg.register::<ScrollArea>();
         reg.register::<TextField>();
         reg.register::<InputGroup>();
@@ -301,6 +315,7 @@ impl LoweringRegistry {
         reg.register::<Tooltip>();
         reg.register::<ToastViewport>();
         reg.register::<Chart>();
+        reg.register::<chart::ChartTooltip>();
         reg.register::<Checkbox>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();
@@ -319,7 +334,10 @@ impl LoweringRegistry {
         reg.register::<Spinner>();
         reg.register::<Breadcrumb>();
         reg.register::<Avatar>();
+        reg.register::<AvatarGroup>();
         reg.register::<Collapsible>();
+        reg.register::<CollapsibleTrigger>();
+        reg.register::<CollapsibleContent>();
         reg.register::<Accordion>();
         reg.register::<Pagination>();
         reg.register::<InputOtp>();
@@ -327,6 +345,7 @@ impl LoweringRegistry {
         reg.register::<ContextMenu>();
         reg.register::<HoverCard>();
         reg.register::<AlertDialog>();
+        reg.register::<Dialog>();
         reg
     }
 

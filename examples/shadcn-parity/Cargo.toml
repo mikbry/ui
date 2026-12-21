@@ -10,9 +10,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mikui-runtime = { path = "../../crates/runtime", optional = true }
-serde_json = { workspace = true, optional = true }
+serde_json = { workspace = true }
 mikui-core = { path = "../../crates/core" }
+mikui-svg = { path = "../../crates/svg" }
 mikui-web = { path = "../../crates/web" }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["HtmlCanvasElement", "MessageEvent", "Location"] }
@@ -48,11 +48,10 @@ default = []
 # separate `pkg-canvas/` artifact so the DOM pane's own `pkg/` stays
 # wgpu-free. `index.html`'s third pane (`webgpu.html`) loads this one.
 webgpu-canvas = [
-    "dep:mikui-runtime",
-    "dep:serde_json",
     "mikui-web/webgpu",
     "dep:mikui-graphics",
     "mikui-graphics/slug",
+    "mikui-text/opentype-shaping",
     "dep:mikui-text",
     "dep:mikui-vector",
     "dep:wasm-bindgen-futures",
@@ -85,5 +84,8 @@ mikui-layout = { path = "../../crates/layout" }
 # `crates/graphics/tests/conformance_known_gaps.rs` already do.
 mikui-conformance = { path = "../../crates/conformance" }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
 mikui-vector = { path = "../../crates/vector" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+mikui-runtime = { path = "../../crates/runtime" }
+showcase-common = { path = "../showcase-common", default-features = false }

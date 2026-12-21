@@ -179,6 +179,12 @@ impl StyleClass {
         }
     }
 
+    pub fn scrolls_horizontally(&self) -> bool {
+        self.raw
+            .split_whitespace()
+            .any(|token| token == "overflow-x-auto")
+    }
+
     pub fn conversation(&self) -> Option<crate::conversation::ConversationSlot> {
         self.conversation
     }
@@ -350,17 +356,27 @@ pub struct ResolvedStyle {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gap_half: bool,
     pub space_x: Option<u32>,
+    /// A negative space-x utility overlaps adjacent inline children.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space_x_negative: bool,
     pub space_y: Option<u32>,
     /// mb-* / mt-* / mt-N — vertical margin in tailwind half-rem units.
     pub margin_bottom: Option<u32>,
     pub margin_top: Option<u32>,
-    /// p-* / px-* / py-* — padding in tailwind half-rem units.
+    /// Padding in Tailwind quarter-rem units.
     pub padding: Option<u32>,
     pub padding_x: Option<u32>,
     pub padding_y: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding_top: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding_bottom: Option<u32>,
     /// h-* — height: `Some(n)` for h-N, `None` for h-auto (default).
     /// `height_auto = true` distinguishes `h-auto` from "not set".
     pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<u32>,
+
     pub height_auto: bool,
     /// w-* — explicit width in tailwind quarter-rem units (#380), same
     /// scale/convention as `gap-*`/`h-*`. `None` means content-driven
@@ -503,7 +519,9 @@ impl ResolvedStyle {
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
 pub enum TextSize {
+    Xs,
     Sm,
+    Base,
     Xl,
     Xl2,
     Xl4,
@@ -622,6 +640,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
     }
 
     match token {
+        "overflow-x-auto" => {}
         "flex" => out.flex = true,
         "flex-1" => out.flex_grow = true,
         "flex-col" => out.flex_column = true,
@@ -630,11 +649,13 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "container" => out.container = true,
         "mx-auto" => out.mx_auto = true,
         "mt-auto" => out.mt_auto = true,
-        "hidden" => out.hidden = true,
+        "hidden" | "sr-only" => out.hidden = true,
         "shrink-0" => out.shrink_0 = true,
         "h-auto" => out.height_auto = true,
         "max-w-4xl" => out.max_w_4xl = true,
+        "text-xs" => out.text_size = Some(TextSize::Xs),
         "text-sm" => out.text_size = Some(TextSize::Sm),
+        "text-base" => out.text_size = Some(TextSize::Base),
         "text-lg" => out.text_size = Some(TextSize::Lg),
         "text-3xl" => out.text_size = Some(TextSize::Xl3),
         "text-xl" => out.text_size = Some(TextSize::Xl),
@@ -650,7 +671,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "border-b" => out.border_bottom = true,
         "border-t" => out.border_top = true,
         "rounded-lg" => out.rounded_lg = true,
-        "bg-muted" => out.background = Some(ColorRole::Muted),
+        "bg-muted" | "collapsible-highlight-open" => out.background = Some(ColorRole::Muted),
         "bg-muted/50" => out.background = Some(ColorRole::MutedHalf),
         "bg-transparent" => out.background = Some(ColorRole::Transparent),
         // Structural markers consumed by the DOM and terminal projections.
@@ -829,6 +850,12 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
     }
     if let Some(n) = scale_suffix(token, "space-x-") {
         out.space_x = Some(n);
+        out.space_x_negative = false;
+        return true;
+    }
+    if let Some(n) = scale_suffix(token, "-space-x-") {
+        out.space_x = Some(n);
+        out.space_x_negative = true;
         return true;
     }
     if let Some(n) = scale_suffix(token, "space-y-") {
@@ -851,8 +878,20 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
         out.padding_y = Some(n);
         return true;
     }
+    if let Some(n) = scale_suffix(token, "pt-") {
+        out.padding_top = Some(n);
+        return true;
+    }
+    if let Some(n) = scale_suffix(token, "pb-") {
+        out.padding_bottom = Some(n);
+        return true;
+    }
     if let Some(n) = scale_suffix(token, "p-") {
         out.padding = Some(n);
+        return true;
+    }
+    if let Some(n) = scale_suffix(token, "max-h-") {
+        out.max_height = Some(n);
         return true;
     }
     if let Some(n) = scale_suffix(token, "h-") {

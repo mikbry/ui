@@ -41,6 +41,14 @@ pub(crate) struct FallbackState {
 }
 
 impl FallbackState {
+    #[cfg(feature = "opentype-shaping")]
+    pub(crate) fn chain(&self, primary: FontId) -> &[FontId] {
+        self.chains
+            .get(&primary)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn invalidate(&mut self) {
         self.cache
             .get_mut()

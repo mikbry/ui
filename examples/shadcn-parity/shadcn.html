@@ -279,6 +279,12 @@
       }
     });
 
+    const component = params.get('component');
+    const viewer = component ? await import('./viewer-pane.mjs') : null;
+    if (viewer) {
+      viewer.preparePane(component, document.body);
+      document.body.style.visibility = 'hidden';
+    }
     const result = document.querySelector('#result');
     const assert = (ok, message) => { if (!ok) throw new Error(message); };
     try {
@@ -487,9 +493,12 @@
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
+      if (viewer) viewer.isolateReference(component);
       // #276: `?shot=<selector>` isolates one component for a paired screenshot.
       if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'), 'shadcn');
     } catch (error) {
+      document.body.style.visibility = '';
+      result.hidden = false;
       result.textContent = `FAIL: ${error.stack ?? error}`;
       document.documentElement.dataset.smoke = 'fail';
       throw error;

@@ -1,0 +1,9 @@
+[
+  { "id": "demo", "label": "Preview", "height": 112 },
+  { "id": "basic", "label": "Basic", "height": 96 },
+  { "id": "separator", "label": "Custom separator", "height": 96 },
+  { "id": "dropdown", "label": "Dropdown", "height": 96 },
+  { "id": "ellipsis", "label": "Collapsed", "height": 112 },
+  { "id": "link", "label": "Link component", "height": 96 },
+  { "id": "rtl", "label": "RTL", "height": 152 }
+]

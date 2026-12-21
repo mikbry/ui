@@ -11,6 +11,14 @@ use crate::overlay::{place_anchored, Anchor, Side};
 
 use super::{Button, Component, LowerToTree, LoweringRegistry};
 
+mod entry;
+pub use entry::{
+    context_dropdown, point_menu_rect, read_entries, reset_context_checks, select_context_entry,
+    side_from_props, ContextEntry, ContextEntryKind,
+};
+
+pub const RICH_CONTEXT_TRIGGER: &str = "rich_context_menu_trigger";
+
 /// A key [`apply_trigger_key`] applies to a focused `"context_menu_trigger"`
 /// node. Deliberately narrower than [`super::command::CommandKey`] — a
 /// trigger carries no text of its own, so there's nothing for `Insert`/
@@ -39,6 +47,10 @@ pub use crate::headless::MenuListItem as ContextMenuItem;
 pub struct ContextMenu {
     trigger_label: String,
     items: Vec<ContextMenuItem>,
+    rich: Vec<ContextEntry>,
+    surface: Option<(u32, u32, String)>,
+    popup_width: Option<u32>,
+    side: Side,
     class: String,
     retired: mikui_runtime::tree::Retired,
     disabled: bool,
@@ -50,6 +62,10 @@ impl ContextMenu {
         Self {
             trigger_label: trigger_label.into(),
             items: Vec::new(),
+            rich: Vec::new(),
+            surface: None,
+            popup_width: None,
+            side: Side::Right,
             class: String::new(),
             retired: Default::default(),
             disabled: false,
@@ -65,6 +81,27 @@ impl ContextMenu {
     /// Disabled commands keep their construction index but cannot be selected.
     pub fn item_disabled(mut self, label: impl Into<String>) -> Self {
         self.items.push(ContextMenuItem::new(label).disabled());
+        self
+    }
+
+    pub fn entries(mut self, entries: impl IntoIterator<Item = ContextEntry>) -> Self {
+        self.rich.extend(entries);
+        self
+    }
+
+    /// Use a context-menu surface with separate mouse and touch instructions.
+    pub fn surface(mut self, width: u32, height: u32, touch_label: impl Into<String>) -> Self {
+        self.surface = Some((width, height, touch_label.into()));
+        self
+    }
+
+    pub fn popup_width(mut self, width: u32) -> Self {
+        self.popup_width = Some(width.clamp(80, 512));
+        self
+    }
+
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
         self
     }
 
@@ -109,6 +146,45 @@ impl LowerToTree for ContextMenu {
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
 
+        if !self.rich.is_empty() {
+            let side = match self.side {
+                Side::Top => "top",
+                Side::Right => "right",
+                Side::Bottom => "bottom",
+                Side::Left => "left",
+            };
+            let (width, height, touch) =
+                self.surface
+                    .take()
+                    .unwrap_or((304, 171, trigger_label.clone()));
+            let mut props = json!({
+                "label": trigger_label, "touch_label": touch, "disabled": disabled,
+                "entries": entry::write_entries(&self.rich), "side": side, "popup_width": self.popup_width,
+                "width": width, "height": height,
+                "a11y": {"role": "button", "name": trigger_label, "focusable": !disabled, "disabled": disabled},
+            });
+            let id = tree.push_custom(
+                wrapper_id,
+                RICH_CONTEXT_TRIGGER,
+                props.clone(),
+                "rich-context-menu-trigger shrink-0",
+            )?;
+            if let Some(handler) = on_select {
+                let actions: Vec<_> = (0..self.rich.len())
+                    .map(|index| {
+                        let handler = handler.clone();
+                        tree.register_node_action(id, move |ctx| {
+                            handler(index);
+                            ctx.mark_dirty();
+                        })
+                    })
+                    .collect();
+                props["actions"] = json!(actions);
+                tree.set_custom_props(id, &props);
+            }
+            return Ok(wrapper_id);
+        }
+
         let trigger_props = json!({
             "label": trigger_label,
             "open": false,
@@ -132,6 +208,17 @@ impl LowerToTree for ContextMenu {
 
         Ok(wrapper_id)
     }
+}
+
+/// Action registered for the chosen command's top-level entry.
+pub fn rich_action(tree: &AppTree, trigger: NodeId, index: usize) -> Option<ActionId> {
+    let NodeKind::Custom { type_name, props } = &tree.get(trigger)?.kind else {
+        return None;
+    };
+    if type_name != RICH_CONTEXT_TRIGGER || props["disabled"] == true {
+        return None;
+    }
+    serde_json::from_value(props["actions"][index].clone()).ok()
 }
 
 struct TriggerState {

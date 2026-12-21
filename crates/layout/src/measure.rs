@@ -95,6 +95,16 @@ pub trait LeafMeasure {
         max_width_px: Option<f32>,
     ) -> Measured;
 
+    /// Measure a Button with its optional size and inline adornments.
+    fn measure_button_node(
+        &self,
+        button: &mikui_runtime::ButtonProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.measure_button(&button.label, button.variant, style, max_width_px)
+    }
+
     /// Measure a `TextField` node (#312). Unlike [`Self::measure_button`],
     /// a text field's width is normally container-driven (it stretches to
     /// fill its row, like a real `<input>`), not content-driven — callers

@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { collectSources } from './build-viewer-sources.mjs';
+import { readCatalogue } from './generate-viewer-catalogue.mjs';
+import { documented, documentationLinks, paneUrls, viewerState } from './viewer.mjs';
+
+const readJson = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+const entries = readJson('./viewer-catalogue.json');
+const ids = entries.map(({ id }) => id);
+
+test('sidebar follows the alphabetical Base UI index, with Button Group inside Button', () => {
+  const labels = entries.map(({ label }) => label);
+  assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b, 'en')));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, 65);
+  assert.equal(ids[0], 'accordion');
+  assert.equal(ids.at(-1), 'typography');
+  assert.equal(ids.includes('button-group'), false);
+  assert.ok(readJson('./viewer-button-rows.json').some(row => row.id === 'button-group'));
+  assert.ok(['attachment', 'bubble', 'marker', 'message'].every(id => ids.includes(id)));
+});
+
+test('docs refresh deduplicates navigation links and preserves acronyms and separate controls', () => {
+  const links = [...ids, 'button-group', 'button'].reverse()
+    .map(id => `<a href="/docs/components/base/${id}">${id}</a>`).join('');
+  assert.deepEqual(readCatalogue(links), entries);
+  assert.equal(entries.find(entry => entry.id === 'input-otp').label, 'Input OTP');
+  assert.throws(() => readCatalogue(''), /Base UI index/);
+});
+
+test('every selection and theme targets the same component in three live panes', () => {
+  for (const component of ids) {
+    for (const theme of ['light', 'dark']) {
+      const params = new URLSearchParams({ component, theme, viewport: 'narrow' });
+      const state = viewerState(params, ids);
+      assert.deepEqual(state, { component, theme, viewport: 'narrow' });
+      const [dom, reference, webgpu] = paneUrls(state).map(url => new URL(url, 'https://parity.invalid/'));
+      assert.equal(dom.pathname, '/mikui.html');
+      const liveReference = [...documented, 'select', 'table'].includes(component);
+      assert.equal(reference.pathname, liveReference ? '/viewer-reference/index.html' : '/shadcn.html');
+      assert.equal(webgpu.pathname, '/webgpu.html');
+      for (const pane of [dom, reference, webgpu]) {
+        assert.deepEqual(Object.fromEntries(pane.searchParams), { component, theme });
+      }
+    }
+    for (const [, url] of documentationLinks(component)) {
+      assert.equal(new URL(url).origin, 'https://ui.shadcn.com');
+    }
+  }
+  assert.equal(viewerState(new URLSearchParams('component=button-group'), ids).component, 'button');
+  assert.equal(viewerState(new URLSearchParams('component=conversation'), ids).component, 'message');
+});
+
+test('unrecognised URL settings fall back to Button in light desktop mode', () => {
+  assert.deepEqual(viewerState(new URLSearchParams('component=invalid&theme=invalid&viewport=invalid'), ids), {
+    component: 'button', theme: 'light', viewport: 'desktop',
+  });
+});
+
+test('Button rows are unique and have room for the shared title inset', () => {
+  const rows = readJson('./viewer-button-rows.json');
+  assert.equal(rows.length, 15);
+  assert.equal(new Set(rows.map(({ id }) => id)).size, rows.length);
+  assert.equal(rows.reduce((height, row) => height + row.height, 0), 1760);
+  assert.ok(rows.every(({ label, height }) => label.length > 0 && height >= 100));
+});
+
+test('source excerpts are exact slices of the build inputs, including each Button row', () => {
+  const { examples, sources } = collectSources();
+  const inputs = new Map();
+  for (const { path, line, code } of Object.values(sources)) {
+    if (!inputs.has(path)) inputs.set(path, readFileSync(new URL('../../' + path, import.meta.url), 'utf8').split('\n'));
+    assert.equal(inputs.get(path).slice(line - 1, line - 1 + code.split('\n').length).join('\n'), code);
+    assert.ok(code.trim().length);
+  }
+  for (const { id } of readJson('./viewer-button-rows.json')) {
+    const { rust, ref } = examples['button/' + id];
+    const call = sources[rust.Example].code;
+    assert.ok(call.includes('"' + id + '"'));
+    assert.equal(call.match(/\.child\(row\(/g).length, 1);
+    assert.ok(sources[ref.Example].path.includes('viewer-reference/examples/button-'));
+    assert.ok(sources[ref.Example].code.includes(id === 'as-link' ? 'buttonVariants(' : '<Button'));
+    for (const label of ['DOM styles', 'DOM renderer', 'WebGPU renderer', 'Size metrics']) {
+      assert.ok(sources[rust[label]].path.startsWith('crates/'));
+    }
+  }
+  for (const component of documented) {
+    for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
+      const row = examples[component + '/' + id];
+      assert.ok(row, component + '/' + id);
+      assert.ok(sources[row.rust.Example].code.length);
+      assert.ok(sources[row.ref.Example].code.length);
+    }
+  }
+  for (const [id, { rust, ref }] of Object.entries(examples)) {
+    if (!id.includes('/')) assert.ok(sources[rust.Example].code.includes('"' + id + '" =>'));
+    for (const key of [...Object.values(rust), ...Object.values(ref)]) assert.ok(sources[key], key);
+  }
+});
+
+test('the interactive Mik/ui viewer has no capture styles or Button-specific CSS', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  assert.doesNotMatch(read('./src/viewer.rs'), /\(true\b|parity-/);
+  assert.doesNotMatch(read('./viewer-layout.css'), /button|\.btn|data-slot|color:|radius:|!important/i);
+  assert.doesNotMatch(read('../../crates/web/styles.css'), /button-(?:demo|sample)-/);
+  assert.doesNotMatch(read('../../crates/graphics/src/walker.rs'), /button-(?:demo|sample)-/);
+});
+
+test('documented pages cover the pinned upstream examples in their original order', () => {
+  const { pages } = readJson('./viewer-examples.json');
+  assert.deepEqual(Object.keys(pages), ids);
+  const { sources, examples } = collectSources();
+  for (const component of documented) {
+    const rows = readJson(`./viewer-${component}-rows.json`);
+    const used = rows.map(row => {
+      const path = sources[examples[component + '/' + row.id].ref.Example].path;
+      return path.split('/').pop().replace(/\.tsx$/, '');
+    });
+    assert.deepEqual(used, pages[component], component);
+  }
+});

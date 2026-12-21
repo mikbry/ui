@@ -1,6 +1,7 @@
 pub mod accordion;
 pub mod button;
 pub mod calendar;
+mod calendar_month;
 pub mod carousel;
 pub mod chart;
 pub mod checkbox;
@@ -36,6 +37,7 @@ pub mod traits;
 pub use accordion::*;
 pub use button::*;
 pub use calendar::*;
+pub use calendar_month::CalendarLocale;
 pub use carousel::*;
 pub use chart::*;
 pub use checkbox::*;

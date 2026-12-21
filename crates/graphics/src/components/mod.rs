@@ -67,8 +67,10 @@
 //! [shadcn/ui]: https://ui.shadcn.com/
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
+pub(crate) mod accordion;
 mod alert;
 mod badge;
+pub(crate) mod badge_nova;
 mod breadcrumb;
 mod button;
 mod calendar;
@@ -82,6 +84,7 @@ mod dialog;
 pub(crate) mod kbd;
 pub(crate) mod toggle_group;
 pub(crate) use dialog::backdrop as dialog_backdrop;
+mod dropdown_panel;
 mod image;
 mod info_list;
 mod input_otp;
@@ -91,6 +94,8 @@ pub(crate) mod navigation_menu;
 // reason to exist on `wasm32` — `mikui-web`'s own overlay-sync glue is a
 // separate module, not this one).
 pub(crate) mod chart;
+#[cfg(any(native_shell, target_arch = "wasm32"))]
+pub(crate) mod combobox;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlay_binding;
 mod panel;
@@ -122,6 +127,7 @@ mod toast;
 mod toggle;
 mod tooltip;
 
+pub(crate) use alert::paint_alert_container;
 pub use alert::{alert, AlertVariant};
 pub use badge::badge;
 pub use breadcrumb::breadcrumb;
@@ -166,13 +172,19 @@ pub use button::BlendSpace;
 pub(crate) use button::{emit_focus_ring, emit_focus_ring_with_radii, emit_inset_focus_ring};
 pub(crate) use button::{FOCUS_RING_HALO_ALPHA, FOCUS_RING_HALO_WIDTH_PX};
 pub use card::card;
+#[cfg(feature = "slug")]
+pub use checkbox::checkbox_check_mark;
 pub use checkbox::{checkbox, CheckboxRegions};
+pub(crate) use checkbox::{
+    field_checkbox, field_hit as checkbox_field_hit, field_option as checkbox_field_option,
+};
 pub use chip_group::chip_group;
 pub use collection::{
     collection_card, collection_grid, CollectionCard, CollectionCardState, CollectionGridLayout,
 };
 pub use counter_chip::{counter_chip, CounterChipRegions};
 pub use dialog::{dialog, titled_dialog};
+pub use dropdown_panel::{dropdown_panel, dropdown_panel_size, DropdownPanelRow};
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
 #[cfg(native_shell)]

@@ -1913,8 +1913,8 @@ fn walk_children(
                 let index = selectables.len();
                 selectables.push(Selectable::TextField(ConsoleTextField {
                     node: *child_id,
-                    value: f.value.clone(),
-                    caret: f.caret,
+                    value: f.display_value().into_owned(),
+                    caret: f.display_offset(f.caret),
                     placeholder: f.placeholder.clone(),
                     disabled: f.disabled,
                     invalid: f.invalid,
@@ -3431,7 +3431,7 @@ fn cell_display_text(
             if f.value.is_empty() {
                 f.placeholder.clone()
             } else {
-                f.value.clone()
+                f.display_value().into_owned()
             }
         }
         NodeKind::Custom { type_name, props } => {

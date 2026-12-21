@@ -3,10 +3,18 @@
 <meta charset="utf-8">
 <title>Mik/ui — Card, Button, Input &amp; Scroll Area</title>
 <link rel="stylesheet" href="./tokens.css">
-<link rel="stylesheet" href="./mikui.css">
+<script>
+  // The original capture fixture uses hand-matched CSS. Never load it
+  // in the interactive viewer, including during initial layout.
+  const sheet = document.createElement('link');
+  sheet.rel = 'stylesheet';
+  sheet.href = new URLSearchParams(location.search).get('component')
+    ? './dist/viewer-layout.css' : './mikui.css';
+  document.head.append(sheet);
+</script>
 <style>
   /* Page chrome only — not part of the parity fixture. */
-  body { padding: 24px; }
+  html:not([data-component]) body { padding: 24px; }
 </style>
 <body>
   <div id="app"></div>
@@ -46,10 +54,28 @@
 
     const result = document.querySelector('#result');
     const assert = (ok, message) => { if (!ok) throw new Error(message); };
-    try {
+    async function mount() {
+      const component = params.get('component');
+      if (component) {
+        const { prepareMikui } = await import('./viewer-pane.mjs');
+        setTheme(params.get('theme'));
+        if (!prepareMikui(component)) return;
+      }
       const { default: init } = await import('./pkg/shadcn_parity.js');
       await init();
       setTheme(params.get('theme'));
+      if (component) {
+        for (const row of document.querySelectorAll('.sample-row')) {
+          const key = [...row.classList].find(name => name.startsWith('sample-id-'));
+          row.dataset.example = key.slice('sample-id-'.length);
+        }
+        for (const row of document.querySelectorAll('.button-sample-row')) {
+          const key = [...row.classList].find(name => name.startsWith('button-sample-') && name !== 'button-sample-row');
+          row.dataset.example = key.slice('button-sample-'.length);
+        }
+        document.documentElement.dataset.smoke = 'pass';
+        return;
+      }
       const computedMode = params.get('computed') === '1';
       const parityTargets = computedMode ? await import('./parity-targets.mjs') : null;
 
@@ -155,7 +181,11 @@
       document.documentElement.dataset.smoke = 'pass';
       // #276: `?shot=<selector>` isolates one component for a paired screenshot.
       if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'), 'mikui');
+    }
+    try {
+      await mount();
     } catch (error) {
+      result.hidden = false;
       result.textContent = `FAIL: ${error.stack ?? error}`;
       document.documentElement.dataset.smoke = 'fail';
       throw error;

@@ -55,7 +55,7 @@ fn control(
     slot: Slot,
     mut button: Button,
 ) -> Lowered {
-    if button.on_press_handler().is_none() {
+    if button.on_press_handler().is_none() && !button.has_href() {
         button = button.disabled(true);
     }
     let id = button.lower_to_tree(tree, parent, registry)?;
@@ -127,7 +127,7 @@ macro_rules! container {
 
 container!(BubbleGroup, "flex flex-col gap-2");
 container!(MessageGroup, "flex flex-col gap-2");
-container!(AttachmentGroup, "flex gap-3");
+container!(AttachmentGroup, "flex gap-3 py-1");
 
 /// A message keeps the avatar first in reading order on either side.
 #[derive(Default)]
@@ -218,14 +218,22 @@ impl LowerToTree for Message {
     }
 }
 
-/// A plain-text bubble, optionally with a reaction badge.
+/// A chat bubble with text or composed content and an optional reaction.
 #[derive(Default)]
 pub struct Bubble {
     content: String,
+    child: Option<Box<dyn Component>>,
+    button: Option<Button>,
     variant: BubbleVariant,
     align: MessageAlign,
-    reactions: Option<(String, ReactionSide, MessageAlign)>,
+    reactions: Option<(BubbleReaction, ReactionSide, MessageAlign)>,
     class: String,
+    rhea: bool,
+}
+
+enum BubbleReaction {
+    Text(String),
+    Content(Box<dyn Component>),
 }
 
 impl Bubble {
@@ -234,6 +242,23 @@ impl Bubble {
             content: content.into(),
             ..Self::default()
         }
+    }
+    /// Use the Rhea bubble recipe.
+    pub fn rhea(mut self) -> Self {
+        self.rhea = true;
+        self
+    }
+    /// Replace the plain message with rich text or arbitrary components.
+    pub fn content(mut self, child: impl Component + 'static) -> Self {
+        self.child = Some(Box::new(child));
+        self.button = None;
+        self
+    }
+    /// Make the entire message an ordinary, actionable button.
+    pub fn content_button(mut self, button: Button) -> Self {
+        self.button = Some(button);
+        self.child = None;
+        self
     }
     pub fn variant(mut self, variant: BubbleVariant) -> Self {
         self.variant = variant;
@@ -252,7 +277,17 @@ impl Bubble {
         side: ReactionSide,
         align: MessageAlign,
     ) -> Self {
-        self.reactions = Some((text.into(), side, align));
+        self.reactions = Some((BubbleReaction::Text(text.into()), side, align));
+        self
+    }
+    /// Anchor an interactive reaction, such as a button or a popover.
+    pub fn reaction_content(
+        mut self,
+        component: impl Component + 'static,
+        side: ReactionSide,
+        align: MessageAlign,
+    ) -> Self {
+        self.reactions = Some((BubbleReaction::Content(Box::new(component)), side, align));
         self
     }
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -267,36 +302,58 @@ impl LowerToTree for Bubble {
         &mut self,
         tree: &mut AppTree,
         parent: NodeId,
-        _: &LoweringRegistry,
+        registry: &LoweringRegistry,
     ) -> Lowered {
+        let recipe = if self.rhea { "bubble-rhea" } else { "" };
         let root = view(
             tree,
             parent,
             Slot::Bubble(self.variant, self.align),
-            &format!("flex flex-col gap-1 {}", self.class),
+            &format!("flex flex-col gap-1 {recipe} {}", self.class),
         );
+        let result = self.lower_contents(tree, root, registry);
+        if result.is_err() {
+            tree.remove_node(root);
+        }
+        result.map(|()| root)
+    }
+}
+
+impl Bubble {
+    fn lower_contents(
+        &mut self,
+        tree: &mut AppTree,
+        root: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<(), ClassParseError> {
+        let slot = Slot::BubbleContent(self.variant);
         let classes = if self.variant == BubbleVariant::Ghost {
             "text-sm"
+        } else if self.rhea {
+            "text-sm px-3 py-2 bubble-rhea-content"
         } else {
             "text-sm px-3 py-2"
         };
-        text(
-            tree,
-            root,
-            Slot::BubbleContent(self.variant),
-            std::mem::take(&mut self.content),
-            classes,
-        );
-        if let Some((label, side, align)) = self.reactions.take() {
-            text(
-                tree,
-                root,
-                Slot::BubbleReactions(side, align),
-                label,
-                "text-sm px-2",
-            );
+        if let Some(button) = self.button.take() {
+            let class = format!("{} {classes} bubble-content-button", button.class_name());
+            control(tree, root, registry, slot, button.class(class))?;
+        } else if let Some(child) = self.child.take() {
+            let body = view(tree, root, slot, &format!("flex flex-col {classes}"));
+            registry.lower_boxed(child, tree, body)?;
+        } else {
+            text(tree, root, slot, std::mem::take(&mut self.content), classes);
         }
-        Ok(root)
+        if let Some((reaction, side, align)) = self.reactions.take() {
+            let slot = Slot::BubbleReactions(side, align);
+            match reaction {
+                BubbleReaction::Text(label) => text(tree, root, slot, label, "text-sm px-2"),
+                BubbleReaction::Content(component) => {
+                    let badge = view(tree, root, slot, "flex flex-col bubble-reaction-content");
+                    registry.lower_boxed(component, tree, badge)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -372,6 +429,7 @@ impl LowerToTree for Marker {
 enum Media {
     Icon(Icon),
     Image(Image),
+    Component(Box<dyn Component>),
 }
 
 /// Caller-supplied file metadata. State is purely presentational. A trigger
@@ -387,6 +445,7 @@ pub struct Attachment {
     trigger: Option<Button>,
     actions: Vec<Button>,
     class: String,
+    retired: Retired,
 }
 
 impl Attachment {
@@ -421,14 +480,19 @@ impl Attachment {
         self.media = Some(Media::Image(image.fit(ImageFit::Cover)));
         self
     }
+    /// Show a component such as a Spinner in the media tile.
+    pub fn media(mut self, media: impl Component + 'static) -> Self {
+        self.media = Some(Media::Component(Box::new(media)));
+        self
+    }
     /// The primary control covers the file on DOM. Omit an unnamed control.
     pub fn trigger(mut self, button: Button) -> Self {
-        self.trigger = (!button.content().trim().is_empty()).then_some(button);
+        self.trigger = button.has_name().then_some(button);
         self
     }
     /// Add a separately focusable secondary control in declaration order.
     pub fn action(mut self, button: Button) -> Self {
-        if !button.content().trim().is_empty() {
+        if button.has_name() {
             self.actions.push(button);
         }
         self
@@ -485,15 +549,23 @@ impl LowerToTree for Attachment {
                     let id = image.lower_to_tree(tree, root, registry)?;
                     slot_node(tree, id, Slot::AttachmentMedia { image: true });
                 }
+                Media::Component(component) => {
+                    let tile = view(tree, root, Slot::AttachmentMedia { image: false }, "");
+                    registry.lower_boxed(component, &mut self.retired.scope(tree), tile)?;
+                }
             }
         }
-        let body = view(tree, root, Slot::AttachmentContent, "flex flex-col");
+        let body = view(tree, root, Slot::AttachmentContent, "flex flex-1 flex-col");
         text(
             tree,
             body,
             Slot::AttachmentTitle,
             std::mem::take(&mut self.title),
-            "font-medium text-sm",
+            if self.size == AttachmentSize::Default {
+                "font-medium text-sm"
+            } else {
+                "font-medium text-xs"
+            },
         );
         if let Some(description) = self.description.take() {
             text(
@@ -501,7 +573,7 @@ impl LowerToTree for Attachment {
                 body,
                 Slot::AttachmentDescription,
                 description,
-                "text-muted-foreground",
+                "text-xs text-muted-foreground",
             );
         }
         if let Some(trigger) = self.trigger.take() {
@@ -689,6 +761,43 @@ mod tests {
         assert_eq!(buttons.len(), 1);
         let semantics = access_semantics(buttons[0]);
         assert!(semantics.disabled && !semantics.focusable);
+    }
+
+    #[test]
+    fn attachment_composes_media_and_retains_native_link_and_named_action() {
+        let app = Mikui::new().child(
+            Attachment::new("notes")
+                .media(crate::components::Spinner::new())
+                .trigger(Button::new("Open notes").link_in_new_tab("/notes"))
+                .action(
+                    Button::new("")
+                        .accessible_name("Remove notes")
+                        .on_press(|| {}),
+                ),
+        );
+        let tree = app.tree();
+        let by_slot = |slot| {
+            tree.nodes()
+                .find(|node| node.class.conversation() == Some(slot))
+                .unwrap()
+        };
+        let trigger = by_slot(Slot::AttachmentTrigger);
+        let semantics = access_semantics(trigger);
+        assert!(semantics.focusable && !semantics.disabled);
+        let NodeKind::Button(props) = &trigger.kind else {
+            panic!("attachment trigger should lower to a Button");
+        };
+        assert_eq!(
+            props.details.as_ref().unwrap().href.as_deref(),
+            Some("/notes")
+        );
+        assert!(props.details.as_ref().unwrap().link_new_tab);
+        assert!(props.on_press.is_none());
+        let action = access_semantics(by_slot(Slot::AttachmentAction));
+        assert_eq!(action.name.as_deref(), Some("Remove notes"));
+        assert!(action.focusable);
+        let media = by_slot(Slot::AttachmentMedia { image: false });
+        assert!(!media.children.is_empty());
     }
 
     #[test]

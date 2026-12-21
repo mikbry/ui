@@ -3,7 +3,76 @@ use std::rc::Rc;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId};
 use serde_json::json;
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{
+    Button, ButtonSize, Component, Icon, IconColor, LowerToTree, LoweringRegistry, Text, View,
+};
+use mikui_runtime::{ButtonVariant, ColorRole};
+
+/// A composed navigation trail. Links use native navigation, and a menu
+/// trigger stays a normal Button with its own keyboard and pointer behavior.
+pub struct BreadcrumbList(View);
+
+impl BreadcrumbList {
+    pub fn link(self, label: impl Into<String>, href: impl Into<String>) -> Self {
+        self.control(
+            Button::new(label)
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Inline)
+                .link(href),
+        )
+    }
+
+    /// Insert a menu trigger or another interactive item.
+    pub fn control(self, button: Button) -> Self {
+        Self(
+            self.0.child(
+                View::new()
+                    .class("breadcrumb-item flex items-center")
+                    .child(button),
+            ),
+        )
+    }
+
+    pub fn separator(self, icon: Icon) -> Self {
+        Self(
+            self.0.child(
+                View::new()
+                    .class("breadcrumb-separator flex items-center")
+                    .child(
+                        icon.size(14)
+                            .color(IconColor::Role(ColorRole::MutedForeground)),
+                    ),
+            ),
+        )
+    }
+
+    pub fn ellipsis(self, icon: Icon) -> Self {
+        Self(
+            self.0.child(
+                View::new()
+                    .class("breadcrumb-ellipsis flex items-center justify-center w-5 h-5")
+                    .child(
+                        icon.size(16)
+                            .color(IconColor::Role(ColorRole::MutedForeground)),
+                    ),
+            ),
+        )
+    }
+
+    /// Finish the trail with the current page. It never has a click target.
+    pub fn page(self, label: impl Into<String>) -> View {
+        let page = View::new()
+            .class("breadcrumb-item flex items-center")
+            .child(
+                View::new()
+                    .class("breadcrumb-page")
+                    .child(Text::new(label).class("text-sm")),
+            );
+        View::new()
+            .class("breadcrumb-nav")
+            .child(self.0.child(page))
+    }
+}
 
 /// Cross-platform `Breadcrumb` (#582) — a trail of items with the last one
 /// marked as the current page (shadcn's `breadcrumb.tsx`: every item but
@@ -22,6 +91,11 @@ pub struct Breadcrumb {
 }
 
 impl Breadcrumb {
+    /// Build a trail with arbitrary separators, controls and linked items.
+    pub fn list() -> BreadcrumbList {
+        BreadcrumbList(View::new().class("breadcrumb-trail flex flex-wrap items-center gap-1"))
+    }
+
     pub fn new() -> Self {
         Self {
             items: Vec::new(),

@@ -1,0 +1,234 @@
+import { codeInspector } from './viewer-source.mjs';
+
+const baseDocs = 'https://ui.shadcn.com/docs/components/base/';
+export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction'];
+const baseReferenceComponents = new Set([...documented, 'select', 'table']);
+export function documentationLinks(id) {
+  return [['shadcn/ui docs', `${baseDocs}${id}`]];
+}
+
+export function viewerState(params, ids) {
+  const id = params.get('component');
+  const requested = id === 'conversation' ? 'message' : id === 'button-group' ? 'button' : id;
+  return {
+    component: ids.includes(requested) ? requested : 'button',
+    theme: params.get('theme') === 'dark' ? 'dark' : 'light',
+    viewport: params.get('viewport') === 'narrow' ? 'narrow' : 'desktop',
+  };
+}
+
+export function paneUrls({ component, theme }) {
+  const params = new URLSearchParams({ component, theme });
+  const reference = baseReferenceComponents.has(component) ? 'viewer-reference/index.html' : 'shadcn.html';
+  return [`./mikui.html?${params}`, `./${reference}?${params}`, `./webgpu.html?${params}`];
+}
+
+async function fetchJson(file) {
+  const response = await fetch(new URL(file, import.meta.url));
+  if (!response.ok) throw new Error(`Could not load ${file} (${response.status}).`);
+  return response.json();
+}
+
+function mountViewer(entries, sections, sources) {
+  const codeButton = codeInspector(sources);
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const ids = [...byId.keys()];
+  const stateFromLocation = () => viewerState(new URLSearchParams(location.search), ids);
+  const pageUrl = next => `?${new URLSearchParams(next)}`;
+  let state = stateFromLocation();
+
+  const nav = document.querySelector('.catalogue-entries');
+  const docs = document.querySelector('.documentation');
+  const scrollport = document.querySelector('.comparison-scroll');
+  const board = document.querySelector('.comparison-board');
+  const rowHeadings = document.querySelector('.row-headings');
+  const frames = Array.from(board.querySelectorAll('iframe'));
+
+  const sizes = new Map();
+  const cleanup = new Map();
+  const links = [];
+
+  for (const entry of entries) {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.textContent = entry.label;
+    link.dataset.component = entry.id;
+    links.push(link);
+    item.append(link);
+    nav.append(item);
+  }
+
+  function renderControls() {
+    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+    document.documentElement.dataset.viewport = state.viewport;
+    for (const name of ['theme', 'viewport']) {
+      for (const control of document.querySelectorAll(`button[data-${name}]`)) {
+        control.setAttribute('aria-pressed', String(control.dataset[name] === state[name]));
+      }
+    }
+    for (const link of links) {
+      const component = link.dataset.component;
+      const selected = component === state.component;
+      link.href = pageUrl({ ...state, component });
+      if (selected) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+      link.tabIndex = selected ? 0 : -1;
+    }
+  }
+
+  function renderDetails() {
+    const { component } = state;
+    document.querySelector('#component-title').textContent = byId.get(component).label;
+    docs.replaceChildren(...documentationLinks(component).map(([label, url]) => {
+      const link = document.createElement('a');
+      link.textContent = label;
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      return link;
+    }));
+    const code = codeButton(component, byId.get(component).label);
+    if (code) docs.prepend(code);
+    rowHeadings.replaceChildren(...(sections[component] ?? []).map(row => {
+      const heading = document.createElement('h4');
+      const label = document.createElement('span');
+      heading.dataset.example = row.id;
+      heading.style.setProperty('--row-height', `${row.height}px`);
+      label.textContent = row.label;
+      label.append(codeButton(component + '/' + row.id, byId.get(component).label + ' · ' + row.label));
+      heading.append(label);
+      return heading;
+    }));
+  }
+
+  function updateHeight() {
+    const rows = sections[state.component];
+    const height = rows ? rows.reduce((total, row) => total + row.height, 0) : Math.max(240, ...sizes.values());
+    board.style.setProperty('--pane-height', `${height}px`);
+  }
+
+  function observeContent(frame) {
+    const page = frame.contentDocument;
+    if (!page?.documentElement) return;
+    let content;
+    let layout;
+    let intrinsic;
+    const observeRoot = () => {
+      const current = page.querySelector('[data-viewer-content]');
+      if (!current || current === content) return;
+      content = current;
+      layout?.disconnect();
+      intrinsic?.disconnect();
+      const resize = () => {
+        const box = content.getBoundingClientRect();
+        const measured = Number(content.dataset.contentHeight) || box.height;
+        sizes.set(frame.id, Math.ceil(box.top + page.defaultView.scrollY + measured));
+        updateHeight();
+      };
+      layout = new ResizeObserver(resize);
+      intrinsic = new MutationObserver(resize);
+      layout.observe(content);
+      intrinsic.observe(content, { attributes: true, attributeFilter: ['data-content-height'] });
+      resize();
+    };
+    const mount = new MutationObserver(observeRoot);
+    mount.observe(page.documentElement, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ['data-viewer-content'],
+    });
+    cleanup.set(frame.id, () => {
+      mount.disconnect();
+      layout?.disconnect();
+      intrinsic?.disconnect();
+    });
+    observeRoot();
+  }
+
+  function renderPanes() {
+    const urls = paneUrls(state);
+    const componentLabel = byId.get(state.component).label;
+    sizes.clear();
+    updateHeight();
+    for (const [index, previous] of frames.entries()) {
+      // A fresh frame discards the previous document immediately. Slow mounts
+      // from earlier selections cannot reappear while switching components.
+      cleanup.get(previous.id)?.();
+      cleanup.delete(previous.id);
+      const frame = document.createElement('iframe');
+      frame.id = previous.id;
+      frame.title = `${previous.closest('.frame-cell').dataset.renderer} · ${componentLabel}`;
+      frame.dataset.loading = 'true';
+      frame.addEventListener('load', () => {
+        if (!frame.isConnected) return;
+        delete frame.dataset.loading;
+        if (!sections[state.component]) observeContent(frame);
+      }, { once: true });
+      frame.src = urls[index];
+      previous.replaceWith(frame);
+      frames[index] = frame;
+    }
+  }
+
+  function apply(next, mode) {
+    const selectionChanged = state.component !== next.component;
+    const themeChanged = state.theme !== next.theme;
+    state = next;
+    if (mode === 'push') history.pushState(null, '', pageUrl(state));
+    if (mode === 'replace') history.replaceState(null, '', pageUrl(state));
+    renderControls();
+    if (selectionChanged) {
+      renderDetails();
+      scrollport.scrollTop = 0;
+      nav.querySelector('[aria-current="page"]').scrollIntoView({ block: 'nearest' });
+    }
+    if (selectionChanged || themeChanged) renderPanes();
+  }
+
+  nav.addEventListener('click', event => {
+    const link = event.target.closest('a[data-component]');
+    if (!link || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    if (state.component !== link.dataset.component) apply({ ...state, component: link.dataset.component }, 'push');
+  });
+  nav.addEventListener('keydown', event => {
+    const index = links.indexOf(event.target);
+    if (index < 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const destinations = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: links.length - 1 };
+    if (!Object.hasOwn(destinations, event.key)) return;
+    event.preventDefault();
+    const next = links[Math.min(links.length - 1, Math.max(0, destinations[event.key]))];
+    for (const link of links) link.tabIndex = link === next ? 0 : -1;
+    next.focus();
+  });
+  document.querySelector('.settings').addEventListener('click', event => {
+    const { theme, viewport } = event.target.dataset;
+    if (theme && state.theme !== theme) apply({ ...state, theme }, 'replace');
+    if (viewport && state.viewport !== viewport) apply({ ...state, viewport }, 'replace');
+  });
+  window.addEventListener('popstate', () => apply(stateFromLocation()));
+
+  renderControls();
+  renderDetails();
+  renderPanes();
+  if (new URLSearchParams(location.search).get('component') === 'button-group') {
+    rowHeadings.querySelector('[data-example="button-group"]').scrollIntoView({ block: 'center' });
+  }
+  nav.querySelector('[aria-current="page"]').scrollIntoView({ block: 'nearest' });
+}
+
+if (typeof document !== 'undefined') {
+  try {
+    const [entries, sections, sources] = await Promise.all([
+      fetchJson('./viewer-catalogue.json'),
+      Promise.all(documented.map(async id => [id, await fetchJson(`./viewer-${id}-rows.json`)])).then(Object.fromEntries),
+      fetchJson('./dist/viewer-sources.json'),
+    ]);
+    mountViewer(entries, sections, sources);
+    document.documentElement.dataset.smoke = 'pass';
+  } catch (error) {
+    document.documentElement.dataset.smoke = 'fail';
+    document.querySelector('.comparison-scroll').hidden = true;
+    const message = document.querySelector('.viewer-error');
+    message.textContent = error.message;
+    message.hidden = false;
+  }
+}

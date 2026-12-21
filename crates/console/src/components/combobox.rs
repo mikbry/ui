@@ -42,6 +42,7 @@ impl ConsoleCombobox {
             placeholder,
             empty_message,
             disabled,
+            ..
         } = Snapshot::from_props(props)?;
         let open = model.is_open() && !disabled;
         let mut results = Vec::new();

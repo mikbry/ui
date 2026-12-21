@@ -298,6 +298,238 @@ impl LayoutResult {
         self.order[index + 1..].rotate_left(start - index - 1);
     }
 
+    /// Place a modal Alert Dialog out of flow, retaining its real title,
+    /// description and control geometry for paint and input. Returns panel
+    /// bounds and the footer's top edge in scene coordinates.
+    pub fn insert_alert_dialog(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        panel: NodeId,
+        visible: Rect,
+    ) -> Option<(Rect, f32)> {
+        let panel_node = tree.get(panel)?;
+        let [title, description, cancel, action, extra @ ..] = panel_node.children.as_slice()
+        else {
+            return None;
+        };
+        let small = panel_node
+            .class
+            .raw()
+            .split_whitespace()
+            .any(|token| token == "alert-dialog-panel-sm");
+        let wide = !small && viewport_width >= 640.0;
+        let width = visible.size.width.min(if wide { 384.0 } else { 320.0 });
+        let inset = 16.0;
+        let inner = (width - 2.0 * inset).max(0.0);
+        let measure_node =
+            |id, width| layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
+        let title_node = measure_node(*title, inner);
+        let description_node = measure_node(*description, inner);
+        let mut y = inset;
+        let mut children = Vec::new();
+        for &id in extra {
+            let node = tree.get(id)?;
+            if node
+                .class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "alert-dialog-media")
+            {
+                let icon = measure_node(id, 40.0);
+                children.push((id, Point::new((width - icon.size.width) * 0.5, y), icon));
+                y += 54.0;
+            }
+        }
+        y += title_node.size.height + 6.0;
+        children.push((
+            *title,
+            Point::new(inset, y - title_node.size.height - 6.0),
+            title_node,
+        ));
+        children.push((*description, Point::new(inset, y), description_node));
+        y += children.last()?.2.size.height;
+        let footer = y + 16.0;
+        let button_y = footer + inset + 1.0;
+        let gap = 8.0;
+        let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        let button_width = if small {
+            (inner - gap).max(0.0) * 0.5
+        } else {
+            inner
+        };
+        let mut cancel_node = measure_node(*cancel, button_width);
+        let mut action_node = measure_node(*action, button_width);
+        let height = if small || wide {
+            if small {
+                cancel_node.size.width = button_width;
+                action_node.size.width = button_width;
+            }
+            let buttons_width = cancel_node.size.width + action_node.size.width + gap;
+            let offset = if wide {
+                width - inset - buttons_width
+            } else {
+                inset
+            };
+            let cancel_x = offset;
+            let action_x = offset + cancel_node.size.width + gap;
+            let height = cancel_node.size.height.max(action_node.size.height);
+            children.push((*cancel, Point::new(cancel_x, button_y), cancel_node));
+            children.push((*action, Point::new(action_x, button_y), action_node));
+            height
+        } else {
+            cancel_node.size.width = inner;
+            action_node.size.width = inner;
+            let cancel_y = button_y + action_node.size.height + gap;
+            let height = cancel_node.size.height + action_node.size.height + gap;
+            children.push((*cancel, Point::new(inset, cancel_y), cancel_node));
+            children.push((*action, Point::new(inset, button_y), action_node));
+            height
+        };
+        let height = button_y + height + inset;
+        let origin = Point::new(
+            visible.origin.x + (visible.size.width - width).max(0.0) * 0.5,
+            visible.origin.y + (visible.size.height - height).max(0.0) * 0.5,
+        );
+        // Flatten in tree order even where the responsive footer reverses its visual order.
+        children.sort_by_key(|(id, _, _)| panel_node.children.iter().position(|child| child == id));
+        let computed = ComputedNode {
+            size: Size::new(width, height),
+            children,
+            text_content_width: None,
+            custom_content_offset: None,
+        };
+        flatten(tree, panel, &computed, origin, rtl, self);
+        Some((Rect::new(origin, computed.size), origin.y + footer))
+    }
+
+    /// Lay out a retained generic modal against the host's visible region.
+    /// A ScrollArea body receives a definite height while footer controls
+    /// keep their ordinary size and stay outside that viewport.
+    pub fn insert_dialog(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        panel: NodeId,
+        visible: Rect,
+    ) -> Option<(Rect, Option<f32>)> {
+        let node = tree.get(panel)?;
+        let [title, description, body, footer, tail @ ..] = node.children.as_slice() else {
+            return None;
+        };
+        let inset = 16.0;
+        let width_limit = if class_has_token(node, "dialog-width-small") {
+            384.0
+        } else if class_has_token(node, "dialog-width-medium") {
+            448.0
+        } else {
+            512.0
+        };
+        let width = (visible.size.width - 2.0 * inset).max(0.0).min(width_limit);
+        let inner = (width - 2.0 * inset).max(0.0);
+        let max_height = (visible.size.height - 2.0 * inset).max(0.0);
+        if inner <= 0.0 || max_height <= 0.0 {
+            return None;
+        }
+        let forced_width =
+            |id, width| layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
+        let mut y = inset;
+        let mut children = Vec::new();
+        let heading = forced_width(
+            *title,
+            (inner - if tail.is_empty() { 0.0 } else { 24.0 }).max(0.0),
+        );
+        let heading_height = heading.size.height;
+        children.push((*title, Point::new(inset, y), heading));
+        y += heading_height;
+        if !tree.get(*description)?.resolved.hidden {
+            y += 6.0;
+            let description_layout = forced_width(*description, inner);
+            let height = description_layout.size.height;
+            children.push((*description, Point::new(inset, y), description_layout));
+            y += height;
+        }
+        let footer_node = tree.get(*footer)?;
+        let mut footer_children = Vec::new();
+        let wide = viewport_width >= 640.0;
+        let gap = 8.0;
+        for &button in &footer_node.children {
+            let computed = forced_width(button, inner);
+            footer_children.push((button, Point::new(0.0, 0.0), computed));
+        }
+        let footer_height = if wide {
+            let total = footer_children
+                .iter()
+                .map(|(_, _, child)| child.size.width)
+                .sum::<f32>()
+                + gap * footer_children.len().saturating_sub(1) as f32;
+            let mut x = if class_has_token(footer_node, "dialog-footer-start") {
+                0.0
+            } else {
+                (inner - total).max(0.0)
+            };
+            for (_, position, child) in &mut footer_children {
+                position.x = x;
+                x += child.size.width + gap;
+            }
+            footer_children
+                .iter()
+                .map(|(_, _, child)| child.size.height)
+                .fold(0.0, f32::max)
+        } else {
+            let mut height = 0.0;
+            for (_, position, child) in footer_children.iter_mut().rev() {
+                position.y = height;
+                child.size.width = inner;
+                height += child.size.height + gap;
+            }
+            (height - gap).max(0.0)
+        };
+        if !tree.get(*body)?.children.is_empty() {
+            y += 16.0;
+            let body_layout = if matches!(tree.get(*body)?.kind, NodeKind::ScrollArea(_)) {
+                let remaining = (max_height - y - footer_height - 48.0).max(0.0);
+                let height = remaining.min(visible.size.height * 0.5);
+                layout_subtree_forced_height(tree, measure, viewport_width, *body, inner, height)
+            } else {
+                forced_width(*body, inner)
+            };
+            let height = body_layout.size.height;
+            children.push((*body, Point::new(inset, y), body_layout));
+            y += height;
+        }
+        let footer_top = if footer_children.is_empty() {
+            None
+        } else {
+            let top = y + 16.0;
+            let mut computed = ComputedNode::leaf(Size::new(inner, footer_height));
+            computed.children = footer_children;
+            let buttons_y = top + inset + 1.0;
+            children.push((*footer, Point::new(inset, buttons_y), computed));
+            y = buttons_y + footer_height;
+            Some(top)
+        };
+        if let Some(&close) = tail.first() {
+            let computed = forced_width(close, 24.0);
+            children.push((close, Point::new(width - 36.0, 10.0), computed));
+        }
+        let height = (y + inset).min(max_height);
+        let origin = Point::new(
+            visible.origin.x + (visible.size.width - width) * 0.5,
+            visible.origin.y + (visible.size.height - height) * 0.5,
+        );
+        let mut computed = ComputedNode::leaf(Size::new(width, height));
+        computed.children = children;
+        let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        flatten(tree, panel, &computed, origin, rtl, self);
+        Some((
+            Rect::new(origin, computed.size),
+            footer_top.map(|footer| origin.y + footer),
+        ))
+    }
+
     /// Shift `id`'s already-computed rect by `offset`, if it has one.
     /// `compute_layout` itself has no notion of scroll offset — a
     /// `ScrollArea`'s live offset is host-side view state (#328), applied
@@ -661,7 +893,12 @@ fn gap_px(style: &ResolvedStyle, dir: Direction) -> f32 {
             Direction::Column => style.space_y,
         })
         .unwrap_or(0);
-    (units as f32 + if style.gap_half { 0.5 } else { 0.0 }) * TAILWIND_UNIT_PX
+    let distance = (units as f32 + if style.gap_half { 0.5 } else { 0.0 }) * TAILWIND_UNIT_PX;
+    if dir == Direction::Row && style.gap.is_none() && style.space_x_negative {
+        -distance
+    } else {
+        distance
+    }
 }
 
 /// Gap between in-flow children of a column, in logical pixels.
@@ -824,7 +1061,15 @@ fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id
     let Some(node) = tree.get(id) else {
         return false;
     };
-    if node.resolved.at_viewport(viewport_width).hidden {
+    if node.resolved.at_viewport(viewport_width).hidden
+        || node.class.conversation()
+            == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger)
+        || node
+            .class
+            .raw()
+            .split_whitespace()
+            .any(|token| token == "alert-dialog-panel")
+    {
         return false;
     }
     if let NodeKind::Custom { type_name, props } = &node.kind {
@@ -958,6 +1203,12 @@ fn natural_width(
         let width = explicit_width_px(&node.resolved).unwrap_or(0.0);
         return max_width_px(&node.resolved).map_or(width, |max| width.min(max));
     }
+    if let Some(side) = calendar_cell_width(node) {
+        return side;
+    }
+    if class_has_token(node, "avatar-shaped") && matches!(node.kind, NodeKind::View(_)) {
+        return avatar_size(node).width;
+    }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 4 (P1): a `Table`'s own intrinsic width must
@@ -1039,12 +1290,7 @@ fn natural_width(
                 .width
                 + pad_x * 2.0
         }
-        NodeKind::Button(b) => {
-            measure
-                .measure_button(&b.label, b.variant, &node.resolved, None)
-                .size
-                .width
-        }
+        NodeKind::Button(b) => button_layout_size(tree, node, b, measure, None).width,
         NodeKind::TextField(f) => {
             measure
                 .measure_text_field(&f.value, &f.placeholder, &node.resolved, None)
@@ -1283,12 +1529,7 @@ fn min_content_width(
                 .fold(0.0_f32, f32::max)
                 + pad_x * 2.0
         }
-        NodeKind::Button(b) => {
-            measure
-                .measure_button(&b.label, b.variant, &node.resolved, None)
-                .size
-                .width
-        }
+        NodeKind::Button(b) => button_layout_size(tree, node, b, measure, None).width,
         // See `TEXT_FIELD_MIN_WIDTH_PX`'s doc comment: a text field fills
         // whatever width it's given, so its floor is a small fixed
         // minimum, not its (potentially much wider) value/placeholder
@@ -1388,21 +1629,61 @@ fn layout_subtree_inner(
     let Some(node) = tree.get(id) else {
         return ComputedNode::leaf(Size::ZERO);
     };
+    let avail_width = if matches!(node.kind, NodeKind::Table(_))
+        && node
+            .parent
+            .and_then(|id| tree.get(id))
+            .is_some_and(|parent| parent.class.scrolls_horizontally())
+    {
+        avail_width.max(table_natural_width(tree, measure, viewport_width, node))
+    } else {
+        avail_width
+    };
+    if let Some(code) = tree.code_block(id) {
+        let width = avail_width.max(0.0);
+        let metrics = code.metrics(width);
+        let mut root = ComputedNode::leaf(Size::new(width, metrics.height));
+        let mut end = width - metrics.padding + 4.0;
+        for (&button, action) in node.children.iter().zip(&code.actions).rev() {
+            let child = layout_subtree(tree, measure, viewport_width, button, width, None);
+            let pos = if *action == mikui_runtime::code_block::CodeAction::Expand {
+                Point::new(
+                    (width - child.size.width) / 2.0,
+                    metrics.height - metrics.padding - child.size.height,
+                )
+            } else {
+                end -= child.size.width + 4.0;
+                Point::new(
+                    end,
+                    (metrics.padding + 10.0 - child.size.height / 2.0).max(0.0),
+                )
+            };
+            root.children.push((button, pos, child));
+        }
+        root.children.reverse();
+        return root;
+    }
+    if let Some(state) = tree.carousel(id) {
+        return carousel::layout(tree, measure, viewport_width, node, avail_width, state);
+    }
     if matches!(
         node.class.conversation(),
         Some(Slot::AttachmentMedia { .. })
     ) {
         let side = media_size(tree, node).min(avail_width.max(0.0));
         let mut tile = ComputedNode::leaf(Size::new(side, side));
-        // An icon tile centres its icon at the icon's own size.
         if let Some(&child) = node.children.first() {
-            if let Some(NodeKind::Icon(icon)) = tree.get(child).map(|n| &n.kind) {
-                let size = measure.measure_icon(icon.size, icon.fallback);
-                let at = Point::new((side - size.width) / 2.0, (side - size.height) / 2.0);
-                tile.children.push((child, at, ComputedNode::leaf(size)));
-            }
+            let item = layout_subtree(tree, measure, viewport_width, child, side, None);
+            let at = Point::new(
+                (side - item.size.width) / 2.0,
+                (side - item.size.height) / 2.0,
+            );
+            tile.children.push((child, at, item));
         }
         return tile;
+    }
+    if class_has_token(node, "avatar-shaped") && matches!(node.kind, NodeKind::View(_)) {
+        return layout_avatar(tree, measure, node);
     }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
@@ -1502,10 +1783,22 @@ fn layout_subtree_inner(
         NodeKind::Text(t) => {
             let style = &node.resolved;
             let (pad_x, pad_y) = leaf_padding_px(style);
-            let inner_avail_width =
-                (avail_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
+            let inner_avail_width = (calendar_cell_width(node).unwrap_or(avail_width)
+                - pad_x * 2.0
+                + WIDTH_RECOVERY_EPSILON_PX)
+                .max(0.0);
             let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
-            let mut size = Size::new(m.size.width + pad_x * 2.0, m.size.height + pad_y * 2.0);
+            let height = if matches!(
+                node.class.conversation(),
+                Some(Slot::AttachmentTitle | Slot::AttachmentDescription)
+            ) {
+                measure_node_text(tree, id, measure, t, style, None)
+                    .size
+                    .height
+            } else {
+                m.size.height
+            };
+            let mut size = Size::new(m.size.width + pad_x * 2.0, height + pad_y * 2.0);
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
                 if node.class.conversation() == Some(Slot::MessageAvatar) {
@@ -1515,19 +1808,23 @@ fn layout_subtree_inner(
             ComputedNode::text_leaf(size, inner_avail_width)
         }
         NodeKind::Button(b) => {
-            let m = measure.measure_button(
-                &b.label,
-                b.variant,
-                &node.resolved,
-                Some(avail_width.max(0.0)),
-            );
+            let mut size = button_layout_size(tree, node, b, measure, Some(avail_width.max(0.0)));
             if node.class.conversation().is_some() {
-                return ComputedNode::leaf(Size::new(
-                    m.size.width.min(avail_width.max(0.0)),
-                    m.size.height,
-                ));
+                size.width = size.width.min(avail_width.max(0.0));
             }
-            ComputedNode::leaf(m.size)
+            if class_has_token(node, "w-full") {
+                size.width = avail_width;
+            }
+            let mut button = ComputedNode::leaf(size);
+            if let Some(avatar) = button_avatar(tree, node) {
+                let content = layout_avatar(tree, measure, avatar);
+                let origin = Point::new(
+                    (size.width - content.size.width) / 2.0,
+                    (size.height - content.size.height) / 2.0,
+                );
+                button.children.push((avatar.id, origin, content));
+            }
+            button
         }
         NodeKind::TextField(f) => {
             let m = measure.measure_text_field(
@@ -1536,9 +1833,25 @@ fn layout_subtree_inner(
                 &node.resolved,
                 Some(avail_width.max(0.0)),
             );
-            ComputedNode::leaf(m.size)
+            ComputedNode::leaf(Size::new(
+                m.size.width,
+                explicit_height_px(&node.resolved).unwrap_or(m.size.height),
+            ))
         }
         NodeKind::Image(img) => {
+            // A direct image in an AspectRatio occupies the same forced
+            // rectangle as the overlaid View, independent of intrinsic size.
+            if force_width
+                && force_height
+                && node.parent.and_then(|id| tree.get(id)).is_some_and(
+                    |p| matches!(&p.kind, NodeKind::View(v) if v.aspect_ratio.is_some()),
+                )
+            {
+                return ComputedNode::leaf(Size::new(
+                    avail_width,
+                    avail_height.unwrap_or_default(),
+                ));
+            }
             let width = image_width(measure, img, &node.resolved, Some(avail_width));
             let height = explicit_height_px(&node.resolved).unwrap_or(img.height as f32);
             ComputedNode::leaf(Size::new(width, height))
@@ -1547,6 +1860,107 @@ fn layout_subtree_inner(
         // where a box of `size` px is not what it draws (Console: one cell).
         NodeKind::Icon(icon) => ComputedNode::leaf(measure.measure_icon(icon.size, icon.fallback)),
     }
+}
+
+fn class_has_token(node: &Node, token: &str) -> bool {
+    node.class
+        .raw()
+        .split_whitespace()
+        .any(|class| class == token)
+}
+
+fn button_avatar<'a>(tree: &'a AppTree, node: &Node) -> Option<&'a Node> {
+    tree.get(*node.children.first()?)
+        .filter(|child| class_has_token(child, "avatar-shaped"))
+}
+
+fn avatar_size(node: &Node) -> Size {
+    let width = explicit_width_px(&node.resolved).unwrap_or(32.0);
+    let height = explicit_height_px(&node.resolved).unwrap_or(width);
+    Size::new(width, height)
+}
+
+fn calendar_cell_width(node: &Node) -> Option<f32> {
+    node.class
+        .raw()
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("calendar-cell-")?.parse::<f32>().ok())
+        .filter(|side| (20.0..=64.0).contains(side))
+}
+
+fn button_layout_size(
+    tree: &AppTree,
+    node: &Node,
+    button: &mikui_runtime::ButtonProps,
+    measure: &dyn LeafMeasure,
+    width: Option<f32>,
+) -> Size {
+    if let Some(side) = calendar_cell_width(node) {
+        return Size::new(side, side);
+    }
+    let size = measure
+        .measure_button_node(button, &node.resolved, width)
+        .size;
+    match button_avatar(tree, node).map(avatar_size) {
+        Some(avatar) => Size::new(size.width.max(avatar.width), size.height.max(avatar.height)),
+        None => size,
+    }
+}
+
+fn avatar_icon(
+    size: Size,
+    icon: &mikui_runtime::IconProps,
+    measure: &dyn LeafMeasure,
+) -> (Point, ComputedNode) {
+    let icon_box = measure.measure_icon(icon.size, icon.fallback);
+    (
+        Point::new(
+            (size.width - icon_box.width) / 2.0,
+            (size.height - icon_box.height) / 2.0,
+        ),
+        ComputedNode::leaf(icon_box),
+    )
+}
+
+fn layout_avatar(tree: &AppTree, measure: &dyn LeafMeasure, avatar: &Node) -> ComputedNode {
+    let size = avatar_size(avatar);
+    let mut layout = ComputedNode::leaf(size);
+    for child in avatar.children.iter().filter_map(|&id| tree.get(id)) {
+        let (origin, face) = match &child.kind {
+            NodeKind::View(_) if class_has_token(child, "avatar-badge") => {
+                let face_side = size.width.min(size.height);
+                let side = if face_side <= 24.0 {
+                    8.0
+                } else if face_side <= 32.0 {
+                    10.0
+                } else {
+                    12.0
+                };
+                let badge_size = Size::new(side, side);
+                let mut badge = ComputedNode::leaf(badge_size);
+                if let Some(icon_node) = child.children.first().and_then(|&id| tree.get(id)) {
+                    if let NodeKind::Icon(icon) = &icon_node.kind {
+                        let (origin, computed) = avatar_icon(badge_size, icon, measure);
+                        badge.children.push((icon_node.id, origin, computed));
+                    }
+                }
+                let x = if tree.direction(avatar.id) == mikui_runtime::Direction::Rtl {
+                    0.0
+                } else {
+                    size.width - side
+                };
+                (Point::new(x, size.height - side), badge)
+            }
+            NodeKind::Icon(icon) => avatar_icon(size, icon, measure),
+            NodeKind::Text(_) => (
+                Point::new(0.0, 0.0),
+                ComputedNode::text_leaf(size, size.width),
+            ),
+            _ => (Point::new(0.0, 0.0), ComputedNode::leaf(size)),
+        };
+        layout.children.push((child.id, origin, face));
+    }
+    layout
 }
 
 #[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; see `layout_subtree_inner`'s matching allow.
@@ -1567,11 +1981,44 @@ fn layout_container(
     if node.class.conversation().is_some() {
         pad_x = pad_x.min(avail_width.max(0.0) / 2.0);
     }
-    let pad_y = padding_y_px(style) + scroll_area_inset;
-    let insets = custom_insets.unwrap_or_default();
-    let content_offset = Point::new(pad_x + insets.left, pad_y + insets.top);
+    let block_padding = |explicit: Option<u32>| {
+        explicit.map_or_else(
+            || padding_y_px(style),
+            |value| value as f32 * TAILWIND_UNIT_PX,
+        ) + scroll_area_inset
+    };
+    let padding_top = block_padding(style.padding_top);
+    let padding_bottom = block_padding(style.padding_bottom);
+    let mut insets = custom_insets.unwrap_or_default();
+    if matches!(node.kind, NodeKind::View(_)) {
+        let class = node.class.raw();
+        if class
+            .split_whitespace()
+            .any(|token| token == "accordion-bordered")
+        {
+            // Space for the enclosing hairline so item dividers meet its inner edge.
+            insets = Insets {
+                left: 1.0,
+                top: 1.0,
+                right: 1.0,
+                bottom: 1.0,
+            };
+        } else if class
+            .split_whitespace()
+            .any(|token| token == "accordion-content")
+        {
+            insets.bottom += 10.0;
+            if class
+                .split_whitespace()
+                .any(|token| token == "accordion-divider")
+            {
+                insets.bottom += 1.0;
+            }
+        }
+    }
+    let content_offset = Point::new(pad_x + insets.left, padding_top + insets.top);
     let horizontal_padding = content_offset.x + (pad_x + insets.right);
-    let vertical_padding = content_offset.y + (pad_y + insets.bottom);
+    let vertical_padding = content_offset.y + (padding_bottom + insets.bottom);
 
     // Width's own definite-size precedence (#380) mirrors height's below:
     // an explicit `w-*` wins outright over whatever `avail_width` merely
@@ -1672,6 +2119,24 @@ fn layout_container(
         Some(Slot::Message(_) | Slot::Marker(_)) if inner_width < 80.0 => Direction::Column,
         _ => dir,
     };
+    let attachment_actions = if matches!(
+        node.class.conversation(),
+        Some(Slot::Attachment(_, _, AttachmentOrientation::Vertical))
+    ) && node.children.iter().any(|id| {
+        tree.get(*id).is_some_and(|node| {
+            matches!(
+                node.class.conversation(),
+                Some(Slot::AttachmentMedia { .. })
+            )
+        })
+    }) {
+        node.children.iter().copied().find(|id| {
+            tree.get(*id)
+                .is_some_and(|node| node.class.conversation() == Some(Slot::AttachmentActions))
+        })
+    } else {
+        None
+    };
     let (mut children, mut content_height) = match dir {
         Direction::Row => {
             // An explicit `h-*` is a definite cross size for a *single*
@@ -1712,11 +2177,25 @@ fn layout_container(
         }
         Direction::Column => {
             let budget = definite_target.map(|h| (h - vertical_padding).max(0.0));
-            let (children, size) =
-                layout_column_children(tree, measure, viewport_width, node, inner_width, budget);
+            let (children, size) = layout_column_children(
+                tree,
+                measure,
+                viewport_width,
+                node,
+                inner_width,
+                budget,
+                attachment_actions,
+            );
             (children, size.height)
         }
     };
+
+    if let Some(id) = attachment_actions {
+        let width = natural_width(tree, measure, viewport_width, id).min(inner_width);
+        let actions = layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
+        let x = (inner_width - width - 4.0).max(0.0);
+        children.push((id, Point::new(x, 4.0), actions));
+    }
 
     // A connected group fits its buttons. Stretch leaves on the cross
     // axis, ignoring the standalone Separator's placeholder length.
@@ -1764,7 +2243,10 @@ fn layout_container(
         *origin = *origin + content_offset;
     }
 
-    let own_height = definite_target.unwrap_or(content_height + vertical_padding);
+    let height = definite_target.unwrap_or(content_height + vertical_padding);
+    let own_height = style
+        .max_height
+        .map_or(height, |limit| height.min(limit as f32 * TAILWIND_UNIT_PX));
 
     ComputedNode {
         size: Size::new(box_width, own_height),
@@ -2501,11 +2983,18 @@ fn plan_children(
         .map(|id| {
             let child = tree.get(id).expect("visible child must exist");
             let style = &child.resolved;
+            let attachment_item = node.class.conversation() == Some(Slot::AttachmentGroup);
+            let attachment_content = child.class.conversation() == Some(Slot::AttachmentContent);
             ChildPlan {
                 id,
                 is_view: is_container(child, measure),
-                shrink_to_zero: is_scroll_area(tree, id) && !style.shrink_0,
-                shrink_0: style.shrink_0,
+                shrink_to_zero: (attachment_content || is_scroll_area(tree, id)) && !style.shrink_0,
+                shrink_0: style.shrink_0
+                    || attachment_item
+                    || matches!(
+                        child.class.conversation(),
+                        Some(Slot::AttachmentMedia { .. } | Slot::AttachmentActions)
+                    ),
                 flex_grow: style.flex_grow,
                 mt_auto: style.mt_auto,
                 mx_auto: style.mx_auto,
@@ -2659,11 +3148,15 @@ fn layout_column_children(
     node: &Node,
     inner_width: f32,
     budget: Option<f32>,
+    overlay: Option<NodeId>,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
     let gap = column_gap_px(style);
     let align_mode = align(style);
-    let plans = plan_children(tree, measure, viewport_width, node);
+    let mut plans = plan_children(tree, measure, viewport_width, node);
+    if let Some(overlay) = overlay {
+        plans.retain(|plan| plan.id != overlay);
+    }
 
     if plans.is_empty() {
         return (Vec::new(), Size::new(inner_width, 0.0));
@@ -2675,7 +3168,14 @@ fn layout_column_children(
         .iter()
         .map(|p| {
             let child = tree.get(p.id).expect("visible child");
-            if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
+            if tree.carousel(p.id).is_some()
+                || matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
+                || child
+                    .class
+                    .raw()
+                    .split_whitespace()
+                    .any(|token| token == "w-full")
+            {
                 return inner_width;
             }
             let limit = match child.class.conversation() {
@@ -2702,6 +3202,37 @@ fn layout_column_children(
         .zip(&child_widths)
         .map(|(p, &w)| layout_subtree(tree, measure, viewport_width, p.id, w, None))
         .collect();
+
+    if class_has_token(node, "bubble-rhea") {
+        if let [body, reaction] = plans.as_slice() {
+            if let Some(Slot::BubbleReactions(side, align)) =
+                tree.get(reaction.id).and_then(|n| n.class.conversation())
+            {
+                let mut computed = computed.into_iter();
+                let body_layout = computed.next().expect("bubble body");
+                let reaction_layout = computed.next().expect("bubble reaction");
+                let height = body_layout.size.height;
+                let inset = (inner_width - reaction_layout.size.width).clamp(0.0, 12.0);
+                let x = if align == MessageAlign::End {
+                    (inner_width - reaction_layout.size.width - inset).max(0.0)
+                } else {
+                    inset
+                };
+                let y = if side == ReactionSide::Top {
+                    -0.75 * reaction_layout.size.height
+                } else {
+                    height - 0.25 * reaction_layout.size.height
+                };
+                return (
+                    vec![
+                        (body.id, Point::new(0.0, 0.0), body_layout),
+                        (reaction.id, Point::new(x, y), reaction_layout),
+                    ],
+                    Size::new(inner_width, height),
+                );
+            }
+        }
+    }
 
     let margins: Vec<(f32, f32)> = plans
         .iter()
@@ -2877,6 +3408,7 @@ fn layout_row_children(
             // Ordinary leaves are atomic in this flex engine. Bound the
             // breakable marker and wrapped control before line packing.
             match child.class.conversation() {
+                Some(Slot::AttachmentContent) => 0.0,
                 Some(Slot::MarkerIcon) => 16.0,
                 Some(Slot::MarkerContent) if plans.len() > 1 => {
                     width.min((inner_width - gap - 16.0).max(0.0))
@@ -2894,12 +3426,7 @@ fn layout_row_children(
     // module docs); without it every child is one line regardless of
     // overflow, matching ordinary `flex-nowrap` overflow behaviour.
     let mut lines: Vec<Vec<usize>> = Vec::new();
-    if style.flex_wrap
-        || matches!(
-            node.class.conversation(),
-            Some(Slot::AttachmentGroup | Slot::Attachment(..))
-        )
-    {
+    if style.flex_wrap || matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
         let mut current: Vec<usize> = Vec::new();
         let mut current_width = 0.0_f32;
         for (i, &w) in basis.iter().enumerate() {
@@ -3090,3 +3617,6 @@ fn layout_row_children(
 
     (out, Size::new(inner_width, line_top))
 }
+
+#[path = "flex_carousel.rs"]
+mod carousel;

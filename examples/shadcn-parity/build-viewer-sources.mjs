@@ -1,0 +1,398 @@
+// Bundle only source excerpts used by the interactive comparison. Read the
+// inputs to this build, including local edits, rather than files from HEAD.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { documented } from './viewer.mjs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = new URL('./', import.meta.url);
+const fixture = 'examples/shadcn-parity/';
+const shared = 'examples/showcase-common/src/';
+const button = fixture + 'src/viewer_button.rs';
+const rtl = fixture + 'src/viewer_rtl.rs';
+const reference = fixture + 'viewer-reference/';
+
+export function collectSources() {
+  const sources = {};
+  const files = new Map();
+  function read(file) {
+    if (!files.has(file)) files.set(file, readFileSync(new URL('../../' + file, here), 'utf8'));
+    return files.get(file);
+  }
+
+  // Rustfmt keeps the closing brace of a top-level function in column one.
+  // Match whole lines and fail the build if a requested excerpt disappears.
+  function excerpt(path, from = /^/, through, offset = 0) {
+    const lines = read(path).trimEnd().split('\n');
+    const start = typeof from === 'number' ? from - 1 : lines.findIndex(line => from.test(line));
+    const end = through ? lines.findIndex((line, i) => i >= start && through.test(line)) + offset : lines.length - 1;
+    if (start < 0 || start >= lines.length || end < start) throw Error(`Missing source in ${path} for ${from} … ${through}`);
+    const key = `${path}:${start + 1}-${end + 1}`;
+    sources[key] = { path, line: start + 1, code: lines.slice(start, end + 1).join('\n') };
+    return key;
+  }
+  const fn = (file, name) => excerpt(file, new RegExp(`^(?:pub[^ ]* )?fn ${name}\\(`), /^}$/);
+  const tsx = name => excerpt(reference + name + '.tsx');
+  const layout = {
+    'DOM layout utilities': excerpt(fixture + 'viewer-layout.css'),
+    'Shared theme and fonts': excerpt(fixture + 'tokens.css'),
+    'WebGPU theme': fn(fixture + 'src/lib.rs', 'canvas_theme'),
+  };
+  const buttonParts = {
+    'Row layout': fn(button, 'row'),
+    'Button API': excerpt('crates/core/src/components/button.rs', /^use /, /^impl Component for Button/),
+    'Sizing rules': excerpt('crates/runtime/src/props.rs', /^impl ButtonDetails /, /^}/),
+    'Size metrics': excerpt('crates/runtime/src/props.rs', /^impl ButtonSize /, /^}/),
+    'DOM renderer': fn('crates/web/src/render.rs', 'render_button'),
+    'DOM content': fn('crates/web/src/render.rs', 'paint_button_content'),
+    'DOM styles': excerpt('crates/web/styles.css', /^  :where\(\.btn\[data-size\]\) \{/, /^}/, -1),
+    'WebGPU renderer': fn('crates/graphics/src/walker.rs', 'render_button'),
+    'WebGPU colors': fn('crates/graphics/src/walker.rs', 'button_colors'),
+  };
+  const examples = {};
+  const rows = JSON.parse(read(fixture + 'viewer-button-rows.json'));
+  const calls = [...read(button).matchAll(/^        \.child\(row\(\s*"([^"]+)"/gm)];
+  if (calls.map(m => m[1]).join() !== rows.map(row => row.id).join()) {
+    throw Error('Button source does not match the viewer rows');
+  }
+  for (const [index, { id }] of rows.entries()) {
+    const name = ({ 'as-link': 'render', 'button-group': 'group-demo' })[id] ?? id;
+    const rust = {};
+    const line = read(button).slice(0, calls[index].index).split('\n').length;
+    const call = excerpt(button, line, /^        (?:\.child\(row\(.*)?\)\)$/);
+    rust['Example'] = call;
+    if (id === 'size') rust['Sizes'] = fn(button, 'sizes');
+    if (id === 'as-link') {
+      rust['Login link'] = fn(button, 'styled_link');
+      rust['WebGPU native link'] = excerpt('crates/web/src/canvas_links.rs');
+    }
+    if (id === 'button-group') {
+      rust['Button groups'] = fn(button, 'grouped');
+      rust['Menu items'] = fn(button, 'group_menu_model');
+      rust['DOM menu'] = fn(button, 'mount_group_menu');
+      rust['WebGPU trigger'] = fn(button, 'canvas_group_menu_trigger');
+      rust['WebGPU menu'] = fn(button, 'canvas_group_menu');
+      rust['DOM menu styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="dropdown"\]/, /^}/, -1);
+      rust['DOM group styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="button-group"\]/, /^\/\* Keep the compact action/, -2);
+      rust['WebGPU menu renderer'] = fn('crates/graphics/src/components/dropdown_panel.rs', 'dropdown_panel');
+    }
+    if (id === 'rtl') {
+      rust['Language example'] = fn(rtl, 'examples');
+      rust['Language selection'] = fn(rtl, 'rtl');
+      rust['Languages'] = excerpt(rtl, /^const ARROW_RIGHT/, /^\];/);
+      rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
+      rust['Language changes'] = fn(rtl, 'select_language');
+    }
+    const code = Object.values(rust).map(key => sources[key].code).join('\n');
+    if (code.includes('icon_button(')) rust['Icon button'] = fn(button, 'icon_button');
+    if (id !== 'as-link') rust['Button helper'] = fn(button, 'button');
+    if (code.includes('icon_button(') || code.includes('with_icon(')) {
+      rust['Icon helper'] = fn(button, 'with_icon');
+      rust['SVG wrapper'] = fn(button, 'svg_source');
+      rust['Icon paths'] = excerpt(button, /^const ARROW_UP:/, /^\];/);
+    }
+    if (code.includes('pair()')) rust['Pair layout'] = fn(button, 'pair');
+    const ref = { Example: tsx('examples/button-' + name), Button: tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button') };
+    if (id === 'button-group') {
+      ref['Button group'] = tsx('ui/button-group');
+      ref['Dropdown menu'] = tsx('ui/dropdown-menu');
+    }
+    if (id === 'rtl') {
+      ref['Language selector'] = tsx('language-selector');
+      rust['Language selector'] = fn(rtl, 'selector');
+    }
+    if (id === 'spinner' || id === 'rtl') {
+      ref.Spinner = tsx('ui/spinner');
+      rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}$/);
+    }
+    ref['Reference layout'] = excerpt(reference + 'reference.css');
+    ref['Reference version and adaptations'] = excerpt(reference + 'README.md', /^## Upstream sources/, /^## Select,/, -2);
+    examples['button/' + id] = { rust: { ...rust, ...buttonParts, ...layout }, ref };
+  }
+
+  // Every new page exposes one top-level Rust function per example.
+  // Read source from the compiled modules, including helpers and renderer code.
+  for (const component of documented.filter(id => id !== 'button')) {
+    const module = fixture + 'src/viewer_' + component.replaceAll('-', '_') + '.rs';
+    const rows = JSON.parse(read(fixture + 'viewer-' + component + '-rows.json'));
+    const calls = [...read(module).matchAll(/\.sample\("([\w-]+)", (\w+)\(\)\)/g)];
+    if (calls.map(m => m[1]).join() !== rows.map(row => row.id).join()) {
+      throw Error('Source does not match rows for ' + component);
+    }
+    for (const [, id, name] of calls) {
+      const key = component + '/' + id;
+      if (component === 'direction') {
+        // Direction embeds card-rtl upstream too. Include its complete source.
+        const {rust, ref} = examples['card/rtl'];
+        examples[key] = { rust: { ...rust, 'Direction page': excerpt(module) }, ref };
+        continue;
+      }
+      const rust = { Example: fn(module, name) };
+      const alias = { 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
+      const ref = {
+        Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox'].includes(component) ? '-rtl' : '')),
+      };
+      if (component === 'alert' || component === 'alert-dialog') {
+        if (component === 'alert-dialog') {
+          rust['Dialog settings'] = fn(module, 'dialog');
+          if (id === 'small-with-media') rust['Small dialog'] = fn(module, 'small');
+          if (['media', 'small-with-media', 'destructive', 'rtl'].includes(id)) rust['Media icon'] = fn(module, 'icon');
+          rust['WebGPU modal'] = fn('crates/graphics/src/walker.rs', 'paint_alert_dialog');
+          rust['WebGPU link'] = fn('crates/graphics/src/walker.rs', 'paint_alert_dialog_link');
+          rust['DOM modal'] = fn('crates/web/src/render.rs', 'project_alert_dialog_content');
+          rust['DOM styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="alert-dialog-overlay"\]/, /^}/, -1);
+          rust['Dialog API'] = excerpt('crates/core/src/components/alert_dialog.rs', /^impl AlertDialog /, /^}$/);
+          ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
+        } else {
+          if (['demo', 'rtl'].includes(id)) rust.Messages = fn(module, 'messages');
+          if (id === 'action') ref.Button = tsx('ui/button');
+          rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_alert');
+          rust['DOM styles'] = excerpt('crates/web/styles.css', /^  :where\(\.alert\) \{/, /^}/, -1);
+          rust['WebGPU renderer'] = fn('crates/graphics/src/components/alert.rs', 'paint_alert_container');
+          rust['Alert API'] = excerpt('crates/core/src/components/alert.rs', /^impl Alert /, /^}$/);
+        }
+        if (id === 'rtl' || id === 'basic' && component === 'alert-dialog') rust['Preview helper'] = fn(module, 'demo');
+        rust['Icon paths'] = excerpt(fixture + 'src/viewer_icons.rs');
+        rust['SVG wrapper'] = fn(button, 'svg_source');
+      }
+      if (component === 'avatar') {
+        rust['Avatar API'] = excerpt('crates/core/src/components/avatar.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM avatar'] = excerpt('crates/web/src/render/avatar.rs');
+        rust['WebGPU avatar'] = excerpt('crates/graphics/src/walker/avatar.rs');
+        rust['Photo sources'] = excerpt(module, /^const SHADCN:/, /^const PRANATHIP:/);
+        if (id === 'dropdown') {
+          rust['Menu items'] = fn(module, 'menu_model');
+          rust['DOM menu'] = fn(module, 'mount_menu');
+          rust['Canvas menu'] = fn(module, 'canvas_menu');
+          ref.Menu = tsx('ui/dropdown-menu');
+        }
+      }
+      if (component === 'chart') {
+        rust['Series data'] = excerpt(module, /^const MONTHS/, /^\];/);
+        rust['Chart API'] = excerpt('crates/core/src/components/chart.rs');
+        rust['DOM renderer'] = excerpt('crates/web/src/render/chart.rs');
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/chart.rs');
+      }
+      if (component === 'checkbox') {
+        rust['Checkbox API'] = excerpt('crates/core/src/components/checkbox.rs');
+        rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_checkbox');
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/checkbox.rs');
+      }
+      if (component === 'code-block') {
+        rust['DOM styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="code-block"\]\) \{/, /^}/, -1);
+        rust['Canvas input'] = excerpt('crates/web/src/canvas/code_block.rs');
+        ref['Syntax highlighting'] = excerpt(reference + 'use-highlighted-code.ts');
+        rust['Code Block API'] = excerpt('crates/core/src/components/code_block.rs');
+        rust['Code layout and syntax'] = excerpt('crates/runtime/src/code_block.rs');
+        rust['DOM renderer'] = excerpt('crates/web/src/render/code_block.rs');
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/walker/code_block.rs');
+      }
+      if (component === 'collapsible') {
+        rust['Collapsible API'] = excerpt('crates/core/src/components/collapsible.rs');
+        rust['Toggle behavior'] = fn('crates/core/src/components/disclosure.rs', 'toggle_disclosure');
+        rust['DOM trigger'] = fn('crates/web/src/render.rs', 'render_disclosure_trigger');
+        rust['WebGPU trigger'] = excerpt('crates/graphics/src/components/accordion.rs');
+        rust['Icon paths'] = excerpt(module, /^const UP_DOWN/, /^const ORDER_EN/, -2);
+      }
+      if (component === 'combobox') {
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/combobox.rs');
+        rust['Canvas input'] = excerpt('crates/web/src/canvas/combobox.rs');
+        rust['Combobox API'] = excerpt('crates/core/src/components/combobox.rs');
+        rust['DOM renderer'] = excerpt('crates/web/src/render/combobox.rs');
+        rust.Options = excerpt(module, /^const FRAMEWORKS/, /^\];/);
+      }
+      if (component === 'command') {
+        rust['Command API'] = excerpt('crates/core/src/components/command.rs');
+        if (!['demo', 'rtl'].includes(id)) {
+          rust['DOM dialog'] = fn(module, 'mount_dialogs');
+          rust['Canvas dialog'] = fn(module, 'mount_canvas_dialogs');
+        }
+      }
+      if (component === 'data-table') {
+        rust['Payments'] = excerpt(module, /^const PAYMENTS/, /^\];/);
+        rust['Table API'] = excerpt('crates/core/src/components/data_table.rs');
+        rust['Data model'] = excerpt('crates/core/src/headless/data_table.rs');
+        rust['DOM projection'] = excerpt('crates/web/src/render/data_table.rs');
+        rust['Row menu'] = fn(module, 'menu');
+        rust['DOM menus'] = fn(module, 'mount_menus');
+        rust['Canvas menus'] = fn(module, 'canvas_menus');
+        ref.Menu = tsx('ui/dropdown-menu');
+      }
+      if (component === 'context-menu') {
+        rust['Context Menu API'] = excerpt('crates/core/src/components/context_menu.rs');
+        rust['DOM surface'] = excerpt('crates/web/src/render/context_menu.rs');
+        rust['WebGPU surface'] = excerpt('crates/graphics/src/walker/context_surface.rs');
+        rust['Canvas menu'] = excerpt('crates/web/src/canvas/dropdown.rs');
+        rust['Icon paths'] = excerpt(module, /^const COPY/, /^fn /, -1);
+      }
+      if (component === 'drawer') {
+        rust['Drawer host'] = fn(module, 'mount');
+        rust['Web Drawer'] = excerpt('crates/web/src/drawer.rs');
+        rust['Drawer policy'] = excerpt('crates/core/src/headless/drawer.rs');
+        ref.Button = tsx('ui/rhea/button');
+      }
+      if (component === 'dialog') {
+        rust['Dialog API'] = excerpt('crates/core/src/components/dialog.rs');
+        ref.Button = tsx('ui/button');
+      }
+      if (component === 'date-picker') {
+        rust['Date Picker API'] = excerpt('crates/web/src/date_picker.rs');
+        rust['Calendar API'] = excerpt('crates/core/src/components/calendar.rs');
+        ref.Popover = tsx('ui/popover');
+      }
+      if (component === 'calendar') {
+        rust['Calendar API'] = excerpt('crates/core/src/components/calendar.rs', /^impl Calendar /, /^}$/);
+        rust['Calendar navigation'] = fn('crates/core/src/components/calendar.rs', 'navigate');
+        ref.Button = tsx('ui/button');
+      }
+      if (component === 'carousel') {
+        rust['Carousel API'] = excerpt('crates/core/src/components/carousel.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Responsive settings'] = excerpt('crates/runtime/src/carousel.rs');
+        rust['DOM projection'] = excerpt('crates/web/src/render/carousel.rs');
+        rust['Canvas input'] = excerpt('crates/web/src/canvas/carousel.rs');
+        rust['WebGPU layout'] = excerpt('crates/layout/src/flex_carousel.rs');
+        ref.Card = tsx('ui/card');
+        ref.Button = tsx('ui/button');
+      }
+      if (component === 'card') {
+        rust['Card API'] = excerpt('crates/core/src/components/card.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        if (['demo', 'spacing', 'rtl'].includes(id)) {
+          rust['Login content'] = excerpt(module, /^struct Copy/, /^};/);
+          ref.Input = tsx('ui/input');
+        }
+        if (id === 'image') {
+          rust['Theme selection'] = fn(fixture + 'src/viewer_aspect_ratio.rs', 'dark_theme');
+          rust['Image conversion'] = excerpt('crates/core/src/components/image.rs', /^    pub fn from_monochrome/, /^    }/);
+          ref.Badge = tsx('ui/badge');
+        }
+        ref.Button = tsx('ui/button');
+      }
+      if (component === 'breadcrumb') {
+        rust['Breadcrumb list'] = excerpt('crates/core/src/components/breadcrumb.rs', /^impl BreadcrumbList /, /^}$/);
+        rust['Icon paths'] = excerpt(module, /^const MORE:/, /^const DOWN:/);
+        if (['demo', 'dropdown', 'rtl'].includes(id)) {
+          rust['Menu items'] = fn(module, 'menu');
+          rust['DOM menus'] = fn(module, 'mount_menus');
+          rust['WebGPU menus'] = fn(module, 'canvas_menus');
+          ref.Menu = tsx('ui/dropdown-menu');
+        }
+        rust['DOM links'] = buttonParts['DOM renderer'];
+        rust['WebGPU links'] = buttonParts['WebGPU renderer'];
+      }
+      if (component === 'badge') {
+        rust['Badge API'] = excerpt('crates/core/src/components/badge.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_badge');
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/badge.rs');
+        rust['Icon paths'] = excerpt(fixture + 'src/viewer_icons.rs');
+        if (id === 'spinner') ref.Spinner = tsx('ui/spinner');
+      }
+      if (component === 'bubble') {
+        rust['Bubble API'] = excerpt('crates/core/src/components/conversation.rs', /^impl Bubble /, /^}$/);
+        rust['WebGPU rendering'] = fn('crates/graphics/src/walker/conversation.rs', 'bubble_chrome');
+        if (['reactions', 'link-button'].includes(id)) rust['Notifications'] = excerpt(fixture + 'src/viewer_toast.rs');
+        if (['popover', 'tooltip', 'collapsible'].includes(id)) ref[id] = tsx('ui/rhea/' + id);
+        ref.Button = tsx('ui/rhea/button');
+        ref.Theme = excerpt(reference + 'rhea-blue.css');
+      }
+      if (component === 'attachment') {
+        rust['Attachment API'] = excerpt('crates/core/src/components/conversation.rs', /^impl Attachment /, /^}$/);
+        if (id === 'trigger') {
+          rust['DOM preview'] = fn(module, 'mount_preview');
+          rust['Canvas preview'] = fn(module, 'mount_canvas_preview');
+          rust['Preview dialog'] = fn(module, 'preview_dialog');
+          ref.Dialog = tsx('ui/rhea/dialog');
+        }
+        ref.Button = tsx('ui/rhea/button');
+        ref.Spinner = tsx('ui/rhea/spinner');
+        ref.Theme = excerpt(reference + 'rhea-blue.css');
+      }
+      if (component === 'aspect-ratio') {
+        rust.Photo = fn(module, 'photo');
+        rust['Image conversion'] = excerpt('crates/core/src/components/image.rs', /^    pub fn from_monochrome/, /^    }/);
+        rust['Aspect Ratio API'] = excerpt('crates/core/src/components/aspect_ratio.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Image API'] = excerpt('crates/core/src/components/image.rs', /^impl Image /, /^}$/);
+        rust['DOM image'] = fn('crates/web/src/render.rs', 'render_image');
+        rust['WebGPU image'] = fn('crates/graphics/src/walker.rs', 'render_image');
+      }
+      if (component === 'accordion') {
+        rust['Accordion items'] = fn(module, 'questions');
+        rust['Accordion API'] = excerpt('crates/core/src/components/accordion.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Toggle behavior'] = fn('crates/core/src/components/disclosure.rs', 'toggle_disclosure');
+        rust['DOM trigger'] = fn('crates/web/src/render.rs', 'render_disclosure_trigger');
+        rust['DOM styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="accordion"\]/, /^}/, -1);
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/accordion.rs');
+        if (id === 'card') {
+          rust.Card = excerpt('crates/core/src/components/card.rs', /^impl Card /, /^}$/);
+          ref.Card = tsx('ui/card');
+        }
+      }
+      if (id === 'rtl') {
+        rust['Language selector'] = fn(rtl, 'selector');
+        rust['Language direction'] = fn(rtl, 'localized');
+        rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
+        ref['Language selector'] = tsx('language-selector');
+      }
+      // Include the actual local helpers used by each example, transitively.
+      const helpers = [...read(module).matchAll(/^(?:pub[^ ]* )?fn (\w+)\(/gm)].map(m => m[1]);
+      const pending = [rust.Example];
+      for (const source of pending) {
+        for (const helper of helpers) {
+          if (!new RegExp('\\b' + helper + '\\(').test(sources[source].code)) continue;
+          const part = fn(module, helper);
+          if (!pending.includes(part)) pending.push(part);
+          if (!Object.values(rust).includes(part)) rust[helper] = part;
+        }
+      }
+      rust['Row layout'] = excerpt(fixture + 'src/viewer_rows.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+      ref['Reference layout'] = excerpt(reference + 'reference.css');
+      examples[key] = { rust: { ...rust, ...layout }, ref };
+    }
+  }
+
+  const scene = fixture + 'src/viewer.rs';
+  const markup = {
+    card: 'card', input: 'input-row', 'scroll-area': 'scroll', badge: 'badge-row',
+    slider: 'slider-row', switch: 'toggle-row', 'toggle-group': 'toggle-group-row',
+    'input-group': 'input-groups',
+  };
+  for (const [, id] of read(scene).matchAll(/^        "([\w-]+)" => root\.child\(/gm)) {
+    const call = excerpt(scene, new RegExp(`^        "${id}" =>`), /^        (?:".*)?\),$/);
+    const rust = { Example: call };
+    const code = sources[call].code;
+    const local = code.match(/super::(\w+)\(/);
+    const recipe = code.match(/recipes::(?:(\w+)::)?(\w+)\(/);
+    if (local) rust[local[1]] = fn(fixture + 'src/lib.rs', local[1]);
+    if (id === 'input-group') rust['Input groups'] = fn(fixture + 'src/lib.rs', 'input_groups_with_max_w');
+    if (id === 'progress') rust.Rows = fn(shared + 'progress.rs', 'rows');
+    if (recipe) {
+      const file = recipe[1] ?? (id === 'message' ? 'conversation' : id.replaceAll('-', '_'));
+      rust[recipe[2]] = fn(shared + file + '.rs', recipe[2]);
+    }
+    if (id === 'direction') rust.Order = fn(shared + 'direction.rs', 'order');
+    if (id === 'chart') rust.Charts = fn(shared + 'chart.rs', 'recipes');
+    if (id === 'typography') rust.Blocks = fn(shared + 'typography.rs', 'examples');
+    if (local) rust['Capture class filtering'] = fn(fixture + 'src/lib.rs', 'harness_class');
+    const ref = {};
+    if (['select', 'table'].includes(id)) {
+      ref.Example = tsx('examples/' + id + '-preview');
+      ref.Component = tsx('ui/' + id);
+    } else if (id === 'checkbox') {
+      ref.Example = excerpt(fixture + 'reference/checkbox-entry.tsx');
+      ref.Checkbox = excerpt(fixture + 'reference/checkbox.tsx');
+    } else if (markup[id]) {
+      ref['Pinned HTML'] = excerpt(fixture + 'shadcn.html', new RegExp(`^  <div .*class="parity-${markup[id]}[ "].*`), /^  <\/div>$/);
+    }
+    if (Object.keys(ref).length) {
+      ref['Reference layout'] = markup[id] || id === 'checkbox'
+        ? excerpt(fixture + 'shadcn.html', /^<style>/, /^<\/style>/)
+        : excerpt(reference + 'reference.css');
+    }
+    examples[id] = { rust: { ...rust, ...layout }, ref };
+  }
+  return { sources, examples };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  writeFileSync(new URL('dist/viewer-sources.json', here), JSON.stringify(collectSources()));
+}
