@@ -137,6 +137,23 @@ impl InputOtp {
         self.set_selection(end, Some(start))
     }
 
+    /// Advance between slots, or extend the current character selection.
+    pub fn move_slot(&mut self, forward: bool, extend: bool) {
+        if extend {
+            if forward {
+                self.editor.move_right(true);
+            } else {
+                self.editor.move_left(true);
+            }
+        } else if let Some(slot) = self.active_slot() {
+            self.place_caret(if forward {
+                slot + 1
+            } else {
+                slot.saturating_sub(1)
+            });
+        }
+    }
+
     /// Place initial focus after a partial code or on the last filled slot.
     pub fn focus_end(&mut self) -> InputOtpEdit {
         self.place_caret(self.value().chars().count())

@@ -23,7 +23,15 @@ pub struct EditorProjection {
     pub editor: NodeId,
     pub surface: NodeId,
     pub labels: Vec<NodeId>,
+    root: NodeId,
+    edit: fn(&mut AppTree, NodeId, EditorInput<'_>),
     pending: std::rc::Rc<PendingEditor>,
+}
+
+/// Editor operations that need the projected control's selection rules.
+pub enum EditorInput<'a> {
+    Insert(&'a str),
+    Arrow { left: bool, extend: bool },
 }
 
 #[derive(Default)]
@@ -45,11 +53,15 @@ impl EditorProjection {
         surface: NodeId,
         editor: NodeId,
         labels: Vec<NodeId>,
+        edit: fn(&mut AppTree, NodeId, EditorInput<'_>),
     ) {
-        for &label in &labels {
+        // The entire surface takes focus. Only a label places the caret.
+        for &label in labels.iter().chain(std::iter::once(&surface)) {
             tree.set_binding(label, EditorLabel(editor));
         }
         let projection = Self {
+            root,
+            edit,
             editor,
             surface,
             labels,
@@ -57,6 +69,16 @@ impl EditorProjection {
         };
         tree.set_binding(editor, projection.clone());
         tree.set_binding(root, projection);
+    }
+
+    /// A projected editor consumes even a rejected insertion. A host must
+    /// only run its default editing behavior if this returns false.
+    pub fn edit(tree: &mut AppTree, editor: NodeId, input: EditorInput<'_>) -> bool {
+        let Some(binding) = tree.binding::<Self>(editor) else {
+            return false;
+        };
+        (binding.edit)(tree, binding.root, input);
+        true
     }
 
     pub fn activate(tree: &AppTree, editor: NodeId, label: NodeId) {

@@ -165,3 +165,33 @@ fn projected_editor_restores_rejected_edits_and_emits_committed_changes() {
     assert_eq!(slot(0).text_content().as_deref(), Some("1"));
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn responsive_width_utilities_can_override_field_group_width() {
+    use mikui_core::components::{FieldGroup, FieldWidth};
+
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let app = Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app
+        .child(
+            FieldGroup::new()
+                .width(FieldWidth::Md)
+                .class("w-48 md:w-80"),
+        )
+        .mount()
+        .unwrap();
+    let group = mount
+        .root()
+        .query_selector(".w-48")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<HtmlElement>()
+        .unwrap();
+    assert_eq!(group.style().get_property_value("width").unwrap(), "");
+    assert!(group.class_name().contains("md:w-80"));
+    drop(mount);
+    host.remove();
+}

@@ -5687,6 +5687,22 @@ fn apply_focused_text_field_key(
         return false;
     };
 
+    if !ctrl && !cmd {
+        use mikui_core::components::view_input::{EditorInput, EditorProjection};
+        let mut bytes = [0; 4];
+        let input = match key {
+            Key::Left | Key::Right => Some(EditorInput::Arrow {
+                left: *key == Key::Left,
+                extend: shift,
+            }),
+            Key::Char(c) => Some(EditorInput::Insert(c.encode_utf8(&mut bytes))),
+            Key::Space => Some(EditorInput::Insert(" ")),
+            _ => None,
+        };
+        if input.is_some_and(|input| EditorProjection::edit(tree, id, input)) {
+            return true;
+        }
+    }
     let mut state = TextEditState::from_parts(value, caret, anchor);
     match key {
         Key::Left => state.move_left(shift),
@@ -6311,6 +6327,10 @@ fn paste_into_focused_text_field(tree: &mut AppTree, text: &str) -> bool {
     }) else {
         return false;
     };
+    use mikui_core::components::view_input::{EditorInput, EditorProjection};
+    if EditorProjection::edit(tree, id, EditorInput::Insert(text)) {
+        return true;
+    }
     let mut state = TextEditState::from_parts(value, caret, anchor);
     state.paste(text);
     tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());

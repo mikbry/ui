@@ -1,5 +1,8 @@
 //! Reproject changed elements after a retained view processes browser input.
-use mikui_core::components::{view_input::EditorProjection, ViewUpdate};
+use mikui_core::components::{
+    view_input::{EditorInput, EditorProjection},
+    ViewUpdate,
+};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use std::{
     cell::{Cell, RefCell},
@@ -251,7 +254,49 @@ fn wire_editor(
         });
         listen_for_element(root, &input, name, false, handler)?;
     }
-    for &label in &projected.labels {
+    {
+        let owner = owner.clone();
+        let sync = sync.clone();
+        let handler = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
+                return;
+            };
+            if composing.get()
+                || key.is_composing()
+                || key.ctrl_key()
+                || key.meta_key()
+                || key.alt_key()
+            {
+                return;
+            }
+            let left = match key.key().as_str() {
+                "ArrowLeft" => true,
+                "ArrowRight" => false,
+                _ => return,
+            };
+            let Ok(mut tree) = owner.try_borrow_mut() else {
+                return;
+            };
+            let input = EditorInput::Arrow {
+                left,
+                extend: key.shift_key(),
+            };
+            if EditorProjection::edit(&mut tree, editor, input) {
+                drop(tree);
+                event.prevent_default();
+                if let Err(e) = sync() {
+                    web_sys::console::error_1(&e);
+                }
+            }
+        });
+        listen_for_element(root, &input, "keydown", false, handler)?;
+    }
+    for &label in projected
+        .labels
+        .iter()
+        .chain(std::iter::once(&projected.surface))
+    {
+        let passive = label == projected.surface;
         let target = find(label)?;
         let down = Closure::<dyn FnMut(Event)>::new(|event: Event| event.prevent_default());
         listen_for_element(root, &target, "mousedown", false, down)?;
@@ -263,6 +308,9 @@ fn wire_editor(
                 return;
             }
             let _ = input.focus();
+            if passive {
+                return;
+            }
             let Ok(tree) = owner.try_borrow() else { return };
             EditorProjection::activate(&tree, editor, label);
             drop(tree);

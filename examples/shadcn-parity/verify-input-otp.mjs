@@ -53,10 +53,13 @@ async function verify(cdp, host, language) {
     assert.fail(`${host} ${id} ${what} ${JSON.stringify(state)}`);
   }
   async function click(id, index=0) {
+    const {slots} = await controls(id);
     const {x,y,width,height} = index === 'label'
       ? gpu ? inRow(id, await wasm('debug_example_elements')).find(n => n.kind === 'text' && n.text === 'Digits Only')
         : await read(`document.querySelector(${scope(id)}).querySelector('label').getBoundingClientRect().toJSON()`)
-      : (await controls(id)).slots[index];
+      : index === 'divider'
+        ? {...slots[1], x:slots[1].x + slots[1].width, width:slots[2].x - slots[1].x - slots[1].width}
+        : slots[index];
     for (const type of ['mousePressed','mouseReleased']) {
       await cdp.send('Input.dispatchMouseEvent', {type, x:x+width/2, y:y+height/2, button:'left', clickCount:1});
     }
@@ -109,6 +112,11 @@ async function verify(cdp, host, language) {
   await value('pattern','7');
   await key('Tab',9);
   await until('separator',s => s.focused,'Tab');
+  await click('separator','divider');
+  await key('8');
+  await value('separator','8');
+  await key('Backspace',8);
+  await value('separator','');
   await key('Tab',9);
   await until('controlled',s => s.focused,'Tab skips disabled');
   await type('123');
@@ -127,12 +135,27 @@ async function verify(cdp, host, language) {
   await click('rtl',2);
   await until('rtl',s => s.focused,'RTL focus');
   if (!reference) {
+    await key('ArrowLeft',37);
+    await key('ArrowLeft',37);
+    await until('rtl',s => s.slots[4].active === 'true','visual left');
+    await key('ArrowRight',39);
+    await key('ArrowRight',39);
+    await until('rtl',s => s.slots[2].active === 'true','visual right');
     await key('9');
     await value('rtl','129456');
   }
   await click('demo',1);
   if (!reference) {
-    await key('8');
+    await key('Home',36);
+    await key('9');
+    await value('demo','123456');
+    await click('demo',1);
+    if (gpu) {
+      await read(`Object.defineProperty(navigator.clipboard,'readText',{configurable:true,value:async ()=>'89'})`);
+      await key('v',86,process.platform === 'darwin' ? 4 : 2);
+    } else {
+      await cdp.send('Input.insertText',{text:'89'});
+    }
     await value('demo','183456');
   }
   await click('separator');

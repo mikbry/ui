@@ -272,6 +272,7 @@ test('Input OTP sources expose joined slots, editing and example composition', (
     assert.ok(sources[ref.Example].path.endsWith('/input-otp-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/input-otp.tsx'));
     assert.match(sources[rust.otp].code, /\.display_slots\(\)/);
+    assert.ok(!rust.pattern && !rust.separator, id + ' excludes unrelated examples with the same names as builder methods');
     assert.match(sources[rust['Slot composition and updates']].code, /input-otp-slot/);
     assert.match(sources[rust['Headless editor']].code, /pub enum InputOtpPattern/);
     assert.ok(rust.Recipe && rust['DOM editor'] && rust['WebGPU editor']);

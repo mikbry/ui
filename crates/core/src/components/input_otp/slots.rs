@@ -1,8 +1,9 @@
 //! A single editable element drives ordinary group, slot and separator views.
 use super::{HeadlessInputOtp, InputOtp, InputOtpPattern};
 use crate::components::{
-    field::FieldTarget, view_input::EditorProjection, Icon, LowerToTree, LoweringRegistry,
-    TextField, ViewUpdate,
+    field::FieldTarget,
+    view_input::{EditorInput, EditorProjection},
+    Icon, LowerToTree, LoweringRegistry, TextField, ViewUpdate,
 };
 use mikui_runtime::{
     view_geometry::{ElementAttributes, ViewGeometry},
@@ -140,6 +141,9 @@ pub(super) fn lower(
     };
     let root = tree.push_view(parent, format!("{} {} {}", recipe.root, class, input.class))?;
     part(tree, root, "input-otp-container");
+    if intrinsic && !crate::components::field::has_width_override(&input.class) {
+        tree.set_presentation(root, mikui_style::element::IntrinsicWidth(row_width));
+    }
     if let Some(rtl) = options.rtl {
         tree.set_direction(
             root,
@@ -280,6 +284,7 @@ pub(super) fn lower(
         row,
         editor,
         cells.iter().map(|pair| pair.0).collect(),
+        edit,
     );
     let parts = Rc::new(Parts {
         groups,
@@ -302,6 +307,34 @@ pub(super) fn lower(
     tree.set_binding(root, ViewUpdate::new(sync, outputs));
     project(tree, root);
     Ok(root)
+}
+
+fn edit(tree: &mut AppTree, root: NodeId, input: EditorInput<'_>) {
+    let Some(projection) = tree.binding::<EditorProjection>(root) else {
+        return;
+    };
+    let editor = projection.editor;
+    let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
+        return;
+    };
+    if field.disabled {
+        return;
+    }
+    let Some(mounted) = tree.binding::<Mounted>(root) else {
+        return;
+    };
+    let mut model = mounted.model.clone();
+    model.apply_edit(&field.value, field.caret, field.anchor);
+    match input {
+        EditorInput::Insert(text) => {
+            model.apply_paste(text);
+        }
+        EditorInput::Arrow { left, extend } => {
+            model.move_slot(left == (tree.direction(editor) == Direction::Rtl), extend);
+        }
+    }
+    // Let sync commit this edit and emit the normal change notification.
+    tree.set_text_field_value(editor, model.value(), model.caret(), model.anchor());
 }
 
 fn sync(tree: &mut AppTree, root: NodeId) -> Option<()> {

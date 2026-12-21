@@ -1,4 +1,4 @@
-use super::{EditorProjection, InputOtp, InputOtpPattern, ViewUpdate};
+use super::{EditorInput, EditorProjection, InputOtp, InputOtpPattern, ViewUpdate};
 use crate::components::{view_input::editor_target, Mikui};
 use mikui_runtime::{
     view_geometry::ElementAttributes, AppTree, Direction, NodeId, NodeKind, TextFieldProps,
@@ -87,6 +87,44 @@ fn slots_lower_to_one_editor_and_ordinary_grouped_elements() {
         assert_eq!(attribute(tree, slot, "data-active"), Some("false"));
         assert_eq!(content(tree, tree.get(slot).unwrap().children[0]), expected);
     }
+}
+
+#[test]
+fn edits_clip_only_inserted_text_and_arrows_follow_direction() {
+    let (mut app, root, projection) = mounted(InputOtp::new(4).rtl(true).value("1234"));
+    let tree = app.tree_mut();
+    let editor = projection.editor;
+    assert_eq!(editor_target(tree, projection.surface), Some(editor));
+    assert!(tree.focus_text_field(editor));
+    ViewUpdate::refresh(tree, root).unwrap();
+    tree.set_text_field_value(editor, "1234", 0, None);
+    assert!(EditorProjection::edit(
+        tree,
+        editor,
+        EditorInput::Insert("9")
+    ));
+    assert_eq!(field(tree, editor).value, "1234");
+    assert!(EditorProjection::edit(
+        tree,
+        editor,
+        EditorInput::Arrow {
+            left: true,
+            extend: false
+        }
+    ));
+    ViewUpdate::refresh(tree, root).unwrap();
+    assert_eq!(
+        attribute(tree, projection.labels[1], "data-active"),
+        Some("true")
+    );
+    assert!(EditorProjection::edit(
+        tree,
+        editor,
+        EditorInput::Insert("89")
+    ));
+    ViewUpdate::refresh(tree, root).unwrap();
+    assert_eq!(field(tree, editor).value, "1834");
+    assert_eq!(field(tree, editor).caret, 2);
 }
 
 #[test]

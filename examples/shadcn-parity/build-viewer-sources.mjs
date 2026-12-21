@@ -628,7 +628,8 @@ export function collectSources() {
       const pending = [rust.Example];
       for (const source of pending) {
         for (const helper of helpers) {
-          if (!new RegExp('\\b' + helper + '\\(').test(sources[source].code)) continue;
+          // A builder method can share its name with a different example.
+          if (!new RegExp('(?<!\\.)\\b' + helper + '\\(').test(sources[source].code)) continue;
           const part = fn(module, helper);
           if (!pending.includes(part)) pending.push(part);
           if (!Object.values(rust).includes(part)) rust[helper] = part;
