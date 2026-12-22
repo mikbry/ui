@@ -13,6 +13,19 @@ use crossterm::{
 use std::io::Write;
 use std::io::{self, stdout};
 
+use crossterm::{
+    cursor::{MoveTo, Show},
+    style::ResetColor,
+};
+use std::{
+    panic::{self, PanicHookInfo},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+};
+
 pub(crate) struct TerminalSession {
     active: bool,
     #[cfg(windows)]
@@ -57,6 +70,46 @@ impl TerminalSession {
         self.reporting.set(&mut stdout(), focus, mouse)
     }
 
+    /// Release the modes after a panic, leaving its message on the screen.
+    pub(crate) fn abandon(&mut self) -> io::Result<()> {
+        self.active = false;
+        let cursor = crossterm::execute!(stdout(), Show, ResetColor);
+        #[cfg(windows)]
+        let modes = self.input.restore();
+        #[cfg(not(windows))]
+        let modes = {
+            let reporting = self.set_reporting(false, false);
+            reporting.and(self.release_raw())
+        };
+        cursor.and(modes)
+    }
+
+    /// Take the terminal back after a panic that the application caught.
+    pub(crate) fn resume(&mut self) -> io::Result<()> {
+        #[cfg(not(windows))]
+        if self.owns_raw {
+            enable_raw_mode()?;
+        }
+        prepare_screen()
+    }
+
+    /// Whether this session turned raw mode on, so a panic has to turn it off.
+    fn owns_raw(&self) -> bool {
+        #[cfg(windows)]
+        return false;
+        #[cfg(not(windows))]
+        return self.owns_raw;
+    }
+
+    #[cfg(not(windows))]
+    fn release_raw(&mut self) -> io::Result<()> {
+        if self.owns_raw {
+            disable_raw_mode()?;
+            self.owns_raw = false;
+        }
+        Ok(())
+    }
+
     // Explicit exit reports I/O errors. Drop covers a callback unwinding
     // through the loop without running a successful teardown twice.
     pub(crate) fn finish(&mut self) -> io::Result<()> {
@@ -74,13 +127,7 @@ impl TerminalSession {
     #[cfg(not(windows))]
     fn finish_reporting(&mut self) -> io::Result<()> {
         let reporting = self.set_reporting(false, false);
-        let screen = restore_terminal(&mut stdout(), || {
-            if self.owns_raw {
-                disable_raw_mode()?;
-                self.owns_raw = false;
-            }
-            Ok(())
-        });
+        let screen = restore_terminal(&mut stdout(), || self.release_raw());
         reporting.and(screen)
     }
 }
@@ -89,6 +136,89 @@ impl Drop for TerminalSession {
     fn drop(&mut self) {
         let _ = self.finish();
     }
+}
+
+type Hook = dyn Fn(&PanicHookInfo<'_>) + Send + Sync + 'static;
+
+/// A panic hook for the length of one session. The message of a panic is
+/// printed by the hook, before anything unwinds, so the terminal has to be
+/// ready for it there. The hook then calls the one it found, and `remove`
+/// puts that one back.
+pub(crate) struct PanicScreen {
+    active: Arc<AtomicBool>,
+    interrupted: Arc<AtomicBool>,
+    previous: Arc<Box<Hook>>,
+    installed: *const u8,
+}
+
+impl PanicScreen {
+    pub(crate) fn install(session: &TerminalSession) -> Self {
+        let owns_raw = session.owns_raw();
+        let active = Arc::new(AtomicBool::new(true));
+        let interrupted = Arc::new(AtomicBool::new(false));
+        let previous = Arc::new(panic::take_hook());
+        let owner = thread::current().id();
+        let hook: Box<Hook> = {
+            let active = Arc::clone(&active);
+            let interrupted = Arc::clone(&interrupted);
+            let previous = Arc::clone(&previous);
+            Box::new(move |info| {
+                // A panic on another thread does not end this session.
+                if active.load(Ordering::SeqCst) && thread::current().id() == owner {
+                    interrupted.store(true, Ordering::SeqCst);
+                    // Nothing can be reported from here; the message follows.
+                    let _ = show_for_panic(owns_raw);
+                }
+                previous(info);
+            })
+        };
+        let installed = std::ptr::addr_of!(*hook).cast::<u8>();
+        panic::set_hook(hook);
+        Self {
+            active,
+            interrupted,
+            previous,
+            installed,
+        }
+    }
+
+    /// Whether a panic has taken the screen since the last call.
+    pub(crate) fn take_interrupted(&self) -> bool {
+        self.interrupted.swap(false, Ordering::SeqCst)
+    }
+
+    /// Must not be called while panicking. A hook the application set during
+    /// the session stays; this one then only forwards, if that one calls it.
+    pub(crate) fn remove(self) {
+        self.active.store(false, Ordering::SeqCst);
+        let current = panic::take_hook();
+        if std::ptr::eq(std::ptr::addr_of!(*current).cast::<u8>(), self.installed) {
+            drop(current);
+            match Arc::try_unwrap(self.previous) {
+                Ok(previous) => panic::set_hook(previous),
+                Err(previous) => panic::set_hook(Box::new(move |info| previous(info))),
+            }
+        } else {
+            panic::set_hook(current);
+        }
+    }
+}
+
+/// Clear the frame and put the terminal in the state a message can print in:
+/// at the top, with line endings that return the cursor. The session releases
+/// its mouse and focus reporting as it unwinds.
+fn show_for_panic(owns_raw: bool) -> io::Result<()> {
+    let screen = restore_terminal(&mut stdout(), || {
+        #[cfg(not(windows))]
+        if owns_raw {
+            disable_raw_mode()?;
+        }
+        #[cfg(windows)]
+        let _ = owns_raw;
+        Ok(())
+    });
+    let home = crossterm::execute!(stdout(), MoveTo(0, 0));
+    screen.and(home)
 }
 
 #[cfg(not(windows))]
