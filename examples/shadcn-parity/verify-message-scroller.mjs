@@ -158,7 +158,7 @@ async function verify(cdp, host, dir) {
   const scaled = host === 'dom' && dir === 'rtl';
   if (scaled) {
     await read(`Object.assign(document.querySelector('[data-slot=message-scroller-viewport]').style,
-      {transformOrigin:'top center', transform:'scale(0.5)'}); true`);
+      {flex:'0 0 100.25px', transformOrigin:'top center', transform:'scale(0.5)'}); true`);
   }
   const commands = await until('commands', s => s.viewport.offset > 0 && !active(s.end?.active), 'opens at the end');
   await input(commands.trigger);
@@ -198,6 +198,23 @@ async function verify(cdp, host, dir) {
   await mouse('mouseMoved', 2, 2);
   await key('Escape', 27);
   await until('visibility', s => s.outline.length === 0, 'dismisses a focused outline with Escape');
+
+  if (host !== 'reference') {
+    // Press before the pointer dwell elapses. Activation should focus the
+    // first turn, so Tab reaches the second turn and leaves the popup open.
+    const current = await state('visibility');
+    await input(current.end);
+    await until('visibility', s => s.current === 'vis-checklist', 'returns to last turn');
+    await input(current.trigger);
+    await until('visibility', s => s.outline.length === outlineLabels.length, 'press opens outline');
+    await key('Tab', 9);
+    await key('Enter', 13);
+    await until('visibility', s => s.current === 'vis-impact', 'Tab and Enter select the second turn');
+    await key('Escape', 27);
+    await delay(810);
+    await until('visibility', s => !s.outline.length, 'Escape suppresses a stationary pointer');
+    await mouse('mouseMoved', 2, 2);
+  }
 
   const status = level => until('scrollable', s => normalize(s.status) === statuses[level], `reports ${level}`);
   const top = await status('top');

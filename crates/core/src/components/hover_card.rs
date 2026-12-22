@@ -572,7 +572,13 @@ mod tests {
         let tree = app.tree_mut();
         let root = tree.get(tree.root()).unwrap().children[0];
         let (trigger, panel) = overlay::parts(tree, root).unwrap();
-        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(panel));
+        let first = tree
+            .nodes()
+            .find(|node| matches!(&node.kind,NodeKind::Button(button) if button.label=="Turn"))
+            .unwrap()
+            .id;
+        assert!(overlay::contains(tree, panel, first));
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(first));
         assert_eq!(
             overlay::update_hover_anchor(tree, trigger, false, Duration::from_secs(2), VIEWPORT),
             (false, None)
@@ -580,8 +586,11 @@ mod tests {
         assert!(overlay::expanded(tree, trigger));
         assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(trigger));
         assert!(!overlay::expanded(tree, trigger));
-        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(panel));
-        assert_eq!(overlay::dismiss(tree, true), Some(trigger));
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(first));
+        overlay::update_hover_anchor(tree, trigger, true, Duration::from_secs(3), VIEWPORT);
+        assert_eq!(overlay::dismiss(tree, false), Some(trigger));
+        overlay::update_hover_anchor(tree, trigger, true, Duration::from_secs(4), VIEWPORT);
+        overlay::update_hover_anchor(tree, trigger, true, Duration::from_secs(6), VIEWPORT);
         assert!(!overlay::expanded(tree, trigger));
     }
 

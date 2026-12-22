@@ -133,6 +133,7 @@ pub struct MessageScroller {
     reader: Option<Reader>,
     last_offset: Option<f32>,
     last_viewport: f32,
+    last_extent: f32,
     margin: f32,
     previous_item_peek: f32,
     edge_threshold: f32,
@@ -162,6 +163,7 @@ impl MessageScroller {
             reader: None,
             last_offset: None,
             last_viewport: 0.,
+            last_extent: 0.,
             margin: 0.0,
             previous_item_peek: PREVIOUS_ITEM_PEEK,
             edge_threshold: EDGE_THRESHOLD,
@@ -283,6 +285,7 @@ impl MessageScroller {
             at
         };
         self.last_viewport = viewport;
+        self.last_extent = metrics.extent;
         self.last_offset = Some(desired);
         self.remember_rows(items);
         self.publish(desired, metrics, items);
@@ -379,7 +382,8 @@ impl MessageScroller {
         let resized_at_end = !moved
             && self.scrollable == (true, false)
             && self.spacer == 0.
-            && changed(self.last_viewport, metrics.viewport);
+            && changed(self.last_viewport, metrics.viewport)
+            && !changed(self.last_extent, metrics.extent);
         if self.mode == Mode::Following || resized_at_end {
             return self.place(metrics.end(0.0), metrics, false);
         }
@@ -713,6 +717,19 @@ mod tests {
         }
         assert_eq!(model.observe(200., 400., 300., &rows), Some(0.));
         assert_eq!(model.scrollable(), (false, false));
+    }
+
+    #[test]
+    fn resizing_during_an_append_does_not_opt_the_reader_into_following() {
+        let first = item("first", 0., 500., true);
+        let mut model = MessageScroller::new(Position::End);
+        assert_eq!(
+            model.observe(0., 200., 500., std::slice::from_ref(&first)),
+            Some(300.)
+        );
+        let rows = [first, item("reply", 500., 50., false)];
+        assert_eq!(model.observe(300., 180., 550., &rows), None);
+        assert_eq!(model.scrollable(), (true, true));
     }
 
     #[test]

@@ -9,6 +9,36 @@ use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Element, Event};
 
+// offsetHeight rounds fractional CSS pixels. Over a long transcript that
+// rounding error would scale with the distance to the requested row.
+fn border_box_height(area: &Element) -> Option<f64> {
+    let style = area
+        .owner_document()?
+        .default_view()?
+        .get_computed_style(area)
+        .ok()??;
+    let px = |name: &str| {
+        style
+            .get_property_value(name)
+            .ok()?
+            .strip_suffix("px")?
+            .parse::<f64>()
+            .ok()
+    };
+    let mut height = px("height")?;
+    if style.get_property_value("box-sizing").ok()? != "border-box" {
+        for edge in [
+            "padding-top",
+            "padding-bottom",
+            "border-top-width",
+            "border-bottom-width",
+        ] {
+            height += px(edge)?;
+        }
+    }
+    (height > 0.).then_some(height)
+}
+
 pub(super) fn wire(
     root: &Element,
     tree: &AppTree,
@@ -45,11 +75,13 @@ pub(super) fn wire(
             // Client rects include ancestor transforms. Scroll metrics stay
             // in local CSS pixels, so undo the vertical scale before combining them.
             let frame = area.get_bounding_client_rect();
-            let height = area.unchecked_ref::<web_sys::HtmlElement>().offset_height();
-            if frame.height() <= 0. || height <= 0 {
+            let Some(height) = border_box_height(&area) else {
+                return;
+            };
+            if frame.height() <= 0. {
                 return;
             }
-            let scale = frame.height() / f64::from(height);
+            let scale = frame.height() / height;
             let top = frame.top() + f64::from(area.client_top()) * scale;
             let sample = ScrollSample {
                 offset,

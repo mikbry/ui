@@ -23,7 +23,14 @@ pub(super) fn activate(tree: &mut AppTree, trigger: NodeId, viewport: Bounds) ->
     let focus = super::open_control(tree, trigger, viewport)?;
     timing.pin();
     tree.set_binding(trigger, timing);
-    Some(focus)
+    // A press enters the first enabled control. Passive hover never moves focus.
+    let (_, panel) = parts(tree, trigger)?;
+    Some(
+        super::owned(tree, panel, viewport.width)
+            .first()
+            .copied()
+            .unwrap_or(focus),
+    )
 }
 
 /// A trigger whose overlay opens after continuous hover or focus.

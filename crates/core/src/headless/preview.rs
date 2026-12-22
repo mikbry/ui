@@ -40,15 +40,17 @@ impl Timing {
         focused: bool,
         now: Duration,
     ) -> (bool, Option<Duration>) {
-        if self.pinned && currently_open {
-            return (true, None);
-        }
-        self.pinned = false;
         if self.active != active {
             self.since = now;
             self.active = active;
             self.suppressed = false;
         }
+        // Continue recording pointer and focus transitions while pinned.
+        // Escape must suppress a still-active pointer until it leaves.
+        if self.pinned && currently_open {
+            return (true, None);
+        }
+        self.pinned = false;
         if self.suppressed {
             return (false, None);
         }
