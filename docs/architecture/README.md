@@ -135,6 +135,11 @@ and the records below.
   new `mikui-kit` is shadcn/ui. The facade selects Kit by default and allows
   Basic from the application down to one component; renderers implement
   elements only (proposed, awaiting the maintainer).
+- [ADR 0024 — Design adapters and system capabilities](0024-design-adapters.md)
+  — an ordered set of design adapters applies rules over the selected design,
+  with `mikui-apple` as the first, optional over Kit. Adapters ask and the
+  platform fulfils and reports; none can override required accessibility
+  (proposed, awaiting the maintainer).
 
 ## ADR format conventions
 
