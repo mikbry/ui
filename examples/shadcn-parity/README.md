@@ -1019,11 +1019,19 @@ cover.
 examples/shadcn-parity/build.sh
 ```
 
-The first build runs `npm ci` with development dependencies in
+The first build runs `npm ci` with development and optional dependencies in
 `examples/web-showcase`, `reference/`, and `viewer-reference/` as needed.
-Later builds reuse each install while its dependency tree and required
-executables are present. If an incomplete `node_modules` is a symlink,
-the build stops so you can repair the shared install or unlink it safely.
+Each project keeps a copy of its verified lockfile in its ignored
+`node_modules` directory. A lockfile change refreshes only that project.
+Existing installs without a copy are checked against npm's installed package
+metadata before reuse.
+
+Before compiling WebAssembly, the script checks the dependency trees,
+runs esbuild and compiles a small CSS input with Tailwind. A broken native
+tool triggers one clean install and a second check. If the affected
+`node_modules` is a symlink, the build stops so you can repair the shared
+install or unlink it safely.
+
 Set `TAILWIND_NODE_MODULES` to an existing
 `node_modules` directory to use its Tailwind CLI and skip the web-showcase
 install. The script leaves that directory untouched.

@@ -1255,8 +1255,11 @@ jobs:
       # Pure-logic unit tests for compare-lib.mjs's normalize/diff/partition
       # functions — no browser needed, so run before the slow wasm build +
       # Chrome steps below to fail fast on a logic regression.
-      - name: Run compare-lib.mjs unit tests
-        run: node --test examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs
+      - name: Run parity build and comparison tests
+        run: |
+          node --test examples/shadcn-parity/build-dependencies.test.mjs \
+            examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs \
+            examples/shadcn-parity/provenance.test.mjs
       # webgpu-smoke.mjs needs a real WebGPU adapter, and Chrome's ANGLE
       # Vulkan backend needs a system Vulkan loader + ICD to reach even its
       # own bundled SwiftShader software implementation through — a bare

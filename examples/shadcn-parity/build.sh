@@ -7,37 +7,75 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
-# npm checks the dependency tree, but missing executable links need a separate check.
+# npm ls checks version ranges, so also check the exact lock used by this build.
+lock_matches() {
+  local lock="$1/package-lock.json" snapshot="$1/node_modules/.parity-package-lock.json"
+  if [ -f "$snapshot" ]; then
+    cmp -s "$lock" "$snapshot"
+    return
+  fi
+
+  # Reuse an existing npm install only if its installed entries match the pin.
+  # npm's hidden lock omits the root and optional packages for other platforms.
+  [ -f "$1/node_modules/.package-lock.json" ] || return 1
+  node - "$lock" "$1/node_modules/.package-lock.json" <<'NODE'
+const { readFileSync } = require('node:fs')
+const { isDeepStrictEqual } = require('node:util')
+const [locked, installed] = process.argv.slice(2).map(file => JSON.parse(readFileSync(file, 'utf8')).packages)
+for (const name of new Set([...Object.keys(locked), ...Object.keys(installed)])) {
+  if (!name || (!installed[name] && locked[name]?.optional)) continue
+  if (!isDeepStrictEqual(locked[name], installed[name])) process.exit(1)
+}
+NODE
+}
+
+# Optional native packages can be absent even when npm ls succeeds.
+tailwind_ready() {
+  printf '.probe{color:red}\n' | node "$1/@tailwindcss/cli/dist/index.mjs" -i - --minify >/dev/null
+}
+
 dependencies_ready() {
   local project="$1" tool
   shift
+  npm ls --prefix "$project" --all --include=dev >/dev/null || return 1
   for tool in "$@"; do
     [ -x "$project/node_modules/.bin/$tool" ] || return 1
+    case "$tool" in
+      esbuild) "$project/node_modules/.bin/esbuild" --version >/dev/null || return 1 ;;
+      tailwindcss) tailwind_ready "$project/node_modules" || return 1 ;;
+    esac
   done
-  npm ls --prefix "$project" --all --include=dev >/dev/null 2>&1
 }
 
 ensure_dependencies() {
-  if ! dependencies_ready "$@"; then
+  local snapshot="$1/node_modules/.parity-package-lock.json"
+  if ! lock_matches "$1" 2>/dev/null || ! dependencies_ready "$@" 2>/dev/null; then
     # npm ci clears node_modules, including the contents of a linked directory.
     if [ -L "$1/node_modules" ]; then
       echo "Cannot repair linked $1/node_modules automatically. Repair the shared install or unlink it and retry." >&2
       exit 1
     fi
     echo "Installing locked dependencies in $1..."
-    npm ci --prefix "$1" --include=dev --bin-links
+    npm ci --prefix "$1" --include=dev --include=optional --bin-links
+    if ! dependencies_ready "$@"; then
+      echo "Dependencies in $1 still fail verification after installation." >&2
+      exit 1
+    fi
+  fi
+  if [ ! -L "$1/node_modules" ] && [ ! -L "$snapshot" ] && [ ! -e "$snapshot" ]; then
+    cp "$1/package-lock.json" "$snapshot"
   fi
 }
 
 if [ -n "${TAILWIND_NODE_MODULES:-}" ]; then
   modules="$TAILWIND_NODE_MODULES"
+  if ! tailwind_ready "$modules" 2>/dev/null; then
+    echo "Cannot compile CSS with TAILWIND_NODE_MODULES=$modules. Repair it or unset it to use the locked install." >&2
+    exit 1
+  fi
 else
   ensure_dependencies "$root/examples/web-showcase" tailwindcss
   modules="$root/examples/web-showcase/node_modules"
-fi
-if [ ! -f "$modules/@tailwindcss/cli/dist/index.mjs" ]; then
-  echo "Missing Tailwind CLI in $modules. Check TAILWIND_NODE_MODULES or unset it to use the locked install." >&2
-  exit 1
 fi
 # The override may be relative or point to the fixture's own node_modules link.
 modules="$(CDPATH='' cd -- "$modules" && pwd -P)"
