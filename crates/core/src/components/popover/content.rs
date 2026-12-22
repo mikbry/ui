@@ -363,13 +363,22 @@ fn trigger_input(
     let focus = match popover::toggle(key, overlay::expanded(tree, trigger), disabled)? {
         popover::Toggle::Close => overlay::close_anchor(tree, root),
         popover::Toggle::Open => {
+            // Resolve each composite once per open. The next open observes
+            // live child removals and any change in the roving Tab stop.
+            let mut stops = std::collections::HashMap::new();
             let target = popover::initial_focus(tree, panel, viewport.width, |id| {
                 use crate::components::{calendar, toggle_group};
-                // Composite controls resolve their current roving stop from
-                // live children, including removals since the last action.
-                tree.get(id).is_some_and(calendar::is_tab_stop)
-                    && toggle_group::group(tree, id)
-                        .is_none_or(|group| toggle_group::tab_stop(tree, group) == Some(id))
+                if let Some(group) = toggle_group::group(tree, id) {
+                    let stop = stops
+                        .entry(group)
+                        .or_insert_with(|| toggle_group::tab_stop(tree, group));
+                    return *stop == Some(id);
+                }
+                tree.get(id).is_some_and(|node| {
+                    !matches!(node.kind, NodeKind::Button(_))
+                        || calendar::day_date(node).is_none()
+                        || calendar::is_tab_stop(node)
+                })
             });
             overlay::set_anchor_focus(tree, panel, target);
             let focus = overlay::open_control(tree, trigger, viewport);
@@ -536,6 +545,19 @@ mod tests {
             .find(|&id| matches!(&tree.get(id).unwrap().kind, NodeKind::Button(b) if b.label == "Apply"))
             .unwrap();
         assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(apply));
+    }
+
+    #[test]
+    fn caller_classes_do_not_exclude_an_editor_from_initial_focus() {
+        let (mut tree, _, trigger, panel) = mount(
+            Popover::with_trigger(Button::new("Open"))
+                .child(TextField::new("First").class("calendar-day"))
+                .child(TextField::new("Second")),
+        );
+        let first = popover::descendants(&tree, panel, None)
+            .find(|&id| matches!(&tree.get(id).unwrap().kind, NodeKind::TextField(_)))
+            .unwrap();
+        assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(first));
     }
 
     #[test]

@@ -101,7 +101,7 @@ pub(crate) fn initial_focus(
     tree: &AppTree,
     panel: NodeId,
     width: f32,
-    is_stop: impl Fn(NodeId) -> bool,
+    mut is_stop: impl FnMut(NodeId) -> bool,
 ) -> Option<NodeId> {
     use mikui_runtime::view_geometry::ElementAttributes;
     descendants(tree, panel, Some(width)).find(|&id| {
