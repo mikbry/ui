@@ -179,12 +179,13 @@ authority of its own rule.
 | different fields | both apply |
 | competing preferences | the order above |
 | minimum and maximum bounds | largest minimum, smallest maximum; the numeric preference is clamped |
-| allowed sets | intersected; then the highest-ranked allowed value, else the declared default |
+| allowed sets | intersected; then the highest-ranked proposed value that is allowed, else the design default if allowed, else the first allowed value in the order the field declares, reported as changed |
 | a structural slot | the highest-ranked choice in the order above |
 | two different required choices for one slot, or adapter bounds or sets with an empty intersection | a conflict; see "Failures" |
 
 **Policy of an adapter's bounds.** The application sets it per installed
-adapter; no policy loosens a framework, accessibility or platform constraint.
+adapter. No policy loosens a framework, accessibility or platform constraint,
+and none limits the user's choice of an alternate presentation.
 
 | Policy | Effect |
 |---|---|
@@ -217,9 +218,12 @@ material or a menu.
 | Outcome | Meaning | Decided by | Reported |
 |---|---|---|---|
 | retained | applies as asked | resolver (value) or platform (system effect) | what applied |
-| changed | another allowed value or an approved fallback replaced it | resolver or platform | requested, applied, rule id, reason |
+| changed | a constraint or a policy replaced it with another allowed value | resolver | requested, applied, rule id, reason |
 | rejected | refused by a constraint or strict policy | resolver, before anything is committed | the field, the values and both sources |
-| unavailable | the platform cannot provide it in this window | platform | the reason and the fallback used, or that none was allowed |
+| unavailable | the platform cannot provide it in this window, or failed to apply it | platform | the reason, and the fallback applied or that none was allowed |
+
+A request has exactly one outcome. An effect that the platform lacks is
+unavailable even when its fallback was applied, so a fallback never hides it.
 
 The resolver checks the window's capabilities, then sends the neutral request,
 and the platform answers with what it applied. A visual effect carries an
@@ -242,7 +246,8 @@ Glass (`NSGlassEffectView`, macOS 26 and later, not implemented in
 | a strict adapter being installed contradicts required accessibility or a user's accessibility preference | a later stack is refused; at start-up (proposed) the rule is suspended and reported instead, so that a user's setting never stops the application from starting |
 | the same contradiction without strict | the adapter's bound yields for that field and is reported |
 | a live change of a setting or capability makes an installed rule incompatible | the new requirement applies immediately, the rule is suspended, a safe accessible presentation is used and the degraded state is reported; the old frame is not kept |
-| the platform fails after accepting a request | it reports the failure and the fallback is used at once; for a required effect, as for a live change |
+| the platform fails to apply an accepted request while a stack is being replaced | the fallback is used and reported; if the effect is required, the replacement is refused and the platform restores the effects of the previous stack before the resolver keeps it |
+| an effect already applied fails later | as for a live change |
 | (proposed) adapters conflict only once a part mounts or changes state | for that part and field the conflicting adapter rules are all set aside, the remaining values and constraints decide, and the conflict is reported |
 
 ### Capabilities and preferences per window
@@ -263,10 +268,10 @@ page, a terminal and the test platform report what they lack as unavailable. A
 capability means the platform can do it here, not that it was applied: the
 outcome says that.
 
-**Cost (target, not measured).** Adapters run when the stack, scope, state,
-theme, preferences or capabilities change. A frame with no change makes no
-adapter call. Results are kept on mounted parts, and keeping them must not
-change the result.
+**Cost (target, not measured).** Adapters run when an input they can read
+changes: the stack, scope, author intent, state, theme, preferences or
+capabilities. A frame with no change makes no adapter call. Results are kept on
+mounted parts, and keeping them must not change the result.
 
 These are additions to the platform trait of
 [ADR 0022](0022-application-core.md), and today's global reduced-motion flag
@@ -279,7 +284,7 @@ becomes the window's preference. The amendments to ADRs 0016, 0017, 0018 and
 |---|---|---|
 | **Required access:** names, roles, values, states, reading order, keyboard operation, visible focus, an alternative to pointer gestures, focus restoration | Core, Basic, Kit and the accessibility tree; present without any adapter | cannot change it |
 | **The user's accessibility preferences:** opaque surfaces, contrast, larger targets, reduced motion | the window's preferences snapshot; constraints on Basic and Kit with or without adapters | cannot override them |
-| **Alternate presentations**, for example a table shown as a list of labelled records; optional | declared by the application | may prefer one; the user chooses |
+| **Alternate presentations**, for example a table shown as a list of labelled records; optional | declared by the application | may prefer one as the initial presentation, while the user has made no choice; the user's choice always wins |
 
 **An adapter can never override required accessibility, whatever its order, its
 policy or its name.** A missing name or an unreachable action is a defect to
@@ -292,8 +297,10 @@ For alternate presentations:
   of an unlabelled column.
 - They share data, commands, permissions, validation and undo. Only the active
   one takes input and is present in the accessibility tree.
-- Switching keeps selection, draft, scroll anchor and logical focus, and can be
-  undone. A voluntary switch waits while an input method is composing text.
+- Once a presentation is mounted, an adapter does not switch it: only the user
+  or the application does. Switching keeps selection, draft, scroll anchor and
+  logical focus, and can be undone. A voluntary switch waits while an input
+  method is composing text.
 - Preferences are named settings the user can combine. No disability is
   inferred or recorded.
 - They work under Basic and without `mikui-apple`.
