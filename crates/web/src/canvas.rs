@@ -1215,7 +1215,6 @@ impl CanvasApp {
             }
         }
         self.hit_tests = output.hit_tests;
-        self.project_overlay_touch_action();
         if view_input::needs_hit_projection(self.core.tree(), &self.input_views) {
             view_input::project_hits(
                 self.core.tree(),
@@ -1584,10 +1583,11 @@ impl CanvasApp {
     /// this module).
     fn visible_viewport(&self) -> Rect {
         let rect = self.canvas.get_bounding_client_rect();
-        let visible = crate::render::clipped_viewport(
+        let visible = crate::render::clipped_element_viewport(
             web_sys::window(),
             (rect.left(), rect.top()),
             (self.logical_size.0 as f64, self.logical_size.1 as f64),
+            Some(&self.canvas),
         );
         Rect::new(
             Point::new(visible.origin.x, visible.origin.y),
@@ -7700,6 +7700,19 @@ fn wire_listeners(
     sentinel_after: &web_sys::HtmlElement,
     app: &Rc<RefCell<CanvasApp>>,
 ) {
+    {
+        // Pointerdown identifies the touched list before touchstart. Only
+        // claim that gesture, leaving page pans elsewhere to the browser.
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            if app.borrow().overlay.scrolling_choices() {
+                event.prevent_default();
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ =
+            canvas.add_event_listener_with_callback("touchstart", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {

@@ -263,6 +263,7 @@ async function verify(cdp, host, width, theme) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 380, deviceScaleFactor: 1, mobile: false});
     await delay(120);
     const touch = width === 320;
+    if (touch) await read("document.querySelector('canvas').style.touchAction='auto'");
     if (touch) await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
     const press = touch ? tap : click;
     await press(await state('groups'));
@@ -291,7 +292,22 @@ async function verify(cdp, host, width, theme) {
     assert.equal(scrolled.canvas.top, clipped.canvas.top, 'scroll stays inside the popup');
     await press(scrolled.rows[0]);
     await selected('groups', '');
-    if (touch) await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: false});
+    if (touch) {
+      // The fixture normally disables page pans. Check a default host too.
+      await tap(await state('groups'));
+      await opened('groups');
+      const outside = {x: 12, y: 310};
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [outside]});
+      for (const y of [286, 266, 228, 213]) {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: outside.x, y}]});
+        await delay(42);
+      }
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+      await until(() => read('scrollY'), y => y > 0, 'swipe outside the popup pans the page');
+      await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: false});
+      await key('Escape');
+      await read("document.querySelector('canvas').style.removeProperty('touch-action');scrollTo(0,0)");
+    }
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
     await delay(120);
     await click(await state('groups'));
@@ -328,6 +344,44 @@ async function verify(cdp, host, width, theme) {
   await selected('rtl', '');
   assert.equal((await changeLanguage('he')).value, '', `${context} empty value survives a locale change`);
   await paneSettings();
+  if (gpu && width === 840) {
+    // Clip inside this document independently of the browser and iframe.
+    await read(`(() => {
+      const canvas = document.querySelector('canvas');
+      const host = document.createElement('div');
+      host.id = 'clip-host';
+      host.style.cssText = 'height:120px;overflow:hidden';
+      canvas.before(host);
+      host.append(canvas);
+      host.scrollTop = 120;
+    })()`);
+    await delay(120);
+    const trigger = await state('groups');
+    await click(trigger);
+    const small = await opened('groups');
+    assert.ok(small.rows.length < 5 && small.rows.every(r => r.y >= 0 && r.y + r.height <= 120),
+      `options fit the 120 px parent clip: ${JSON.stringify(small.rows)}`);
+    await key('Escape');
+    await read(`(() => {
+      const host = document.getElementById('clip-host');
+      host.style.height = '80px';
+      host.scrollTop += ${trigger.y + trigger.height / 2 - 40};
+    })()`);
+    await delay(120);
+    const centered = await state('groups');
+    assert.ok(Math.abs(centered.y - 24) < 1, '24 pixels above and below the trigger');
+    await click(centered);
+    const one = await opened('groups');
+    assert.equal(one.rows.length, 1);
+    const [target] = one.rows;
+    assert.ok(target.y >= 0 && target.y + target.height <= 80);
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: target.x + target.width / 2,
+      y: target.y + target.height / 2, deltaX: 0, deltaY: 450});
+    assert.equal(target.index, 0);
+    const last = await until(() => state('groups'), p => p?.rows?.[0]?.index === 9, 'one-row wheel');
+    await click(last.rows[0]);
+    await selected('groups', 'ops-manager');
+  }
 }
 
 try {

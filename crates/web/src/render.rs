@@ -1919,13 +1919,25 @@ pub(crate) fn embedding_frames(document: &Document) -> impl Iterator<Item = (Ele
 /// Intersect the configured viewport with the window and its same-origin
 /// embedding clips. Return coordinates local to the requested origin.
 pub(crate) fn clipped_viewport(
+    current: Option<web_sys::Window>,
+    origin: (f64, f64),
+    size: (f64, f64),
+) -> mikui_core::geometry::Rect {
+    clipped_element_viewport(current, origin, size, None)
+}
+
+/// Include clipping ancestors of a surface in its own document before
+/// walking the same-origin frame chain.
+pub(crate) fn clipped_element_viewport(
     mut current: Option<web_sys::Window>,
     (mut offset_x, mut offset_y): (f64, f64),
     (width, height): (f64, f64),
+    element: Option<&Element>,
 ) -> mikui_core::geometry::Rect {
     use mikui_core::geometry::{Point, Rect, Size};
 
     let mut visible = (0.0_f64, 0.0_f64, width, height);
+    let mut surface = element.cloned();
     // Each same-origin iframe has its own client coordinate system.
     // Intersect its viewport, then the scroll clips surrounding the iframe.
     for _ in 0..16 {
@@ -1944,15 +1956,8 @@ pub(crate) fn clipped_viewport(
         visible.1 = visible.1.max(-offset_y);
         visible.2 = visible.2.min(width - offset_x);
         visible.3 = visible.3.min(height - offset_y);
-        let Some(frame) = window.frame_element().ok().flatten() else {
-            break;
-        };
-        let outer = frame.owner_document().and_then(|doc| doc.default_view());
-        let frame_rect = frame.get_bounding_client_rect();
-        offset_x += frame_rect.left() + f64::from(frame.client_left());
-        offset_y += frame_rect.top() + f64::from(frame.client_top());
-        if let Some(window) = &outer {
-            let mut ancestor = frame.parent_element();
+        if let Some(surface) = surface.take() {
+            let mut ancestor = surface.parent_element();
             while let Some(element) = ancestor {
                 ancestor = element.parent_element();
                 let Some(style) = window.get_computed_style(&element).ok().flatten() else {
@@ -1977,6 +1982,14 @@ pub(crate) fn clipped_viewport(
                 }
             }
         }
+        let Some(frame) = window.frame_element().ok().flatten() else {
+            break;
+        };
+        let outer = frame.owner_document().and_then(|doc| doc.default_view());
+        let frame_rect = frame.get_bounding_client_rect();
+        offset_x += frame_rect.left() + f64::from(frame.client_left());
+        offset_y += frame_rect.top() + f64::from(frame.client_top());
+        surface = Some(frame);
         current = outer;
     }
     Rect::new(

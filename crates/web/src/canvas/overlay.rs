@@ -432,6 +432,16 @@ impl Input {
         self.gesture.as_ref().is_some_and(|g| g.pointer == pointer)
     }
 
+    pub(super) fn scrolling_choices(&self) -> bool {
+        matches!(
+            self.gesture.as_ref().map(|g| &g.press),
+            Some(Press::Scroll(TouchScroll {
+                target: ScrollTarget::Choice(_),
+                ..
+            }))
+        )
+    }
+
     pub(super) fn accepts_press(&self, pointer: i32) -> bool {
         self.gesture.as_ref().is_none_or(|g| g.pointer == pointer)
     }
@@ -638,6 +648,7 @@ impl CanvasApp {
             self.pointer.cancel();
         }
         self.overlay.viewport = visible;
+        self.project_overlay_touch_action();
         visible
     }
 
@@ -711,14 +722,8 @@ impl CanvasApp {
         true
     }
 
-    pub(super) fn project_overlay_touch_action(&mut self) {
+    fn project_overlay_touch_action(&mut self) {
         let owns_touch = self.overlay.modal().is_some()
-            || self.hit_tests.iter().any(|hit| {
-                hit.value_rect.is_some_and(|rect| {
-                    mikui_graphics::pointer::ChoiceScroll::new(self.core.tree(), hit.node, rect)
-                        .is_some()
-                })
-            })
             || self
                 .overlay
                 .top()

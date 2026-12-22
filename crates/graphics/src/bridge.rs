@@ -2693,9 +2693,13 @@ pub mod builtins {
             let available_above = y - top;
             let below = bottom - y - trigger_height;
             let capacity = recipe.map_or(usize::MAX, |_| {
-                (available_above.max(below) / row_height).floor() as usize
+                // In a very short viewport, allow one row to overlap the
+                // trigger. It remains a full-size, scrollable hit target.
+                ((available_above.max(below) / row_height).floor() as usize).max(1)
             });
-            let rows: Vec<_> = if open {
+            let anchor_visible =
+                recipe.is_none() || (bottom > top && y < bottom && trigger_rect.height_end() > top);
+            let rows: Vec<_> = if open && anchor_visible {
                 select::popup_rows(ctx.tree, node.id, props, capacity).collect()
             } else {
                 Vec::new()
@@ -2707,9 +2711,18 @@ pub mod builtins {
             } else {
                 y + trigger_height
             };
+            let list_top = if recipe.is_some() && !rows.is_empty() {
+                list_top.clamp(top, (bottom - list_height).max(top))
+            } else {
+                list_top
+            };
+            let whole_top = y.min(list_top);
             let whole_rect = Rect::new(
-                Point::new(x, y.min(list_top)),
-                Size::new(width, trigger_height + list_height),
+                Point::new(x, whole_top),
+                Size::new(
+                    width,
+                    trigger_rect.height_end().max(list_top + list_height) - whole_top,
+                ),
             );
 
             let trigger_style =
