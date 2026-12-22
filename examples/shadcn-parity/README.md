@@ -1016,20 +1016,21 @@ cover.
 ## Build
 
 ```sh
-npm ci --prefix examples/web-showcase   # once, for the locked Tailwind 4 CLI
-npm ci --prefix examples/shadcn-parity/reference # locked real Checkbox runtime
-npm ci --prefix examples/shadcn-parity/viewer-reference # locked Base UI Button examples
 examples/shadcn-parity/build.sh
 ```
 
-This builds the `mikui-web` wasm module (`pkg/`, via `wasm-pack`), the
-WebGPU canvas pane's own wasm module (`pkg-canvas/`, `--features
-webgpu-canvas`), and compiles the shadcn reference pane's CSS
-(`dist/shadcn.css`, via the Tailwind 4 CLI already locked in
-`examples/web-showcase/node_modules` — `shadcn-source.css`'s `@import
-"tailwindcss"` resolves against a `node_modules` symlink `build.sh`
-creates and never commits; see `.gitignore`). Set `TAILWIND_NODE_MODULES`
-to use a different install.
+The first build runs `npm ci` with development dependencies in
+`examples/web-showcase`, `reference/`, and `viewer-reference/` as needed.
+Later builds reuse each install while its direct dependencies and required
+executables are present. Set `TAILWIND_NODE_MODULES` to an existing
+`node_modules` directory to use its Tailwind CLI and skip the web-showcase
+install. The script leaves that directory untouched.
+
+The script uses `wasm-pack` to build the DOM pane in `pkg/` and the WebGPU
+pane in `pkg-canvas/` with `--features webgpu-canvas`. It also bundles the
+viewer reference and compiles `dist/shadcn.css` with the Tailwind 4 CLI.
+An ignored `node_modules` symlink lets `shadcn-source.css` resolve
+`@import "tailwindcss"` from the selected install.
 
 The Checkbox row in `shadcn.html` mounts the unmodified pinned
 [`reference/checkbox.tsx`](reference/checkbox.tsx) with actual React,
