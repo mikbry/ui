@@ -263,9 +263,7 @@ async function verify(cdp, host, dir) {
         const localY = event.clientY - y;
         if (localX < end.x || localX > end.x + end.width || localY < end.y || localY > end.y + end.height) return;
         const viewport = controls.find(part => part.slot === 'message-scroller-viewport');
-        const log = controls.find(part => part.role === 'log');
-        window.messageScrollerResume = {...sample(event, controls), offset: viewport.offset,
-          edge: Math.max(0, viewport.offset + log.y + log.height - viewport.y - viewport.height)};
+        window.messageScrollerResume = {...sample(event, controls), offset: viewport.offset};
         window.removeEventListener('pointerup', resume, true);
       }
       window.addEventListener('pointerup', resume, true);
@@ -373,7 +371,6 @@ async function verify(cdp, host, dir) {
               trusted: event.isTrusted,
               busy: log.getAttribute('aria-busy') === 'true',
               length: reply?.textContent.trim().length ?? 0,
-              edge: viewport.scrollHeight - viewport.clientHeight,
             };
             root.removeEventListener('pointerup', resume, true);
           }
@@ -400,20 +397,43 @@ async function verify(cdp, host, dir) {
         assert.ok(Math.abs(bottomGap - 16) <= 1, `${host} Scroll to end bottom gap: ${bottomGap}px`);
       }
       await input(reviewing.end, 'press');
-      const resumed = await read('window.messageScrollerResume');
-      await until(row, s => liveEdge(s, 2) && s.viewport.offset > paused.viewport.offset + 15,
-        'resumes following through Scroll to end', 100);
-      const completed = await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && liveEdge(s, 2),
-        'follows the rest of the second reply to the live edge', 120);
-      const following = host === 'gpu' ? await catchUpCanvasStream(row, completed, reviewing.end) : resumed;
-      const exchange = host === 'gpu' ? 3 : 2;
-      assert.ok(following?.trusted && following.busy, `${host} activates Scroll to end while the reply is busy: ${JSON.stringify(following)}`);
-      await until(row, s => s.log?.busy === 'false'
-        && length(s, exchange) > Math.max(exchange === 3 ? 470 : 330, following.length + 10)
-        && s.viewport.offset > following.edge + 8 && liveEdge(s, exchange),
-        'follows text and viewport growth after the catch-up click through completion', 120);
-    }
+      if (host === 'gpu') {
+        const completed = await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && liveEdge(s, 2),
+          'follows the rest of the second reply to the live edge', 120);
+        // Keep the first two turns in real time. On software adapters drawing
+        // the wheel and click can consume an entire reply. Slow the monotonic
+        // clock only for this extra turn so intermediate frames are observable.
+        await read(`(() => {
+          const now = performance.now.bind(performance);
+          const start = now();
+          Object.defineProperty(performance, 'now', {configurable:true, value: () => start + (now() - start) / 5});
+        })()`);
+        try {
+          const following = await catchUpCanvasStream(row, completed, reviewing.end);
+          await verifyFollowing(3, following);
+        } finally {
+          await read('delete performance.now');
+        }
+      } else {
+        await verifyFollowing(2, await read('window.messageScrollerResume'));
+      }
 
+      async function verifyFollowing(exchange, following) {
+        assert.ok(following?.trusted && following.busy, `${host} activates Scroll to end while the reply is busy: ${JSON.stringify(following)}`);
+        // Compare live offsets after the click. The reference can remove a
+        // tail spacer on click, so its earlier scrollHeight is stale.
+        const caught = await until(row, s => busy(s) && liveEdge(s, exchange)
+          && s.viewport.offset > paused.viewport.offset + 15 && length(s, exchange) > following.length,
+          'catches up while the reply is still streaming', 160);
+        const growing = await until(row, s => busy(s) && liveEdge(s, exchange)
+          && length(s, exchange) > length(caught, exchange) + 10 && s.viewport.offset > caught.viewport.offset + 8,
+          'follows another line of the reply before completion', 160);
+        await until(row, s => s.log?.busy === 'false' && liveEdge(s, exchange)
+          && length(s, exchange) > Math.max(exchange === 3 ? 470 : 330, length(growing, exchange))
+          && s.viewport.offset >= growing.viewport.offset - 1,
+          'continues to follow through completion', 180);
+      }
+    }
   }
 
   async function verifyScriptedChats(width) {
