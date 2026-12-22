@@ -44,7 +44,7 @@ const keys = {Tab: 9, Home: 36, End: 35, Enter: 13, Escape: 27, ' ': 32, ArrowLe
 const normalize = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 const matches = (entry, name) => entry?.name === name || entry?.name.startsWith(name + ' ');
 
-async function verify(cdp, host, width, shortTouchOnly = false) {
+async function verify(cdp, host, width, scenario = 'menu') {
   const gpu = host === 'gpu';
   const reference = host === 'reference';
   const context = `${host} ${width}px`;
@@ -418,7 +418,33 @@ async function verify(cdp, host, width, shortTouchOnly = false) {
     assert.fail(`${context} swiping exposes the final Components link`);
   }
 
-  if (shortTouchOnly) {
+  if (scenario === 'pinch-link' || scenario === 'pinch-gap') {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 380, deviceScaleFactor: 1, mobile: true});
+    await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 2});
+    await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+    await tap(center(await entry('demo', copy.en.triggers[1])));
+    const opened = await wait(s => s.panels.length === 1 && s.items.length >= 4, 'mobile Components panel');
+    const [bounds] = opened.panels;
+    const [first, , secondRow] = targets.components.map(href => opened.items.find(item => item.href === href));
+    const gap = scenario === 'pinch-gap';
+    const y = gap ? (first.y + first.height + secondRow.y) / 2 : center(first).y;
+    const points = distance => [-1, 1].map((side, id) => ({id: id + 1, x: center(bounds).x + side * distance, y}));
+    for (const point of points(45)) {
+      const tag = await read(`document.elementFromPoint(${point.x},${point.y})?.localName`);
+      assert.equal(tag, gap ? 'canvas' : 'a', `${scenario} starts on the intended surface`);
+    }
+    const scale = () => read('visualViewport.scale');
+    const before = await scale();
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: points(45)});
+    for (const distance of [55, 65, 80, 95, 110, 130]) {
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: points(distance)});
+      await delay(35);
+    }
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await until(scale, current => current > before * 1.1, `${scenario} increases browser zoom`);
+    return;
+  }
+  if (scenario === 'swipe') {
     await touchScrollFromLink();
     return;
   }
@@ -445,7 +471,12 @@ async function verify(cdp, host, width, shortTouchOnly = false) {
   await focused('demo', intro);
   for (const activation of ['Enter', ' ']) {
     const before = await read('location.href');
-    await key(activation, 0, reference ? undefined : () => focusedLink(copy.en.intro[0]));
+    await key(activation, 0, reference ? undefined : async () => {
+      await focusedLink(copy.en.intro[0]);
+      // WebGPU schedules native anchor focus on the next animation frame.
+      await until(() => read('document.activeElement?.matches(\'a[href="/docs"]\')'),
+        active => active === true, 'repeat dispatch targets the actual Introduction anchor');
+    });
     assert.equal(await read('location.href'), before, 'holding the disclosure key does not activate a link');
     await panel('intro', 'en', 'demo');
     await focusedLink(copy.en.intro[0]);
@@ -549,7 +580,9 @@ try {
     }
     if (host === 'gpu') {
       const params = new URLSearchParams({component, theme: 'light'});
-      await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, 840, true));
+      for (const [width, scenario] of [[840, 'swipe'], [980, 'pinch-link'], [980, 'pinch-gap']]) {
+        await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, width, scenario));
+      }
     }
     console.log('Verified Navigation Menu', host);
   }

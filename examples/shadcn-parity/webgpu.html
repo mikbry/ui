@@ -33,7 +33,8 @@
     width: 100%;
     height: 100vh;
     min-height: 100vh;
-    touch-action: none;
+    /* Keep one-finger input on the canvas and browser pinch zoom available. */
+    touch-action: pinch-zoom;
     /* #391: `mikui_web::canvas::CanvasApp` paints its own keyboard-focus
        ring *inside* the canvas (`focus_ring_color`, #388/#391's Tab-focus
        traversal) — without this, the browser's own native outline paints
