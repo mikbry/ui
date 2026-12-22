@@ -135,3 +135,85 @@ fn outgoing_row_keeps_reading_order_group_alignment_and_file_hit_targets() {
     host.remove();
     style.remove();
 }
+
+#[wasm_bindgen_test]
+async fn reverse_row_tracks_responsive_direction_and_width_in_its_own_viewport() {
+    use mikui_web::render::{render_tree, WebRendererRegistry};
+    use std::cell::RefCell;
+    use wasm_bindgen_futures::JsFuture;
+    let host = document();
+    let frame = host
+        .create_element("iframe")
+        .unwrap()
+        .unchecked_into::<web_sys::HtmlIFrameElement>();
+    frame.set_width("320");
+    host.body().unwrap().append_child(&frame).unwrap();
+    let doc = frame.content_document().unwrap();
+    let body = doc.body().unwrap();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(&[mikui_web::DEFAULT_COMPONENT_CSS,
+        r"@media (min-width:640px) { .sm\:w-64 { width:256px } .sm\:flex-row { flex-direction:row } }",
+        r"@media (min-width:768px) { .md\:flex-col { flex-direction:column } }",
+    ].join("\n")));
+    body.append_child(&style).unwrap();
+    let app = mikui_core::components::Mikui::new().child(
+        Message::new()
+            .inline()
+            .align(MessageAlign::End)
+            .avatar("AB")
+            .class("flex-col sm:flex-row md:flex-col sm:w-64")
+            .child(Bubble::message("Hello")),
+    );
+    let (tree, _) = app.into_parts();
+    let tree = Rc::new(RefCell::new(tree));
+    let root = render_tree(
+        &tree.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &tree,
+    )
+    .unwrap();
+    body.append_child(&root).unwrap();
+    let row = root
+        .query_selector("[data-slot=message]")
+        .unwrap()
+        .unwrap()
+        .unchecked_into::<HtmlElement>();
+    row.parent_element()
+        .unwrap()
+        .set_attribute(
+            "style",
+            "display:flex;flex-direction:column;align-items:center;width:320px",
+        )
+        .unwrap();
+    for (width, expected, direction) in [
+        (320, 320., "column"),
+        (700, 256., "row-reverse"),
+        (840, 256., "column"),
+        (640, 256., "row-reverse"),
+        (480, 320., "column"),
+    ] {
+        frame.set_width(&width.to_string());
+        for _ in 0..2 {
+            let frame_ready = js_sys::Promise::new(&mut |resolve, _| {
+                web_sys::window()
+                    .unwrap()
+                    .request_animation_frame(&resolve)
+                    .unwrap();
+            });
+            JsFuture::from(frame_ready).await.unwrap();
+        }
+        assert_eq!(
+            row.get_bounding_client_rect().width(),
+            expected,
+            "at {width}"
+        );
+        assert_eq!(
+            row.style().get_property_value("flex-direction").unwrap(),
+            direction,
+            "at {width}"
+        );
+    }
+    frame.remove();
+}

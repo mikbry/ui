@@ -54,9 +54,37 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     if tree
         .presentation::<mikui_runtime::view_geometry::ReverseRow>(id)
         .is_some()
-        && tree.get(id).is_some_and(|node| !node.resolved.flex_column)
     {
-        super::table_element_style(element)?.set_property("flex-direction", "row-reverse")?;
+        let resolved = &tree
+            .get(id)
+            .expect("ReverseRow belongs to a live node")
+            .resolved;
+        let window = element.owner_document().and_then(|doc| doc.default_view());
+        let css = super::table_element_style(element)?;
+        let direction = |style: &mikui_runtime::ResolvedStyle, width| {
+            if style.at_viewport(width).flex_column {
+                "column"
+            } else {
+                "row-reverse"
+            }
+        };
+        css.set_property(
+            "flex-direction",
+            direction(resolved, super::viewport_width_px(window.as_ref())),
+        )?;
+        let responsive = [&resolved.sm, &resolved.md]
+            .into_iter()
+            .flatten()
+            .any(|value| value.flex_column.is_some());
+        if let Some(window) = window.filter(|_| responsive) {
+            let style = resolved.clone();
+            let viewport = window.clone();
+            let resize = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                let width = super::viewport_width_px(Some(&viewport));
+                let _ = css.set_property("flex-direction", direction(&style, width));
+            });
+            super::windowed::listen_for_element(element, &window, "resize", false, resize)?;
+        }
     }
     if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(id) {
         let node = tree.get(id).expect("FitContent belongs to a live node");
