@@ -27,8 +27,19 @@ pub(super) fn activate(tree: &mut AppTree, trigger: NodeId, viewport: Bounds) ->
     let (_, panel) = parts(tree, trigger)?;
     Some(
         super::owned(tree, panel, viewport.width)
-            .first()
-            .copied()
+            .into_iter()
+            .find(|&id| match tree.get(id).map(|node| &node.kind) {
+                Some(NodeKind::Button(button)) => {
+                    button.on_press.is_some()
+                        || button
+                            .details
+                            .as_ref()
+                            .is_some_and(|details| details.href.is_some())
+                        || hover_anchor(tree, id)
+                }
+                Some(_) => true,
+                None => false,
+            })
             .unwrap_or(focus),
     )
 }

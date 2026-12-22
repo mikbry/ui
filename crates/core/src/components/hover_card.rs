@@ -567,7 +567,8 @@ mod tests {
         let mut app = Mikui::new().child(
             HoverCard::with_trigger(Button::new("Show outline").on_press(|| {}))
                 .open_on_press(true)
-                .child(Button::new("Turn")),
+                .child(Button::new("Passive"))
+                .child(Button::new("Turn").on_press(|| {})),
         );
         let tree = app.tree_mut();
         let root = tree.get(tree.root()).unwrap().children[0];

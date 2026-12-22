@@ -133,7 +133,6 @@ pub struct MessageScroller {
     reader: Option<Reader>,
     last_offset: Option<f32>,
     last_viewport: f32,
-    last_extent: f32,
     margin: f32,
     previous_item_peek: f32,
     edge_threshold: f32,
@@ -163,7 +162,6 @@ impl MessageScroller {
             reader: None,
             last_offset: None,
             last_viewport: 0.,
-            last_extent: 0.,
             margin: 0.0,
             previous_item_peek: PREVIOUS_ITEM_PEEK,
             edge_threshold: EDGE_THRESHOLD,
@@ -285,7 +283,6 @@ impl MessageScroller {
             at
         };
         self.last_viewport = viewport;
-        self.last_extent = metrics.extent;
         self.last_offset = Some(desired);
         self.remember_rows(items);
         self.publish(desired, metrics, items);
@@ -383,7 +380,7 @@ impl MessageScroller {
             && self.scrollable == (true, false)
             && self.spacer == 0.
             && changed(self.last_viewport, metrics.viewport)
-            && !changed(self.last_extent, metrics.extent);
+            && self.same_rows(items);
         if self.mode == Mode::Following || resized_at_end {
             return self.place(metrics.end(0.0), metrics, false);
         }
@@ -523,14 +520,19 @@ impl MessageScroller {
         Some(first)
     }
 
-    fn remember_rows(&mut self, items: &[Item]) {
-        if self.rows.len() == items.len()
+    // Reflow can increase or decrease total height. Use stable row identities
+    // to distinguish that from an append, even when both happen in one frame.
+    fn same_rows(&self, items: &[Item]) -> bool {
+        self.rows.len() == items.len()
             && self
                 .rows
                 .iter()
                 .zip(items)
                 .all(|(row, item)| row.matches(item))
-        {
+    }
+
+    fn remember_rows(&mut self, items: &[Item]) {
+        if self.same_rows(items) {
             return;
         }
         self.rows.clear();
@@ -727,6 +729,16 @@ mod tests {
             model.observe(0., 200., 500., std::slice::from_ref(&first)),
             Some(300.)
         );
+        let mut reflow = model.clone();
+        let same = [item("first", 0., 550., true)];
+        assert_eq!(reflow.observe(300., 180., 550., &same), Some(370.));
+        let mut combined = model.clone();
+        let replaced = [
+            item("first", 0., 450., true),
+            item("reply", 450., 50., false),
+        ];
+        assert_eq!(combined.observe(300., 180., 500., &replaced), None);
+        assert_eq!(combined.scrollable(), (true, true));
         let rows = [first, item("reply", 500., 50., false)];
         assert_eq!(model.observe(300., 180., 550., &rows), None);
         assert_eq!(model.scrollable(), (true, true));
