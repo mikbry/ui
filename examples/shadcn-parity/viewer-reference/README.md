@@ -396,3 +396,14 @@ default values, and reopening an unmounted panel restores those defaults.
 At 320px the Demo panel's authored 320px width clips its trailing 5px.
 Its inputs stay visible. Base UI places the RTL example's horizontal
 popovers below their triggers when the pane is too narrow for side placement.
+
+## Progress
+
+The four examples use the pinned [Base Progress template](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui/progress.tsx)
+and Nova utilities under the upstream [MIT license](LICENSE.md). Both
+directions share the template with a logical margin on the value. The
+Preview retains its one-time 500 ms update from 13% to 66%. The viewer passes
+Controlled's scalar through a one-entry array so the pinned Base Slider
+renders one interactive thumb. The [original example](upstream/progress-controlled.tsx)
+is included for comparison. The language selector switches the RTL example
+between Arabic, Hebrew and English, with Arabic numerals in Arabic.

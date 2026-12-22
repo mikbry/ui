@@ -193,7 +193,7 @@ pub use navigation_menu::{
 };
 pub use pagination::*;
 pub use popover::{Popover, PopoverAlign, PopoverContent};
-pub use progress::Progress;
+pub use progress::{ControlledProgress, Progress};
 pub use radio_cards::RadioCards;
 pub use radio_group::RadioGroup;
 pub use scroll_area::*;
@@ -361,6 +361,7 @@ impl LoweringRegistry {
         reg.register::<Table>();
         reg.register::<Alert>();
         reg.register::<Progress>();
+        reg.register::<ControlledProgress>();
         reg.register::<Skeleton>();
         reg.register::<Spinner>();
         reg.register::<Breadcrumb>();

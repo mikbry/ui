@@ -29,6 +29,19 @@ impl Projection {
         Ok(())
     }
 
+    fn schedule_tick(self: &Rc<Self>, tree: &AppTree) {
+        if let Some(ticket) = DelayedTick::take(tree, self.id) {
+            let weak = Rc::downgrade(self);
+            crate::utils::after_delay(ticket.delay, move |elapsed| {
+                ticket.record_elapsed(elapsed);
+                let Some(view) = weak.upgrade() else { return };
+                if view.root.is_connected() && ticket.current(&view.owner.borrow(), view.id) {
+                    view.change(ViewEvent::Tick);
+                }
+            });
+        }
+    }
+
     fn change(self: &Rc<Self>, action: ViewEvent<'_>) -> bool {
         let width = crate::utils::window()
             .inner_width()
@@ -38,16 +51,7 @@ impl Projection {
         let changed =
             ViewInput::dispatch(&mut self.owner.borrow_mut(), self.id, action, width as f32);
         if changed {
-            if let Some(ticket) = DelayedTick::take(&self.owner.borrow(), self.id) {
-                let weak = Rc::downgrade(self);
-                crate::utils::after_delay(ticket.delay, move |elapsed| {
-                    ticket.record_elapsed(elapsed);
-                    let Some(view) = weak.upgrade() else { return };
-                    if view.root.is_connected() && ticket.current(&view.owner.borrow(), view.id) {
-                        view.change(ViewEvent::Tick);
-                    }
-                });
-            }
+            self.schedule_tick(&self.owner.borrow());
             if let Err(err) = self.sync(&self.owner.borrow()) {
                 web_sys::console::error_1(&err);
             }
@@ -230,6 +234,8 @@ pub(super) fn wire(
         outputs,
         start: Cell::new(None),
     });
+    // A view can request a one-shot update as part of lowering.
+    p.schedule_tick(tree);
     let window = crate::utils::window();
     // Initial rendering holds an immutable tree borrow. Synchronize its
     // responsive stop count once that borrow has returned to the browser.

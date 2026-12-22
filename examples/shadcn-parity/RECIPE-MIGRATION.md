@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all five Popover rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all four Progress rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -144,3 +144,10 @@ The five examples in `examples/shadcn-parity/src/viewer_native_select.rs` use th
 - Preserve the original `Popover::new` and mounted-editor behavior for existing callers. The viewer uses `Popover::with_trigger` and opts into reset on reopen in Preview and Form. Keep activation, editor defaults, focus selection and semantics in `crates/core/src/headless/popover.rs`.
 - Move the trigger, panel and header parts in `crates/core/src/components/popover/content.rs` to Basic with the ordinary Field and View compositions from `layout.rs`. Keep logical alignment, focus scopes and collision policy in the shared overlay code. Browser adapters project focus and edited values.
 - Extract `crates/style/src/popover.rs` and `crates/style/src/popover_layout.rs` into Kit. They own typography, elevation, sizing, field columns and spacing. The existing 17 branded calls in seven viewer modules remain unchanged.
+
+## Progress
+
+- Keep range normalization, optional values, scheduled changes, slider input and accessibility in `crates/core/src/headless/{progress,slider}.rs`. The current `Progress` builder still accepts its original custom-node path, used by the standalone showcase. The new composition and `ControlledProgress` lower to ordinary elements.
+- Move the named parts in `crates/core/src/components/progress/{composed,controlled}.rs` and `components/slider/rail.rs` to Basic. Message Scroller uses the same slider rail and headless interactions. Preserve the existing slider and range APIs, their call sites and the grouped control’s output bindings.
+- Move the track surfaces, caption rhythm, fill timing and sizing in `crates/style/src/{progress,slider}.rs` to Kit. No branded methods were added. There are still 17 branded calls across seven viewer modules.
+- Browser adapters in `crates/web/src/{render,canvas}/view_input.rs` schedule a pending view timer at mount. The DOM output adapter in `crates/web/src/render/live_view.rs` reconciles attributes owned by each view. These are shared platform services. Keep the existing host-specific paths for raw progress and slider nodes on the migration list.

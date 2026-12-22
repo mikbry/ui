@@ -73,6 +73,7 @@ pub mod navigation_menu;
 pub mod pagination;
 pub mod popover;
 pub mod popover_layout;
+pub mod progress;
 pub mod recipe;
 pub mod slider;
 pub mod textarea;

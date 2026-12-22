@@ -1,3 +1,4 @@
+pub(crate) mod rail;
 mod range;
 pub use range::RangeSlider;
 
@@ -46,6 +47,20 @@ pub struct Slider {
 }
 
 impl Slider {
+    pub(crate) fn model(&self) -> HeadlessSlider {
+        HeadlessSlider::builder()
+            .min(self.min)
+            .max(self.max)
+            .step(self.step)
+            .value(self.value)
+            .disabled(self.disabled)
+            .build()
+    }
+
+    pub(crate) fn rail_root(&self) -> super::View {
+        super::View::new().class(format!("{} {}", mikui_style::slider::ROOT, self.class))
+    }
+
     pub fn new() -> Self {
         Self {
             min: 0.0,
@@ -111,13 +126,7 @@ impl LowerToTree for Slider {
         // already snapped — exactly what `set_value`/`set_fraction` would
         // read back on the very first click, never a value the headless
         // type itself would never produce.
-        let headless = HeadlessSlider::builder()
-            .min(self.min)
-            .max(self.max)
-            .step(self.step)
-            .value(self.value)
-            .disabled(self.disabled)
-            .build();
+        let headless = self.model();
         let state = headless.state();
 
         let props = json!({

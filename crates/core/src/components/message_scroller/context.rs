@@ -1,15 +1,13 @@
 //! A stepped slider for the amount of the previous turn to leave visible.
 use super::controls::{binding, Controller};
 use crate::{
+    components::slider::rail::{Model, Rail},
     components::view_input::{InlineElement, Passive, ViewEvent, ViewInput},
-    headless::{
-        slider::Slider,
-        traits::{HeadlessComponent, KeyboardInteractable},
-    },
+    headless::slider::Slider,
 };
 use mikui_runtime::{
     view_geometry::{ElementAttributes, ViewGeometry},
-    AccessRole, AccessSemantics, AppTree, ClassParseError, Direction, NodeId, TextVariant,
+    AppTree, ClassParseError, NodeId, TextVariant,
 };
 use mikui_style::slider as style;
 use std::{cell::RefCell, rc::Rc};
@@ -18,22 +16,9 @@ use std::{cell::RefCell, rc::Rc};
 pub(super) struct Peek {
     root: NodeId,
     readout: NodeId,
-    track: NodeId,
-    thumb: NodeId,
-    bars: [NodeId; 2],
-    label: Rc<str>,
+    rail: Rail,
     controller: Controller,
     default: f32,
-}
-
-/// The retained model shares its identity across dispatch snapshots.
-#[derive(Clone)]
-struct Model(Rc<RefCell<Slider>>);
-
-impl PartialEq for Model {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
 }
 
 impl Peek {
@@ -58,26 +43,7 @@ impl Peek {
             readout,
             ElementAttributes(vec![("aria-hidden", "true".into())]),
         );
-        let track = tree.push_view(root, recipe.track)?;
-        tree.set_presentation(
-            track,
-            ViewGeometry {
-                fill: recipe.fill_track,
-                ..Default::default()
-            },
-        );
-        let before = tree.push_view(track, style::BAR)?;
-        let thumb = tree.push_view(track, style::INLINE_THUMB)?;
-        let after = tree.push_view(track, style::BAR)?;
-        for (bar, slot, active) in [
-            (before, "slider-range", true),
-            (after, "slider-remainder", false),
-        ] {
-            tree.set_presentation(bar, Passive);
-            tree.set_presentation(bar, ElementAttributes(vec![("data-slot", slot.into())]));
-            tree.set_presentation(bar, style::inline_bar(active));
-        }
-        tree.set_presentation(thumb, style::inline_thumb());
+        let rail = Rail::lower(tree, root, label, style::inline_rail(&recipe))?;
         let model = Slider::builder()
             .min(min as f32)
             .max(max as f32)
@@ -88,29 +54,31 @@ impl Peek {
         let peek = Self {
             root,
             readout,
-            track,
-            thumb,
-            bars: [before, after],
-            label: label.into(),
+            rail,
             controller,
             default,
         };
         tree.set_binding(root, Model(Rc::new(RefCell::new(model))));
         tree.set_binding(root, peek.clone());
-        let mut input = binding(root, vec![track, thumb], peek.outputs(), handle);
-        input.drag_surface = Some(track);
+        let mut input = binding(
+            root,
+            vec![peek.rail.track, peek.rail.thumb],
+            peek.outputs(),
+            handle,
+        );
+        input.drag_surface = Some(peek.rail.track);
         tree.set_binding(root, input);
         peek.project(tree, false, true);
         Ok(peek)
     }
 
     pub(super) fn outputs(&self) -> Vec<NodeId> {
-        let [before, after] = self.bars;
+        let [before, after] = self.rail.bars;
         vec![
             self.root,
             self.readout,
-            self.track,
-            self.thumb,
+            self.rail.track,
+            self.rail.thumb,
             before,
             after,
         ]
@@ -139,68 +107,10 @@ impl Peek {
     }
 
     fn sync(&self, tree: &mut AppTree, model: &Slider) {
-        let state = model.state();
-        let disabled = state.disabled;
-        let value = format!("{}px", state.value);
+        let disabled = model.is_disabled();
+        let value = format!("{}px", model.value());
         tree.set_text(self.readout, &value);
-        tree.set_presentation(
-            self.root,
-            ElementAttributes(vec![
-                ("data-slot", "slider".into()),
-                ("aria-disabled", disabled.to_string()),
-            ]),
-        );
-        tree.set_presentation(
-            self.track,
-            ElementAttributes(vec![
-                ("data-slot", "slider-track".into()),
-                ("tabindex", "-1".into()),
-                ("aria-disabled", disabled.to_string()),
-            ]),
-        );
-        tree.set_opacity(
-            self.track,
-            if disabled {
-                style::DISABLED_OPACITY
-            } else {
-                1.
-            },
-        );
-        tree.set_presentation(
-            self.thumb,
-            ElementAttributes(vec![
-                ("data-slot", "slider-thumb".into()),
-                ("role", "slider".into()),
-                ("tabindex", if disabled { "-1" } else { "0" }.into()),
-                ("aria-disabled", disabled.to_string()),
-                ("aria-label", self.label.to_string()),
-                ("aria-valuemin", state.min.to_string()),
-                ("aria-valuemax", state.max.to_string()),
-                ("aria-valuenow", state.value.to_string()),
-                ("aria-valuetext", value),
-            ]),
-        );
-        tree.set_presentation(
-            self.thumb,
-            AccessSemantics {
-                role: AccessRole::Slider,
-                name: Some(self.label.to_string()),
-                disabled,
-                focusable: !disabled,
-                ..Default::default()
-            },
-        );
-        let fraction = (model.fraction() * f32::from(u16::MAX)).round() as u16;
-        for (bar, grow) in self.bars.into_iter().zip([fraction, u16::MAX - fraction]) {
-            tree.set_presentation(
-                bar,
-                ViewGeometry {
-                    fill: true,
-                    grow: Some(grow),
-                    ..Default::default()
-                },
-            );
-        }
+        self.rail.sync(tree, self.root, model, value);
         if let Some(mut input) = tree.binding::<ViewInput>(self.root).cloned() {
             input.interactive = if disabled {
                 vec![]
@@ -224,40 +134,8 @@ fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> boo
     };
     let mut model = model.0.borrow_mut();
     let before = model.value();
-    match event {
-        ViewEvent::Drag {
-            surface,
-            fraction,
-            width,
-            ..
-        } if surface == peek.track && fraction.is_finite() && width.is_finite() && width > 0. => {
-            // The thumb stays within the track even at either endpoint. Hosts
-            // already supply fractions measured from logical inline-start.
-            let radius = style::inline_thumb().radius;
-            let travel = width - 2. * radius;
-            model.set_fraction(if travel > 0. {
-                (fraction * width - radius) / travel
-            } else {
-                fraction
-            });
-            if let Some(mut input) = tree.binding::<ViewInput>(root).cloned() {
-                input.focus = Some(peek.thumb);
-                tree.set_binding(root, input);
-            }
-        }
-        ViewEvent::Key(
-            id,
-            key @ ("ArrowRight" | "ArrowLeft" | "ArrowUp" | "ArrowDown" | "Home" | "End" | "PageUp"
-            | "PageDown"),
-        ) if id == peek.thumb => {
-            let key = match (tree.direction(id), key) {
-                (Direction::Rtl, "ArrowLeft") => "ArrowRight",
-                (Direction::Rtl, "ArrowRight") => "ArrowLeft",
-                (_, key) => key,
-            };
-            model.handle_key_down(key);
-        }
-        _ => return false,
+    if !peek.rail.handle(tree, root, event, &mut model) {
+        return false;
     }
     if model.value() != before {
         peek.controller
@@ -277,7 +155,7 @@ mod tests {
     use crate::{
         components::scroll_projection::ScrollWake, headless::message_scroller::MessageScroller,
     };
-    use mikui_runtime::NodeKind;
+    use mikui_runtime::{AccessRole, Direction, NodeKind};
     use std::cell::Cell;
 
     const LABEL: &str = "Previous context peek";
@@ -303,7 +181,7 @@ mod tests {
     }
 
     fn key(tree: &mut AppTree, peek: &Peek, name: &str) -> bool {
-        ViewInput::dispatch(tree, peek.root, ViewEvent::Key(peek.thumb, name), 320.)
+        ViewInput::dispatch(tree, peek.root, ViewEvent::Key(peek.rail.thumb, name), 320.)
     }
 
     fn drag(tree: &mut AppTree, peek: &Peek, fraction: f32, start: bool) -> bool {
@@ -311,7 +189,7 @@ mod tests {
             tree,
             peek.root,
             ViewEvent::Drag {
-                surface: peek.track,
+                surface: peek.rail.track,
                 fraction,
                 width: 80.,
                 start,
@@ -330,7 +208,7 @@ mod tests {
             NodeKind::Text(text) if text.content == readout
         ));
         let attributes = &tree
-            .presentation::<ElementAttributes>(peek.thumb)
+            .presentation::<ElementAttributes>(peek.rail.thumb)
             .unwrap()
             .0;
         for pair in [
@@ -343,6 +221,7 @@ mod tests {
             assert!(attributes.contains(&pair));
         }
         let [before, after] = peek
+            .rail
             .bars
             .map(|id| tree.presentation::<ViewGeometry>(id).unwrap().grow.unwrap());
         assert_eq!(before + after, u16::MAX);
@@ -361,7 +240,10 @@ mod tests {
         assert!(!key(&mut tree, &peek, "Tab"));
         assert!(drag(&mut tree, &peek, (8. + 0.75 * 64.) / 80., true));
         assert_value(&tree, &peek, 112);
-        assert_eq!(ViewInput::focus_target(&tree, peek.track), Some(peek.thumb));
+        assert_eq!(
+            ViewInput::focus_target(&tree, peek.rail.track),
+            Some(peek.rail.thumb)
+        );
         assert!(drag(&mut tree, &peek, 1., false));
         assert_value(&tree, &peek, 128);
         assert!(key(&mut tree, &peek, "PageDown"));
@@ -382,21 +264,22 @@ mod tests {
         assert_value(&tree, &peek, 128);
         let outputs = peek.outputs();
         peek.project(&mut tree, true, false);
-        let access = mikui_runtime::tree_access_semantics(&tree, tree.get(peek.thumb).unwrap());
+        let access =
+            mikui_runtime::tree_access_semantics(&tree, tree.get(peek.rail.thumb).unwrap());
         assert_eq!(access.role, AccessRole::Slider);
         assert_eq!(access.name.as_deref(), Some(LABEL));
         assert!(access.disabled);
         assert!(!access.focusable);
-        assert!(!ViewInput::interactive(&tree, peek.track));
-        assert!(!ViewInput::interactive(&tree, peek.thumb));
+        assert!(!ViewInput::interactive(&tree, peek.rail.track));
+        assert!(!ViewInput::interactive(&tree, peek.rail.thumb));
         assert!(!key(&mut tree, &peek, "Home"));
         assert!(!drag(&mut tree, &peek, 0., true));
         assert_value(&tree, &peek, 128);
         peek.project(&mut tree, true, true);
         assert_value(&tree, &peek, 80);
-        assert!(!ViewInput::interactive(&tree, peek.thumb));
+        assert!(!ViewInput::interactive(&tree, peek.rail.thumb));
         peek.project(&mut tree, false, false);
-        assert!(ViewInput::interactive(&tree, peek.thumb));
+        assert!(ViewInput::interactive(&tree, peek.rail.thumb));
         assert_eq!(peek.outputs(), outputs);
         assert!(outputs.into_iter().all(|id| tree.get(id).is_some()));
         assert!(key(&mut tree, &peek, "ArrowRight"));

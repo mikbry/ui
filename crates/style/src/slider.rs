@@ -82,3 +82,41 @@ pub fn inline_thumb() -> Surface {
         )),
     }
 }
+
+/// Ordinary horizontal control with a single edge-aligned thumb.
+#[derive(Clone, Copy)]
+pub struct Rail {
+    pub track: &'static str,
+    pub fill: bool,
+    pub bar: fn(bool) -> Surface,
+    pub thumb: &'static str,
+    pub surface: Surface,
+}
+
+pub fn inline_rail(recipe: &InlineSlider) -> Rail {
+    Rail {
+        track: recipe.track,
+        fill: recipe.fill_track,
+        bar: inline_bar,
+        thumb: INLINE_THUMB,
+        surface: inline_thumb(),
+    }
+}
+
+pub const ROOT: &str = "w-full flex flex-col";
+
+pub fn rail() -> Rail {
+    Rail {
+        track: "flex items-center w-full h-1 shrink-0",
+        fill: false,
+        bar,
+        thumb: THUMB,
+        surface: Surface {
+            fill: Paint::Srgb {
+                light: [255; 3],
+                dark: [255; 3],
+            },
+            ..thumb()
+        },
+    }
+}

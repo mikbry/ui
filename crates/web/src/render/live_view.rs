@@ -3,7 +3,7 @@ use mikui_core::components::{
     view_input::{EditorInput, EditorProjection},
     ViewUpdate,
 };
-use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_runtime::{view_geometry::ElementAttributes, AppTree, NodeId, NodeKind};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -54,6 +54,8 @@ pub(super) struct Output {
     id: NodeId,
     el: Element,
     opacity: Cell<f32>,
+    // Only reconcile attributes previously supplied by the owning view.
+    managed: RefCell<Vec<&'static str>>,
     rows: HashMap<NodeId, Element>,
 }
 
@@ -78,6 +80,12 @@ impl Output {
             el,
             rows,
             opacity: Cell::new(tree.get(id)?.transform.opacity),
+            managed: RefCell::new(
+                tree.presentation::<ElementAttributes>(id)
+                    .into_iter()
+                    .flat_map(|attrs| attrs.0.iter().map(|(key, _)| *key))
+                    .collect(),
+            ),
         })
     }
 
@@ -85,6 +93,24 @@ impl Output {
         let Some(node) = tree.get(self.id) else {
             return Ok(());
         };
+        let current = tree
+            .presentation::<ElementAttributes>(self.id)
+            .map_or(&[][..], |attrs| attrs.0.as_slice());
+        let mut previous = self.managed.borrow_mut();
+        if !previous
+            .iter()
+            .copied()
+            .eq(current.iter().map(|(key, _)| *key))
+        {
+            for key in previous.iter() {
+                if !current.iter().any(|(name, _)| name == key) {
+                    self.el.remove_attribute(key)?;
+                }
+            }
+            previous.clear();
+            previous.extend(current.iter().map(|(key, _)| *key));
+        }
+        drop(previous);
         if self.opacity.replace(node.transform.opacity) != node.transform.opacity {
             super::table_element_style(&self.el)?
                 .set_property("opacity", &node.transform.opacity.to_string())?;

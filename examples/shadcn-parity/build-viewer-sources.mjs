@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -636,6 +636,31 @@ export function collectSources() {
           rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
         }
       }
+      if (component === 'progress') {
+        rust.Builder = excerpt('crates/core/src/components/progress.rs', /^pub struct Progress/, /^#\[cfg\(test\)\]/, -2);
+        rust['Progress parts'] = excerpt('crates/core/src/components/progress/composed.rs', /^\/\/! Lower/, /^#\[cfg\(test\)\]/, -2);
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/progress.rs');
+        rust['Progress recipe'] = excerpt('crates/style/src/progress.rs');
+        rust['DOM updates'] = excerpt('crates/web/src/render/live_view.rs', /^impl Output /, /^}/);
+        ref['Reference frame'] = tsx('progress-examples');
+        if (['demo', 'controlled'].includes(id)) {
+          rust['One-shot timer'] = excerpt('crates/core/src/components/view_input.rs', /^pub struct DelayedTick/, /^pub struct ViewInput/, -3);
+          rust['DOM timer'] = excerpt('crates/web/src/render/view_input.rs', /^    fn schedule_tick/, /^    }/);
+          rust['WebGPU timer'] = excerpt('crates/web/src/canvas/view_input.rs', /^    fn schedule_view_tick/, /^    }/);
+        }
+        if (id === 'controlled') {
+          rust.Binding = excerpt('crates/core/src/components/progress/controlled.rs', /^\/\/! Bind/, /^#\[cfg\(test\)\]/, -2);
+          rust['Slider parts'] = excerpt('crates/core/src/components/slider/rail.rs');
+          rust['Slider builder'] = excerpt('crates/core/src/components/slider.rs', /^pub struct Slider/, /^impl Default for Slider/, -2);
+          rust['Slider behavior'] = excerpt('crates/core/src/headless/slider.rs', /^\/\/! Headless/, /^#\[cfg\(test\)\]/, -2);
+          rust['Slider recipe'] = excerpt('crates/style/src/slider.rs');
+          rust['DOM dragging'] = fn('crates/web/src/render/view_input.rs', 'wire_drag');
+          rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn begin_view_drag/, /^    fn schedule_view_tick/, -2);
+          ref.Slider = tsx('ui/slider');
+          ref['Original scalar example'] = tsx('upstream/progress-controlled');
+          ref['Slider adaptation'] = excerpt(reference + 'README.md', /^## Progress$/);
+        }
+      }
       if (component === 'popover') {
         rust.Trigger = fn(module, 'popover');
         rust['Button helper'] = fn(button, 'button');
@@ -1115,7 +1140,6 @@ export function collectSources() {
     const local = code.match(/super::(\w+)\(/);
     const recipe = code.match(/recipes::(?:(\w+)::)?(\w+)\(/);
     if (local) rust[local[1]] = fn(fixture + 'src/lib.rs', local[1]);
-    if (id === 'progress') rust.Rows = fn(shared + 'progress.rs', 'rows');
     if (recipe) {
       const file = recipe[1] ?? id.replaceAll('-', '_');
       rust[recipe[2]] = fn(shared + file + '.rs', recipe[2]);

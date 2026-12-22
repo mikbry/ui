@@ -57,6 +57,7 @@ fn content(id: &str) -> View {
         "navigation-menu" => return super::viewer_navigation_menu::examples(),
         "pagination" => return super::viewer_pagination::examples(),
         "popover" => return super::viewer_popover::examples(),
+        "progress" => return super::viewer_progress::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
@@ -84,7 +85,6 @@ fn content(id: &str) -> View {
         "separator" => root.child(super::separators(false)),
         "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),
-        "progress" => root.child(super::progress_recipe::rows(false)),
         "skeleton" => root.child(super::skeletons(false)),
         "spinner" => root.child(super::spinners(false)),
         _ => root.child(mikui_core::components::Text::new(

@@ -161,6 +161,37 @@ test('Popover shows the shared implementation and pinned code for every row', ()
   }
 });
 
+test('Progress exposes the live timer, shared controls, recipes and pinned examples', () => {
+  const rows = readJson('./viewer-progress-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'label', 'controlled', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['progress/' + id];
+    const sample = sources[rust.Example].code;
+    assert.ok(sample.includes('fn ' + id + '('));
+    assert.doesNotMatch(sample, /\.(?:class|width_percent|style)\(/);
+    assert.equal(sources[rust['Progress parts']].path, 'crates/core/src/components/progress/composed.rs');
+    assert.equal(sources[rust['Progress recipe']].path, 'crates/style/src/progress.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/progress.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/progress-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/progress.tsx'));
+    if (id === 'demo') {
+      assert.match(sample, /value_after/);
+      for (const host of ['DOM', 'WebGPU']) assert.match(sources[rust[host + ' timer']].code, /DelayedTick/);
+    } else if (id === 'controlled') {
+      assert.match(sample, /Slider::new/);
+      assert.match(sources[rust.Binding].code, /set_controlled_value/);
+      assert.match(sources[rust['Slider parts']].code, /ViewEvent::Drag/);
+      assert.ok(sources[ref.Slider].path.endsWith('/ui/slider.tsx'));
+      assert.ok(sources[ref['Original scalar example']].path.endsWith('/upstream/progress-controlled.tsx'));
+      assert.match(sources[ref.Example].code, /sliderValue/);
+    } else if (id === 'rtl') {
+      assert.match(sample, /arabic_digits/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+    }
+  }
+});
+
 test('Pagination maps each row to its production links, field and upstream template', () => {
   const rows = readJson('./viewer-pagination-rows.json');
   assert.deepEqual(rows.map(({id}) => id), ['demo', 'simple', 'icons-only', 'rtl']);

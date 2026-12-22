@@ -114,6 +114,8 @@ mod viewer_pagination;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_popover;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_progress;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -122,7 +124,7 @@ mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually
 // exclusive backend features into this fixture.
-#[cfg(any(feature = "native-screenshot", target_arch = "wasm32"))]
+#[cfg(feature = "native-screenshot")]
 #[path = "../../showcase-common/src/progress.rs"]
 mod progress_recipe;
 
@@ -1817,6 +1819,10 @@ mod canvas_demo {
                         data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
                     }
                     if let NodeKind::Button(b)=&node.kind{data["text"]=json!(b.label);}
+                    if matches!(node.kind,NodeKind::View(_)) {
+                        data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
+                        data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
+                    }
                     if kind=="slider" {data["disabled"]=json!(data["disabledState"]=="true");}
                     let mut parent=node.parent;
                     while let Some(ancestor)=parent.and_then(|id|tree.get(id)){
@@ -2322,6 +2328,7 @@ mod canvas_demo {
                     | "navigation-menu"
                     | "pagination"
                     | "popover"
+                    | "progress"
                     | "data-table"
                     | "command"
                     | "combobox"

@@ -323,6 +323,7 @@ impl CanvasApp {
             self.logical_size.0,
         );
         if handled {
+            self.schedule_view_tick(drag.root);
             if let Some(target) = ViewInput::focus_target(self.core.tree(), drag.surface)
                 .filter(|&id| self.overlay_node_allowed(id) && is_interactive(self.core.tree(), id))
             {
@@ -455,6 +456,7 @@ pub(super) fn start(app: &Rc<RefCell<CanvasApp>>) {
     };
     for (id, interval) in inputs {
         app.borrow_mut().input_views.push(id);
+        app.borrow().schedule_view_tick(id);
         let Some(delay) = interval else { continue };
         let weak = Rc::downgrade(app);
         let tick = Closure::<dyn FnMut()>::new(move || {
