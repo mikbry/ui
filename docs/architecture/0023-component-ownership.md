@@ -292,8 +292,10 @@ renderers without Kit. Kit replaces their appearance, not their meaning.
 - **Selection reaches lowering.** The registry keys handlers by type and a
   second registration overwrites the first, so registration alone cannot give
   one window both a Basic and a Kit `Button`. Lowering therefore receives the
-  resolved design as context: a component's own choice or its subtree's
-  replaces the inherited one, and children inherit the result. A shared builder
+  resolved design as context: a subtree's choice replaces the inherited one for
+  everything below it, while a component's own choice applies to that component
+  and its parts only, and its children keep the inherited design. A shared
+  builder
   keeps one registered type, and its lowering reads that context. How the
   context is passed is an implementation choice.
 - **Bindings.** `mikui-c` and `mikui-py` own their tree and hand it over
@@ -308,8 +310,9 @@ renderers without Kit. Kit replaces their appearance, not their meaning.
   default features, which would always bring Kit in. They turn those defaults
   off and forward `kit` (and `slug`) as features of their own, on by default,
   so a binding can be built without Kit. `run_showcase()` in `mikui-py` builds
-  Rust components through `showcase-common`; that path migrates with the
-  examples and asks for Kit explicitly.
+  Rust components through `showcase-common`; that dependency is unconditional
+  today, so it becomes optional, behind a feature that requires `kit` and also
+  gates `run_showcase()`.
 - **Order (proposed).** One family at a time, each with a before and after
   comparison; file moves are separate from behaviour changes; if a measurement
   regresses, that family's routing is reverted. Card goes first, as it already
