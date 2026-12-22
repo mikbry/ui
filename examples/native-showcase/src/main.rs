@@ -35,6 +35,9 @@
 //! to select a font in between; `main` below is `run!`'s own `wgpu` arm,
 //! expanded by hand with the Slug step inserted.
 
+#[cfg(feature = "screenshot")]
+#[path = "../../performance-baseline/measure.rs"]
+mod measure;
 #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
 mod navigation_menu;
 
@@ -295,6 +298,24 @@ fn screenshot(path: &str, dark: bool) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+/// Frame time and memory of the window's own tree and fonts (#1213),
+/// offscreen.
+#[cfg(feature = "screenshot")]
+fn measure(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    measure::run(path, "native-showcase", || {
+        let app = mikui_graphics::Mikui::new()?.with_theme_toggle(true);
+        let page = showcase_page(std::iter::empty());
+        let sidebar = showcase_sidebar(app.theme_toggle_flag(), page);
+        let app = app.with_sidebar(sidebar);
+        #[cfg(feature = "slug")]
+        let app = {
+            let (text, [regular, bold, medium]) = showcase_fonts();
+            app.with_slug_font_weights(text, regular, Some(bold), Some(medium))?
+        };
+        Ok(app.into_app())
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "screenshot")]
     {
@@ -304,6 +325,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .get(at + 1)
                 .ok_or("--screenshot needs an output path")?;
             return screenshot(path, args.iter().any(|arg| arg == "--dark"));
+        }
+        if let Some(at) = args.iter().position(|arg| arg == "--measure") {
+            let path = args.get(at + 1).ok_or("--measure needs an output path")?;
+            return measure(path);
         }
     }
     #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]

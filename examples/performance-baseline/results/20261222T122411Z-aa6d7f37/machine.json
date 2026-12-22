@@ -1,0 +1,33 @@
+{
+  "started_utc": "2026-12-22T12:23:08Z",
+  "commit": "59b30af7b43d31e5dab6040d8f44ff157fc237ca",
+  "crates_tree": "aa6d7f373c538750ef9764f0054870f2fc8dc656",
+  "dirty_paths": 0,
+  "trial": false,
+  "cpu": "Apple M4 Max",
+  "memory_bytes": 38654705664,
+  "logical_cores": 14,
+  "os": "macOS 15.7.3 (24G419)",
+  "power_source": "AC Power",
+  "low_power_mode": 0,
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "build_profile": "release",
+  "features": "screenshot",
+  "adapter": {
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "name": "Apple M4 Max"
+  },
+  "load_average_before": [
+    3.44,
+    5.93,
+    6.90
+  ],
+  "load_average_after": [
+    3.08,
+    5.35,
+    6.61
+  ],
+  "load_limit_1min": 3.5,
+  "runs_per_screen": 3
+}

@@ -6,6 +6,9 @@ mod catalogue;
 mod data_table;
 #[cfg(not(target_arch = "wasm32"))]
 mod item;
+#[cfg(all(not(target_arch = "wasm32"), feature = "screenshot"))]
+#[path = "../../performance-baseline/measure.rs"]
+mod measure;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
@@ -376,10 +379,22 @@ mod desktop {
         Ok(())
     }
 
+    /// Frame time and memory of the default preview (#1213), offscreen.
+    #[cfg(feature = "screenshot")]
+    fn measure(path: &str) -> Result<(), Box<dyn Error>> {
+        crate::measure::run(path, "components", || {
+            let (core, mut catalogue) = Catalogue::build(|_| {})?;
+            let mut app = renderer(core)?;
+            let button = catalogue::find("button").ok_or("no button preview")?;
+            catalogue.select(&mut app, button)?;
+            Ok(app)
+        })
+    }
+
     pub fn main() -> ExitCode {
         let args: Vec<_> = std::env::args().skip(1).collect();
         let usage =
-            "Usage: components [--list | --check <component> | --window-smoke <component> | --screenshot <component> <out.png> [--dark] | <component>]";
+            "Usage: components [--list | --check <component> | --window-smoke <component> | --screenshot <component> <out.png> [--dark] | --measure <out.json> | <component>]";
         let dark = args.last().is_some_and(|arg| arg == "--dark");
         let shot_args = if dark {
             &args[..args.len() - 1]
@@ -404,6 +419,24 @@ mod desktop {
                 {
                     let _ = (entry, path, dark);
                     eprintln!("--screenshot needs `--features screenshot`");
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        if let [flag, path] = args.as_slice() {
+            if flag == "--measure" {
+                #[cfg(feature = "screenshot")]
+                return match measure(path) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                };
+                #[cfg(not(feature = "screenshot"))]
+                {
+                    let _ = path;
+                    eprintln!("--measure needs `--features screenshot`");
                     return ExitCode::from(2);
                 }
             }

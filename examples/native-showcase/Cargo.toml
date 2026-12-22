@@ -26,14 +26,21 @@ macos-winit = [
     "mikui-graphics/winit",
 ]
 
+# `--measure <out.json>` is the performance baseline (#1213).
 # `--screenshot <out.png> [--dark]`: one offscreen 1280x720 capture of the
 # showcase tree through `mikui-graphics`'s `OffscreenRenderer`, same shape as
 # the components example's capture (#1197). Needs a real GPU adapter at run
 # time, so it is not a default.
-screenshot = ["mikui-graphics/offscreen", "dep:png", "dep:wgpu"]
+screenshot = [
+    "mikui-graphics/offscreen",
+    "dep:png",
+    "dep:serde_json",
+    "dep:wgpu",
+]
 
 [dependencies]
 png = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 # `default-features = false`: mikui defaults to `slug`-on (#311). Pinning it
 # here is what makes this crate's own `default`/`slug` features above the
