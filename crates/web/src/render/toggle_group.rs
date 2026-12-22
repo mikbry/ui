@@ -88,6 +88,7 @@ pub(super) fn render(
             button.set_attribute("data-slot", "toggle-group-item")?;
             button.set_attribute("data-spacing", "0")?;
             parent.append_child(&button)?;
+            super::overlay::record(owner, id, button.as_ref());
         } else {
             button.set_attribute("data-slot", "toggle")?;
             root = Some(button.clone().into());

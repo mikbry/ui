@@ -97,15 +97,18 @@ pub(crate) fn descendants(
 
 /// Choose the first sequential focus stop below the closed panel. A nested
 /// surface contributes its trigger, while its panel owns a separate order.
-pub(crate) fn initial_focus(tree: &AppTree, panel: NodeId, width: f32) -> Option<NodeId> {
+pub(crate) fn initial_focus(
+    tree: &AppTree,
+    panel: NodeId,
+    width: f32,
+    is_stop: impl Fn(NodeId) -> bool,
+) -> Option<NodeId> {
     use mikui_runtime::view_geometry::ElementAttributes;
     descendants(tree, panel, Some(width)).find(|&id| {
         let Some(node) = tree.get(id) else {
             return false;
         };
-        // A composite control can expose several focusable actions but only
-        // one sequential stop. Follow the live roving focus projection.
-        if matches!(&node.kind, NodeKind::Custom { props, .. } if props["tab_stop"] == false) {
+        if !is_stop(id) {
             return false;
         }
         let excluded = tree

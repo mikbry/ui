@@ -98,3 +98,62 @@ fn focus_leaving_a_programmatically_opened_sibling_does_not_close_both() {
     assert!(expanded(&first));
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn focus_exit_follows_ancestors_across_an_interleaved_sibling() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(
+            Popover::with_trigger(Button::new("One").title("Outer")).child(
+                Popover::with_trigger(Button::new("Nested").title("Inner"))
+                    .child(TextField::new("Edit")),
+            ),
+        )
+        .child(Popover::with_trigger(Button::new("Two").title("Sibling")).text("Independent"))
+        .child(Button::new("Next").title("Outside").on_press(|| {}))
+        .mount()
+        .unwrap();
+    let outer = element(&mount, "[title=Outer]");
+    let inner = element(&mount, "[title=Inner]");
+    let sibling = element(&mount, "[title=Sibling]");
+    let expanded =
+        |trigger: &HtmlElement| trigger.get_attribute("aria-expanded").as_deref() == Some("true");
+    outer.click();
+    sibling.click();
+    inner.click();
+    assert!(expanded(&outer) && expanded(&sibling) && expanded(&inner));
+    element(&mount, "[title=Outside]").focus().unwrap();
+    assert!(!expanded(&inner));
+    assert!(expanded(&sibling));
+    assert!(!expanded(&outer));
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn roving_focus_lands_on_the_selected_native_button() {
+    use mikui_core::components::{ToggleGroup, ToggleGroupItem};
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(
+            Popover::with_trigger(Button::new("Open"))
+                .child(
+                    ToggleGroup::single("Style")
+                        .item(ToggleGroupItem::new("Plain"))
+                        .item(ToggleGroupItem::new("Bold").pressed(true)),
+                )
+                .child(TextField::new("Label")),
+        )
+        .mount()
+        .unwrap();
+    element(&mount, "[data-slot=popover-trigger]").click();
+    let selected = element(&mount, "[data-slot=toggle-group-item][tabindex='0']");
+    assert_eq!(selected.inner_text(), "Bold");
+    assert!(selected.matches(":focus").unwrap());
+    host.remove();
+}

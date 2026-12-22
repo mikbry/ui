@@ -1770,33 +1770,51 @@ impl Router {
         }
     }
 
-    fn guard_focus(&self, event: &Event) {
-        // Continue through parents of the dismissed scope only. Independently
-        // opened siblings can also be present in the document's layer stack.
-        let mut exited: Option<Element> = None;
-        while let Some((owner, layer)) = self.top() {
-            let scope = owner
-                .owner
-                .try_borrow()
-                .ok()
-                .and_then(|tree| overlay::focus_scope(&tree, layer.trigger))
-                .and_then(|id| owner.elements.get(&id));
-            let Some(scope) = scope else { break };
-            if owner.projecting.get()
-                || !self.accepts(event, scope)
-                || path_has(event, scope)
-                || exited
-                    .as_ref()
-                    .is_some_and(|child| !scope.contains(Some(child)))
-            {
-                break;
-            }
-            exited = Some(scope.clone());
-            log_error(owner.dismiss(false, false));
-            if self.is_top(&owner, layer.panel) {
-                break;
-            }
+    fn dismiss_exited_scopes(&self, event: &Event) {
+        let Some((owner, top)) = self.top() else {
+            return;
+        };
+        if owner.projecting.get() {
+            return;
         }
+        // Scope ancestry follows the tree. Other branches can be interleaved
+        // in stacking order, so popping adjacent layers would close siblings.
+        let changed = {
+            let Ok(mut tree) = owner.owner.try_borrow_mut() else {
+                return;
+            };
+            let mut changed = false;
+            for entry in self.layers.borrow().iter().rev() {
+                let Some(mount) = entry.mount.upgrade() else {
+                    continue;
+                };
+                if !Rc::ptr_eq(&mount.owner, &owner.owner) || mount.projecting.get() {
+                    continue;
+                }
+                let trigger = entry.layer.trigger;
+                let Some(id) = overlay::focus_scope(&tree, trigger) else {
+                    continue;
+                };
+                if !overlay::contains(&tree, id, top.trigger) {
+                    continue;
+                }
+                let Some(scope) = mount.elements.get(&id) else {
+                    continue;
+                };
+                if !self.accepts(event, scope) || path_has(event, scope) {
+                    continue;
+                }
+                changed |= overlay::dismiss_on_focus_exit(&mut tree, trigger);
+            }
+            changed
+        };
+        if changed {
+            log_error(self.refresh_owner(&owner.owner, false));
+        }
+    }
+
+    fn guard_focus(&self, event: &Event) {
+        self.dismiss_exited_scopes(event);
         let Some((owner, modal)) = self.top_matching(|layer| layer.modal) else {
             return;
         };

@@ -363,7 +363,14 @@ fn trigger_input(
     let focus = match popover::toggle(key, overlay::expanded(tree, trigger), disabled)? {
         popover::Toggle::Close => overlay::close_anchor(tree, root),
         popover::Toggle::Open => {
-            let target = popover::initial_focus(tree, panel, viewport.width);
+            let target = popover::initial_focus(tree, panel, viewport.width, |id| {
+                use crate::components::{calendar, toggle_group};
+                // Composite controls resolve their current roving stop from
+                // live children, including removals since the last action.
+                tree.get(id).is_some_and(calendar::is_tab_stop)
+                    && toggle_group::group(tree, id)
+                        .is_none_or(|group| toggle_group::tab_stop(tree, group) == Some(id))
+            });
             overlay::set_anchor_focus(tree, panel, target);
             let focus = overlay::open_control(tree, trigger, viewport);
             if focus.is_some() {
@@ -549,6 +556,10 @@ mod tests {
         let selected = tree.get(group).unwrap().children[1];
         assert_eq!(toggle_group::tab_stop(&tree, group), Some(selected));
         assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(selected));
+        overlay::dismiss(&mut tree, false);
+        tree.remove_node(selected).unwrap();
+        let remaining = tree.get(group).unwrap().children[0];
+        assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(remaining));
     }
 
     #[test]
