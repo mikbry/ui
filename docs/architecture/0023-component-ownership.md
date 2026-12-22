@@ -42,14 +42,21 @@ Neither `mikui-basic` nor `mikui-kit` exists in the code yet.
 
 | Owner | Owns | Excludes |
 |---|---|---|
-| `mikui-core` | state transitions, typed actions, keyboard and focus rules, roles and names, semantic part ids, the foundational element and lowering contracts, neutral platform requests | colours and theme sizes, any design system's choices, concrete recipes, native handles |
+| `mikui-core` | state transitions, typed actions, keyboard and focus rules, roles and names, semantic part ids, the lowering contracts over the element schema, neutral platform requests | colours and theme sizes, any design system's choices, concrete recipes, native handles |
 | `mikui-style` | shared tokens and refinement types, colours (through `mikui-color`), lengths, typography, borders, radii, shadow layers, material intent, neutral resolved presentation values and override operations | named component recipes, operating-system calls, CSS output, GPU algorithms |
 | `mikui-basic` | usable unstyled controls, typed props, the required part structure, stable identities, bindings, event wiring, structural layout, the default lowering to elements, public customization of parts | branded appearance, a second state machine, platform branches |
 | `mikui-kit` | the shadcn/ui component builders, slots, variants, sizes, composed patterns, pinned palettes and default recipes | platform-specific design rules, native imports, reference code in production |
-| `mikui-runtime` | the element tree, node ownership, opaque attachments, invalidation | component names in new dispatch, design systems, platform decisions |
+| `mikui-runtime` | the element schema and tree, node ownership, opaque attachments, invalidation | component names in new dispatch, design systems, platform decisions |
 | `mikui-layout` | resolved layout inputs and geometry; it consumes Runtime contracts | component names in new dispatch, design systems, platform decisions |
 | `mikui` (the facade) | public imports, feature forwarding, registration of the selected layers, per-application defaults | a second implementation of a component or recipe |
 | Renderers (`mikui-web`, `mikui-console`, `mikui-graphics`) | showing elements; blend spaces, blur kernels, glyph coverage, conversion to CSS, pixels or cells | component names, recipes, variants |
+
+The element contract has two halves. Runtime keeps the neutral schema it
+stores: `NodeKind`, its payload types and the tree, as in
+[ADR 0005](0005-mkui-runtime-portable-substrate.md). Core owns what sits on
+top:
+the lowering API and the semantics of a component's parts. The stored types do
+not move to Core, because Runtime would then depend on Core.
 
 A contract lives with its subject: a generic style value in Style, the contract
 for customizing unstyled parts in Basic, shadcn/ui variants and recipes in Kit.
@@ -75,7 +82,8 @@ mikui-a11y          -> runtime, layout
 mikui-vector        -> text
 mikui-svg           -> vector
 mikui-vector2d-wgpu -> color, svg, vector
-mikui-c, mikui-py   -> mikui, core, runtime, console?
+mikui-c             -> mikui, core, runtime, console?
+mikui-py            -> mikui, core, runtime, console?, showcase-common
 ```
 
 `a11y` is optional in Graphics on Linux, macOS and Windows. `native` is
@@ -119,7 +127,8 @@ mikui ──> kit ──> basic ──> core ──> runtime <── layout
 renderers ──> core, runtime, layout     web, graphics ──> style
 ```
 
-The renderers' edges to Core are for the element and lowering contracts; those
+The renderers' edges to Core are for the lowering contracts and part
+semantics, and those to Runtime for the element schema; those
 to Style are for shared values only. The Web edge to Style is new. The graph
 leaves out existing edges that do not change: those to text, vector, SVG, a11y,
 native and `vector2d-wgpu`, the direct Graphics edge to `mikui-color`, the
@@ -252,10 +261,14 @@ The look comes from the selection, not from a method on the builder. There is
 no branded method such as `.nova()`: a style of the design system (Nova is one
 of shadcn/ui's styles) is configuration of Kit, not of a component.
 
+Unstyled does not mean invisible. Basic lowers neutral cues into elements, so
+that checked, mixed, disabled and keyboard-focused stay distinct on the three
+renderers without Kit. Kit replaces their appearance, not their meaning.
+
 | For Checkbox | Owner |
 |---|---|
 | state and toggle rule, keyboard, role | Core |
-| root, indicator, wiring and lowering | Basic |
+| root, indicator, wiring, lowering, neutral cues for each state and for focus | Basic |
 | box size, radius, colours, focus ring, check icon per state | Kit |
 | neutral values | Style |
 | drawing | renderer |
@@ -276,6 +289,13 @@ of shadcn/ui's styles) is configuration of Kit, not of a component.
   the facade or the caller supplies, also in programs that start a renderer
   directly. The extension hooks (`LoweringRegistry::register`, `LowerToTree`,
   the Web and Graphics custom renderer registries) stay.
+- **Selection reaches lowering.** The registry keys handlers by type and a
+  second registration overwrites the first, so registration alone cannot give
+  one window both a Basic and a Kit `Button`. Lowering therefore receives the
+  resolved design as context: a component's own choice or its subtree's
+  replaces the inherited one, and children inherit the result. A shared builder
+  keeps one registered type, and its lowering reads that context. How the
+  context is passed is an implementation choice.
 - **Bindings.** `mikui-c` and `mikui-py` own their tree and hand it over
   through `Mikui::with_tree`. They register the same lowerers at start-up.
   Registration alone does not restyle what they build: their functions push
@@ -284,6 +304,12 @@ of shadcn/ui's styles) is configuration of Kit, not of a component.
   and variant integer codes stay stable. The design choice is additional
   configuration with a capability query, and a design system that is not
   compiled in returns a typed error.
+- **Binding builds.** `mikui-c` and `mikui-py` depend on `mikui` with its
+  default features, which would always bring Kit in. They turn those defaults
+  off and forward `kit` (and `slug`) as features of their own, on by default,
+  so a binding can be built without Kit. `run_showcase()` in `mikui-py` builds
+  Rust components through `showcase-common`; that path migrates with the
+  examples and asks for Kit explicitly.
 - **Order (proposed).** One family at a time, each with a before and after
   comparison; file moves are separate from behaviour changes; if a measurement
   regresses, that family's routing is reverted. Card goes first, as it already
