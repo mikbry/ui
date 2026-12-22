@@ -130,7 +130,7 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 
 - The DOM pane uses the browser's native picker. Its popup belongs to the OS and is checked through typeahead only. WebGPU paints its own choice list. Neither is the Base Select popup.
 - `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing. The DOM pane draws that switch as a checkbox.
-- `Select` has no heading separated by a rule, and offers the empty choice outside the first group.
+- `Select` has no heading separated by a rule. Where the pinned menu lists the empty entry, it sits outside the first group. Groups, Scrollable and RTL use `Select::placeholder`, so their prompt cannot be chosen. The DOM picker lists it as a disabled option.
 - `Select` does not take the authored `w-full max-w-48` or `max-w-64` width. Its trigger shrinks to its content.
 - The placeholder uses the normal text color instead of the muted color.
 - Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
@@ -160,7 +160,7 @@ All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each 
 The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the authored navigation to the shared `WebSidebar`. [Chrome checks](verify-sidebar.mjs) cover the trigger, the Ctrl+B shortcut, a section by click and Enter, team selection by pointer and keyboard with the live trigger label, the narrow modal with focus return, 320 and 840 px and both themes.
 
 - **WebGPU is missing.** The browser canvas host has no Sidebar mount. That pane reports the gap.
-- There are no public Sidebar header, footer, group, menu button, sub menu or action parts. Items are plain ghost Buttons with no added styling: they are centered, with no muted group labels, sub menu indent or guide line, team plan or user email subtitle, trailing chevrons, footer pinned to the bottom, hover-only actions or link semantics.
+- There are no public Sidebar header, footer, group, menu button, sub menu or action parts. Items are plain ghost Buttons with no added styling: they are centered, with no muted group labels, sub menu indent or guide line, team plan or user email subtitle, trailing chevrons, footer pinned to the bottom or hover-only actions. Submenu and project destinations are `#` links through `Button::link`, with Button chrome.
 - Collapsing hides the panel. Upstream collapses to an icon rail with tooltips and has a draggable rail. No tooltip is shown here, so #1246 was not reproduced.
 - Choosing a team runs `MenuEntry::on_select`, which renames the trigger with `DomMount::set_button_state`. The navigation is its own mount, so that update still holds after `WebSidebar` moves it. `set_button_state` rejects a Button with start or end icons, so the trigger has no logo and the plan line is missing. `Add team` does nothing, as upstream. Enter selection worked here, so #1243 was not reproduced.
 

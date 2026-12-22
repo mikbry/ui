@@ -73,6 +73,27 @@ async function verify(cdp, path, width, theme) {
     if (id !== 'disabled') after[after.length - 1] = !after.at(-1);
     assert.deepEqual(await checked(id), after, `${context} ${id} pointer`);
   }
+  // The reference thumb stays inside its track and travels to the other edge,
+  // rightwards in left-to-right rows and leftwards in right-to-left rows.
+  if (path === 'viewer-reference/index.html') {
+    for (const [id, direction] of [['demo', 1], ['rtl', -1]]) {
+      const thumb = () => read(`(() => {const t = document.querySelector('[data-example=${id}] [data-slot=switch]');
+        t.scrollIntoView({block: 'center'});
+        const a = t.getBoundingClientRect(), b = t.querySelector('[data-slot=switch-thumb]').getBoundingClientRect();
+        return {checked: t.getAttribute('aria-checked') === 'true', left: b.left - a.left, right: a.right - b.right,
+          x: b.x - a.x, direction: getComputedStyle(t).direction}})()`);
+      const seen = {};
+      for (let step = 0; step < 2; step++) {
+        const now = await thumb();
+        assert.equal(now.direction, direction > 0 ? 'ltr' : 'rtl', `${context} ${id} direction`);
+        assert.ok(now.left >= 0 && now.right >= 0, `${context} ${id} thumb inside ${JSON.stringify(now)}`);
+        seen[now.checked] = now.x;
+        await click((await state(id))[0].rect);
+        await delay(300);
+      }
+      assert.ok((seen.true - seen.false) * direction > 10, `${context} ${id} travel ${JSON.stringify(seen)}`);
+    }
+  }
   // Space toggles the focused switch back.
   await click((await state('demo'))[0].rect);
   const focused = await checked('demo');

@@ -11,8 +11,8 @@ import {
   FieldContent,
   FieldDescription,
   FieldLabel,
-} from "../ui/field"
-import { Switch } from "../ui/switch"
+} from "../ui/field-rtl"
+import { Switch } from "../ui/switch-rtl"
 
 const translations: Translations = {
   en: {

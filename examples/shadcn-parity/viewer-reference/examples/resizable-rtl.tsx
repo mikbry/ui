@@ -10,7 +10,7 @@ import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
-} from "../ui/resizable"
+} from "../ui/resizable-rtl"
 
 const translations: Translations = {
   en: {

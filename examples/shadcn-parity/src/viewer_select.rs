@@ -54,7 +54,7 @@ fn align_item() -> FieldGroup {
 
 fn groups() -> Select {
     Select::native("Produce")
-        .item(SelectOption::new("", "Select a fruit"))
+        .placeholder("Select a fruit")
         .group("Fruits", options(&FRUITS[..3]))
         .group(
             "Vegetables",
@@ -126,7 +126,7 @@ fn scrollable() -> Select {
     ZONES
         .into_iter()
         .fold(
-            Select::native("Timezone").item(SelectOption::new("", "Select a timezone")),
+            Select::native("Timezone").placeholder("Select a timezone"),
             |select, (region, zones)| select.group(region, options(zones)),
         )
         .class("w-full max-w-64")
@@ -247,15 +247,17 @@ fn rtl() -> View {
             let produce = |from: usize, to: usize| {
                 (from..to).map(move |i| SelectOption::new(VALUES[i], text[i + 2]))
             };
-            let index = VALUES
-                .iter()
-                .position(|&value| value == change.get())
-                .unwrap_or_default();
-            Select::native(text[0])
-                .item(SelectOption::new("", text[0]))
+            // The placeholder is not an option, so indices start at Apple.
+            let index = VALUES[1..].iter().position(|&value| value == change.get());
+            let select = Select::native(text[0])
+                .placeholder(text[0])
                 .group(text[1], produce(1, 6))
-                .group(text[2], produce(6, 9))
-                .selected(index)
+                .group(text[2], produce(6, 9));
+            let select = match index {
+                Some(index) => select.selected(index),
+                None => select,
+            };
+            select
                 .on_value_change(move |value| {
                     if let Some(option) = VALUES.into_iter().find(|&option| option == value) {
                         change.set(option);

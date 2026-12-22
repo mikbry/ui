@@ -12,15 +12,16 @@ const sheets = [
   ['side', 3, 'left'], ['no-close-button', 0, 'right'], ['rtl', 0, 'left'],
 ];
 const hosts = {
-  'mikui.html': {panel: 'dialog[open]', trigger: (id, i) =>
+  'mikui.html': {panel: 'dialog[open]', footer: 'dialog[open] .sheet-close', trigger: (id, i) =>
     `document.querySelectorAll('.sample-id-${id} [class*=sheet-trigger-]')[${i}]`},
-  'viewer-reference/index.html': {panel: '[data-slot=sheet-content]', trigger: (id, i) =>
+  'viewer-reference/index.html': {panel: '[data-slot=sheet-content]',
+    footer: '[data-slot=sheet-content] [data-slot=sheet-footer] button:last-child', trigger: (id, i) =>
     `[...document.querySelectorAll('[data-example=${id}] button:not([data-name=language-selector])')][${i}]`},
 };
 
 async function verify(cdp, path, width, theme) {
   const context = `${path} ${width}px ${theme}`;
-  const {panel, trigger} = hosts[path];
+  const {panel, footer, trigger} = hosts[path];
   const read = expression => evaluate(cdp, expression, {awaitPromise: true});
   async function until(expression, message) {
     let result;
@@ -61,7 +62,6 @@ async function verify(cdp, path, width, theme) {
   assert.equal(await until("!!document.querySelector('html.dark, body.dark')||true", 'theme') &&
     await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
   assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
-  const returned = new Set();
   for (const [id, index, side] of sheets) {
     const name = `${id}/${side}`;
     const box = await open(id, index);
@@ -82,7 +82,7 @@ async function verify(cdp, path, width, theme) {
     await key('Escape');
     await closed(`${name} Escape`);
     await delay(350);
-    returned.add(await read(`document.activeElement === ${trigger(id, index)}`));
+    assert.equal(await read(`document.activeElement === ${trigger(id, index)}`), true, `${context} ${name} focus returns`);
     // Known gap: a 320-unit side panel leaves no backdrop on a 320px screen.
     if (path === 'mikui.html' && vertical && width <= 320) continue;
     await open(id, index);
@@ -92,15 +92,19 @@ async function verify(cdp, path, width, theme) {
     await closed(`${name} outside press`);
     await delay(350);
   }
-  // The footer button closes the sheet.
+  // The footer button, not the corner button, closes the sheet.
+  const closes = () => read(`[...document.querySelectorAll('${panel} button')]
+    .filter(e => e.textContent.trim() === 'Close').length`);
   await open('demo', 0);
-  const point = await read(`(() => {const b = [...document.querySelectorAll('${panel} button')]
-    .filter(e => e.textContent.trim() === 'Close').at(-1); b.scrollIntoView({block: 'nearest'});
-    const r = b.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}})()`);
+  assert.equal(await closes(), 2, `${context} corner and footer Close`);
+  const point = await read(`(() => {const b = document.querySelector('${footer}'); b.scrollIntoView({block: 'nearest'});
+    const r = b.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2, text: b.textContent.trim()}})()`);
+  assert.equal(point.text, 'Close', `${context} footer button`);
   await clickAt(point.x, point.y);
   await closed('footer Close');
   await delay(350);
-  // Edits persist while the sheet is closed.
+  assert.equal(await read(`document.activeElement === ${trigger('demo', 0)}`), true, `${context} footer focus return`);
+  // Mik/ui keeps the mounted panel and its edits; the reference remounts it.
   await open('demo', 0);
   await read(`document.querySelector('#sheet-demo-name').select()`);
   await cdp.send('Input.insertText', {text: 'Ada'});
@@ -108,33 +112,28 @@ async function verify(cdp, path, width, theme) {
   await closed('edit');
   await delay(350);
   await open('demo', 0);
-  const kept = await read(`document.querySelector('#sheet-demo-name').value`);
-  // The no-close example: upstream removes the corner button.
+  assert.equal(await read(`document.querySelector('#sheet-demo-name').value`),
+    path === 'mikui.html' ? 'Ada' : 'Pedro Duarte', `${context} retained value`);
   await key('Escape');
   await closed('reset');
   await delay(350);
+  // Upstream removes the corner button. Known gap: WebSheet always adds its own.
   await open('no-close-button', 0);
-  const corner = await read(`document.querySelectorAll('${panel} button').length`);
-  return {returned: [...returned].join(), kept, corner};
+  assert.equal(await read(`document.querySelectorAll('${panel} button').length`),
+    path === 'mikui.html' ? 1 : 0, `${context} no-close buttons`);
 }
 
 try {
-  const observed = {};
   for (const path of Object.keys(hosts)) {
     for (const width of [320, 840]) {
       for (const theme of ['light', 'dark']) {
         await withPage(`${origin}/${path}?component=sheet&theme=${theme}`, async cdp => {
           await delay(300);
-          observed[path] = await verify(cdp, path, width, theme);
+          await verify(cdp, path, width, theme);
         });
       }
     }
   }
-  assert.deepEqual(observed['mikui.html'].returned, 'true');
-  assert.equal(observed['mikui.html'].kept, 'Ada');
-  // Known gap: WebSheet always adds its own close button.
-  assert.equal(observed['mikui.html'].corner, 1);
-  assert.equal(observed['viewer-reference/index.html'].corner, 0);
   for (const theme of ['light', 'dark']) {
     await withPage(`${origin}/index.html?component=sheet&theme=${theme}`, async cdp => {
       let pane;
@@ -149,7 +148,7 @@ try {
       assert.match(pane[1], /no Sheet mount/);
     });
   }
-  console.log('Verified Sheet', JSON.stringify(observed));
+  console.log('Verified Sheet');
 } finally {
   closeServer();
 }

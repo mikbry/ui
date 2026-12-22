@@ -4,8 +4,8 @@ import {
   useTranslation,
   type Translations,
 } from "../language-selector"
-import { Button } from "../ui/button"
-import { Field, FieldGroup, FieldLabel } from "../ui/field"
+import { Button } from "../ui/button-rtl"
+import { Field, FieldGroup, FieldLabel } from "../ui/field-rtl"
 import { Input } from "../ui/input"
 import {
   Sheet,
@@ -16,7 +16,7 @@ import {
   SheetHeader,
   SheetTitle,
   SheetTrigger,
-} from "../ui/sheet"
+} from "../ui/sheet-rtl"
 
 const translations: Translations = {
   en: {

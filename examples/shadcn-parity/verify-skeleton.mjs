@@ -47,12 +47,7 @@ try {
         // Known gap: the web renderer paints no fill.
         assert.ok(ours.every(box => box.fill === 'rgba(0, 0, 0, 0)'), `${context} ${id}`);
         assert.ok(theirs.every(box => box.fill !== 'rgba(0, 0, 0, 0)'), `${context} ${id}`);
-        if (width === 840) {
-          assert.deepEqual(ours.map(b => [b.width, b.height]), theirs.map(b => [b.width, b.height]), `${context} ${id}`);
-        } else {
-          assert.deepEqual(ours.map(b => b.height > 0), theirs.map(b => b.height > 0), `${context} ${id}`);
-          console.log(context, id, JSON.stringify(ours.map(b => b.width)), JSON.stringify(theirs.map(b => b.width)));
-        }
+        assert.deepEqual(ours.map(b => [b.width, b.height]), theirs.map(b => [b.width, b.height]), `${context} ${id}`);
       });
     }
   }

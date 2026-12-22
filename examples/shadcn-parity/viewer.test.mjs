@@ -689,7 +689,7 @@ test('Resizable shows the shared model, DOM host and missing canvas host', () =>
     assert.match(sources[rust['Authored class value']].code, /fn authored/);
     assert.match(sources[rust['Missing WebGPU host']].code, /no Resizable mount/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/resizable-' + id + '.tsx'));
-    assert.ok(sources[ref.Component].path.endsWith('/ui/resizable.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/resizable-rtl.tsx' : '/ui/resizable.tsx'));
   }
 });
 
@@ -703,7 +703,7 @@ test('Scroll Area shows the public parts and pinned examples', () => {
     assert.match(sources[rust['DOM renderer']].code, /overflow-y: auto/);
     assert.match(sources[rust['WebGPU renderer']].code, /fn render_scroll_area/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/scroll-area-' + id + '.tsx'));
-    assert.ok(sources[ref.Component].path.endsWith('/ui/scroll-area.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/scroll-area-rtl.tsx' : '/ui/scroll-area.tsx'));
   }
 });
 
@@ -729,7 +729,7 @@ test('Separator shows the public element and pinned examples', () => {
     const {rust, ref} = examples['separator/' + id];
     assert.equal(sources[rust['Separator API']].path, 'crates/core/src/components/separator.rs');
     assert.match(sources[rust['DOM renderer']].code, /fn render_separator/);
-    assert.match(sources[rust['WebGPU renderer']].code, /separator/);
+    assert.match(sources[rust['WebGPU renderer']].code, /impl WgpuRenderable for SeparatorRenderer[\s\S]*ctx\.scene\.quad/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/separator-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/separator.tsx'));
   }
@@ -748,7 +748,7 @@ test('Sheet shows the shared model, DOM host and missing canvas host', () => {
     assert.doesNotMatch(sources[rust['DOM mount']].code, /extent|inner_width|inner_height/);
     assert.match(sources[rust['Missing WebGPU host']].code, /no Sheet mount/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/sheet-' + id + '.tsx'));
-    assert.ok(sources[ref.Component].path.endsWith('/ui/sheet.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/sheet-rtl.tsx' : '/ui/sheet.tsx'));
   }
 });
 
@@ -778,6 +778,7 @@ test('Skeleton shows the shared component and both hosts', () => {
     assert.equal(sources[rust.Component].path, 'crates/core/src/components/skeleton.rs');
     assert.match(sources[rust['DOM host']].code, /fn render_skeleton/);
     assert.match(sources[rust['WebGPU host']].code, /fn skeleton/);
+    assert.match(sources[rust['WebGPU renderer']].code, /impl WgpuRenderable for SkeletonRenderer/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/skeleton-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/skeleton.tsx'));
   }
@@ -790,8 +791,13 @@ test('Slider shows the shared model and hosts', () => {
   for (const {id} of rows) {
     const {rust, ref} = examples['slider/' + id];
     assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/slider.rs');
-    assert.match(sources[rust['DOM host']].code, /fn render_slider/);
-    if (id === 'range' || id === 'controlled') assert.match(sources[rust['Range component']].code, /impl LowerToTree for RangeSlider/);
+    if (id === 'range' || id === 'controlled') {
+      assert.match(sources[rust['Range component']].code, /impl LowerToTree for RangeSlider/);
+      assert.equal(rust['DOM host'], undefined);
+      assert.match(sources[rust['DOM input']].code, /fn wire\(/);
+      assert.match(sources[rust['DOM drag']].code, /fn wire_drag/);
+      assert.match(sources[rust['WebGPU input']].code, /fn dispatch_view_control/);
+    } else assert.match(sources[rust['DOM host']].code, /fn render_slider/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/slider-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/slider.tsx'));
   }
@@ -807,7 +813,7 @@ test('Switch shows the shared Toggle, Field labelling and both hosts', () => {
     assert.match(sources[rust['DOM host']].code, /fn render_toggle/);
     assert.match(sources[rust['Field labelling']].code, /pub fn invalid/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/switch-' + id + '.tsx'));
-    assert.ok(sources[ref.Component].path.endsWith('/ui/switch.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/switch-rtl.tsx' : '/ui/switch.tsx'));
   }
 });
 
@@ -819,7 +825,12 @@ test('Spinner shows the shared component and both hosts', () => {
     const {rust, ref} = examples['spinner/' + id];
     assert.equal(sources[rust.Component].path, 'crates/core/src/components/spinner.rs');
     assert.match(sources[rust['DOM host']].code, /fn render_spinner/);
+    assert.match(sources[rust['WebGPU renderer']].code, /impl WgpuRenderable for SpinnerRenderer[\s\S]*fn arc\(/);
+    assert.match(sources[rust['WebGPU animation']].code, /setTime\(/);
+    assert.match(sources[rust['WebGPU clock']].code, /fn set_animation_time/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/spinner-' + id + '.tsx'));
-    assert.ok(sources[ref.Component].path.endsWith('/ui/spinner.tsx'));
+    // Customization defines its own glyph instead of the registry component.
+    if (id === 'custom') assert.match(sources[ref.Component].code, /function Spinner[\s\S]*LoaderIcon/);
+    else assert.ok(sources[ref.Component].path.endsWith('/ui/spinner.tsx'));
   }
 });

@@ -8,8 +8,10 @@ const origin = 'http://127.0.0.1:' + port;
 const rows = JSON.parse(readFileSync(new URL('./viewer-select-rows.json', import.meta.url)));
 const height = rows.reduce((total, row) => total + row.height, 0) + 32;
 const ids = rows.map(row => row.id);
-// Option counts, including the empty choice the Mik/ui hosts offer first.
-const optionCounts = {demo: 6, 'align-item': 6, groups: 7, scrollable: 28, disabled: 6, invalid: 4, rtl: 9};
+// Option counts. Where the pinned menu lists the empty entry it is an option;
+// Groups, Scrollable and RTL show it only as a prompt.
+const optionCounts = {demo: 6, 'align-item': 6, groups: 6, scrollable: 27, disabled: 6, invalid: 4, rtl: 8};
+const promptOnly = ['groups', 'scrollable', 'rtl'];
 const codes = {Tab: 9, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowDown: 40};
 
 function tools(cdp, context) {
@@ -62,7 +64,11 @@ async function verifyDom(cdp, width, theme) {
       focused: document.activeElement === e, groups: [...e.querySelectorAll('optgroup')].map(g => g.label)}})()`);
   for (const id of ids) {
     const select = await state(id);
-    assert.equal(select.options, optionCounts[id], `${context} ${id} options`);
+    const prompt = promptOnly.includes(id);
+    // The DOM prompt is a disabled option in front of the real choices.
+    assert.equal(select.options, optionCounts[id] + (prompt ? 1 : 0), `${context} ${id} options`);
+    if (prompt) assert.deepEqual(await read(`(() => {const o = document.querySelector(${target(id)}).options[0];
+      return [o.value, o.disabled]})()`), ['', true], `${context} ${id} prompt`);
     assert.equal(select.value, id === 'align-item' ? 'banana' : '', `${context} ${id} initial`);
     assert.equal(select.disabled, id === 'disabled', `${context} ${id} disabled`);
     assert.equal(select.invalid, id === 'invalid', `${context} ${id} invalid`);
@@ -76,6 +82,11 @@ async function verifyDom(cdp, width, theme) {
     assert.equal((await state(id)).focused, true, `${context} ${id} focus`);
     await key(letter);
     await until(() => state(id), s => s.value === value, `${id} typeahead`);
+    if (promptOnly.includes(id)) {
+      await key('Home');
+      await delay(100);
+      assert.notEqual((await state(id)).value, '', `${context} ${id} prompt cannot be chosen`);
+    }
     await delay(1100);
   }
   await read(`document.querySelector(${target('disabled')}).focus()`);
@@ -90,12 +101,18 @@ async function verifyReference(cdp, width, theme) {
     e.scrollIntoView({block: 'center'});
     return {...e.getBoundingClientRect().toJSON(), text: e.textContent, open: e.getAttribute('aria-expanded') === 'true',
       disabled: e.disabled, focused: document.activeElement === e}})()`);
-  const options = () => read("[...document.querySelectorAll('[role=option]')].map(o => o.textContent.trim())");
+  // Base UI keeps closed popups mounted, so read the open one only.
+  const options = () => read("[...document.querySelectorAll('[data-slot=select-content][data-open] [role=option]')].map(o => o.textContent.trim())");
   assert.equal((await state('disabled')).disabled, true, context);
   for (const id of ['demo', 'align-item', 'groups', 'scrollable', 'invalid', 'rtl']) {
     await click(await state(id));
     await until(() => state(id), s => s.open, `${id} opens`);
-    assert.ok((await options()).length >= 3, `${context} ${id} options`);
+    const listed = await options();
+    assert.ok(listed.length >= 3, `${context} ${id} options`);
+    if (promptOnly.includes(id)) {
+      assert.equal(listed.length, optionCounts[id], `${context} ${id} real options only`);
+      assert.ok(!listed.includes((await state(id)).text.trim()), `${context} ${id} prompt is not listed`);
+    }
     await key('Escape');
     await until(() => state(id), s => !s.open && s.focused, `${id} Escape returns focus`);
     await delay(250);
@@ -120,7 +137,7 @@ async function verifyCanvas(cdp, width, theme) {
   for (const id of ids) {
     const select = await until(() => state(id), s => s?.width > 0, id + ' layout');
     assert.ok(select.x >= 0 && select.x + select.width <= width + 1, `${context} ${id} fits`);
-    assert.equal(select.options?.length ?? optionCounts[id], optionCounts[id], `${context} ${id} options`);
+    assert.equal(select.options.length, optionCounts[id], `${context} ${id} options`);
     assert.equal(!!select.disabled, id === 'disabled', `${context} ${id} disabled`);
     assert.equal(!!select.invalid, id === 'invalid', `${context} ${id} invalid`);
     assert.equal(select.value ?? '', id === 'align-item' ? 'banana' : '', `${context} ${id} initial`);
@@ -142,6 +159,11 @@ async function verifyCanvas(cdp, width, theme) {
   await key('End');
   await key('Enter');
   await until(() => state('scrollable'), s => s.value === 'clt', 'last option commits');
+  await click(await state('scrollable'));
+  await until(() => state('scrollable'), s => s.open, 'long list reopens');
+  await key('Home');
+  await key('Enter');
+  await until(() => state('scrollable'), s => s.value === 'est', 'Home stops at the first real option');
 }
 
 try {

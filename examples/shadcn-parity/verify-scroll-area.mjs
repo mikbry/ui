@@ -71,13 +71,15 @@ async function verifyCanvas(cdp, width, theme) {
   assert.equal(await offset(), 200, context + ' RTL wheel');
   await key('Tab');
   assert.equal(await probe('debug_focused_control'), 'ScrollArea', context + ' focus');
-  const before = await offset();
+  // The focused area is the first one; assert its own offset, not the sum.
+  const focused = async () => Number(JSON.parse(await probe('debug_example_controls'))
+    .find(part => part.kind === 'scroll-area' && part.example === 'demo').offset);
+  const before = await focused();
   await key('PageDown');
-  return (await offset()) - before;
+  assert.ok(await focused() > before, context + ' PageDown scrolls the focused area');
 }
 
 try {
-  const canvasKeyboard = new Set();
   for (const width of [320, 840]) {
     for (const theme of ['light', 'dark']) {
       for (const path of Object.keys(viewports)) {
@@ -87,7 +89,7 @@ try {
         });
       }
       await withPage(`${origin}/webgpu.html?component=scroll-area&theme=${theme}`, async cdp => {
-        canvasKeyboard.add(await verifyCanvas(cdp, width, theme));
+        await verifyCanvas(cdp, width, theme);
       });
     }
   }
@@ -101,7 +103,7 @@ try {
       });
     }
   }
-  console.log('Verified Scroll Area; canvas PageDown offsets', [...canvasKeyboard].join());
+  console.log('Verified Scroll Area');
 } finally {
   closeServer();
 }

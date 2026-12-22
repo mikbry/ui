@@ -435,12 +435,18 @@ and the examples from that revision. `react-resizable-panels` is pinned to
 4.5.8, the version in the upstream lockfile. The viewer resolves imports
 locally and removes the RTL registry path. [Resizable docs](https://ui.shadcn.com/docs/components/base/resizable)
 
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
+
 ## Scroll Area
 
 The three rows use the Base registry wrapper with the Nova scrollbar classes
 expanded, and the pinned examples. The horizontal gallery uses `img` in
 place of `next/image`, with [local copies](../images/scroll-area/README.md)
 of its photographs. [Scroll Area docs](https://ui.shadcn.com/docs/components/base/scroll-area)
+
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
 
 ## Select
 
@@ -459,11 +465,16 @@ The four rows use the Base registry wrapper with the Nova classes expanded
 and the pinned examples. The close icon placeholder resolves to Lucide.
 [Sheet docs](https://ui.shadcn.com/docs/components/base/sheet)
 
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
+
 ## Sidebar
 
 The row uses the Base registry wrapper with the Nova classes expanded and the
 pinned block. The trigger icon placeholder resolves to Lucide, the avatar uses
 the local copy, and the existing mobile hook keeps the upstream breakpoint.
+`reference.css` adds the neutral Sidebar tokens from the pinned
+`apps/v4/registry/themes.ts` and their theme mapping from `app/globals.css`.
 [Sidebar docs](https://ui.shadcn.com/docs/components/base/sidebar)
 
 ## Skeleton
@@ -483,6 +494,9 @@ the pinned examples.
 The seven rows use the Base registry wrapper with the Nova classes expanded and
 the pinned examples.
 [Switch docs](https://ui.shadcn.com/docs/components/base/switch)
+
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
 
 ## Spinner
 

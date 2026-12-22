@@ -24,6 +24,18 @@ fn item(label: &str, icon: Option<&str>) -> Button {
     }
 }
 
+/// A navigation destination. The reference renders these as `#` anchors.
+fn destination(label: &str, icon: Option<&str>) -> Button {
+    let button = Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .link("#");
+    match icon {
+        Some(paths) => button.icon(ButtonIconPosition::Start, document(paths)),
+        None => button,
+    }
+}
+
 fn entry(label: &str, paths: &str) -> MenuEntry {
     MenuEntry::new(label).icon(document(paths))
 }
@@ -80,7 +92,7 @@ fn select_team(name: &str) {
 fn section(title: &str, icon: &str, links: &[&str], open: bool) -> Collapsible {
     let content = links.iter().fold(
         CollapsibleContent::new().class("flex flex-col"),
-        |content, link| content.child(item(link, None)),
+        |content, link| content.child(destination(link, None)),
     );
     Collapsible::composed(
         View::new()
@@ -135,7 +147,7 @@ fn project(name: &str, icon: &str) -> View {
         .child(
             View::new()
                 .class("flex-1 min-w-0")
-                .child(item(name, Some(icon))),
+                .child(destination(name, Some(icon))),
         )
         .child(DropdownMenu::new(more).entries([
             entry("View Project", glyph::FOLDER),

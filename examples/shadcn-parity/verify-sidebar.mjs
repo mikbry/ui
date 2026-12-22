@@ -52,7 +52,30 @@ async function verify(cdp, path, width, theme) {
   }
   const visible = text => read(`(() => {${shownHelpers} const root = ${nav}; return !!root && !!named(root, '${text}')})()`);
   const menus = "[...document.querySelectorAll('[role=menu]')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden').map(e => e.textContent).join('|')";
+  async function destinations() {
+    const tags = await read(`(() => {${shownHelpers} const root = ${nav};
+      return ['History', 'Design Engineering', 'Playground', 'More', 'Acme Inc'].map(text => {
+        const e = named(root, text); return [e.tagName, e.getAttribute('href')]})})()`);
+    assert.deepEqual(tags, [['A', '#'], ['A', '#'], ['BUTTON', null], ['BUTTON', null], ['BUTTON', null]],
+      `${context} destinations are links`);
+    await read(`(() => {${shownHelpers} const a = named(${nav}, 'History'); window.followed = 0;
+      a.addEventListener('click', () => window.followed++); a.focus();})()`);
+    await key('Enter');
+    assert.equal(await read('window.followed'), 1, `${context} Enter follows a link`);
+  }
+  // Neutral Sidebar tokens from the pinned theme.
+  async function colors() {
+    if (path === 'mikui.html') return;
+    const found = await read(`(() => {const root = ${nav};
+      const panel = root.matches('[data-mobile=true]') ? root : root.querySelector('[data-slot=sidebar-inner]');
+      return [panel, root.querySelector('.bg-sidebar-primary')].map(e => getComputedStyle(e).backgroundColor)})()`);
+    assert.deepEqual(found, theme === 'dark'
+      ? ['oklch(0.205 0 0)', 'oklch(0.488 0.243 264.376)']
+      : ['oklch(0.985 0 0)', 'oklch(0.205 0 0)'], `${context} sidebar colors`);
+  }
   async function sectionsAndMenu() {
+    await destinations();
+    await colors();
     assert.equal(await visible('History'), true, `${context} Playground starts open`);
     assert.equal(await visible('Genesis'), false, `${context} Models starts closed`);
     await click(`named(${nav}, 'Models')`);

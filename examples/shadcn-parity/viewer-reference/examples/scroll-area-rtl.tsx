@@ -6,7 +6,7 @@ import {
   useTranslation,
   type Translations,
 } from "../language-selector"
-import { ScrollArea } from "../ui/scroll-area"
+import { ScrollArea } from "../ui/scroll-area-rtl"
 import { Separator } from "../ui/separator"
 
 const tags = Array.from({ length: 50 }).map(
