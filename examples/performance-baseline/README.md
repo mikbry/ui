@@ -93,6 +93,25 @@ are sensitive to other processes.
 jq '.phases[] | {name, frame: .stats_us.frame_us}' results/*/components-run1.json
 ```
 
+### Baseline of 22 December 2026
+
+Folder [`20261222T122411Z-aa6d7f37`](results/20261222T122411Z-aa6d7f37/machine.json): Apple M4 Max, macOS 15.7.3, AC power,
+release build, clean tree. No build was running and the 1-minute load average
+was 3.44 before the first run; ordinary desktop applications were open.
+Each cell is the lowest and the highest of the three runs. Times are in
+milliseconds, memory in MiB.
+
+| Screen | Phase | Frame, median | Frame, p95 | Scene, median | Encode + submit, median | GPU wait, median | Footprint |
+|---|---|---|---|---|---|---|---|
+| `components` | `idle` | 1.33 to 1.34 | 1.42 to 1.94 | 0.00 to 0.00 | 0.38 to 0.41 | 0.91 to 0.96 | 402 to 406 |
+| `components` | `scroll` | 1.98 to 1.99 | 2.10 to 2.22 | 0.61 to 0.62 | 0.40 to 0.40 | 0.93 to 0.95 | 405 to 408 |
+| `components` | `tab_focus` | 1.97 to 2.04 | 2.07 to 2.37 | 0.60 to 0.64 | 0.40 to 0.43 | 0.94 to 0.97 | 407 to 408 |
+| `components` | `theme_toggle` | 2.25 to 2.28 | 2.45 to 2.54 | 0.60 to 0.62 | 0.53 to 0.67 | 1.00 to 1.01 | 408 to 409 |
+| `native-showcase` | `idle` | 4.23 to 4.49 | 4.85 to 5.04 | 0.00 to 0.00 | 2.47 to 2.51 | 1.66 to 1.83 | 411 to 420 |
+| `native-showcase` | `scroll` | 16.82 to 16.88 | 17.42 to 17.61 | 11.61 to 11.68 | 2.58 to 2.61 | 2.60 to 2.67 | 420 to 424 |
+| `native-showcase` | `tab_focus` | 16.65 to 16.78 | 17.22 to 17.39 | 11.45 to 11.60 | 2.58 to 2.61 | 2.58 to 2.61 | 419 to 422 |
+| `native-showcase` | `theme_toggle` | 16.66 to 16.73 | 17.25 to 17.43 | 11.50 to 11.55 | 2.67 to 2.68 | 2.51 to 2.56 | 418 to 421 |
+
 ## Limits
 
 - The run is offscreen. It excludes the platform event loop, input dispatch
