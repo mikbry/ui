@@ -269,8 +269,13 @@ pub fn caret_for_x(
         }
     }
     // Trailing zero-width characters can share the final caret position.
-    // Prefer the logical end there, while a click before the text stays at 0.
-    if relative_x > 0.0 && offsets.last() == Some(&offsets[best_char_idx]) {
+    // Only collapse a contiguous suffix. A shaper can omit a mark and
+    // leave a zero offset at the end unrelated to the leading boundary.
+    if relative_x > 0.0
+        && offsets[best_char_idx..]
+            .iter()
+            .all(|&x| x == offsets[best_char_idx])
+    {
         return text.len();
     }
     byte_index_for_char(text, best_char_idx)
@@ -640,6 +645,24 @@ mod tests {
     /// sliver of what a real field's selection actually covers.
     fn editable_rect() -> Rect {
         Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 36.0))
+    }
+
+    #[cfg(feature = "opentype-shaping")]
+    #[test]
+    fn omitted_bidi_mark_does_not_move_a_leading_click_to_the_end() {
+        let mut system = mikui_text::CompositeTextSystem::new();
+        let amiri = include_bytes!("../../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
+        let font = system
+            .register_sfnt_face(std::sync::Arc::from(&amiri[..]), 0)
+            .unwrap();
+        system.enable_bidi_labels();
+        let style = WgpuTheme::default().input(true);
+        let rect = editable_rect();
+        let text = "AB\u{061c}";
+        let offsets = glyph_offsets(&system, text, font, &style.text_style);
+        assert!(offsets[1] > 0.);
+        let x = rect.inset(style.padding).origin.x + offsets[1] / 4.;
+        assert_eq!(caret_for_x(&system, text, font, style, rect, x), 0);
     }
 
     #[test]
