@@ -1283,15 +1283,7 @@ pub fn textarea_caret_hit_for_viewport(
     let line = lines.get(line_index).copied().unwrap_or("");
     let offsets = crate::components::glyph_offsets(text_system, line, font_id, &text_style);
     let target_x = x - text_rect.origin.x + scroll_offset_x;
-    let mut best_column = 0;
-    let mut best_distance = f32::INFINITY;
-    for (column, &offset) in offsets.iter().enumerate() {
-        let distance = (offset - target_x).abs();
-        if distance < best_distance {
-            best_distance = distance;
-            best_column = column;
-        }
-    }
+    let best_column = crate::components::nearest_caret_column(&offsets, target_x);
     let caret = crate::components::byte_offset_for_line_and_column(&value, line_index, best_column);
     Some((node_id, caret))
 }
@@ -2645,7 +2637,9 @@ mod tests {
 
     #[test]
     fn textarea_caret_hit_resolves_the_line_from_y_and_the_column_from_x() {
-        let (app, field) = textarea_app("abcd\nxy\nefgh");
+        // A trailing direction mark has no width but is part of the last line.
+        let value = "abcd\nxy\nefgh\u{200f}";
+        let (app, field) = textarea_app(value);
         let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 80.0));
         let hit_tests = vec![HitTestEntry {
             rect,
@@ -2712,7 +2706,7 @@ mod tests {
             text_rect.origin.y + 10_000.0,
         )
         .expect("click on an enabled textarea resolves");
-        assert_eq!(caret, "abcd\nxy\nefgh".len());
+        assert_eq!(caret, value.len());
     }
 
     /// Review follow-up: once a focused caret's own line has scrolled a

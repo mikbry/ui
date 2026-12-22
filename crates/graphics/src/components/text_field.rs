@@ -259,6 +259,11 @@ pub fn caret_for_x(
     let offsets = glyph_offsets(text_system, text, font_id, &text_style);
     let relative_x = x - text_rect.origin.x;
 
+    byte_index_for_char(text, nearest_caret_column(&offsets, relative_x))
+}
+
+/// Resolve a point on one line to its closest source-character boundary.
+pub(crate) fn nearest_caret_column(offsets: &[f32], relative_x: f32) -> usize {
     let mut best_char_idx = 0;
     let mut best_distance = f32::INFINITY;
     for (char_idx, &offset) in offsets.iter().enumerate() {
@@ -276,9 +281,9 @@ pub fn caret_for_x(
             .iter()
             .all(|&x| x == offsets[best_char_idx])
     {
-        return text.len();
+        return offsets.len().saturating_sub(1);
     }
-    byte_index_for_char(text, best_char_idx)
+    best_char_idx
 }
 
 /// Pixel-x → the clicked glyph's own byte offset (#571) — as opposed to

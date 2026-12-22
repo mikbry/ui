@@ -404,7 +404,10 @@ fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
 }
 
 fn ellipsize_line(line: &str, max_glyphs: usize) -> String {
-    let mut glyphs = line.trim_end().chars().collect::<Vec<_>>();
+    let mut glyphs = line
+        .trim_end_matches(|ch: char| ch.is_whitespace() || direction_mark(ch))
+        .chars()
+        .collect::<Vec<_>>();
     if max_glyphs <= 3 {
         return ".".repeat(max_glyphs);
     }
@@ -831,6 +834,7 @@ mod tests {
                 wrap_text_lines(&format!("A{mark}BCDEF"), 5, 1),
                 [format!("A{mark}B...")]
             );
+            assert_eq!(wrap_text_lines(&format!("A    {mark}\nB"), 5, 1), ["A..."]);
         }
     }
 
