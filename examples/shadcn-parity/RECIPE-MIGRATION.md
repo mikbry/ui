@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through both Navigation Menu rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all four Pagination rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -132,3 +132,9 @@ The five examples in `examples/shadcn-parity/src/viewer_native_select.rs` use th
 - Keep item selection, direction-aware navigation and dwell timing in `crates/core/src/headless/{navigation_menu,preview}.rs`. The existing stand-alone web adapter uses the original headless navigation API.
 - Move the shared landmark, triggers, anchors and input bindings in `crates/core/src/components/navigation_menu.rs` and its `input.rs` to Basic. Preserve sequential focus across the entire group and native anchor activation. Keep popup geometry, focus scopes and visibility projection in shared overlay support.
 - Move `crates/style/src/navigation_menu.rs` into Kit. Keep responsive anchor width and alignment in neutral element presentation. The examples share one builder with translated labels, destinations and icon documents. No new branded call sites were added. The viewer still has 17 calls in the seven files listed above.
+
+## Pagination
+
+- Preserve the existing computed range API alongside authored destinations, current status and accessible names in `crates/core/src/headless/pagination.rs`. Keep navigation native for destinations with an href.
+- Move the shared landmark, item list, link and ellipsis parts in `crates/core/src/components/pagination/links.rs` to Basic. Keep the optional Field and Select composition in `page_size.rs` and the page-size value in caller state. The existing `Pagination` API remains available.
+- Extract `crates/style/src/pagination.rs` with the Button metrics into Kit. Logical padding, native anchor hit testing and raised elements stay component-independent. No branded methods were added. The viewer still has 17 calls in the same seven files.

@@ -370,6 +370,7 @@ impl LoweringRegistry {
         reg.register::<CollapsibleContent>();
         reg.register::<Accordion>();
         reg.register::<Pagination>();
+        reg.register::<PaginationLinks>();
         reg.register::<InputOtp>();
         reg.register::<Command>();
         reg.register::<ContextMenu>();

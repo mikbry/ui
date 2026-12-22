@@ -21,6 +21,14 @@ pub struct ViewGeometry {
     pub clip: bool,
 }
 
+/// Independent inline padding for a View, overriding symmetric padding.
+/// The layout engine resolves logical order before mirroring RTL children.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InlinePadding {
+    pub start: u32,
+    pub end: u32,
+}
+
 /// Place a row's children from logical end to start while preserving source order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReverseRow;

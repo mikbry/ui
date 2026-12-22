@@ -89,6 +89,18 @@ impl CanvasApp {
             .next();
         let mut current = HashSet::new();
         let mut pointer_targets = HashSet::new();
+        // Graphics paints raised elements after their siblings. Respect that
+        // order in native browser hit testing, including partial overlap.
+        let raised = self
+            .hit_tests
+            .iter()
+            .enumerate()
+            .filter_map(|(index, hit)| {
+                tree.presentation::<mikui_style::element::Raised>(hit.node)
+                    .filter(|r| r.0)?;
+                Some((index, visible_rect(hit, viewport)?))
+            })
+            .collect::<Vec<_>>();
         for entry in &self.layouts {
             let Some(link) = control_link(tree, entry.node).filter(|link| !link.disabled) else {
                 continue;
@@ -114,8 +126,9 @@ impl CanvasApp {
             let hit = self
                 .hit_tests
                 .iter()
-                .find(|hit| hit.node == entry.node && hit.rect == entry.rect);
-            let visible = hit.and_then(|hit| visible_rect(hit, viewport));
+                .enumerate()
+                .find(|(_, hit)| hit.node == entry.node && hit.rect == entry.rect);
+            let visible = hit.and_then(|(_, hit)| visible_rect(hit, viewport));
             let scroll_at_link =
                 visible.is_some_and(|rect| self.overlay_scroll_area_at(rect.center()).is_some());
             // The plane has no layout size. Sharing the canvas's DOM parent
@@ -146,12 +159,28 @@ impl CanvasApp {
                 }
             };
             anchor.update_metadata(link.href, link.name, link.new_tab);
+            let current = tree
+                .presentation::<mikui_runtime::view_geometry::ElementAttributes>(entry.node)
+                .and_then(|attrs| attrs.0.iter().find(|(key, _)| *key == "aria-current"));
+            if let Some((_, value)) = current {
+                set_attribute(&anchor.element, "aria-current", value);
+            } else if anchor.element.has_attribute("aria-current") {
+                let _ = anchor.element.remove_attribute("aria-current");
+            }
             let style = if anchor.element.has_attribute("href") {
-                hit.zip(visible).map(|(hit, visible)| {
+                hit.zip(visible).map(|((index, hit), visible)| {
                     let canvas = self.canvas.get_bounding_client_rect();
                     let origin = layer.get_bounding_client_rect();
-                    let actions = attachment_actions(tree, entry.node, &self.layouts);
-                    let pointer_enabled = !self.dropdowns.covers_link(visible)
+                    let mut occlusion = attachment_actions(tree, entry.node, &self.layouts);
+                    occlusion.extend(raised.iter().filter_map(|&(order, bounds)| {
+                        let overlap = visible.intersect(bounds);
+                        (order > index && overlap.size.width > 0. && overlap.size.height > 0.)
+                            .then_some(overlap)
+                    }));
+                    let pieces = (hit.transform.is_some() || !occlusion.is_empty())
+                        .then(|| uncovered(visible, &occlusion));
+                    let pointer_enabled = pieces.as_ref().is_none_or(|parts| !parts.is_empty())
+                        && !self.dropdowns.covers_link(visible)
                         && self.overlay.allows_anchor(tree, entry.node, visible);
                     if pointer_enabled {
                         pointer_targets.insert(entry.node);
@@ -162,7 +191,7 @@ impl CanvasApp {
                         canvas.left() - origin.left(),
                         canvas.top() - origin.top(),
                         pointer_enabled,
-                        &actions,
+                        pieces.as_deref(),
                     );
                     if pointer_enabled && scroll_at_link {
                         style.push_str("touch-action:pan-x pinch-zoom;");
@@ -619,24 +648,36 @@ fn attachment_actions(
         .collect()
 }
 
-fn attachment_clip(rect: Rect, visible: Rect, actions: &[Rect]) -> String {
-    use std::fmt::Write;
-
-    let mut path = String::new();
-    for bounds in
-        std::iter::once(visible).chain(actions.iter().map(|action| action.intersect(visible)))
-    {
-        if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
-            let left = bounds.origin.x - rect.origin.x;
-            let top = bounds.origin.y - rect.origin.y;
-            let right = bounds.width_end() - rect.origin.x;
-            let bottom = bounds.height_end() - rect.origin.y;
-            let _ = write!(path, "M {left} {top} H {right} V {bottom} H {left} Z ");
+// Keep disjoint visible pieces. Overlapping occluders must not reopen
+// each other's holes, as they would with an even-odd list of cutouts.
+fn uncovered(visible: Rect, occlusion: &[Rect]) -> Vec<Rect> {
+    let mut pieces = vec![visible];
+    for cover in occlusion {
+        let mut next = Vec::new();
+        for piece in pieces {
+            let cut = piece.intersect(*cover);
+            if cut.size.width <= 0. || cut.size.height <= 0. {
+                next.push(piece);
+                continue;
+            }
+            let mut add = |x, y, right, bottom| {
+                if right > x && bottom > y {
+                    next.push(Rect::new(
+                        Point::new(x, y),
+                        Size::new(right - x, bottom - y),
+                    ));
+                }
+            };
+            let (x, y) = (piece.origin.x, piece.origin.y);
+            let (right, bottom) = (piece.width_end(), piece.height_end());
+            add(x, y, right, cut.origin.y);
+            add(x, cut.height_end(), right, bottom);
+            add(x, cut.origin.y, cut.origin.x, cut.height_end());
+            add(cut.width_end(), cut.origin.y, right, cut.height_end());
         }
+        pieces = next;
     }
-    // A native link sits above the canvas. Holes let the separate painted
-    // action controls keep their own click targets.
-    format!("clip-path:path(evenodd, '{path}');")
+    pieces
 }
 
 fn anchor_style(
@@ -645,51 +686,52 @@ fn anchor_style(
     left: f64,
     top: f64,
     pointer_enabled: bool,
-    actions: &[Rect],
+    pieces: Option<&[Rect]>,
 ) -> String {
     let rect = if hit.transform.is_some() {
         hit.rect
     } else {
         visible
     };
-    let pointer_events = if pointer_enabled { "auto" } else { "none" };
-    let geometry = if let Some(transform) = hit.transform {
-        // The layout transform is about the canvas's origin. CSS transforms
-        // are about the link's own origin, so translate the local origin
-        // and project the screen-space clip back into that local box.
-        let inverse = transform
-            .inverse()
-            .expect("visible transform is invertible");
+    let mut geometry = String::new();
+    if let Some(transform) = hit.transform {
         let origin = transform.apply(rect.origin);
-        let points = [
-            visible.origin,
-            Point::new(visible.width_end(), visible.origin.y),
-            Point::new(visible.width_end(), visible.height_end()),
-            Point::new(visible.origin.x, visible.height_end()),
-        ]
-        .map(|point| {
-            let point = inverse.apply(point);
-            format!(
-                "{}px {}px",
-                point.x - rect.origin.x,
-                point.y - rect.origin.y
-            )
-        });
-        format!(
-            "transform-origin:0 0;transform:matrix({},{},{},{},{},{});clip-path:polygon({});",
+        geometry = format!(
+            "transform-origin:0 0;transform:matrix({},{},{},{},{},{});",
             transform.a,
             transform.b,
             transform.c,
             transform.d,
             origin.x - rect.origin.x,
             origin.y - rect.origin.y,
-            points.join(","),
-        )
-    } else if !actions.is_empty() {
-        attachment_clip(rect, visible, actions)
-    } else {
-        String::new()
-    };
+        );
+    }
+    if let Some(pieces) = pieces.filter(|parts| !parts.is_empty()) {
+        use std::fmt::Write;
+        // The clip is measured in screen space. CSS expects the inverse
+        // projection relative to the anchor's untransformed origin.
+        let inverse = hit.transform.and_then(|transform| transform.inverse());
+        let mut path = String::new();
+        for part in pieces {
+            for (cmd, point) in [
+                ('M', part.origin),
+                ('L', Point::new(part.width_end(), part.origin.y)),
+                ('L', Point::new(part.width_end(), part.height_end())),
+                ('L', Point::new(part.origin.x, part.height_end())),
+            ] {
+                let p = inverse.map_or(point, |matrix| matrix.apply(point));
+                let _ = write!(
+                    path,
+                    "{cmd} {} {} ",
+                    p.x - rect.origin.x,
+                    p.y - rect.origin.y
+                );
+            }
+            path.push_str("Z ");
+        }
+        let _ = write!(geometry, "clip-path:path('{path}');");
+    }
+    let pointer_events = if pointer_enabled { "auto" } else { "none" };
     let mut radii = hit.corner_radii;
     if rect.origin.x > hit.rect.origin.x {
         radii.top_left = 0.0;
@@ -725,4 +767,22 @@ fn anchor_style(
         radii.bottom_left,
         geometry,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn native_hit_area_excludes_overlapping_covers_once() {
+        let rect = |x, y, w, h| Rect::new(Point::new(x, y), Size::new(w, h));
+        let link = rect(10., 10., 32., 32.);
+        let covers = [rect(0., 0., 100., 22.), rect(20., 15., 10., 40.)];
+        assert_eq!(
+            uncovered(link, &covers),
+            [rect(10., 22., 10., 20.), rect(30., 22., 12., 20.)]
+        );
+        assert!(uncovered(link, &[link]).is_empty());
+        assert_eq!(uncovered(link, &[rect(42., 0., 1., 90.)]), [link]);
+    }
 }

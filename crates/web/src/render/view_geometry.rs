@@ -77,6 +77,14 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("overflow-y", "auto")?;
     }
     apply_geometry(tree, id, element)?;
+    if let Some(edges) = tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(id) {
+        let style = super::table_element_style(element)?;
+        style.set_property(
+            "padding-inline",
+            &format!("{}px {}px", edges.start, edges.end),
+        )?;
+        style.set_property("box-sizing", "border-box")?;
+    }
     if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(id) {
         let node = tree.get(id).expect("FitContent belongs to a live node");
         let css = super::table_element_style(element)?;

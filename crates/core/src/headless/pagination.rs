@@ -95,6 +95,44 @@ pub fn pagination_items(
     items
 }
 
+/// Intent of an authored pagination destination, independent of its label.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkKind {
+    Page,
+    Previous,
+    Next,
+}
+
+impl LinkKind {
+    pub(crate) fn direction(self) -> Option<&'static str> {
+        match self {
+            Self::Page => None,
+            Self::Previous => Some("previous"),
+            Self::Next => Some("next"),
+        }
+    }
+}
+
+pub(crate) struct Destination {
+    pub(crate) kind: LinkKind,
+    pub(crate) label: String,
+    pub(crate) href: String,
+    pub(crate) accessible_name: Option<String>,
+    pub(crate) current: bool,
+    pub(crate) disabled: bool,
+    pub(crate) new_tab: bool,
+}
+
+impl Destination {
+    pub(crate) fn name(&self) -> &str {
+        self.accessible_name.as_deref().unwrap_or(match self.kind {
+            LinkKind::Page => &self.label,
+            LinkKind::Previous => "Go to previous page",
+            LinkKind::Next => "Go to next page",
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

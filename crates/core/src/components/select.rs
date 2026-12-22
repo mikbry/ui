@@ -203,6 +203,15 @@ impl Select {
         self
     }
 
+    /// Allow a containing component to supply a preferred width without
+    /// replacing any explicit width or unrelated utility on the field.
+    pub(super) fn with_default_width(mut self, width: &str) -> Self {
+        if !super::field::has_width_override(&self.class) {
+            self.class = format!("{width} {}", self.class).trim_end().to_owned();
+        }
+        self
+    }
+
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self

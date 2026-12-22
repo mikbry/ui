@@ -376,3 +376,12 @@ and positioning behavior. The Components trigger appears at 768px. The
 standalone frame uses ordinary anchors for Next.js links, preserving the
 upstream destinations without fetching pages in advance. The fixture serves
 the examples and their menu interactions locally.
+
+## Pagination
+
+The four examples use the pinned [Base Pagination template](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui/pagination.tsx)
+and Nova utilities under the upstream [MIT license](LICENSE.md). The reference
+shares the logical Button recipe, including mirrored chevrons in Arabic and
+Hebrew. The Previous and Next labels appear at 640px. The Icons Only example
+uses the Base Field and Select recipes and retains the authored default of 25.
+The links retain their same-page destinations and the authored current page.

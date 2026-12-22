@@ -70,6 +70,7 @@ pub mod message_content;
 pub mod message_scroller;
 pub mod native_select;
 pub mod navigation_menu;
+pub mod pagination;
 pub mod recipe;
 pub mod slider;
 pub mod textarea;

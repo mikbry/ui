@@ -110,6 +110,8 @@ mod viewer_native_select;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_navigation_menu;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_pagination;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1722,6 +1724,7 @@ mod canvas_demo {
         }
         CANVAS_HANDLE.with_borrow(|slot| {
             let Some(canvas)=slot.as_ref() else { return "[]".into() };
+            let focused = canvas.debug_focused_control_center();
             canvas.inspect(|tree,layouts|{
                 let items=layouts.iter().filter_map(|layout|{
                     let node=tree.get(layout.node)?;
@@ -1783,7 +1786,7 @@ mod canvas_demo {
                     };
                     let r=layout.rect;
                     if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
-                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant"),("aria-disabled","disabledState")] {
+                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("aria-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant"),("aria-disabled","disabledState")] {
                             if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
                         }
                         if attrs.0.iter().any(|(key,_)|*key=="data-message-id") {
@@ -1804,6 +1807,12 @@ mod canvas_demo {
                         if let Some((_,value)) = attrs.0.iter().find(|(k,_)| *k=="title") {
                             data["title"] = json!(value);
                         }
+                    }
+                    if let Some(link)=tree.binding::<mikui_core::headless::link::Link>(node.id) {
+                        data["href"]=json!(link.href);
+                        data["label"]=json!(link.name);
+                        data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
+                        data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
                     }
                     if let NodeKind::Button(b)=&node.kind{data["text"]=json!(b.label);}
                     if kind=="slider" {data["disabled"]=json!(data["disabledState"]=="true");}
@@ -2309,6 +2318,7 @@ mod canvas_demo {
                     | "menubar"
                     | "native-select"
                     | "navigation-menu"
+                    | "pagination"
                     | "data-table"
                     | "command"
                     | "combobox"

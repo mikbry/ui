@@ -122,7 +122,7 @@ export function collectSources() {
   for (const component of documented.filter(id => id !== 'button')) {
     const module = fixture + 'src/viewer_' + component.replaceAll('-', '_') + '.rs';
     const rows = JSON.parse(read(fixture + 'viewer-' + component + '-rows.json'));
-    const calls = [...read(module).matchAll(/\.sample\("([\w-]+)", (\w+)\(\)\)/g)];
+    const calls = [...read(module).matchAll(/\.sample\("([\w-]+)", (\w+)\(&?\w*\)\)/g)];
     if (calls.map(m => m[1]).join() !== rows.map(row => row.id).join()) {
       throw Error('Source does not match rows for ' + component);
     }
@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -635,6 +635,38 @@ export function collectSources() {
           rust.Revert = fn(module, 'revert');
           rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
         }
+      }
+      if (component === 'pagination') {
+        if (id === 'demo' || id === 'rtl') rust.Navigation = fn(module, 'navigation');
+        if (id === 'rtl') {
+          rust['English example'] = fn(module, 'demo');
+          rust['Language selection'] = fn(rtl, 'localized_with_query');
+        }
+        if (id === 'icons-only' || id === 'rtl') {
+          rust['Page sizes'] = excerpt(module, /^const SIZES/, /^const DEFAULT_SIZE/);
+          rust['Selection on language change'] = excerpt(module, /^fn page_size_index/, /^fn rtl\(/, -2);
+          rust['Shared state'] = fn(module, 'examples');
+        }
+        if (id === 'icons-only') {
+          rust['Page size field'] = excerpt('crates/core/src/components/pagination/page_size.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
+          rust['Field layout'] = excerpt('crates/core/src/components/field.rs', /^impl LowerToTree for Field /, /^}$/);
+          rust['Field recipe'] = excerpt('crates/style/src/field.rs');
+          rust['Label association'] = fn('crates/core/src/components/label.rs', 'associated_control');
+          const select = examples['native-select/demo'].rust;
+          for (const section of ['Select API and parts', 'Headless selection', 'Select recipe', 'DOM native select', 'WebGPU select']) {
+            rust[section] = select[section];
+          }
+          ref.Field = tsx('ui/field');
+          ref.Select = tsx('ui/select');
+        }
+        rust['Pagination parts'] = excerpt('crates/core/src/components/pagination/links.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
+        rust['Headless links'] = excerpt('crates/core/src/headless/pagination.rs', /^\/\/\/ Intent of an authored/, /^#\[cfg\(test\)\]/, -2);
+        rust['Pagination recipe'] = excerpt('crates/style/src/pagination.rs');
+        rust['Button sizing'] = excerpt('crates/style/src/button.rs', /^pub struct ButtonMetrics/, /^pub fn sized/, -2);
+        rust['Link semantics'] = fn('crates/core/src/components/view_input.rs', 'link_view');
+        rust['Native canvas links'] = excerpt('crates/web/src/canvas_links.rs');
+        ref.Button = tsx('ui/button-rtl');
+        ref['Reference frame'] = tsx('pagination-examples');
       }
       if (component === 'navigation-menu') {
         rust['Shared menu'] = fn(module, 'menu');

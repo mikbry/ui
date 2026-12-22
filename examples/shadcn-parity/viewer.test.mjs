@@ -134,6 +134,31 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
+test('Pagination maps each row to its production links, field and upstream template', () => {
+  const rows = readJson('./viewer-pagination-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'simple', 'icons-only', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['pagination/' + id];
+    assert.match(sources[rust.Example].code, new RegExp('fn ' + id.replaceAll('-', '_') + '\\('));
+    assert.doesNotMatch(sources[rust.Example].code, /\.(?:class|size|style)\(/);
+    assert.equal(sources[rust['Pagination parts']].path, 'crates/core/src/components/pagination/links.rs');
+    assert.match(sources[rust['Headless links']].code, /struct Destination/);
+    assert.equal(sources[rust['Pagination recipe']].path, 'crates/style/src/pagination.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/pagination-' + id + '.tsx'));
+    assert.match(sources[ref.Component].code, /aria-current/);
+    if (id === 'icons-only') {
+      assert.match(sources[rust['Page size field']].code, /Field::new/);
+      assert.match(sources[rust['Select API and parts']].code, /pub struct Select/);
+      assert.ok(sources[ref.Select].path.endsWith('/ui/select.tsx'));
+    }
+    if (id === 'rtl') {
+      assert.match(sources[rust.Example].code, /السابق/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+    }
+  }
+});
+
 test('Navigation Menu exposes the shared builder, behavior, presentation and pinned examples', () => {
   const component = 'navigation-menu';
   const rows = readJson('./viewer-navigation-menu-rows.json');

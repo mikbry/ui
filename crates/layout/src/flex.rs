@@ -1369,7 +1369,16 @@ fn natural_width(
             // its children's un-inset width, and the border clips into
             // content final layout correctly left room for.
             let geometry = view_geometry::for_node(tree, id);
-            let padding = if let Some(px) = geometry.padding_inline.or(geometry.padding) {
+            let padding = if let Some(edges) =
+                tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(id)
+            {
+                let insets = custom_insets.unwrap_or_default();
+                edges.start as f32
+                    + edges.end as f32
+                    + 2.0 * scroll_area_inset_px(node, measure)
+                    + insets.left
+                    + insets.right
+            } else if let Some(px) = geometry.padding_inline.or(geometry.padding) {
                 let insets = custom_insets.unwrap_or_default();
                 2.0 * (px as f32 + scroll_area_inset_px(node, measure)) + insets.left + insets.right
             } else {
@@ -2208,8 +2217,16 @@ fn layout_container(
         insets.top += extra.top;
         insets.bottom += extra.bottom;
     }
-    let content_offset = Point::new(pad_x + insets.left, padding_top + insets.top);
-    let horizontal_padding = content_offset.x + (pad_x + insets.right);
+    let (start, end) = tree
+        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
+        .map_or((pad_x, pad_x), |edges| {
+            (
+                edges.start as f32 + scroll_area_inset,
+                edges.end as f32 + scroll_area_inset,
+            )
+        });
+    let content_offset = Point::new(start + insets.left, padding_top + insets.top);
+    let horizontal_padding = content_offset.x + (end + insets.right);
     let vertical_padding = content_offset.y + (padding_bottom + insets.bottom);
 
     // Width's own definite-size precedence (#380) mirrors height's below:

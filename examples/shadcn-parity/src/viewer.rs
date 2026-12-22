@@ -55,6 +55,7 @@ fn content(id: &str) -> View {
         "message-scroller" => return super::viewer_message_scroller::examples(),
         "native-select" => return super::viewer_native_select::examples(),
         "navigation-menu" => return super::viewer_navigation_menu::examples(),
+        "pagination" => return super::viewer_pagination::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
@@ -70,7 +71,6 @@ fn content(id: &str) -> View {
     let root = View::new().class("flex flex-col p-6");
     match id {
         // Reuse the standalone fixture rows now exposed by the docs sidebar.
-        "pagination" => root.child(super::paginations(false)),
         "switch" => root.child(super::toggles(false)),
         "tabs" => root.child(super::tabs(false)),
         "toggle" => root.child(recipes::toggles::toggle()),

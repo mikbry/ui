@@ -72,6 +72,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inline_padding_counts_both_edges_and_mirrors_once() {
+        use mikui_runtime::{view_geometry::InlinePadding, Direction};
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let mut tree = AppTree::new();
+            let row = tree.push_view(tree.root(), "flex w-40").unwrap();
+            let item = tree.push_view(row, "flex px-5").unwrap();
+            tree.set_direction(item, Some(direction));
+            tree.set_presentation(item, InlinePadding { start: 5, end: 12 });
+            let child = tree.push_view(item, "w-4 h-4").unwrap();
+            let layout = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+            let item = layout.get(item).unwrap();
+            assert_eq!(item.size.width, 33.);
+            let offset = layout.get(child).unwrap().origin.x - item.origin.x;
+            assert_eq!(offset, if direction == Direction::Ltr { 5. } else { 12. });
+        }
+    }
+
+    #[test]
     fn intrinsic_column_children_cap_width_and_anchor_decoration_on_logical_edges() {
         use mikui_runtime::{
             view_geometry::{EdgeOverlay, FitContent},
