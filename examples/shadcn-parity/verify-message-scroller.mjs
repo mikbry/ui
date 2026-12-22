@@ -271,8 +271,21 @@ async function verify(cdp, host, dir) {
         text.textContent = Array(12).fill(original).join(' ');
         const wrapped = el.getBoundingClientRect();
         text.textContent = original;
-        return {x,y,width,height,wrapped:wrapped.toJSON()};
+        const load = document.querySelector('[data-slot=message-scroller-load]');
+        const hint = load.nextElementSibling;
+        const copy = hint.textContent;
+        const whitespace = hint.style.whiteSpace;
+        hint.style.whiteSpace = 'pre';
+        hint.textContent = Array(7).fill('More history').join(String.fromCharCode(10));
+        const tall = el.getBoundingClientRect();
+        const button = load.getBoundingClientRect();
+        hint.style.whiteSpace = whitespace;
+        hint.textContent = copy;
+        return {x,y,width,height,wrapped:wrapped.toJSON(),tall:tall.toJSON(),button:button.toJSON()};
       })()`);
+      assert.ok(area.tall.bottom < area.button.top && area.tall.top >= announced.viewport.y
+        && area.tall.bottom < area.y + area.height - 60,
+        'the notice tracks a seven-line footer without covering its button');
       assert.ok(area.wrapped.height >= 150 && area.wrapped.y >= announced.viewport.y
         && Math.abs(area.wrapped.bottom - area.y - area.height) < 1,
         'wrapped feedback stays inside the viewport above the scroll-to-end button');

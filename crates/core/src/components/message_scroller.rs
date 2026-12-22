@@ -373,13 +373,7 @@ impl LowerToTree for MessageScroller {
                 ..Default::default()
             },
         );
-        let feedback_host =
-            if matches!(self.footer, Some(Footer::History(_))) && self.history_notice.is_some() {
-                tree.push_view(root, recipe::COLUMN)?
-            } else {
-                root
-            };
-        let host = tree.push_view(feedback_host, recipe::COLUMN)?;
+        let host = tree.push_view(root, recipe::COLUMN)?;
         tree.set_presentation(
             host,
             EdgeOverlay {
@@ -509,7 +503,14 @@ impl LowerToTree for MessageScroller {
         } else if let Some(footer_type) = self.footer {
             let line = rule(tree, card, recipe::RULE_HEIGHT)?;
             tree.set_presentation(line, recipe::RULE);
-            let footer = tree.push_view(card, recipe::HISTORY_FOOTER)?;
+            // Anchor feedback to the measured footer, including a wrapped hint.
+            let feedback_host =
+                if matches!(footer_type, Footer::History(_)) && self.history_notice.is_some() {
+                    tree.push_view(card, recipe::ITEM)?
+                } else {
+                    card
+                };
+            let footer = tree.push_view(feedback_host, recipe::HISTORY_FOOTER)?;
             tree.set_presentation(
                 footer,
                 ViewGeometry {

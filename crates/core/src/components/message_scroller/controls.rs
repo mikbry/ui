@@ -207,9 +207,9 @@ pub(super) fn notice(
         parent,
         EdgeOverlay {
             inline_end: false,
-            block_start: false,
+            block_start: true,
             inset: 0.,
-            outside: 0.,
+            outside: 1.,
         },
     );
     // Keep an empty live region mounted between announcements. Only the
