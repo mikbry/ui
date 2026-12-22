@@ -311,6 +311,24 @@ test('Item source exposes the real recipes, retained links, assets and dropdown 
   assert.match(sources[dropdown['Dropdown Menu']].code, /pub fn content\(/);
 });
 
+test('Marker exposes the shared builder, recipe, effects and pinned reference for each row', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_marker.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe|class|content_class|icon_class)\(/);
+  for (const {id} of readJson('./viewer-marker-rows.json')) {
+    const {rust, ref} = examples['marker/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/marker-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/marker.tsx'));
+    assert.match(sources[rust.Example].code, /MarkerGroup::new/);
+    assert.match(sources[rust.marker].code, /Marker::new/);
+    assert.match(sources[rust['Marker parts']].code, /fn lower_parts/);
+    assert.match(sources[rust['Marker recipe']].code, /fn marker_group/);
+  }
+  assert.match(sources[examples['marker/link-button'].rust.Revert].code, /notify/);
+  assert.match(sources[examples['marker/shimmer'].ref.Shimmer].code, /@utility shimmer/);
+  assert.match(sources[examples['marker/shimmer'].rust['WebGPU shimmer']].code, /Shimmer::DURATION_SECONDS/);
+});
+
 test('Kbd and Label display the compiled compositions and their actual reference sources', () => {
   const {sources, examples} = collectSources();
   for (const component of ['kbd', 'label']) {

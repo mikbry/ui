@@ -44,8 +44,11 @@ pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
 pub(super) fn needs_hit_projection(tree: &AppTree, initial: &[NodeId]) -> bool {
     tree.has_windowed_rows()
         || initial.iter().any(|&id| {
-            tree.binding::<mikui_core::headless::link::Link>(id)
+            tree.binding::<mikui_core::headless::button::PressAction>(id)
                 .is_some()
+                || tree
+                    .binding::<mikui_core::headless::link::Link>(id)
+                    .is_some()
                 || tree
                     .binding::<ViewInput>(id)
                     .is_some_and(|input| !input.interactive.is_empty())
@@ -199,7 +202,7 @@ impl HitGeometry<'_> {
         Some(HitTestEntry {
             node: layout.node,
             rect: layout.rect,
-            action: None,
+            action: mikui_core::headless::button::PressAction::enabled(tree, layout.node),
             disabled: false,
             corner_radii: CornerRadii::all(radius),
             clip_rect: Some(clip),
@@ -410,6 +413,9 @@ pub(super) fn start(app: &Rc<RefCell<CanvasApp>>) {
                 let input = tree.binding::<ViewInput>(node.id);
                 if input.is_none()
                     && tree
+                        .binding::<mikui_core::headless::button::PressAction>(node.id)
+                        .is_none()
+                    && tree
                         .binding::<mikui_core::headless::link::Link>(node.id)
                         .is_none()
                 {
@@ -481,6 +487,40 @@ mod tests {
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
         Rect::new(Point::new(x, y), Size::new(width, height))
+    }
+
+    #[wasm_bindgen_test]
+    fn a_standalone_press_target_cancels_when_its_scope_is_disabled() {
+        use mikui_core::{components::Marker, headless::button::PressAction};
+        use mikui_graphics::pointer::KeyboardActivation;
+        use mikui_runtime::view_geometry::DisabledScope;
+        let mut app = Mikui::new().child(View::new().child(Marker::new("Revert").on_press(|| {})));
+        let tree = app.tree_mut();
+        let scope = tree.get(tree.root()).unwrap().children[0];
+        let id = tree.get(scope).unwrap().children[0];
+        assert!(is_tab_stop(tree, id));
+        assert!(needs_hit_projection(tree, &[id]));
+        let area = rect(0., 0., 160., 28.);
+        let mut hits = vec![];
+        project_hits(
+            tree,
+            &[NodeLayout {
+                node: id,
+                rect: area,
+            }],
+            &mut hits,
+            &HashMap::new(),
+            area,
+            &WgpuTheme::default(),
+        );
+        let target = hit_test(&hits, Point::new(50., 20.)).unwrap();
+        assert_eq!(target.action, PressAction::enabled(tree, id));
+        assert!(target.action.is_some());
+        let press = KeyboardActivation::new(tree, id, 160., " ").unwrap();
+        tree.set_presentation(scope, DisabledScope);
+        assert!(!is_tab_stop(tree, id));
+        assert!(press.release(tree, id, Some(id), 160., " ").is_none());
+        assert_eq!(PressAction::enabled(tree, id), None);
     }
 
     #[wasm_bindgen_test]

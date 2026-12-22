@@ -59,6 +59,30 @@ pub(crate) fn contains_control(tree: &AppTree, root: NodeId) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContainsLink;
 
+/// Use native button semantics while preserving the view's named parts.
+pub(crate) fn button_view(
+    tree: &mut AppTree,
+    root: NodeId,
+    name: &str,
+    callback: std::rc::Rc<dyn Fn()>,
+) {
+    use mikui_runtime::view_geometry::ElementAttributes;
+    crate::headless::button::PressAction::bind(tree, root, name, callback);
+    let mut attrs = tree
+        .presentation::<ElementAttributes>(root)
+        .cloned()
+        .unwrap_or_default();
+    attrs
+        .0
+        .retain(|(key, _)| !matches!(*key, "role" | "tabindex" | "aria-label"));
+    attrs.0.extend([
+        ("role", "button".into()),
+        ("tabindex", "0".into()),
+        ("aria-label", name.into()),
+    ]);
+    tree.set_presentation(root, attrs);
+}
+
 /// Let a native link own activation of a view with passive content.
 pub(crate) fn link_view(tree: &mut AppTree, root: NodeId, name: &str, href: &str, new_tab: bool) {
     crate::headless::link::Link {
@@ -239,6 +263,9 @@ impl ViewInput {
     }
 
     pub fn interactive(tree: &AppTree, target: NodeId) -> bool {
+        if crate::headless::button::PressAction::enabled(tree, target).is_some() {
+            return true;
+        }
         if tree
             .binding::<crate::headless::link::Link>(target)
             .is_some()
@@ -260,6 +287,9 @@ impl ViewInput {
 
     /// The current tab stop in an explicitly managed group of views.
     pub fn focus_target(tree: &AppTree, target: NodeId) -> Option<NodeId> {
+        if crate::headless::button::PressAction::enabled(tree, target).is_some() {
+            return Some(target);
+        }
         if super::overlay::routed(tree, target) {
             if tree.inherits_disabled(target) {
                 return None;

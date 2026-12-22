@@ -289,6 +289,7 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
+    pub(crate) animation_seconds: Option<f32>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
     #[cfg(native_shell)]
@@ -312,6 +313,15 @@ pub struct WgpuRendererRegistry {
 }
 
 impl WgpuRendererRegistry {
+    /// Set the host clock for animated paint, or disable motion.
+    pub fn set_animation_time(&mut self, seconds: Option<f32>) {
+        self.animation_seconds = seconds.filter(|s| s.is_finite());
+        #[cfg(target_arch = "wasm32")]
+        self.set_spinner_rotation(
+            self.animation_seconds.unwrap_or_default() * std::f32::consts::TAU,
+        );
+    }
+
     /// Browser hosts drive animation from their own frame clock. Native
     /// shells rotate the retained spinner transforms independently.
     #[cfg(target_arch = "wasm32")]
@@ -325,6 +335,7 @@ impl WgpuRendererRegistry {
         Self {
             #[cfg(target_arch = "wasm32")]
             spinner_rotation: 0.0,
+            animation_seconds: None,
             #[cfg(native_shell)]
             spinner_slots: Default::default(),
             #[cfg(native_shell)]

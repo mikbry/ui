@@ -357,73 +357,44 @@ impl Bubble {
     }
 }
 
-/// A timeline label. The optional [`Icon`] sits before the label; the author
-/// chooses whether it is decorative or named.
-#[derive(Default)]
-pub struct Marker {
-    content: String,
+// Keep the original marker projection for callers in existing conversations.
+pub use super::marker::Marker;
+
+pub(super) fn lower_legacy_marker(
+    tree: &mut AppTree,
+    parent: NodeId,
+    registry: &LoweringRegistry,
     variant: MarkerVariant,
     icon: Option<Icon>,
-    class: String,
-}
-impl Marker {
-    pub fn new(content: impl Into<String>) -> Self {
-        Self {
-            content: content.into(),
-            ..Self::default()
-        }
+    content: String,
+    class: &str,
+) -> Lowered {
+    let center = variant == MarkerVariant::Separator;
+    let justify = if center { "justify-center" } else { "" };
+    let root = view(
+        tree,
+        parent,
+        Slot::Marker(variant),
+        &format!("flex items-center gap-2 {justify} {class}"),
+    );
+    if let Some(mut icon) = icon {
+        let class = format!("text-muted-foreground {}", icon.class_name());
+        icon = icon.class(class);
+        let id = icon.lower_to_tree(tree, root, registry)?;
+        slot_node(tree, id, Slot::MarkerIcon);
     }
-    pub fn variant(mut self, variant: MarkerVariant) -> Self {
-        self.variant = variant;
-        self
-    }
-    /// Show `icon` before the label. It follows the label's muted text colour
-    /// unless it sets its own.
-    pub fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-    pub fn class(mut self, class: impl Into<String>) -> Self {
-        self.class = class.into();
-        self
-    }
-}
-
-impl Component for Marker {}
-impl LowerToTree for Marker {
-    fn lower_to_tree(
-        &mut self,
-        tree: &mut AppTree,
-        parent: NodeId,
-        registry: &LoweringRegistry,
-    ) -> Lowered {
-        let center = self.variant == MarkerVariant::Separator;
-        let justify = if center { "justify-center" } else { "" };
-        let root = view(
-            tree,
-            parent,
-            Slot::Marker(self.variant),
-            &format!("flex items-center gap-2 {justify} {}", self.class),
-        );
-        if let Some(mut icon) = self.icon.take() {
-            let class = format!("text-muted-foreground {}", icon.class_name());
-            icon = icon.class(class);
-            let id = icon.lower_to_tree(tree, root, registry)?;
-            slot_node(tree, id, Slot::MarkerIcon);
-        }
-        text(
-            tree,
-            root,
-            Slot::MarkerContent,
-            std::mem::take(&mut self.content),
-            if center {
-                "text-center text-sm text-muted-foreground"
-            } else {
-                "text-sm text-muted-foreground"
-            },
-        );
-        Ok(root)
-    }
+    text(
+        tree,
+        root,
+        Slot::MarkerContent,
+        content,
+        if center {
+            "text-center text-sm text-muted-foreground"
+        } else {
+            "text-sm text-muted-foreground"
+        },
+    );
+    Ok(root)
 }
 
 enum Media {

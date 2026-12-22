@@ -164,6 +164,7 @@ mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
 mod preformatted;
+mod shimmer;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
 
 /// Every active `ScrollArea` ancestor's own rounded clip shape (#511
@@ -4174,6 +4175,13 @@ fn walk_node_dispatch(
                     crate::components::checkbox_field_hit(ctx, checkbox, rect, 0.0, disabled);
                 }
             }
+            if tree
+                .presentation::<mikui_style::element::Shimmer>(node.id)
+                .is_some()
+            {
+                // Animation time changes independently of the tree revision.
+                stats.saw_custom = true;
+            }
             render_text(node, t, ctx, rect, layout, layouts)
         }
         NodeKind::Button(button)
@@ -4689,16 +4697,20 @@ fn render_view(
     // that set no color of their own — the same inheritance `mikui-web`
     // gets for free from CSS.
     let saved_foreground = ctx.current_foreground;
-    ctx.current_foreground =
-        if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(node.id) {
-            preformatted::color(color.0, ctx.theme)
-        } else if destructive_media {
-            ctx.theme.tokens.destructive
-        } else if let Some((_, foreground)) = bubble {
-            foreground
-        } else {
-            view_ambient_foreground(style, ctx.theme, ctx.current_foreground)
-        };
+    ctx.current_foreground = if let Some(color) = tree
+        .presentation::<mikui_style::element::HoverForeground>(node.id)
+        .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id))
+    {
+        preformatted::color(color.0, ctx.theme)
+    } else if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(node.id) {
+        preformatted::color(color.0, ctx.theme)
+    } else if destructive_media {
+        ctx.theme.tokens.destructive
+    } else if let Some((_, foreground)) = bubble {
+        foreground
+    } else {
+        view_ambient_foreground(style, ctx.theme, ctx.current_foreground)
+    };
 
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
     // dims toward that fill, same reasoning as `render_card` above — only
@@ -6032,6 +6044,7 @@ fn render_text(
     // `tessellate_text` derives its own `max_lines` from that height later
     // — same text system, same spec, same width, so the two can never
     // disagree.
+    let first_glyph = ctx.scene.primitives.len();
     if let Some(label) = layout.labels.and_then(|labels| labels.get(&node.id)) {
         let mut origin = content_rect.origin;
         if layout.geometry.is_rtl(node.id) {
@@ -6072,6 +6085,37 @@ fn render_text(
         });
     }
 
+    if let Some(line) = ctx
+        .tree
+        .presentation::<mikui_style::element::Underline>(node.id)
+    {
+        let baseline = content_rect.origin.y + (line_height + font_size * 0.7) / 2.;
+        ctx.scene.quad(Quad {
+            rect: Rect::new(
+                Point::new(content_rect.origin.x, (baseline + line.0 as f32).round()),
+                Size::new(content_rect.size.width, 1.),
+            ),
+            fill: color,
+            corner_radii: CornerRadii::all(0.),
+            stroke: None,
+        });
+    }
+    if ctx
+        .tree
+        .presentation::<mikui_style::element::Shimmer>(node.id)
+        .is_some()
+    {
+        if let Some(seconds) = ctx.registry.animation_seconds {
+            shimmer::paint(
+                ctx,
+                first_glyph,
+                content_rect,
+                font_size,
+                seconds,
+                layout.geometry.is_rtl(node.id),
+            );
+        }
+    }
     if slot.is_some() {
         ctx.scene.pop_clip();
     }

@@ -94,6 +94,10 @@ mod viewer_kbd;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_label;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_marker;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_marker_icons;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1348,7 +1352,7 @@ mod web {
         if let Some(id) = super::viewer::selected() {
             if matches!(
                 id.as_str(),
-                "attachment" | "bubble" | "code-block" | "drawer"
+                "attachment" | "bubble" | "code-block" | "drawer" | "marker"
             ) {
                 document
                     .get_element_by_id("app")
@@ -1358,7 +1362,7 @@ mod web {
             mikui_web::Mikui::new()?
                 .child(super::viewer::scene(&id))
                 .run()?;
-            if id == "bubble" || id == "drawer" {
+            if matches!(id.as_str(), "bubble" | "drawer" | "marker") {
                 super::viewer_toast::mount()?;
             } else if id == "button" {
                 super::viewer_button::mount_group_menu()?;
@@ -1486,7 +1490,7 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("attachment" | "bubble" | "code-block" | "drawer")
+        Some("attachment" | "bubble" | "code-block" | "drawer" | "marker")
     ) {
         theme = theme.with_blue_accent(value == Some("dark"));
     }
@@ -1697,10 +1701,17 @@ mod canvas_demo {
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
                             "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
                         })),
-                        NodeKind::View(_)=>{
+                        NodeKind::View(_) | NodeKind::Text(_)=>{
                             let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
                             let attr=|name|attributes.iter().find(|(k,_)|*k==name).map(|(_,v)|v.as_str());
-                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
+                            let access = tree.presentation::<mikui_runtime::AccessSemantics>(node.id);
+                            let role = attr("role").or_else(||access.and_then(|s|match s.role {
+                                mikui_runtime::AccessRole::Link=>Some("link"),
+                                mikui_runtime::AccessRole::Status=>Some("status"),
+                                mikui_runtime::AccessRole::Button=>Some("button"),
+                                _=>None,
+                            }));
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
                         }
                         _=>return None,
                     };
@@ -1931,10 +1942,10 @@ mod canvas_demo {
     }
 
     #[wasm_bindgen]
-    pub fn set_spinner_rotation(radians: f32) {
+    pub fn set_animation_time(seconds: Option<f32>) {
         CANVAS_HANDLE.with_borrow(|slot| {
             if let Some(handle) = slot {
-                handle.set_spinner_rotation(radians);
+                handle.set_animation_time(seconds);
             }
         });
     }
@@ -2187,6 +2198,7 @@ mod canvas_demo {
                     | "item"
                     | "kbd"
                     | "label"
+                    | "marker"
                     | "data-table"
                     | "command"
                     | "combobox"
@@ -2285,7 +2297,7 @@ mod canvas_demo {
         .await
         .map_err(JsValue::from)?;
 
-        if matches!(selected.as_deref(), Some("bubble" | "drawer")) {
+        if matches!(selected.as_deref(), Some("bubble" | "drawer" | "marker")) {
             super::viewer_toast::mount()?;
         }
         if let Some(trigger) = avatar_menu {

@@ -6823,6 +6823,14 @@ impl CanvasHandle {
         self.inner.borrow().active_render_mode
     }
 
+    /// Advance animated paint, or restore a static frame for reduced motion.
+    pub fn set_animation_time(&self, seconds: Option<f32>) {
+        CanvasApp::update(&self.inner, |app| {
+            app.registry.set_animation_time(seconds);
+            app.rebuild_and_render();
+        });
+    }
+
     /// Draw built-in spinners at the host animation clock's current angle.
     /// Hosts should pause frame requests for hidden or reduced-motion views.
     pub fn set_spinner_rotation(&self, radians: f32) {

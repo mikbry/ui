@@ -4458,6 +4458,7 @@ dependencies = [
  "mikui-graphics",
  "mikui-layout",
  "mikui-runtime",
+ "mikui-style",
  "mikui-svg",
  "mikui-text",
  "mikui-vector",

@@ -86,6 +86,9 @@ impl KeyboardActivation {
                 if mikui_core::components::toggle_group::enabled(tree, id) {
                     return Some(ActivationKind::ToggleButton);
                 }
+                if mikui_core::headless::button::PressAction::enabled(tree, id).is_some() {
+                    return Some(ActivationKind::Button);
+                }
                 return match &node.kind {
                     NodeKind::Button(b) if !b.disabled && b.on_press.is_some() => {
                         Some(ActivationKind::Button)
@@ -197,6 +200,9 @@ impl KeyboardActivation {
                 }
                 match &tree.get(id)?.kind {
                     NodeKind::Button(button) => button.on_press,
+                    NodeKind::View(_) => Some(mikui_core::headless::button::PressAction::enabled(
+                        tree, id,
+                    )?),
                     _ => return None,
                 }
             }

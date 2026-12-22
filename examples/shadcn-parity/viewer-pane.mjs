@@ -2,6 +2,8 @@
 // remains the input to the capture, style and browser regression scripts.
 export function preparePane(id, content) {
   document.documentElement.dataset.component = id;
+  const dir = new URLSearchParams(location.search).get('dir');
+  if (dir === 'rtl' || dir === 'ltr') document.documentElement.dir = dir;
   document.querySelector('#result').hidden = true;
   content.setAttribute('data-viewer-content', '');
   if (id === 'button') document.body.style.padding = '0';
@@ -69,20 +71,21 @@ export function isolateReference(id) {
 
 // A canvas repaint walks the whole tree. Run only while a loading row is
 // actually visible, even inside the comparison's scrolling iframe.
-export async function animateSpinners(canvas, component, rotate) {
+export async function animateSpinners(canvas, component, setTime) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let last = 0;
   let frame;
   let visible = false;
   function tick(now) {
     if (now - last >= 1000 / 30) {
-      rotate((now % 1000) * Math.PI / 500);
+      setTime((now % 2000) / 1000);
       last = now;
     }
     frame = requestAnimationFrame(tick);
   }
   function update() {
     cancelAnimationFrame(frame);
+    if (motion.matches) setTime(undefined);
     if (visible && !motion.matches) frame = requestAnimationFrame(tick);
   }
   motion.addEventListener('change', update);

@@ -28,6 +28,25 @@ pub struct Surface {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Foreground(pub Paint);
 
+/// Alternate text color inherited by an element's contents on hover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverForeground(pub Paint);
+
+/// Underline offset in logical pixels relative to the text baseline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Underline(pub u32);
+
+/// An animated highlight across the glyphs of a text element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shimmer;
+
+impl Shimmer {
+    pub const DURATION_SECONDS: f32 = 2.0;
+    pub const MIN_ALPHA: f32 = 0.2;
+    pub const SPREAD_PX: f32 = 40.;
+    pub const SPREAD_CH: f32 = 3.;
+}
+
 /// Alternate surface fill when the pointer is over the element.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoverFill(pub Paint);

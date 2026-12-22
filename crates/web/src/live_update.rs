@@ -1915,6 +1915,9 @@ fn check_unprojected(tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
     while let Some(node) = current {
         if tree.binding::<EditorProjection>(node).is_some()
             || tree
+                .binding::<mikui_core::headless::button::PressAction>(node)
+                .is_some()
+            || tree
                 .binding::<mikui_core::headless::link::Link>(node)
                 .is_some()
         {
@@ -1944,6 +1947,7 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
             || tree.binding::<EditorProjection>(id).is_some()
             || tree.binding::<ViewInput>(id).is_some()
             || tree.binding::<ViewUpdate>(id).is_some()
+            || tree.binding::<mikui_core::headless::button::PressAction>(id).is_some()
             || tree
                 .binding::<mikui_core::headless::link::Link>(id)
                 .is_some()
@@ -2064,6 +2068,9 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<mikui_style::element::Surface>(source, id, target, new_id);
     copy::<mikui_style::element::Foreground>(source, id, target, new_id);
     copy::<LineClamp>(source, id, target, new_id);
+    copy::<mikui_style::element::Underline>(source, id, target, new_id);
+    copy::<mikui_style::element::Shimmer>(source, id, target, new_id);
+    copy::<mikui_style::element::HoverForeground>(source, id, target, new_id);
     copy::<mikui_core::components::view_input::InlineElement>(source, id, target, new_id);
     copy::<BlockText>(source, id, target, new_id);
     if source.presentation::<Passive>(id).is_some() {

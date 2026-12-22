@@ -326,7 +326,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, set_spinner_rotation, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, set_animation_time, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -387,6 +387,9 @@
         // `canvas_start`'s own initial `theme_for(query_param("theme"))`
         // already set the exact same value, so this just redraws the same
         // frame.
+        // Mounting an auxiliary DOM root (e.g. notifications) applies its
+        // initial theme to the body. Keep it in sync with the canvas.
+        setTheme(lastRequestedTheme);
         set_canvas_theme(lastRequestedTheme);
 
         // `?testThemeToggle=<theme>` (webgpu-smoke.mjs only, #484 review):
@@ -413,9 +416,9 @@
 
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
-        if (['button', 'spinner', 'attachment', 'badge', 'input-group'].includes(component)) {
+        if (['button', 'spinner', 'attachment', 'badge', 'input-group', 'marker'].includes(component)) {
           const { animateSpinners } = await import('./viewer-pane.mjs');
-          await animateSpinners(canvas, component, set_spinner_rotation);
+          await animateSpinners(canvas, component, set_animation_time);
         }
         // #484 review round 3: always set (not behind a `?` param) — cheap,
         // synchronous, and the thing a smoke test can actually assert

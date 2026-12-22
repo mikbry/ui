@@ -1,6 +1,6 @@
 //! Single-component scenes for the interactive viewer. Without a selection,
 //! the existing capture and measurement pages retain the full fixture.
-use mikui_core::components::{Marker, View};
+use mikui_core::components::View;
 use showcase_common as recipes;
 
 pub(super) fn selected() -> Option<String> {
@@ -9,6 +9,19 @@ pub(super) fn selected() -> Option<String> {
 }
 
 pub(super) fn scene(id: &str) -> View {
+    let view = content(id);
+    let direction = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.document_element())
+        .and_then(|root| root.get_attribute("dir"));
+    match direction.as_deref() {
+        Some("rtl") => view.direction(mikui_core::layout::Direction::Rtl),
+        Some("ltr") => view.direction(mikui_core::layout::Direction::Ltr),
+        _ => view,
+    }
+}
+
+fn content(id: &str) -> View {
     match id {
         "accordion" => return super::viewer_accordion::examples(),
         "alert" => return super::viewer_alert::examples(),
@@ -36,6 +49,7 @@ pub(super) fn scene(id: &str) -> View {
         "item" => return super::viewer_item::examples(),
         "kbd" => return super::viewer_kbd::examples(),
         "label" => return super::viewer_label::examples(),
+        "marker" => return super::viewer_marker::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
@@ -65,7 +79,6 @@ pub(super) fn scene(id: &str) -> View {
         "textarea" => root.child(super::textareas(false)),
         "scroll-area" => root.child(super::scroll_area(false)),
         "separator" => root.child(super::separators(false)),
-        "marker" => root.child(Marker::new("New messages")),
         "message" => root.child(recipes::conversation()),
         "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),

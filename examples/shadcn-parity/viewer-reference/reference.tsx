@@ -67,6 +67,8 @@ import { kbdExamples } from "./kbd-examples"
 import kbdRows from "../viewer-kbd-rows.json"
 import { labelExamples } from "./label-examples"
 import labelRows from "../viewer-label-rows.json"
+import { markerExamples } from "./marker-examples"
+import markerRows from "../viewer-marker-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -256,6 +258,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["item", { rows: itemRows, examples: itemExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["kbd", { rows: kbdRows, examples: kbdExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["label", { rows: labelRows, examples: labelExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["marker", { rows: markerRows, examples: markerExamples }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -308,7 +311,7 @@ const root = document.querySelector<HTMLElement>("[data-viewer-content]")!
 document.documentElement.dataset.component = component
 if (rows) root.dataset.rowLayout = ["button", "empty", "hover-card", "input", "input-group", "input-otp", "item"].includes(component) ? "center" : "start"
 if (component === "chart") document.body.classList.add("theme-blue")
-if (component === "attachment" || component === "bubble" || component === "code-block" || component === "drawer") {
+if (["attachment", "bubble", "code-block", "drawer", "marker"].includes(component)) {
   document.body.classList.add("theme-blue")
   root.classList.add("bg-surface", "dark:bg-background")
 }
@@ -317,6 +320,6 @@ if (component === "attachment" || component === "bubble" || component === "code-
 createRoot(root).render(
   <Reference>
     {rows ? <ExampleRows {...rows} /> : previews.get(component)}
-    {(component === "bubble" || component === "drawer") && <Toaster theme={document.documentElement.classList.contains("dark") ? "dark" : "light"} />}
+    {["bubble", "drawer", "marker"].includes(component) && <Toaster theme={document.documentElement.classList.contains("dark") ? "dark" : "light"} />}
   </Reference>
 )

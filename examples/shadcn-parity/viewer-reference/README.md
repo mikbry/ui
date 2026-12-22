@@ -285,3 +285,11 @@ The three [Label examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da3
 pair the existing Base Nova Label and Checkbox using native label associations.
 Label in Field reuses the checkout form shown on the Field page. The RTL example
 uses the original translations and shared language selector.
+
+## Marker
+
+The eight [Marker examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/marker.mdx)
+use the pinned Base Rhea recipe and blue preview palette under the upstream
+[MIT license](LICENSE.md). The reference uses the existing Rhea Spinner and
+the pinned `shimmer` utility with its reduced-motion behavior. The link keeps
+its original fragment. The Revert button shows the original local Sonner toast.

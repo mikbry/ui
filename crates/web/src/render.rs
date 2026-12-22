@@ -521,8 +521,11 @@ fn render_node(
                     _ => None,
                 });
             let form_role = mikui_core::headless::form::role(tree, id);
+            use mikui_core::headless::button::PressAction;
+            let button = tree.binding::<PressAction>(id);
             let link = tree.binding::<mikui_core::headless::link::Link>(id);
             let tag = match tree.field_slot(node.id) {
+                _ if button.is_some() => "button",
                 _ if link.is_some() => "a",
                 _ if matches!(form_role, Some(mikui_core::headless::form::Role::Scope(_))) => {
                     "form"
@@ -538,6 +541,25 @@ fn render_node(
                 _ => inline_tag().unwrap_or_else(|| breadcrumb.map_or("div", |(tag, _)| tag)),
             };
             let el = document.create_element(tag)?;
+            if button.is_some() {
+                el.set_attribute("type", "button")?;
+                el.set_attribute("data-mikui-press", "")?;
+                if let Some(action) = PressAction::enabled(tree, id) {
+                    let owner = Rc::clone(owner);
+                    let onclick = Closure::wrap(Box::new(move |_: web_sys::Event| {
+                        if owner
+                            .try_borrow()
+                            .is_ok_and(|tree| PressAction::enabled(&tree, id) == Some(action))
+                        {
+                            fire_action(&owner, action.index(), action.generation());
+                        }
+                    }) as Box<dyn Fn(_)>);
+                    el.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
+                    windowed::keep_event_listener(&el, "click", onclick);
+                } else {
+                    el.set_attribute("disabled", "")?;
+                }
+            }
             if let Some(link) = link {
                 let anchor = el
                     .dyn_ref::<web_sys::HtmlAnchorElement>()
@@ -581,10 +603,21 @@ fn render_node(
             if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
                 element_presentation::surface(&el, surface)?;
             }
+            if let Some(hover) = tree.presentation::<mikui_style::element::HoverForeground>(id) {
+                el.set_attribute("data-mikui-hover-foreground", "")?;
+                table_element_style(&el)?
+                    .set_property("--mikui-hover-color", &element_presentation::paint(hover.0))?;
+            }
             if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(id) {
-                el.unchecked_ref::<web_sys::HtmlElement>()
-                    .style()
-                    .set_property("color", &element_presentation::paint(color.0))?;
+                let base = element_presentation::paint(color.0);
+                if tree
+                    .presentation::<mikui_style::element::HoverForeground>(id)
+                    .is_some()
+                {
+                    table_element_style(&el)?.set_property("--mikui-rest-color", &base)?;
+                } else {
+                    table_element_style(&el)?.set_property("color", &base)?;
+                }
             }
             if let Some(radius) = tree.presentation::<mikui_style::element::CornerRadius>(id) {
                 table_element_style(&el)?
@@ -819,6 +852,17 @@ fn render_node(
             let el = document.create_element(tag)?;
             if let Some(class) = plain_class_attribute(node.class.raw()) {
                 el.set_attribute("class", class)?;
+            }
+            if let Some(line) = tree.presentation::<mikui_style::element::Underline>(id) {
+                let css = table_element_style(&el)?;
+                css.set_property("text-decoration-line", "underline")?;
+                css.set_property("text-underline-offset", &format!("{}px", line.0))?;
+            }
+            if tree
+                .presentation::<mikui_style::element::Shimmer>(id)
+                .is_some()
+            {
+                el.set_attribute("data-mikui-shimmer", "")?;
             }
             if let Some(lines) = tree.presentation::<mikui_style::element::LineClamp>(id) {
                 let css = table_element_style(&el)?;

@@ -69,6 +69,12 @@ Move `crates/style/src/{kbd,tooltip,label}.rs` with the Button and Input Group r
 
 Keep [six Kbd IDs](viewer-kbd-rows.json) and [three Label IDs](viewer-label-rows.json), including the exact shared Field checkout. Run [keyboard hint checks](verify-kbd.mjs) and [label checks](verify-label.mjs) across all three hosts. Preserve the distinction between the reference checkbox's hidden native label target and its visible keyboard stop.
 
+## Timeline markers
+
+Keep announcement policy in `crates/core/src/headless/marker.rs` and button and link activation in the shared headless bindings. Move ordinary marker parts from `crates/core/src/components/marker.rs` to Basic and the marker recipe from `crates/style/src/marker.rs` to Kit. Preserve the existing conversation projection and its callers until their own measurements are captured. Keep foreground, underline and shimmer as element presentations. The browser supplies the animation clock and respects reduced motion.
+
+Compare [all eight IDs](viewer-marker-rows.json) with [the Chrome runner](verify-marker.mjs). Preserve status announcements without duplicate spinner names, disabled-scope cancellation, the native fragment link and the Revert notification. No new branded builder calls are needed.
+
 ## Stable comparison inputs
 
 Keep the [15 Input row IDs](viewer-input-rows.json) and [14 Input Group row IDs](viewer-input-group-rows.json). Compare actual native file selection across redraws, validation focus order, async feedback for overlapping copy requests and RTL add-on placement. Check the joined input with both pointer and keyboard.

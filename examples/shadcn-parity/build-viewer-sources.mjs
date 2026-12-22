@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -422,6 +422,39 @@ export function collectSources() {
           rust['Input Group recipe'] = excerpt('crates/style/src/input_group.rs');
           ref['Input Group'] = tsx('ui/input-group');
           ref.Input = tsx('ui/input');
+        }
+      }
+      if (component === 'marker') {
+        rust['Marker parts'] = excerpt('crates/core/src/components/marker.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Message semantics'] = excerpt('crates/core/src/headless/marker.rs');
+        rust['Marker recipe'] = excerpt('crates/style/src/marker.rs');
+        ref['Reference frame'] = tsx('marker-examples');
+        ref.Theme = excerpt(reference + 'rhea-blue.css');
+        if (['demo', 'border', 'icon', 'link-button'].includes(id)) {
+          rust['Icon paths'] = excerpt(fixture + 'src/viewer_marker_icons.rs');
+          rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs', 'document');
+        }
+        if (['demo', 'shimmer', 'status'].includes(id)) {
+          rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}$/);
+        }
+        if (['demo', 'shimmer'].includes(id)) {
+          rust['DOM shimmer'] = excerpt('crates/web/styles.css', /^  @keyframes mikui-shimmer/, /^  :where\(a\[data-mikui-hover-fill/, -1);
+          rust['WebGPU shimmer'] = excerpt('crates/graphics/src/walker/shimmer.rs');
+          ref.Shimmer = excerpt(reference + 'shadcn-tailwind.css', /^\/\* shimmer \*\//, /^@utility shimmer-once/, -2);
+        }
+        if (['demo', 'status'].includes(id)) {
+          rust.Spinner = excerpt('crates/core/src/components/spinner.rs');
+          rust['WebGPU spinner'] = excerpt('crates/graphics/src/components/spinner.rs');
+          ref.Spinner = tsx('ui/rhea/spinner');
+        }
+        if (id === 'link-button') {
+          rust['Link semantics'] = excerpt('crates/core/src/headless/link.rs');
+          rust['Button semantics'] = excerpt('crates/core/src/headless/button.rs', /^pub struct PressAction/, /^}$/);
+          rust['Button parts'] = fn('crates/core/src/components/view_input.rs', 'button_view');
+          rust['DOM actions'] = excerpt('crates/web/src/render.rs', /^            if button.is_some\(\) \{/, /^            if let Some\(mikui_core::headless::form::Role::Scope/, -1);
+          rust['WebGPU activation'] = excerpt('crates/graphics/src/pointer.rs', /^impl KeyboardActivation/, /^}$/);
+          rust.Revert = fn(module, 'revert');
+          rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
         }
       }
       if (component === 'label') {

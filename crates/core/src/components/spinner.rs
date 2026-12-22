@@ -12,6 +12,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 #[derive(Default)]
 pub struct Spinner {
     label: String,
+    decorative: bool,
     class: String,
 }
 
@@ -22,6 +23,12 @@ impl Spinner {
 
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The enclosing status supplies the accessible name and announcement.
+    pub(crate) fn decorative(mut self) -> Self {
+        self.decorative = true;
+        self
     }
 
     /// Override the status name. Blank names fall back to "Loading".
@@ -57,7 +64,11 @@ impl LowerToTree for Spinner {
         tree.push_custom(
             parent,
             Self::TYPE_NAME,
-            json!({"a11y": {"role": AccessRole::Status, "name": name}}),
+            if self.decorative {
+                json!({})
+            } else {
+                json!({"a11y": {"role": AccessRole::Status, "name": name}})
+            },
             std::mem::take(&mut self.class),
         )
     }
