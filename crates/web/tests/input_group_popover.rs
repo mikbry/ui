@@ -1,6 +1,8 @@
 #![cfg(all(target_arch = "wasm32", feature = "webgpu"))]
 
-use mikui_core::components::{InputGroup, InputGroupAlign, Kbd, Mikui, Popover, TextField};
+use mikui_core::components::{
+    Button, InputGroup, InputGroupAlign, Kbd, KbdGroup, Mikui, Popover, TextField, Tooltip,
+};
 use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
 use mikui_runtime::{NodeKind, TextFieldKind};
 use mikui_web::utils::document;
@@ -35,6 +37,11 @@ async fn popover_keycap_click_focuses_the_named_editor_and_tab_advances() {
     doc.body().unwrap().append_child(&canvas).unwrap();
     let core = Mikui::new().child(
         Popover::new("Open filters", "Filters")
+            .child(Tooltip::shortcut(
+                Button::new("Save").on_press(|| {}),
+                "Save changes",
+                KbdGroup::new().key("S"),
+            ))
             .child(
                 InputGroup::new(TextField::new("").accessible_name("Search filter"))
                     .addon_kbd(InputGroupAlign::InlineEnd, Kbd::new("/")),
@@ -86,6 +93,9 @@ async fn popover_keycap_click_focuses_the_named_editor_and_tab_advances() {
         );
     };
     click("Open filters");
+    // A description trigger retains the popover and its place in Tab order.
+    click("Save");
+    assert_eq!(handle.debug_focused_control(), "Button: Save");
     // A disabled file picker cannot take keyboard focus. A subsequent
     // redraw must leave the popover open and its other inputs usable.
     click("F");

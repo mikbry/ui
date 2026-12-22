@@ -513,15 +513,20 @@ fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
 fn inserted_shortcuts_retain_their_surface_and_reject_unbound_popups() {
     use mikui_core::components::{Kbd, KbdGroup, Tooltip};
     let (host, app) = host_app();
-    let mount = app.child(Kbd::new("Ctrl").inline()).mount().unwrap();
+    let mount = app
+        .child(Kbd::new("⏎").accessible_name("Return"))
+        .mount()
+        .unwrap();
     let root = mount.tree().root();
     mount
-        .insert_child(root, None, Kbd::new("P").inline())
+        .insert_child(root, None, Kbd::new("⏎").accessible_name("Return"))
         .unwrap();
     let caps = elements(mount.root());
     assert_eq!(caps.len(), 2);
     for cap in caps {
         assert_eq!(cap.tag_name(), "KBD");
+        assert_eq!(cap.get_attribute("role").as_deref(), Some("img"));
+        assert_eq!(cap.get_attribute("aria-label").as_deref(), Some("Return"));
         assert_eq!(cap.get_attribute("data-slot").as_deref(), Some("kbd"));
         assert!(!cap.has_attribute("tabindex"));
         let style = cap.unchecked_ref::<HtmlElement>().style();

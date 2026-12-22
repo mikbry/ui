@@ -1091,7 +1091,9 @@ impl CanvasApp {
             // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
             // comment for how `self.focused_node` gets set.
             focused_node: self.focused_node.filter(|&node| {
-                self.native_link_is_focus_visible(node) && !self.dropdowns.is_open_on(node)
+                self.overlay.pointer_focus != Some(node)
+                    && self.native_link_is_focus_visible(node)
+                    && !self.dropdowns.is_open_on(node)
             }),
             // Keep the canvas walker's existing backdrop policy in both modes.
             root_backdrop: None,
@@ -2246,10 +2248,8 @@ impl CanvasApp {
         let within_popover = self.popovers.top().is_some_and(|parts| {
             pressed_node.is_some_and(|node| parts.contains(self.core.tree(), node))
         });
-        // A pointer click on a timed trigger must not pin its preview open,
-        // even inside a popover which normally retains its Tab position.
-        let focus_target = focus_target
-            .filter(|&id| !mikui_core::components::overlay::hover_anchor(self.core.tree(), id));
+        let pointer_focus = focus_target
+            .filter(|&id| mikui_core::components::overlay::hover_anchor(self.core.tree(), id));
         self.set_focused_node(
             menu_trigger
                 .or(dropdown_trigger)
@@ -2263,6 +2263,7 @@ impl CanvasApp {
                 .or_else(|| {
                     focus_target.filter(|&id| {
                         self.overlay.top().is_some()
+                            && pointer_focus != Some(id)
                             && self.overlay_node_allowed(id)
                             && matches!(
                                 self.core.tree().get(id).map(|node| &node.kind),
@@ -2272,6 +2273,7 @@ impl CanvasApp {
                 })
                 .or_else(|| clicked_keyboard_focus(self.core.tree(), focus_target)),
         );
+        self.overlay.pointer_focus = pointer_focus.filter(|&id| self.focused_node == Some(id));
         if let Some(click) = click {
             self.fire_action(click, cursor);
             self.activate_overlay(click.node);
@@ -2349,6 +2351,7 @@ impl CanvasApp {
     /// first when this returns `true`.
     fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
         if new_focus != self.focused_node {
+            self.overlay.pointer_focus = None;
             self.key_pressed_button = None;
             self.dropdowns.focus_changed(new_focus);
             if let Some(top) = self.popovers.top() {
@@ -2406,6 +2409,7 @@ impl CanvasApp {
     /// The listener resolves the target before borrowing the app here.
     /// Leave default Tab navigation to the browser if focus did not move.
     fn apply_tab_press(&mut self, new_focus: NodeId) -> bool {
+        self.overlay.pointer_focus = None;
         if Some(new_focus) == self.focused_node {
             return self.scroll_into_view(new_focus);
         }

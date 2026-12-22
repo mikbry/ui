@@ -68,6 +68,23 @@ impl Timing {
     }
 }
 
+/// A keyboard description wins over a parked pointer until a new hover
+/// target appears. Keeping the last choice makes timer ticks idempotent.
+pub fn preview_target<T: Eq + Copy>(
+    focus: Option<T>,
+    pointer: Option<T>,
+    last_focus: Option<T>,
+    last_pointer: Option<T>,
+    last_target: Option<T>,
+) -> Option<T> {
+    if focus.is_some() && (focus != last_focus || (pointer == last_pointer && last_target == focus))
+    {
+        focus
+    } else {
+        pointer.or(focus)
+    }
+}
+
 /// Determine whether the preview should be visible after continuously active or idle time.
 pub fn should_be_open(
     currently_open: bool,
@@ -103,6 +120,18 @@ pub fn pending_deadline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_overrides_a_parked_pointer_until_hover_moves() {
+        let save = Some(1);
+        let print = Some(2);
+        let other = Some(3);
+        assert_eq!(preview_target(print, save, None, save, save), print);
+        assert_eq!(preview_target(print, save, print, save, print), print);
+        assert_eq!(preview_target(print, other, print, save, print), other);
+        assert_eq!(preview_target(print, other, print, other, other), other);
+        assert_eq!(preview_target(print, None, print, other, other), print);
+    }
 
     #[test]
     fn focus_bypasses_dwell_but_respects_escape_until_leave() {

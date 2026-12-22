@@ -90,7 +90,7 @@ async function verify(cdp, host) {
   }
 
   const button = (sample, label) => sample.controls.find(r => r.kind === 'button' && normalize(r.label).split(' ')[0] === label);
-  const cap = sample => sample.controls.filter(r => r.kind === 'kbd');
+  const cap = sample => sample.controls.filter(r => r.kind === 'kbd' || r.slot === 'kbd');
   const text = (sample, label) => sample.text.find(r => r.kind === 'text' && normalize(r.text) === label);
   const editor = sample => sample.controls.find(r => r.kind === 'input' && r.placeholder === 'Search...');
   const move = point => cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
@@ -215,6 +215,15 @@ async function verify(cdp, host) {
   await tooltip('Save Changes', ['S'], save);
   await move({x: 2, y: 2});
   await noTooltip();
+  await click(cap(page.button)[0], true);
+  if (gpu) await key('Tab', 9);
+  await focus('Accept');
+  await key('Tab', 9);
+  await focus('Save');
+  await tooltip('Save Changes', ['S']);
+  // A new hover after Tab still takes effect.
+  await move(center(print));
+  await tooltip('Print Document', ['Ctrl', 'P'], print);
   await click(cap(page.button)[0], true);
   if (gpu) await key('Tab', 9);
   await focus('Accept');

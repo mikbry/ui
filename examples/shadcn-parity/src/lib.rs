@@ -1700,7 +1700,7 @@ mod canvas_demo {
                         NodeKind::View(_)=>{
                             let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
                             let attr=|name|attributes.iter().find(|(k,_)|*k==name).map(|(_,v)|v.as_str());
-                            (attr("role").or_else(||attr("data-slot"))?,json!({"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
                         }
                         _=>return None,
                     };

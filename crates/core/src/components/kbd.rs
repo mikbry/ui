@@ -34,6 +34,7 @@ impl Kbd {
 
     /// Supply a spoken name for a symbol, localized by the caller.
     pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.inline = true;
         self.accessible_name = Some(name.into());
         self
     }
@@ -248,6 +249,17 @@ fn lower_cap(
     let authored = StyleClass::from_str(class).parse()?;
     let cap = tree.push_view(parent, format!("{} {class}", recipe.cap))?;
     keyboard_part(tree, cap, "kbd", name.to_owned());
+    if name != label {
+        // Treat the symbol as a single named graphic on the accessibility tree.
+        tree.set_presentation(
+            cap,
+            ElementAttributes(vec![
+                ("data-slot", "kbd".into()),
+                ("role", "img".into()),
+                ("aria-label", name.into()),
+            ]),
+        );
+    }
     tree.set_presentation(cap, recipe.surface);
     tree.set_presentation(
         cap,

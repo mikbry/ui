@@ -20,6 +20,9 @@ pub(super) struct Input {
     restore_trigger: Option<NodeId>,
     hovered_control: Option<NodeId>,
     clock: Option<Wakeup>,
+    /// Retain the Tab position inside a popover without drawing a keyboard
+    /// halo or using a mouse click as a keyboard preview signal.
+    pub(super) pointer_focus: Option<NodeId>,
 }
 
 /// One cancellable browser wakeup per canvas. The transition and its
@@ -30,6 +33,8 @@ struct Wakeup {
     escape: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
     handle: Option<i32>,
     last_target: Option<NodeId>,
+    last_pointer: Option<NodeId>,
+    last_focus: Option<NodeId>,
 }
 
 impl Wakeup {
@@ -120,6 +125,8 @@ pub(super) fn start_clock(app: &Rc<RefCell<CanvasApp>>) {
         escape,
         handle: None,
         last_target: None,
+        last_pointer: None,
+        last_focus: None,
     });
 }
 
@@ -506,18 +513,22 @@ impl CanvasApp {
         let hit = cursor
             .and_then(|pos| hit_test(&self.hit_tests, pos))
             .map(|hit| hit.node);
-        // Tabbing across descriptions must supersede a mouse parked over
-        // another trigger. A hover preview still allows pointer exploration.
         let focused = self
             .focused_node
+            .filter(|&id| self.overlay.pointer_focus != Some(id))
             .and_then(|id| overlay::hover_trigger_for(tree, id));
-        let target = focused
-            .filter(|&id| overlay::immediate_focus(tree, id))
-            .or_else(|| {
-                self.overlay
-                    .timed_target(tree, self.links.hovered, cursor, hit)
-            })
-            .or(focused);
+        let pointer = self
+            .overlay
+            .timed_target(tree, self.links.hovered, cursor, hit);
+        let keyboard = focused.filter(|&id| overlay::immediate_focus(tree, id));
+        let target = mikui_core::headless::preview::preview_target(
+            keyboard,
+            pointer,
+            clock.last_focus,
+            clock.last_pointer,
+            previous,
+        )
+        .or(focused);
         // Deliver leave before enter. A pending close still needs wakeups
         // while its layer remains visible. No full tree scan on redraw.
         let mut triggers = Vec::new();
@@ -532,6 +543,8 @@ impl CanvasApp {
         }
         let clock = self.overlay.clock.as_mut().unwrap();
         clock.last_target = target;
+        clock.last_pointer = pointer;
+        clock.last_focus = keyboard;
         if triggers.is_empty() {
             clock.schedule(None);
             return;
@@ -551,7 +564,7 @@ impl CanvasApp {
                 self.core.tree_mut(),
                 trigger,
                 active,
-                self.focused_node == Some(trigger),
+                keyboard == Some(trigger),
                 now,
                 bounds(viewport),
             );

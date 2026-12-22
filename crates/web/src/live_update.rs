@@ -2078,7 +2078,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
                     }
                     "role" => matches!(
                         value.as_str(),
-                        "list" | "listitem" | "separator" | "presentation"
+                        "list" | "listitem" | "separator" | "presentation" | "img"
                     ),
                     _ => false,
                 })

@@ -327,6 +327,7 @@ impl LoweringRegistry {
         reg.register::<Toggle>();
         reg.register::<ToggleGroup>();
         reg.register::<Tooltip>();
+        reg.register::<tooltip::ShortcutTooltip>();
         reg.register::<ToastViewport>();
         reg.register::<Chart>();
         reg.register::<chart::ChartTooltip>();
