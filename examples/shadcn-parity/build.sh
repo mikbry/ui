@@ -23,19 +23,26 @@ lock_matches() {
 const { readFileSync } = require('node:fs')
 const [locked, installed] = process.argv.slice(2).map(file => JSON.parse(readFileSync(file, 'utf8')).packages)
 for (const name of new Set([...Object.keys(locked), ...Object.keys(installed)])) {
-  if (!name || (!installed[name] && locked[name]?.optional)) continue
-  if (!locked[name] || !installed[name]) process.exit(1)
-  for (const field of ['version', 'resolved', 'integrity']) {
-    if (locked[name][field] !== installed[name][field]) process.exit(1)
-  }
+  const expected = locked[name]
+  const actual = installed[name]
+  if (!name || (!actual && expected?.optional)) continue
+  if (!expected || !actual || expected.version !== actual.version) process.exit(1)
+  // A registry mirror may serve the same pinned tarball from another URL.
+  if (expected.integrity !== actual.integrity) process.exit(1)
+  if (!expected.integrity && expected.resolved !== actual.resolved) process.exit(1)
 }
 NODE
 }
 
 # Optional native packages can be absent even when npm ls succeeds.
-tailwind_ready() {
-  printf '.probe{color:red}\n' | node "$1/@tailwindcss/cli/dist/index.mjs" -i - --minify >/dev/null
-}
+tailwind_ready() (
+  # Resolve both fixture imports from this install, even when called from a
+  # different checkout. Disable source scanning for this small compilation.
+  CDPATH='' cd -- "$1" || return 1
+  [ -f tailwindcss/package.json ] || return 1
+  printf '%s\n' '@import "tailwindcss" source(none);' '@import "tailwindcss/utilities.css" source(none);' |
+    node ./@tailwindcss/cli/dist/index.mjs -i - --minify >/dev/null
+)
 
 dependencies_ready() {
   local project="$1" tool
@@ -73,7 +80,7 @@ ensure_dependencies() {
 if [ -n "${TAILWIND_NODE_MODULES:-}" ]; then
   modules="$TAILWIND_NODE_MODULES"
   if ! tailwind_ready "$modules" 2>/dev/null; then
-    echo "Cannot compile CSS with TAILWIND_NODE_MODULES=$modules. Repair it or unset it to use the locked install." >&2
+    echo "Cannot compile the Tailwind imports with TAILWIND_NODE_MODULES=$modules. Repair it or unset it to use the locked install." >&2
     exit 1
   fi
 else

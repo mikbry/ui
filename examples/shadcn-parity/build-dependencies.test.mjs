@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   accessSync, constants, copyFileSync, cpSync, lstatSync, mkdtempSync, mkdirSync,
-  readFileSync, rmSync, symlinkSync, writeFileSync,
+  readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -38,7 +38,9 @@ if (command === 'ci') {
 `;
 
 const fakeTailwind = `#!/usr/bin/env node
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 
 const args = process.argv.slice(2);
 if (args.includes('--help') || args.includes('--version')) {
@@ -46,6 +48,10 @@ if (args.includes('--help') || args.includes('--version')) {
 } else {
   if (!existsSync(new URL('../../oxide/fixture.node', import.meta.url))) {
     throw Error('Missing fixture Tailwind native binding');
+  }
+  const resolveImport = createRequire(join(process.cwd(), 'probe.cjs')).resolve;
+  for (const [, request] of readFileSync(0, 'utf8').matchAll(/@import\\s+["']([^"']+)["']/g)) {
+    resolveImport(request);
   }
   console.log('.flex { display: flex; }');
 }
@@ -84,6 +90,12 @@ function fixture(t) {
     if (project !== checkbox) {
       write(join(installed, '@tailwindcss/cli/dist/index.mjs'), fakeTailwind, 0o755);
       write(join(installed, tailwindBinding), 'fixture native binding');
+      write(join(installed, 'tailwindcss/package.json'), JSON.stringify({
+        name: 'tailwindcss',
+        exports: { '.': './index.css', './utilities.css': './utilities.css' },
+      }));
+      write(join(installed, 'tailwindcss/index.css'), '.fixture { color: red; }');
+      write(join(installed, 'tailwindcss/utilities.css'), '.flex { display: flex; }');
       mkdirSync(join(installed, '.bin'), { recursive: true });
       symlinkSync('../@tailwindcss/cli/dist/index.mjs', join(installed, '.bin/tailwindcss'));
     }
@@ -132,17 +144,42 @@ test('installs each missing locked dependency tree and reuses a complete install
   expectInstalls(build.run(), []);
 });
 
-test('adopts an existing npm install only when the installed package versions match', t => {
+function seedExistingInstall(build, project, lockedFields, installedFields = lockedFields) {
+  const modules = build.modules(project);
+  cpSync(join(build.root, 'packages', basename(project)), modules, { recursive: true, verbatimSymlinks: true });
+  const lockPath = join(build.root, project, 'package-lock.json');
+  const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
+  const dependency = 'node_modules/fixture-dependency';
+  const base = { ...lock.packages[dependency] };
+  lock.packages[dependency] = { ...base, ...lockedFields };
+  writeFileSync(lockPath, JSON.stringify(lock));
+  write(join(modules, '.package-lock.json'), JSON.stringify({
+    packages: { [dependency]: { ...base, ...installedFields } },
+  }));
+}
+
+const pinnedUrl = 'https://registry.npmjs.org/fixture-dependency/-/fixture-dependency-1.0.0.tgz';
+const mirrorUrl = 'https://mirror.invalid/fixture-dependency/-/fixture-dependency-1.0.0.tgz';
+const integrity = 'sha512-fixture-package';
+
+test('mirror reuse rejects a changed version or empty integrity', t => {
   const build = fixture(t);
-  for (const project of projects) {
-    const modules = build.modules(project);
-    cpSync(join(build.root, 'packages', basename(project)), modules, { recursive: true, verbatimSymlinks: true });
-    const version = project === checkbox ? '1.0.1' : '1.0.0';
-    write(join(modules, '.package-lock.json'), JSON.stringify({
-      packages: { 'node_modules/fixture-dependency': { version, dev: true } },
-    }));
-  }
-  expectInstalls(build.run(), [checkbox]);
+  seedExistingInstall(build, tailwind, {});
+  seedExistingInstall(build, viewer, { resolved: pinnedUrl, integrity: '' },
+    { resolved: mirrorUrl, integrity: '' });
+  seedExistingInstall(build, checkbox, { resolved: pinnedUrl, integrity },
+    { resolved: mirrorUrl, integrity, version: '1.0.1' });
+  expectInstalls(build.run(), [checkbox, viewer]);
+});
+
+test('reuses a registry mirror only with matching integrity', t => {
+  const build = fixture(t);
+  seedExistingInstall(build, tailwind, { resolved: pinnedUrl, integrity },
+    { resolved: mirrorUrl, integrity });
+  seedExistingInstall(build, checkbox, { resolved: pinnedUrl }, { resolved: mirrorUrl });
+  seedExistingInstall(build, viewer, { resolved: pinnedUrl, integrity },
+    { resolved: pinnedUrl, integrity: 'sha512-different-package' });
+  expectInstalls(build.run(), [checkbox, viewer]);
 });
 
 test('reinstalls only the project whose lockfile changes', t => {
@@ -211,3 +248,35 @@ test('refuses to repair an explicit Tailwind override that cannot compile', t =>
   expectSafeFailure(build.run(override));
   accessSync(join(override, '.bin/tailwindcss'), constants.X_OK);
 });
+
+function relativeOverride(build) {
+  const path = join('shared override', 'node_modules');
+  const modules = join(build.root, path);
+  cpSync(join(build.root, 'packages', basename(tailwind)), modules, { recursive: true, verbatimSymlinks: true });
+  const contents = () => readdirSync(modules, { recursive: true }).sort().map(entry => {
+    const file = join(modules, entry);
+    const stat = lstatSync(file);
+    const data = stat.isSymbolicLink() ? readlinkSync(file) : stat.isFile() ? readFileSync(file) : null;
+    return [entry, stat.mode, data];
+  });
+  return { path, modules, contents };
+}
+
+test('uses a valid relative Tailwind override without modifying it', t => {
+  const build = fixture(t);
+  const override = relativeOverride(build);
+  const before = override.contents();
+  expectInstalls(build.run(override.path), [checkbox, viewer]);
+  assert.deepEqual(override.contents(), before);
+});
+
+for (const cssPath of ['tailwindcss', 'tailwindcss/index.css', 'tailwindcss/utilities.css']) {
+  test(`rejects a Tailwind override missing ${cssPath} before wasm`, t => {
+    const build = fixture(t);
+    const override = relativeOverride(build);
+    rmSync(join(override.modules, cssPath), { recursive: true });
+    const before = override.contents();
+    expectSafeFailure(build.run(override.path));
+    assert.deepEqual(override.contents(), before);
+  });
+}

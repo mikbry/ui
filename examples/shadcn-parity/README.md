@@ -1025,6 +1025,9 @@ Each project keeps a copy of its verified lockfile in its ignored
 `node_modules` directory. A lockfile change refreshes only that project.
 The build also checks npm's installed package metadata when available, so a
 separate install cannot silently substitute a different pinned version.
+An installed package from a registry mirror is accepted when its version
+and integrity match the lockfile. Without an integrity value the resolved
+URL must match too.
 Clean installs replace that project's local packages, including manual edits.
 They need registry access unless all required packages are cached.
 
@@ -1036,7 +1039,9 @@ install or unlink it safely.
 
 Set `TAILWIND_NODE_MODULES` to an existing
 `node_modules` directory to use its Tailwind CLI and skip the web-showcase
-install. The script leaves that directory untouched.
+install. The script checks that the override can compile both
+`tailwindcss` and `tailwindcss/utilities.css` before installing the references
+or compiling WebAssembly. It leaves the override untouched.
 
 The script uses `wasm-pack` to build the DOM pane in `pkg/` and the WebGPU
 pane in `pkg-canvas/` with `--features webgpu-canvas`. It also bundles the
