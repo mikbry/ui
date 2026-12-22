@@ -623,6 +623,7 @@ struct CanvasApp {
     input_views: Vec<NodeId>,
     input_intervals: Vec<view_input::Interval>,
     live_views: Vec<NodeId>,
+    view_notifications: Vec<Box<dyn FnOnce()>>,
     swipe_start: Option<(NodeId, Point, i32)>,
     view_drag: Option<view_input::Drag>,
     cancelled_view_pointer: Option<i32>,
@@ -674,22 +675,13 @@ impl CanvasApp {
         let (result, notifications) = Retired::with_borrow(owner, |app, retired| {
             let result = operation(app);
             *retired = std::mem::take(&mut app.retired);
-            let notifications = app
-                .live_views
-                .iter()
-                .filter_map(|&root| {
-                    mikui_core::components::view_input::EditorProjection::take_notification(
-                        app.core.tree(),
-                        root,
-                    )
-                    .or_else(|| {
-                        app.core
-                            .tree()
-                            .binding::<mikui_core::components::view_input::ViewResponse>(root)?
-                            .take_notification()
-                    })
-                })
-                .collect::<Vec<_>>();
+            let mut notifications = std::mem::take(&mut app.view_notifications);
+            notifications.extend(app.live_views.iter().filter_map(|&root| {
+                mikui_core::components::view_input::EditorProjection::take_notification(
+                    app.core.tree(),
+                    root,
+                )
+            }));
             (result, notifications)
         });
         for notify in notifications {
@@ -2523,7 +2515,10 @@ impl CanvasApp {
     fn tab_target(owner: &RefCell<Self>, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
         let (order, width, gaps) = {
             let app = owner.borrow();
-            let order = app.tab_order();
+            let mut order = app.tab_order();
+            if let Some(position) = current.filter(|&id| app.overlay_node_allowed(id)) {
+                include_tab_position(app.core.tree(), &mut order, position, app.logical_size.0);
+            }
             let mut gaps =
                 mikui_graphics::windowed_tab_gaps(app.core.tree(), &order, current, reverse, false);
             gaps.retain(|gap| app.overlay_node_allowed(gap.area));
@@ -3133,8 +3128,25 @@ impl CanvasApp {
         }
 
         let dom_key = event.key();
+        if event.repeat()
+            && !event.alt_key()
+            && !event.is_composing()
+            && (dom_key == "Enter" || !event.ctrl_key() && !event.meta_key())
+            && self.focused_node.is_some_and(|id| {
+                self.overlay_node_allowed(id)
+                    && mikui_core::components::view_input::ViewInput::consume_repeat(
+                        self.core.tree(),
+                        id,
+                        &dom_key,
+                    )
+            })
+        {
+            event.prevent_default();
+            return None;
+        }
         if dom_key == "Enter"
-            && ((event.ctrl_key() || event.meta_key()) && !event.shift_key() || event.repeat())
+            && (event.ctrl_key() || event.meta_key())
+            && !event.shift_key()
             && !event.alt_key()
             && !event.is_composing()
         {
@@ -3146,7 +3158,7 @@ impl CanvasApp {
                     })
                     .is_some()
                     && self.overlay_node_allowed(id)
-                    && (event.repeat() || self.dispatch_view_control(id, Some("Control+Enter")))
+                    && self.dispatch_view_control(id, Some("Control+Enter"))
                 {
                     event.prevent_default();
                     self.rebuild_and_render();
@@ -4942,6 +4954,33 @@ fn apply_key_to_scroll_area(
     }
     scroll_offsets.insert(scroll_id, new_offset);
     true
+}
+
+/// A programmatically focused element can establish where sequential navigation
+/// resumes without becoming a Tab stop. Preserve its pre-order position even
+/// when the next control is in a windowed gap.
+fn include_tab_position(tree: &AppTree, order: &mut Vec<NodeId>, current: NodeId, width: f32) {
+    let programmatic = view_input::attribute_ref(tree, current, "tabindex")
+        .and_then(|value| value.trim().parse::<i32>().ok())
+        .is_some_and(|index| index < 0);
+    if !programmatic || order.contains(&current) || tree.is_hidden_at_viewport(current, width) {
+        return;
+    }
+
+    let mut before = 0;
+    let mut pending = vec![tree.root()];
+    while let Some(id) = pending.pop() {
+        if id == current {
+            order.insert(before, current);
+            return;
+        }
+        if order.get(before) == Some(&id) {
+            before += 1;
+        }
+        if let Some(node) = tree.get(id) {
+            pending.extend(node.children.iter().rev().copied());
+        }
+    }
 }
 
 /// Pure next-in-cycle computation for Tab (`shift == false`) / Shift+Tab
@@ -7589,6 +7628,7 @@ pub async fn mount_with_render_mode(
         input_views: Vec::new(),
         input_intervals: Vec::new(),
         live_views: Vec::new(),
+        view_notifications: Vec::new(),
         swipe_start: None,
         view_drag: None,
         cancelled_view_pointer: None,
@@ -10649,6 +10689,57 @@ mod tests {
         mikui_graphics::walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
             .layouts
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_resumes_from_a_programmatically_focused_questionnaire_group() {
+        use mikui_core::components::{
+            view_input::{ViewEvent, ViewInput, ViewResponse},
+            Button, Mikui, Questionnaire,
+        };
+        use mikui_core::headless::questionnaire::{Choice, Item};
+
+        let mut core = Mikui::new()
+            .child(Button::new("Before").on_press(|| {}))
+            .child(Questionnaire::new(vec![
+                Item::new("checks")
+                    .required(true)
+                    .choice(Choice::new("tests").default_checked(true)),
+                Item::new("notes").input(""),
+            ]))
+            .child(Button::new("After").on_press(|| {}));
+        let [before, form, after] = core.tree().get(core.tree().root()).unwrap().children[..]
+        else {
+            panic!("expected two buttons and one form");
+        };
+        let find_part = |tree: &AppTree, slot: &str| {
+            tree.nodes()
+                .find(|node| view_input::attribute_ref(tree, node.id, "data-slot") == Some(slot))
+                .unwrap()
+                .id
+        };
+        let next = find_part(core.tree(), "questionnaire-next");
+        let editor = find_part(core.tree(), "questionnaire-input");
+        assert!(ViewInput::dispatch(
+            core.tree_mut(),
+            form,
+            ViewEvent::Activate(next),
+            640.,
+        ));
+        let tree = core.tree();
+        let notes = tree
+            .binding::<ViewResponse>(form)
+            .unwrap()
+            .take_focus()
+            .unwrap();
+        let mut order = focus_order(tree, &layouts_for(&core));
+        assert!(!order.contains(&notes));
+        assert_eq!(order.first(), Some(&before));
+        assert_eq!(order.last(), Some(&after));
+
+        include_tab_position(tree, &mut order, notes, 640.);
+        assert_eq!(next_tab_focus(&order, Some(notes), false), Some(editor));
+        assert_eq!(next_tab_focus(&order, Some(notes), true), Some(before));
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]

@@ -390,3 +390,28 @@ fn controlled_owner_can_veto_navigation_or_change_the_active_item() {
     assert!(visible(tree, submit));
     assert!(!visible(tree, next));
 }
+#[test]
+fn footer_shortcuts_focus_choices_and_held_keys_leave_text_input_alone() {
+    let (mut app, root, response) = mount(
+        Questionnaire::new(vec![Item::new("context")
+            .multiple(true)
+            .choice(Choice::new("files"))
+            .choice(Choice::new("tests"))
+            .input("")])
+        .shortcuts(Shortcuts::Letters),
+    );
+    let tree = app.tree_mut();
+    let submit = only(tree, "questionnaire-submit");
+    let editor = only(tree, "questionnaire-input");
+    let choices = parts(tree, "questionnaire-choice");
+    assert!(key(tree, root, submit, "b"));
+    assert!(selected(tree, choices[1]));
+    assert_eq!(response.take_focus(), Some(choices[1]));
+    assert!(ViewInput::consume_repeat(tree, choices[1], "B"));
+    assert!(ViewInput::consume_repeat(tree, submit, "b"));
+    assert!(!ViewInput::consume_repeat(tree, submit, "z"));
+    assert!(!ViewInput::consume_repeat(tree, editor, "b"));
+    assert!(!key(tree, root, editor, "b"));
+    assert!(ViewInput::consume_repeat(tree, editor, "Enter"));
+    assert!(selected(tree, choices[1]));
+}

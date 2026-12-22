@@ -337,6 +337,77 @@ mod tests {
     }
 
     #[test]
+    fn short_modal_scrolls_to_questionnaire_next_button() {
+        use mikui_core::components::{Questionnaire, QuestionnaireLayout};
+        use mikui_core::headless::questionnaire::{Choice, Item};
+        use mikui_runtime::view_geometry::ElementAttributes;
+
+        let mut core = Mikui::new().child(
+            Questionnaire::new(vec![
+                Item::new("scope")
+                    .label("Which files are in scope?")
+                    .description("Choose how broadly the agent can update the workspace.")
+                    .required(true)
+                    .choice(Choice::new("component").label("Component only"))
+                    .choice(Choice::new("feature").label("Complete feature directory"))
+                    .choice(Choice::new("workspace").label("Any related workspace file")),
+                Item::new("tests")
+                    .required(true)
+                    .choice(Choice::new("targeted").label("Targeted tests")),
+            ])
+            .layout(QuestionnaireLayout::Dialog),
+        );
+        let tree = core.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(tree, root).unwrap();
+        let area = tree.get(panel).unwrap().children[0];
+        let part = |slot: &str| {
+            tree.nodes()
+                .find(|node| {
+                    tree.presentation::<ElementAttributes>(node.id)
+                        .is_some_and(|attrs| {
+                            attrs
+                                .0
+                                .iter()
+                                .any(|(key, value)| *key == "data-slot" && value == slot)
+                        })
+                })
+                .unwrap()
+                .id
+        };
+        let first = part("questionnaire-choice");
+        let next = part("questionnaire-next");
+        let size = Size::new(320., 320.);
+        let visible = Rect::new(Point::new(0., 0.), size);
+        assert_eq!(
+            overlay::activate(tree, trigger, bounds(visible)),
+            Some(first)
+        );
+
+        let initially = walk(tree, size, visible, &HashMap::new());
+        assert!(
+            initially.scroll_content_lens[&area]
+                > initially.scroll_viewports[&area].rect.size.height
+        );
+        assert!(!initially
+            .hit_tests
+            .iter()
+            .any(|hit| hit.node == next && hit.visible_anchor(size).is_some()));
+
+        let scrolled = walk(tree, size, visible, &HashMap::from([(area, 10_000.)]));
+        assert!(scrolled.scroll_offsets[&area] > 0.);
+        let next_rect = scrolled
+            .layouts
+            .iter()
+            .find(|layout| layout.node == next)
+            .unwrap()
+            .rect;
+        let hit = crate::pointer::hit_test(&scrolled.hit_tests, next_rect.center()).unwrap();
+        assert_eq!(hit.node, next);
+        assert!(hit.action.is_some());
+    }
+
+    #[test]
     fn intrinsic_fixed_panel_measures_again_after_side_fit_narrows_it() {
         let mut core = Mikui::new().child(
             View::new().class("w-80 p-4 flex flex-col items-center").child(

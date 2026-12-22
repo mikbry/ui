@@ -36,6 +36,7 @@ pub const STEP_GAP: u32 = 6;
 pub const STEP_HEIGHT: u32 = 6;
 pub const DIALOG_ROOT: &str = "flex flex-col items-center";
 pub const DIALOG: &str = "hidden flex flex-col p-4 gap-4";
+pub const DIALOG_VIEWPORT: &str = "flex flex-col flex-1";
 pub const PICKER_WIDTH: &str = "w-36";
 pub const BREAKPOINT: f32 = 640.;
 pub const HEADING: Paragraph = Paragraph {

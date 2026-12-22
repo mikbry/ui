@@ -672,6 +672,10 @@ export function collectSources() {
         rust['Questionnaire recipe'] = excerpt('crates/style/src/questionnaire.rs');
         rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
         rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control/, /^    }$/);
+        rust['DOM projection'] = excerpt('crates/web/src/render/view_input.rs', /^    fn change\(/, /^    }$/);
+        rust['WebGPU notification queue'] = fn('crates/web/src/canvas/view_input.rs', 'dispatch');
+        rust['WebGPU Tab navigation'] = fn('crates/web/src/canvas.rs', 'include_tab_position');
+        if (id === 'animated') rust['Motion preference'] = fn(fixture + 'src/lib.rs', 'read_motion_preference');
         rust['Read an answer'] = fn(module, 'answer');
         if (id === 'demo' || id === 'multiple' || id === 'resume') rust['Read multiple answers'] = fn(module, 'answer_list');
         rust['Submission notification'] = fn(module, 'notify_submission');

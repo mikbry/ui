@@ -39,6 +39,23 @@ pub(super) fn is_tab_stop(tree: &AppTree, id: NodeId) -> bool {
         )
 }
 
+/// Capture the callback at dispatch, before layout can retire a windowed row.
+/// The canvas update boundary invokes it after releasing the canvas borrow.
+fn dispatch(
+    tree: &mut AppTree,
+    root: NodeId,
+    event: ViewEvent<'_>,
+    width: f32,
+    notifications: &mut Vec<Box<dyn FnOnce()>>,
+) -> bool {
+    let response = tree.binding::<ViewResponse>(root).cloned();
+    let handled = ViewInput::dispatch(tree, root, event, width);
+    if let Some(notification) = response.and_then(|response| response.take_notification()) {
+        notifications.push(notification);
+    }
+    handled
+}
+
 /// Windowed rows may introduce the first interactive view after startup.
 /// Use current layout entries to discover those targets.
 pub(super) fn needs_hit_projection(tree: &AppTree, initial: &[NodeId]) -> bool {
@@ -311,8 +328,7 @@ impl CanvasApp {
             inline - surface.rect.origin.x
         };
         let fraction = (distance / width).clamp(0.0, 1.0);
-        let handled = ViewInput::dispatch(
-            self.core.tree_mut(),
+        let handled = self.dispatch_view_event(
             drag.root,
             ViewEvent::Drag {
                 surface: drag.surface,
@@ -320,7 +336,6 @@ impl CanvasApp {
                 fraction,
                 start,
             },
-            self.logical_size.0,
         );
         if handled {
             self.schedule_view_tick(drag.root);
@@ -355,12 +370,7 @@ impl CanvasApp {
                     return;
                 }
                 ticket.record_elapsed(elapsed);
-                if ViewInput::dispatch(
-                    app.core.tree_mut(),
-                    root,
-                    ViewEvent::Tick,
-                    app.logical_size.0,
-                ) {
+                if app.dispatch_view_event(root, ViewEvent::Tick) {
                     app.schedule_view_tick(root);
                     app.rebuild_and_render();
                 }
@@ -385,14 +395,12 @@ impl CanvasApp {
             return false;
         }
         self.swipe_start = None;
-        ViewInput::dispatch(
-            self.core.tree_mut(),
+        self.dispatch_view_event(
             id,
             ViewEvent::Swipe {
                 dx: point.x - start.x,
                 dy: point.y - start.y,
             },
-            self.logical_size.0,
         )
     }
 
@@ -410,13 +418,11 @@ impl CanvasApp {
         let Some(root) = ViewInput::owner(self.core.tree(), control, false) else {
             return false;
         };
-        let handled = ViewInput::dispatch(
-            self.core.tree_mut(),
+        let handled = self.dispatch_view_event(
             root,
             key.map_or(ViewEvent::Activate(control), |key| {
                 ViewEvent::Key(control, key)
             }),
-            self.logical_size.0,
         );
         if handled {
             self.schedule_view_tick(root);
@@ -442,6 +448,11 @@ impl CanvasApp {
                         .tree()
                         .is_hidden_at_viewport(id, self.logical_size.0)
             }) {
+                // A view can reveal a new subtree and focus it in one
+                // event. The previous layout cannot scroll to that target.
+                if requested.is_some() && self.layouts.iter().all(|layout| layout.node != target) {
+                    self.rebuild_and_render();
+                }
                 self.apply_tab_press(target);
             }
         }
@@ -450,6 +461,16 @@ impl CanvasApp {
 
     pub(super) fn resize_input_views(&mut self) {
         ViewInput::resize_all(self.core.tree_mut(), self.logical_size.0);
+    }
+
+    fn dispatch_view_event(&mut self, root: NodeId, event: ViewEvent<'_>) -> bool {
+        dispatch(
+            self.core.tree_mut(),
+            root,
+            event,
+            self.logical_size.0,
+            &mut self.view_notifications,
+        )
     }
 }
 
@@ -500,15 +521,7 @@ pub(super) fn start(app: &Rc<RefCell<CanvasApp>>) {
                     app.core.tree().get(node)?.parent
                 })
                 .any(|node| node == id);
-                if !hovered
-                    && !focused
-                    && ViewInput::dispatch(
-                        app.core.tree_mut(),
-                        id,
-                        ViewEvent::Tick,
-                        app.logical_size.0,
-                    )
-                {
+                if !hovered && !focused && app.dispatch_view_event(id, ViewEvent::Tick) {
                     app.rebuild_and_render();
                 }
             });
@@ -629,6 +642,59 @@ mod tests {
         assert!(is_tab_stop(tree, link));
         tree.sync_windowed_rows(area, 60..62).unwrap();
         assert!(!is_tab_stop(tree, link));
+    }
+
+    #[wasm_bindgen_test]
+    fn a_lazy_view_notification_survives_retiring_its_row() {
+        use mikui_core::{
+            components::{Questionnaire, ScrollArea},
+            headless::questionnaire::{Choice, Item},
+        };
+        use std::{cell::Cell, num::NonZeroU32};
+
+        let submissions = Rc::new(Cell::new(0));
+        let mut app =
+            Mikui::new().child(ScrollArea::windowed(80, NonZeroU32::new(180).unwrap(), {
+                let submissions = submissions.clone();
+                move |row| {
+                    let submissions = submissions.clone();
+                    Questionnaire::new(vec![Item::new("answer")
+                        .required(true)
+                        .choice(Choice::new(row.to_string()).default_checked(true))])
+                    .on_submit(move |submission, _| {
+                        assert_eq!(submission.get("answer").unwrap().values, [row.to_string()]);
+                        submissions.set(submissions.get() + 1);
+                    })
+                }
+            }));
+        let tree = app.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        assert!(tree
+            .nodes()
+            .all(|node| tree.binding::<ViewResponse>(node.id).is_none()));
+        tree.sync_windowed_rows(area, 50..51).unwrap();
+        let submit = tree
+            .nodes()
+            .find(|node| attribute_ref(tree, node.id, "data-slot") == Some("questionnaire-submit"))
+            .unwrap()
+            .id;
+        let form = ViewInput::owner(tree, submit, false).unwrap();
+        let mut notifications = Vec::new();
+        assert!(dispatch(
+            tree,
+            form,
+            ViewEvent::Activate(submit),
+            640.,
+            &mut notifications,
+        ));
+        assert_eq!(submissions.get(), 0);
+        assert_eq!(notifications.len(), 1);
+        tree.sync_windowed_rows(area, 60..61).unwrap();
+        assert!(tree.get(form).is_none());
+        for notify in notifications {
+            notify();
+        }
+        assert_eq!(submissions.get(), 1);
     }
 
     #[wasm_bindgen_test]

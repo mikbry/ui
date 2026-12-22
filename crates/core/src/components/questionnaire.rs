@@ -190,6 +190,7 @@ impl LowerToTree for Questionnaire {
         form.project(tree);
         tree.set_binding(root, Binding(Rc::new(RefCell::new(form))));
         tree.set_binding(root, ViewResponse::default());
+        tree.set_binding(root, super::view_input::RepeatPolicy(input::consume_repeat));
         tree.set_binding(root, ViewUpdate::new(input::refresh, outputs.clone()));
         tree.set_binding(
             root,

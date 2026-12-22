@@ -444,6 +444,24 @@ impl ViewInput {
     }
 }
 
+/// A view can consume held shortcuts without replaying the initial action.
+/// Editors and keys without a matching shortcut keep normal platform repeat.
+#[derive(Clone, Copy)]
+pub(crate) struct RepeatPolicy(pub fn(&AppTree, NodeId, NodeId, &str) -> bool);
+impl PartialEq for RepeatPolicy {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+impl ViewInput {
+    pub fn consume_repeat(tree: &AppTree, target: NodeId, key: &str) -> bool {
+        Self::owner(tree, target, false).is_some_and(|root| {
+            tree.binding::<RepeatPolicy>(root)
+                .is_some_and(|policy| (policy.0)(tree, root, target, key))
+        })
+    }
+}
+
 /// One-shot effects from a retained view. The host applies focus after
 /// projection and calls application code outside its tree borrow.
 #[derive(Clone, Default)]

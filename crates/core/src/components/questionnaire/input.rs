@@ -130,9 +130,8 @@ impl Form {
         let q = &self.parts.items[i];
         let choice = q.choices.iter().position(|c| c.row == id);
         let editor = Some(id) == q.editor;
-        if choice.is_none() && !editor && id != q.group && key != "Control+Enter" {
-            return Outcome::default();
-        }
+        // Footer actions share the form shortcuts. Native Enter and Space
+        // still reach the buttons because neither is an answer there.
         self.model.key(key, choice, editor, rtl)
     }
     fn complete(&mut self, tree: &mut AppTree, response: &ViewResponse, mut result: Outcome) {
@@ -164,6 +163,22 @@ impl Form {
     }
 }
 
+pub(super) fn consume_repeat(tree: &AppTree, root: NodeId, target: NodeId, key: &str) -> bool {
+    let Some(binding) = tree.binding::<Binding>(root) else {
+        return false;
+    };
+    let form = binding.0.borrow();
+    let Some(item) = form.model.active() else {
+        return false;
+    };
+    let parts = &form.parts.items[item];
+    form.model.consume_repeat(
+        key,
+        parts.choices.iter().any(|c| c.row == target),
+        parts.editor == Some(target),
+    )
+}
+
 pub(super) fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> bool {
     let Some(binding) = tree.binding::<Binding>(root).cloned() else {
         return false;
@@ -184,7 +199,11 @@ pub(super) fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, wid
             let elapsed = tree
                 .binding::<DelayedTick>(root)
                 .map_or(style::FRAME, DelayedTick::elapsed);
-            form.elapsed = form.elapsed.saturating_add(elapsed);
+            form.elapsed = if crate::animation::reduced_motion() {
+                style::DURATION
+            } else {
+                form.elapsed.saturating_add(elapsed)
+            };
             if form.elapsed < style::DURATION {
                 DelayedTick::continue_after(tree, root, style::FRAME);
             }
@@ -214,8 +233,12 @@ pub(super) fn handle(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, wid
     }
     form.complete(tree, &response, outcome);
     if previous != form.model.active() && form.options.layout == Layout::Animated {
-        form.elapsed = Duration::ZERO;
-        DelayedTick::request_passive(tree, root, style::FRAME);
+        if crate::animation::reduced_motion() {
+            form.elapsed = style::DURATION;
+        } else {
+            form.elapsed = Duration::ZERO;
+            DelayedTick::request_passive(tree, root, style::FRAME);
+        }
     }
     form.project(tree);
     true

@@ -9,7 +9,7 @@ use crate::components::{
     TextField,
 };
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, ViewGeometry},
+    view_geometry::{ElementAttributes, Frameless, ViewGeometry},
     AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind, TextVariant,
 };
 use mikui_style::{element::Paragraph, questionnaire as style};
@@ -351,7 +351,14 @@ fn lower_parts(
         );
         (None, None)
     };
-    let top = panel.unwrap_or(root);
+    let top = if let Some(panel) = panel {
+        let viewport = tree.push_scroll_area(panel, style::DIALOG_VIEWPORT)?;
+        tree.set_presentation(viewport, Frameless);
+        attrs(tree, viewport, "-viewport", vec![("tabindex", "-1".into())]);
+        viewport
+    } else {
+        root
+    };
     let mut picker = None;
     let mut status = None;
     if matches!(layout, Layout::ShortcutPicker | Layout::Checkpoints) {

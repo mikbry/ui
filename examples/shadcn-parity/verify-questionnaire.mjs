@@ -11,7 +11,6 @@ for (const row of JSON.parse(readFileSync(new URL('./viewer-questionnaire-rows.j
   rows.set(row.id, {top: contentHeight, ...row});
   contentHeight += row.height;
 }
-const viewportHeight = 800;
 const requestedRows = new Set((process.env.QUESTIONNAIRE_ROWS ?? '').split(',').filter(Boolean));
 const requestedWidth = Number(process.env.QUESTIONNAIRE_WIDTH ?? 0);
 const panelSelector = ':is([data-slot="dialog-content"][data-open],dialog[open])';
@@ -22,9 +21,10 @@ const textIs = (item, expected) => item?.name === expected || item?.name.startsW
 const checked = value => value === true || value === 'true';
 const selector = row => `:is([data-example="${row}"], .sample-id-${row})`;
 
-async function verify(cdp, host, width, theme, rtl = false) {
+async function verify(cdp, host, width, theme, scenario = 'standard') {
+  const viewportHeight = scenario === 'short-dialog' ? 320 : 800;
   const gpu = host === 'gpu';
-  const context = `${host} ${width}px`;
+  const context = `${host} ${width}×${viewportHeight} ${scenario}`;
   const read = expression => evaluate(cdp, expression, {awaitPromise: true});
   const canvas = expression => read(`import('./pkg-canvas/shadcn_parity.js').then(m=>${expression})`);
 
@@ -72,6 +72,8 @@ async function verify(cdp, host, width, theme, rtl = false) {
         shortcuts: slots('questionnaire-choice-shortcut').map(item => normalize(item.text ?? item.label)),
         motion: slots('questionnaire-item')[0],
         dialogFocus: slots('dialog-content').some(focused),
+        panel: slots('dialog-content').map(rect)[0],
+        viewport: slots('questionnaire-viewport').map(rect)[0],
       };
     }
     return read(`(() => {
@@ -102,7 +104,8 @@ async function verify(cdp, host, width, theme, rtl = false) {
       const progress=part('progress');
       const item=part('title')?.closest('[data-slot="questionnaire-item"]');
       const motion=item && {opacity:Number(getComputedStyle(item).opacity),
-        running:item.getAnimations().some(animation=>animation.playState==='running')};
+        running:item.getAnimations().some(animation=>animation.playState==='running'),
+        animationName:getComputedStyle(item).animationName};
       const buttons=[...new Set([...all(row,'button,[role="button"]'),...all(modal,'button,[role="button"]')])]
         .filter(el=>!el.closest('[data-slot="questionnaire-choice"]')).map(describe);
       return {
@@ -115,6 +118,8 @@ async function verify(cdp, host, width, theme, rtl = false) {
         shortcuts:all(form,'[data-slot="questionnaire-choice-shortcut"]').map(el=>clean(el.innerText)),
         motion,
         dialogFocus:modal?.contains(document.activeElement),
+        panel:modal?.getBoundingClientRect().toJSON(),
+        viewport:modal?.querySelector('[data-slot="questionnaire-viewport"]')?.getBoundingClientRect().toJSON(),
       };
     })()`);
   }
@@ -144,15 +149,18 @@ async function verify(cdp, host, width, theme, rtl = false) {
     }
   }
 
+  async function keyEvent(type, key, modifiers = 0, repeat = false) {
+    await cdp.send('Input.dispatchKeyEvent', {
+      type, key, modifiers, autoRepeat: repeat && type === 'keyDown', code: key === ' ' ? 'Space' : key.length === 1 ?
+        (/\d/u.test(key) ? 'Digit' + key : 'Key' + key.toUpperCase()) : key,
+      windowsVirtualKeyCode: codes[key] ?? key.toUpperCase().charCodeAt(0),
+      text: type === 'keyDown' ? (key === 'Enter' ? '\r' : key.length === 1 ? key : undefined) : undefined,
+    });
+  }
+
   async function key(key, modifiers = 0, repeat = false) {
-    for (const type of ['keyDown', 'keyUp']) {
-      await cdp.send('Input.dispatchKeyEvent', {
-        type, key, modifiers, autoRepeat: repeat && type === 'keyDown', code: key === ' ' ? 'Space' : key.length === 1 ?
-          (/\d/u.test(key) ? 'Digit' + key : 'Key' + key.toUpperCase()) : key,
-        windowsVirtualKeyCode: codes[key] ?? key.toUpperCase().charCodeAt(0),
-        text: type === 'keyDown' ? (key === 'Enter' ? '\r' : key.length === 1 ? key : undefined) : undefined,
-      });
-    }
+    await keyEvent('keyDown', key, modifiers, repeat);
+    await keyEvent('keyUp', key, modifiers);
   }
 
   async function button(row, name) {
@@ -295,6 +303,30 @@ async function verify(cdp, host, width, theme, rtl = false) {
     await choose(row, 'Architecture documentation');
     await choose(row, 'Relevant source files');
     await selected(row, 'Existing tests', 'Architecture documentation');
+
+    const source = 'Relevant source files';
+    await keyEvent('keyDown', 'a');
+    await selected(row, source, 'Existing tests', 'Architecture documentation');
+    for (let repeat = 0; repeat < 3; repeat++) {
+      await keyEvent('keyDown', 'a', 0, true);
+      const choices = (await state(row)).choices.filter(control => control.checked);
+      const expected = [source, 'Existing tests', 'Architecture documentation'];
+      assert.ok(choices.length === expected.length && expected.every(name => choices.some(choice => textIs(choice, name))),
+        `${context} repeated A leaves the initial selection intact: ${choices.map(choice => choice.name).join(', ')}`);
+    }
+    await keyEvent('keyUp', 'a');
+
+    await choose(row, source);
+    await choose(row, 'Existing tests');
+    await choose(row, 'Recent commit history');
+    await key('Tab');
+    await wait(row, item => item.buttons.some(control => textIs(control, 'Share context') && control.focused),
+      'Tab from the final checkbox reaches Share context');
+    await key('b');
+    await wait(row, item => item.choices.some(control => textIs(control, 'Existing tests') && control.checked && control.focused),
+      'B from Share context selects and focuses Existing tests');
+    await choose(row, 'Recent commit history');
+    await selected(row, 'Existing tests', 'Architecture documentation');
     await press(row, 'Share context');
     await toast('Context selected', 'Context: tests, docs');
   }
@@ -394,6 +426,8 @@ async function verify(cdp, host, width, theme, rtl = false) {
     await choose(row, 'Perform a manual smoke test');
     await press(row, 'Next');
     await step(row, 'Anything else the agent should remember?', 3, 3);
+    await key('Tab');
+    await wait(row, item => item.inputs[0]?.focused, 'Tab from the newly active Notes group reaches its saved editor');
     await fill(row, ' revised', 'Keep the existing public API stable.');
     await press(row, 'Reset changes');
     await toast('Saved answers restored');
@@ -467,16 +501,48 @@ async function verify(cdp, host, width, theme, rtl = false) {
     await toast('Pull request plan ready', 'Scope: small', 'Commits: logical', 'Tests: targeted', 'Delivery: patch');
   }
 
+  function isAnimating(motion) {
+    return motion?.running || (motion?.opacity ?? 1) < 0.99 || Math.abs(motion?.translateY ?? 0) > 0.1;
+  }
+
+  async function setMotionPreference(reduced) {
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [{name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference'}],
+    });
+    await until(() => read("matchMedia('(prefers-reduced-motion: reduce)').matches"), value => value === reduced,
+      `live media preference is ${reduced ? 'reduce' : 'no-preference'}`);
+    await read('new Promise(done=>requestAnimationFrame(done))');
+  }
+
   async function animated() {
     const row = 'animated';
     await step(row, 'What should the agent do?', 1, 3);
     await choose(row, 'Implement the requested change');
     await press(row, 'Next');
     const review = await step(row, 'How should the work be reviewed?', 2, 3);
-    assert.ok(review.motion?.running || (review.motion?.opacity ?? 1) < 1 || Math.abs(review.motion?.translateY ?? 0) > 0,
-      `${context} entering the next item animates`);
-    await wait(row, item => !item.motion?.running && (item.motion?.opacity ?? 1) >= 0.99,
-      'item settles at full opacity');
+    const settled = item => item.motion?.opacity >= 0.99 && !isAnimating(item.motion);
+    if (scenario === 'reduced-motion') {
+      // The pinned data-active animation overrides its reduced-motion utility.
+      if (host === 'reference') {
+        await wait(row, settled, 'pinned item settles at full opacity');
+        return;
+      }
+      const noMotion = item => assert.ok(settled(item),
+        `${context} item appears at full opacity without movement: ${JSON.stringify(item.motion)}`);
+      noMotion(review);
+      await setMotionPreference(false);
+      await choose(row, 'Targeted checks');
+      await press(row, 'Next');
+      const delivery = await step(row, 'How should the result be delivered?', 3, 3);
+      assert.ok(isAnimating(delivery.motion), `${context} live no-preference enables transitions`);
+      await wait(row, settled, 'live transition settles');
+      await setMotionPreference(true);
+      await press(row, 'Previous');
+      noMotion(await step(row, 'How should the work be reviewed?', 2, 3));
+      return;
+    }
+    assert.ok(isAnimating(review.motion), `${context} entering the next item animates`);
+    await wait(row, settled, 'item settles at full opacity');
     await choose(row, 'Targeted checks');
     await press(row, 'Next');
     await step(row, 'How should the result be delivered?', 3, 3);
@@ -531,11 +597,76 @@ async function verify(cdp, host, width, theme, rtl = false) {
     await wait(row, item => !item.title && item.buttons.some(control => textIs(control, opener)), 'submission closes the modal');
   }
 
+  async function shortDialog() {
+    const row = 'dialog';
+    const findControl = (item, name) => [...item.choices, ...item.buttons].find(control => textIs(control, name));
+    const visibleRegion = item => item.viewport ?? item.panel;
+    const reachable = (item, name) => {
+      const control = findControl(item, name);
+      const clip = visibleRegion(item);
+      if (!control || !clip) return false;
+      const x = control.x + control.width / 2;
+      const y = control.y + control.height / 2;
+      return x >= Math.max(0, clip.x) && x < Math.min(width, clip.x + clip.width) &&
+        y >= Math.max(0, clip.y) && y < Math.min(viewportHeight, clip.y + clip.height);
+    };
+    async function reveal(name, deltaY) {
+      const snapshot = await state(row);
+      if (reachable(snapshot, name)) return;
+      const clip = visibleRegion(snapshot);
+      assert.ok(clip?.width > 0 && clip.height > 0, `${context} has a visible modal scroll region`);
+      const x = (Math.max(0, clip.x) + Math.min(width, clip.x + clip.width)) / 2;
+      const y = (Math.max(0, clip.y) + Math.min(viewportHeight, clip.y + clip.height)) / 2;
+      await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: 0, deltaY});
+      await wait(row, item => reachable(item, name), `wheel reveals ${name} within the dialog viewport`);
+    }
+
+    await press(row, 'Open clarification');
+    const initial = await step(row, 'Which files are in scope?', 1, 2);
+    assert.ok(reachable(initial, 'Component only'), `${context} first choice is visible on open: ${JSON.stringify(initial.viewport)}`);
+    await choose(row, 'Component only');
+    await selected(row, 'Component only');
+    if (host !== 'reference') {
+      const before = await state(row);
+      assert.ok(before.viewport && !reachable(before, 'Next'), `${context} Next begins below the modal viewport`);
+    }
+    await reveal('Next', 400);
+    await press(row, 'Next');
+    await step(row, 'How much verification is needed?', 2, 2);
+    if (gpu) {
+      await wait(row, item => reachable(item, 'Targeted tests'),
+        'focus reveals the newly active question without another wheel gesture');
+    } else {
+      await reveal('Targeted tests', -400);
+    }
+    await choose(row, 'Targeted tests');
+    await selected(row, 'Targeted tests');
+    await reveal('Send answer', 400);
+    await press(row, 'Send answer');
+    await toast('Clarification sent', 'Scope: component', 'Verification: targeted');
+    await wait(row, item => !item.title, 'submission closes the short dialog');
+  }
+
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: viewportHeight, deviceScaleFactor: 1, mobile: false});
   await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
   assert.equal(await read('document.documentElement.classList.contains("dark") || document.body.classList.contains("dark")'),
     theme === 'dark', `${context} ${theme} theme is active`);
-  if (rtl) {
+  if (scenario === 'short-dialog') {
+    await gotoRow('dialog');
+    await shortDialog();
+    return;
+  }
+  if (scenario === 'reduced-motion') {
+    const previousOrigin = await read('performance.timeOrigin');
+    await setMotionPreference(true);
+    await cdp.send('Page.reload');
+    await until(() => read(`performance.timeOrigin !== ${previousOrigin} && document.documentElement.dataset.smoke === 'pass' &&
+      matchMedia('(prefers-reduced-motion: reduce)').matches`), Boolean, 'mounts with reduced motion enabled');
+    await gotoRow('animated');
+    await animated();
+    return;
+  }
+  if (scenario === 'rtl') {
     assert.equal(await read('document.documentElement.dir'), 'rtl', `${context} RTL override active`);
     await gotoRow('demo');
     await step('demo', 'What should the agent build next?', 1, 3);
@@ -574,7 +705,15 @@ try {
     if (host !== 'reference' && (!requestedWidth || requestedWidth === 320) &&
       (!requestedRows.size || requestedRows.has('demo'))) {
       const params = new URLSearchParams({component: 'questionnaire', theme: 'dark', dir: 'rtl'});
-      await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, 320, 'dark', true));
+      await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, 320, 'dark', 'rtl'));
+    }
+    if (!requestedWidth || requestedWidth === 320) {
+      const params = new URLSearchParams({component: 'questionnaire', theme: 'dark'});
+      const url = `http://127.0.0.1:${port}/${path}?${params}`;
+      for (const [row, scenario] of [['animated', 'reduced-motion'], ['dialog', 'short-dialog']]) {
+        if (requestedRows.size && !requestedRows.has(row)) continue;
+        await withPage(url, cdp => verify(cdp, host, 320, 'dark', scenario));
+      }
     }
     console.log('Verified Questionnaire', host);
   }

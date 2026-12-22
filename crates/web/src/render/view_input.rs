@@ -313,17 +313,20 @@ pub(super) fn wire(
                 return;
             }
             let modified = event.ctrl_key() || event.meta_key();
-            if modified || event.repeat() && event.key() == "Enter" {
+            if event.repeat()
+                && (!modified || event.key() == "Enter")
+                && ViewInput::consume_repeat(&projection.owner.borrow(), control, &event.key())
+            {
+                event.prevent_default();
+                return;
+            }
+            if modified {
                 let routed = projection
                     .owner
                     .borrow()
                     .binding::<ViewResponse>(projection.id)
                     .is_some();
-                if routed && event.key() == "Enter" && event.repeat() {
-                    event.prevent_default();
-                    return;
-                }
-                if modified && (!routed || event.key() != "Enter" || event.shift_key()) {
+                if !routed || event.key() != "Enter" || event.shift_key() {
                     return;
                 }
             }

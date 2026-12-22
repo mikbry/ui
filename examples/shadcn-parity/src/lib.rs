@@ -4479,6 +4479,18 @@ fn read_motion_preference() {
             .ok()
             .flatten()
     }) {
+        use wasm_bindgen::{closure::Closure, JsCast};
         mikui_runtime::animation::set_reduced_motion(query.matches());
+        // Each pane owns one media query for the lifetime of its document.
+        let current = query.clone();
+        let change = Closure::<dyn FnMut()>::new(move || {
+            mikui_runtime::animation::set_reduced_motion(current.matches());
+        });
+        if query
+            .add_event_listener_with_callback("change", change.as_ref().unchecked_ref())
+            .is_ok()
+        {
+            change.forget();
+        }
     }
 }

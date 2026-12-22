@@ -75,6 +75,20 @@ impl Questionnaire {
         }
     }
 
+    /// Repeating a held command should not toggle a checkbox twice, advance
+    /// through several steps or submit more than once.
+    pub fn consume_repeat(&self, key: &str, choice: bool, editor: bool) -> bool {
+        let Some(item) = self.active() else {
+            return false;
+        };
+        match key {
+            "Enter" | "Control+Enter" | "Meta+Enter" => true,
+            " " | "Space" | "Spacebar" => choice,
+            "ArrowLeft" | "ArrowRight" => !editor && (!choice || self.items[item].multiple),
+            _ => !editor && self.shortcut_choice(item, key).is_some(),
+        }
+    }
+
     fn shortcut_choice(&self, item: usize, key: &str) -> Option<usize> {
         if key.len() != 1 || self.shortcuts == Shortcuts::None {
             return None;

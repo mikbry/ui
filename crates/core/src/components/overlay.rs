@@ -6,7 +6,10 @@ use crate::{
     headless::surface::{Position, Release, SnapPoint},
     overlay::{DismissOn, OverlayEntry, OverlayStack},
 };
-use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, OutOfFlow},
+    AppTree, NodeId, NodeKind,
+};
 use mikui_style::element::PanelRecipe;
 /// An edge-aligned popup can open above its trigger while retaining
 /// logical alignment and the ordinary viewport collision policy.
@@ -205,7 +208,7 @@ fn owned(tree: &AppTree, panel: NodeId, width: f32) -> Vec<NodeId> {
                 matches!(type_name.as_str(), "radio_group" | "checkbox" | "select")
                     && props["disabled"] != true
             }
-            NodeKind::View(_) => super::view_input::ViewInput::focus_target(tree, id) == Some(id),
+            NodeKind::View(_) => owned_view(tree, id),
             _ => false,
         };
         if focusable {
@@ -214,6 +217,28 @@ fn owned(tree: &AppTree, panel: NodeId, width: f32) -> Vec<NodeId> {
         pending.extend(node.children.iter().rev().copied());
     }
     controls
+}
+
+fn owned_view(tree: &AppTree, id: NodeId) -> bool {
+    use super::view_input::ViewInput;
+
+    let attributes = tree.presentation::<ElementAttributes>(id);
+    let attribute = |name| {
+        attributes?
+            .0
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
+    };
+    if tree.inherits_disabled(id)
+        || attribute("aria-disabled").is_some_and(|value| value.eq_ignore_ascii_case("true"))
+    {
+        return false;
+    }
+    ViewInput::focus_target(tree, id) == Some(id)
+        || (ViewInput::interactive(tree, id)
+            && attribute("tabindex")
+                .and_then(|value| value.trim().parse::<i32>().ok())
+                .is_some_and(|index| index >= 0))
 }
 
 fn stops(snaps: &[SnapPoint], available: f32) -> Vec<f32> {
