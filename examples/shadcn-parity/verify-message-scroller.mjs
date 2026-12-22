@@ -659,7 +659,7 @@ async function verify(cdp, host, dir) {
     }
     async function sendAnimated(current, id, exchange, preset, moving) {
       // The tree samples below identify the curve. Verify the canvas paints
-      // the fade too, holding the first frame across a CDP screenshot.
+      // the fade too, holding the first frame during pixel capture.
       let firstPaint, middlePaint;
       if (host === 'gpu') {
         await read(`(() => {
@@ -811,30 +811,79 @@ async function verify(cdp, host, dir) {
     await until(row, s => empty(s) && selected(s, 'user'), 'pointer can return to User');
   }
 
-  // Read actual painted pixels, including the WebGPU canvas. Sample the full
-  // reply so font metrics, text wrapping and inline direction can vary.
+  // A software compositor can return a blank screenshot for a WebGPU canvas.
+  // Copy the tested row after each real submission, before presentation
+  // discards the frame. Never synthesize pixels from the layout snapshot.
+  async function withPaint(row, check) {
+    if (host !== 'gpu') return check();
+    const {top, end} = rows.get(row);
+    await read(`(() => {
+      const canvas = document.querySelector('canvas');
+      const frame = document.createElement('canvas');
+      const bounds = canvas.getBoundingClientRect();
+      const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
+      frame.width = canvas.width;
+      frame.height = Math.round(${end - top} * sy);
+      const ctx = frame.getContext('2d');
+      const submit = GPUQueue.prototype.submit;
+      let submitted = false;
+      GPUQueue.prototype.submit = function(...args) {
+        const result = submit.apply(this, args);
+        ctx.globalCompositeOperation = 'copy';
+        ctx.drawImage(canvas, 0, ${top} * sy, frame.width, frame.height,
+          0, 0, frame.width, frame.height);
+        submitted = true;
+        return result;
+      };
+      window.messagePaint = {
+        crop(x, y, width, height) {
+          if (!submitted) throw Error('No WebGPU submission captured');
+          const origin = canvas.getBoundingClientRect();
+          return ctx.getImageData(Math.round((x - origin.x) * sx), Math.round((y - origin.y - ${top}) * sy),
+            Math.round(width * sx), Math.round(height * sy));
+        },
+        stop() {
+          GPUQueue.prototype.submit = submit;
+          delete window.messagePaint;
+        },
+      };
+    })()`);
+    try {
+      return await check();
+    } finally {
+      await read('window.messagePaint.stop()');
+    }
+  }
+
+  // Sample the full reply so font metrics, text wrapping and inline direction can vary.
   async function paintedCoverage({x, y, width, height}) {
-    const {data} = await cdp.send('Page.captureScreenshot', {
-      format: 'png', clip: {x, y, width, height, scale: 1},
-    });
     const dark = dir === 'rtl';
+    let capture = `window.messagePaint.crop(${x}, ${y}, ${width}, ${height})`;
+    if (host !== 'gpu') {
+      const {data} = await cdp.send('Page.captureScreenshot', {
+        format: 'png', clip: {x, y, width, height, scale: 1},
+      });
+      capture = `await (async () => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,${data}';
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        return ctx.getImageData(0, 0, canvas.width, canvas.height);
+      })()`;
+    }
     return read(`(async () => {
-      const image = new Image();
-      image.src = 'data:image/png;base64,${data}';
-      await image.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = image.width;
-      canvas.height = image.height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(image, 0, 0);
-      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const pixels = (${capture}).data;
       let tinted = 0, ink = 0, peak = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         peak = Math.max(peak, ${dark} ? pixels[i] : 255 - pixels[i]);
         if ((pixels[i] < 128) !== ${dark}) ink++;
         if (pixels[i + 2] > pixels[i] + 15 && (pixels[i] < 128) === ${dark}) tinted++;
       }
-      const area = canvas.width * canvas.height;
+      const area = pixels.length / 4;
       return {tint:tinted / area, ink:ink / area, peak};
     })()`);
   }
@@ -885,12 +934,7 @@ async function verify(cdp, host, dir) {
       'adds the continuation while keeping the marker anchored');
     assert.ok(normalize(replied.text).includes('Rocky Amaze.') || normalize(replied.text).includes('RockyAmaze.'),
       `${host} preserves the participant heading and reply`);
-    // The GPU layout snapshot can precede presentation of that frame.
-    // Wait for paint and sample the live reply bounds at the original threshold.
-    if (host === 'gpu') {
-      await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
-    }
-    await checkParticipantTint(item(await state(row), 'group-5'));
+    await checkParticipantTint(item(replied, 'group-5'));
     if (host === 'dom') {
       // Apps may supply only their own palette, with no color-scheme rule.
       const shades = await read(`(() => {
@@ -1076,7 +1120,7 @@ async function verify(cdp, host, dir) {
   assert.equal(await read('document.documentElement.dataset.component'), 'message-scroller');
   if (process.argv.includes('--motion')) {
     await size(400);
-    await verifyAnimation(400, true);
+    await withPaint('animation', () => verifyAnimation(400, true));
     // Exercise the real application startup with the system preference set.
     await cdp.send('Emulation.setEmulatedMedia', {features: [{name:'prefers-reduced-motion',value:'reduce'}]});
     await cdp.send('Page.navigate', {url:`http://127.0.0.1:${port}/${hosts[host]}?component=message-scroller&test=reduce#reduce`});
@@ -1175,10 +1219,10 @@ async function verify(cdp, host, dir) {
   await verifyOpening(840);
   await verifyHistory(840);
   await verifyAnchoring(840);
-  await verifyGroupChat(840);
+  await withPaint('group-chat', () => verifyGroupChat(840));
   await verifyScriptedChats(840);
   await verifyPreviousContext(840);
-  await verifyAnimation(840);
+  await withPaint('animation', () => verifyAnimation(840));
 
   await size(320);
   if (host !== 'reference') {
@@ -1220,10 +1264,10 @@ async function verify(cdp, host, dir) {
   await verifyOpening(320);
   await verifyHistory(320);
   await verifyAnchoring(320);
-  await verifyGroupChat(320);
+  await withPaint('group-chat', () => verifyGroupChat(320));
   await verifyScriptedChats(320);
   await verifyPreviousContext(320);
-  await verifyAnimation(320);
+  await withPaint('animation', () => verifyAnimation(320));
 }
 
 async function verifyTallCanvas(cdp) {
