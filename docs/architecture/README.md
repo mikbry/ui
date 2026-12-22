@@ -140,6 +140,12 @@ and the records below.
   with `mikui-apple` as the first, optional over Kit. Adapters ask and the
   platform fulfils and reports; none can override required accessibility
   (proposed, awaiting the maintainer).
+- [ADR 0025 — Parity evidence and reference identity](0025-parity-evidence.md)
+  — one registry links parts and scenarios to versioned reference families: Kit
+  is judged against shadcn/ui, Basic against Base UI, headless behaviour
+  against traces, with adapter and native evidence kept apart. A mounted
+  example shows presence only, and no percentage spans unrelated references
+  (proposed, awaiting the maintainer).
 
 ## ADR format conventions
 
