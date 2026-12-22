@@ -157,3 +157,24 @@ fn roving_focus_lands_on_the_selected_native_button() {
     assert!(selected.matches(":focus").unwrap());
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn opening_skips_a_button_outside_the_native_tab_order() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(
+            Popover::with_trigger(Button::new("Open"))
+                .child(Button::new("Apply").class("calendar-day").on_press(|| {}))
+                .child(TextField::new("First").class("calendar-day"))
+                .child(TextField::new("Second")),
+        )
+        .mount()
+        .unwrap();
+    element(&mount, "[data-slot=popover-trigger]").click();
+    assert_eq!(element(&mount, "dialog button").tab_index(), -1);
+    assert!(element(&mount, "input").matches(":focus").unwrap());
+    host.remove();
+}

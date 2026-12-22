@@ -375,9 +375,7 @@ fn trigger_input(
                     return *stop == Some(id);
                 }
                 tree.get(id).is_some_and(|node| {
-                    !matches!(node.kind, NodeKind::Button(_))
-                        || calendar::day_date(node).is_none()
-                        || calendar::is_tab_stop(node)
+                    !matches!(node.kind, NodeKind::Button(_)) || calendar::is_tab_stop(node)
                 })
             });
             overlay::set_anchor_focus(tree, panel, target);
@@ -548,9 +546,10 @@ mod tests {
     }
 
     #[test]
-    fn caller_classes_do_not_exclude_an_editor_from_initial_focus() {
+    fn calendar_tab_order_applies_only_to_buttons() {
         let (mut tree, _, trigger, panel) = mount(
             Popover::with_trigger(Button::new("Open"))
+                .child(Button::new("Apply").class("calendar-day").on_press(|| {}))
                 .child(TextField::new("First").class("calendar-day"))
                 .child(TextField::new("Second")),
         );
