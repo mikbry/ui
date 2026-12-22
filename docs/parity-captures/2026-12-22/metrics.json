@@ -1,8 +1,8 @@
 {
   "schema": "mikui-parity-metrics/1",
-  "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+  "commit": "a2effa0ad7e67ae36b74e6fdba8ab386235cbb4e",
   "modified": false,
-  "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+  "cratesTree": "bc95c175b3accec734efb67fa9f4598a19d87063",
   "metrics": [
     {
       "family": "card",
@@ -4014,7 +4014,8 @@
       "theme": "light",
       "source": "reference",
       "ink": {
-        "reason": "the focused field draws its caret inside the placeholder line, where it would count as ink"
+        "value": 266.862,
+        "ratio": 1
       },
       "corners": {
         "topLeft": {
@@ -4185,7 +4186,8 @@
       "theme": "light",
       "source": "web",
       "ink": {
-        "reason": "the focused field draws its caret inside the placeholder line, where it would count as ink"
+        "value": 267.283,
+        "ratio": 1.002
       },
       "corners": {
         "topLeft": {
@@ -4332,7 +4334,8 @@
       "theme": "light",
       "source": "graphics",
       "ink": {
-        "reason": "the focused field draws its caret inside the placeholder line, where it would count as ink"
+        "value": 260.243,
+        "ratio": 0.975
       },
       "corners": {
         "topLeft": {
@@ -4503,7 +4506,8 @@
       "theme": "dark",
       "source": "reference",
       "ink": {
-        "reason": "the focused field draws its caret inside the placeholder line, where it would count as ink"
+        "value": 266.657,
+        "ratio": 1
       },
       "corners": {
         "topLeft": {
@@ -4674,7 +4678,8 @@
       "theme": "dark",
       "source": "web",
       "ink": {
-        "reason": "the focused field draws its caret inside the placeholder line, where it would count as ink"
+        "value": 267.125,
+        "ratio": 1.002
       },
       "corners": {
         "topLeft": {
@@ -4821,7 +4826,8 @@
       "theme": "dark",
       "source": "graphics",
       "ink": {
-        "reason": "the focused field draws its caret inside the placeholder line, where it would count as ink"
+        "value": 296.295,
+        "ratio": 1.111
       },
       "corners": {
         "topLeft": {
