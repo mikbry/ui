@@ -675,3 +675,18 @@ test('Kbd and Label display the compiled compositions and their actual reference
   assert.match(sources[examples['kbd/input-group'].rust.search_icon].code, /glyph::SEARCH/);
   assert.match(sources[examples['label/field'].rust['Checkout form']].code, /FieldGroup/);
 });
+
+test('Resizable shows the shared model, DOM host and missing canvas host', () => {
+  const rows = readJson('./viewer-resizable-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'vertical', 'handle', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['resizable/' + id];
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/resizable.rs');
+    assert.equal(sources[rust['DOM host']].path, 'crates/web/src/resizable.rs');
+    assert.match(sources[rust['DOM mount']].code, /WebResizable::new/);
+    assert.match(sources[rust['Missing WebGPU host']].code, /no Resizable mount/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/resizable-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/resizable.tsx'));
+  }
+});

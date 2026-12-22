@@ -29,7 +29,11 @@ const noFixture = new Set([
 
 const hostOnly = new Map([
   ['toast', 'The native preview uses a host-managed toast stack and clock.'],
-  ['resizable', 'The split-panel preview needs a host for divider input and resizing.'],
+]);
+
+// Pages with a DOM host but no browser canvas host.
+const noCanvasHost = new Map([
+  ['resizable', 'The browser canvas host has no Resizable mount, so this pane has no split panels.'],
 ]);
 
 export function prepareMikui(id, canvas) {
@@ -38,7 +42,7 @@ export function prepareMikui(id, canvas) {
     previewGap(id, 'There is no standalone Mik/ui preview for ' + id.replaceAll('-', ' ') + ' yet.');
     return false;
   }
-  const reason = hostOnly.get(id);
+  const reason = hostOnly.get(id) ?? (canvas && noCanvasHost.get(id));
   if (!reason) return true;
   previewGap(id, reason + ' This preview is not wired into the browser viewer yet.');
   return false;

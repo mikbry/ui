@@ -120,6 +120,8 @@ mod viewer_questionnaire;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_radio_group;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_resizable;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1408,6 +1410,8 @@ mod web {
                 super::viewer_avatar::mount_menu()?;
             } else if id == "data-table" {
                 super::viewer_data_table::mount_menus()?;
+            } else if id == "resizable" {
+                super::viewer_resizable::mount_splits()?;
             } else if id == "breadcrumb" {
                 super::viewer_breadcrumb::mount_menus()?;
             }

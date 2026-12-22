@@ -101,6 +101,20 @@ The tenth review at `80366c0eb` confirmed the earlier high-priority fixes and re
 - Core tests cover four edges, overlay visibility, nested focus, choice retention and snapping. Web tests cover late row mounts, eviction, listener disposal and fallback focus. The WebGPU smoke suite and the live Checkbox and Text Field suites passed locally.
 - The standalone computed-style gate still fails locally on 12 scrollbar comparisons. The native scrollbar leaves 307 px for the row against 318 px in the reference. The saved baseline reported the same differences. The existing allowlist covers a 308 px row. Keep the gate and allowance unchanged.
 
+## Issue #1289
+
+[#1289](https://github.com/mikbry/ui/issues/1289) registers the remaining pinned examples from Resizable through Switch. A registration count is not a parity claim. Each page lists its residual gaps.
+
+### Resizable
+
+All four [rows](viewer-resizable-rows.json) are registered. The DOM pane projects each split with the shared `WebResizable`. [Chrome checks](verify-resizable.mjs) cover keyboard and pointer resizing, nested splits, 320 and 840 px, both themes and the three RTL languages.
+
+- **WebGPU is missing.** The browser canvas host has no Resizable mount. That pane reports the gap and shows no split. `WgpuApp::mount_resizable` belongs to the native app host.
+- The DOM separator takes a 24px track against 1px upstream. In the nested preview the 25% pane becomes shorter than its padded content, turns scrollable and gains its own tab stop.
+- `WebResizable` has no grip handle part, so `withHandle` has no counterpart.
+- The DOM pane does not apply the authored `rounded-lg border` utilities. The split has no outer box or corner radius.
+- Upstream difference: the pinned reference mirrors the RTL layout but not its arrow keys or pointer drag. Mik/ui mirrors both.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

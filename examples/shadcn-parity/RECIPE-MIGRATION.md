@@ -170,3 +170,9 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 - Headless selection, disabled choices, wrapping, direction, roving Tab and semantics live in `crates/core/src/headless/radio_group.rs`. Group-level legacy navigation retains Home and End. Focused field navigation follows the pinned keyboard behavior.
 - The future Basic composition can take `RadioGroup::fields`, `RadioFields` and `RadioItem` from `crates/core/src/components/radio_group/fields.rs`. These lower the legend, labels, descriptions, cards and indicators to ordinary elements. The existing `RadioGroup::new` fixture and `RadioCards` callers retain their APIs. Check these callers separately before migrating them.
 - Keep the recipe in `crates/style/src/radio_group.rs` with the shared standalone Label recipe in `crates/style/src/label.rs`. Reuse the generic view input adapters. This increment adds no branded methods or calls.
+
+## Resizable
+
+- Split sizes, limits and keyboard steps stay in `crates/core/src/headless/resizable.rs`. `crates/web/src/resizable.rs` owns the DOM projection and `crates/graphics/src/components/resizable` the native painting.
+- The four [viewer scenes](src/viewer_resizable.rs) describe their splits with plain views and mount `WebResizable` once. A shared composition could replace that step. This increment adds no recipe and no branded method.
+- A browser canvas mount and a handle part are open library work.

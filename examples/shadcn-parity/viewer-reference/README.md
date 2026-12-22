@@ -426,3 +426,11 @@ The examples use the original Field, Fieldset and Label compositions,
 including the checked, disabled and invalid states. Both directions use
 the same radio recipe with its centered indicator. The language selector
 passes the selected direction to Base UI for keyboard navigation.
+
+## Resizable
+
+The four Resizable rows use the Base registry wrapper from the pinned
+revision with the Nova handle classes expanded from its `style-nova.css`,
+and the examples from that revision. `react-resizable-panels` is pinned to
+4.5.8, the version in the upstream lockfile. The viewer resolves imports
+locally and removes the RTL registry path. [Resizable docs](https://ui.shadcn.com/docs/components/base/resizable)

@@ -60,6 +60,7 @@ fn content(id: &str) -> View {
         "progress" => return super::viewer_progress::examples(),
         "questionnaire" => return super::viewer_questionnaire::examples(),
         "radio-group" => return super::viewer_radio_group::examples(),
+        "resizable" => return super::viewer_resizable::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
