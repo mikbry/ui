@@ -134,11 +134,11 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
-test('Message Scroller shows sources for the three live rows and records the other eight as pending', () => {
+test('Message Scroller shows sources for the five live rows and records the other six as pending', () => {
   const component = 'message-scroller';
   const rows = readJson('./viewer-message-scroller-rows.json');
-  assert.deepEqual(rows.map(({id}) => id), ['commands', 'visibility', 'scrollable']);
-  assert.equal(pendingExamples[component].length, 8);
+  assert.deepEqual(rows.map(({id}) => id), ['opening-position', 'load-history', 'commands', 'visibility', 'scrollable']);
+  assert.equal(pendingExamples[component].length, 6);
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples[component + '/' + id];
@@ -149,6 +149,19 @@ test('Message Scroller shows sources for the three live rows and records the oth
     assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message-scroller.tsx'));
     assert.ok(sources[ref['Scroller parts']].path.endsWith('/vendor/shadcn-react/message-scroller/components.tsx'));
   }
+  const opening = examples[component + '/opening-position'].ref;
+  const openingRust = examples[component + '/opening-position'].rust;
+  assert.ok(sources[opening['Opening position tabs']].path.endsWith('/ui/rhea/tabs.tsx'));
+  assert.equal(sources[openingRust['Headless tabs']].path, 'crates/core/src/headless/tabs.rs');
+  const history = examples[component + '/load-history'].ref;
+  const historyRust = examples[component + '/load-history'].rust;
+  for (const rust of [openingRust, historyRust]) {
+    assert.equal(sources[rust['Scroller controls']].path, 'crates/core/src/components/message_scroller/controls.rs');
+  }
+  assert.ok(sources[history.Marker].path.endsWith('/ui/rhea/marker.tsx'));
+  assert.ok(sources[history['Reset tooltip']].path.endsWith('/ui/rhea/tooltip.tsx'));
+  assert.match(sources[history['Toast host']].code, /message-scroller.*<Toaster /);
+  assert.ok(sources[history['Static transcript builder']].path.endsWith('/message-scroller-chat.ts'));
 });
 
 test('example sources separate headless transitions from style recipes and runtime storage', () => {

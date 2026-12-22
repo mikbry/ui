@@ -316,15 +316,22 @@ pinned accessible names and titles. Their examples supply no action handlers.
 
 ## Message Scroller
 
-This increment includes Commands, Visibility, and Scrollable from the pinned
+The reference includes Opening Saved Threads, Loading Earlier Messages,
+Commands, Visibility, and Scrollable from the pinned
 [Message Scroller documentation](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/message-scroller.mdx).
 The reference uses the Base Rhea recipe and blue preview palette. The
 [Message Scroller](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/react/src/message-scroller)
 and [render helper](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/react/src/use-render)
 sources are vendored at the same revision under the upstream [MIT license](LICENSE.md).
-The chat builder supplies the pinned static transcripts locally. The
-Scrollable example reuses the Rhea wrappers in the upstream animated row and
-uses the pinned Motion release for entry animation and reduced-motion behavior.
+The chat builder supplies the pinned static transcripts locally. Opening Saved
+Threads uses the pinned Rhea Tabs and scroll commands. The frame passes
+`?dir=rtl` to Base UI's direction provider for keyboard navigation. The last
+anchor reaches the end of the available scroll range at 320 px and 840 px.
+Loading Earlier Messages uses the pinned Marker and Tooltip recipes and the
+viewer's Sonner host. The pinned reset remounts the viewport inside the existing
+provider, restoring the five-message slice at the top. The Scrollable example
+reuses the Rhea wrappers in the upstream animated row and uses the pinned
+Motion release for entry animation and reduced-motion behavior.
 The upstream outline trigger sits outside its card and clips at a 320 px pane
 width. At that width the Scrollable footer can keep its middle-position copy
 after the viewport reaches the bottom. Both examples work at desktop width.

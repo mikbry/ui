@@ -86,6 +86,7 @@ pub(super) fn wire(
             let sample = ScrollSample {
                 offset,
                 viewport: area.client_height() as f32,
+                width: area.client_width() as f32,
                 extent: area.scroll_height() as f32,
                 bounds: items
                     .iter()

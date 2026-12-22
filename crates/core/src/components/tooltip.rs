@@ -21,7 +21,7 @@ pub struct Tooltip {
 pub struct ShortcutTooltip {
     trigger: Button,
     caption: String,
-    keys: KbdGroup,
+    keys: Option<KbdGroup>,
 }
 
 impl Component for ShortcutTooltip {}
@@ -76,7 +76,9 @@ impl LowerToTree for ShortcutTooltip {
                 mikui_runtime::TextVariant::Body,
                 recipe.caption,
             )?;
-            self.keys.lower_to_tree(tree, panel, registry)?;
+            if let Some(keys) = self.keys.as_mut() {
+                keys.lower_to_tree(tree, panel, registry)?;
+            }
             overlay::bind_anchor(
                 tree,
                 root,
@@ -125,7 +127,16 @@ impl Tooltip {
         ShortcutTooltip {
             trigger,
             caption: caption.into(),
-            keys: keys.inverted(),
+            keys: Some(keys.inverted()),
+        }
+    }
+
+    /// A timed description for a button with no keyboard shortcut.
+    pub fn description(trigger: Button, caption: impl Into<String>) -> ShortcutTooltip {
+        ShortcutTooltip {
+            trigger,
+            caption: caption.into(),
+            keys: None,
         }
     }
 

@@ -1735,7 +1735,7 @@ mod canvas_demo {
                                 mikui_runtime::AccessRole::Button=>Some("button"),
                                 _=>None,
                             }));
-                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"selected":attr("aria-selected").map(|v|v=="true"),"active":attr("data-active")}))
                         }
                         _=>return None,
                     };

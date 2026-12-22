@@ -214,6 +214,37 @@ pub enum ViewEvent<'a> {
     Tick,
 }
 
+/// Request a single delayed Tick after a control action. A newer request
+/// supersedes an older one, and removing the view invalidates the ticket.
+#[derive(Clone)]
+pub struct DelayedTick {
+    token: std::rc::Rc<std::cell::Cell<bool>>,
+    pub delay: Duration,
+}
+impl PartialEq for DelayedTick {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.token, &other.token)
+    }
+}
+impl DelayedTick {
+    pub(crate) fn request(tree: &mut AppTree, root: NodeId, delay: Duration) {
+        tree.set_binding(
+            root,
+            Self {
+                token: std::rc::Rc::new(std::cell::Cell::new(true)),
+                delay,
+            },
+        );
+    }
+    pub fn take(tree: &AppTree, root: NodeId) -> Option<Self> {
+        let ticket = tree.binding::<Self>(root)?;
+        ticket.token.replace(false).then(|| ticket.clone())
+    }
+    pub fn current(&self, tree: &AppTree, root: NodeId) -> bool {
+        tree.binding::<Self>(root) == Some(self)
+    }
+}
+
 #[derive(Clone)]
 pub struct ViewInput {
     pub controls: Vec<NodeId>,

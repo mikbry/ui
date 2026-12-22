@@ -506,12 +506,24 @@ export function collectSources() {
         ref.Card = tsx('ui/rhea/card');
         ref.Button = tsx('ui/rhea/button');
         ref.Theme = excerpt(reference + 'rhea-blue.css');
+        if (id === 'opening-position' || id === 'load-history') {
+          rust['Scroller controls'] = excerpt('crates/core/src/components/message_scroller/controls.rs');
+        }
+        if (id === 'opening-position') {
+          rust['Headless tabs'] = excerpt('crates/core/src/headless/tabs.rs');
+          ref['Opening position tabs'] = tsx('ui/rhea/tabs');
+        }
+        if (id === 'load-history') {
+          ref.Marker = tsx('ui/rhea/marker');
+          ref['Reset tooltip'] = tsx('ui/rhea/tooltip');
+          ref['Toast host'] = excerpt(reference + 'reference.tsx', /^createRoot\(root\)\.render\(/, /^\)$/);
+        }
         if (id === 'commands') ref['Command menu'] = tsx('ui/rhea/dropdown-menu');
         if (id === 'visibility') ref['Outline preview'] = tsx('ui/rhea/hover-card');
         if (id === 'scrollable') {
           ref['Animated messages'] = tsx('ui/rhea/message-animated');
           ref['Animation presets'] = excerpt(reference + 'message-animations.ts');
-        } else {
+        } else if (['commands', 'load-history', 'visibility'].includes(id)) {
           ref['Static transcript builder'] = excerpt(reference + 'message-scroller-chat.ts');
         }
       }

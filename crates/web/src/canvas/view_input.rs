@@ -1,5 +1,5 @@
 use super::CanvasApp;
-use mikui_core::components::view_input::{ViewEvent, ViewInput};
+use mikui_core::components::view_input::{DelayedTick, ViewEvent, ViewInput};
 use mikui_graphics::{
     components::ScrollAreaViewport,
     rect_contains,
@@ -382,6 +382,26 @@ impl CanvasApp {
             }),
             self.logical_size.0,
         );
+        if handled {
+            if let Some(ticket) = DelayedTick::take(self.core.tree(), root) {
+                let weak = self.self_weak.clone();
+                crate::utils::after_delay(ticket.delay, move || {
+                    let Some(owner) = weak.upgrade() else { return };
+                    CanvasApp::update(&owner, |app| {
+                        if ticket.current(app.core.tree(), root)
+                            && ViewInput::dispatch(
+                                app.core.tree_mut(),
+                                root,
+                                ViewEvent::Tick,
+                                app.logical_size.0,
+                            )
+                        {
+                            app.rebuild_and_render();
+                        }
+                    });
+                });
+            }
+        }
         if handled && is_interactive(self.core.tree(), control) {
             if let Some(target) = ViewInput::focus_target(self.core.tree(), control).filter(|&id| {
                 self.overlay_node_allowed(id)

@@ -1,4 +1,6 @@
 [
+  {"id": "opening-position", "label": "Opening Saved Threads", "frame": "center", "height": 648},
+  {"id": "load-history", "label": "Loading Earlier Messages", "frame": "center", "height": 648},
   {"id": "commands", "label": "Commands", "frame": "center", "height": 648},
   {"id": "visibility", "label": "Visibility", "frame": "center", "height": 648},
   {"id": "scrollable", "label": "Scrollable", "frame": "center", "height": 648}

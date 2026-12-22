@@ -8,6 +8,7 @@ use std::{
 pub struct ScrollSample {
     pub offset: f32,
     pub viewport: f32,
+    pub width: f32,
     pub extent: f32,
     /// Top and height in content coordinates, in observation order.
     pub bounds: Vec<(f32, f32)>,

@@ -1,5 +1,5 @@
 //! Route input for views that opt in to a core event binding.
-use mikui_core::components::view_input::{ViewEvent, ViewInput};
+use mikui_core::components::view_input::{DelayedTick, ViewEvent, ViewInput};
 use mikui_runtime::{AppTree, Direction, NodeId};
 use std::{
     cell::{Cell, RefCell},
@@ -29,7 +29,7 @@ impl Projection {
         Ok(())
     }
 
-    fn change(&self, action: ViewEvent<'_>) -> bool {
+    fn change(self: &Rc<Self>, action: ViewEvent<'_>) -> bool {
         let width = crate::utils::window()
             .inner_width()
             .ok()
@@ -38,6 +38,15 @@ impl Projection {
         let changed =
             ViewInput::dispatch(&mut self.owner.borrow_mut(), self.id, action, width as f32);
         if changed {
+            if let Some(ticket) = DelayedTick::take(&self.owner.borrow(), self.id) {
+                let weak = Rc::downgrade(self);
+                crate::utils::after_delay(ticket.delay, move || {
+                    let Some(view) = weak.upgrade() else { return };
+                    if view.root.is_connected() && ticket.current(&view.owner.borrow(), view.id) {
+                        view.change(ViewEvent::Tick);
+                    }
+                });
+            }
             if let Err(err) = self.sync(&self.owner.borrow()) {
                 web_sys::console::error_1(&err);
             }

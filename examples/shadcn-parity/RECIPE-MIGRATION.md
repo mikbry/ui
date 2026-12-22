@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through the first Message Scroller rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through the five registered Message Scroller rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -104,5 +104,7 @@ Update [the source extractor](build-viewer-sources.mjs) and [source tests](viewe
 ## Message Scroller
 
 Keep the measurement and anchoring model in `crates/core/src/headless/message_scroller.rs`. Its initial position, requested jumps, visible IDs, scroll directions and current turn survive a change of recipe. Move the transcript slots and lowering in `crates/core/src/components/message_scroller.rs` to Basic and its card, menu and spacing recipe in `crates/style/src/message_scroller.rs` to Kit. Preserve the existing 17 branded calls pending the separate migration. This component adds none.
+
+Keep history windows, the opening preference and directional tab navigation in Headless. Move `crates/core/src/components/message_scroller/controls.rs` to Basic with the scroller. The tab track, selected surface, history footer and notice styles belong in Kit with the rest of the recipe. Preserve the reusable description-only Tooltip and the generic one-shot timer in ViewInput. Check the real history prepend, reset, disabled labels, notification lifetime and last-anchor margin on both hosts when moving the recipe.
 
 The reusable binding in `crates/core/src/components/scroll_projection.rs` exchanges measured bounds and offsets with `crates/web/src/render/scroll_projection.rs` and `crates/web/src/canvas.rs`. Keep browser event handling and geometry sampling in those adapters. The generic `CenterInline` modifier on edge overlays belongs with ordinary layout properties. Recheck keyboard jumps, current outline selection, scrolling, RTL, resize and narrow panels with [the interaction test](verify-message-scroller.mjs).

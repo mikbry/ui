@@ -311,10 +311,18 @@ function Reference({ children }: { children: ReactNode }) {
     document.documentElement.dataset.smoke = "pass"
   }, [])
 
+  if (component === "message-scroller") {
+    return (
+      <DirectionProvider direction={document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
+        {children}
+      </DirectionProvider>
+    )
+  }
   return children
 }
 
-const requested = new URLSearchParams(location.search).get("component") ?? "button"
+const params = new URLSearchParams(location.search)
+const requested = params.get("component") ?? "button"
 const component = documented.has(requested) || previews.has(requested) ? requested : "button"
 const rows = documented.get(component)
 const root = document.querySelector<HTMLElement>("[data-viewer-content]")!
@@ -325,11 +333,13 @@ if (["attachment", "bubble", "code-block", "drawer", "marker", "message", "messa
   document.body.classList.add("theme-blue")
   root.classList.add("bg-surface", "dark:bg-background")
 }
-
+if (component === "message-scroller" && params.get("dir") === "rtl") {
+  document.documentElement.dir = "rtl"
+}
 
 createRoot(root).render(
   <Reference>
     {rows ? <ExampleRows {...rows} /> : previews.get(component)}
-    {["bubble", "drawer", "marker"].includes(component) && <Toaster theme={document.documentElement.classList.contains("dark") ? "dark" : "light"} />}
+    {["bubble", "drawer", "marker", "message-scroller"].includes(component) && <Toaster theme={document.documentElement.classList.contains("dark") ? "dark" : "light"} />}
   </Reference>
 )

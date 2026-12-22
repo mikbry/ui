@@ -118,8 +118,58 @@ fn scrollable() -> MessageScroller {
     scroller
 }
 
+fn opening_position() -> MessageScroller {
+    let first = "This is the first message the user sent in the conversation.";
+    let last = "This is the last message the user sent in the conversation.";
+    MessageScroller::new("Opening Position", "Choose where a saved transcript opens.")
+        .position(Position::End)
+        .position_tabs(Position::LastAnchor)
+        .anchor("open-1", first, message(first, true))
+        .item(
+            "open-2",
+            message("Workspace creation rose 8%, but first invite completion only rose 2%.", false),
+        )
+        .anchor("open-3", last, message(last, true))
+        .item(
+            "open-4",
+            message(
+                "Start with the invite step. Teams are creating workspaces but waiting to add collaborators.\n\nRecommended follow-up:\n\n1. Compare invite drop-off by account size.\n2. Check whether users who skip invites still return within 24 hours.\n3. Review the empty-state copy on the first project screen.\n4. Segment activation by template, since template users may not need invites right away.\n\nIf that pattern holds, the next experiment should make collaboration useful earlier instead of prompting for invites harder.",
+                false,
+            ),
+        )
+        .hint("Toggle the defaultScrollPosition to see where the transcript starts when you open the thread")
+}
+
+fn load_history() -> MessageScroller {
+    let mut scroller = MessageScroller::new("Load History", "Prepended messages keep your place.")
+        .history(5)
+        .history_hint("Restore earlier messages while keeping your place.")
+        .history_notice("History loaded", "Scroll up to see earlier messages.")
+        .hint("Click Load History to load the entire conversation");
+    let messages = [
+        "Can you summarize the incident channel?",
+        "The first alert was a delayed export job. It started backing up around 09:42 UTC and triggered the warning once the retry queue crossed the threshold.\n\nNo customer-facing checkout paths were affected, but exports for larger workspaces were running about 12 minutes behind.",
+        "Was checkout affected?",
+        "No checkout errors were reported. Payment authorization, order creation, and confirmation emails stayed inside their normal latency bands.\n\nThe only elevated metric was export queue depth, which maps to analytics downloads instead of checkout.",
+        "What changed in the last deploy?",
+        "Only the export queue worker changed. The deploy moved large CSV jobs onto the shared retry policy, which made each failed attempt hold a worker slot longer than before.\n\nThe app deploy did not include checkout, pricing, or billing API changes.",
+        "Do we need to roll back?",
+        "Not yet. Queue depth is recovering after we reduced retry concurrency, and the oldest pending job is now under five minutes old.\n\nKeep rollback ready if the queue starts climbing again, but the current trend points toward recovery.",
+        "Keep watching for customer-visible issues.",
+        "I will watch the queue and support tags for another 15 minutes. I am tracking export failures, delayed download requests, and any support thread that mentions missing reports.\n\nIf those stay quiet through the next batch window, we can close this as an internal degradation.",
+    ];
+    for (index, text) in messages.into_iter().enumerate() {
+        let user = index % 2 == 0;
+        let role = if user { "user" } else { "assistant" };
+        scroller = scroller.item(format!("{role}-{}", index + 1), message(text, user));
+    }
+    scroller.end_marker("End of Conversation")
+}
+
 pub(super) fn examples() -> View {
     Rows::new(include_str!("../viewer-message-scroller-rows.json"))
+        .sample("opening-position", opening_position())
+        .sample("load-history", load_history())
         .sample("commands", commands())
         .sample("visibility", visibility())
         .sample("scrollable", scrollable())
@@ -136,16 +186,18 @@ fn shared_message_scroller_compositions_mount_all_turns() {
     let count = |slot| {
         tree.nodes()
             .filter(|node| {
-                tree.presentation::<ElementAttributes>(node.id)
-                    .is_some_and(|attrs| {
-                        attrs
-                            .0
-                            .iter()
-                            .any(|(key, value)| *key == "data-slot" && value == slot)
-                    })
+                !tree.is_hidden_at_viewport(node.id, 840.)
+                    && tree
+                        .presentation::<ElementAttributes>(node.id)
+                        .is_some_and(|attrs| {
+                            attrs
+                                .0
+                                .iter()
+                                .any(|(key, value)| *key == "data-slot" && value == slot)
+                        })
             })
             .count()
     };
-    assert_eq!(count("message-scroller-viewport"), 3);
-    assert_eq!(count("message"), 28);
+    assert_eq!(count("message-scroller-viewport"), 5);
+    assert_eq!(count("message"), 37);
 }

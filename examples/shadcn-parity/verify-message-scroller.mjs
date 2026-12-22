@@ -24,7 +24,15 @@ const outlineLabels = [
   'What actions are open?',
   'Give me the follow-up checklist.',
 ].map(trimLabel);
-const titles = {commands: 'Commands', visibility: 'Transcript Outline', scrollable: 'Scroll Status'};
+const titles = {
+  'opening-position': 'Opening Position',
+  'load-history': 'Load History',
+  commands: 'Commands',
+  visibility: 'Transcript Outline',
+  scrollable: 'Scroll Status',
+};
+const positionLabels = ['start', 'end', 'last-anchor'];
+const historyIds = Array.from({length: 10}, (_, index) => `${index % 2 === 0 ? 'user' : 'assistant'}-${index + 1}`);
 const statuses = {
   top: 'You are at the top. You can only scroll down.',
   middle: 'You can scroll both ways.',
@@ -39,7 +47,11 @@ function domState(row, reference) {
     const root = document.querySelector(${JSON.stringify(`[data-example="${row}"],.sample-id-${row}`)});
     if (!root) return null;
     const rect = element => element?.getBoundingClientRect().toJSON();
-    const describe = element => ({...rect(element), label: element.getAttribute('aria-label') || element.textContent.trim()});
+    const describe = element => ({
+      ...rect(element), label: element.getAttribute('aria-label') || element.textContent.trim(),
+      selected: element.getAttribute('aria-selected') === 'true',
+      disabled: element.disabled || element.getAttribute('aria-disabled') === 'true',
+    });
     const shown = element => {
       const {width,height} = rect(element);
       return width > 0 && height > 0 && !element.closest('[hidden],[data-starting-style],[data-ending-style]')
@@ -50,18 +62,26 @@ function domState(row, reference) {
     if (!viewport) return null;
     const end = root.querySelector('[data-slot=message-scroller-button]');
     const trigger = find('[data-slot=dropdown-menu-trigger],button[aria-label="Open transcript outline"]');
-    const items = [...viewport.querySelectorAll('[data-slot=message-scroller-item]')];
+    const items = [...viewport.querySelectorAll('[data-slot=message-scroller-item]')].filter(shown);
     const anchors = items.filter(item => item.dataset.scrollAnchor === 'true');
     const indicators = [...(trigger?.querySelectorAll('[data-current]') ?? [])];
     const current = items.find(item => item.dataset.current === 'true')
       ?? anchors[indicators.findIndex(item => item.dataset.current === 'true')];
     const menu = find('[role=menu]', document);
     const outline = find('[data-slot=hover-card-content]', document);
+    const tabs = [...root.querySelectorAll('[role=tab]')].map(describe);
+    const buttons = [...root.querySelectorAll('button')].map(describe);
     return {
-      viewport: {...rect(viewport), offset: viewport.scrollTop, label: viewport.getAttribute('aria-label')},
+      viewport: {...rect(viewport), offset: viewport.scrollTop, maxOffset: viewport.scrollHeight - viewport.clientHeight,
+        label: viewport.getAttribute('aria-label')},
       end: end && {...describe(end), active: end.dataset.active},
       trigger: trigger && describe(trigger), current: current?.dataset.messageId,
       items: items.map(item => ({...rect(item), id:item.dataset.messageId})),
+      tabs,
+      load: buttons.find(part => ['Load History','History Loaded'].includes(part.label)),
+      reset: buttons.find(part => part.label === 'Reset loaded messages'),
+      announcement: [...document.querySelectorAll(${JSON.stringify(reference ? '[data-sonner-toast]' : '[data-slot=message-scroller-notice][role=status]')})].filter(shown)
+        .map(part => part.textContent).join(' '),
       choices: menu ? [...menu.querySelectorAll('[role=menuitem]')].filter(shown).map(describe) : [],
       outline: outline ? [...outline.querySelectorAll('button')].filter(shown).map(describe) : [],
       status: root.querySelector(${JSON.stringify(reference ? '[data-slot=card-footer]' : '[data-slot=message-scroller-status]')})?.textContent,
@@ -86,7 +106,10 @@ function gpuState(row) {
     const end = rowControls.find(part => part.slot === 'message-scroller-button');
     const status = rowControls.find(part => part.slot === 'message-scroller-status');
     const trigger = rowControls.find(part => ['Jump to...', 'Open transcript outline'].includes(part.label));
-    const items = rowControls.filter(part => part.slot === 'message-scroller-item');
+    const ownsItem = id => ${JSON.stringify(row)} === 'load-history'
+      ? ${JSON.stringify(historyIds)}.includes(id)
+      : ${JSON.stringify(row)} === 'opening-position' && id?.startsWith('open-');
+    const items = controls.filter(part => part.slot === 'message-scroller-item' && (inRow(part) || ownsItem(part.id)));
     const layers = JSON.parse(m.debug_anchored_overlays());
     const choices = layers.controls.filter(part => part.layer != null && part.role === 'menuitem')
       .sort((a,b) => a.y-b.y)
@@ -95,10 +118,16 @@ function gpuState(row) {
       ? controls.filter(part => part.kind === 'button' && layers.layers.some(layer => fits(layer,part)))
         .sort((a,b) => a.y-b.y).map(hostRect)
       : [];
+    const buttons = rowControls.filter(part => part.kind === 'button').map(hostRect);
     return {
       viewport: hostRect(viewport), end: end && hostRect(end), trigger: trigger && hostRect(trigger),
       current: items.find(item => item.current === true || item.current === 'true')?.id,
       items: items.map(hostRect), choices, outline,
+      tabs: rowControls.filter(part => part.role === 'tab').map(hostRect),
+      load: buttons.find(part => ['Load History','History Loaded'].includes(part.label)),
+      reset: buttons.find(part => part.label === 'Reset loaded messages'),
+      announcement: rowControls.filter(part => part.slot === 'message-scroller-notice' && part.role === 'status')
+        .map(part => part.label || part.text).join(' '),
       status: status && (status.text || status.label || elements.find(el => el.kind === 'text' && fits(status,el))?.text),
       text: elements.map(part => part.text).join(' '),
     };
@@ -109,22 +138,22 @@ async function verify(cdp, host, dir) {
   const read = expression => evaluate(cdp, expression, {awaitPromise: true});
   if (host === 'reference') await read(`document.documentElement.dir = ${JSON.stringify(dir)}`);
   const state = row => read(host === 'gpu' ? gpuState(row) : domState(row, host === 'reference'));
-  async function until(row, match, label) {
+  async function until(row, match, label, attempts = 60) {
     let current;
-    for (let attempt = 0; attempt < 60; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       current = await state(row);
       if (current && match(current)) return current;
       await delay(50);
     }
-    assert.fail(`${host} ${row} ${label}: ${JSON.stringify(current)}`);
+    assert.fail(`${host} ${dir} ${row} ${label}: ${JSON.stringify(current)}`);
   }
   const mouse = (type, x, y, extra = {}) => cdp.send('Input.dispatchMouseEvent', {type, x, y, ...extra});
   async function input(rect, action = 'click', deltaY) {
     assert.ok(rect?.width > 0 && rect.height > 0, `${host} missing ${action} target`);
     const x = rect.x + rect.width / 2;
     const y = rect.y + rect.height / 2;
-    await mouse('mouseMoved', x, y);
-    if (action === 'click') {
+    if (action !== 'press') await mouse('mouseMoved', x, y);
+    if (action === 'click' || action === 'press') {
       for (const type of ['mousePressed', 'mouseReleased']) {
         await mouse(type, x, y, {button: 'left', clickCount: 1});
       }
@@ -151,13 +180,116 @@ async function verify(cdp, host, dir) {
     }
   }
 
+  async function verifyOpening(width) {
+    const row = 'opening-position';
+    const tab = (state, label) => state.tabs.find(part => normalize(part.label) === label);
+    const selected = (state, label) => state.tabs.filter(part => active(part.selected)).length === 1
+      && active(tab(state, label)?.selected);
+    const atLastAnchor = state => {
+      const last = state.items.find(item => item.id === 'open-3');
+      return state.viewport.offset > 0 && last && last.y + last.height > state.viewport.y
+        && last.y <= state.viewport.y + 130
+        && last.y + last.height <= state.viewport.y + state.viewport.height + 2;
+    };
+    const opened = await until(row, s => selected(s, 'last-anchor') && atLastAnchor(s), 'opens at the final user turn');
+    const visualOrder = [...opened.tabs].sort((a, b) => a.x - b.x);
+    assert.deepEqual(names(visualOrder), dir === 'rtl' ? [...positionLabels].reverse() : positionLabels,
+      `${host} ${dir} ${width}px tab order`);
+    assert.ok(opened.tabs.every(t => t.width > 0 && t.x >= 0 && t.x + t.width <= width + 1),
+      `${host} ${dir} ${width}px position tabs fit`);
+
+    await input(tab(opened, 'start'));
+    await until(row, s => selected(s, 'start') && s.viewport.offset < 2, 'pointer chooses the transcript start');
+    await key(dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight', dir === 'rtl' ? 37 : 39);
+    await key('Enter', 13);
+    const ended = await until(row, s => {
+      const last = s.items.find(item => item.id === 'open-4');
+      return selected(s, 'end') && s.viewport.offset > 20 && last
+        && last.y + last.height <= s.viewport.y + s.viewport.height + 2;
+    }, 'arrow and Enter choose the transcript end');
+    await input(tab(ended, 'last-anchor'));
+    await until(row, s => {
+      const last = s.items.find(item => item.id === 'open-3');
+      return selected(s, 'last-anchor') && last && Math.abs(last.y - s.viewport.y - 84) <= 2;
+    }, 'places the final user turn 84px below the viewport start');
+  }
+
+  async function verifyHistory(width) {
+    const row = 'load-history';
+    const hasItem = (state, id) => state.items.find(part => part.id === id && part.width > 0 && part.height > 0);
+    const itemIds = state => state.items.map(part => part.id).filter(id => historyIds.includes(id));
+    const intersects = (item, viewport) => item.y < viewport.y + viewport.height
+      && item.y + item.height > viewport.y;
+    const isInitial = state => state.load?.label === 'Load History' && !state.load.disabled && state.reset?.disabled;
+    const atLatest = s => {
+      const last = hasItem(s, 'assistant-10');
+      const ended = host === 'gpu' ? !active(s.end?.active) : s.viewport.offset >= s.viewport.maxOffset - 2;
+      return ended && s.viewport.offset > 20 && last && intersects(last, s.viewport)
+        && last.y + last.height <= s.viewport.y + s.viewport.height + 2;
+    };
+    const controls = await until(row, isInitial, 'enables load and disables reset');
+    if (width === 320 && controls.viewport.offset < 2) await input(controls.viewport, 'wheel', controls.viewport.height * 8);
+    const initial = await until(row, s => isInitial(s) && atLatest(s), 'shows the latest messages');
+    assert.ok(!hasItem(initial, 'user-1'), `${host} earlier rows start hidden`);
+    assert.ok(normalize(initial.text).includes('End of Conversation'), `${host} recent end has its marker`);
+    if (host !== 'gpu') assert.deepEqual(itemIds(initial), historyIds.slice(-5), `${host} initial history slice`);
+    await input(initial.reset);
+    const afterDisabledReset = await state(row);
+    assert.ok(isInitial(afterDisabledReset) && !hasItem(afterDisabledReset, 'user-1'),
+      `${host} disabled reset leaves the recent slice unchanged`);
+    if (host !== 'gpu') assert.deepEqual(itemIds(afterDisabledReset), itemIds(initial));
+
+    await input(afterDisabledReset.viewport, 'wheel', -Math.min(160, afterDisabledReset.viewport.offset / 2));
+    const reading = await until(row, s => s.viewport.offset > 2 && s.viewport.offset < afterDisabledReset.viewport.offset - 10,
+      'moves away from the latest messages');
+    const anchor = [...reading.items].sort((a, b) => a.y - b.y)
+      .find(part => historyIds.includes(part.id) && intersects(part, reading.viewport));
+    assert.ok(anchor, `${host} has an identifiable message at the current reading position`);
+    await input(reading.load);
+    const loaded = await until(row, s => {
+      const retained = hasItem(s, anchor.id);
+      return s.load?.label === 'History Loaded' && s.load.disabled && s.reset?.disabled === false
+        && s.viewport.offset > reading.viewport.offset + 20 && retained
+        && Math.abs((retained.y - s.viewport.y) - (anchor.y - reading.viewport.y)) < 3;
+    }, 'prepends history without moving the message being read');
+    if (host !== 'gpu') assert.deepEqual(itemIds(loaded), historyIds, `${host} all history rows restored`);
+    const announced = await until(row, s => ['History loaded', 'Scroll up to see earlier messages.']
+      .every(text => normalize(s.announcement).includes(text)), 'announces that earlier messages are available');
+    await input(announced.load);
+    const afterDisabledLoad = await state(row);
+    assert.ok(afterDisabledLoad.load.disabled && afterDisabledLoad.load.label === 'History Loaded'
+      && !afterDisabledLoad.reset.disabled && hasItem(afterDisabledLoad, anchor.id),
+      `${host} disabled load leaves the restored history unchanged`);
+    if (host !== 'gpu') assert.deepEqual(itemIds(afterDisabledLoad), itemIds(loaded));
+
+    if (width === 840) {
+      await until(row, s => normalize(s.announcement) === '' && s.load?.disabled && s.reset?.disabled === false,
+        'dismisses the history notice without resetting the restored messages', 120);
+    }
+
+    await input(loaded.viewport);
+    await key('Home', 36);
+    const earlier = await until(row, s => {
+      const first = hasItem(s, 'user-1');
+      return s.viewport.offset < 2 && first && intersects(first, s.viewport);
+    }, 'keyboard can read the earliest loaded turn');
+    await input(earlier.viewport, 'wheel', earlier.viewport.height * 8);
+    const latest = await until(row, atLatest, 'returns to the latest messages before resetting');
+    await input(latest.reset);
+    const reset = await until(row, s => isInitial(s) && !hasItem(s, 'user-1') && s.viewport.offset < 2
+      && hasItem(s, 'assistant-6'), 'resets the recent slice to its start');
+    if (host !== 'gpu') {
+      assert.deepEqual(itemIds(reset), historyIds.slice(-5), `${host} reset restores the exact recent slice`);
+    }
+  }
+
   assert.equal(await read('document.documentElement.dataset.component'), 'message-scroller');
   await size(840);
   // Keep the command menu outside the transform. The target row is
   // measured in visual coordinates while the native scrollTop is local.
   const scaled = host === 'dom' && dir === 'rtl';
   if (scaled) {
-    await read(`Object.assign(document.querySelector('[data-slot=message-scroller-viewport]').style,
+    await read(`Object.assign(document.querySelector('.sample-id-commands [data-slot=message-scroller-viewport]').style,
       {flex:'0 0 100.25px', transformOrigin:'top center', transform:'scale(0.5)'}); true`);
   }
   const commands = await until('commands', s => s.viewport.offset > 0 && !active(s.end?.active), 'opens at the end');
@@ -205,7 +337,7 @@ async function verify(cdp, host, dir) {
     const current = await state('visibility');
     await input(current.end);
     await until('visibility', s => s.current === 'vis-checklist', 'returns to last turn');
-    await input(current.trigger);
+    await input(current.trigger, 'press');
     await until('visibility', s => s.outline.length === outlineLabels.length, 'press opens outline');
     await key('Tab', 9);
     await key('Enter', 13);
@@ -228,6 +360,9 @@ async function verify(cdp, host, dir) {
   await input(bottom.viewport);
   await key('Home', 36);
   await status('top');
+
+  await verifyOpening(840);
+  await verifyHistory(840);
 
   await size(320);
   if (host !== 'reference') {
@@ -266,6 +401,8 @@ async function verify(cdp, host, dir) {
       host + ' narrow footer keeps the final row visible');
     assert.ok(!active(settled.end?.active), host + ' narrow end stays inactive');
   }
+  await verifyOpening(320);
+  await verifyHistory(320);
 }
 
 try {

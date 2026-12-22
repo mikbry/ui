@@ -51,7 +51,44 @@ pub fn command_menu() -> MenuRecipe {
     recipe.widths[MenuWidth::ExtraLarge as usize] = 256;
     recipe
 }
-/// Place the floating control one spacing unit above the content edge.
-pub fn button_offset(footer: bool) -> f32 {
-    -(16. + if footer { 61. } else { 20. }) / 28.
+
+pub const TAB_LIST: &str = "flex flex-row w-full items-center";
+pub const TAB: &str = "flex flex-col items-center justify-center min-w-0";
+pub const TAB_TEXT: &str = "text-sm font-medium text-center";
+pub const TAB_HEIGHT: u32 = 32;
+pub const TAB_INSET: u32 = 3;
+pub const TRACK: Surface = Surface {
+    fill: Paint::Muted,
+    radius: 16.,
+    stroke: None,
+};
+pub fn tab(selected: bool) -> Surface {
+    Surface {
+        fill: if selected {
+            Paint::Background
+        } else {
+            Paint::ForegroundTint(0.)
+        },
+        radius: 16.,
+        stroke: None,
+    }
 }
+pub const HISTORY_FOOTER: &str = "flex flex-col w-full items-center gap-2 shrink-0";
+pub const NOTICE: &str = "flex flex-col items-center w-full";
+pub const NOTICE_TITLE: &str = "text-sm font-medium";
+pub const NOTICE_DESCRIPTION: &str = "text-xs text-muted-foreground";
+pub const NOTICE_PADDING: u32 = 12;
+pub const NOTICE_SURFACE: Surface = Surface {
+    fill: Paint::Background,
+    radius: 16.,
+    stroke: Some((Paint::Border, 1.)),
+};
+pub const NOTICE_OFFSET: f32 = -2.;
+pub const HISTORY_CONTROLS_HEIGHT: u32 = 56;
+
+/// Place the floating control one spacing unit above the content edge.
+pub fn button_offset(footer_content_height: Option<u32>) -> f32 {
+    let bottom = footer_content_height.map_or(PADDING, |height| 2 * PADDING + RULE_HEIGHT + height);
+    -((HINT_GAP + bottom) as f32) / 28.
+}
+pub const STATUS_HEIGHT: u32 = 20;

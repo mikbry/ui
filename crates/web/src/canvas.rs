@@ -1178,6 +1178,9 @@ impl CanvasApp {
                     .items
                     .iter()
                     .filter_map(|&node| {
+                        if self.core.tree().get(node)?.resolved.hidden {
+                            return Some((0., 0.));
+                        }
                         let rect = output.layouts.iter().find(|l| l.node == node)?.rect;
                         Some((
                             rect.origin.y - area.rect.origin.y + offset,
@@ -1188,6 +1191,7 @@ impl CanvasApp {
                 let result = projection.observe(
                     self.core.tree_mut(),
                     ScrollSample {
+                        width: area.rect.size.width,
                         offset,
                         viewport,
                         extent,

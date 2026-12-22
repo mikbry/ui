@@ -1,11 +1,15 @@
 //! A transcript composed of ordinary scrollable, text, menu and button elements.
+mod controls;
 use super::{
     hover_card::HoverCardSide,
+    marker::{Marker, MarkerVariant},
     scroll_projection::{ScrollProjection, ScrollResult, ScrollWake},
     Button, ButtonIconPosition, ButtonSize, Component, DropdownMenu, HoverCard, LowerToTree,
     LoweringRegistry, MenuEntry, MenuWidth, View,
 };
-use crate::headless::message_scroller::{self, Align, Item, MessageScroller as Model, Position};
+use crate::headless::message_scroller::{
+    self, Align, History, Item, MessageScroller as Model, Position,
+};
 use mikui_runtime::{
     tree::Retired,
     view_geometry::{CenterInline, EdgeOverlay, ElementAttributes, Frameless, ViewGeometry},
@@ -20,6 +24,16 @@ struct Row {
     child: Box<dyn Component>,
 }
 type Status = fn(bool, bool) -> &'static str;
+#[derive(Clone, Copy)]
+enum Footer {
+    Status(Status),
+    PositionTabs(Position),
+    History(usize),
+}
+struct Header {
+    links: Vec<(NodeId, NodeId)>,
+    reset: Option<NodeId>,
+}
 enum Navigation {
     Commands,
     Outline,
@@ -34,7 +48,10 @@ pub struct MessageScroller {
     position: Position,
     margin: f32,
     nav: Option<Navigation>,
-    status: Option<Status>,
+    footer: Option<Footer>,
+    history_hint: Option<String>,
+    history_notice: Option<(String, String)>,
+    end_marker: Option<String>,
     rows: Vec<Row>,
     retired: Retired,
 }
@@ -63,7 +80,32 @@ impl MessageScroller {
         self
     }
     pub fn scroll_status(mut self, status: Status) -> Self {
-        self.status = Some(status);
+        self.footer = Some(Footer::Status(status));
+        self
+    }
+    /// Select a saved opening preference independently of the initial scroll offset.
+    pub fn position_tabs(mut self, selection: Position) -> Self {
+        self.footer = Some(Footer::PositionTabs(selection));
+        self
+    }
+    pub fn history(mut self, initial_count: usize) -> Self {
+        self.footer = Some(Footer::History(initial_count));
+        self
+    }
+    pub fn history_hint(mut self, hint: impl Into<String>) -> Self {
+        self.history_hint = Some(hint.into());
+        self
+    }
+    pub fn history_notice(
+        mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        self.history_notice = Some((title.into(), description.into()));
+        self
+    }
+    pub fn end_marker(mut self, label: impl Into<String>) -> Self {
+        self.end_marker = Some(label.into());
         self
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
@@ -118,26 +160,53 @@ fn short_label(text: &str) -> String {
     }
 }
 
-fn glyph(arrow: bool) -> mikui_vector::Document {
+enum Glyph {
+    Down,
+    Outline,
+    Reset,
+}
+fn glyph(glyph: Glyph) -> mikui_vector::Document {
     use mikui_vector::{
         Affine2, Bounds, Document, FillRule, Paint,
-        PathCommand::{LineTo, MoveTo},
+        PathCommand::{LineTo, MoveTo, QuadTo},
         Shape, Stroke, Vec2, VectorPath, ViewBox,
     };
     let p = |x, y: f32| Vec2::new(x, -y);
-    let commands = if arrow {
-        vec![
+    let commands = match glyph {
+        Glyph::Down => vec![
             MoveTo(p(12., 5.)),
             LineTo(p(12., 19.)),
             MoveTo(p(5., 12.)),
             LineTo(p(12., 19.)),
             LineTo(p(19., 12.)),
-        ]
-    } else {
-        [3., 9., 15., 21.]
+        ],
+        Glyph::Reset => vec![
+            MoveTo(p(21., 10.)),
+            LineTo(p(18.5, 6.)),
+            QuadTo {
+                control: p(16., 3.),
+                to: p(12., 3.),
+            },
+            QuadTo {
+                control: p(3., 3.),
+                to: p(3., 12.),
+            },
+            QuadTo {
+                control: p(3., 21.),
+                to: p(12., 21.),
+            },
+            QuadTo {
+                control: p(19., 21.),
+                to: p(21., 14.),
+            },
+            MoveTo(p(21., 4.)),
+            LineTo(p(21., 10.)),
+            LineTo(p(15., 10.)),
+        ],
+        Glyph::Outline => [3., 9., 15., 21.]
             .into_iter()
             .flat_map(|y| [MoveTo(p(2., y)), LineTo(p(22., y))])
-            .collect()
+            .collect(),
     };
     let path = VectorPath {
         commands,
@@ -171,7 +240,7 @@ impl MessageScroller {
         registry: &LoweringRegistry,
         model: &Rc<RefCell<Model>>,
         wake: &ScrollWake,
-    ) -> Result<Vec<(NodeId, NodeId)>, ClassParseError> {
+    ) -> Result<Header, ClassParseError> {
         let mut entries_by_turn = Vec::new();
         let header = tree.push_view(parent, recipe::HEADER)?;
         part(tree, header, "card-header");
@@ -229,7 +298,7 @@ impl MessageScroller {
                 let trigger = Button::new("")
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Icon)
-                    .icon(ButtonIconPosition::Start, glyph(false))
+                    .icon(ButtonIconPosition::Start, glyph(Glyph::Outline))
                     .accessible_name("Open transcript outline")
                     .on_press(|| {});
                 let mut preview = HoverCard::with_trigger(trigger)
@@ -260,7 +329,15 @@ impl MessageScroller {
         }
         let line = rule(tree, parent, recipe::RULE_HEIGHT)?;
         tree.set_presentation(line, recipe::RULE);
-        Ok(entries_by_turn)
+        let reset = if matches!(self.footer, Some(Footer::History(_))) {
+            Some(controls::reset_button(tree, header, registry)?)
+        } else {
+            None
+        };
+        Ok(Header {
+            links: entries_by_turn,
+            reset,
+        })
     }
 }
 
@@ -296,14 +373,24 @@ impl LowerToTree for MessageScroller {
                 ..Default::default()
             },
         );
-        let host = tree.push_view(root, recipe::COLUMN)?;
+        let feedback_host =
+            if matches!(self.footer, Some(Footer::History(_))) && self.history_notice.is_some() {
+                tree.push_view(root, recipe::COLUMN)?
+            } else {
+                root
+            };
+        let host = tree.push_view(feedback_host, recipe::COLUMN)?;
         tree.set_presentation(
             host,
             EdgeOverlay {
                 inline_end: false,
                 block_start: false,
                 inset: 0.,
-                outside: recipe::button_offset(self.status.is_some()),
+                outside: recipe::button_offset(self.footer.map(|footer| match footer {
+                    Footer::Status(_) => recipe::STATUS_HEIGHT,
+                    Footer::PositionTabs(_) => recipe::TAB_HEIGHT,
+                    Footer::History(_) => recipe::HISTORY_CONTROLS_HEIGHT,
+                })),
             },
         );
         let card = tree.push_view(host, recipe::COLUMN)?;
@@ -322,7 +409,11 @@ impl LowerToTree for MessageScroller {
         model.set_content_padding(recipe::PADDING as f32, recipe::PADDING as f32);
         let model = Rc::new(RefCell::new(model));
         let wake = ScrollWake::default();
-        let links = self.header(tree, card, registry, &model, &wake)?;
+        let controller = controls::Controller {
+            model: model.clone(),
+            wake: wake.clone(),
+        };
+        let Header { links, reset } = self.header(tree, card, registry, &model, &wake)?;
         let viewport = tree.push_scroll_area(card, recipe::VIEWPORT)?;
         tree.set_presentation(viewport, Frameless);
         tree.set_presentation(viewport, message_scroller::viewport_semantics());
@@ -348,7 +439,7 @@ impl LowerToTree for MessageScroller {
             content,
             ViewGeometry {
                 padding: Some(recipe::PADDING),
-                gap: Some(recipe::gap(self.status.is_some())),
+                gap: Some(recipe::gap(matches!(self.footer, Some(Footer::Status(_))))),
                 ..Default::default()
             },
         );
@@ -375,9 +466,17 @@ impl LowerToTree for MessageScroller {
                 height: 0.,
             });
         }
+        if let Some(label) = self.end_marker.take() {
+            let wrapper = tree.push_view(content, recipe::ITEM)?;
+            part(tree, wrapper, "message-scroller-item");
+            Marker::new(label)
+                .inline()
+                .variant(MarkerVariant::Separator)
+                .lower_to_tree(tree, wrapper, registry)?;
+        }
         let mut outputs = items.clone();
         outputs.extend(links.iter().flat_map(|&(wrapper, link)| [wrapper, link]));
-        let status = if let Some(format) = self.status {
+        let status = if let Some(Footer::Status(format)) = self.footer {
             let line = rule(tree, card, recipe::RULE_HEIGHT)?;
             tree.set_presentation(line, recipe::RULE);
             let footer = tree.push_view(card, recipe::ITEM)?;
@@ -407,6 +506,37 @@ impl LowerToTree for MessageScroller {
             );
             outputs.push(text);
             Some((text, format))
+        } else if let Some(footer_type) = self.footer {
+            let line = rule(tree, card, recipe::RULE_HEIGHT)?;
+            tree.set_presentation(line, recipe::RULE);
+            let footer = tree.push_view(card, recipe::HISTORY_FOOTER)?;
+            tree.set_presentation(
+                footer,
+                ViewGeometry {
+                    padding: Some(recipe::PADDING),
+                    ..Default::default()
+                },
+            );
+            if let Footer::History(initial) = footer_type {
+                let notice = self
+                    .history_notice
+                    .take()
+                    .map(|(title, description)| {
+                        controls::notice(tree, feedback_host, title, description)
+                    })
+                    .transpose()?;
+                controls::HistoryControls {
+                    history: History::new(items.len(), initial),
+                    reset: reset.expect("history includes reset"),
+                    notice,
+                    hint: self.history_hint.take(),
+                }
+                .mount(tree, root, footer, &items, controller, registry)?;
+            } else if let Footer::PositionTabs(selection) = footer_type {
+                controller.model.borrow_mut().set_opening_choice(selection);
+                controls::position_tabs(tree, footer, controller)?;
+            }
+            None
         } else {
             rule(tree, card, recipe::PADDING)?;
             None
@@ -415,7 +545,7 @@ impl LowerToTree for MessageScroller {
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::IconSm)
             .rounded(true)
-            .icon(ButtonIconPosition::Start, glyph(true))
+            .icon(ButtonIconPosition::Start, glyph(Glyph::Down))
             .accessible_name("Scroll to end")
             .on_press({
                 let model = model.clone();
@@ -449,8 +579,17 @@ impl LowerToTree for MessageScroller {
                         row.height = height;
                     }
                     let mut model = model.borrow_mut();
-                    let target =
-                        model.observe(sample.offset, sample.viewport, sample.extent, &rows);
+                    let start = nodes
+                        .iter()
+                        .take_while(|&&id| tree.get(id).is_some_and(|node| node.resolved.hidden))
+                        .count();
+                    let target = model.observe_with_width(
+                        sample.offset,
+                        sample.viewport,
+                        sample.extent,
+                        sample.width,
+                        &rows[start..],
+                    );
                     let (up, down) = model.scrollable();
                     let mut changed = false;
                     if let Some((id, format)) = status {
@@ -537,6 +676,7 @@ mod tests {
             let result = projection.observe(
                 tree,
                 ScrollSample {
+                    width: 320.,
                     offset,
                     viewport: 200.,
                     extent: 500.,

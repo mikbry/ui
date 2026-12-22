@@ -63,10 +63,23 @@ impl Output {
         match &node.kind {
             NodeKind::Text(text) => self.el.set_text_content(Some(&text.content)),
             NodeKind::Button(button) => {
+                // A plain label may change without replacing an icon or shortcut.
+                if self.el.child_element_count() == 0
+                    && self.el.text_content().as_deref() != Some(&button.label)
+                {
+                    self.el.set_text_content(Some(&button.label));
+                    if let Some(name) = mikui_runtime::tree_access_semantics(tree, node).name {
+                        self.el.set_attribute("aria-label", &name)?;
+                    } else {
+                        self.el.remove_attribute("aria-label")?;
+                    }
+                }
                 if button.disabled {
                     self.el.set_attribute("disabled", "")?;
+                    self.el.set_attribute("aria-disabled", "true")?;
                 } else {
                     self.el.remove_attribute("disabled")?;
+                    self.el.remove_attribute("aria-disabled")?;
                 }
             }
             NodeKind::Table(_) => {

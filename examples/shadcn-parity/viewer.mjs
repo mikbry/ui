@@ -9,8 +9,6 @@ export const pendingExamples = {
     { id: 'group-chat', label: 'Group Chat' },
     { id: 'previous-context', label: 'Keeping Context Visible' },
     { id: 'streaming', label: 'Following the Live Edge' },
-    { id: 'opening-position', label: 'Opening Saved Threads' },
-    { id: 'load-history', label: 'Loading Earlier Messages' },
     { id: 'animation', label: 'Animating New Messages' },
   ],
 };

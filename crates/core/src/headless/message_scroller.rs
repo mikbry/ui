@@ -23,6 +23,7 @@ pub(crate) fn status_semantics(text: &str) -> AccessSemantics {
 
 const EDGE_THRESHOLD: f32 = 8.0;
 const PREVIOUS_ITEM_PEEK: f32 = 64.0;
+const OPENING_ANCHOR_MARGIN: f32 = 64.0;
 const POSITION_EPSILON: f32 = 0.5;
 
 /// Where a transcript opens once rows have been measured.
@@ -33,6 +34,63 @@ pub enum Position {
     End,
     /// Show the last anchored turn, or the end when the turn already fits.
     LastAnchor,
+}
+
+impl Position {
+    pub(crate) const OPTIONS: [(Self, &str); 3] = [
+        (Self::Start, "start"),
+        (Self::End, "end"),
+        (Self::LastAnchor, "last-anchor"),
+    ];
+}
+
+/// A trailing window into a fixed transcript, with load-all and reset controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct History {
+    total: usize,
+    initial: usize,
+    visible: usize,
+}
+
+impl History {
+    pub fn new(total: usize, initial_count: usize) -> Self {
+        let initial = initial_count.min(total);
+        Self {
+            total,
+            initial,
+            visible: initial,
+        }
+    }
+
+    pub fn visible_count(&self) -> usize {
+        self.visible
+    }
+
+    /// Indices of the newest visible rows, in transcript order.
+    pub fn visible_range(&self) -> std::ops::Range<usize> {
+        self.total - self.visible..self.total
+    }
+
+    pub fn can_load_older(&self) -> bool {
+        self.visible < self.total
+    }
+
+    pub fn can_reset(&self) -> bool {
+        self.visible > self.initial
+    }
+
+    /// Reveal all earlier rows and report whether the visible window changed.
+    pub fn load_older(&mut self) -> bool {
+        let changed = self.can_load_older();
+        self.visible = self.total;
+        changed
+    }
+
+    pub fn reset(&mut self) -> bool {
+        let changed = self.can_reset();
+        self.visible = self.initial;
+        changed
+    }
 }
 
 /// Alignment of the requested row in the viewport.
@@ -76,6 +134,7 @@ enum Command {
     Start,
     End,
     Message(String, Align),
+    Opening(Position),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -111,6 +170,7 @@ struct Reader {
 struct Metrics {
     viewport: f32,
     extent: f32,
+    width: Option<f32>,
 }
 
 impl Metrics {
@@ -126,13 +186,15 @@ impl Metrics {
 /// Scroll commands, visible row IDs and reading position for one transcript.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessageScroller {
-    opening: Option<Position>,
+    opening: Position,
+    initial_position: Option<Position>,
     pending: Option<Command>,
     mode: Mode,
     rows: Vec<Row>,
     reader: Option<Reader>,
     last_offset: Option<f32>,
     last_viewport: f32,
+    last_width: Option<f32>,
     margin: f32,
     previous_item_peek: f32,
     edge_threshold: f32,
@@ -155,13 +217,15 @@ impl Default for MessageScroller {
 impl MessageScroller {
     pub fn new(position: Position) -> Self {
         Self {
-            opening: Some(position),
+            opening: position,
+            initial_position: Some(position),
             pending: None,
             mode: Mode::Free,
             rows: Vec::new(),
             reader: None,
             last_offset: None,
             last_viewport: 0.,
+            last_width: None,
             margin: 0.0,
             previous_item_peek: PREVIOUS_ITEM_PEEK,
             edge_threshold: EDGE_THRESHOLD,
@@ -251,8 +315,48 @@ impl MessageScroller {
         self.command(Command::End);
     }
 
+    /// A saved selection can differ from the live viewport on first mount.
+    pub(crate) fn set_opening_choice(&mut self, position: Position) {
+        self.opening = position;
+    }
+
+    pub(crate) fn opening_key(&mut self, key: &str, rtl: bool) -> bool {
+        use super::{traits::KeyboardInteractable, Tabs};
+        let key = match (key, rtl) {
+            ("ArrowLeft", true) => "ArrowRight",
+            ("ArrowRight", true) => "ArrowLeft",
+            ("ArrowRight" | "ArrowLeft" | "Home" | "End", _) => key,
+            _ => return false,
+        };
+        let current = Position::OPTIONS
+            .iter()
+            .position(|&(p, _)| p == self.opening)
+            .unwrap();
+        let mut tabs = Tabs::builder()
+            .tab_count(Position::OPTIONS.len())
+            .selected(current)
+            .build();
+        tabs.handle_key_down(key);
+        self.select_opening_position(Position::OPTIONS[tabs.selected()].0);
+        true
+    }
+
+    /// The current selection for an opening-position control.
+    pub fn opening_position(&self) -> Position {
+        self.opening
+    }
+
+    /// Reopen the current transcript at the selected position, even when the
+    /// same option was already selected. Selecting `LastAnchor` explicitly
+    /// jumps to that row with a 64-pixel margin rather than using the short-turn
+    /// fallback for a transcript's initial opening.
+    pub fn select_opening_position(&mut self, position: Position) {
+        self.opening = position;
+        self.command(Command::Opening(position));
+    }
+
     fn command(&mut self, command: Command) {
-        self.opening = None;
+        self.initial_position = None;
         self.pending = Some(command);
     }
 
@@ -268,12 +372,44 @@ impl MessageScroller {
         extent: f32,
         items: &[Item],
     ) -> Option<f32> {
+        self.observe_geometry(offset, viewport, extent, None, items)
+    }
+
+    /// Observe a measured viewport including its width. This keeps the live
+    /// edge in view when existing rows reflow after a width-only resize.
+    /// A nonpositive or nonfinite width is treated as unknown.
+    pub fn observe_with_width(
+        &mut self,
+        offset: f32,
+        viewport: f32,
+        extent: f32,
+        width: f32,
+        items: &[Item],
+    ) -> Option<f32> {
+        self.observe_geometry(
+            offset,
+            viewport,
+            extent,
+            (width.is_finite() && width > 0.0).then_some(width),
+            items,
+        )
+    }
+
+    fn observe_geometry(
+        &mut self,
+        offset: f32,
+        viewport: f32,
+        extent: f32,
+        width: Option<f32>,
+        items: &[Item],
+    ) -> Option<f32> {
         if !offset.is_finite() || !viewport.is_finite() || viewport <= 0.0 || !extent.is_finite() {
             return None;
         }
         let metrics = Metrics {
             viewport,
             extent: extent.max(0.0),
+            width,
         };
         let at = metrics.clamp(offset, self.spacer);
         let desired = self.reconcile(at, metrics, items);
@@ -283,6 +419,7 @@ impl MessageScroller {
             at
         };
         self.last_viewport = viewport;
+        self.last_width = width;
         self.last_offset = Some(desired);
         self.remember_rows(items);
         self.publish(desired, metrics, items);
@@ -306,32 +443,12 @@ impl MessageScroller {
     }
 
     fn reconcile(&mut self, offset: f32, metrics: Metrics, items: &[Item]) -> f32 {
-        if let Some(command) = &self.pending {
-            let target = match command {
-                Command::Start => Some((0.0, false)),
-                Command::End => Some((metrics.end(0.0), true)),
-                Command::Message(id, align) => find(items, id).map(|item| {
-                    (
-                        self.offset_for(item, *align, offset, metrics.viewport, self.margin),
-                        false,
-                    )
-                }),
-            };
-            if let Some((target, follow)) = target {
-                let spacer = matches!(command, Command::Message(_, _));
-                self.pending = None;
-                self.mode = if follow && self.auto_scroll {
-                    Mode::Following
-                } else {
-                    Mode::Free
-                };
-                return self.place(target, metrics, spacer);
-            }
-            return offset;
+        if self.pending.is_some() {
+            return self.apply_command(offset, metrics, items).unwrap_or(offset);
         }
         if !items.is_empty() {
-            if let Some(opening) = self.opening.take() {
-                return self.open(opening, metrics, items);
+            if let Some(position) = self.initial_position.take() {
+                return self.open(position, metrics, items);
             }
         }
         if let Some(restore) = self.prepend_offset(items) {
@@ -376,10 +493,15 @@ impl MessageScroller {
         // An edge caption can wrap after reaching the end. Preserve that
         // edge during viewport reflow, without following newly appended
         // content or overriding a move away from the edge.
-        let resized_at_end = !moved
+        let resized = changed(self.last_viewport, metrics.viewport)
+            || self
+                .last_width
+                .zip(metrics.width)
+                .is_some_and(|(last, width)| changed(last, width));
+        let resized_at_end = resized
+            && !moved
             && self.scrollable == (true, false)
             && self.spacer == 0.
-            && changed(self.last_viewport, metrics.viewport)
             && self.same_ids(items);
         if self.mode == Mode::Following || resized_at_end {
             return self.place(metrics.end(0.0), metrics, false);
@@ -394,13 +516,52 @@ impl MessageScroller {
         metrics.clamp(offset, self.spacer)
     }
 
+    fn apply_command(&mut self, offset: f32, metrics: Metrics, items: &[Item]) -> Option<f32> {
+        let command = self.pending.as_ref()?;
+        if matches!(command, Command::Opening(_)) && items.is_empty() {
+            return None;
+        }
+        let (target, follow, reserve_tail) = match command {
+            Command::Start | Command::Opening(Position::Start) => (0.0, false, false),
+            Command::End | Command::Opening(Position::End) => (metrics.end(0.0), true, false),
+            Command::Message(id, align) => {
+                let item = find(items, id)?;
+                (
+                    self.offset_for(item, *align, offset, metrics.viewport, self.margin),
+                    false,
+                    true,
+                )
+            }
+            Command::Opening(Position::LastAnchor) => {
+                if let Some(anchor) = last_anchor(items) {
+                    (
+                        self.offset_for(
+                            anchor,
+                            Align::Start,
+                            offset,
+                            metrics.viewport,
+                            OPENING_ANCHOR_MARGIN,
+                        ),
+                        false,
+                        true,
+                    )
+                } else {
+                    (metrics.end(0.0), true, false)
+                }
+            }
+        };
+        self.pending = None;
+        self.mode = if follow && self.auto_scroll {
+            Mode::Following
+        } else {
+            Mode::Free
+        };
+        Some(self.place(target, metrics, reserve_tail))
+    }
+
     fn open(&mut self, position: Position, metrics: Metrics, items: &[Item]) -> f32 {
         if position == Position::LastAnchor {
-            if let Some(anchor) = items
-                .iter()
-                .rev()
-                .find(|item| item.anchor && item.addressable())
-            {
+            if let Some(anchor) = last_anchor(items) {
                 if metrics.extent - anchor.top > metrics.viewport {
                     return self.hold(anchor, metrics);
                 }
@@ -593,6 +754,13 @@ impl MessageScroller {
     }
 }
 
+fn last_anchor(items: &[Item]) -> Option<&Item> {
+    items
+        .iter()
+        .rev()
+        .find(|item| item.anchor && item.addressable())
+}
+
 fn find<'a>(items: &'a [Item], id: &str) -> Option<&'a Item> {
     items
         .iter()
@@ -622,6 +790,90 @@ mod tests {
             height,
             anchor,
         }
+    }
+
+    #[test]
+    fn history_loads_the_remaining_prefix_and_resets_to_the_initial_suffix() {
+        let mut history = History::new(10, 5);
+        assert_eq!(history.visible_count(), 5);
+        assert_eq!(history.visible_range(), 5..10);
+        assert!(history.can_load_older());
+        assert!(!history.can_reset());
+        assert!(!history.reset());
+        assert!(history.load_older());
+        assert_eq!(history.visible_count(), 10);
+        assert_eq!(history.visible_range(), 0..10);
+        assert!(!history.can_load_older());
+        assert!(history.can_reset());
+        assert!(!history.load_older());
+        assert!(history.reset());
+        assert_eq!(history.visible_range(), 5..10);
+        assert!(history.can_load_older());
+        assert!(!history.can_reset());
+    }
+
+    #[test]
+    fn history_bounds_the_initial_window_to_short_or_empty_transcripts() {
+        for total in [0, 3] {
+            let mut history = History::new(total, usize::MAX);
+            assert_eq!(history.visible_count(), total);
+            assert_eq!(history.visible_range(), 0..total);
+            assert!(!history.can_load_older());
+            assert!(!history.can_reset());
+            assert!(!history.load_older());
+            assert!(!history.reset());
+        }
+        let mut history = History::new(3, 0);
+        assert_eq!(history.visible_range(), 3..3);
+        assert!(history.load_older());
+        assert!(history.reset());
+        assert_eq!(history.visible_range(), 3..3);
+    }
+
+    #[test]
+    fn opening_preference_is_independent_of_initial_scroll_and_respects_direction() {
+        let rows = [item("first", 0., 200., true), item("last", 250., 50., true)];
+        let mut model = MessageScroller::new(Position::End);
+        model.set_opening_choice(Position::LastAnchor);
+        assert_eq!(model.observe(0., 100., 300., &rows), Some(200.));
+        assert_eq!(model.opening_position(), Position::LastAnchor);
+        assert!(model.opening_key("ArrowLeft", true));
+        assert_eq!(model.opening_position(), Position::Start);
+        assert_eq!(model.observe(200., 100., 300., &rows), Some(0.));
+        assert!(!model.opening_key("ArrowUp", false));
+        assert!(model.opening_key("ArrowLeft", false));
+        assert_eq!(model.observe(0., 100., 300., &rows), Some(186.));
+    }
+
+    #[test]
+    fn selecting_last_anchor_is_an_explicit_jump_with_its_own_margin() {
+        let rows = [item("first", 0., 200., true), item("last", 250., 50., true)];
+        let mut model = MessageScroller::new(Position::End);
+        model.set_content_padding(16., 0.);
+        model.set_scroll_margin(12.);
+        model.set_previous_item_peek(24.);
+        model.select_opening_position(Position::LastAnchor);
+        assert_eq!(model.opening_position(), Position::LastAnchor);
+        assert_eq!(model.observe(0., 100., 0., &[]), None);
+        assert_eq!(model.observe(0., 100., 300., &rows), Some(170.));
+        assert_eq!(model.observe(170., 100., 300., &rows), None);
+        assert_eq!(model.observe(120., 100., 300., &rows), None);
+        model.select_opening_position(Position::LastAnchor);
+        assert_eq!(model.observe(120., 100., 300., &rows), Some(170.));
+        model.select_opening_position(Position::Start);
+        assert_eq!(model.opening_position(), Position::Start);
+        assert_eq!(model.observe(170., 100., 300., &rows), Some(0.));
+        model.select_opening_position(Position::End);
+        assert_eq!(model.opening_position(), Position::End);
+        assert_eq!(model.observe(0., 100., 300., &rows), Some(200.));
+    }
+
+    #[test]
+    fn selected_last_anchor_falls_back_to_end_without_an_anchor() {
+        let mut model = MessageScroller::new(Position::Start);
+        model.select_opening_position(Position::LastAnchor);
+        let rows = [item("first", 0., 300., false)];
+        assert_eq!(model.observe(0., 100., 300., &rows), Some(200.));
     }
 
     #[test]
@@ -751,6 +1003,46 @@ mod tests {
         assert_eq!(combined.scrollable(), (true, true));
         let rows = [first, item("reply", 500., 50., false)];
         assert_eq!(model.observe(300., 180., 550., &rows), None);
+        assert_eq!(model.scrollable(), (true, true));
+    }
+
+    #[test]
+    fn width_only_reflow_preserves_the_end_but_an_append_does_not() {
+        let original = [item("first", 0., 500., true)];
+        let mut model = MessageScroller::new(Position::End);
+        assert_eq!(
+            model.observe_with_width(0., 200., 500., 384., &original),
+            Some(300.)
+        );
+        let wrapped = [item("first", 0., 550., true)];
+        let appended = [
+            item("first", 0., 500., true),
+            item("reply", 500., 50., false),
+        ];
+        let mut reflow = model.clone();
+        assert_eq!(
+            reflow.observe_with_width(300., 200., 550., 320., &wrapped),
+            Some(350.)
+        );
+        assert_eq!(reflow.scrollable(), (true, false));
+        // The resize preserves the edge once, without starting follow-output.
+        let grown = [item("first", 0., 600., true)];
+        assert_eq!(
+            reflow.observe_with_width(350., 200., 600., 320., &grown),
+            None
+        );
+        assert_eq!(reflow.scrollable(), (true, true));
+
+        let mut moved = model.clone();
+        assert_eq!(
+            moved.observe_with_width(240., 200., 550., 320., &wrapped),
+            None
+        );
+        assert_eq!(moved.scrollable(), (true, true));
+        assert_eq!(
+            model.observe_with_width(300., 200., 550., 320., &appended),
+            None
+        );
         assert_eq!(model.scrollable(), (true, true));
     }
 
