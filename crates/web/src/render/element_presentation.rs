@@ -12,12 +12,12 @@ pub(super) fn paint(value: Paint) -> String {
     match value {
         Paint::Primary=>"var(--primary)".into(),
         Paint::PrimaryTone { light, dark, chroma_scale } => {
-            // Custom palettes need not set color-scheme. Compare the two token
-            // lightnesses: (foreground + 1 - background) / 2 rounds to 1 for
-            // light ink on a darker surface. Missing background is neutral.
+            // Compare ink and inverse surface lightness without requiring
+            // color-scheme. The premultiplied mix weights the surface by
+            // its alpha, so transparent black cannot masquerade as dark mode.
             let polarity = "color-mix(in oklab, \
                 oklab(from var(--foreground, currentColor) l 0 0 / 1), \
-                oklab(from var(--background, oklab(0.5 0 0)) calc(1 - l) 0 0 / 1))";
+                oklab(from var(--background, transparent) calc(1 - l) 0 0))";
             // Missing channels are carried over before interpolation: the
             // primary supplies chroma, hue and alpha, the palette chooses L.
             format!(

@@ -371,6 +371,8 @@ async function verify(cdp, host, dir) {
             ['normal', '#fafafa', '#111'],
             ['light', '#fff', '#666'],
             ['dark', '#111', '#999'],
+            ['light', 'rgb(0 0 0 / 5%)', '#111'],
+            ['dark', 'rgb(255 255 255 / 5%)', '#fafafa'],
           ].map(([scheme, surface, ink]) => {
             bubble.style.colorScheme = scheme;
             bubble.style.setProperty('--background', surface);
@@ -383,7 +385,8 @@ async function verify(cdp, host, dir) {
           bubble.style.cssText = original;
         }
       })()`);
-      assert.ok(shades[0] < 100 && shades[1] > 200 && shades[2] > 200 && shades[3] < 100,
+      assert.ok(shades[0] < 100 && shades[1] > 200 && shades[2] > 200 && shades[3] < 100
+        && shades[4] > 200 && shades[5] < 100,
         `${host} custom palettes retain contrast with and without color-scheme: ${shades}`);
     }
     await input(advance(replied));
