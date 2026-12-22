@@ -321,17 +321,20 @@ fn table_checkboxes(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
 
 pub(crate) fn sync_table_selection(tree: &mut AppTree, table: NodeId) {
     let items = table_checkboxes(tree, table);
-    let mut row_states = items
+    let (checked_rows, unchecked_rows) = items
         .iter()
         .filter(|&&id| selection_kind(tree, id) == Some("row"))
         .filter_map(|&id| checkbox_props(tree, id))
         .filter(|props| props["disabled"] != true)
-        .map(|props| props["checked"] == true);
-    let all_checked = row_states.next() == Some(true) && row_states.all(|checked| checked);
+        .fold((false, false), |(any_checked, any_unchecked), props| {
+            let checked = props["checked"] == true;
+            (any_checked || checked, any_unchecked || !checked)
+        });
     for id in items {
         if selection_kind(tree, id) == Some("all") {
             if let Some(mut props) = checkbox_props(tree, id).cloned() {
-                props["checked"] = json!(all_checked);
+                props["checked"] = json!(checked_rows && !unchecked_rows);
+                props["indeterminate"] = json!(checked_rows && unchecked_rows);
                 tree.set_custom_props(id, &props);
             }
         }
@@ -434,6 +437,81 @@ mod tests {
         activate(tree, all);
         assert_eq!(props_of(tree, a)["checked"], false);
         assert_eq!(props_of(tree, b)["checked"], false);
+    }
+
+    #[test]
+    fn retained_table_header_tracks_mixed_checked_and_empty_pages() {
+        use crate::components::{
+            data_table::{TableAction, TableController},
+            DataTableView, TableCell, TableRow, TextField, View, ViewUpdate,
+        };
+
+        let controller = TableController::default();
+        let header = TableRow::new().cell(
+            TableCell::header().child(
+                Checkbox::new()
+                    .id("all")
+                    .indeterminate(true)
+                    .select_all_rows(),
+            ),
+        );
+        let view = DataTableView::new(controller.clone(), TextField::new(""), View::new(), header)
+            .page_size(2);
+        let view = [
+            ("a", true, false),
+            ("b", false, false),
+            ("off", false, true),
+        ]
+        .into_iter()
+        .fold(view, |view, (id, checked, disabled)| {
+            view.row(
+                id,
+                id,
+                TableRow::new().cell(
+                    TableCell::new().child(
+                        Checkbox::new()
+                            .id(id)
+                            .checked(checked)
+                            .disabled(disabled)
+                            .select_table_row(),
+                    ),
+                ),
+            )
+        });
+        let mut app = Mikui::new().child(view);
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let id = |wanted| {
+            tree.nodes()
+                .find_map(|node| {
+                    (checkbox_props(tree, node.id)?["id"] == wanted).then_some(node.id)
+                })
+                .unwrap()
+        };
+        let (all, a, b) = (id("all"), id("a"), id("b"));
+        let state = |tree: &AppTree| {
+            let header = props_of(tree, all);
+            (header["checked"] == true, header["indeterminate"] == true)
+        };
+        assert_eq!(state(tree), (false, true));
+
+        activate(tree, b);
+        assert_eq!(state(tree), (true, false));
+        activate(tree, a);
+        assert_eq!(state(tree), (false, true));
+        activate(tree, b);
+        assert_eq!(state(tree), (false, false));
+        activate(tree, all);
+        assert_eq!(state(tree), (true, false));
+
+        controller.request(TableAction::Next);
+        ViewUpdate::refresh(tree, root).unwrap();
+        assert_eq!(state(tree), (false, false));
+        assert_eq!(props_of(tree, a)["checked"], true);
+        assert_eq!(props_of(tree, b)["checked"], true);
+        controller.request(TableAction::Previous);
+        ViewUpdate::refresh(tree, root).unwrap();
+        assert_eq!(state(tree), (true, false));
     }
 
     #[test]

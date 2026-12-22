@@ -83,6 +83,7 @@ pub fn select(
         trigger_rect.height_end(),
         DEFAULT_OPTION_ROW_HEIGHT_PX,
     )
+    .0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,7 +102,7 @@ pub(crate) fn paint(
     rtl: bool,
     list_top: f32,
     row_height: f32,
-) -> Vec<Rect> {
+) -> (Vec<Rect>, usize) {
     scene.quad(Quad {
         rect: trigger_rect,
         fill: trigger_style.fill,
@@ -198,8 +199,9 @@ pub(crate) fn paint(
         },
     );
 
+    let popup_start = scene.primitives.len();
     if !open || option_labels.is_empty() {
-        return Vec::new();
+        return (Vec::new(), popup_start);
     }
 
     let list_rect = Rect::new(
@@ -314,7 +316,7 @@ pub(crate) fn paint(
         rows.push(row_rect);
     }
 
-    rows
+    (rows, popup_start)
 }
 
 #[cfg(test)]

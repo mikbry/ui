@@ -1,13 +1,13 @@
 //! Single-selection fields with a label, description and optional badge.
 //! Like RadioGroup, the group exposes a single tab stop and wrapping arrow navigation.
 use super::{
-    view_input::{ViewEvent, ViewInput},
+    view_input::{ViewEvent, ViewInput, ViewResponse},
     Badge, BadgeVariant, Component, LowerToTree, LoweringRegistry,
 };
 use crate::headless::{traits::KeyboardInteractable, RadioGroup};
 use mikui_runtime::{
     view_geometry::{ElementAttributes, ViewGeometry},
-    ActionId, AppTree, ClassParseError, NodeId, TextVariant,
+    AppTree, ClassParseError, NodeId, TextVariant,
 };
 use mikui_style::choice::choice;
 use std::rc::Rc;
@@ -32,11 +32,18 @@ struct Item {
     control: NodeId,
     mark: NodeId,
     label: String,
-    action: Option<ActionId>,
+    index: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Items(Vec<Item>);
+#[derive(Clone)]
+struct Change(Rc<dyn Fn(usize)>);
+impl PartialEq for Change {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl RadioCards {
     pub fn new(name: impl Into<String>) -> Self {
@@ -121,17 +128,11 @@ impl LowerToTree for RadioCards {
                 mark,
                 ElementAttributes(vec![("aria-hidden", "true".into())]),
             );
-            let action = self.on_change.clone().and_then(|handler| {
-                tree.register_node_action(control, move |ctx| {
-                    handler(index);
-                    ctx.mark_dirty();
-                })
-            });
             items.push(Item {
                 control,
                 mark,
                 label: format!("{} {}", option.title, option.description),
-                action,
+                index,
             });
         }
         let controls = items.iter().map(|item| item.control).collect::<Vec<_>>();
@@ -145,6 +146,10 @@ impl LowerToTree for RadioCards {
             return Ok(root);
         }
         tree.set_binding(root, Items(items));
+        if let Some(handler) = self.on_change.clone() {
+            tree.set_binding(root, Change(handler));
+            tree.set_binding(root, ViewResponse::default());
+        }
         tree.set_binding(
             root,
             ViewInput {
@@ -217,7 +222,12 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
         ViewEvent::Key(
             id,
             key @ ("ArrowDown" | "ArrowRight" | "ArrowUp" | "ArrowLeft" | "Home" | "End"),
-        ) if Some(id) == binding.focus => model.handle_key_down(key),
+        ) if Some(id) == binding.focus => match key {
+            "Home" | "End" => model.handle_key_down(key),
+            _ => {
+                model.key_from(current, key, tree.direction(root));
+            }
+        },
         ViewEvent::Resize => {}
         _ => return false,
     }
@@ -227,8 +237,12 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
         project(tree, &items.0, binding.focus, false);
         tree.set_binding(root, binding);
         if !matches!(event, ViewEvent::Resize) {
-            if let Some(action) = item.action {
-                tree.fire_action(action);
+            if let (Some(Change(handler)), Some(response)) = (
+                tree.binding::<Change>(root).cloned(),
+                tree.binding::<ViewResponse>(root),
+            ) {
+                let index = item.index;
+                response.notify(move || handler(index));
             }
         }
     }

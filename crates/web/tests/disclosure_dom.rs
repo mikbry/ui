@@ -87,6 +87,59 @@ fn dispatch_click(target: &web_sys::EventTarget) {
 }
 
 #[wasm_bindgen_test]
+fn composed_collapsible_projects_panel_visibility_inside_shadow_root() {
+    use mikui_core::components::{Button, CollapsibleContent, CollapsibleTrigger};
+    use web_sys::{ShadowRootInit, ShadowRootMode};
+
+    let (wrapper, _) = mount(
+        CoreMikui::new().child(Collapsible::composed(
+            View::new()
+                .child(View::new().child(CollapsibleTrigger::new(Button::new("More"))))
+                .child(View::new().child(CollapsibleContent::new().child(Text::new("Details")))),
+        )),
+    );
+    let host = document().create_element("div").unwrap();
+    document().body().unwrap().append_child(&host).unwrap();
+    let shadow = host
+        .attach_shadow(&ShadowRootInit::new(ShadowRootMode::Open))
+        .unwrap();
+    shadow.append_child(&wrapper).unwrap();
+
+    let trigger = wrapper
+        .query_selector("[data-slot=collapsible-trigger]")
+        .unwrap()
+        .unwrap();
+    let panel = wrapper
+        .query_selector("[data-slot=collapsible-content]")
+        .unwrap()
+        .unwrap();
+    let panel_id = panel.id();
+    assert_eq!(
+        trigger.get_attribute("aria-controls").as_deref(),
+        Some(panel_id.as_str())
+    );
+    assert!(document().get_element_by_id(&panel_id).is_none());
+    assert_eq!(computed_display(&panel), "none");
+
+    dispatch_click(&trigger);
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+    assert_ne!(computed_display(&panel), "none");
+    assert_eq!(panel.text_content().as_deref(), Some("Details"));
+
+    dispatch_click(&trigger);
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    assert_eq!(computed_display(&panel), "none");
+    mikui_web::render::dispose_windowed_collections(&wrapper);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn a_closed_collapsible_has_its_content_display_none_and_opens_on_click() {
     let (wrapper, _tree) = mount(
         CoreMikui::new().child(

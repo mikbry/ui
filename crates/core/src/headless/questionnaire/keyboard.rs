@@ -82,7 +82,7 @@ impl Questionnaire {
             return false;
         };
         match key {
-            "Enter" | "Control+Enter" | "Meta+Enter" => true,
+            "Enter" | "Control+Enter" | "Ctrl+Enter" | "Meta+Enter" => true,
             " " | "Space" | "Spacebar" => choice,
             "ArrowLeft" | "ArrowRight" => !editor && (!choice || self.items[item].multiple),
             _ => !editor && self.shortcut_choice(item, key).is_some(),

@@ -16,7 +16,15 @@ pub(super) fn paint(
     let phase = (seconds / Shimmer::DURATION_SECONDS).rem_euclid(1.);
     let phase = if rtl { 1. - phase } else { phase };
     let center = rect.origin.x + phase * (rect.size.width + 2. * spread) - spread;
-    let dark = ctx.theme.tokens.surface.r < ctx.theme.tokens.surface_foreground.r;
+    let dark = super::preformatted::uses_dark_palette(ctx.theme);
+    if ctx.scene.primitives[start..].iter().any(|primitive| {
+        !matches!(
+            primitive,
+            Primitive::PositionedText { .. } | Primitive::Quad(_)
+        )
+    }) {
+        return;
+    }
     let glyphs = ctx.scene.primitives.split_off(start);
     let mut left = rect.origin.x - font_size;
     let end = rect.origin.x + rect.size.width + font_size;

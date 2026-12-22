@@ -276,3 +276,14 @@ pub struct ChoiceField {
 /// Reflect an icon's artwork in an RTL direction scope without changing its layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MirrorInRtl;
+
+/// Shared logical pixel inset and gap for a stack of related sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionSpacing(pub u32);
+
+/// Which edges use the inherited section spacing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionInset {
+    Inline,
+    All,
+}

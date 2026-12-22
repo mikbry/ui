@@ -314,9 +314,17 @@ impl WgpuApp {
     }
 
     pub(super) fn overlay_allows_point(&self, cursor: Point) -> bool {
+        // The legacy modal's own pointer gate already restricted this gesture.
+        if self.has_open_alert_dialog() {
+            return true;
+        }
         let Some(core) = &self.core else { return true };
-        let layers = self.overlay_layers(core.borrow().tree());
+        let core = core.borrow();
+        let tree = core.tree();
+        let layers = self.overlay_layers(tree);
         permits_point(&layers, cursor)
+            || crate::pointer::hit_entry(&self.hit_tests, cursor)
+                .is_some_and(|hit| self.overlay_allows(tree, hit.node))
     }
 
     /// Block a backdrop press, or dismiss an anchored child before forwarding
@@ -326,6 +334,9 @@ impl WgpuApp {
         cursor: Point,
     ) -> std::ops::ControlFlow<bool, bool> {
         use std::ops::ControlFlow::{Break, Continue};
+        if self.has_open_alert_dialog() {
+            return Continue(false);
+        }
         let decision = {
             let Some(core) = &self.core else {
                 return Continue(false);
@@ -369,7 +380,10 @@ impl WgpuApp {
                 }) {
                     return Continue(false);
                 }
-            } else if contains_point(&top, cursor) {
+            } else if contains_point(&top, cursor)
+                || crate::pointer::hit_entry(&self.hit_tests, cursor)
+                    .is_some_and(|hit| overlay::contains(tree, top.panel, hit.node))
+            {
                 return Continue(false);
             }
             press
@@ -912,5 +926,270 @@ mod tests {
         assert!(!app.has_fixed_overlay());
         assert_eq!(app.focused_node(), Some(trigger));
         assert_eq!(closes.get(), 1);
+    }
+
+    #[test]
+    fn native_alert_dialog_above_drawer_owns_tab_and_pointer() {
+        use mikui_core::components::{alert_dialog, drawer::Edge, AlertDialog, AlertDialogSize};
+
+        let core = Mikui::new().child(
+            Drawer::new(Button::new("Open"), "Edit")
+                .side(Edge::Right)
+                .child(
+                    AlertDialog::new("Delete")
+                        .size(AlertDialogSize::Default)
+                        .title("Confirm"),
+                )
+                .close(Button::new("Close drawer")),
+        );
+        let tree = core.tree();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (drawer, _) = overlay::parts(tree, root).unwrap();
+        let trigger = tree.nodes().find(|node| {
+            matches!(&node.kind, mikui_runtime::NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger")
+        }).unwrap().id;
+        let cancel = alert_dialog::cancel_button_id(tree, trigger).unwrap();
+        let action = alert_dialog::action_button_id(tree, trigger).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert!(app.activate_overlay(drawer));
+        let click = |app: &mut WgpuApp, id| {
+            let at = app
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == id)
+                .unwrap()
+                .rect
+                .center();
+            app.handle_mouse_press(at, Instant::now());
+            assert!(app.handle_mouse_release(at));
+        };
+
+        click(&mut app, trigger);
+        app.rebuild_scene_from_tree();
+        assert_eq!(app.focus_order(), [cancel, action]);
+        assert_eq!(app.focused_node(), Some(cancel));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node(), Some(action));
+
+        click(&mut app, cancel);
+        assert!(app.has_fixed_overlay());
+        assert!(!app.has_open_alert_dialog());
+        assert_eq!(app.focused_node(), Some(trigger));
+    }
+
+    #[test]
+    fn native_drawer_supplies_anchors_for_popovers_and_tooltips() {
+        use crate::types::Primitive;
+        use mikui_core::components::{drawer::Edge, Popover, Tooltip};
+
+        let mut recipe = mikui_style::drawer::drawer();
+        recipe.geometry.side_width = 184.0;
+        let core = Mikui::new().child(
+            Drawer::new(Button::new("Drawer"), "Edit")
+                .side(Edge::Right)
+                .recipe(recipe)
+                .child(Tooltip::new("Save a draft").trigger(Button::new("Save").on_press(|| {})))
+                .child(Popover::new("Inspect", "Advanced settings").child(TextField::new("Name")))
+                .close(Button::new("Close drawer")),
+        );
+        let tree = core.tree();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (drawer, drawer_panel) = overlay::parts(tree, root).unwrap();
+        let find = |name| {
+            tree.nodes().find(|node| {
+            matches!(&node.kind, mikui_runtime::NodeKind::Button(props) if props.label == name)
+        }).unwrap().id
+        };
+        let save = find("Save");
+        let inspect = find("Inspect");
+        let parts = mikui_core::components::popover::Parts::for_trigger(tree, inspect).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert!(app.activate_overlay(drawer));
+        if app.focused_node() != Some(save) {
+            assert!(app.focus_node(save));
+        }
+        app.rebuild_scene_from_tree();
+        assert!(app.scene().primitives.iter().any(|primitive| {
+            matches!(primitive, Primitive::Text(text) if text.content == "Save a draft")
+        }));
+
+        assert!(app.activate_popover(inspect));
+        app.rebuild_scene_from_tree();
+        assert!(app.hit_tests.iter().any(|hit| hit.node == parts.body));
+        assert!(app.scene().primitives.iter().any(|primitive| {
+            matches!(primitive, Primitive::Text(text) if text.content == "Advanced settings")
+        }));
+        let editor = app.focused_node().unwrap();
+        let field = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == editor)
+            .unwrap()
+            .rect;
+        let drawer = app
+            .layouts
+            .iter()
+            .find(|layout| layout.node == drawer_panel)
+            .unwrap()
+            .rect;
+        let at = Point::new(field.origin.x + 8.0, field.center().y);
+        assert!(
+            at.x < drawer.origin.x,
+            "fixture hits the floating content outside the drawer"
+        );
+        app.handle_mouse_press(at, Instant::now());
+        app.handle_mouse_release(at);
+        assert!(app.has_fixed_overlay());
+        assert_eq!(app.focused_node(), Some(editor));
+        assert_eq!(app.popovers.top(), Some(parts));
+    }
+
+    #[test]
+    fn native_dialog_content_stays_fixed_when_its_ancestor_scrolls() {
+        use mikui_core::components::{Dialog, ScrollArea, View};
+
+        let core = Mikui::new().child(
+            ScrollArea::new().class("h-32").child(
+                View::new()
+                    .child(Dialog::new("Edit", "Edit profile").child(TextField::new("Name")))
+                    .child(View::new().class("h-72")),
+            ),
+        );
+        let tree = core.tree();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        let trigger = tree
+            .nodes()
+            .find(|node| mikui_core::components::dialog::is_dialog(tree, node.id))
+            .unwrap()
+            .id;
+        let field = tree
+            .nodes()
+            .find(|node| matches!(node.kind, mikui_runtime::NodeKind::TextField(_)))
+            .unwrap()
+            .id;
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let normal_extent = app.scroll_content_lens[&area];
+        assert!(app.open_alert_dialog_if_trigger(trigger));
+        app.rebuild_scene_from_tree();
+        let field_bounds = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == field)
+            .unwrap()
+            .rect;
+
+        app.scroll_offsets.insert(area, 60.0);
+        app.rebuild_scene_from_tree();
+        assert_eq!(app.scroll_offsets[&area], 60.0);
+        assert_eq!(app.scroll_content_lens[&area], normal_extent);
+        assert_eq!(
+            app.hit_tests
+                .iter()
+                .find(|hit| hit.node == field)
+                .unwrap()
+                .rect,
+            field_bounds
+        );
+    }
+
+    #[test]
+    fn native_radio_fields_click_selects_b() {
+        use mikui_core::components::{RadioGroup, RadioItem};
+        let calls = Rc::new(Cell::new(0));
+        let clicked = calls.clone();
+        let core = Mikui::new().child(
+            RadioGroup::fields("Days")
+                .item(RadioItem::new("a", "A"))
+                .item(RadioItem::new("b", "B"))
+                .default_value("a")
+                .on_change(move |v| {
+                    assert_eq!(v, "b");
+                    clicked.set(clicked.get() + 1);
+                }),
+        );
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let b = core.tree().get(root).unwrap().children[1];
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let rect = app.layouts.iter().find(|f| f.node == b).unwrap().rect;
+        let point = Point::new(rect.origin.x + 8.0, rect.center().y);
+        app.handle_mouse_press(point, Instant::now());
+        assert_eq!(calls.get(), 0, "selection waits for a matching release");
+        app.handle_mouse_release(point);
+        assert_eq!(app.focused_node(), Some(b));
+        assert_eq!(
+            calls.get(),
+            1,
+            "Clicked B at {point:?} in {rect:?}, hits: {}",
+            app.hit_tests.len()
+        );
+    }
+
+    #[test]
+    fn native_view_input_respects_disabled_targets_and_scroll_clips() {
+        use mikui_core::components::{RadioGroup, RadioItem, ScrollArea};
+
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let received = changes.clone();
+        let core = Mikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                RadioGroup::fields("Days")
+                    .simple_labels(true)
+                    .item(RadioItem::new("a", "A"))
+                    .item(RadioItem::new("b", "B"))
+                    .item(RadioItem::new("c", "C").disabled(true))
+                    .item(RadioItem::new("d", "D"))
+                    .default_value("a")
+                    .on_change(move |value| received.borrow_mut().push(value.to_owned())),
+            ),
+        );
+        let scroll = core.tree().get(core.tree().root()).unwrap().children[0];
+        let group = core.tree().get(scroll).unwrap().children[0];
+        let [_, b, c, d] = core.tree().get(group).unwrap().children[..] else {
+            panic!("expected four choices");
+        };
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+
+        let position = |app: &WgpuApp, id| {
+            app.layouts
+                .iter()
+                .find(|frame| frame.node == id)
+                .unwrap()
+                .rect
+                .center()
+        };
+        let click = |app: &mut WgpuApp, id| {
+            let at = position(app, id);
+            app.handle_mouse_press(at, Instant::now());
+            app.handle_mouse_release(at);
+        };
+
+        // A release over another choice must not select it.
+        app.handle_mouse_press(position(&app, b), Instant::now());
+        app.handle_mouse_release(position(&app, d));
+        assert!(changes.borrow().is_empty());
+
+        click(&mut app, b);
+        assert_eq!(app.focused_node(), Some(b));
+        let blocked = crate::pointer::hit_entry(&app.hit_tests, position(&app, c)).unwrap();
+        assert_eq!(blocked.node, c);
+        assert!(blocked.disabled);
+        click(&mut app, c);
+        assert_eq!(app.focused_node(), Some(b));
+        assert_eq!(changes.borrow().as_slice(), ["b"]);
+
+        assert!(crate::pointer::hit_test(&app.hit_tests, position(&app, d)).is_none());
+        click(&mut app, d);
+        assert_eq!(changes.borrow().as_slice(), ["b"]);
+
+        app.scroll_offsets.insert(scroll, 80.0);
+        app.rebuild_scene_from_tree();
+        click(&mut app, d);
+        assert_eq!(app.focused_node(), Some(d));
+        assert_eq!(changes.borrow().as_slice(), ["b", "d"]);
     }
 }

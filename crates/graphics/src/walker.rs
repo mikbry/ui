@@ -577,12 +577,20 @@ struct WalkTraversal<'a> {
     // and clipping ancestors intact. Layout positions stay in tree order.
     raised: std::collections::HashSet<NodeId>,
     saw_custom: bool,
+    floating_clip_depth: usize,
+    floating: Vec<FloatingPaint>,
     preedit: Option<PreeditPaint<'a>>,
     #[cfg(native_shell)]
     menubars: Option<&'a crate::app::menubar::Menubars>,
     // Private diagnostic admission, absent from production builds.
     #[cfg(test)]
     probe_separator: bool,
+}
+
+struct FloatingPaint {
+    anchor: NodeId,
+    primitives: Vec<Primitive>,
+    hits: Vec<HitTestEntry>,
 }
 
 pub(crate) struct PreeditPaint<'a> {
@@ -3646,14 +3654,76 @@ fn walk_app_tree_inner_with_snapshot(
         }
         hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
 
-        paint_automatic_tooltip(
+        fixed_layers::paint(
             tree,
+            &layers,
+            visible,
             &mut ctx,
-            &measure,
-            options.viewport,
-            dismissed_tooltip,
-        );
-
+            &WalkLayout {
+                geometry: &layout_result,
+                text_offsets,
+                text_measure: &measure,
+                labels,
+            },
+            &mut layouts,
+            &mut stats,
+        )?;
+        // The legacy modal owns input above the fixed pane containing its trigger.
+        if let Some((trigger, panel)) = alert_dialog_panel(tree) {
+            let visible =
+                modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
+            let visible = mikui_layout::Rect::new(
+                mikui_layout::Point::new(visible.origin.x, visible.origin.y),
+                mikui_layout::Size::new(visible.size.width, visible.size.height),
+            );
+            let geometry = if mikui_core::components::dialog::is_dialog(tree, trigger) {
+                generic_dialog
+                    .filter(|(id, _, _)| *id == trigger)
+                    .map(|(_, rect, footer)| (rect, footer))
+            } else {
+                layout_result
+                    .insert_alert_dialog(
+                        tree,
+                        &registered_measure,
+                        viewport.width,
+                        panel.id,
+                        visible,
+                    )
+                    .map(|(rect, footer)| (rect, Some(footer)))
+            };
+            if let Some((rect, footer)) = geometry {
+                let rect = Rect::new(
+                    Point::new(rect.origin.x, rect.origin.y),
+                    Size::new(rect.size.width, rect.size.height),
+                );
+                ctx.hits.clear();
+                paint_alert_dialog(&mut ctx, rect, footer);
+                ctx.scene.push_clip(rect);
+                render_view(
+                    tree,
+                    panel,
+                    &mut ctx,
+                    &WalkLayout {
+                        geometry: &layout_result,
+                        text_offsets,
+                        text_measure: &measure,
+                        labels,
+                    },
+                    rect,
+                    &mut layouts,
+                    None,
+                    &mut stats,
+                )?;
+                ctx.scene.pop_clip();
+                for hit in ctx.hits.iter_mut() {
+                    hit.clip_rect = Some(
+                        hit.clip_rect
+                            .map_or(rect, |existing| existing.intersect(rect)),
+                    );
+                }
+                paint_alert_dialog_link(&mut ctx, trigger, panel, &mut layout_result, &mut layouts);
+            }
+        }
         // The trigger has already been translated and clipped by its scroll
         // ancestors. Paint each panel *after* those clips, in opening order.
         let mut panels = popovers
@@ -3761,75 +3831,7 @@ fn walk_app_tree_inner_with_snapshot(
                 );
             }
         }
-        if let Some((trigger, panel)) = alert_dialog_panel(tree) {
-            let visible =
-                modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
-            let visible = mikui_layout::Rect::new(
-                mikui_layout::Point::new(visible.origin.x, visible.origin.y),
-                mikui_layout::Size::new(visible.size.width, visible.size.height),
-            );
-            let geometry = if mikui_core::components::dialog::is_dialog(tree, trigger) {
-                generic_dialog
-                    .filter(|(id, _, _)| *id == trigger)
-                    .map(|(_, rect, footer)| (rect, footer))
-            } else {
-                layout_result
-                    .insert_alert_dialog(
-                        tree,
-                        &registered_measure,
-                        viewport.width,
-                        panel.id,
-                        visible,
-                    )
-                    .map(|(rect, footer)| (rect, Some(footer)))
-            };
-            if let Some((rect, footer)) = geometry {
-                let rect = Rect::new(
-                    Point::new(rect.origin.x, rect.origin.y),
-                    Size::new(rect.size.width, rect.size.height),
-                );
-                ctx.hits.clear();
-                paint_alert_dialog(&mut ctx, rect, footer);
-                ctx.scene.push_clip(rect);
-                render_view(
-                    tree,
-                    panel,
-                    &mut ctx,
-                    &WalkLayout {
-                        geometry: &layout_result,
-                        text_offsets,
-                        text_measure: &measure,
-                        labels,
-                    },
-                    rect,
-                    &mut layouts,
-                    None,
-                    &mut stats,
-                )?;
-                ctx.scene.pop_clip();
-                for hit in ctx.hits.iter_mut() {
-                    hit.clip_rect = Some(
-                        hit.clip_rect
-                            .map_or(rect, |existing| existing.intersect(rect)),
-                    );
-                }
-                paint_alert_dialog_link(&mut ctx, trigger, panel, &mut layout_result, &mut layouts);
-            }
-        }
-        fixed_layers::paint(
-            tree,
-            &layers,
-            visible,
-            &mut ctx,
-            &WalkLayout {
-                geometry: &layout_result,
-                text_offsets,
-                text_measure: &measure,
-                labels,
-            },
-            &mut layouts,
-            &mut stats,
-        )?;
+        paint_automatic_tooltip(tree, &mut ctx, &measure, visible, dismissed_tooltip);
     }
 
     if let Some(snapshot) = snapshot {
@@ -4013,6 +4015,12 @@ fn walk_node_or_cached(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
+    // A binding's target list can change without revising any child node.
+    #[cfg(not(target_arch = "wasm32"))]
+    let cache = cache.filter(|_| {
+        tree.binding::<mikui_core::components::view_input::ViewInput>(node.id)
+            .is_none()
+    });
     let Some(cache) = cache else {
         stats.counts.walked += 1;
         return walk_node(tree, node, ctx, layout, rect, layouts, None, stats);
@@ -4156,12 +4164,26 @@ fn walk_node(
         });
     }
     let hits_start = ctx.hits.len();
+    let floating_start = stats.floating.len();
     let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
     if has_transform {
         ctx.scene.pop_transform();
         // #1205: entries emitted inside this scope were painted under it.
         let local = crate::types::Affine2::around_pivot(pivot, transform.rotation, transform.scale);
         tag_hits_with_transform(ctx.hits, hits_start, local);
+        for floating in &mut stats.floating[floating_start..] {
+            floating.primitives.insert(
+                0,
+                Primitive::PushTransform(crate::types::NodeTransform {
+                    pivot,
+                    rotation: transform.rotation,
+                    scale: transform.scale,
+                    opacity: transform.opacity,
+                }),
+            );
+            floating.primitives.push(Primitive::PopTransform);
+            tag_hits_with_transform(&mut floating.hits, 0, local);
+        }
     }
     result
 }
@@ -4535,6 +4557,22 @@ fn walk_node_dispatch(
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;
             ctx.slug_font_id = regular;
+            if let WgpuRenderOutcome::Floating {
+                primitives_from,
+                hits_from,
+            } = outcome
+            {
+                if stats.floating_clip_depth > 0
+                    && primitives_from < ctx.scene.primitives.len()
+                    && hits_from < ctx.hits.len()
+                {
+                    stats.floating.push(FloatingPaint {
+                        anchor: node.id,
+                        primitives: ctx.scene.primitives.split_off(primitives_from),
+                        hits: ctx.hits.split_off(hits_from),
+                    });
+                }
+            }
             if matches!(outcome, WgpuRenderOutcome::RecurseChildren) {
                 let content_x = if let Some(origin) = content_origin {
                     ctx.cursor_y = origin.y;
@@ -4621,23 +4659,24 @@ fn paint_automatic_tooltip(
     tree: &AppTree,
     ctx: &mut WgpuRenderCtx<'_>,
     measure: &WgpuLeafMeasure<'_>,
-    viewport: Size,
+    viewport: Rect,
     dismissed: Option<NodeId>,
 ) {
     use mikui_core::{components::tooltip, geometry as geo};
-    let Some((trigger, props)) = [ctx.hovered_node, ctx.focused_node]
+    let Some((props, anchor)) = [ctx.hovered_node, ctx.focused_node]
         .into_iter()
         .flatten()
         .filter(|&id| Some(id) != dismissed)
-        .find_map(|id| tooltip::for_trigger(tree, id).map(|props| (id, props)))
-    else {
-        return;
-    };
-    let Some(anchor) = ctx
-        .hits
-        .iter()
-        .find(|entry| entry.node == trigger)
-        .and_then(|hit| hit.visible_anchor(viewport))
+        .find_map(|id| {
+            let props = tooltip::for_trigger(tree, id)?;
+            let anchor = ctx
+                .hits
+                .iter()
+                .find(|hit| hit.node == id)?
+                .visible_anchor(ctx.scene.viewport)?
+                .intersect(viewport);
+            (anchor.size.width > 0.0 && anchor.size.height > 0.0).then_some((props, anchor))
+        })
     else {
         return;
     };
@@ -4646,7 +4685,10 @@ fn paint_automatic_tooltip(
     tooltip::write_anchor(
         &mut props,
         geo::Rect::new(
-            geo::Point::new(anchor.origin.x, anchor.origin.y),
+            geo::Point::new(
+                anchor.origin.x - viewport.origin.x,
+                anchor.origin.y - viewport.origin.y,
+            ),
             geo::Size::new(anchor.size.width, anchor.size.height),
         ),
     );
@@ -4670,7 +4712,7 @@ fn paint_automatic_tooltip(
         .width
         + 24.0;
     if props["content_width"].is_null() {
-        props["content_width"] = serde_json::json!(width.min(viewport.width));
+        props["content_width"] = serde_json::json!(width.min(viewport.size.width));
     }
     if props["content_height"].is_null() {
         props["content_height"] = serde_json::json!(28);
@@ -4678,10 +4720,13 @@ fn paint_automatic_tooltip(
     let placed = tooltip::rect(
         &props,
         geo::Point::default(),
-        geo::Size::new(viewport.width, viewport.height),
+        geo::Size::new(viewport.size.width, viewport.size.height),
     );
     let rect = Rect::new(
-        Point::new(placed.origin.x, placed.origin.y),
+        Point::new(
+            placed.origin.x + viewport.origin.x,
+            placed.origin.y + viewport.origin.y,
+        ),
         Size::new(placed.size.width, placed.size.height),
     );
     ctx.scene.quad(Quad {
@@ -4699,6 +4744,69 @@ fn paint_automatic_tooltip(
         label,
         style,
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn view_disabled(tree: &AppTree, node: NodeId) -> bool {
+    use mikui_runtime::view_geometry::ElementAttributes;
+    tree.inherits_disabled(node)
+        || tree
+            .presentation::<ElementAttributes>(node)
+            .is_some_and(|attributes| {
+                attributes.0.iter().any(|(name, value)| {
+                    *name == "aria-disabled" && value.eq_ignore_ascii_case("true")
+                })
+            })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn view_input_owner(tree: &AppTree, node: NodeId) -> Option<NodeId> {
+    use mikui_core::components::{overlay, view_input::ViewInput};
+
+    if !matches!(tree.get(node)?.kind, NodeKind::View(_)) || overlay::routed(tree, node) {
+        return None;
+    }
+    let root = ViewInput::owner(tree, node, false)?;
+    tree.binding::<ViewInput>(root)?
+        .interactive
+        .contains(&node)
+        .then_some(root)
+}
+
+/// Insert a native input region before its children so the walker gives it
+/// the same transforms, clips, and paint order. Canvas projects these Views
+/// through its existing browser pointer adapter.
+#[cfg(not(target_arch = "wasm32"))]
+fn project_view_input_hit(
+    tree: &AppTree,
+    node: NodeId,
+    rect: Rect,
+    corner_radii: CornerRadii,
+    hits: &mut Vec<HitTestEntry>,
+) {
+    use mikui_core::components::{
+        overlay,
+        view_input::{editor_target, PreservePointerFocus},
+    };
+
+    if rect.size.width <= 0.0 || rect.size.height <= 0.0 || overlay::routed(tree, node) {
+        return;
+    }
+    let disabled = view_disabled(tree, node);
+    let blocker = disabled && tree.presentation::<PreservePointerFocus>(node).is_some();
+    if (blocker || view_input_owner(tree, node).is_some()) && editor_target(tree, node).is_none() {
+        hits.push(HitTestEntry {
+            node,
+            rect,
+            action: None,
+            disabled,
+            corner_radii,
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::button`.
@@ -4722,10 +4830,21 @@ fn render_view(
         surface.map_or(0.0, |surface| surface.radius),
         ctx.hits,
     );
-    if let Some(surface) = surface {
-        let radii = tree
-            .presentation::<mikui_style::element::InlineRadii>(node.id)
-            .map(|r| {
+    let radius = surface.map_or_else(
+        || {
+            if style.rounded_lg && style.background.is_some() {
+                ctx.theme.card().corner_radius
+            } else {
+                0.0
+            }
+        },
+        |surface| surface.radius,
+    );
+    let radii = surface
+        .and_then(|_| tree.presentation::<mikui_style::element::InlineRadii>(node.id))
+        .map_or_else(
+            || CornerRadii::all(radius),
+            |r| {
                 let (left, right) = if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
                     (r.end, r.start)
                 } else {
@@ -4737,8 +4856,11 @@ fn render_view(
                     top_right: right,
                     bottom_right: right,
                 }
-            })
-            .unwrap_or_else(|| CornerRadii::all(surface.radius));
+            },
+        );
+    #[cfg(not(target_arch = "wasm32"))]
+    project_view_input_hit(tree, node.id, rect, radii, ctx.hits);
+    if let Some(surface) = surface {
         if let Some(outline) = tree
             .presentation::<mikui_style::element::Outline>(node.id)
             .filter(|o| o.width > 0.0)
@@ -5304,11 +5426,9 @@ fn render_card(
     // doc comment for why a `Card` with no `hover:` class reproduces the
     // exact same fill/foreground this always painted before.
     let hovered = ctx.hovered_node == Some(node.id);
-    let composed = node
-        .class
-        .raw()
-        .split_whitespace()
-        .any(|token| token == "card-composed");
+    let composed = tree
+        .presentation::<mikui_style::element::SectionSpacing>(node.id)
+        .is_some();
     let (mut style, foreground) = resolve_card_colors(
         ctx.theme,
         &node.resolved,
@@ -5366,9 +5486,11 @@ fn render_card(
     let saved_background = ctx.current_background;
     ctx.current_background = ambient;
 
+    let first_hit = ctx.hits.len();
+    let radii = CornerRadii::all(style.corner_radius);
     if composed {
-        ctx.scene
-            .push_clip_rounded(rect, CornerRadii::all(style.corner_radius));
+        ctx.scene.push_clip_rounded(rect, radii);
+        stats.floating_clip_depth += 1;
     }
     let walked = walk_children(
         tree,
@@ -5383,6 +5505,28 @@ fn render_card(
 
     if composed {
         ctx.scene.pop_clip();
+        stats.floating_clip_depth -= 1;
+        for hit in &mut ctx.hits[first_hit..] {
+            hit.clip_rect = Some(hit.clip_rect.map_or(rect, |inner| inner.intersect(rect)));
+            if style.corner_radius > 0.0 {
+                let clips = hit.rounded_clip.get_or_insert_with(Default::default);
+                std::sync::Arc::make_mut(clips).push((rect, radii));
+            }
+        }
+        if stats.floating_clip_depth == 0 {
+            for floating in stats.floating.drain(..) {
+                let anchor = ctx.hits[first_hit..]
+                    .iter()
+                    .find(|hit| hit.node == floating.anchor);
+                if anchor.is_some_and(|hit| {
+                    hit.visible_anchor(ctx.scene.viewport)
+                        .is_some_and(|visible| trigger_visible(hit, visible))
+                }) {
+                    ctx.scene.primitives.extend(floating.primitives);
+                    ctx.hits.extend(floating.hits);
+                }
+            }
+        }
     }
     walked?;
 
@@ -5535,11 +5679,6 @@ fn render_scroll_area(
     if tree
         .presentation::<mikui_runtime::view_geometry::Frameless>(node.id)
         .is_none()
-        && !node
-            .class
-            .raw()
-            .split_whitespace()
-            .any(|token| token == "command-list")
     {
         let mut container = ctx.theme.scroll_area_container();
         container.stroke = crate::theme::stroke_for_blend_space(
@@ -8949,6 +9088,133 @@ mod tests {
                 .any(|t| t.content == "System"),
             "the list must be closed again after committing"
         );
+    }
+
+    #[test]
+    fn narrow_compact_chart_at_fractional_origin_paints_its_tooltip() {
+        use mikui_core::components::{chart::ChartDisplay, Chart};
+        use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
+
+        let data = ChartData::new(
+            ["Jan", "Feb"],
+            vec![ChartSeries::new("x", "Sales", [0, 0, 1], [1., 2.])],
+        )
+        .unwrap();
+        let core = CoreMikui::new().child(
+            View::new()
+                .class("w-full flex flex-col items-center")
+                .child(
+                    Chart::new("Sales", ChartKind::Bar, data)
+                        .class("w-28")
+                        .display(ChartDisplay {
+                            tooltip: true,
+                            ..Default::default()
+                        }),
+                ),
+        );
+        let tree = core.tree();
+        let wrapper = tree.get(tree.root()).unwrap().children[0];
+        let chart = tree.get(wrapper).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(127.9, 300.0),
+            theme: WgpuTheme::default(),
+            text_system: &text,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(chart),
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let output = walk_app_tree(tree, &registry, &options).unwrap();
+        let plot = output
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == chart)
+            .unwrap()
+            .rect;
+        assert!(
+            plot.width_end() - plot.size.width < plot.origin.x,
+            "fractional-origin fixture"
+        );
+        assert!(text_primitives(&output.scene)
+            .iter()
+            .any(|text| text.content == "Jan"));
+    }
+
+    #[test]
+    fn composed_card_clips_ordinary_hits_but_lets_select_popup_escape() {
+        use mikui_core::components::{
+            select::{open, SelectOption},
+            Card, Select,
+        };
+
+        let mut core = CoreMikui::new().child(
+            Card::new()
+                .spacing(0)
+                .class("w-64 h-12")
+                .child(
+                    Select::native("Fruit")
+                        .item(SelectOption::new("apple", "Apple"))
+                        .item(SelectOption::new("banana", "Banana")),
+                )
+                .child(Button::new("Beyond card").on_press(|| {})),
+        );
+        let tree = core.tree();
+        let card = tree.get(tree.root()).unwrap().children[0];
+        let select = tree.nodes().find(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "select")
+        }).unwrap().id;
+        let button = tree.nodes().find(|node| {
+            matches!(&node.kind, NodeKind::Button(props) if props.label == "Beyond card")
+        }).unwrap().id;
+        open(core.tree_mut(), select);
+        let output = walk(&core);
+        let card_rect = output
+            .layouts
+            .iter()
+            .find(|frame| frame.node == card)
+            .unwrap()
+            .rect;
+        let list = output
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == select && hit.value_rect.is_some())
+            .unwrap();
+        let option = Point::new(list.rect.center().x, list.rect.height_end() - 10.0);
+        assert!(option.y > card_rect.height_end());
+        assert_eq!(
+            crate::pointer::hit_test(&output.hit_tests, option)
+                .unwrap()
+                .node,
+            select
+        );
+        let ordinary = output
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == button)
+            .unwrap();
+        assert_eq!(ordinary.clip_rect, Some(card_rect));
+        let mut depth = 0;
+        for primitive in &output.scene.primitives {
+            match primitive {
+                Primitive::PushClip(_) | Primitive::PushClipRounded(..) => depth += 1,
+                Primitive::PopClip => depth -= 1,
+                Primitive::Text(text) if text.content == "Banana" => {
+                    assert_eq!(depth, 0, "menu paint escapes the card's rounded clip");
+                    return;
+                }
+                _ => {}
+            }
+        }
+        panic!("missing visible menu text");
     }
 
     #[test]

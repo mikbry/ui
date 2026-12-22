@@ -1,3 +1,4 @@
+use super::view::Structure;
 use std::rc::Rc;
 
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId};
@@ -27,6 +28,7 @@ impl BreadcrumbList {
         Self(
             self.0.child(
                 View::new()
+                    .structure(Structure::ListItem, &[("data-slot", "breadcrumb-item")])
                     .class("breadcrumb-item flex items-center")
                     .child(button),
             ),
@@ -37,6 +39,14 @@ impl BreadcrumbList {
         Self(
             self.0.child(
                 View::new()
+                    .structure(
+                        Structure::ListItem,
+                        &[
+                            ("data-slot", "breadcrumb-separator"),
+                            ("role", "presentation"),
+                            ("aria-hidden", "true"),
+                        ],
+                    )
                     .class("breadcrumb-separator flex items-center")
                     .child(
                         icon.size(14)
@@ -50,6 +60,14 @@ impl BreadcrumbList {
         Self(
             self.0.child(
                 View::new()
+                    .structure(
+                        Structure::ListItem,
+                        &[
+                            ("data-slot", "breadcrumb-ellipsis"),
+                            ("role", "presentation"),
+                            ("aria-hidden", "true"),
+                        ],
+                    )
                     .class("breadcrumb-ellipsis flex items-center justify-center w-5 h-5")
                     .child(
                         icon.size(16)
@@ -62,13 +80,27 @@ impl BreadcrumbList {
     /// Finish the trail with the current page. It never has a click target.
     pub fn page(self, label: impl Into<String>) -> View {
         let page = View::new()
+            .structure(Structure::ListItem, &[("data-slot", "breadcrumb-item")])
             .class("breadcrumb-item flex items-center")
             .child(
                 View::new()
+                    .structure(
+                        Structure::Span,
+                        &[
+                            ("data-slot", "breadcrumb-page"),
+                            ("role", "link"),
+                            ("aria-current", "page"),
+                            ("aria-disabled", "true"),
+                        ],
+                    )
                     .class("breadcrumb-page")
                     .child(Text::new(label).class("text-sm")),
             );
         View::new()
+            .structure(
+                Structure::Navigation,
+                &[("data-slot", "breadcrumb"), ("aria-label", "breadcrumb")],
+            )
             .class("breadcrumb-nav")
             .child(self.0.child(page))
     }
@@ -93,7 +125,11 @@ pub struct Breadcrumb {
 impl Breadcrumb {
     /// Build a trail with arbitrary separators, controls and linked items.
     pub fn list() -> BreadcrumbList {
-        BreadcrumbList(View::new().class("breadcrumb-trail flex flex-wrap items-center gap-1"))
+        BreadcrumbList(
+            View::new()
+                .structure(Structure::OrderedList, &[("data-slot", "breadcrumb-list")])
+                .class("breadcrumb-trail flex flex-wrap items-center gap-1"),
+        )
     }
 
     pub fn new() -> Self {

@@ -128,11 +128,12 @@ pub(super) fn sync(tree: &AppTree, id: NodeId, trigger: &Element) -> Result<bool
         if let Some(document) = trigger.owner_document() {
             paint_button(&document, trigger, node, props)?;
             state(&root, trigger, open)?;
-            if let Some(panel) = trigger
-                .get_attribute("aria-controls")
-                .and_then(|id| document.get_element_by_id(&id))
-            {
-                super::set_content_display(&panel, open);
+            if let Some(panel) = disclosure::content_id_of(tree, id) {
+                if let Some(element) =
+                    root.query_selector(&format!("[{NODE}=\"{}\"]", key(panel)))?
+                {
+                    super::set_content_display(&element, open);
+                }
             }
         }
     }

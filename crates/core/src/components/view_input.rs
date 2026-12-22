@@ -284,6 +284,11 @@ impl DelayedTick {
     }
 }
 
+/// Opt in to projection when direct children change visibility at the same
+/// viewport width. Unrelated class, content and theme updates stay passive.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct ObserveVisibility(Vec<bool>);
+
 #[derive(Clone)]
 pub struct ViewInput {
     pub controls: Vec<NodeId>,
@@ -385,8 +390,17 @@ impl ViewInput {
             .map_or(&[], |node| node.children.as_slice())
     }
 
-    fn is_current(&self, tree: &AppTree, width: f32) -> bool {
-        self.projected_width == Some(width) && self.children(tree) == self.projected_children
+    fn is_current(&self, tree: &AppTree, root: NodeId, width: f32) -> bool {
+        self.projected_width == Some(width)
+            && self.children(tree) == self.projected_children
+            && tree
+                .binding::<ObserveVisibility>(root)
+                .is_none_or(|snapshot| {
+                    self.projected_children
+                        .iter()
+                        .map(|&id| tree.is_hidden_at_viewport(id, width))
+                        .eq(snapshot.0.iter().copied())
+                })
     }
 
     /// Reproject responsive views when their width or direct child list changes.
@@ -395,7 +409,7 @@ impl ViewInput {
             .nodes()
             .filter_map(|node| {
                 let input = tree.binding::<Self>(node.id)?;
-                (!input.is_current(tree, width)).then_some(node.id)
+                (!input.is_current(tree, node.id, width)).then_some(node.id)
             })
             .collect::<Vec<_>>();
         for root in roots {
@@ -418,12 +432,20 @@ impl ViewInput {
         };
         let handle = input.handle;
         if matches!(event, ViewEvent::Resize) {
-            if input.is_current(tree, width) {
+            if input.is_current(tree, root, width) {
                 return false;
             }
             let mut projected = input.clone();
             projected.projected_width = Some(width);
             projected.projected_children = input.children(tree).to_vec();
+            if tree.binding::<ObserveVisibility>(root).is_some() {
+                let hidden = projected
+                    .projected_children
+                    .iter()
+                    .map(|&id| tree.is_hidden_at_viewport(id, width))
+                    .collect();
+                tree.set_binding(root, ObserveVisibility(hidden));
+            }
             tree.set_binding(root, projected);
         }
         handle(tree, root, event, width)

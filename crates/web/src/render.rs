@@ -508,19 +508,13 @@ fn render_node(
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(_) if avatar::is_avatar(node) => avatar::render(tree, node, document)?,
         NodeKind::View(props) => {
-            let breadcrumb = node
-                .class
-                .raw()
-                .split_whitespace()
-                .find_map(|token| match token {
-                    "breadcrumb-nav" => Some(("nav", "breadcrumb")),
-                    "breadcrumb-trail" => Some(("ol", "breadcrumb-list")),
-                    "breadcrumb-item" | "breadcrumb-separator" | "breadcrumb-ellipsis" => {
-                        Some(("li", token))
-                    }
-                    "breadcrumb-page" => Some(("span", token)),
-                    _ => None,
-                });
+            use mikui_core::components::view::Structure;
+            let structure = tree.presentation::<Structure>(id).map(|kind| match kind {
+                Structure::Navigation => "nav",
+                Structure::OrderedList => "ol",
+                Structure::ListItem => "li",
+                Structure::Span => "span",
+            });
             let form_role = mikui_core::headless::form::role(tree, id);
             use mikui_core::headless::button::PressAction;
             let button = tree.binding::<PressAction>(id);
@@ -539,7 +533,7 @@ fn render_node(
                     "label"
                 }
                 Some(FieldSlot::ErrorList) => "ul",
-                _ => inline_tag().unwrap_or_else(|| breadcrumb.map_or("div", |(tag, _)| tag)),
+                _ => inline_tag().or(structure).unwrap_or("div"),
             };
             let el = document.create_element(tag)?;
             if button.is_some() {
@@ -624,30 +618,16 @@ fn render_node(
             if let Some(border) = tree.presentation::<mikui_style::element::DashedBorder>(id) {
                 element_presentation::dashed_border(&el, border)?;
             }
-            if let Some((_, slot)) = breadcrumb {
-                el.set_attribute("data-slot", slot)?;
-                match slot {
-                    "breadcrumb" => el.set_attribute("aria-label", "breadcrumb")?,
-                    "breadcrumb-page" => {
-                        el.set_attribute("role", "link")?;
-                        el.set_attribute("aria-current", "page")?;
-                        el.set_attribute("aria-disabled", "true")?;
-                    }
-                    "breadcrumb-separator" | "breadcrumb-ellipsis" => {
-                        el.set_attribute("role", "presentation")?;
-                        el.set_attribute("aria-hidden", "true")?;
-                    }
-                    _ => {}
-                }
-            }
             if let Some(direction) = tree.local_direction(id) {
                 el.set_attribute("dir", direction.as_str())?;
             }
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
-            if class_has_token(node.class.raw(), "avatar-group") {
-                el.set_attribute("data-slot", "avatar-group")?;
+            if tree
+                .presentation::<mikui_style::avatar::GroupRecipe>(id)
+                .is_some()
+            {
                 el.class_list().remove_1("-space-x-2")?;
             }
             if props.button_group.is_some() {
@@ -661,11 +641,8 @@ fn render_node(
                     },
                 )?;
             }
-            let accordion = class_has_token(node.class.raw(), "accordion");
-            if accordion {
-                el.set_attribute("data-slot", "accordion")?;
-                let bordered = class_has_token(node.class.raw(), "accordion-bordered");
-                let recipe = mikui_style::accordion::accordion(bordered);
+            let accordion = tree.presentation::<mikui_style::accordion::AccordionRecipe>(id);
+            if let Some(recipe) = accordion {
                 let style = table_element_style(&el)?;
                 for (property, value) in [
                     ("--accordion-border", recipe.border),
@@ -675,9 +652,6 @@ fn render_node(
                     ("--accordion-line", recipe.line_height),
                 ] {
                     style.set_property(property, &format!("{value}px"))?;
-                }
-                if bordered {
-                    el.set_attribute("data-bordered", "")?;
                 }
             }
             // Review (#672 round 4): `aria-controls` linking a disclosure
@@ -742,7 +716,7 @@ fn render_node(
                 {
                     pending_disclosure_trigger = Some(child.clone());
                 }
-                if accordion
+                if accordion.is_some()
                     && child.get_attribute("data-slot").as_deref() == Some("accordion-trigger")
                 {
                     let item = accordion_item_element(document, &child)?;
@@ -914,22 +888,10 @@ fn render_node(
                 format!("card {}", node.class.raw())
             };
             el.set_class_name(&class);
-            if class_has_token(node.class.raw(), "card-composed") {
-                el.set_attribute("data-slot", "card")?;
-                if let Some(spacing) = node.class.raw().split_whitespace().find_map(|token| {
-                    token
-                        .strip_prefix("gap-")
-                        .and_then(|n| n.parse::<u16>().ok())
-                }) {
-                    el.set_attribute(
-                        "style",
-                        &format!(
-                            "--mikui-card-spacing:{}px;gap:var(--mikui-card-spacing)",
-                            spacing * 4
-                        ),
-                    )?;
-                }
-
+            if let Some(spacing) = tree.presentation::<mikui_style::element::SectionSpacing>(id) {
+                let style = table_element_style(&el)?;
+                style.set_property("--mikui-card-spacing", &format!("{}px", spacing.0))?;
+                style.set_property("gap", "var(--mikui-card-spacing)")?;
                 el.set_attribute(
                     "data-card-node",
                     &format!("{}-{}", id.index(), id.generation()),
@@ -1386,49 +1348,13 @@ fn render_node(
     // whatever backend-specific class prefix an arm above composed onto
     // the element, e.g. `render_checkbox`'s `"checkbox {class}"`)
     // carries `"hidden"` as one of its tokens.
-    for slot in [
-        "command-panel",
-        "command-list",
-        "command-option",
-        "command-heading",
-        "command-empty",
-        "command-separator",
-    ] {
-        if class_has_token(node.class.raw(), slot) {
-            element.set_attribute(
-                "data-slot",
-                if slot == "command-option" {
-                    "command-item"
-                } else {
-                    slot
-                },
-            )?;
-            break;
-        }
-    }
-    for (class, slot) in [
-        ("card-heading", "card-header"),
-        ("card-title", "card-title"),
-        ("card-description", "card-description"),
-        ("card-action", "card-action"),
-        ("card-body", "card-content"),
-        ("card-footer", "card-footer"),
-    ] {
-        if class_has_token(node.class.raw(), class) {
-            element.set_attribute("data-slot", slot)?;
-            let spacing = "var(--mikui-card-spacing, 1rem)";
-            match class {
-                "card-footer" => {
-                    element.set_attribute("style", &format!("padding:{spacing}"))?;
-                }
-                "card-heading" | "card-body" if !class_has_token(node.class.raw(), "card-edge") => {
-                    element.set_attribute("style", &format!("padding-inline:{spacing}"))?;
-                }
-                _ => {}
-            }
-
-            break;
-        }
+    if let Some(inset) = tree.presentation::<mikui_style::element::SectionInset>(id) {
+        use mikui_style::element::SectionInset;
+        let property = match inset {
+            SectionInset::Inline => "padding-inline",
+            SectionInset::All => "padding",
+        };
+        table_element_style(&element)?.set_property(property, "var(--mikui-card-spacing, 1rem)")?;
     }
     if class_has_token(node.class.raw(), "hidden") {
         element.set_attribute("hidden", "")?;
@@ -1488,7 +1414,10 @@ fn render_node(
     {
         apply_aria_attributes(tree, &element, node)?;
     }
-    if class_has_token(node.class.raw(), "command-panel") {
+    if tree
+        .binding::<mikui_core::components::command::ListboxScope>(id)
+        .is_some()
+    {
         thread_local! {
             static NEXT_COMMAND: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
         }
@@ -1513,25 +1442,6 @@ fn render_node(
             }
         }
         element.remove_attribute("tabindex")?;
-    }
-    if class_has_token(node.class.raw(), "command-option") {
-        element.set_attribute("role", "option")?;
-        element.set_attribute("tabindex", "-1")?;
-        element.set_attribute("aria-selected", "false")?;
-        element.set_id(&format!(
-            "mikui-command-item-{}-{}",
-            id.index(),
-            id.generation()
-        ));
-    }
-    if class_has_token(node.class.raw(), "command-list") {
-        element.set_attribute("role", "listbox")?;
-        element.set_attribute("tabindex", "-1")?;
-        element.set_id(&format!(
-            "mikui-command-list-{}-{}",
-            id.index(),
-            id.generation()
-        ));
     }
     calendar::project(tree, node, &element, owner)?;
     composed_disclosure::project(tree, node, &element)?;
@@ -5291,14 +5201,14 @@ fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Eleme
         return;
     };
     let Some(wrapper_element) = leaf_element
-        .closest(".command-panel")
+        .closest("[data-slot=command-panel]")
         .ok()
         .flatten()
         .or_else(|| leaf_element.parent_element())
     else {
         return;
     };
-    let dom_list = if class_has_token(list.class.raw(), "command-list") {
+    let dom_list = if matches!(list.kind, NodeKind::ScrollArea(_)) {
         let Ok(Some(element)) = wrapper_element.query_selector("[data-slot=command-list]") else {
             return;
         };

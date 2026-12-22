@@ -72,6 +72,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn component_class_names_do_not_change_plain_view_layout() {
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "flex w-40").unwrap();
+        for class in ["alert-dialog-panel", "calendar-cell-62", "avatar-shaped"] {
+            let item = tree.push_view(row, class).unwrap();
+            let child = tree.push_view(item, "w-4 h-6").unwrap();
+            let layout = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+            assert_eq!(
+                layout.get(item).unwrap().size,
+                Size::new(16., 24.),
+                "{class}"
+            );
+            assert_eq!(
+                layout.get(child).unwrap().size,
+                Size::new(16., 24.),
+                "{class}"
+            );
+        }
+    }
+
+    #[test]
     fn inline_padding_counts_both_edges_and_mirrors_once() {
         use mikui_runtime::{view_geometry::InlinePadding, Direction};
         for direction in [Direction::Ltr, Direction::Rtl] {
@@ -87,6 +108,63 @@ mod tests {
             let offset = layout.get(child).unwrap().origin.x - item.origin.x;
             assert_eq!(offset, if direction == Direction::Ltr { 5. } else { 12. });
         }
+    }
+
+    #[test]
+    fn retained_geometry_uses_the_same_insets_gap_and_cap_during_allocation() {
+        use mikui_runtime::view_geometry::{ContentInsets, ViewGeometry};
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "flex").unwrap();
+        let child = tree.push_view(row, "flex").unwrap();
+        tree.set_presentation(
+            child,
+            ViewGeometry {
+                gap: Some(16),
+                ..Default::default()
+            },
+        );
+        tree.set_presentation(
+            child,
+            ContentInsets {
+                inline: 1.,
+                top: 0.,
+                bottom: 0.,
+            },
+        );
+        tree.push_view(child, "w-4 h-4 shrink-0").unwrap();
+        let last = tree.push_view(child, "w-4 h-4 shrink-0").unwrap();
+        let sibling = tree.push_view(row, "w-8 shrink-0").unwrap();
+        for width in [60., 320.] {
+            let layout = compute_layout(&tree, Size::new(width, 120.), &FakeMeasure::new());
+            assert_eq!(layout.get(child).unwrap().size.width, 50.);
+            let end = layout.get(last).unwrap();
+            assert_eq!(
+                layout.get(sibling).unwrap().origin.x,
+                end.origin.x + end.size.width + 1.
+            );
+        }
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "flex").unwrap();
+        let a = tree.push_view(row, "flex-1 h-4").unwrap();
+        let b = tree.push_view(row, "flex-1 h-4").unwrap();
+        tree.set_presentation(
+            a,
+            ViewGeometry {
+                fill: true,
+                max_width: Some(100),
+                ..Default::default()
+            },
+        );
+        tree.set_presentation(
+            b,
+            ViewGeometry {
+                fill: true,
+                ..Default::default()
+            },
+        );
+        let layout = compute_layout(&tree, Size::new(320., 120.), &FakeMeasure::new());
+        assert_eq!(layout.get(a).unwrap().size.width, 100.);
+        assert_eq!(layout.get(b).unwrap().size.width, 220.);
     }
 
     #[test]

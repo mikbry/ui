@@ -162,6 +162,15 @@ impl LowerToTree for Accordion {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
+        tree.set_presentation(wrapper_id, recipe);
+        let mut attributes = vec![("data-slot", "accordion".to_owned())];
+        if self.bordered {
+            attributes.push(("data-bordered", String::new()));
+        }
+        tree.set_presentation(
+            wrapper_id,
+            mikui_runtime::view_geometry::ElementAttributes(attributes),
+        );
         if self.bordered {
             tree.set_presentation(
                 wrapper_id,

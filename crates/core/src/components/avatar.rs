@@ -180,6 +180,21 @@ impl LowerToTree for AvatarGroup {
             group = group.child(count.view(size.unwrap_or_default()));
         }
         let id = group.lower_to_tree(tree, parent, registry)?;
+        tree.set_presentation(id, mikui_style::avatar::group());
+        tree.set_presentation(
+            id,
+            mikui_runtime::view_geometry::ElementAttributes(vec![(
+                "data-slot",
+                "avatar-group".into(),
+            )]),
+        );
+        if let Some(count) = tree
+            .get(id)
+            .and_then(|node| node.children.get(portraits))
+            .copied()
+        {
+            tree.set_presentation(count, mikui_runtime::view_geometry::LayeredBox);
+        }
         if let Some(limit) = self.compact_limit {
             let leading = portraits.saturating_sub(limit);
             if leading > 0 {
@@ -338,7 +353,15 @@ impl LowerToTree for Avatar {
         if let (Some(badge), Some(size)) = (self.badge.take(), size) {
             wrapper = wrapper.child(badge.view(size));
         }
-        wrapper.lower_to_tree(tree, parent, registry)
+        let id = wrapper.lower_to_tree(tree, parent, registry)?;
+        if let Some(size) = size {
+            tree.set_presentation(id, mikui_runtime::view_geometry::LayeredBox);
+            if let Some(badge) = tree.get(id).and_then(|node| node.children.get(1)).copied() {
+                let side = mikui_style::avatar::badge_side(size.pixels());
+                tree.set_presentation(badge, mikui_runtime::view_geometry::CornerAdornment(side));
+            }
+        }
+        Ok(id)
     }
 }
 

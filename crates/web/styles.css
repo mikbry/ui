@@ -2675,7 +2675,7 @@
     font-size: .875rem;
   }
   :where([data-slot="calendar-month-picker"] [data-slot="native-select-icon"], [data-slot="calendar-year-picker"] [data-slot="native-select-icon"]) { inset-inline-end: .375rem; }
-  :where(input.text-field[type="time"]::-webkit-calendar-picker-indicator) { display: none; }
+  :where(input.text-field[type="time"])::-webkit-calendar-picker-indicator { display: none; }
   :where(input.text-field[type="file"])::file-selector-button {
     margin-inline-end: 0.5rem;
     border: 0;

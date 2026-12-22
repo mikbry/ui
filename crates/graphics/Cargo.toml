@@ -88,6 +88,8 @@ mikui-color = { path = "../color" }
 # walker still owned its own hand-rolled layout math.
 mikui-layout = { path = "../layout" }
 serde_json = { workspace = true }
+unicode-segmentation = "1.13.2"
+unicode-width = "0.2.2"
 # `wgpu`/`bytemuck` are all-target (#277): `render::embedded::EmbeddedRenderer`
 # plus the free pipeline/tessellation helpers it shares with the native
 # `render::Renderer` (`build_ui_pipeline`, `gui_vertices`, `scissor_rect_px`,

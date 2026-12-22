@@ -110,6 +110,7 @@
 mod input_group;
 mod measured_row;
 
+use mikui_runtime::view_geometry as geometry;
 use std::collections::{HashMap, HashSet};
 
 use mikui_runtime::conversation::{
@@ -415,11 +416,7 @@ impl LayoutResult {
         else {
             return None;
         };
-        let small = panel_node
-            .class
-            .raw()
-            .split_whitespace()
-            .any(|token| token == "alert-dialog-panel-sm");
+        let small = tree.presentation::<geometry::EqualActions>(panel).is_some();
         let wide = !small && viewport_width >= 640.0;
         let width = visible.size.width.min(if wide { 384.0 } else { 320.0 });
         let inset = 16.0;
@@ -431,13 +428,7 @@ impl LayoutResult {
         let mut y = inset;
         let mut children = Vec::new();
         for &id in extra {
-            let node = tree.get(id)?;
-            if node
-                .class
-                .raw()
-                .split_whitespace()
-                .any(|token| token == "alert-dialog-media")
-            {
+            if tree.presentation::<geometry::CenterInline>(id).is_some() {
                 let icon = measure_node(id, 40.0);
                 children.push((id, Point::new((width - icon.size.width) * 0.5, y), icon));
                 y += 54.0;
@@ -521,13 +512,9 @@ impl LayoutResult {
             return None;
         };
         let inset = 16.0;
-        let width_limit = if class_has_token(node, "dialog-width-small") {
-            384.0
-        } else if class_has_token(node, "dialog-width-medium") {
-            448.0
-        } else {
-            512.0
-        };
+        let width_limit = tree
+            .presentation::<geometry::InlineLimit>(panel)
+            .map_or(512., |limit| limit.0 as f32);
         let width = (visible.size.width - 2.0 * inset).max(0.0).min(width_limit);
         let inner = (width - 2.0 * inset).max(0.0);
         let max_height = (visible.size.height - 2.0 * inset).max(0.0);
@@ -566,7 +553,7 @@ impl LayoutResult {
                 .map(|(_, _, child)| child.size.width)
                 .sum::<f32>()
                 + gap * footer_children.len().saturating_sub(1) as f32;
-            let mut x = if class_has_token(footer_node, "dialog-footer-start") {
+            let mut x = if tree.presentation::<geometry::AlignStart>(*footer).is_some() {
                 0.0
             } else {
                 (inner - total).max(0.0)
@@ -1082,7 +1069,7 @@ fn intrinsic_horizontal_padding_px(
             None if matches!(node.kind, NodeKind::TableCell(_))
                 && style.padding_x.or(style.padding).is_none() =>
             {
-                return measure.table_cell_padding() * 2.0;
+                measure.table_cell_padding()
             }
             None => padding_x_px(style),
         };
@@ -1090,7 +1077,17 @@ fn intrinsic_horizontal_padding_px(
     };
     let border = scroll_area_inset_px(node, measure);
     let insets = custom_insets.unwrap_or_default();
-    (start + border + insets.left) + (end + border + insets.right)
+    let extra = tree
+        .presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id)
+        .map_or(0., |insets| insets.inline);
+    (start + border + insets.left + extra) + (end + border + insets.right + extra)
+}
+
+fn container_cap(tree: &AppTree, id: NodeId, style: &ResolvedStyle) -> Option<f32> {
+    view_geometry::for_node(tree, id)
+        .max_width
+        .map(|px| px as f32)
+        .or_else(|| max_width_px(style))
 }
 
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
@@ -1200,11 +1197,6 @@ fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id
             .is_some_and(|child| child.at_viewport(viewport_width).hidden)
         || node.class.conversation()
             == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger)
-        || node
-            .class
-            .raw()
-            .split_whitespace()
-            .any(|token| token == "alert-dialog-panel")
     {
         return false;
     }
@@ -1337,13 +1329,15 @@ fn natural_width(
     // intrinsic width (notably in a flex row).
     if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
         let width = explicit_width_px(&node.resolved).unwrap_or(0.0);
-        return max_width_px(&node.resolved).map_or(width, |max| width.min(max));
+        return container_cap(tree, id, &node.resolved).map_or(width, |max| width.min(max));
     }
-    if let Some(side) = calendar_cell_width(node) {
+    if let Some(side) = square_side(tree, node) {
         return side;
     }
-    if class_has_token(node, "avatar-shaped") && matches!(node.kind, NodeKind::View(_)) {
-        return avatar_size(node).width;
+    if tree.presentation::<geometry::LayeredBox>(node.id).is_some()
+        && matches!(node.kind, NodeKind::View(_))
+    {
+        return layer_size(node).width;
     }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
@@ -1372,7 +1366,7 @@ fn natural_width(
             // as an explicit `h-*` on the column/height axis, it replaces
             // the content-derived sum below rather than feeding into it.
             if let Some(w) = explicit_width_px(style) {
-                return match max_width_px(style) {
+                return match container_cap(tree, id, style) {
                     Some(max) => w.min(max),
                     None => w,
                 };
@@ -1414,7 +1408,7 @@ fn natural_width(
             if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
                 width = width.max(160.0);
             }
-            if let Some(max) = max_width_px(style) {
+            if let Some(max) = container_cap(tree, id, style) {
                 width = width.min(max);
             }
             width
@@ -1468,7 +1462,7 @@ fn column_child_min_width_contribution(
         let resolved = node.resolved.at_viewport(viewport_width);
         let style = resolved.as_ref();
         if let Some(w) = explicit_width_px(style) {
-            return match max_width_px(style) {
+            return match container_cap(tree, id, style) {
                 Some(max) => w.min(max),
                 None => w,
             };
@@ -1603,7 +1597,9 @@ fn min_content_width(
                     .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
                     .fold(0.0_f32, f32::max),
                 Direction::Row => {
-                    let gap = gap_px(style, Direction::Row);
+                    let gap = view_geometry::for_node(tree, id)
+                        .gap
+                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
                     let sum: f32 = kids
                         .iter()
                         .map(|id| {
@@ -1648,7 +1644,7 @@ fn min_content_width(
             if let Some(w) = explicit_width_px(style) {
                 width = width.min(w);
             }
-            if let Some(max) = max_width_px(style) {
+            if let Some(max) = container_cap(tree, id, style) {
                 width = width.min(max);
             }
             width
@@ -1818,8 +1814,10 @@ fn layout_subtree_inner(
         }
         return tile;
     }
-    if class_has_token(node, "avatar-shaped") && matches!(node.kind, NodeKind::View(_)) {
-        return layout_avatar(tree, measure, node);
+    if tree.presentation::<geometry::LayeredBox>(node.id).is_some()
+        && matches!(node.kind, NodeKind::View(_))
+    {
+        return layout_layers(tree, measure, node);
     }
     let custom_insets = custom_container_insets(node, measure);
     let fill_width = || {
@@ -1936,8 +1934,7 @@ fn layout_subtree_inner(
         NodeKind::Text(t) => {
             let style = &node.resolved;
             let (pad_x, pad_y) = leaf_padding_px(style);
-            let inner_avail_width = (calendar_cell_width(node).unwrap_or(avail_width)
-                - pad_x * 2.0
+            let inner_avail_width = (square_side(tree, node).unwrap_or(avail_width) - pad_x * 2.0
                 + WIDTH_RECOVERY_EPSILON_PX)
                 .max(0.0);
             let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
@@ -1978,8 +1975,8 @@ fn layout_subtree_inner(
             }
             let mut button = ComputedNode::leaf(size);
             let end_content = button_end_content(tree, node, measure, viewport_width);
-            if let Some(avatar) = button_avatar(tree, node) {
-                let content = layout_avatar(tree, measure, avatar);
+            if let Some(avatar) = button_layer(tree, node) {
+                let content = layout_layers(tree, measure, avatar);
                 let trailing_width = end_content.map_or(0.0, |(end, width)| {
                     width + end.gap as f32 - end.padding_reduction as f32
                 });
@@ -2064,23 +2061,22 @@ fn class_has_token(node: &Node, token: &str) -> bool {
         .any(|class| class == token)
 }
 
-fn button_avatar<'a>(tree: &'a AppTree, node: &Node) -> Option<&'a Node> {
-    tree.get(*node.children.first()?)
-        .filter(|child| class_has_token(child, "avatar-shaped"))
+fn button_layer<'a>(tree: &'a AppTree, node: &Node) -> Option<&'a Node> {
+    tree.get(*node.children.first()?).filter(|child| {
+        tree.presentation::<geometry::LayeredBox>(child.id)
+            .is_some()
+    })
 }
 
-fn avatar_size(node: &Node) -> Size {
+fn layer_size(node: &Node) -> Size {
     let width = explicit_width_px(&node.resolved).unwrap_or(32.0);
     let height = explicit_height_px(&node.resolved).unwrap_or(width);
     Size::new(width, height)
 }
 
-fn calendar_cell_width(node: &Node) -> Option<f32> {
-    node.class
-        .raw()
-        .split_whitespace()
-        .find_map(|token| token.strip_prefix("calendar-cell-")?.parse::<f32>().ok())
-        .filter(|side| (20.0..=64.0).contains(side))
+fn square_side(tree: &AppTree, node: &Node) -> Option<f32> {
+    tree.presentation::<geometry::Square>(node.id)
+        .map(|size| size.0 as f32)
 }
 
 fn button_end_content<'a>(
@@ -2107,7 +2103,7 @@ fn button_layout_size(
     viewport_width: f32,
     width: Option<f32>,
 ) -> Size {
-    if let Some(side) = calendar_cell_width(node) {
+    if let Some(side) = square_side(tree, node) {
         return Size::new(side, side);
     }
     let mut size = measure
@@ -2116,7 +2112,7 @@ fn button_layout_size(
     if let Some(height) = view_geometry::for_node(tree, node.id).height {
         size.height = height as f32;
     }
-    if let Some(avatar) = button_avatar(tree, node).map(avatar_size) {
+    if let Some(avatar) = button_layer(tree, node).map(layer_size) {
         size.width = size.width.max(avatar.width);
         size.height = size.height.max(avatar.height);
     }
@@ -2127,7 +2123,7 @@ fn button_layout_size(
     size
 }
 
-fn avatar_icon(
+fn centered_icon(
     size: Size,
     icon: &mikui_runtime::IconProps,
     measure: &dyn LeafMeasure,
@@ -2142,25 +2138,21 @@ fn avatar_icon(
     )
 }
 
-fn layout_avatar(tree: &AppTree, measure: &dyn LeafMeasure, avatar: &Node) -> ComputedNode {
-    let size = avatar_size(avatar);
+fn layout_layers(tree: &AppTree, measure: &dyn LeafMeasure, avatar: &Node) -> ComputedNode {
+    let size = layer_size(avatar);
     let mut layout = ComputedNode::leaf(size);
     for child in avatar.children.iter().filter_map(|&id| tree.get(id)) {
-        let (origin, face) = match &child.kind {
-            NodeKind::View(_) if class_has_token(child, "avatar-badge") => {
-                let face_side = size.width.min(size.height);
-                let side = if face_side <= 24.0 {
-                    8.0
-                } else if face_side <= 32.0 {
-                    10.0
-                } else {
-                    12.0
-                };
+        let (origin, face) = match (
+            &child.kind,
+            tree.presentation::<geometry::CornerAdornment>(child.id),
+        ) {
+            (NodeKind::View(_), Some(corner)) => {
+                let side = corner.0 as f32;
                 let badge_size = Size::new(side, side);
                 let mut badge = ComputedNode::leaf(badge_size);
                 if let Some(icon_node) = child.children.first().and_then(|&id| tree.get(id)) {
                     if let NodeKind::Icon(icon) = &icon_node.kind {
-                        let (origin, computed) = avatar_icon(badge_size, icon, measure);
+                        let (origin, computed) = centered_icon(badge_size, icon, measure);
                         badge.children.push((icon_node.id, origin, computed));
                     }
                 }
@@ -2171,8 +2163,8 @@ fn layout_avatar(tree: &AppTree, measure: &dyn LeafMeasure, avatar: &Node) -> Co
                 };
                 (Point::new(x, size.height - side), badge)
             }
-            NodeKind::Icon(icon) => avatar_icon(size, icon, measure),
-            NodeKind::Text(_) => (
+            (NodeKind::Icon(icon), _) => centered_icon(size, icon, measure),
+            (NodeKind::Text(_), _) => (
                 Point::new(0.0, 0.0),
                 ComputedNode::text_leaf(size, size.width),
             ),
@@ -2250,11 +2242,7 @@ fn layout_container(
         explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
     };
     if !fixed {
-        if let Some(max) = geometry
-            .max_width
-            .map(|px| px as f32)
-            .or_else(|| max_width_px(style))
-        {
+        if let Some(max) = container_cap(tree, node.id, style) {
             box_width = box_width.min(max);
         }
     }
@@ -3826,7 +3814,7 @@ fn layout_row_children(
                     .get(plan.id)
                     .expect("visible child must exist")
                     .resolved;
-                max_width_px(style).unwrap_or(f32::INFINITY)
+                container_cap(tree, plan.id, style).unwrap_or(f32::INFINITY)
             })
             .collect();
         distribute_main_axis(&line_plans, &mut line_basis, &line_min, &line_max, free);

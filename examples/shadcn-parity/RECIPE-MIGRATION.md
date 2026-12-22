@@ -21,6 +21,10 @@ This inventory tracks the published baseline `8788c78a1` and the subsequent incr
 - **Runtime** owns opaque binding lifetimes and generic element properties. Preserve deferred drops and rollback in `crates/runtime/src/tree.rs`. The two markers in `view_geometry.rs` describe separate layout and frame suppression. Layout consumes those properties without component knowledge.
 - **Hosts** translate input through `crates/web/src/{canvas,render}/view_input.rs` and `overlay.rs`. Core computes the active layers and focus targets. Graphics consumes bounds for layout, drawing and hits in `crates/graphics/src/walker/fixed_layers.rs`. Recheck modal, non-modal and nested surfaces on every change.
 
+## Shared element projection
+
+Core lowers dialog and alert panels out of flow, Calendar cells to square dimensions and Avatar content to overlapping layers. Layout consumes those geometry values independently of class names. Move the concrete dimensions in `crates/style/src/{avatar,dialog}.rs` to Kit. Preserve the spacing on composed Card sections, Breadcrumb structure and Command option semantics when extracting the builders. Keep live selection order in the headless Radio Group model and the identity mapping in Core. Native Graphics and Console forward input through the same view bindings.
+
 ## Timed previews
 
 Keep visibility, delays and Escape suppression in `crates/core/src/headless/preview.rs`. Preserve the existing text-only API. The rich trigger and panel in `crates/core/src/components/hover_card.rs` can move to Basic with the reusable anchoring logic in `components/overlay/{hover,anchor}.rs`. Keep browser clock scheduling, focus and pointer events in the web adapters. Move the recipe in `crates/style/src/hover_card.rs` to Kit. Preserve the [four example IDs](viewer-hover-card-rows.json) and the repeated profile example. Recheck logical sides and the handoff from trigger to panel with [the Chrome runner](verify-hover-card.mjs).

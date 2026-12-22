@@ -23,6 +23,7 @@ use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::State;
 use mikui_runtime::{AccessAction, AccessRole, AccessSemantics, Direction};
+use std::collections::HashMap;
 
 /// State for a radio-group component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,11 +54,17 @@ impl Event for RadioGroupEvent {}
 /// Headless radio-group component with complete state management and a11y.
 pub struct RadioGroup {
     state: RadioGroupState,
+    live_order: Option<LiveOrder>,
     disabled_options: Vec<usize>,
     invalid_options: Vec<usize>,
     invalid: bool,
     required: bool,
     on_change: Option<Box<dyn Fn(usize)>>,
+}
+
+struct LiveOrder {
+    indices: Vec<usize>,
+    positions: HashMap<usize, usize>,
 }
 
 impl RadioGroup {
@@ -85,6 +92,32 @@ impl RadioGroup {
     /// user input and by the group's sequential focus stop.
     pub fn option_disabled(&self, index: usize) -> bool {
         self.is_disabled() || index >= self.option_count() || self.disabled_options.contains(&index)
+    }
+
+    /// Reconcile visible options in their current order. An index still
+    /// identifies the same choice even when it leaves this sequence.
+    pub(crate) fn set_live_order(&mut self, order: Vec<usize>) -> bool {
+        if self
+            .live_order
+            .as_ref()
+            .is_some_and(|live| live.indices == order)
+        {
+            return false;
+        }
+        let positions = order
+            .iter()
+            .enumerate()
+            .map(|(position, &index)| (index, position))
+            .collect();
+        self.live_order = Some(LiveOrder {
+            indices: order,
+            positions,
+        });
+        true
+    }
+
+    pub(crate) fn option_available(&self, index: usize) -> bool {
+        !self.option_disabled(index) && self.position(index).is_some()
     }
 
     pub fn set_option_disabled(&mut self, index: usize, disabled: bool) -> bool {
@@ -125,7 +158,7 @@ impl RadioGroup {
     /// choice receives focus without changing the selection.
     pub fn tab_stop(&self) -> Option<usize> {
         self.selected()
-            .filter(|&index| !self.option_disabled(index))
+            .filter(|&index| self.option_available(index))
             .or_else(|| self.edge(true))
     }
 
@@ -150,16 +183,17 @@ impl RadioGroup {
         description: Option<&str>,
     ) -> AccessSemantics {
         let disabled = self.option_disabled(index);
+        let focusable = self.option_available(index);
         AccessSemantics {
             role: AccessRole::Radio(self.selected() == Some(index)),
             name: Some(label.into()),
             description: description.map(str::to_owned),
             disabled,
-            focusable: !disabled,
-            actions: if disabled {
-                vec![]
-            } else {
+            focusable,
+            actions: if focusable {
                 vec![AccessAction::Press]
+            } else {
+                vec![]
             },
         }
     }
@@ -170,7 +204,7 @@ impl RadioGroup {
 
     /// Apply a selection and report whether it changed.
     pub fn try_select(&mut self, index: usize) -> bool {
-        if self.option_disabled(index) || self.selected() == Some(index) {
+        if !self.option_available(index) || self.selected() == Some(index) {
             return false;
         }
         self.state.selected = Some(index);
@@ -215,7 +249,7 @@ impl RadioGroup {
     /// from the selected choice when the group has no selection or a disabled
     /// selection. The result is the choice that should take focus.
     pub fn key_from(&mut self, focused: usize, key: &str, direction: Direction) -> Option<usize> {
-        if self.option_disabled(focused) {
+        if !self.option_available(focused) {
             return None;
         }
         let next = match key {
@@ -250,7 +284,7 @@ impl RadioGroup {
         if self.is_disabled() {
             return None;
         }
-        let mut enabled = (0..self.option_count()).filter(|&index| !self.option_disabled(index));
+        let mut enabled = (0..self.order_len()).filter_map(|position| self.enabled_at(position));
         if first {
             enabled.next()
         } else {
@@ -262,16 +296,40 @@ impl RadioGroup {
         if self.is_disabled() {
             return None;
         }
-        let Some(from) = from else {
+        let Some(from) = from.and_then(|index| self.position(index)) else {
             return self.edge(forward);
         };
-        let count = self.option_count();
-        let available = |&index: &usize| !self.option_disabled(index);
+        let count = self.order_len();
+        let available = |position| self.enabled_at(position);
         if forward {
-            (from + 1..count).chain(0..=from).find(available)
+            (from + 1..count).chain(0..=from).find_map(available)
         } else {
-            (0..from).rev().chain((from..count).rev()).find(available)
+            (0..from)
+                .rev()
+                .chain((from..count).rev())
+                .find_map(available)
         }
+    }
+
+    fn order_len(&self) -> usize {
+        self.live_order
+            .as_ref()
+            .map_or(self.option_count(), |order| order.indices.len())
+    }
+
+    fn position(&self, index: usize) -> Option<usize> {
+        match &self.live_order {
+            Some(order) => order.positions.get(&index).copied(),
+            None => (index < self.option_count()).then_some(index),
+        }
+    }
+
+    fn enabled_at(&self, position: usize) -> Option<usize> {
+        let index = self
+            .live_order
+            .as_ref()
+            .map_or(position, |order| order.indices[position]);
+        (!self.option_disabled(index)).then_some(index)
     }
 }
 
@@ -413,6 +471,7 @@ impl RadioGroupBuilder {
                 disabled: self.disabled,
                 focused: false,
             },
+            live_order: None,
             disabled_options: self.disabled_options,
             invalid_options: self.invalid_options,
             invalid: self.invalid,

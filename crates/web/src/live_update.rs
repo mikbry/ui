@@ -167,7 +167,12 @@ pub(crate) fn record_plain_text(
     id: NodeId,
     element: &Element,
 ) {
-    if tree.get(id).is_some_and(|node| node.children.is_empty()) && tree.rich_text(id).is_none() {
+    if tree.get(id).is_some_and(|node| node.children.is_empty())
+        && tree.rich_text(id).is_none()
+        && tree
+            .presentation::<mikui_style::element::PreformattedText>(id)
+            .is_none()
+    {
         DOM_TARGETS.with_borrow_mut(|targets| {
             if let Some(capture) = targets {
                 if Rc::ptr_eq(&capture.owner, owner) {
@@ -1947,6 +1952,10 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
             || tree.binding::<EditorProjection>(id).is_some()
             || tree.binding::<ViewInput>(id).is_some()
             || tree.binding::<ViewUpdate>(id).is_some()
+            || tree.binding::<mikui_core::components::view_input::DelayedTick>(id).is_some()
+            // These payloads retain a relationship that the new tree must bind.
+            || tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id).is_some()
+            || tree.presentation::<mikui_runtime::view_geometry::OutOfFlow>(id).is_some()
             || tree.binding::<mikui_core::headless::button::PressAction>(id).is_some()
             || tree
                 .binding::<mikui_core::headless::link::Link>(id)
@@ -2050,29 +2059,68 @@ fn copy_insertion(
 // In particular, keep passive DOM structure without importing an ARIA
 // relationship or focus behavior from the temporary owner.
 fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTree, new_id: NodeId) {
-    fn copy<T: Copy + PartialEq + 'static>(
+    fn copy<T: Clone + PartialEq + 'static>(
         source: &AppTree,
         id: NodeId,
         target: &mut AppTree,
         new_id: NodeId,
     ) {
-        if let Some(&value) = source.presentation::<T>(id) {
-            target.set_presentation(new_id, value);
+        if let Some(value) = source.presentation::<T>(id) {
+            target.set_presentation(new_id, value.clone());
         }
     }
 
-    copy::<mikui_runtime::view_geometry::FollowChildVisibility>(source, id, target, new_id);
+    use mikui_runtime::view_geometry::{
+        AlignStart, CenterInline, CornerAdornment, EdgeOverlay, EqualActions, FitContent,
+        FollowChildVisibility, Frameless, InlineLimit, InlinePadding, LayeredBox, ResponsiveRow,
+        ReverseRow, Square, TextContentHeight,
+    };
+    use mikui_style::element::{
+        DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill, HoverForeground,
+        InlineRadii, IntrinsicWidth, Outline, PaintMotion, Paragraph, PreformattedText,
+        SectionSpacing, Shimmer, Surface, Underline,
+    };
+    copy::<FollowChildVisibility>(source, id, target, new_id);
     copy::<ViewGeometry>(source, id, target, new_id);
     copy::<ContentInsets>(source, id, target, new_id);
+    copy::<FitContent>(source, id, target, new_id);
+    copy::<InlinePadding>(source, id, target, new_id);
+    copy::<ReverseRow>(source, id, target, new_id);
+    copy::<CenterInline>(source, id, target, new_id);
+    copy::<EdgeOverlay>(source, id, target, new_id);
+    copy::<AlignStart>(source, id, target, new_id);
+    copy::<EqualActions>(source, id, target, new_id);
+    copy::<LayeredBox>(source, id, target, new_id);
+    copy::<InlineLimit>(source, id, target, new_id);
+    copy::<CornerAdornment>(source, id, target, new_id);
+    copy::<Square>(source, id, target, new_id);
+    copy::<Frameless>(source, id, target, new_id);
+    copy::<ResponsiveRow>(source, id, target, new_id);
+    copy::<TextContentHeight>(source, id, target, new_id);
     copy::<CornerRadius>(source, id, target, new_id);
-    copy::<mikui_style::element::InlineRadii>(source, id, target, new_id);
-    copy::<mikui_style::element::Surface>(source, id, target, new_id);
-    copy::<mikui_style::element::Foreground>(source, id, target, new_id);
+    copy::<DashedBorder>(source, id, target, new_id);
+    copy::<InlineRadii>(source, id, target, new_id);
+    copy::<Surface>(source, id, target, new_id);
+    copy::<Foreground>(source, id, target, new_id);
+    copy::<Outline>(source, id, target, new_id);
+    copy::<IntrinsicWidth>(source, id, target, new_id);
+    copy::<FallbackWidth>(source, id, target, new_id);
     copy::<LineClamp>(source, id, target, new_id);
-    copy::<mikui_style::element::Paragraph>(source, id, target, new_id);
-    copy::<mikui_style::element::Underline>(source, id, target, new_id);
-    copy::<mikui_style::element::Shimmer>(source, id, target, new_id);
-    copy::<mikui_style::element::HoverForeground>(source, id, target, new_id);
+    copy::<Paragraph>(source, id, target, new_id);
+    copy::<PreformattedText>(source, id, target, new_id);
+    copy::<Underline>(source, id, target, new_id);
+    copy::<PaintMotion>(source, id, target, new_id);
+    copy::<Shimmer>(source, id, target, new_id);
+    copy::<HoverForeground>(source, id, target, new_id);
+    copy::<HoverFill>(source, id, target, new_id);
+    copy::<ExpandedFill>(source, id, target, new_id);
+    copy::<mikui_style::element::SectionInset>(source, id, target, new_id);
+    copy::<SectionSpacing>(source, id, target, new_id);
+    copy::<mikui_style::avatar::GroupRecipe>(source, id, target, new_id);
+    copy::<mikui_style::accordion::AccordionRecipe>(source, id, target, new_id);
+    copy::<mikui_core::components::view::Structure>(source, id, target, new_id);
+    copy::<mikui_core::components::view_input::PointerTransparent>(source, id, target, new_id);
+    copy::<mikui_core::components::view_input::PreservePointerFocus>(source, id, target, new_id);
     copy::<mikui_core::components::view_input::InlineElement>(source, id, target, new_id);
     copy::<BlockText>(source, id, target, new_id);
     let semantics = source
@@ -2327,5 +2375,162 @@ impl SelectionEndpoints {
                 .map_err(DomUpdateError::Dom)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod insertion_presentation_tests {
+    use super::*;
+    use mikui_runtime::{
+        view_geometry::{FitContent, InlineEndContent, InlinePadding, ReverseRow},
+        TextVariant,
+    };
+    use mikui_style::element::{
+        DashedBorder, ExpandedFill, FallbackWidth, HoverFill, IntrinsicWidth, Outline, Paint,
+        PreformattedText, TextRow, TextRun,
+    };
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn insertion_matches_initial_render_with_preformatted_text_and_element_styles() {
+        let mut source = AppTree::new();
+        let view = source.push_view(source.root(), "flex").unwrap();
+        let text = source
+            .push_text(view, "a  b", TextVariant::Body, "")
+            .unwrap();
+        source.set_presentation(view, ViewGeometry::default());
+        source.set_presentation(
+            view,
+            FitContent {
+                max_percent: 75,
+                inline_end: true,
+            },
+        );
+        source.set_presentation(view, InlinePadding { start: 5, end: 9 });
+        source.set_presentation(view, ReverseRow);
+        source.set_presentation(
+            view,
+            DashedBorder {
+                color: Paint::Primary,
+                width: 1.,
+                radius: 5.,
+            },
+        );
+        source.set_presentation(view, HoverFill(Paint::Muted));
+        source.set_presentation(view, ExpandedFill(Paint::Primary));
+        source.set_presentation(
+            view,
+            Outline {
+                color: Paint::Primary,
+                width: 2.,
+            },
+        );
+        source.set_presentation(view, IntrinsicWidth(123));
+        source.set_presentation(view, FallbackWidth(150));
+        source.set_presentation(
+            text,
+            PreformattedText {
+                rows: vec![TextRow {
+                    runs: vec![TextRun {
+                        text: "a  b".into(),
+                        color: Paint::Primary,
+                    }],
+                    gutter: vec![],
+                    fill: None,
+                    label: None,
+                }],
+                row_part: Some("example-line"),
+                font_size: 14.,
+                line_height: 20.,
+                cell: 8.,
+                padding: 5.,
+                padding_top: 3.,
+                padding_bottom: 7.,
+                gutter: 0.,
+                wrap: false,
+                max_height: Some(40.),
+                vertical_scroll: true,
+            },
+        );
+        check_insertion(&source, view).unwrap();
+        let source = Rc::new(RefCell::new(source));
+        let mut target = AppTree::new();
+        let parent = target.root();
+        target.push_view(parent, "").unwrap();
+        let inserted = copy_insertion(&source.borrow(), view, &mut target, parent, None);
+        assert_ne!(inserted, view);
+        assert_eq!(
+            target.presentation::<FallbackWidth>(inserted),
+            Some(&FallbackWidth(150))
+        );
+        assert_eq!(
+            target.presentation::<HoverFill>(inserted),
+            Some(&HoverFill(Paint::Muted))
+        );
+        assert_eq!(
+            target.presentation::<ExpandedFill>(inserted),
+            Some(&ExpandedFill(Paint::Primary))
+        );
+        assert!(target.presentation::<DashedBorder>(inserted).is_some());
+        let target = Rc::new(RefCell::new(target));
+        let document = crate::utils::document();
+        let baseline =
+            crate::render::render_ordinary_child(&source.borrow(), view, &document, &source)
+                .unwrap();
+        let copy =
+            crate::render::render_ordinary_child(&target.borrow(), inserted, &document, &target)
+                .unwrap();
+        assert_eq!(copy.get_attribute("style"), baseline.get_attribute("style"));
+        let style = copy.unchecked_ref::<web_sys::HtmlElement>().style();
+        assert_eq!(
+            style.get_property_value("flex-direction").unwrap(),
+            "row-reverse"
+        );
+        assert_eq!(
+            style.get_property_value("padding-inline").unwrap(),
+            "5px 9px"
+        );
+        let baseline = baseline.first_element_child().unwrap();
+        let block = copy.first_element_child().unwrap();
+        assert_eq!(block.tag_name(), "PRE");
+        assert_ne!(block.id(), baseline.id());
+        assert_eq!(
+            block.get_attribute("style"),
+            baseline.get_attribute("style")
+        );
+        assert_eq!(
+            block
+                .query_selector("[data-slot=example-line]")
+                .unwrap()
+                .unwrap()
+                .text_content()
+                .as_deref(),
+            Some("a  b")
+        );
+        crate::render::dispose_windowed_collections(&copy);
+        crate::render::dispose_windowed_collections(&baseline.parent_element().unwrap());
+    }
+
+    #[wasm_bindgen_test]
+    fn insertion_rejects_an_inline_adornment_with_a_source_node_identity() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        let child = tree
+            .push_text(view, "Adornment", TextVariant::Body, "")
+            .unwrap();
+        tree.set_presentation(
+            view,
+            InlineEndContent {
+                child,
+                gap: 1,
+                padding: 0,
+                border: 0,
+                padding_reduction: 0,
+            },
+        );
+        assert!(matches!(
+            check_insertion(&tree, view),
+            Err(DomUpdateError::UnsupportedInsertion)
+        ));
     }
 }

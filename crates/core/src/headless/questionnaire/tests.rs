@@ -223,6 +223,15 @@ fn checkbox_arrows_move_focus_without_toggling_an_answer() {
 }
 
 #[test]
+fn all_modified_enter_spellings_consume_repeats() {
+    for key in ["Control+Enter", "Ctrl+Enter", "Meta+Enter"] {
+        let mut model = Questionnaire::new(vec![required("confirmation").input("answer")]);
+        assert!(model.consume_repeat(key, false, true));
+        assert!(model.key(key, None, true, false).submission.is_some());
+    }
+}
+
+#[test]
 fn semantics_keep_radio_groups_to_one_tab_stop_and_checkboxes_independent() {
     use mikui_runtime::{AccessAction, AccessChecked, AccessRole};
 

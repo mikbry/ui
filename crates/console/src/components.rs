@@ -24,9 +24,10 @@
 //! never baked into a `Line` at walk time.
 
 use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_width};
+use mikui_core::components::view_input::ViewInput;
 use mikui_runtime::{
-    ActionId, AppTree, ButtonVariant, ColorRole, FieldSlot, NodeId, NodeKind, ResolvedStyle,
-    TableSectionKind, TextVariant,
+    tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree, ButtonVariant, ColorRole,
+    FieldSlot, Node, NodeId, NodeKind, ResolvedStyle, TableSectionKind, TextVariant,
 };
 
 /// Console-side projection of a runtime `Button` node.
@@ -1511,6 +1512,85 @@ fn required_field_label(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
     false
 }
 
+/// Project named ViewInput targets using the same lines as other controls.
+/// A roving group contributes one cursor stop while all choices remain visible.
+fn project_view_control(
+    tree: &AppTree,
+    node: &Node,
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    area: Option<NodeId>,
+    style: RowStyle,
+    width: usize,
+) -> bool {
+    let id = node.id;
+    let bound = ViewInput::interactive(tree, id) && ViewInput::owner(tree, id, false).is_some();
+    if !bound
+        && tree
+            .presentation::<mikui_runtime::AccessSemantics>(id)
+            .is_none()
+    {
+        return false;
+    }
+    let semantics = tree_access_semantics(tree, node);
+    let checked = match semantics.role {
+        AccessRole::Radio(true)
+        | AccessRole::ToggleButton(true)
+        | AccessRole::Checkbox(AccessChecked::Checked) => "[x] ",
+        AccessRole::Radio(false)
+        | AccessRole::ToggleButton(false)
+        | AccessRole::Checkbox(AccessChecked::Unchecked) => "[ ] ",
+        AccessRole::Checkbox(AccessChecked::Mixed) => "[-] ",
+        _ => "",
+    };
+    if !bound && !(semantics.disabled && !checked.is_empty()) {
+        return false;
+    }
+    let Some(name) = semantics
+        .name
+        .as_deref()
+        .or_else(|| mikui_runtime::explicit_accessible_name(tree, id))
+    else {
+        return false;
+    };
+    let label = format!("{checked}{name}");
+    let attrs = tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(id);
+    let attr = |name| {
+        attrs?
+            .0
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
+    };
+    let disabled = semantics.disabled || attr("aria-disabled") == Some("true");
+    let current = ViewInput::focus_target(tree, id);
+    let tab_stop = current.map_or_else(|| attr("tabindex") != Some("-1"), |target| target == id);
+    if bound && !disabled && tab_stop {
+        let index = selectables.len();
+        selectables.push(Selectable::Button(ConsoleButton {
+            node: id,
+            label,
+            variant: ButtonVariant::Ghost,
+            on_press: None,
+            style: node.resolved.clone(),
+            disabled: false,
+            dimmed: style.opacity < 1.0,
+            scroll_area: area,
+        }));
+        layout.push(Line::Button(index));
+    } else {
+        let label = style.align_start(&label, width);
+        layout.push(style.apply(if disabled {
+            Line::Muted(label)
+        } else {
+            Line::Body(label)
+        }));
+    }
+    if let Some(description) = semantics.description.as_deref() {
+        field_lines(description, width, style, layout);
+    }
+    true
+}
+
 /// `ancestor_style.opacity` is the product of every ancestor's
 /// own `node.transform.opacity` already walked through on the way here
 /// (`1.0` at the root, same as an untransformed tree always produced
@@ -1608,6 +1688,17 @@ fn walk_children(
                 layout.push(Line::Button(index));
             }
             NodeKind::View(props) => {
+                if project_view_control(
+                    tree,
+                    node,
+                    layout,
+                    selectables,
+                    area_id,
+                    row_style,
+                    text_width,
+                ) {
+                    continue;
+                }
                 // Resolve the frame before wrapping or aligning descendants.
                 // Keep the terminal viewport for measuring nested frames.
                 let frame = props

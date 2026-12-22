@@ -4,8 +4,11 @@ use mikui_core::{
     geometry as geo,
     overlay::{place_anchored, Anchor, Side},
 };
-use mikui_graphics::types::{Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign};
-use mikui_graphics::{NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
+use mikui_graphics::types::{
+    rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
+};
+use mikui_graphics::walker::RoundedClipChain;
+use mikui_graphics::{HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
 use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,11 +19,23 @@ enum Target {
     Backdrop,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Control {
     editor: NodeId,
     target: Target,
     rect: Rect,
+    rounded_clip: Option<RoundedClipChain>,
+}
+
+impl Control {
+    fn contains(&self, point: Point) -> bool {
+        mikui_graphics::rect_contains(self.rect, point)
+            && self.rounded_clip.as_ref().is_none_or(|clips| {
+                clips
+                    .iter()
+                    .all(|&(clip, radii)| rect_contains_rounded(clip, radii, point))
+            })
+    }
 }
 
 #[derive(Default)]
@@ -97,7 +112,7 @@ impl Paint<'_> {
     }
 }
 
-fn owner(tree: &AppTree, editor: NodeId) -> Option<(NodeId, Snapshot)> {
+fn editor_parent(tree: &AppTree, editor: NodeId) -> Option<(NodeId, &serde_json::Value)> {
     let node = tree.get(editor)?;
     if !matches!(node.kind, NodeKind::TextField(_)) {
         return None;
@@ -106,10 +121,16 @@ fn owner(tree: &AppTree, editor: NodeId) -> Option<(NodeId, Snapshot)> {
     let NodeKind::Custom { type_name, props } = &parent.kind else {
         return None;
     };
-    if type_name != TYPE_NAME {
-        return None;
-    }
-    Some((parent.id, Snapshot::from_props(props)?))
+    (type_name == TYPE_NAME).then_some((parent.id, props))
+}
+
+pub(super) fn is_editor(tree: &AppTree, editor: NodeId) -> bool {
+    editor_parent(tree, editor).is_some()
+}
+
+fn owner(tree: &AppTree, editor: NodeId) -> Option<(NodeId, Snapshot)> {
+    let (parent, props) = editor_parent(tree, editor)?;
+    Some((parent, Snapshot::from_props(props)?))
 }
 
 fn project(tree: &mut AppTree, editor: NodeId, state: &Snapshot, select: bool) {
@@ -236,18 +257,19 @@ impl Comboboxes {
         self.controls
             .iter()
             .rev()
-            .copied()
             .find(|control| {
-                mikui_graphics::rect_contains(control.rect, point)
+                control.contains(point)
                     && popup.is_none_or(|(editor, _)| {
                         editor == control.editor && matches!(control.target, Target::Option(_))
                     })
             })
+            .cloned()
             .or_else(|| {
                 popup.map(|(editor, rect)| Control {
                     editor,
                     rect,
                     target: Target::Backdrop,
+                    rounded_clip: None,
                 })
             })
     }
@@ -322,36 +344,49 @@ impl Comboboxes {
     pub(super) fn paint(
         &mut self,
         tree: &AppTree,
-        layouts: &[NodeLayout],
+        hits: &[&HitTestEntry],
         focus: Option<NodeId>,
         paint: &mut Paint<'_>,
         viewport: Rect,
+        unobscured: impl Fn(NodeId, Rect) -> bool,
     ) {
         self.controls.clear();
         self.popup = None;
         let mut popup = None;
-        for layout in layouts {
-            let Some((_, state)) = owner(tree, layout.node) else {
+        for &hit in hits {
+            let Some((_, state)) = owner(tree, hit.node) else {
                 continue;
             };
-            let rtl = tree.direction(layout.node) == Direction::Rtl;
-            let rect = layout.rect;
-            if state.appearance.nova {
-                self.paint_controls(
-                    paint,
-                    layout.node,
-                    rect,
-                    &state,
-                    rtl,
-                    focus == Some(layout.node),
-                );
+            let clip = editor_clip(hit);
+            if !nonempty(clip) || !unobscured(hit.node, clip) {
+                continue;
             }
-            if focus == Some(layout.node) && state.model.is_open() {
-                popup = Some((layout.node, rect, state, rtl));
+            let rtl = tree.direction(hit.node) == Direction::Rtl;
+            if state.appearance.nova {
+                paint.scene.push_clip(clip);
+                let rounded = hit.rounded_clip.as_deref().map_or(&[][..], Vec::as_slice);
+                for &(rect, radii) in rounded {
+                    paint.scene.push_clip_rounded(rect, radii);
+                }
+                self.paint_controls(paint, hit, &state, rtl, focus == Some(hit.node));
+                for _ in 0..=rounded.len() {
+                    paint.scene.pop_clip();
+                }
+            }
+            let anchor = clip.intersect(viewport);
+            if focus == Some(hit.node) && state.model.is_open() && nonempty(anchor) {
+                popup = Some((
+                    NodeLayout {
+                        node: hit.node,
+                        rect: anchor,
+                    },
+                    state,
+                    rtl,
+                ));
             }
         }
-        if let Some((editor, bounds, state, rtl)) = popup {
-            self.paint_popup(paint, editor, bounds, &state, rtl, viewport);
+        if let Some((anchor, state, rtl)) = popup {
+            self.paint_popup(paint, anchor, &state, rtl, viewport, unobscured);
         }
     }
 
@@ -377,6 +412,14 @@ impl Comboboxes {
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::new(Point::new(x, y), Size::new(width, height))
+}
+
+fn nonempty(rect: Rect) -> bool {
+    rect.size.width > 0.0 && rect.size.height > 0.0
+}
+
+fn editor_clip(hit: &HitTestEntry) -> Rect {
+    hit.rect.intersect(hit.clip_rect.unwrap_or(hit.rect))
 }
 
 fn box_fill(scene: &mut Scene, bounds: Rect, fill: Color, radius: f32, stroke: Option<Color>) {
@@ -416,15 +459,28 @@ fn label(
 }
 
 impl Comboboxes {
+    fn register_chrome(&mut self, hit: &HitTestEntry, rect: Rect, target: Target) {
+        let rect = rect.intersect(editor_clip(hit));
+        if nonempty(rect) && !hit.disabled {
+            self.controls.push(Control {
+                editor: hit.node,
+                rect,
+                target,
+                rounded_clip: hit.rounded_clip.clone(),
+            });
+        }
+    }
+
     fn paint_controls(
         &mut self,
         paint: &mut Paint<'_>,
-        editor: NodeId,
-        bounds: Rect,
+        hit: &HitTestEntry,
         state: &Snapshot,
         rtl: bool,
         focused: bool,
     ) {
+        let editor = hit.node;
+        let bounds = hit.rect;
         let theme = paint.theme;
         let inset = 4.0;
         let text_top = bounds.origin.y + 5.0;
@@ -479,11 +535,7 @@ impl Comboboxes {
                 let x = if rtl { left + 4.0 } else { left + width - 14.0 };
                 let remove = rect(x, text_top, 14.0, 22.0);
                 label(paint.scene, theme, remove, "×", muted, 13.0, rtl);
-                self.controls.push(Control {
-                    editor,
-                    rect: remove,
-                    target: Target::Remove(index),
-                });
+                self.register_chrome(hit, remove, Target::Remove(index));
                 used += width + 4.0;
             }
             let x = if rtl {
@@ -516,11 +568,7 @@ impl Comboboxes {
             rect(x, bounds.origin.y + 2.0, 24.0, bounds.size.height - 4.0)
         };
         if !state.disabled {
-            self.controls.push(Control {
-                editor,
-                rect: button,
-                target: Target::Toggle,
-            });
+            self.register_chrome(hit, button, Target::Toggle);
         }
         if state.appearance.popup || state.appearance.leading_icon.is_some() {
             let value = if state.appearance.popup {
@@ -620,12 +668,14 @@ impl Comboboxes {
     fn paint_popup(
         &mut self,
         paint: &mut Paint<'_>,
-        editor: NodeId,
-        anchor: Rect,
+        anchor: NodeLayout,
         state: &Snapshot,
         rtl: bool,
         viewport: Rect,
+        unobscured: impl FnOnce(NodeId, Rect) -> bool,
     ) {
+        let editor = anchor.node;
+        let anchor = anchor.rect;
         let theme = paint.theme;
         let visible: Vec<_> = (0..state.model.len())
             .filter(|&index| state.model.is_item_visible(index))
@@ -686,6 +736,9 @@ impl Comboboxes {
             placed.size.width,
             placed.size.height,
         );
+        if !nonempty(bounds) || !unobscured(editor, bounds) {
+            return;
+        }
         self.popup = Some((editor, bounds));
         box_fill(
             paint.scene,
@@ -785,6 +838,7 @@ impl Comboboxes {
                     editor,
                     rect: option,
                     target: Target::Option(index),
+                    rounded_clip: None,
                 });
             }
             y += row_height;
@@ -801,5 +855,131 @@ impl Comboboxes {
             );
         }
         paint.scene.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui};
+    use mikui_graphics::types::Primitive;
+    use std::sync::Arc;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn chrome_uses_the_editors_visible_rect_and_rounded_scroll_clip() {
+        let mut core = Mikui::new().child(Combobox::new("Language").item("Rust").appearance(
+            ComboboxAppearance {
+                nova: true,
+                popup: true,
+                ..Default::default()
+            },
+        ));
+        let mut boxes = Comboboxes::default();
+        boxes.prepare(core.tree_mut(), None);
+        let parent = core.tree().get(core.tree().root()).unwrap().children[0];
+        let editor = core.tree().get(parent).unwrap().children[0];
+        let clipping = rect(0., 30., 120., 60.);
+        let radii = CornerRadii::all(12.);
+        let mut hit = HitTestEntry {
+            node: editor,
+            rect: rect(0., 10., 120., 42.),
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(4.),
+            clip_rect: Some(clipping),
+            rounded_clip: Some(Arc::new(vec![(clipping, radii)])),
+            value_rect: None,
+            transform: None,
+        };
+        let viewport = rect(0., 0., 240., 180.);
+        let mut scene = Scene::new(viewport.size);
+        let mut paint = Paint {
+            scene: &mut scene,
+            theme: &WgpuTheme::default(),
+            system: &mikui_text::BitmapTextSystem::new(),
+            font: mikui_text::FontId::BITMAP,
+            caret: None,
+        };
+        boxes.paint(core.tree(), &[&hit], None, &mut paint, viewport, |_, _| {
+            true
+        });
+        assert_eq!(boxes.controls.len(), 1);
+        assert_eq!(boxes.controls[0].rect, rect(0., 30., 120., 22.));
+        assert!(
+            matches!(paint.scene.primitives[0], Primitive::PushClip(clip) if clip == boxes.controls[0].rect)
+        );
+        assert!(
+            matches!(paint.scene.primitives[1], Primitive::PushClipRounded(clip, _) if clip == clipping)
+        );
+        assert!(!boxes.press(Point::new(60., 22.), 1));
+        assert!(!boxes.press(Point::new(1., 31.), 1));
+        assert!(boxes.press(Point::new(60., 38.), 1));
+        boxes.cancel(1);
+
+        paint.scene.primitives.clear();
+        hit.rect = rect(0., 0., 120., 20.);
+        boxes.paint(core.tree(), &[&hit], None, &mut paint, viewport, |_, _| {
+            true
+        });
+        assert!(boxes.controls.is_empty());
+        assert!(paint.scene.primitives.is_empty());
+    }
+
+    #[wasm_bindgen_test]
+    fn foreground_surface_occlusion_removes_combobox_chrome_and_popup_hits() {
+        let mut core = Mikui::new().child(Combobox::new("Language").item("Rust").appearance(
+            ComboboxAppearance {
+                nova: true,
+                ..Default::default()
+            },
+        ));
+        let mut boxes = Comboboxes::default();
+        boxes.prepare(core.tree_mut(), None);
+        let parent = core.tree().get(core.tree().root()).unwrap().children[0];
+        let editor = core.tree().get(parent).unwrap().children[0];
+        boxes.open(core.tree_mut(), editor);
+        let hit = HitTestEntry {
+            node: editor,
+            rect: rect(0., 0., 120., 36.),
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(4.),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        };
+        let viewport = rect(0., 0., 240., 180.);
+        let mut scene = Scene::new(viewport.size);
+        let mut paint = Paint {
+            scene: &mut scene,
+            theme: &WgpuTheme::default(),
+            system: &mikui_text::BitmapTextSystem::new(),
+            font: mikui_text::FontId::BITMAP,
+            caret: None,
+        };
+        boxes.paint(
+            core.tree(),
+            &[&hit],
+            Some(editor),
+            &mut paint,
+            viewport,
+            |_, _| true,
+        );
+        assert!(boxes.popup.is_some());
+        assert!(!boxes.controls.is_empty());
+        paint.scene.primitives.clear();
+        boxes.paint(
+            core.tree(),
+            &[&hit],
+            Some(editor),
+            &mut paint,
+            viewport,
+            |_, _| false,
+        );
+        assert!(boxes.popup.is_none());
+        assert!(!boxes.press(Point::new(105., 18.), 1));
+        assert!(paint.scene.primitives.is_empty());
     }
 }

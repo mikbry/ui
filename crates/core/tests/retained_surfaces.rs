@@ -156,6 +156,12 @@ fn choice_group_projects_one_tab_stop_and_replaces_removed_selection_without_an_
         ViewEvent::Activate(second),
         360.
     ));
+    assert!(actions.borrow().is_empty());
+    let response = tree
+        .binding::<mikui_core::components::view_input::ViewResponse>(root)
+        .unwrap()
+        .clone();
+    response.take_notification().unwrap()();
     assert_eq!(ViewInput::focus_target(tree, first), Some(second));
     assert!(ViewInput::dispatch(
         tree,
@@ -163,6 +169,7 @@ fn choice_group_projects_one_tab_stop_and_replaces_removed_selection_without_an_
         ViewEvent::Key(second, "ArrowDown"),
         360.
     ));
+    response.take_notification().unwrap()();
     assert_eq!(ViewInput::focus_target(tree, first), Some(third));
     tree.remove_node(third);
     ViewInput::resize_all(tree, 360.);
@@ -226,4 +233,77 @@ fn responsive_focus_skips_hidden_controls_and_a_nonmodal_child_keeps_parent_moda
     overlay::activate(tree, details, wide).unwrap();
     assert_eq!(overlay::activate(tree, outside, wide), None);
     assert_eq!(overlay::layers(tree, wide).len(), 2);
+}
+
+#[test]
+fn modal_focus_uses_live_access_semantics_and_skips_disabled_custom_controls() {
+    use mikui_core::components::{
+        alert_dialog, dialog, Checkbox, Combobox, Dialog, Textarea, Toggle,
+    };
+    let mut app = Mikui::new().child(
+        Dialog::new("Open", "Preferences")
+            .show_close_button(false)
+            .child(Checkbox::new())
+            .child(Checkbox::new().disabled(true))
+            .child(Combobox::new("Choose").item("One"))
+            .child(Textarea::new("Notes"))
+            .child(Toggle::new()),
+    );
+    let tree = app.tree_mut();
+    let trigger = tree
+        .nodes()
+        .find(|node| dialog::is_dialog(tree, node.id))
+        .unwrap()
+        .id;
+    assert!(alert_dialog::open_alert_dialog(tree, trigger));
+    let stops = dialog::focus_stops(tree, trigger);
+    assert_eq!(stops.len(), 4);
+    for id in stops {
+        let access = mikui_runtime::tree_access_semantics(tree, tree.get(id).unwrap());
+        assert!(access.focusable && !access.disabled);
+    }
+}
+
+#[test]
+fn disabled_grouped_editor_is_not_focusable() {
+    use mikui_core::components::{Field, InputGroup, Textarea};
+    let app = Mikui::new()
+        .child(Field::new("Notes", InputGroup::textarea(Textarea::new(""))).disabled(true));
+    let tree = app.tree();
+    let editor = tree
+        .nodes()
+        .find(|node| matches!(&node.kind,NodeKind::Custom{type_name,..} if type_name=="textarea"))
+        .unwrap();
+    let access = mikui_runtime::tree_access_semantics(tree, editor);
+    assert!(access.disabled && !access.focusable);
+}
+
+#[test]
+fn a_preview_preserves_the_trigger_title_and_does_not_block_its_parent_close() {
+    use mikui_core::components::Tooltip;
+    use std::time::Duration;
+    let hint = Tooltip::description(Button::new("Save").title("Save file"), "Preview");
+    let mut app = Mikui::new().child(
+        Drawer::new(Button::new("Open"), "First")
+            .footer(hint)
+            .close(Button::new("Exit")),
+    );
+    let tree = app.tree_mut();
+    let (open, save, exit) = (
+        button(tree, "Open"),
+        button(tree, "Save"),
+        button(tree, "Exit"),
+    );
+    assert!(tree
+        .presentation::<mikui_runtime::view_geometry::ElementAttributes>(save)
+        .unwrap()
+        .0
+        .contains(&("title", "Save file".into())));
+    let view = viewport(400.);
+    overlay::activate(tree, open, view);
+    overlay::update_preview(tree, save, true, true, Duration::ZERO, view);
+    overlay::update_preview(tree, save, true, true, Duration::from_secs(2), view);
+    assert_eq!(overlay::layers(tree, view).len(), 2);
+    assert_eq!(overlay::activate(tree, exit, view), Some(open));
+    assert!(overlay::layers(tree, view).is_empty());
 }

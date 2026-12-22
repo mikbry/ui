@@ -3855,14 +3855,9 @@ impl WgpuApp {
         // modal case means `apply_tab_press`'s existing wrap-at-both-
         // ends logic already cycles Cancel↔Action correctly for free,
         // with no second copy of that arithmetic to keep in sync.
-        if let Some(trigger_id) = panel
-            .is_none()
-            .then(|| {
-                mikui_core::components::alert_dialog::open_trigger_ids(tree)
-                    .into_iter()
-                    .next()
-            })
-            .flatten()
+        if let Some(trigger_id) = mikui_core::components::alert_dialog::open_trigger_ids(tree)
+            .into_iter()
+            .next()
         {
             if mikui_core::components::dialog::is_dialog(tree, trigger_id) {
                 return mikui_core::components::dialog::focus_stops(tree, trigger_id);
@@ -5154,6 +5149,7 @@ impl WgpuApp {
                         crate::walker::is_keyboard_focusable(node)
                     }
                     NodeKind::TextField(f) => !f.disabled,
+                    NodeKind::View(_) => self.view_input_owner(core_ref.tree(), id).is_some(),
                     NodeKind::Custom { type_name, props } => {
                         is_keyboard_focusable_custom(type_name, props)
                     }
@@ -5438,7 +5434,7 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_view_input_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
-        use mikui_core::components::view_input::{ViewEvent, ViewInput, ViewResponse};
+        use mikui_core::components::view_input::ViewEvent;
         if self.alt_held || self.ctrl_held || self.cmd_held {
             return false;
         }
@@ -5453,33 +5449,61 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Space) if !repeat => " ",
             _ => return false,
         };
-        let (Some(id), Some(core)) = (self.focused_node, &self.core) else {
-            return false;
-        };
-        let (next, notify) = {
+        self.focused_node
+            .is_some_and(|id| self.dispatch_view_input(id, ViewEvent::Key(id, key)))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn view_input_owner(&self, tree: &mikui_runtime::AppTree, id: NodeId) -> Option<NodeId> {
+        if !self.overlay_allows(tree, id)
+            || crate::walker::view_disabled(tree, id)
+            || tree.is_hidden_at_viewport(id, self.scene.viewport.width)
+        {
+            return None;
+        }
+        crate::walker::view_input_owner(tree, id)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dispatch_view_input(
+        &mut self,
+        id: NodeId,
+        event: mikui_core::components::view_input::ViewEvent<'_>,
+    ) -> bool {
+        use mikui_core::components::view_input::{ViewInput, ViewResponse};
+
+        let Some(core) = &self.core else { return false };
+        let (next, overlay_changed, notify) = {
             let mut core = core.borrow_mut();
             let tree = core.tree_mut();
-            if !self.overlay_allows(tree, id) || !ViewInput::interactive(tree, id) {
-                return false;
-            }
-            let Some(root) = ViewInput::owner(tree, id, false) else {
+            let Some(root) = self.view_input_owner(tree, id) else {
                 return false;
             };
-            if !ViewInput::dispatch(
-                tree,
-                root,
-                ViewEvent::Key(id, key),
-                self.scene.viewport.width,
-            ) {
+            let response = tree.binding::<ViewResponse>(root).cloned();
+            if !ViewInput::dispatch(tree, root, event, self.scene.viewport.width) {
                 return false;
             }
+            let target = response
+                .as_ref()
+                .and_then(ViewResponse::take_focus)
+                .or_else(|| ViewInput::focus_target(tree, id));
+            let next = target.filter(|&target| {
+                self.overlay_allows(tree, target)
+                    && !tree.is_hidden_at_viewport(target, self.scene.viewport.width)
+                    && !crate::walker::view_disabled(tree, target)
+            });
             (
-                ViewInput::focus_target(tree, id),
-                tree.binding::<ViewResponse>(root)
-                    .and_then(ViewResponse::take_notification),
+                next,
+                response
+                    .as_ref()
+                    .is_some_and(ViewResponse::take_overlay_change),
+                response.and_then(|response| response.take_notification()),
             )
         };
-        if let Some(next) = next.filter(|&next| next != id) {
+        if overlay_changed {
+            self.rebuild_scene_from_tree();
+        }
+        if let Some(next) = next.filter(|&next| Some(next) != self.focused_node) {
             self.focus_tab_stop(next);
         }
         if let Some(notify) = notify {
@@ -6509,6 +6533,22 @@ impl WgpuApp {
         // `sync_focused_node_on_click`'s own doc for why a Button click
         // still clears a stale Tab-focus ring even though it changes
         // nothing `handle_text_field_focus_click` cares about.
+        if focus_target.is_none()
+            && crate::pointer::hit_entry(&self.hit_tests, cursor).is_some_and(|hit| {
+                hit.disabled
+                    && self.core.as_ref().is_some_and(|core| {
+                        use mikui_core::components::view_input::PreservePointerFocus;
+                        let core = core.borrow();
+                        self.overlay_allows(core.tree(), hit.node)
+                            && core
+                                .tree()
+                                .presentation::<PreservePointerFocus>(hit.node)
+                                .is_some()
+                    })
+            })
+        {
+            return armed_changed || context_menu_closed;
+        }
         let keyboard_focus_changed = self.sync_focused_node_on_click(focus_target);
         let focus_changed = self.handle_text_field_focus_click(focus_target);
         let Some(click) = click else {
@@ -6532,6 +6572,10 @@ impl WgpuApp {
         let before = self.tree_identity();
         let fired = self.open_combobox(click.node)
             || self.activate_navigation_control(click.node)
+            || self.dispatch_view_input(
+                click.node,
+                mikui_core::components::view_input::ViewEvent::Activate(click.node),
+            )
             || self.fire_action(click, cursor);
         // #672 round 2: a click on a (closed) `AlertDialog` trigger
         // opens it; a click on an open dialog's own Cancel/Action

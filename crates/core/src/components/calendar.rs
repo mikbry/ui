@@ -172,6 +172,41 @@ fn selectable(state: &Value, day: CalendarDate) -> bool {
             .is_some_and(|dates| dates.contains(&json!(date_number(day))))
 }
 
+fn month_end(locale: CalendarLocale, first: CalendarDate) -> CalendarDate {
+    locale
+        .offset_month(first, 1)
+        .and_then(|next| next.checked_add_days(-1))
+        .unwrap_or(CalendarDate::MAX)
+}
+
+fn month_days(first: CalendarDate, last: CalendarDate) -> impl Iterator<Item = CalendarDate> {
+    std::iter::successors(Some(first), move |&day| {
+        (day < last).then(|| day.checked_add_days(1)).flatten()
+    })
+}
+
+fn sync_active_date(state: &mut Value) {
+    let Some(view) = date(&state["view"]) else {
+        return;
+    };
+    let locale = locale(state);
+    let months =
+        (0..month_count(state)).filter_map(|index| locale.offset_month(view, index as i32));
+    let active = date(&state["active"])
+        .filter(|&day| {
+            selectable(state, day)
+                && months
+                    .clone()
+                    .any(|first| locale.offset_month(day, 0) == Some(first))
+        })
+        .or_else(|| {
+            months
+                .flat_map(|first| month_days(first, month_end(locale, first)))
+                .find(|&day| selectable(state, day))
+        });
+    state["active"] = json!(active.map(date_number));
+}
+
 pub fn has_token(node: &mikui_runtime::Node, class: &str) -> bool {
     node.class
         .raw()
@@ -294,6 +329,7 @@ impl LowerToTree for Calendar {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        sync_active_date(&mut self.state);
         let state = &self.state;
         let locale = locale(state);
         let pad = state["padding"].as_u64().unwrap_or(2);
@@ -388,6 +424,11 @@ impl LowerToTree for Calendar {
             }
         }
         sync(tree, root, state);
+        for id in descendant_ids(tree, root) {
+            if tree.get(id).and_then(cell_width).is_some() {
+                tree.set_presentation(id, mikui_runtime::view_geometry::Square(side(state)));
+            }
+        }
         Ok(root)
     }
 }
@@ -609,7 +650,7 @@ fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
                             } else {
                                 class.push_str(" calendar-outside");
                             }
-                            if !outside && active == Some(day) {
+                            if !outside && !disabled && active == Some(day) {
                                 class.push_str(" calendar-active");
                             }
                             if today == Some(day) {
@@ -682,6 +723,7 @@ fn update_picker(tree: &mut AppTree, id: NodeId, index: usize) {
 fn set_view(state: &mut Value, day: CalendarDate) {
     state["view"] = json!(date_number(day));
     state["active"] = json!(date_number(day));
+    sync_active_date(state);
 }
 
 /// Current selected start and end dates of a retained Calendar.
@@ -783,6 +825,23 @@ pub fn change_caption(tree: &mut AppTree, id: NodeId, selection: usize) -> Optio
     Some(root)
 }
 
+fn page_target(
+    state: &Value,
+    locale: CalendarLocale,
+    day: CalendarDate,
+    step: i32,
+) -> Option<CalendarDate> {
+    let first = locale.offset_month(day, step)?;
+    let last = month_end(locale, first);
+    let preferred = i32::from(locale.parts(day).2.min(locale.parts(last).2));
+    month_days(first, last)
+        .filter(|&candidate| selectable(state, candidate))
+        .min_by_key(|&candidate| {
+            let day = i32::from(locale.parts(candidate).2);
+            ((day - preferred).abs(), -step * day)
+        })
+}
+
 pub fn navigate(tree: &mut AppTree, id: NodeId, key: &str) -> Option<(NodeId, NodeId)> {
     let node = tree.get(id)?;
     if !has_token(node, DAY) {
@@ -809,21 +868,22 @@ pub fn navigate(tree: &mut AppTree, id: NodeId, key: &str) -> Option<(NodeId, No
         _ => return None,
     };
     let step = if delta < 0 || key == "PageUp" { -1 } else { 1 };
-    let mut target = if delta == 0 && matches!(key, "PageUp" | "PageDown") {
-        let (_, _, day_in_month) = locale.parts(day);
-        locale
-            .offset_month(day, step)?
-            .checked_add_days(i32::from(day_in_month - 1))?
+    let target = if matches!(key, "PageUp" | "PageDown") {
+        let Some(target) = page_target(&state, locale, day, step) else {
+            return Some((root, id));
+        };
+        target
     } else {
-        day.checked_add_days(delta)?
+        let mut target = day.checked_add_days(delta)?;
+        let (start, end) = bounds(&state);
+        while (start..=end).contains(&target) && !selectable(&state, target) {
+            target = target.checked_add_days(step)?;
+        }
+        if !(start..=end).contains(&target) {
+            return Some((root, id));
+        }
+        target
     };
-    let (start, end) = bounds(&state);
-    while (start..=end).contains(&target) && !selectable(&state, target) {
-        target = target.checked_add_days(step)?;
-    }
-    if !(start..=end).contains(&target) {
-        return Some((root, id));
-    }
     let view = date(&state["view"])?;
     let showing = (0..month_count(&state))
         .any(|offset| locale.offset_month(view, offset as i32) == locale.offset_month(target, 0));
@@ -865,6 +925,20 @@ mod tests {
             .id
     }
 
+    fn active_date(tree: &AppTree) -> Option<CalendarDate> {
+        let mut stops = tree.nodes().filter(|node| {
+            has_token(node, DAY)
+                && is_tab_stop(node)
+                && matches!(&node.kind, NodeKind::Button(button) if !button.disabled)
+        });
+        let active = stops.next().and_then(day_date);
+        assert!(
+            stops.next().is_none(),
+            "the grid must have at most one Tab stop"
+        );
+        active
+    }
+
     #[test]
     fn selecting_endpoints_updates_retained_range_and_skips_unavailable_dates() {
         let mut app = Mikui::new().child(
@@ -900,5 +974,80 @@ mod tests {
             tree.get(date_control(tree, february)).unwrap(),
             "calendar-active"
         ));
+    }
+
+    #[test]
+    fn initial_month_navigation_and_caption_use_an_enabled_grid_stop() {
+        let february = CalendarDate::new(2026, 2, 1).unwrap();
+        let march = CalendarDate::new(2026, 3, 1).unwrap();
+        let range = CalendarRange::new(day(1), CalendarDate::new(2026, 12, 31).unwrap()).unwrap();
+        let mut app =
+            Mikui::new().child(Calendar::new(day(1)).caption_dropdown(range).unavailable([
+                day(1),
+                february,
+                march,
+            ]));
+        let tree = app.tree_mut();
+        assert_eq!(active_date(tree), Some(day(2)));
+        let next = control(tree, NEXT);
+        activate(tree, next).unwrap();
+        assert_eq!(active_date(tree), february.checked_add_days(1));
+        let picker = control(tree, MONTH_PICKER);
+        super::super::select::select(tree, picker, 2);
+        assert_eq!(active_date(tree), march.checked_add_days(1));
+    }
+
+    #[test]
+    fn a_fully_unavailable_first_month_uses_the_second_displayed_month() {
+        let unavailable = (1..=31).map(day);
+        let app = Mikui::new().child(Calendar::new(day(12)).months(2).unavailable(unavailable));
+        assert_eq!(active_date(app.tree()), CalendarDate::new(2026, 2, 1));
+    }
+
+    #[test]
+    fn page_navigation_clamps_january_and_march_to_short_february() {
+        for (year, end) in [(2026, 28), (2028, 29)] {
+            for (month, key) in [(1, "PageDown"), (3, "PageUp")] {
+                let start = CalendarDate::new(year, month, 31).unwrap();
+                let mut app = Mikui::new().child(Calendar::new(start));
+                let tree = app.tree_mut();
+                let id = date_control(tree, start);
+                let (_, focus) = navigate(tree, id, key).unwrap();
+                let expected = CalendarDate::new(year, 2, end);
+                assert_eq!(day_date(tree.get(focus).unwrap()), expected);
+                assert_eq!(active_date(tree), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn paging_never_skips_an_entire_month_when_its_clamped_day_is_disabled() {
+        let blocked = CalendarDate::new(2026, 2, 28).unwrap();
+        let mut app = Mikui::new().child(Calendar::new(day(31)).unavailable([blocked]));
+        let tree = app.tree_mut();
+        let id = date_control(tree, day(31));
+        let (_, target) = navigate(tree, id, "PageDown").unwrap();
+        assert_eq!(
+            day_date(tree.get(target).unwrap()),
+            CalendarDate::new(2026, 2, 27)
+        );
+        assert_eq!(active_date(tree), CalendarDate::new(2026, 2, 27));
+    }
+
+    #[test]
+    fn page_navigation_clamps_using_the_persian_month_length() {
+        let locale = CalendarLocale::Persian;
+        let start = locale
+            .month_start(1404, 11)
+            .unwrap()
+            .checked_add_days(29)
+            .unwrap();
+        let mut app = Mikui::new().child(Calendar::new(start).locale(locale));
+        let tree = app.tree_mut();
+        let id = date_control(tree, start);
+        let (_, target) = navigate(tree, id, "PageDown").unwrap();
+        let date = day_date(tree.get(target).unwrap()).unwrap();
+        assert_eq!(locale.parts(date), (1404, 12, 29));
+        assert_eq!(active_date(tree), Some(date));
     }
 }

@@ -212,6 +212,20 @@ impl Default for Command {
 
 impl Component for Command {}
 
+/// Bind an editor to the list of options in the same scope.
+#[derive(PartialEq)]
+pub struct ListboxScope;
+
+fn part(tree: &mut AppTree, id: NodeId, slot: &str, attributes: &[(&'static str, &str)]) {
+    let mut attrs = vec![("data-slot", slot.to_owned())];
+    attrs.extend(
+        attributes
+            .iter()
+            .map(|&(key, value)| (key, value.to_owned())),
+    );
+    tree.set_presentation(id, mikui_runtime::view_geometry::ElementAttributes(attrs));
+}
+
 impl LowerToTree for Command {
     fn lower_to_tree(
         &mut self,
@@ -251,7 +265,18 @@ impl LowerToTree for Command {
         let query_id =
             tree.push_custom(wrapper_id, "command_query", props.clone(), "command-query")?;
         let list = if nova {
-            tree.push_scroll_area(wrapper_id, "command-list flex flex-col p-1 max-h-72")?
+            let id =
+                tree.push_scroll_area(wrapper_id, "command-list flex flex-col p-1 max-h-72")?;
+            tree.set_binding(wrapper_id, ListboxScope);
+            part(tree, wrapper_id, "command-panel", &[]);
+            part(
+                tree,
+                id,
+                "command-list",
+                &[("role", "listbox"), ("tabindex", "-1")],
+            );
+            tree.set_presentation(id, mikui_runtime::view_geometry::Frameless);
+            id
         } else {
             wrapper_id
         };
@@ -276,7 +301,20 @@ impl LowerToTree for Command {
                 button = button.on_press(move || on_select(item_index));
             }
             index += 1;
-            registry.lower_boxed(Box::new(button), tree, list)
+            let id = registry.lower_boxed(Box::new(button), tree, list)?;
+            if nova {
+                part(
+                    tree,
+                    id,
+                    "command-item",
+                    &[
+                        ("role", "option"),
+                        ("tabindex", "-1"),
+                        ("aria-selected", "false"),
+                    ],
+                );
+            }
+            Ok::<_, ClassParseError>(id)
         };
         for item in items {
             append(item, tree)?;
@@ -287,6 +325,9 @@ impl LowerToTree for Command {
                 None
             } else {
                 let separator = tree.push_view(list, "command-separator h-0")?;
+                if nova {
+                    part(tree, separator, "command-separator", &[]);
+                }
                 Some(separator)
             };
             let heading =
@@ -297,6 +338,9 @@ impl LowerToTree for Command {
                     tree,
                     list,
                 )?;
+            if nova {
+                part(tree, heading, "command-heading", &[]);
+            }
             let group_items = group
                 .items
                 .into_iter()
@@ -317,6 +361,7 @@ impl LowerToTree for Command {
             list,
         )?;
         if nova {
+            part(tree, empty, "command-empty", &[]);
             props["list"] = json!(list);
             props["groups"] = json!(parts);
             props["empty"] = json!(empty);

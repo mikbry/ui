@@ -1149,6 +1149,14 @@ pub(super) fn disable_content(tree: &mut AppTree, root: NodeId) {
             Some(NodeKind::Custom { props, .. }) if props["disabled"] == false => {
                 let mut props = props.clone();
                 props["disabled"] = true.into();
+                if let Some(hint) = props
+                    .get_mut("a11y")
+                    .and_then(|value| value.as_object_mut())
+                {
+                    hint.insert("disabled".into(), true.into());
+                    hint.insert("focusable".into(), false.into());
+                    hint.insert("actions".into(), serde_json::json!([]));
+                }
                 tree.set_custom_props(id, &props);
             }
             _ => {}

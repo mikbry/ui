@@ -54,10 +54,11 @@ impl RowWindow {
     }
 }
 
-/// The current prefix and when its final character was entered.
+/// The typed prefix and the search fallback that collapses initial repeats.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Typeahead {
     prefix: String,
+    typed: String,
     last_ms: Option<f64>,
 }
 
@@ -75,6 +76,7 @@ impl Typeahead {
             .is_some_and(|last| (0.0..Self::TIMEOUT_MS).contains(&(now_ms - last)))
         {
             self.prefix.clear();
+            self.typed.clear();
         }
         if self.prefix.is_empty() && character.is_whitespace() {
             return None;
@@ -82,6 +84,7 @@ impl Typeahead {
         let character: String = character.to_lowercase().collect();
         let repeated = self.prefix == character;
         let advance = self.prefix.is_empty() || repeated;
+        self.typed.push_str(&character);
         if !repeated {
             self.prefix.push_str(&character);
         }
@@ -280,15 +283,20 @@ impl Select {
             self.value()
         };
         let first = current.map_or(0, |index| index + usize::from(advance));
-        let found = (first..self.len()).chain(0..first).find(|&index| {
-            let item = &self.items()[index];
-            !item.is_disabled()
-                && item
-                    .label()
-                    .trim_start()
-                    .to_lowercase()
-                    .starts_with(&state.prefix)
-        });
+        let search = |prefix: &str| {
+            (first..self.len()).chain(0..first).find(|&index| {
+                let item = &self.items()[index];
+                !item.is_disabled() && item.label().trim_start().to_lowercase().starts_with(prefix)
+            })
+        };
+        // A run of one key cycles; another character can make that run the
+        // literal prefix of a label. Prefer the literal match once refining.
+        let literal = if !advance && state.typed != state.prefix {
+            search(&state.typed)
+        } else {
+            None
+        };
+        let found = literal.or_else(|| search(&state.prefix));
         if let Some(index) = found {
             if open {
                 self.menu.select_index(index);
@@ -635,6 +643,35 @@ mod tests {
         }
         assert!(!select.typeahead(&mut state, ' ', 1300.));
         assert!(!select.typeahead(&mut state, '\n', 1310.));
+    }
+
+    #[test]
+    fn a_repeated_initial_letter_is_kept_when_the_search_refines() {
+        for open in [false, true] {
+            let mut select = Select::builder()
+                .trigger()
+                .items(["Aaron", "Arthur"])
+                .value(1)
+                .build();
+            let mut state = Typeahead::default();
+            if open {
+                select.open();
+            }
+            for (step, (character, index)) in [('a', 0), ('a', 1), ('r', 0)].into_iter().enumerate()
+            {
+                assert!(select.typeahead(&mut state, character, step as f64 * 40.));
+                if open {
+                    assert_eq!(select.highlighted(), index);
+                    assert_eq!(select.value(), Some(1));
+                } else {
+                    assert_eq!(select.value(), Some(index));
+                }
+            }
+            if open {
+                select.confirm();
+                assert_eq!(select.value(), Some(0));
+            }
+        }
     }
 
     #[test]

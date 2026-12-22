@@ -308,6 +308,12 @@ impl LowerToTree for AlertDialog {
         let content_style = StyleClass::from_str(content_class.to_owned());
         let _ = content_style.parse()?;
         let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+        if use_panel {
+            tree.set_presentation(content_id, mikui_runtime::view_geometry::OutOfFlow);
+            if matches!(size, Some(AlertDialogSize::Sm)) {
+                tree.set_presentation(content_id, mikui_runtime::view_geometry::EqualActions);
+            }
+        }
         // Fixed child order ([`AlertDialog`]'s own doc on why both
         // buttons always carry an `on_press`) — `cancel_button_id`/
         // `action_button_id` read `children[2]`/`children[3]` by this
@@ -361,7 +367,8 @@ impl LowerToTree for AlertDialog {
                 "alert-dialog-media flex items-center justify-center w-10 h-10"
             };
             let media = View::new().class(class).child(icon);
-            registry.lower_boxed(Box::new(media), tree, content_id)?;
+            let id = registry.lower_boxed(Box::new(media), tree, content_id)?;
+            tree.set_presentation(id, mikui_runtime::view_geometry::CenterInline);
         }
         if let Some(link) = description_link {
             let description_link = Button::new(link.label)

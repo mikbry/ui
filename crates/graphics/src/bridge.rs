@@ -55,6 +55,12 @@ pub enum WgpuRenderOutcome {
     /// have no children (Badge) or for extensions that walked
     /// their own children directly via [`WgpuRenderCtx::tree`].
     ChildrenHandled,
+    /// The renderer appended a floating surface after its ordinary output.
+    /// The walker can move that suffix outside an enclosing paint clip.
+    Floating {
+        primitives_from: usize,
+        hits_from: usize,
+    },
 }
 
 /// Backend-specific render trait for [`mikui_runtime::NodeKind::Custom`]
@@ -2814,7 +2820,7 @@ pub mod builtins {
             }
             let list_style = ctx.theme.select_list();
 
-            crate::components::select::paint(
+            let (_, primitives_from) = crate::components::select::paint(
                 ctx.scene,
                 trigger_rect,
                 select::trigger_label(props),
@@ -2867,14 +2873,18 @@ pub mod builtins {
                     transform: None,
                 });
             };
+            ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);
             if let Some(list) = popup.filter(|list| list.size.height > 0.) {
                 add_hit(trigger_rect, trigger_style.corner_radius, None);
                 add_hit(list, list_style.corner_radius, Some(list));
+                Ok(WgpuRenderOutcome::Floating {
+                    primitives_from,
+                    hits_from: ctx.hits.len() - 1,
+                })
             } else {
                 add_hit(whole_rect, trigger_style.corner_radius, None);
+                Ok(WgpuRenderOutcome::ChildrenHandled)
             }
-            ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);
-            Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
 

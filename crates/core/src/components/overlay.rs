@@ -204,10 +204,7 @@ fn owned(tree: &AppTree, panel: NodeId, width: f32) -> Vec<NodeId> {
         let focusable = match &node.kind {
             NodeKind::Button(props) => !props.disabled,
             NodeKind::TextField(props) => !props.disabled,
-            NodeKind::Custom { type_name, props } => {
-                matches!(type_name.as_str(), "radio_group" | "checkbox" | "select")
-                    && props["disabled"] != true
-            }
+            NodeKind::Custom { .. } => focusable_custom(tree, node),
             NodeKind::View(_) => owned_view(tree, id),
             _ => false,
         };
@@ -219,7 +216,18 @@ fn owned(tree: &AppTree, panel: NodeId, width: f32) -> Vec<NodeId> {
     controls
 }
 
-fn owned_view(tree: &AppTree, id: NodeId) -> bool {
+pub(super) fn focusable_custom(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    let NodeKind::Custom { props, .. } = &node.kind else {
+        return false;
+    };
+    let access = mikui_runtime::tree_access_semantics(tree, node);
+    props["disabled"] != true
+        && !tree.inherits_disabled(node.id)
+        && access.focusable
+        && !access.disabled
+}
+
+pub(super) fn owned_view(tree: &AppTree, id: NodeId) -> bool {
     use super::view_input::ViewInput;
 
     let attributes = tree.presentation::<ElementAttributes>(id);
@@ -466,11 +474,13 @@ pub(crate) fn open_control(
     }
     let root = match role {
         Control::Close(root) => {
+            hover::dismiss_unrelated(tree, control);
+            stack = self::stack(tree);
             return if stack.top_node() == Some(root) {
                 dismiss(tree, false)
             } else {
                 None
-            }
+            };
         }
         Control::Open(root) => root,
     };

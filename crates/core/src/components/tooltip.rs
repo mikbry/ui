@@ -46,7 +46,13 @@ impl LowerToTree for ShortcutTooltip {
                 ]),
             );
             let control = self.trigger.lower_to_tree(tree, root, registry)?;
-            let mut attrs = vec![("data-slot", "tooltip-trigger".into())];
+            let mut attrs = tree
+                .presentation::<ElementAttributes>(control)
+                .cloned()
+                .unwrap_or_default()
+                .0;
+            attrs.retain(|(key, _)| !matches!(*key, "data-slot" | "tabindex"));
+            attrs.push(("data-slot", "tooltip-trigger".into()));
             if matches!(tree.get(control).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled)
             {
                 attrs.push(("tabindex", "0".into()));

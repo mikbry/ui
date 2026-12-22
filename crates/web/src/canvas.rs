@@ -1361,6 +1361,24 @@ impl CanvasApp {
             };
             Some((id, field.caret))
         });
+        use mikui_core::components::alert_dialog;
+        let legacy_modal = alert_dialog::open_trigger_ids(self.core.tree())
+            .into_iter()
+            .next();
+        let combo_hits = if self.confirm_dialog.is_open() {
+            Vec::new()
+        } else {
+            self.hit_tests
+                .iter()
+                .filter(|hit| {
+                    combobox::is_editor(self.core.tree(), hit.node)
+                        && self.overlay_node_allowed(hit.node)
+                        && legacy_modal.is_none_or(|trigger| {
+                            alert_dialog::trigger_for(self.core.tree(), hit.node) == Some(trigger)
+                        })
+                })
+                .collect()
+        };
         let mut combo_paint = combobox::Paint {
             scene: &mut scene,
             theme: &self.theme,
@@ -1370,13 +1388,14 @@ impl CanvasApp {
         };
         self.comboboxes.paint(
             self.core.tree(),
-            &self.layouts,
+            &combo_hits,
             editor,
             &mut combo_paint,
             combo_viewport,
+            |id, bounds| self.overlay.allows_anchor(self.core.tree(), id, bounds),
         );
         if self.confirm_dialog.is_open()
-            || !mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
+            || legacy_modal.is_some()
             || self.overlay_modal_open()
                 && self
                     .focused_node
@@ -1862,12 +1881,21 @@ impl CanvasApp {
             }
             return;
         }
-        if !self.pointer_press_active && self.comboboxes.press(precheck_cursor, pointer_id) {
+        let over_dropdown = self.dropdowns.contains(precheck_cursor);
+        if !self.pointer_press_active
+            && !over_dropdown
+            && self.comboboxes.press(precheck_cursor, pointer_id)
+        {
             self.pointer.update_cursor_raw(x, y);
             let _ = self.canvas.set_pointer_capture(pointer_id);
             return;
         }
-        if !self.pointer_press_active && self.overlay_outside_press(precheck_cursor, pointer_id) {
+        // A floating menu owned by the modal can extend beyond its panel.
+        // Its rows must arm a menu press before considering the backdrop.
+        if !self.pointer_press_active
+            && !over_dropdown
+            && self.overlay_outside_press(precheck_cursor, pointer_id)
+        {
             self.pointer.update_cursor_raw(x, y);
             self.rebuild_and_render();
             return;
@@ -3424,7 +3452,11 @@ impl CanvasApp {
                     self.scroll_into_view(focused);
                 }
             }
-            if !select_closed && self.popovers.top().is_none() && self.escape_overlay(event) {
+            if !select_closed
+                && self.popovers.top().is_none()
+                && core_overlay_may_handle_escape(self.core.tree())
+                && self.escape_overlay(event)
+            {
                 event.prevent_default();
                 return None;
             }
@@ -4789,14 +4821,15 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
     let walked: HashSet<NodeId> = layouts.iter().map(|layout| layout.node).collect();
 
     fn is_focusable(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+        let sequential = || {
+            view_input::attribute_ref(tree, node.id, "tabindex")
+                .and_then(|value| value.trim().parse::<i32>().ok())
+                .is_none_or(|index| index >= 0)
+        };
         match &node.kind {
             NodeKind::Button(b) => {
                 !b.disabled
-                    && !node
-                        .class
-                        .raw()
-                        .split_whitespace()
-                        .any(|token| token == "command-option")
+                    && sequential()
                     && mikui_core::components::calendar::is_tab_stop(node)
                     && (b.on_press.is_some()
                         || mikui_core::components::overlay::hover_anchor(tree, node.id)
@@ -4807,17 +4840,7 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
                     && mikui_core::components::context_menu::trigger_for(tree, node.id).is_none()
             }
             NodeKind::TextField(f) => !f.disabled,
-            NodeKind::ScrollArea(_) => {
-                !node.children.is_empty()
-                    && view_input::attribute_ref(tree, node.id, "tabindex")
-                        .and_then(|value| value.trim().parse::<i32>().ok())
-                        .is_none_or(|index| index >= 0)
-                    && !node
-                        .class
-                        .raw()
-                        .split_whitespace()
-                        .any(|token| token == "command-list")
-            }
+            NodeKind::ScrollArea(_) => !node.children.is_empty() && sequential(),
             NodeKind::View(_) => {
                 view_input::is_tab_stop(tree, node.id)
                     || (attachment::is_group(&node.class) && !node.children.is_empty())
@@ -5264,6 +5287,11 @@ fn close_all_open_alert_dialogs(tree: &mut AppTree, focused_node: &mut Option<No
         *focused_node = Some(trigger_id);
     }
     changed
+}
+
+/// An AlertDialog rendered over a retained overlay owns Escape until closed.
+fn core_overlay_may_handle_escape(tree: &AppTree) -> bool {
+    mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty()
 }
 
 /// Opens `node_id`'s dialog if it's a (closed, enabled)
@@ -10767,6 +10795,41 @@ mod tests {
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_order_uses_element_attributes_instead_of_command_classes() {
+        use mikui_core::components::{Button, Mikui, ScrollArea, Text};
+        use mikui_runtime::view_geometry::ElementAttributes;
+
+        let mut core = Mikui::new()
+            .child(
+                Button::new("Custom class")
+                    .class("command-option")
+                    .on_press(|| {}),
+            )
+            .child(Button::new("Virtual option").on_press(|| {}))
+            .child(
+                ScrollArea::new()
+                    .class("command-list h-16")
+                    .child(Text::new("Content")),
+            )
+            .child(ScrollArea::new().class("h-16").child(Text::new("Options")));
+        let [button, option, scroll, list] =
+            core.tree().get(core.tree().root()).unwrap().children[..]
+        else {
+            panic!("expected two buttons and two scroll areas");
+        };
+        for (id, role) in [(option, "option"), (list, "listbox")] {
+            core.tree_mut().set_presentation(
+                id,
+                ElementAttributes(vec![("role", role.into()), ("tabindex", "-1".into())]),
+            );
+        }
+        assert_eq!(
+            focus_order(core.tree(), &layouts_for(&core)),
+            [button, scroll]
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
     fn toggle_keyboard_focus_includes_handlerless_and_skips_disabled_and_hidden() {
         use mikui_core::components::{Button, Mikui, Toggle};
         let core = Mikui::new()
@@ -12830,6 +12893,37 @@ mod tests {
             "review (PR #672 round 3): CanvasApp::on_key_down's own Escape \
              branch had no AlertDialog awareness at all before this"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn escape_routes_to_the_alert_dialog_before_its_drawer() {
+        use mikui_core::components::{overlay, AlertDialog, Button, Drawer, Mikui};
+
+        let mut core = Mikui::new().child(
+            Drawer::new(Button::new("Open drawer"), "Parent").child(AlertDialog::new("Confirm")),
+        );
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let (drawer, panel) = overlay::parts(core.tree(), root).unwrap();
+        let viewport = overlay::Bounds {
+            x: 0.,
+            y: 0.,
+            width: 640.,
+            height: 480.,
+        };
+        assert!(overlay::activate(core.tree_mut(), drawer, viewport).is_some());
+        assert!(core_overlay_may_handle_escape(core.tree()));
+        let dialog = alert_dialog_trigger_node(&core);
+        let mut focused = None;
+        assert!(open_alert_dialog_trigger(
+            core.tree_mut(),
+            &mut focused,
+            dialog
+        ));
+        assert!(!core_overlay_may_handle_escape(core.tree()));
+        assert!(close_all_open_alert_dialogs(core.tree_mut(), &mut focused));
+        assert_eq!(focused, Some(dialog));
+        assert_eq!(overlay::modal_panel(core.tree()), Some(panel));
+        assert!(core_overlay_may_handle_escape(core.tree()));
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]

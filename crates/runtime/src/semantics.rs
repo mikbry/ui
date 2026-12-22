@@ -209,12 +209,14 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
                 ..Default::default()
             }
         }
-        _ if matches!(node.kind, NodeKind::View(_)) => {
+        _ if matches!(node.kind, NodeKind::View(_) | NodeKind::Custom { .. }) => {
             let mut view = tree
                 .presentation::<AccessSemantics>(node.id)
                 .cloned()
                 .unwrap_or_else(|| access_semantics(node));
-            if tree.inherits_disabled(node.id) && view.focusable {
+            let disabled =
+                matches!(&node.kind, NodeKind::Custom { props, .. } if props["disabled"] == true);
+            if (disabled || tree.inherits_disabled(node.id)) && view.focusable {
                 view.disabled = true;
                 view.focusable = false;
                 view.actions.clear();

@@ -154,14 +154,16 @@ impl LowerToTree for Collapsible {
                     .map(|(byte, _)| format!("{}...", &full[..byte]));
                 (full, short, expanded_label)
             });
-        if let Some((full, None, _)) = preview {
+        if let Some((full, None, _)) = preview.as_ref().filter(|_| self.content.is_empty()) {
             super::Text::new(full)
                 .class("text-sm")
                 .lower_to_tree(tree, wrapper_id, registry)?;
             return Ok(wrapper_id);
         }
-        let preview =
-            preview.and_then(|(full, short, label)| short.map(|short| (full, short, label)));
+        let preview = preview.map(|(full, short, label)| {
+            let short = short.unwrap_or_else(|| full.clone());
+            (full, short, label)
+        });
         if let Some((full, short, _)) = &preview {
             super::Text::new(if self.open { full } else { short })
                 .class("text-sm")
@@ -421,6 +423,46 @@ mod tests {
             app.tree().get(content.children[0]).unwrap().kind,
             NodeKind::Text(_)
         ));
+    }
+
+    #[test]
+    fn short_preview_keeps_the_trigger_and_expands_its_content() {
+        let mut app = Mikui::new().child(
+            Collapsible::new("More")
+                .text_preview("Short", 100, "Less")
+                .child(Text::new("Additional details")),
+        );
+        let tree = app.tree_mut();
+        let wrapper = tree.get(tree.root()).unwrap().children[0];
+        let [preview, trigger, panel] = tree.get(wrapper).unwrap().children[..] else {
+            panic!("expected preview, trigger, and retained panel");
+        };
+        assert!(tree.get(panel).unwrap().resolved.hidden);
+        assert_eq!(tree.get(panel).unwrap().children.len(), 1);
+        for (opening, label) in [(true, "Less"), (false, "More")] {
+            assert!(disclosure::toggle_disclosure(tree, trigger).is_some());
+            let NodeKind::Custom { props, .. } = &tree.get(trigger).unwrap().kind else {
+                panic!("expected disclosure trigger");
+            };
+            assert_eq!(disclosure::active_label(props), label);
+            assert_eq!(tree.get(panel).unwrap().resolved.hidden, !opening);
+            assert!(
+                matches!(&tree.get(preview).unwrap().kind, NodeKind::Text(text) if text.content == "Short")
+            );
+        }
+    }
+
+    #[test]
+    fn short_preview_without_children_stays_text_only() {
+        let app = Mikui::new().child(Collapsible::new("More").text_preview("Short", 100, "Less"));
+        let tree = app.tree();
+        let wrapper = tree.get(tree.root()).unwrap().children[0];
+        let [preview] = tree.get(wrapper).unwrap().children[..] else {
+            panic!("expected only the preview");
+        };
+        assert!(
+            matches!(&tree.get(preview).unwrap().kind, NodeKind::Text(text) if text.content == "Short")
+        );
     }
 
     #[test]

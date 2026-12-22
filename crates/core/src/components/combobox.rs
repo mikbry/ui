@@ -223,6 +223,16 @@ impl LowerToTree for Combobox {
             "leading_icon": props.appearance.leading_icon,
         });
         let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;
+        tree.set_presentation(
+            id,
+            mikui_runtime::AccessSemantics {
+                role: mikui_runtime::AccessRole::ComboBox,
+                name: (!props.label.is_empty()).then_some(props.label),
+                focusable: true,
+                actions: vec![mikui_runtime::AccessAction::Press],
+                ..Default::default()
+            },
+        );
         tree.own_actions(id, actions);
         Ok(id)
     }

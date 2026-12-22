@@ -465,7 +465,7 @@ pub(super) fn paint(
     }
     if has_cursor {
         let tooltip_width = width.min(TOOLTIP_WIDTH);
-        let x = (center + 8.0).clamp(x, plot.width_end() - tooltip_width);
+        let x = (center + 8.0).min(plot.width_end() - tooltip_width).max(x);
         let payload = chart.tooltip(chart.selected);
         let tooltip_bounds = rect(x, top + 16.0, tooltip_width, tooltip_height(&payload));
         paint_tooltip(ctx, &payload, tooltip_bounds, rtl);

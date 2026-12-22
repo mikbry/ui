@@ -117,3 +117,27 @@ impl FollowChildVisibility {
         Some(&tree.get(*child)?.resolved)
     }
 }
+
+/// Maximum inline extent of a separately positioned panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineLimit(pub u32);
+
+/// Align items to the logical start of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlignStart;
+
+/// Divide the action row into equal columns even in narrow layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EqualActions;
+
+/// Center overlapping content inside an explicitly sized box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayeredBox;
+
+/// Square at the block and inline end of a layered box, sized in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CornerAdornment(pub u32);
+
+/// Exact side length for a square cell in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Square(pub u32);

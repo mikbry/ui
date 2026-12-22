@@ -3,7 +3,8 @@ use super::{HeadlessRadioGroup as Model, RadioGroup};
 use crate::components::{
     view::set_visible,
     view_input::{
-        InlineElement, Passive, PreservePointerFocus, ViewEvent, ViewInput, ViewResponse,
+        InlineElement, ObserveVisibility, Passive, PreservePointerFocus, ViewEvent, ViewInput,
+        ViewResponse,
     },
     Component, LowerToTree, LoweringRegistry,
 };
@@ -12,7 +13,7 @@ use mikui_runtime::{
     AppTree, ClassParseError, NodeId, TextVariant,
 };
 use mikui_style::{element::Paragraph, radio_group as style};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Default)]
 pub struct RadioItem {
@@ -128,6 +129,7 @@ struct Group {
     on_change: Option<Change>,
     model: Model,
     parts: Vec<Part>,
+    indices: HashMap<NodeId, usize>,
     cards: bool,
 }
 #[derive(Clone)]
@@ -337,10 +339,16 @@ impl LowerToTree for RadioFields {
             .into_iter()
             .map(|item| self.lower_item(tree, root, item))
             .collect::<Result<Vec<_>>>()?;
+        let indices = parts
+            .iter()
+            .enumerate()
+            .map(|(i, part)| (part.control, i))
+            .collect();
         let group = Group {
             on_change: self.on_change.clone(),
             model,
             parts,
+            indices,
             cards: self.cards,
         };
         let interactive = group
@@ -357,6 +365,7 @@ impl LowerToTree for RadioFields {
         let focus = group.project(tree);
         if !interactive.is_empty() {
             tree.set_binding(root, ViewResponse::default());
+            tree.set_binding(root, ObserveVisibility::default());
             tree.set_binding(root, Binding(Rc::new(RefCell::new(group))));
             tree.set_binding(
                 root,
@@ -380,6 +389,19 @@ impl LowerToTree for RadioFields {
 }
 
 impl Group {
+    fn sync_order(&mut self, tree: &AppTree, root: NodeId, width: f32) -> bool {
+        let order = tree
+            .get(root)
+            .into_iter()
+            .flat_map(|node| &node.children)
+            .filter_map(|id| {
+                let index = self.indices.get(id)?;
+                (!tree.is_hidden_at_viewport(*id, width)).then_some(*index)
+            })
+            .collect();
+        self.model.set_live_order(order)
+    }
+
     fn project(&self, tree: &mut AppTree) -> Option<NodeId> {
         let tab = self.model.tab_stop();
         for (i, p) in self.parts.iter().enumerate() {
@@ -435,44 +457,44 @@ impl Group {
         tab.map(|i| self.parts[i].control)
     }
 }
-fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool {
+fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> bool {
     let Some(binding) = tree.binding::<Binding>(root).cloned() else {
         return false;
     };
     let mut group = binding.0.borrow_mut();
-    let Group { model, parts, .. } = &mut *group;
-    let mut removed = false;
-    for (i, p) in parts.iter().enumerate() {
-        if tree.get(p.control).is_none() {
-            removed |= model.set_option_disabled(i, true);
-        }
-    }
-    let previous = model.selected();
+    let order_changed = group.sync_order(tree, root, width);
+    let previous = group.model.selected();
     let handled = match event {
-        ViewEvent::Activate(id) | ViewEvent::Key(id, _) => {
-            let Some(i) = parts.iter().position(|p| p.control == id) else {
-                return false;
-            };
-            match event {
-                ViewEvent::Activate(_) if !model.option_disabled(i) => {
-                    model.try_select(i);
+        ViewEvent::Activate(id) | ViewEvent::Key(id, _) => group
+            .indices
+            .get(&id)
+            .copied()
+            .is_some_and(|i| match event {
+                ViewEvent::Activate(_) if group.model.option_available(i) => {
+                    group.model.try_select(i);
                     true
                 }
-                ViewEvent::Key(_, key) => model.key_from(i, key, tree.direction(root)).is_some(),
+                ViewEvent::Key(_, key) => {
+                    group.model.key_from(i, key, tree.direction(root)).is_some()
+                }
                 _ => false,
-            }
-        }
+            }),
         ViewEvent::Resize => true,
         _ => false,
     };
-    let changed = previous != model.selected();
-    if removed || changed {
-        let selected = model.selected();
+    let selected = group.model.selected();
+    let changed = previous != selected;
+    if order_changed || changed {
         let Some(mut input) = tree.binding::<ViewInput>(root).cloned() else {
             return false;
         };
-        if removed {
-            input.interactive.retain(|id| tree.get(*id).is_some());
+        if order_changed {
+            input.interactive = group
+                .parts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, part)| group.model.option_available(i).then_some(part.control))
+                .collect();
             input.controls.retain(|id| tree.get(*id).is_some());
             input.outputs.retain(|id| tree.get(*id).is_some());
         }

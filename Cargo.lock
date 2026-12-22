@@ -3150,6 +3150,8 @@ dependencies = [
  "png 0.17.16",
  "pollster",
  "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
  "wgpu",
  "windows",
  "windows-core",

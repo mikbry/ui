@@ -40,6 +40,7 @@ mod popover;
 #[cfg(test)]
 mod retained_tests;
 mod toast;
+mod view_input;
 
 /// Console backend for the shared `mikui-core` component tree.
 pub struct Mikui {
@@ -459,6 +460,7 @@ impl Mikui {
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
                 Event::Key(key) if self.handle_toggle_key(key) => {}
                 Event::Key(key) if self.handle_native_select_key(key) => {}
+                Event::Key(key) if self.handle_view_input_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -689,6 +691,9 @@ impl Mikui {
     /// method's doc).
     fn activate_selected(&mut self) {
         if self.activate_popover() {
+            return;
+        }
+        if self.activate_view_input() {
             return;
         }
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
@@ -1570,6 +1575,7 @@ impl Mikui {
 
         let bounds = self.surface_bounds();
         mikui_core::components::overlay::reconcile(self.core.tree_mut(), bounds);
+        view_input::resize(self.core.tree_mut());
         let modal = mikui_core::components::overlay::navigation_panel(self.core.tree()).is_some();
         let cached = self
             .retained_layout
@@ -2488,6 +2494,9 @@ fn build_layout_for_height(
     if let Err(error) = materialize_windowed_areas(&mut retired.scope(tree), &scroll, &probe_stats)
     {
         eprintln!("mikui-console: could not build collection rows: {error}");
+    }
+    if tree.has_windowed_rows() {
+        view_input::resize(tree);
     }
     let stats = walk_tree_with_size(
         tree,

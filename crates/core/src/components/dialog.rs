@@ -135,6 +135,13 @@ impl Dialog {
             root,
             format!("alert-dialog-panel dialog-panel dialog-width-{width} hidden"),
         )?;
+        tree.set_presentation(panel, mikui_runtime::view_geometry::OutOfFlow);
+        let limit = match self.width {
+            DialogWidth::Small => mikui_style::dialog::SMALL,
+            DialogWidth::Medium => mikui_style::dialog::MEDIUM,
+            DialogWidth::Default => mikui_style::dialog::DEFAULT,
+        };
+        tree.set_presentation(panel, mikui_runtime::view_geometry::InlineLimit(limit));
         Text::new(std::mem::take(&mut self.title))
             .variant(TextVariant::Heading2)
             .class("text-base font-medium dialog-title")
@@ -164,6 +171,9 @@ impl Dialog {
             "dialog-footer flex flex-row gap-2"
         };
         let footer = tree.push_view(panel, footer_class)?;
+        if self.footer_start {
+            tree.set_presentation(footer, mikui_runtime::view_geometry::AlignStart);
+        }
         for mut button in self.footer.drain(..) {
             button.lower_to_tree(tree, footer, registry)?;
         }
@@ -231,6 +241,8 @@ pub fn focus_stops(tree: &AppTree, trigger: NodeId) -> Vec<NodeId> {
                             .is_some_and(|details| details.href.is_some()))
             }
             NodeKind::ScrollArea(_) => !node.children.is_empty(),
+            NodeKind::Custom { .. } => super::overlay::focusable_custom(tree, node),
+            NodeKind::View(_) => super::overlay::owned_view(tree, id),
             _ => false,
         };
         if enabled {

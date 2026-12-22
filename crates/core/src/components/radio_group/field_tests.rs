@@ -152,3 +152,155 @@ fn checked_disabled_item_keeps_selection_without_the_tab_stop() {
         assert_eq!(checked(tree, t), !disabled);
     }
 }
+
+fn three_choices() -> Mikui {
+    Mikui::new().child(
+        RadioGroup::fields("Days")
+            .item(RadioItem::new("a", "A"))
+            .item(RadioItem::new("b", "B"))
+            .item(RadioItem::new("c", "C"))
+            .default_value("a"),
+    )
+}
+#[test]
+fn reordered_radio_moves_to_visual_next() {
+    let mut app = three_choices();
+    let tree = app.tree_mut();
+    let root = tree.get(tree.root()).unwrap().children[0];
+    ViewInput::resize_all(tree, 320.);
+    let [a, b, c] = tree.get(root).unwrap().children[..] else {
+        panic!()
+    };
+    assert!(tree.reorder_children(root, &[a, c, b]));
+    ViewInput::resize_all(tree, 320.);
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Key(a, "ArrowDown"),
+        320.
+    ));
+    assert_eq!(
+        ViewInput::focus_target(tree, a),
+        Some(c),
+        "A -> C expected, old B is {:?}",
+        b
+    );
+    assert!(checked(tree, c));
+    assert!(!checked(tree, b));
+}
+#[test]
+fn hidden_radio_is_skipped() {
+    let mut app = three_choices();
+    let tree = app.tree_mut();
+    let root = tree.get(tree.root()).unwrap().children[0];
+    let [a, b, c] = tree.get(root).unwrap().children[..] else {
+        panic!()
+    };
+    tree.set_class(b, "hidden").unwrap();
+    ViewInput::resize_all(tree, 320.);
+    assert!(tree.is_hidden_at_viewport(b, 320.));
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Key(a, "ArrowDown"),
+        320.
+    ));
+    assert_eq!(
+        ViewInput::focus_target(tree, a),
+        Some(c),
+        "focus must skip hidden B {:?}",
+        b
+    );
+}
+
+#[test]
+fn selected_choice_recovers_its_tab_stop_when_visible_again_at_the_same_width() {
+    let mut app = three_choices();
+    let tree = app.tree_mut();
+    let root = group(tree);
+    let [a, b, _] = tree.get(root).unwrap().children[..] else {
+        panic!("expected three choices");
+    };
+    let original = tree.get(a).unwrap().class.raw().to_owned();
+    let response = tree.binding::<ViewResponse>(root).unwrap().clone();
+    ViewInput::resize_all(tree, 320.);
+    assert_eq!(attr(tree, a, "tabindex"), Some("0"));
+
+    tree.set_class(a, &format!("{original} hidden")).unwrap();
+    ViewInput::resize_all(tree, 320.);
+    assert_eq!(ViewInput::focus_target(tree, b), Some(b));
+    assert!(!ViewInput::interactive(tree, a));
+    assert_eq!(attr(tree, a, "tabindex"), Some("-1"));
+    assert!(checked(tree, a));
+    assert!(!checked(tree, b));
+    assert!(!ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Activate(a),
+        320.
+    ));
+    assert!(response.take_notification().is_none());
+
+    tree.set_class(a, &original).unwrap();
+    ViewInput::resize_all(tree, 320.);
+    assert!(ViewInput::interactive(tree, a));
+    assert_eq!(ViewInput::focus_target(tree, b), Some(a));
+    assert_eq!(attr(tree, a, "tabindex"), Some("0"));
+    assert!(checked(tree, a));
+    assert!(!checked(tree, b));
+    assert!(response.take_notification().is_none());
+}
+
+#[test]
+fn live_order_routes_callbacks_by_value_after_reorder_and_removal() {
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Mikui::new().child(
+        RadioGroup::fields("Days")
+            .item(RadioItem::new("a", "A"))
+            .item(RadioItem::new("b", "B"))
+            .item(RadioItem::new("c", "C"))
+            .default_value("a")
+            .on_change({
+                let changes = changes.clone();
+                move |value| changes.borrow_mut().push(value.to_owned())
+            }),
+    );
+    let tree = app.tree_mut();
+    let root = group(tree);
+    let response = tree.binding::<ViewResponse>(root).unwrap().clone();
+    let [a, b, c] = tree.get(root).unwrap().children[..] else {
+        panic!("expected three choices");
+    };
+    assert!(tree.reorder_children(root, &[a, c, b]));
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Key(a, "ArrowDown"),
+        320.
+    ));
+    response.take_notification().unwrap()();
+    assert!(checked(tree, c));
+    tree.remove_node(c);
+    let unrelated = tree.push_view(root, "").unwrap();
+    ViewInput::resize_all(tree, 320.);
+    assert!(!checked(tree, a));
+    assert!(!checked(tree, b));
+    assert_eq!(ViewInput::focus_target(tree, b), Some(a));
+    assert!(response.take_notification().is_none());
+    assert!(!ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Activate(unrelated),
+        320.
+    ));
+
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Key(a, "ArrowDown"),
+        320.
+    ));
+    response.take_notification().unwrap()();
+    assert!(checked(tree, b));
+    assert_eq!(&*changes.borrow(), &["c", "b"]);
+}

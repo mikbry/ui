@@ -217,6 +217,13 @@ impl Default for Card {
 
 impl Component for Card {}
 
+fn slot(tree: &mut AppTree, id: NodeId, name: &str) {
+    tree.set_presentation(
+        id,
+        mikui_runtime::view_geometry::ElementAttributes(vec![("data-slot", name.into())]),
+    );
+}
+
 impl LowerToTree for Card {
     fn lower_to_tree(
         &mut self,
@@ -280,6 +287,13 @@ impl LowerToTree for Card {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_card_unchecked(parent, style);
+        if composed {
+            slot(tree, id, "card");
+            tree.set_presentation(
+                id,
+                mikui_style::element::SectionSpacing(u32::from(spacing) * 4),
+            );
+        }
         if let Some(group) = picker {
             let Some(NodeKind::Custom { props, .. }) = tree.get(group).map(|node| &node.kind)
             else {
@@ -314,7 +328,9 @@ impl LowerToTree for Card {
                     } else {
                         "text-base"
                     };
-                    View::new()
+                    slot(tree, header_id, "card-header");
+                    tree.set_presentation(header_id, mikui_style::element::SectionInset::Inline);
+                    let copy = View::new()
                         .class(format!("{width} flex flex-col gap-1"))
                         .child(
                             Text::new(&header.title)
@@ -325,8 +341,16 @@ impl LowerToTree for Card {
                                 .class("card-description text-sm text-muted-foreground"),
                         )
                         .lower_to_tree(tree, header_id, registry)?;
+                    if let Some([title, description]) =
+                        tree.get(copy).map(|node| node.children.as_slice())
+                    {
+                        let (title, description) = (*title, *description);
+                        slot(tree, title, "card-title");
+                        slot(tree, description, "card-description");
+                    }
                     if let Some(action) = header.action.as_mut() {
                         let action_id = tree.push_view(header_id, "card-action shrink-0")?;
+                        slot(tree, action_id, "card-action");
                         registry.lower(action.as_mut(), tree, action_id)?;
                     }
                 }
@@ -350,6 +374,10 @@ impl LowerToTree for Card {
                         id
                     };
                     let body = tree.push_view(parent, class)?;
+                    slot(tree, body, "card-content");
+                    if !content.edge_to_edge {
+                        tree.set_presentation(body, mikui_style::element::SectionInset::Inline);
+                    }
                     registry.lower_children(&mut content.children, tree, body)?;
                     if flush {
                         footer_parent = Some(parent);
@@ -395,6 +423,10 @@ pub(crate) fn apply_spacing_choice(tree: &mut AppTree, group: NodeId) {
     let Some((card, spacing)) = spacing_choice(tree, group) else {
         return;
     };
+    tree.set_presentation(
+        card,
+        mikui_style::element::SectionSpacing(u32::from(spacing) * 4),
+    );
     let mut pending = vec![card];
     while let Some(id) = pending.pop() {
         let Some(node) = tree.get(id) else { continue };
@@ -455,6 +487,8 @@ fn lower_footer(
         footer.class
     );
     let id = tree.push_view(parent, class)?;
+    slot(tree, id, "card-footer");
+    tree.set_presentation(id, mikui_style::element::SectionInset::All);
     registry.lower_children(&mut footer.children, tree, id)
 }
 

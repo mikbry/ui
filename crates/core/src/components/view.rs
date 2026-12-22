@@ -3,9 +3,19 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::layout::Direction;
 
+/// Native document structure for a composed view.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Structure {
+    Navigation,
+    OrderedList,
+    ListItem,
+    Span,
+}
+
 /// Cross-platform `View` container.
 pub struct View {
     direction: Option<Direction>,
+    structure: Option<(Structure, mikui_runtime::view_geometry::ElementAttributes)>,
     class: String,
     retired: mikui_runtime::tree::Retired,
     children: Vec<Box<dyn Component>>,
@@ -15,6 +25,7 @@ impl View {
     pub fn new() -> Self {
         Self {
             direction: None,
+            structure: None,
             class: String::new(),
             retired: Default::default(),
             children: Vec::new(),
@@ -25,6 +36,23 @@ impl View {
     /// Source, keyboard and action order are unchanged.
     pub fn direction(mut self, direction: Direction) -> Self {
         self.direction = Some(direction);
+        self
+    }
+
+    pub(crate) fn structure(
+        mut self,
+        kind: Structure,
+        attributes: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        self.structure = Some((
+            kind,
+            mikui_runtime::view_geometry::ElementAttributes(
+                attributes
+                    .iter()
+                    .map(|&(key, value)| (key, value.into()))
+                    .collect(),
+            ),
+        ));
         self
     }
 
@@ -70,6 +98,10 @@ impl LowerToTree for View {
         // Validate eagerly so showcase typos surface at construction.
         let _ = style.parse()?;
         let id = tree.push_view_unchecked(parent, style);
+        if let Some((kind, attributes)) = self.structure.take() {
+            tree.set_presentation(id, kind);
+            tree.set_presentation(id, attributes);
+        }
         if let Some(direction) = self.direction {
             tree.set_direction(id, Some(direction));
         }

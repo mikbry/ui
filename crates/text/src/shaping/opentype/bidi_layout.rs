@@ -361,6 +361,12 @@ mod tests {
         let cache = BidiLabelCache::default();
         let label = "العربية";
         let before = cache.intrinsic(&system, label, &spec).unwrap();
+        // The second planned range records scalar indices, not UTF-8 bytes.
+        let clusters: Vec<_> = before.runs[0].glyphs.iter().map(|g| g.cluster).collect();
+        assert!(clusters
+            .iter()
+            .all(|&index| (index as usize) < label.chars().count()));
+        assert!(clusters.iter().any(|&index| index % 2 == 1));
         let width = before.logical_width_px + 20.0;
         let centered = cache
             .layout(
