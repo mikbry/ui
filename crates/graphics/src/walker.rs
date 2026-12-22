@@ -4151,10 +4151,9 @@ fn walk_node_dispatch(
                 {
                     use mikui_runtime::{tree_access_semantics, AccessRole};
                     let semantics = tree_access_semantics(tree, target);
-                    if matches!(
-                        semantics.role,
-                        AccessRole::Checkbox(_) | AccessRole::TextField | AccessRole::Textarea
-                    ) {
+                    // Editor labels retain their own hit until release. A press on
+                    // a caption must never enter the caret/selection drag path.
+                    if matches!(semantics.role, AccessRole::Checkbox(_)) {
                         ctx.hits.push(HitTestEntry {
                             node: target.id,
                             rect,
@@ -4725,10 +4724,11 @@ fn render_view(
     let mut paint_order;
     let mut children = node.children.as_slice();
     if grouped {
-        if let Some(index) = ctx
-            .focused_node
-            .and_then(|id| children.iter().position(|&child| child == id))
-        {
+        if let Some(index) = ctx.focused_node.and_then(|id| {
+            children
+                .iter()
+                .position(|&child| mikui_core::components::overlay::contains(tree, child, id))
+        }) {
             paint_order = children.to_vec();
             paint_order[index..].rotate_left(1);
             children = &paint_order;

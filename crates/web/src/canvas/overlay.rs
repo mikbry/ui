@@ -542,10 +542,11 @@ impl CanvasApp {
                     .layouts
                     .iter()
                     .any(|l| l.node == trigger && is_visible(l.rect.intersect(viewport)));
-            let (_, delay) = overlay::update_hover_anchor(
+            let (_, delay) = overlay::update_preview(
                 self.core.tree_mut(),
                 trigger,
                 active,
+                self.focused_node == Some(trigger),
                 now,
                 bounds(viewport),
             );

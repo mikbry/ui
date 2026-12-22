@@ -75,8 +75,12 @@ pub(crate) fn link_view(tree: &mut AppTree, root: NodeId, name: &str, href: &str
 pub(crate) struct EditorLabel(pub NodeId);
 
 pub fn editor_target(tree: &AppTree, id: NodeId) -> Option<NodeId> {
-    let target = tree.binding::<EditorLabel>(id)?.0;
-    tree.get(target).map(|node| node.id)
+    if let Some(target) = tree.binding::<EditorLabel>(id) {
+        return tree.get(target.0).map(|node| node.id);
+    }
+    let target = super::label::associated_control(tree, id)?;
+    let access = mikui_runtime::tree_access_semantics(tree, tree.get(target)?);
+    matches!(access.role, AccessRole::TextField | AccessRole::Textarea).then_some(target)
 }
 
 /// A single real text editor whose presentation is projected onto sibling

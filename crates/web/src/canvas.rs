@@ -2259,6 +2259,7 @@ impl CanvasApp {
                 .or_else(|| {
                     focus_target.filter(|&id| {
                         self.overlay.top().is_some()
+                            && !mikui_core::components::overlay::hover_anchor(self.core.tree(), id)
                             && self.overlay_node_allowed(id)
                             && matches!(
                                 self.core.tree().get(id).map(|node| &node.kind),

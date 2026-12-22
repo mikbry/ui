@@ -1082,6 +1082,10 @@ fn render_node(
                 tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)
             {
                 let content = render_node(tree, end.child, document, registry, owner, tables)?;
+                // Keep the action name stable while exposing the passive hint.
+                if let Some(name) = content.text_content().filter(|s| !s.trim().is_empty()) {
+                    button.set_attribute("aria-description", &name)?;
+                }
                 content.set_attribute("aria-hidden", "true")?;
                 content.set_attribute("data-icon", "inline-end")?;
                 let style = button.unchecked_ref::<web_sys::HtmlElement>().style();

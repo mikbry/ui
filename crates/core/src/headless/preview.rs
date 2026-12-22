@@ -5,6 +5,8 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Timing {
     open_delay: Duration,
+    immediate_focus: bool,
+    pub(crate) dismiss_on_press: bool,
     close_delay: Duration,
     since: Duration,
     active: bool,
@@ -20,10 +22,20 @@ impl Timing {
         }
     }
 
+    /// Keyboard users get a description at once. Pointer users dwell first.
+    pub(crate) fn description() -> Self {
+        Self {
+            immediate_focus: true,
+            dismiss_on_press: true,
+            ..Self::new(Duration::from_millis(600), Duration::ZERO)
+        }
+    }
+
     pub(crate) fn update(
         &mut self,
         currently_open: bool,
         active: bool,
+        focused: bool,
         now: Duration,
     ) -> (bool, Option<Duration>) {
         if self.active != active {
@@ -33,6 +45,9 @@ impl Timing {
         }
         if self.suppressed {
             return (false, None);
+        }
+        if active && focused && self.immediate_focus {
+            return (true, None);
         }
         let elapsed = now.saturating_sub(self.since);
         let next = should_be_open(
@@ -82,5 +97,25 @@ pub fn pending_deadline(
         close_delay.checked_sub(elapsed)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_bypasses_dwell_but_respects_escape_until_leave() {
+        let mut timing = Timing::description();
+        let now = Duration::ZERO;
+        assert_eq!(
+            timing.update(false, true, false, now),
+            (false, Some(Duration::from_millis(600)))
+        );
+        assert_eq!(timing.update(false, true, true, now), (true, None));
+        timing.suppress();
+        assert_eq!(timing.update(false, true, true, now), (false, None));
+        assert_eq!(timing.update(false, false, false, now), (false, None));
+        assert_eq!(timing.update(false, true, true, now), (true, None));
     }
 }

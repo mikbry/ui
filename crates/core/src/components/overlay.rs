@@ -17,8 +17,8 @@ pub use anchor::{
 pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorPlacement, AnchorSpec};
 pub(crate) use hover::bind_hover_anchor;
 pub use hover::{
-    dismiss_hover_anchor, hover_anchor, hover_panel, hover_trigger_for, hover_triggers,
-    update_hover_anchor,
+    dismiss_hover_anchor, dismiss_on_press, hover_anchor, hover_panel, hover_trigger_for,
+    hover_triggers, update_hover_anchor, update_preview,
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -317,6 +317,9 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
 /// Returns the requested focus target if this button participates in a transition.
 pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
     if hover_anchor(tree, control) {
+        if dismiss_on_press(tree, control) {
+            dismiss_hover_anchor(tree, control);
+        }
         return None;
     }
     if routed(tree, control) {

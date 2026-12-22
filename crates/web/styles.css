@@ -1953,6 +1953,7 @@
   }
 
   :where([data-slot="button-group"] > button:focus-visible,
+         [data-slot="button-group"] > [data-group-member]:focus-within,
          [data-slot="button-group"] > [data-slot="dropdown"] > [data-slot="dropdown-trigger"]:focus-visible) {
     position: relative;
     z-index: 1;

@@ -34,7 +34,6 @@ impl LowerToTree for ShortcutTooltip {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         use mikui_runtime::view_geometry::{ElementAttributes, ViewGeometry};
-        use std::time::Duration;
 
         let recipe = mikui_style::tooltip::tooltip();
         let root = tree.push_view(parent, recipe.root)?;
@@ -102,7 +101,11 @@ impl LowerToTree for ShortcutTooltip {
                     }),
                 },
             );
-            overlay::bind_hover_anchor(tree, control, Duration::from_millis(600), Duration::ZERO);
+            overlay::bind_hover_anchor(
+                tree,
+                control,
+                crate::headless::preview::Timing::description(),
+            );
             Ok(root)
         })();
         if result.is_err() {

@@ -5,18 +5,19 @@ use crate::headless::preview::Timing;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use std::time::Duration;
 
-pub(crate) fn bind_hover_anchor(
-    tree: &mut AppTree,
-    trigger: NodeId,
-    open_delay: Duration,
-    close_delay: Duration,
-) {
-    tree.set_binding(trigger, Timing::new(open_delay, close_delay));
+pub(crate) fn bind_hover_anchor(tree: &mut AppTree, trigger: NodeId, timing: Timing) {
+    tree.set_binding(trigger, timing);
 }
 
 /// A trigger whose overlay opens after continuous hover or focus.
 pub fn hover_anchor(tree: &AppTree, trigger: NodeId) -> bool {
     parts(tree, trigger).is_some()
+}
+
+/// Whether pressing a control should cancel its pending or visible preview.
+pub fn dismiss_on_press(tree: &AppTree, trigger: NodeId) -> bool {
+    tree.binding::<Timing>(trigger)
+        .is_some_and(|timing| timing.dismiss_on_press)
 }
 
 /// All currently mounted timed anchor triggers, including closed ones.
@@ -114,6 +115,19 @@ pub fn update_hover_anchor(
     now: Duration,
     viewport: Bounds,
 ) -> (bool, Option<Duration>) {
+    update_preview(tree, trigger, active, false, now, viewport)
+}
+
+/// Advance a timed preview with the keyboard-focus signal kept separate
+/// from pointer dwell. An unavailable trigger always counts as inactive.
+pub fn update_preview(
+    tree: &mut AppTree,
+    trigger: NodeId,
+    active: bool,
+    focused: bool,
+    now: Duration,
+    viewport: Bounds,
+) -> (bool, Option<Duration>) {
     let Some((root, panel)) = parts(tree, trigger) else {
         return (false, None);
     };
@@ -133,7 +147,7 @@ pub fn update_hover_anchor(
             .is_none_or(|(_, top)| {
                 super::contains(tree, top, trigger) || super::contains(tree, panel, top)
             });
-    let (next, wake) = timing.update(open, active && available, now);
+    let (next, wake) = timing.update(open, active && available, focused, now);
     tree.set_binding(trigger, timing);
     if !available || (open && !next) {
         return (

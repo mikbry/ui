@@ -143,6 +143,21 @@ async function verify(cdp, host, language) {
       entry.kind === 'input' && entry.x === field.x && entry.y === field.y)?.text;
   };
   await until(nameValue, value => value === 'L', 'editing via the associated Field');
+  // Select the letter, click its label and replace it. A caption press must
+  // not start a drag in the editor or move its caret to the click coordinate.
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp.send('Input.dispatchKeyEvent', {
+      type, key: 'ArrowLeft', code: 'ArrowLeft', modifiers: 8, windowsVirtualKeyCode: 37,
+    });
+  }
+  await click((await namePair()).caption);
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp.send('Input.dispatchKeyEvent', {
+      type, key: 'M', code: 'KeyM', windowsVirtualKeyCode: 77,
+      text: type === 'keyDown' ? 'M' : undefined,
+    });
+  }
+  await until(nameValue, value => value === 'M', 'label preserves editor selection');
 }
 
 try {

@@ -299,7 +299,7 @@ impl HoverCard {
                         }),
                     },
                 );
-                overlay::bind_hover_anchor(draft, control, self.open_delay, self.close_delay);
+                overlay::bind_hover_anchor(draft, control, crate::headless::preview::Timing::new(self.open_delay, self.close_delay));
                 Ok(root)
             })();
             draft.retire((trigger, children));

@@ -1939,6 +1939,8 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
             _ => false,
         };
         if !supported
+            // A staged copy cannot transfer live overlay routes or their timers.
+            || mikui_core::components::overlay::parts(tree, id).is_some()
             || tree.binding::<EditorProjection>(id).is_some()
             || tree.binding::<ViewInput>(id).is_some()
             || tree.binding::<ViewUpdate>(id).is_some()
@@ -2059,6 +2061,8 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<ViewGeometry>(source, id, target, new_id);
     copy::<ContentInsets>(source, id, target, new_id);
     copy::<CornerRadius>(source, id, target, new_id);
+    copy::<mikui_style::element::Surface>(source, id, target, new_id);
+    copy::<mikui_style::element::Foreground>(source, id, target, new_id);
     copy::<LineClamp>(source, id, target, new_id);
     copy::<mikui_core::components::view_input::InlineElement>(source, id, target, new_id);
     copy::<BlockText>(source, id, target, new_id);

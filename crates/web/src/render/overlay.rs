@@ -778,6 +778,24 @@ impl Mount {
                 log_error(mount.update_hover(id));
             }
         }));
+        if self
+            .owner
+            .try_borrow()
+            .is_ok_and(|tree| overlay::dismiss_on_press(&tree, hover.trigger))
+        {
+            let weak = Rc::downgrade(self);
+            listen_for_element(
+                &self.root,
+                panel.trigger.as_ref(),
+                "click",
+                false,
+                Closure::<dyn Fn(web_sys::Event)>::new(move |_| {
+                    if let Some(mount) = weak.upgrade() {
+                        log_error(mount.dismiss_hover(id));
+                    }
+                }),
+            )?;
+        }
         for (element, is_panel) in [
             (panel.trigger.as_ref(), false),
             (panel.element.as_ref(), true),
@@ -873,10 +891,11 @@ impl Mount {
             let Ok(mut tree) = self.owner.try_borrow_mut() else {
                 return Ok(());
             };
-            overlay::update_hover_anchor(
+            overlay::update_preview(
                 &mut tree,
                 hover.trigger,
                 active,
+                hover.focused.get(),
                 Duration::from_secs_f64(performance.now() * 0.001),
                 frame,
             )

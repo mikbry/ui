@@ -138,7 +138,7 @@ export function collectSources() {
         // The pinned Label page embeds the same full checkout as Field.
         const {rust, ref} = examples['field/demo'];
         examples[key] = {
-          rust: { ...rust, 'Label page': fn(module, name), 'Label association': excerpt('crates/core/src/components/label.rs', /^pub fn associated_control/, /^#\[cfg\(test\)\]/, -2) },
+          rust: { ...rust, 'Label page': fn(module, name), 'Editor focus': fn('crates/core/src/components/view_input.rs', 'editor_target'), 'Label association': excerpt('crates/core/src/components/label.rs', /^pub fn associated_control/, /^#\[cfg\(test\)\]/, -2) },
           ref: { ...ref, Label: tsx('ui/label'), 'Label frame': tsx('label-examples') },
         };
         continue;
@@ -409,6 +409,8 @@ export function collectSources() {
           rust['Tooltip recipe'] = excerpt('crates/style/src/tooltip.rs');
           rust['Button group'] = excerpt('crates/core/src/components/button_group.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
           rust.Timing = excerpt('crates/core/src/headless/preview.rs');
+          rust['DOM preview events'] = excerpt('crates/web/src/render/overlay.rs', /^    fn wire_hover/, /^    fn dismiss_hover/, -2);
+          rust['Canvas preview events'] = excerpt('crates/web/src/canvas/overlay.rs', /^    fn refresh_timed_anchors/, /^    pub\(super\) fn cancel_timed_anchors/, -2);
           rust['Anchor events'] = excerpt('crates/core/src/components/overlay/hover.rs');
           ref.Tooltip = tsx('ui/tooltip');
           ref['Button group'] = tsx('ui/button-group');

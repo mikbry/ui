@@ -155,8 +155,11 @@ async function verify(cdp, host) {
   }
 
   const noTooltip = () => until(s => s.openLayers === 0 && s.panels.length === 0, 'closes the tooltip');
-  const tooltip = async (label, chord) => (await until(
+  const tooltip = async (label, chord, anchor) => (await until(
+    // Base UI mounts the portal before its positioner and enter animation settle.
     s => s.panels.length === 1 && normalize(s.panels[0].text).includes(label)
+      && (!anchor || (s.panels[0].y + s.panels[0].height <= anchor.y + 2
+        && s.panels[0].x <= center(anchor).x && s.panels[0].x + s.panels[0].width >= center(anchor).x))
       && s.panels[0].caps.map(normalize).join(' ') === chord.join(' '),
     `shows ${label} and ${chord.join(' ')}`,
   )).panels[0];
@@ -168,12 +171,28 @@ async function verify(cdp, host) {
 
   for (const [anchor, label, chord] of [[save, 'Save Changes', ['S']], [print, 'Print Document', ['Ctrl', 'P']]]) {
     await move(center(anchor));
-    const panel = await tooltip(label, chord);
+    const panel = await tooltip(label, chord, anchor);
     assert.ok(panel.y + panel.height <= anchor.y + 2, `${host} ${label} tooltip opens above its trigger`);
     assert.ok(panel.x >= -1 && panel.x + panel.width <= 321, `${host} tooltip fits the narrow pane`);
     assert.equal((await state()).focus, '', `${host} hover leaves focus unchanged`);
     await move({x: 2, y: 2});
     await noTooltip();
+  }
+
+  await move(center(save));
+  await tooltip('Save Changes', ['S'], save);
+  await click(save);
+  await noTooltip();
+  await move({x: 2, y: 2});
+  await noTooltip();
+
+  if (!gpu) {
+    const {root} = await cdp.send('DOM.getDocument');
+    const {nodeId} = await cdp.send('DOM.querySelector', {nodeId: root.nodeId, selector: scope('button') + ' button'});
+    const {nodes} = await cdp.send('Accessibility.getPartialAXTree', {nodeId, fetchRelatives: false});
+    const action = nodes.find(node => node.role?.value === 'button');
+    assert.match(action?.name?.value, /Accept/);
+    assert.match([action.name?.value, action.description?.value].join(' '), /⏎/, 'Return is exposed to assistive technology');
   }
 
   await click(cap(page.button)[0], true);
@@ -182,6 +201,10 @@ async function verify(cdp, host) {
   await focus('Accept');
   await key('Tab', 9);
   await focus('Save');
+  if (host === 'dom') {
+    assert.equal(await read("getComputedStyle(document.activeElement.parentElement).zIndex"), '1',
+      'focused wrapper paints above its neighbour');
+  }
   await tooltip('Save Changes', ['S']);
   await key('Escape', 27);
   await noTooltip();
