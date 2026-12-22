@@ -153,17 +153,25 @@ async fn reverse_row_tracks_responsive_direction_and_width_in_its_own_viewport()
     let style = doc.create_element("style").unwrap();
     style.set_text_content(Some(&[mikui_web::DEFAULT_COMPONENT_CSS,
         r"@media (min-width:640px) { .sm\:w-64 { width:256px } .sm\:flex-row { flex-direction:row } }",
+        r".legacy.flex-col { flex-direction:column } @media (min-width:1024px) { .legacy.lg\:flex-row-reverse { flex-direction:row-reverse } }",
         r"@media (min-width:768px) { .md\:flex-col { flex-direction:column } }",
     ].join("\n")));
     body.append_child(&style).unwrap();
-    let app = mikui_core::components::Mikui::new().child(
-        Message::new()
-            .inline()
-            .align(MessageAlign::End)
-            .avatar("AB")
-            .class("flex-col sm:flex-row md:flex-col sm:w-64")
-            .child(Bubble::message("Hello")),
-    );
+    let app = mikui_core::components::Mikui::new()
+        .child(
+            Message::new()
+                .inline()
+                .align(MessageAlign::End)
+                .avatar("AB")
+                .class("flex-col sm:flex-row md:flex-col sm:w-64")
+                .child(Bubble::message("Hello")),
+        )
+        .child(
+            Message::new()
+                .align(MessageAlign::End)
+                .class("legacy flex-col lg:flex-row-reverse")
+                .child(Bubble::new("Styled by host")),
+        );
     let (tree, _) = app.into_parts();
     let tree = Rc::new(RefCell::new(tree));
     let root = render_tree(
@@ -187,10 +195,13 @@ async fn reverse_row_tracks_responsive_direction_and_width_in_its_own_viewport()
             "display:flex;flex-direction:column;align-items:center;width:320px",
         )
         .unwrap();
+    let legacy = root.query_selector(".legacy").unwrap().unwrap();
+    let window = frame.content_window().unwrap();
     for (width, expected, direction) in [
         (320, 320., "column"),
         (700, 256., "row-reverse"),
         (840, 256., "column"),
+        (1024, 256., "column"),
         (640, 256., "row-reverse"),
         (480, 320., "column"),
     ] {
@@ -204,6 +215,15 @@ async fn reverse_row_tracks_responsive_direction_and_width_in_its_own_viewport()
             });
             JsFuture::from(frame_ready).await.unwrap();
         }
+        let computed = window.get_computed_style(&legacy).unwrap().unwrap();
+        assert_eq!(
+            computed.get_property_value("flex-direction").unwrap(),
+            if width >= 1024 {
+                "row-reverse"
+            } else {
+                "column"
+            }
+        );
         assert_eq!(
             row.get_bounding_client_rect().width(),
             expected,
@@ -215,5 +235,6 @@ async fn reverse_row_tracks_responsive_direction_and_width_in_its_own_viewport()
             "at {width}"
         );
     }
+    mikui_web::render::dispose_windowed_collections(&root);
     frame.remove();
 }
