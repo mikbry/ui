@@ -4598,13 +4598,15 @@ impl CanvasApp {
     fn apply_key_to_scroll_area(&mut self, key: &Key) -> bool {
         // A modal can focus a choice inside a viewport without its own Tab
         // stop. Chain through its ancestors when an inner area cannot move.
-        // Leave the normal pointer fallback available at the boundary.
+        // Once focus owns a scroll chain, reaching its boundary must not
+        // redirect the key into a different viewport under the pointer.
         if self.overlay_modal_open() {
             if let Some(id) = self.focused_node {
-                for (area, rect) in self.ancestor_scroll_areas(id) {
-                    if self.scroll_by_key(key, area, rect) {
-                        return true;
-                    }
+                let chain = self.ancestor_scroll_areas(id);
+                if !chain.is_empty() {
+                    return chain
+                        .into_iter()
+                        .any(|(area, rect)| self.scroll_by_key(key, area, rect));
                 }
             }
         }
