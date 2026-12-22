@@ -54,6 +54,7 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     if tree
         .presentation::<mikui_runtime::view_geometry::ReverseRow>(id)
         .is_some()
+        && tree.get(id).is_some_and(|node| !node.resolved.flex_column)
     {
         super::table_element_style(element)?.set_property("flex-direction", "row-reverse")?;
     }
@@ -248,11 +249,14 @@ fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), J
             tree.presentation::<mikui_style::element::FallbackWidth>(id)
                 .map(|fallback| fallback.0 as f32)
         });
-        if let Some(width) = width {
-            // Supply a default in the component layer so responsive utility
-            // rules remain free to override the width at their breakpoint.
+        let fallback = width.map(|px| format!("{px}px")).or_else(|| {
+            super::class_has_token(node.class.raw(), "w-full").then(|| "100%".to_owned())
+        });
+        if let Some(fallback) = fallback {
+            // The component layer supplies the base width even without the
+            // utility stylesheet. Breakpoint utilities can still override it.
             element.set_attribute("data-mikui-view-width", "")?;
-            style.set_property("--mikui-view-width", &format!("{width}px"))?;
+            style.set_property("--mikui-view-width", &fallback)?;
         }
     }
     if geometry.equal_children {

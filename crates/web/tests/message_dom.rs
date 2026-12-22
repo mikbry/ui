@@ -21,7 +21,7 @@ fn outgoing_row_keeps_reading_order_group_alignment_and_file_hit_targets() {
         r"@media (min-width:640px) { .sm\:w-64 { width:256px } }",
     ]
     .join("\n");
-    style.set_text_content(Some(&css));
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
     let body = doc.body().unwrap();
     body.append_child(&style).unwrap();
     body.append_child(&host).unwrap();
@@ -44,6 +44,14 @@ fn outgoing_row_keeps_reading_order_group_alignment_and_file_hit_targets() {
                         .action(Button::new("Save").on_press(move || saved.set(saved.get() + 10))),
                 ),
         )
+        .child(
+            Message::new()
+                .inline()
+                .align(MessageAlign::End)
+                .avatar("AB")
+                .class("flex-col")
+                .child(Bubble::message("Stacked")),
+        )
         .mount()
         .unwrap();
     let part = |name| -> HtmlElement {
@@ -56,6 +64,30 @@ fn outgoing_row_keeps_reading_order_group_alignment_and_file_hit_targets() {
             .unwrap()
     };
     let row = part("message");
+    row.parent_element()
+        .unwrap()
+        .set_attribute(
+            "style",
+            "display:flex;flex-direction:column;align-items:center;width:320px",
+        )
+        .unwrap();
+    // With no matching breakpoint utility, the bundled stylesheet must supply full width.
+    assert_eq!(row.get_bounding_client_rect().width(), 320.);
+    let column = mount
+        .root()
+        .query_selector("[data-slot=message].flex-col")
+        .unwrap()
+        .unwrap();
+    let top = column
+        .query_selector("[data-slot=message-avatar]")
+        .unwrap()
+        .unwrap();
+    let bottom = column
+        .query_selector("[data-slot=message-content]")
+        .unwrap()
+        .unwrap();
+    assert!(top.get_bounding_client_rect().bottom() <= bottom.get_bounding_client_rect().top());
+    style.set_text_content(Some(&css));
     if web_sys::window()
         .unwrap()
         .inner_width()
