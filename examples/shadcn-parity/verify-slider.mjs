@@ -1,0 +1,117 @@
+// Drive every Slider with real pointer and keyboard input in all three panes.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+
+const origin = 'http://127.0.0.1:' + port;
+const rows = JSON.parse(readFileSync(new URL('./viewer-slider-rows.json', import.meta.url)));
+const height = rows.reduce((total, row) => total + row.height, 0) + 32;
+const values = {demo: [75], range: [25, 50], multiple: [10, 20, 70], vertical: [50, 25],
+  controlled: [0.3, 0.7], disabled: [50], rtl: [75]};
+const codes = {PageUp: 33, End: 35, Home: 36, ArrowLeft: 37, ArrowRight: 39};
+const near = (actual, expected) => Math.abs(Number(actual) - expected) < 1e-4;
+
+async function verify(cdp, path, width, theme) {
+  const context = `${path} ${width}px ${theme}`;
+  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+  async function key(key) {
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: codes[key]});
+    }
+    await delay(80);
+  }
+  async function drag(rect, from, to) {
+    const y = rect.y + rect.height / 2;
+    const x = fraction => rect.x + rect.width * fraction;
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: x(from), y});
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x: x(from), y, button: 'left', clickCount: 1});
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: x(to), y, button: 'left', buttons: 1});
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: x(to), y, button: 'left', clickCount: 1});
+    await delay(150);
+  }
+  // Each pane reports an example's thumbs as {value, rect}.
+  const thumbs = {
+    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} input[type=range]')]
+      .map(e => ({value: +e.value, disabled: e.disabled, rect: e.getBoundingClientRect().toJSON()}))`,
+    'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=slider]')]
+      .flatMap(s => [...s.querySelectorAll('input')].map(e => ({value: +e.value, disabled: e.disabled,
+        rect: s.getBoundingClientRect().toJSON()})))`,
+    'webgpu.html': id => `import('./pkg-canvas/shadcn_parity.js').then(m => {
+      const origin = document.querySelector('canvas').getBoundingClientRect();
+      return JSON.parse(m.debug_example_controls()).filter(p => p.kind === 'slider' && p.example === '${id}')
+        .map(p => ({value: p.value, disabled: !!p.disabled,
+          rect: {x: p.x + origin.x, y: p.y + origin.y, width: p.width, height: p.height}}));
+    })`,
+  }[path];
+  const state = async id => {
+    await read(`(document.querySelector('.sample-id-${id}, [data-example=${id}]'))?.scrollIntoView({block: 'center'})`);
+    return read(thumbs(id));
+  };
+
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
+  await delay(500);
+  if (path !== 'webgpu.html') {
+    assert.equal(await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
+  }
+  assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
+  for (const [id, expected] of Object.entries(values)) {
+    const found = await state(id);
+    assert.equal(found.length, expected.length, `${context} ${id} thumbs`);
+    found.forEach((thumb, i) => {
+      assert.ok(near(thumb.value, expected[i]), `${context} ${id} value ${thumb.value}`);
+      assert.equal(thumb.disabled, id === 'disabled', `${context} ${id} disabled`);
+      assert.ok(thumb.rect.x >= 0 && thumb.rect.x + thumb.rect.width <= width + 1, `${context} ${id} fits`);
+    });
+  }
+  const value = async id => (await state(id))[0].value;
+  let [demo] = await state('demo');
+  await drag(demo.rect, 0.5, 0.2);
+  // Hosts inset the thumb path differently, so the pointer mapping is near.
+  assert.ok(Math.abs(await value('demo') - 20) <= 5, `${context} drag ${await value('demo')}`);
+  const stepped = [];
+  if (path === 'webgpu.html') {
+    // Known gap: slider key handling is compiled for native windows only.
+    const before = await value('demo');
+    for (const name of ['ArrowRight', 'PageUp', 'End']) await key(name);
+    assert.equal(await value('demo'), before, `${context} keys`);
+  }
+  if (path === 'mikui.html') {
+    // The pointer press focused the range; arrows move by one step.
+    const start = await value('demo');
+    await key('ArrowRight');
+    assert.ok(near(await value('demo'), start + 1), `${context} ArrowRight ${await value('demo')}`);
+    await key('PageUp');
+    stepped.push(await value('demo') - start - 1);
+    await key('Home');
+    assert.equal(await value('demo'), 0, context);
+    await key('End');
+    assert.equal(await value('demo'), 100, context);
+  }
+  const [disabled] = await state('disabled');
+  await drag(disabled.rect, 0.5, 0.9);
+  assert.equal(await value('disabled'), 50, `${context} disabled ignores input`);
+  // A right-to-left track grows towards the left.
+  const [rtl] = await state('rtl');
+  await drag(rtl.rect, 0.5, 0.2);
+  const mirrored = await value('rtl');
+  // The WebGPU track does not mirror; the others follow the reference.
+  assert.ok(Math.abs(mirrored - (path === 'webgpu.html' ? 20 : 80)) <= 6, `${context} rtl ${mirrored}`);
+  return {stepped, mirrored};
+}
+
+try {
+  const observed = {};
+  for (const path of ['mikui.html', 'viewer-reference/index.html', 'webgpu.html']) {
+    for (const width of [320, 840]) {
+      for (const theme of ['light', 'dark']) {
+        await withPage(`${origin}/${path}?component=slider&theme=${theme}`, async cdp => {
+          observed[path] = await verify(cdp, path, width, theme);
+        });
+      }
+    }
+  }
+  console.log('Verified Slider', JSON.stringify(observed));
+} finally {
+  closeServer();
+}

@@ -138,6 +138,8 @@ mod viewer_sidebar;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_skeleton;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_slider;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually
@@ -1800,6 +1802,7 @@ mod canvas_demo {
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
                             "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
+                            "value":props["value"],
                         })),
                         NodeKind::View(_) | NodeKind::Text(_)=>{
                             let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
@@ -1854,7 +1857,7 @@ mod canvas_demo {
                         data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
                         data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
                     }
-                    if kind=="slider" {data["disabled"]=json!(data["disabledState"]=="true");}
+                    if kind=="slider" && !data["disabledState"].is_null() {data["disabled"]=json!(data["disabledState"]=="true");}
                     let mut parent=node.parent;
                     while let Some(ancestor)=parent.and_then(|id|tree.get(id)){
                         if let Some(example)=ancestor.class.raw().split_whitespace().find_map(|s|s.strip_prefix("sample-id-")){

@@ -75,6 +75,7 @@ fn content(id: &str) -> View {
         "sheet" => return super::viewer_sheet::examples(),
         "sidebar" => return super::viewer_sidebar::examples(),
         "skeleton" => return super::viewer_skeleton::examples(),
+        "slider" => return super::viewer_slider::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
@@ -86,7 +87,6 @@ fn content(id: &str) -> View {
         "tabs" => root.child(super::tabs(false)),
         "toggle" => root.child(recipes::toggles::toggle()),
         "toggle-group" => root.child(recipes::toggles::group()),
-        "slider" => root.child(super::sliders(false)),
         "textarea" => root.child(super::textareas(false)),
         "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),

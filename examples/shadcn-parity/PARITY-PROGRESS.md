@@ -174,6 +174,18 @@ All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skel
 
 The DOM layout stylesheet now defines the `xs` and `sm` container widths and the video aspect ratio, so earlier rows that author them take effect there.
 
+### Slider
+
+All seven [rows](viewer-slider-rows.json) are registered. [Chrome checks](verify-slider.mjs) cover authored values, pointer drag, disabled input and RTL in all three panes, 320 and 840 px, both themes, and DOM keyboard steps.
+
+- **No multi-thumb Slider.** Range, Multiple Thumbs and Controlled show one independent slider per value, with a note. Thumbs do not constrain each other.
+- **No vertical orientation.** The Vertical row shows two horizontal tracks.
+- **No change callback.** The Controlled readout keeps the initial values, and says so.
+- **The browser canvas ignores Slider keys.** Key handling is compiled for native windows only.
+- WebGPU does not mirror the track in RTL and paints 200px wide instead of the authored `max-w-xs`. The Label is not associated with a slider, and no thumb has an accessible name in either pane.
+
+The debug probe now reports a native slider's value and disabled state.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

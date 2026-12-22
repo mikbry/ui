@@ -471,3 +471,9 @@ the local copy, and the existing mobile hook keeps the upstream breakpoint.
 The seven rows use the Base registry wrapper with the Nova classes expanded and
 the pinned examples.
 [Skeleton docs](https://ui.shadcn.com/docs/components/base/skeleton)
+
+## Slider
+
+The seven rows use the Base registry wrapper with the Nova classes expanded and
+the pinned examples.
+[Slider docs](https://ui.shadcn.com/docs/components/base/slider)

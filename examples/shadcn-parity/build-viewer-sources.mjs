@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'resizable', 'skeleton', 'sidebar', 'sheet', 'separator', 'select', 'scroll-area'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'resizable', 'slider', 'skeleton', 'sidebar', 'sheet', 'separator', 'select', 'scroll-area'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -772,6 +772,14 @@ export function collectSources() {
         rust['WebGPU host'] = excerpt('crates/graphics/src/components/skeleton.rs', /^pub fn skeleton/, /^}/);
         ref['Reference frame'] = tsx('skeleton-examples');
         if (id === 'card') ref.Card = tsx('ui/card');
+      }
+      if (component === 'slider') {
+        rust.Component = excerpt('crates/core/src/components/slider.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/slider.rs', /^use |^\/\/\//, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_slider\(/, /^}/);
+        rust['Recipe classes'] = excerpt('crates/style/src/slider.rs');
+        ref['Reference frame'] = tsx('slider-examples');
+        if (id === 'controlled') ref.Label = tsx('ui/label');
       }
       if (component === 'radio-group') {
         rust['Radio Group parts'] = excerpt('crates/core/src/components/radio_group/fields.rs');

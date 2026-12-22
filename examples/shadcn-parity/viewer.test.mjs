@@ -777,3 +777,16 @@ test('Skeleton shows the shared component and both hosts', () => {
     assert.ok(sources[ref.Component].path.endsWith('/ui/skeleton.tsx'));
   }
 });
+
+test('Slider shows the shared model and hosts', () => {
+  const rows = readJson('./viewer-slider-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'range', 'multiple', 'vertical', 'controlled', 'disabled', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['slider/' + id];
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/slider.rs');
+    assert.match(sources[rust['DOM host']].code, /fn render_slider/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/slider-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/slider.tsx'));
+  }
+});
