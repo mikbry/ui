@@ -268,6 +268,11 @@ pub fn caret_for_x(
             best_char_idx = char_idx;
         }
     }
+    // Trailing zero-width characters can share the final caret position.
+    // Prefer the logical end there, while a click before the text stays at 0.
+    if relative_x > 0.0 && offsets.last() == Some(&offsets[best_char_idx]) {
+        return text.len();
+    }
     byte_index_for_char(text, best_char_idx)
 }
 
@@ -657,7 +662,14 @@ mod tests {
             ),
             text.len()
         );
-        assert_eq!(offsets("AB\u{200f}"), [0., plain[1], plain[2], plain[2]]);
+        let trailing = "AB\u{200f}";
+        assert_eq!(offsets(trailing), [0., plain[1], plain[2], plain[2]]);
+        let hit = |text, x| caret_for_x(&system, text, FontId::BITMAP, style, rect, x);
+        let start = rect.inset(style.padding).origin.x;
+        for value in [trailing, "AB\u{200f}\u{061c}", "\u{200e}"] {
+            assert_eq!(hit(value, start - 1.), 0);
+            assert_eq!(hit(value, start + plain[2] + 1.), value.len());
+        }
     }
 
     #[test]
