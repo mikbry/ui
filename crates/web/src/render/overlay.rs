@@ -361,11 +361,21 @@ impl Panel {
                 break;
             }
         }
-        trigger.set_attribute("aria-controls", &element.id())?;
+        let description = element.get_attribute("role").as_deref() == Some("tooltip");
+        trigger.set_attribute(
+            if description {
+                "aria-describedby"
+            } else {
+                "aria-controls"
+            },
+            &element.id(),
+        )?;
         if hover.is_none() && !trigger.has_attribute("aria-haspopup") {
             trigger.set_attribute("aria-haspopup", "dialog")?;
         }
-        trigger.set_attribute("aria-expanded", "false")?;
+        if !description {
+            trigger.set_attribute("aria-expanded", "false")?;
+        }
         element.set_attribute(MARKER, "")?;
         if !element.has_attribute("tabindex") {
             element.set_attribute("tabindex", "-1")?;
@@ -470,7 +480,9 @@ impl Panel {
         } else {
             self.element.remove_attribute("data-mikui-can-swipe")?;
         }
-        self.trigger.set_attribute("aria-expanded", "true")?;
+        if self.trigger.has_attribute("aria-expanded") {
+            self.trigger.set_attribute("aria-expanded", "true")?;
+        }
         Ok(())
     }
 
@@ -504,7 +516,9 @@ impl Panel {
             self.element.hide_popover()?;
         }
         self.element.style().remove_property("translate")?;
-        self.trigger.set_attribute("aria-expanded", "false")?;
+        if self.trigger.has_attribute("aria-expanded") {
+            self.trigger.set_attribute("aria-expanded", "false")?;
+        }
         Ok(())
     }
 }
@@ -1097,6 +1111,11 @@ impl Mount {
             if let Ok(tree) = self.owner.try_borrow() {
                 let mut saved_scroll = None;
                 if overlay::anchored(&tree, layer.panel) {
+                    if overlay::anchor_auto_width(&tree, layer.panel) {
+                        panel.element.style().set_property("width", "max-content")?;
+                        let measured = panel.element.get_bounding_client_rect().width().ceil();
+                        layer.rect.width = layer.rect.width.min(measured as f32);
+                    }
                     let requested = layer.rect;
                     let frame = viewport(&self.router.document);
                     if let Some(anchor) = visible_anchor(panel.trigger.as_ref(), frame) {

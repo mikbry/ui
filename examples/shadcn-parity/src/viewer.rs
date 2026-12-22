@@ -34,6 +34,8 @@ pub(super) fn scene(id: &str) -> View {
         "input-group" => return super::viewer_input_group::examples(),
         "input-otp" => return super::viewer_input_otp::examples(),
         "item" => return super::viewer_item::examples(),
+        "kbd" => return super::viewer_kbd::examples(),
+        "label" => return super::viewer_label::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
@@ -49,7 +51,6 @@ pub(super) fn scene(id: &str) -> View {
     let root = View::new().class("flex flex-col p-6");
     match id {
         // Reuse the standalone fixture rows now exposed by the docs sidebar.
-        "label" => root.child(super::labels(false)),
         "pagination" => root.child(super::paginations(false)),
         "switch" => root.child(super::toggles(false)),
         "tabs" => root.child(super::tabs(false)),
@@ -67,7 +68,6 @@ pub(super) fn scene(id: &str) -> View {
         "marker" => root.child(Marker::new("New messages")),
         "message" => root.child(recipes::conversation()),
         "table" => root.child(super::table(false)),
-        "kbd" => root.child(recipes::kbd::recipe()),
         "typography" => root.child(recipes::typography::preview()),
         "progress" => root.child(super::progress_recipe::rows(false)),
         "skeleton" => root.child(super::skeletons(false)),

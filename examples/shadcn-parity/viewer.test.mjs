@@ -310,3 +310,28 @@ test('Item source exposes the real recipes, retained links, assets and dropdown 
   assert.match(sources[dropdown.Example].code, /MenuEntry::new\(name\)\.content\(/);
   assert.match(sources[dropdown['Dropdown Menu']].code, /pub fn content\(/);
 });
+
+test('Kbd and Label display the compiled compositions and their actual reference sources', () => {
+  const {sources, examples} = collectSources();
+  for (const component of ['kbd', 'label']) {
+    const sample = readFileSync(new URL('./src/viewer_' + component + '.rs', import.meta.url), 'utf8');
+    assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe|class)\(/);
+    for (const {id} of readJson('./viewer-' + component + '-rows.json')) {
+      const {rust, ref} = examples[component + '/' + id];
+      const alias = id === 'field' ? 'field-demo' : component + '-' + id;
+      assert.ok(sources[ref.Example].path.endsWith('/' + alias + '.tsx'));
+      assert.ok(sources[rust.Example].path.endsWith('/viewer_' + (id === 'field' ? 'field' : component) + '.rs'));
+      if (component === 'kbd') {
+        assert.match(sources[rust['Keyboard parts']].code, /fn lower_cap/);
+        assert.match(sources[rust['Keycap recipe']].code, /pub fn kbd/);
+      } else if (id !== 'field') {
+        assert.match(sources[rust.Label].code, /fn associated_control/);
+        assert.match(sources[rust.terms].code, /for_id/);
+      }
+    }
+  }
+  assert.match(sources[examples['kbd/tooltip'].rust['Shortcut tooltip']].code, /bind_hover_anchor/);
+  assert.match(sources[examples['kbd/tooltip'].ref.Tooltip].code, /TooltipPrimitive/);
+  assert.match(sources[examples['kbd/input-group'].rust.search_icon].code, /glyph::SEARCH/);
+  assert.match(sources[examples['label/field'].rust['Checkout form']].code, /FieldGroup/);
+});

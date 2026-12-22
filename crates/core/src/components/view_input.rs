@@ -14,6 +14,13 @@ pub struct Passive;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BlockText;
 
+/// Phrasing semantics for ordinary elements with inline content.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InlineElement {
+    Keyboard,
+    Span,
+}
+
 pub(crate) fn contains_control(tree: &AppTree, root: NodeId) -> bool {
     let mut pending = tree
         .get(root)

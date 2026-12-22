@@ -19,6 +19,10 @@ pub(super) fn paint(value: Paint) -> String {
         Paint::Border => "var(--border)".into(),
         Paint::Destructive => "var(--destructive)".into(),
         Paint::ForegroundTint(alpha) => format!("color-mix(in srgb,var(--foreground) {}%,transparent)", alpha * 100.0),
+        Paint::BackgroundTint { light, dark } => format!(
+            "light-dark(color-mix(in srgb,var(--background) {}%,transparent),color-mix(in srgb,var(--background) {}%,transparent))",
+            light * 100.0, dark * 100.0,
+        ),
         Paint::DestructiveTint { light, dark } => format!(
             "light-dark(color-mix(in srgb,var(--destructive) {}%,transparent),color-mix(in srgb,var(--destructive) {}%,transparent))",
             light * 100.0, dark * 100.0,

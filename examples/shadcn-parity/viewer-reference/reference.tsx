@@ -63,6 +63,10 @@ import { inputOtpExamples } from "./input-otp-examples"
 import inputOtpRows from "../viewer-input-otp-rows.json"
 import { itemExamples } from "./item-examples"
 import itemRows from "../viewer-item-rows.json"
+import { kbdExamples } from "./kbd-examples"
+import kbdRows from "../viewer-kbd-rows.json"
+import { labelExamples } from "./label-examples"
+import labelRows from "../viewer-label-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -213,17 +217,17 @@ const attachmentExamples = {
 }
 
 type ExampleRowsProps = {
-  rows: ReadonlyArray<{ id: string; label: string; height: number }>
+  rows: ReadonlyArray<{ id: string; label: string; height: number; frame?: string }>
   examples: Readonly<Record<string, ReactNode>>
 }
 
 function ExampleRows({ rows, examples }: ExampleRowsProps) {
-  return rows.map(({ id, label, height }) => (
+  return rows.map(({ id, label, height, frame }) => (
     <section
       aria-label={label}
       data-example={id}
       key={id}
-      style={{ height }}
+      style={{ height, alignItems: frame === "center" ? "center" : undefined }}
     >
       {examples[id]}
     </section>
@@ -250,6 +254,8 @@ const documented = new Map<string, ExampleRowsProps>([
   ["input-group", { rows: inputGroupRows, examples: inputGroupExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["input-otp", { rows: inputOtpRows, examples: inputOtpExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["item", { rows: itemRows, examples: itemExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["kbd", { rows: kbdRows, examples: kbdExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["label", { rows: labelRows, examples: labelExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],

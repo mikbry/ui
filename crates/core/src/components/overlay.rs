@@ -11,8 +11,8 @@ use mikui_style::element::PanelRecipe;
 mod anchor;
 mod hover;
 pub use anchor::{
-    anchor_auto_height, anchored, outputs, place, reconcile_anchors, route, route_deferred, routed,
-    AnchorSide, Input,
+    anchor_auto_height, anchor_auto_width, anchored, outputs, place, reconcile_anchors, route,
+    route_deferred, routed, AnchorSide, Input,
 };
 pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorPlacement, AnchorSpec};
 pub(crate) use hover::bind_hover_anchor;

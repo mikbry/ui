@@ -433,7 +433,12 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
             (false, true) => "block-start",
             (false, false) => "block-end",
         };
-        addon.set_attribute("data-slot", "input-group-addon")?;
+        // Preserve the inner part when the add-on is itself a named element.
+        if addon.has_attribute("data-slot") {
+            addon.set_attribute("data-input-group-addon", "")?;
+        } else {
+            addon.set_attribute("data-slot", "input-group-addon")?;
+        }
         addon.set_attribute("data-align", align)?;
         // Status messages can contain independent controls, including
         // controls added after mount. Only passive clicks label the editor.
@@ -490,6 +495,14 @@ fn render_node(
     let node = tree
         .get(id)
         .ok_or_else(|| JsValue::from_str("stale NodeId encountered during render"))?;
+    use mikui_core::components::view_input::InlineElement;
+    let inline_tag = || {
+        tree.presentation::<InlineElement>(id)
+            .map(|kind| match kind {
+                InlineElement::Keyboard => "kbd",
+                InlineElement::Span => "span",
+            })
+    };
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(_) if avatar::is_avatar(node) => avatar::render(tree, node, document)?,
@@ -522,7 +535,7 @@ fn render_node(
                     "label"
                 }
                 Some(FieldSlot::ErrorList) => "ul",
-                _ => breadcrumb.map_or("div", |(tag, _)| tag),
+                _ => inline_tag().unwrap_or_else(|| breadcrumb.map_or("div", |(tag, _)| tag)),
             };
             let el = document.create_element(tag)?;
             if let Some(link) = link {
@@ -567,6 +580,11 @@ fn render_node(
             }
             if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
                 element_presentation::surface(&el, surface)?;
+            }
+            if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(id) {
+                el.unchecked_ref::<web_sys::HtmlElement>()
+                    .style()
+                    .set_property("color", &element_presentation::paint(color.0))?;
             }
             if let Some(radius) = tree.presentation::<mikui_style::element::CornerRadius>(id) {
                 table_element_style(&el)?
@@ -787,6 +805,7 @@ fn render_node(
                 {
                     "div"
                 }
+                _ if inline_tag().is_some() => inline_tag().unwrap(),
                 _ => match t.variant {
                     TextVariant::Heading1 => "h1",
                     TextVariant::Heading2 => "h2",
@@ -1057,6 +1076,17 @@ fn render_node(
                     html.style()
                         .set_property("--mikui-button-avatar-size", &format!("{side}px"))?;
                 }
+                button.append_child(&content)?;
+            }
+            if let Some(end) =
+                tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)
+            {
+                let content = render_node(tree, end.child, document, registry, owner, tables)?;
+                content.set_attribute("aria-hidden", "true")?;
+                content.set_attribute("data-icon", "inline-end")?;
+                let style = button.unchecked_ref::<web_sys::HtmlElement>().style();
+                style.set_property("--button-pad-end", &format!("{}px", end.padding))?;
+                style.remove_property("--button-width")?;
                 button.append_child(&content)?;
             }
             button

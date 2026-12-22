@@ -1,18 +1,19 @@
 use std::rc::Rc;
 
-use mikui_runtime::view_geometry::ViewGeometry;
+use mikui_runtime::view_geometry::{InlineEndContent, ViewGeometry};
 use mikui_runtime::{
     ActionId, AppTree, ButtonDetails, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass,
 };
 
 pub use mikui_runtime::{ButtonIconPosition, ButtonSize};
 
-use super::{element_command, Avatar, Component, LowerToTree, LoweringRegistry};
+use super::{element_command, Avatar, Component, Kbd, LowerToTree, LoweringRegistry};
 
 /// Cross-platform `Button` component.
 pub struct Button {
     content: String,
     avatar: Option<Avatar>,
+    shortcut: Option<Box<Kbd>>,
     class: String,
     variant: ButtonVariant,
     on_press: Option<Rc<dyn Fn()>>,
@@ -29,6 +30,7 @@ impl Button {
         Self {
             content: content.into(),
             avatar: None,
+            shortcut: None,
             class: String::new(),
             variant: ButtonVariant::Primary,
             on_press: None,
@@ -99,6 +101,13 @@ impl Button {
         self
     }
 
+    /// Display a passive shortcut hint at the inline end of the button.
+    pub fn shortcut(mut self, key: Kbd) -> Self {
+        self.avatar = None;
+        self.shortcut = Some(Box::new(key.inline()));
+        self
+    }
+
     /// Show a passive spinner and disable activation while loading.
     pub fn loading(mut self, position: ButtonIconPosition) -> Self {
         self.details().loading = Some(position);
@@ -149,6 +158,7 @@ impl Button {
         let details = self.details();
         details.accessible_name.get_or_insert(name);
         details.size.get_or_insert(ButtonSize::Icon);
+        self.shortcut = None;
         self.avatar = Some(avatar.button_content());
         self
     }
@@ -245,6 +255,9 @@ impl LowerToTree for Button {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        if self.shortcut.is_some() {
+            self.details().size.get_or_insert(ButtonSize::Default);
+        }
         let content = std::mem::take(&mut self.content);
         let class = std::mem::take(&mut self.class);
         let variant = self.variant;
@@ -294,6 +307,37 @@ impl LowerToTree for Button {
                 return Err(error);
             }
         }
+        if let Some(mut shortcut) = self.shortcut.take() {
+            let child = match shortcut.lower_to_tree(tree, id, registry) {
+                Ok(child) => child,
+                Err(error) => {
+                    tree.remove_node(id);
+                    return Err(error);
+                }
+            };
+            let NodeKind::Button(props) = &tree.get(id).expect("new button").kind else {
+                unreachable!("push_button creates a Button");
+            };
+            let details = props.details.as_ref().expect("shortcut uses sized button");
+            let size = details.size.unwrap_or_default().as_str();
+            let metrics = mikui_style::button::button(size);
+            let gap = if props.label.is_empty() && !details.has_adornments() {
+                0
+            } else {
+                metrics.gap
+            };
+            tree.set_presentation(
+                id,
+                InlineEndContent {
+                    child,
+                    gap,
+                    padding: metrics.icon_padding,
+                    border: metrics.border,
+                    padding_reduction: metrics.padding_for(details.has_end())
+                        - metrics.icon_padding,
+                },
+            );
+        }
         if let Some(command) = command {
             element_command::bind_button(tree, id, command, self.feedback_icon.take());
         }
@@ -307,6 +351,37 @@ mod tests {
     use crate::components::{icon::glyph, Mikui};
     use mikui_runtime::NodeKind;
     use std::cell::Cell;
+
+    #[test]
+    fn shortcut_is_passive_and_does_not_replace_the_button_label() {
+        use crate::components::view_input::{InlineElement, Passive};
+        use mikui_runtime::{tree_access_semantics, AccessRole};
+
+        let app = Mikui::new().child(
+            Button::new("Accept")
+                .shortcut(Kbd::new("⏎"))
+                .on_press(|| {}),
+        );
+        let tree = app.tree();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        let button = tree.get(id).unwrap();
+        let content = tree.presentation::<InlineEndContent>(id).unwrap();
+        assert_eq!(button.children, [content.child]);
+        let semantics = tree_access_semantics(tree, button);
+        assert_eq!(semantics.role, AccessRole::Button);
+        assert_eq!(semantics.name.as_deref(), Some("Accept"));
+        assert!(semantics.focusable);
+        assert!(tree.presentation::<Passive>(content.child).is_some());
+        assert!(matches!(
+            tree.presentation::<InlineElement>(content.child),
+            Some(InlineElement::Keyboard)
+        ));
+        let cap = tree.get(content.child).unwrap();
+        assert!(!tree_access_semantics(tree, cap).focusable);
+        assert!(
+            matches!(&tree.get(cap.children[0]).unwrap().kind, NodeKind::Text(text) if text.content == "⏎")
+        );
+    }
 
     #[test]
     fn toggle_command_projects_button_semantics_and_the_feedback_icon() {

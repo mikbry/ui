@@ -10,6 +10,11 @@ pub(super) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
     match paint {
         Paint::Primary => tokens.primary,
         Paint::Background => tokens.surface,
+        Paint::BackgroundTint { light, dark: night } => {
+            tokens
+                .surface
+                .multiply_alpha(if dark { night } else { light })
+        }
         Paint::Foreground => tokens.surface_foreground,
         Paint::MutedForeground => tokens.muted_foreground,
         Paint::Muted => tokens.muted,

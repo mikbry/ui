@@ -36,6 +36,7 @@ pub struct ButtonGroup {
 enum Member {
     Button(Box<Button>),
     Input(TextField),
+    Tooltip(Box<super::tooltip::ShortcutTooltip>),
 }
 
 /// A connected Button Group with one text input and independent actions.
@@ -57,7 +58,7 @@ impl Component for InputButtonGroup {
     fn id(&self) -> Option<&str> {
         self.0.members.iter().find_map(|(member, _)| match member {
             Member::Input(input) => input.id(),
-            Member::Button(_) => None,
+            Member::Button(_) | Member::Tooltip(_) => None,
         })
     }
 }
@@ -90,6 +91,14 @@ impl ButtonGroup {
 
     pub fn orientation(mut self, orientation: ButtonGroupOrientation) -> Self {
         self.orientation = orientation;
+        self
+    }
+
+    /// Join the tooltip's trigger to its adjacent actions.
+    pub fn tooltip(mut self, tooltip: super::tooltip::ShortcutTooltip) -> Self {
+        self.members
+            .push((Member::Tooltip(Box::new(tooltip)), self.pending_separator));
+        self.pending_separator = false;
         self
     }
 
@@ -148,6 +157,9 @@ impl LowerToTree for ButtonGroup {
             match member {
                 Member::Button(mut button) => {
                     button.lower_to_tree(tree, group, registry)?;
+                }
+                Member::Tooltip(mut tooltip) => {
+                    tooltip.lower_to_tree(tree, group, registry)?;
                 }
                 Member::Input(mut input) => {
                     let editor = input.lower_to_tree(tree, group, registry)?;

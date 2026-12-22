@@ -295,6 +295,7 @@ impl HoverCard {
                             side: self.side,
                             align_offset: style.align_offset,
                             auto_height: true,
+                            auto_width: false,
                         }),
                     },
                 );

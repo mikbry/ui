@@ -21,6 +21,16 @@ pub struct ViewGeometry {
     pub clip: bool,
 }
 
+/// A passive child sharing the inline flow of an element's own content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineEndContent {
+    pub child: crate::NodeId,
+    pub gap: u32,
+    pub padding: u32,
+    pub border: u32,
+    pub padding_reduction: u32,
+}
+
 /// Lay out the children as a row once the allocated inner width reaches the threshold.
 /// Narrower allocations stack the children in source order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

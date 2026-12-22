@@ -1,0 +1,8 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 120},
+  {"id": "group", "label": "Group", "frame": "center", "height": 112},
+  {"id": "button", "label": "Button", "frame": "center", "height": 112},
+  {"id": "tooltip", "label": "Tooltip", "frame": "center", "height": 132},
+  {"id": "input-group", "label": "Input Group", "frame": "center", "height": 120},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 172}
+]

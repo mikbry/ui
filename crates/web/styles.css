@@ -24,6 +24,10 @@
     --secondary-foreground: oklch(0.985 0 0);
   }
 
+  :where(kbd[data-slot]) {
+    font-family: inherit;
+    user-select: none;
+  }
   :where(.kbd, .kbd-group) {
     display: inline-flex;
     width: fit-content;
@@ -291,11 +295,12 @@
   :where(p.text-2xl) { font-size: 1.5rem; }
   :where(p.font-semibold) { font-weight: 600; }
   :where(p.text-center) { text-align: center; }
-  :where(p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
+  :where(span.text-muted-foreground, p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
   :where(p.text-destructive) { color: var(--destructive); }
-  :where(p.font-medium) { font-weight: 500; }
-  :where(p.text-xs) { font-size: .75rem; line-height: 1rem; }
-  :where(p.text-sm) { font-size: .875rem; }
+  :where(span.font-medium, p.font-medium, label.font-medium) { font-weight: 500; }
+  :where(span.text-xs, p.text-xs) { font-size: .75rem; line-height: 1rem; }
+  :where(span.text-sm, p.text-sm, label.text-sm) { font-size: .875rem; }
+  :where(label.leading-none) { line-height: 1; }
   :where(h3.text-sm) { margin: 0; font-size: .875rem; line-height: 1.25rem; }
   :where(h3.font-medium) { font-weight: 500; }
   :where(h3.tracking-tight) { letter-spacing: -.025em; }
@@ -1087,6 +1092,8 @@
   :where(.input-group-row > .input-group-addon-icon) { color: var(--muted-foreground); }
   :where(.input-group-row > .input-group-addon-icon:first-child) { margin-inline-start: .5rem; }
   :where(.input-group-row > .input-group-addon-icon:last-child) { margin-inline-end: .5rem; }
+  :where(.input-group-row > kbd + kbd) { margin-inline-start: .5rem; }
+  :where(.input-group-row > kbd:last-child) { margin-inline-end: .375rem; }
   :where(.input-group-row > .kbd:first-child) { margin-inline-start: .35rem; }
   :where(.input-group-row > .kbd:last-child) { margin-inline-end: .35rem; }
   :where(.input-group-row > p:first-child) { padding-inline-start: 0.75rem; }
@@ -1094,7 +1101,7 @@
   :where(.input-group-row > :first-child:has(~ button ~ [data-slot="input-group-control"]),
          .input-group-row > button:first-child) { margin-inline-start: 0.3rem; }
   :where(.input-group-row > :is(input,textarea) ~ button:last-child) { margin-inline-end: 0.3rem; }
-  :where([data-slot="input-group-addon"]) {
+  :where([data-slot="input-group-addon"], [data-input-group-addon]) {
     pointer-events: auto;
     margin-block: 0;
     white-space: nowrap;
@@ -1158,7 +1165,7 @@
   :where(.dark .input-group:has([aria-invalid="true"])) {
     --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
-  :where(.input-group-disabled [data-slot="input-group-addon"]) { opacity: 0.5; }
+  :where(.input-group-disabled :is([data-slot="input-group-addon"], [data-input-group-addon])) { opacity: 0.5; }
 
   /* `Separator` (#581): a single hairline divider, themed with the same
      `--border` token `.card`/`.scroll-area` already use above. */
@@ -1970,27 +1977,31 @@
    variant sets a border and radius on all four sides. */
 :where([data-slot="button-group"][data-orientation="horizontal"]) > input:not(:first-child),
 :where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:first-child),
-:where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"] {
+:where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="horizontal"] > [data-group-member]:not(:first-child)) > button.btn {
   border-inline-start-width: 0;
   border-start-start-radius: 0;
   border-end-start-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="horizontal"]) > input:not(:last-child),
 :where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:last-child),
-:where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"] {
+:where([data-slot="button-group"][data-orientation="horizontal"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="horizontal"] > [data-group-member]:not(:last-child)) > button.btn {
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="vertical"]) > input:not(:first-child),
 :where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:first-child),
-:where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"] {
+:where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:first-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="vertical"] > [data-group-member]:not(:first-child)) > button.btn {
   border-top-width: 0;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
 :where([data-slot="button-group"][data-orientation="vertical"]) > input:not(:last-child),
 :where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:last-child),
-:where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"] {
+:where([data-slot="button-group"][data-orientation="vertical"] > [data-slot="dropdown"]:not(:last-child)) > [data-slot="dropdown-trigger"],
+:where([data-slot="button-group"][data-orientation="vertical"] > [data-group-member]:not(:last-child)) > button.btn {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }

@@ -134,11 +134,20 @@ export function collectSources() {
         examples[key] = { rust: { ...rust, 'Direction page': excerpt(module) }, ref };
         continue;
       }
+      if (key === 'label/field') {
+        // The pinned Label page embeds the same full checkout as Field.
+        const {rust, ref} = examples['field/demo'];
+        examples[key] = {
+          rust: { ...rust, 'Label page': fn(module, name), 'Label association': excerpt('crates/core/src/components/label.rs', /^pub fn associated_control/, /^#\[cfg\(test\)\]/, -2) },
+          ref: { ...ref, Label: tsx('ui/label'), 'Label frame': tsx('label-examples') },
+        };
+        continue;
+      }
       const rust = { Example: fn(module, name) };
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -384,6 +393,42 @@ export function collectSources() {
           ref.Card = tsx('ui/card');
           ref.Button = tsx('ui/button');
         }
+      }
+      if (component === 'kbd') {
+        rust['Keyboard parts'] = excerpt('crates/core/src/components/kbd.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Keycap recipe'] = excerpt('crates/style/src/kbd.rs');
+        ref['Reference frame'] = tsx('kbd-examples');
+        if (id === 'button' || id === 'tooltip') {
+          rust['Button helper'] = fn(button, 'button');
+          rust.Button = excerpt('crates/core/src/components/button.rs', /^pub struct Button /, /^#\[cfg\(test\)\]/, -2);
+          rust['Button recipe'] = excerpt('crates/style/src/button.rs');
+          ref.Button = tsx('ui/button');
+        }
+        if (id === 'tooltip') {
+          rust['Shortcut tooltip'] = excerpt('crates/core/src/components/tooltip.rs', /^pub struct ShortcutTooltip/, /^    pub fn new\(/, -2);
+          rust['Tooltip recipe'] = excerpt('crates/style/src/tooltip.rs');
+          rust['Button group'] = excerpt('crates/core/src/components/button_group.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust.Timing = excerpt('crates/core/src/headless/preview.rs');
+          rust['Anchor events'] = excerpt('crates/core/src/components/overlay/hover.rs');
+          ref.Tooltip = tsx('ui/tooltip');
+          ref['Button group'] = tsx('ui/button-group');
+        }
+        if (id === 'input-group') {
+          for (const helper of ['search_icon', 'graphic']) rust[helper] = fn(fixture + 'src/viewer_input_group.rs', helper);
+          rust['Search path'] = excerpt(fixture + 'src/viewer_input_group_icons.rs', /^pub.*const SEARCH:/, /^pub.*const SEARCH:.*;$/);
+          rust['Input Group'] = excerpt('crates/core/src/components/input_group.rs');
+          rust['Input Group recipe'] = excerpt('crates/style/src/input_group.rs');
+          ref['Input Group'] = tsx('ui/input-group');
+          ref.Input = tsx('ui/input');
+        }
+      }
+      if (component === 'label') {
+        rust.Label = excerpt('crates/core/src/components/label.rs', /^pub struct Label /, /^#\[cfg\(test\)\]/, -2);
+        rust.Checkbox = excerpt('crates/core/src/components/checkbox.rs');
+        rust['Field layout'] = excerpt('crates/core/src/components/field.rs');
+        rust['Label recipe'] = excerpt('crates/style/src/label.rs');
+        ref.Checkbox = tsx('ui/checkbox');
+        ref['Reference frame'] = tsx('label-examples');
       }
       if (component === 'item') {
         rust['Item API and parts'] = excerpt('crates/core/src/components/item.rs', /^use /, /^#\[cfg\(test\)\]/, -2);

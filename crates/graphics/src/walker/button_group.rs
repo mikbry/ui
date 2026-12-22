@@ -19,6 +19,17 @@ impl Edges {
         let Some(parent) = node.parent.and_then(|id| tree.get(id)) else {
             return Self::default();
         };
+        // A grouped overlay occupies one slot through its in-flow trigger.
+        let (node, parent) = if mikui_core::components::overlay::parts(tree, parent.id)
+            .is_some_and(|(trigger, _)| trigger == node.id)
+        {
+            let Some(group) = parent.parent.and_then(|id| tree.get(id)) else {
+                return Self::default();
+            };
+            (parent, group)
+        } else {
+            (node, parent)
+        };
         if !matches!(&parent.kind, NodeKind::View(p) if p.button_group.is_some()) {
             return Self::default();
         }

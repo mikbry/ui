@@ -50,6 +50,11 @@ pub(super) fn place(
     if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
         return false;
     }
+    if overlay::anchor_auto_width(tree, layer.panel) {
+        layer.rect.width = layer.rect.width.min(
+            mikui_layout::measure_fixed_width(tree, measure, viewport_width, layer.panel).ceil(),
+        );
+    }
     let requested = layer.rect;
     let panel = layer.panel;
     let auto_height = overlay::anchor_auto_height(tree, panel);

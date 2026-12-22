@@ -312,6 +312,9 @@ fn bind_editor_labels(tree: &mut AppTree, group: NodeId, editor: NodeId) {
             node.id != editor
                 && match &node.kind {
                     NodeKind::Text(_) | NodeKind::Icon(_) => true,
+                    NodeKind::View(_) => tree
+                        .presentation::<super::view_input::Passive>(node.id)
+                        .is_some(),
                     NodeKind::Custom { .. } => {
                         let semantics = access_semantics(node);
                         matches!(semantics.role, AccessRole::StaticText | AccessRole::Status)

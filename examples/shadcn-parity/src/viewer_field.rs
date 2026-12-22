@@ -187,7 +187,7 @@ fn checkout(copy: &CheckoutCopy, suffix: &str) -> FieldGroup {
         ))
 }
 
-fn demo() -> FieldGroup {
+pub(super) fn demo() -> FieldGroup {
     checkout(&ENGLISH, "")
 }
 

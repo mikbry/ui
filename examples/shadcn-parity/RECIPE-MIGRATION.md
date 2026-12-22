@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through Item. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through Label. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -60,6 +60,14 @@ Keep link behavior in `crates/core/src/headless/link.rs`. Keep named parts, pass
 Move the Item, portrait group and menu recipes from `crates/style/src/{item,avatar,dropdown_menu}.rs` into Kit during extraction. Keep hover paint and surfaces neutral. The Web adapter no longer dispatches on Item class names for semantics. Retire fallback rules in `crates/web/styles.css` and the Console checks for `mikui-item` and `mikui-item-title` in `crates/console/src/components.rs` once they consume shared parts. The seven viewer files listed under Design selection still contain 17 direct branded method calls. Item adds none.
 
 Preserve the [11 Item IDs](viewer-item-rows.json) and use [the Chrome script](verify-item.mjs) plus `node examples/dialog-dom/check.mjs --item` for responsive wrapping, focus and native links. Keep the local image attribution and upstream source in the reference.
+
+## Keyboard hints and associated controls
+
+Keep trigger timing in `crates/core/src/headless/preview.rs` and the overlay bindings in `crates/core/src/components/overlay/hover.rs`. The ordinary keyboard, description and label parts in `crates/core/src/components/{kbd,tooltip,label}.rs` and passive add-on associations in `input_group.rs` are candidates for Basic. Preserve document-order ID resolution and the native label target. Runtime only carries generic inline geometry. Keep existing custom Kbd and Tooltip callers working during migration.
+
+Move `crates/style/src/{kbd,tooltip,label}.rs` with the Button and Input Group recipes into Kit. Keep the inherited foreground, surface tint and intrinsic overlay measurement neutral. The same 17 branded calls remain in the seven files above. Neither page adds one.
+
+Keep [six Kbd IDs](viewer-kbd-rows.json) and [three Label IDs](viewer-label-rows.json), including the exact shared Field checkout. Run [keyboard hint checks](verify-kbd.mjs) and [label checks](verify-label.mjs) across all three hosts. Preserve the distinction between the reference checkbox's hidden native label target and its visible keyboard stop.
 
 ## Stable comparison inputs
 

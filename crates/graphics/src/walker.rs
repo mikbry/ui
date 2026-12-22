@@ -3351,6 +3351,20 @@ fn walk_app_tree_inner_with_snapshot(
     }
     // A fixed panel can also materialize rows, retiring the old focus.
     let tree = source.tree();
+    if let Some(end) = options.armed_node.and_then(|id| {
+        let NodeKind::Button(button) = &tree.get(id)?.kind else {
+            return None;
+        };
+        (!button.disabled)
+            .then_some(tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)?)
+    }) {
+        // Move the passive contents by the same visual offset as their button.
+        let shift = mikui_layout::Point::new(0.0, mikui_style::button::ACTIVE_OFFSET as f32);
+        layout_result.translate(end.child, shift);
+        for id in subtree_node_ids(tree, end.child, false) {
+            layout_result.translate(id, shift);
+        }
+    }
     focused_node = focused_node.filter(|&id| tree.get(id).is_some());
     // A command highlight can move without revising either item button.
     let highlighted_node = focused_node
@@ -4127,7 +4141,34 @@ fn walk_node_dispatch(
         )?,
         NodeKind::Text(t) => {
             let rect = rect.unwrap_or_else(fallback_rect);
-            if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Label) {
+            if t.variant == TextVariant::Label && t.for_id.is_some() {
+                // The referenced control may change outside this Text subtree.
+                stats.saw_custom = true;
+                if let Some(target) =
+                    mikui_core::components::label::associated_control(tree, node.id)
+                        .filter(|&id| layout.geometry.get(id).is_some())
+                        .and_then(|id| tree.get(id))
+                {
+                    use mikui_runtime::{tree_access_semantics, AccessRole};
+                    let semantics = tree_access_semantics(tree, target);
+                    if matches!(
+                        semantics.role,
+                        AccessRole::Checkbox(_) | AccessRole::TextField | AccessRole::Textarea
+                    ) {
+                        ctx.hits.push(HitTestEntry {
+                            node: target.id,
+                            rect,
+                            action: None,
+                            disabled: semantics.disabled,
+                            corner_radii: CornerRadii::all(0.0),
+                            clip_rect: None,
+                            rounded_clip: None,
+                            value_rect: None,
+                            transform: None,
+                        });
+                    }
+                }
+            } else if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Label) {
                 if let Some((checkbox, _, disabled)) =
                     crate::components::field_checkbox(tree, node.id)
                 {
@@ -4149,19 +4190,54 @@ fn walk_node_dispatch(
             );
         }
         NodeKind::Button(b) => {
+            let rect = rect.unwrap_or_else(fallback_rect);
+            let end = tree
+                .presentation::<mikui_runtime::view_geometry::InlineEndContent>(node.id)
+                .and_then(|end| node_rect(layout.geometry, end.child).map(|child| (*end, child)));
             render_button(
                 node,
                 b,
                 ctx,
                 layout.text_measure,
-                rect.unwrap_or_else(fallback_rect),
+                rect,
                 layouts,
                 button_group::Edges::for_control(tree, node, layout.geometry),
                 node.parent
                     .and_then(|p| layout.geometry.get(p))
                     .map(layout_rect_to_wgpu),
+                end,
             );
             avatar::render_button_avatar(node, ctx, layout, layouts, b.disabled);
+            if let Some((end, _)) = end {
+                // The inline child shares Button's feedback and never owns a hit.
+                stats.saw_custom = true;
+                ctx.scene.push_clip(rect);
+                if b.disabled {
+                    ctx.scene.push_transform(NodeTransform {
+                        pivot: rect.origin,
+                        rotation: 0.0,
+                        scale: 1.0,
+                        opacity: DISABLED_CSS_ALPHA_FACTOR,
+                    });
+                }
+                let hits = ctx.hits.len();
+                let result = walk_children(
+                    tree,
+                    &[end.child],
+                    ctx,
+                    layout,
+                    rect.origin.x,
+                    layouts,
+                    cache,
+                    stats,
+                );
+                ctx.hits.truncate(hits);
+                if b.disabled {
+                    ctx.scene.pop_transform();
+                }
+                ctx.scene.pop_clip();
+                result?;
+            }
         }
         NodeKind::TextField(f) => {
             // #351: a focused field's caret visibility is the host's own
@@ -4222,6 +4298,7 @@ fn walk_node_dispatch(
                     rect.unwrap_or_else(fallback_rect),
                     layouts,
                     button_group::Edges::default(),
+                    None,
                     None,
                 );
             }
@@ -4613,13 +4690,16 @@ fn render_view(
     // that set no color of their own — the same inheritance `mikui-web`
     // gets for free from CSS.
     let saved_foreground = ctx.current_foreground;
-    ctx.current_foreground = if destructive_media {
-        ctx.theme.tokens.destructive
-    } else if let Some((_, foreground)) = bubble {
-        foreground
-    } else {
-        view_ambient_foreground(style, ctx.theme, ctx.current_foreground)
-    };
+    ctx.current_foreground =
+        if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(node.id) {
+            preformatted::color(color.0, ctx.theme)
+        } else if destructive_media {
+            ctx.theme.tokens.destructive
+        } else if let Some((_, foreground)) = bubble {
+            foreground
+        } else {
+            view_ambient_foreground(style, ctx.theme, ctx.current_foreground)
+        };
 
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
     // dims toward that fill, same reasoning as `render_card` above — only
@@ -6405,6 +6485,7 @@ fn render_button(
     layouts: &mut Vec<NodeLayout>,
     edges: button_group::Edges,
     parent_rect: Option<Rect>,
+    trailing: Option<(mikui_runtime::view_geometry::InlineEndContent, Rect)>,
 ) {
     let grouped = mikui_core::components::input_group::slot_parent(ctx.tree, node).is_some();
     // A grouped action squeezed to no width has nothing to paint or hit. Text
@@ -6753,13 +6834,20 @@ fn render_button(
         let extra = indicator
             .as_ref()
             .map_or(0.0, |_| (parts.metrics.icon + parts.metrics.gap) as f32);
-        let left = if rtl { parts.end } else { parts.start + extra };
-        let content_width = parts.start + parts.label_width + parts.end + extra;
-        let bias = if rtl {
-            -parts.inline_bias
+        let (end_width, padding_reduction) = trailing.map_or((0.0, 0.0), |(end, bounds)| {
+            (
+                bounds.size.width + end.gap as f32,
+                end.padding_reduction as f32,
+            )
+        });
+        let left = if rtl {
+            parts.end + end_width
         } else {
-            parts.inline_bias
+            parts.start + extra
         };
+        let content_width = parts.start + parts.label_width + parts.end + extra + end_width;
+        let bias = parts.inline_bias + padding_reduction / 2.0;
+        let bias = if rtl { -bias } else { bias };
         let between = node.resolved.justify_between;
         let align_start = between
             || node
@@ -6838,14 +6926,16 @@ fn render_button(
                 } else {
                     parts.metrics.padding
                 } as f32
-                    + 1.0;
+                    + 1.0
+                    + end_width
+                    - padding_reduction;
                 if rtl {
                     rect.origin.x + end_pad
                 } else {
                     rect.width_end() - end_pad - parts.metrics.icon as f32
                 }
             } else if start != rtl {
-                content_x + if start { extra } else { 0.0 }
+                content_x + if start { extra } else { end_width }
             } else {
                 text_x + parts.label_width + parts.metrics.gap as f32
             };
@@ -7690,6 +7780,34 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn standalone_label_hit_uses_the_first_control_and_its_disabled_state() {
+        use mikui_core::components::{Checkbox, Label};
+
+        for disabled in [false, true] {
+            let core = CoreMikui::new()
+                .child(Checkbox::new().id("terms").disabled(disabled))
+                .child(Label::new("Accept terms").for_id("terms"))
+                .child(Checkbox::new().id("terms"));
+            let tree = core.tree();
+            let children = &tree.get(tree.root()).unwrap().children;
+            let output = walk(&core);
+            let rect = output
+                .layouts
+                .iter()
+                .find(|entry| entry.node == children[1])
+                .unwrap()
+                .rect;
+            let hit = output
+                .hit_tests
+                .iter()
+                .find(|hit| hit.rect == rect)
+                .unwrap();
+            assert_eq!(hit.node, children[0]);
+            assert_eq!(hit.disabled, disabled);
+        }
     }
 
     #[test]

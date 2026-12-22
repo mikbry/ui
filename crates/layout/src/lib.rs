@@ -55,8 +55,9 @@ pub mod measure;
 
 pub use flex::{
     compute_layout, compute_layout_with_viewport, compute_windowed_layout, explicit_height_px,
-    explicit_width_px, leaf_padding_px, measure_fixed_height, table_column_widths,
-    table_outer_width, windowed_content_height, LayoutResult, WIDTH_RECOVERY_EPSILON_PX,
+    explicit_width_px, leaf_padding_px, measure_fixed_height, measure_fixed_width,
+    table_column_widths, table_outer_width, windowed_content_height, LayoutResult,
+    WIDTH_RECOVERY_EPSILON_PX,
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};

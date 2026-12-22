@@ -60,11 +60,14 @@ pub mod hover_card;
 pub mod input_group;
 pub mod input_otp;
 pub mod item;
+pub mod kbd;
+pub mod label;
 mod material;
 pub mod recipe;
 pub mod slider;
 pub mod textarea;
 mod tokens;
+pub mod tooltip;
 
 pub use card::{card, CardRecipe, ShadowLayer};
 pub use contrast::HIGH_CONTRAST_COLORS;

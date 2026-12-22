@@ -22,6 +22,9 @@ mod glyph;
 fn graphic(paths: &str) -> Icon {
     Icon::from_document(document(paths), IconLabel::Decorative)
 }
+pub(super) fn search_icon() -> Icon {
+    graphic(glyph::SEARCH)
+}
 fn tool(label: &str, paths: &str) -> Button {
     action("", Ghost, IconXs)
         .accessible_name(label)

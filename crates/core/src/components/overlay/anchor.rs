@@ -55,6 +55,7 @@ pub(crate) struct AnchorPlacement {
     pub side: AnchorSide,
     pub align_offset: f32,
     pub auto_height: bool,
+    pub auto_width: bool,
 }
 
 impl AnchorSpec {
@@ -116,6 +117,13 @@ pub(crate) fn bind_route(tree: &mut AppTree, target: NodeId, owner: NodeId, hand
 
 pub fn anchored(tree: &AppTree, panel: NodeId) -> bool {
     tree.binding::<AnchorSpec>(panel).is_some()
+}
+
+/// Fit this panel to its intrinsic width within the available space.
+pub fn anchor_auto_width(tree: &AppTree, panel: NodeId) -> bool {
+    tree.binding::<AnchorSpec>(panel)
+        .and_then(|spec| spec.placement)
+        .is_some_and(|placement| placement.auto_width)
 }
 
 /// Measure this panel's preferred height from its ordinary child elements.

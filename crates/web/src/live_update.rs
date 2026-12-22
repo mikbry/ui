@@ -2060,6 +2060,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<ContentInsets>(source, id, target, new_id);
     copy::<CornerRadius>(source, id, target, new_id);
     copy::<LineClamp>(source, id, target, new_id);
+    copy::<mikui_core::components::view_input::InlineElement>(source, id, target, new_id);
     copy::<BlockText>(source, id, target, new_id);
     if source.presentation::<Passive>(id).is_some() {
         target.set_presentation(new_id, Passive);

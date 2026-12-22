@@ -3,7 +3,7 @@
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
-use super::{Button, Component, LowerToTree, LoweringRegistry};
+use super::{overlay, Button, Component, KbdGroup, LowerToTree, LoweringRegistry};
 use crate::geometry::{Point, Rect, Size};
 use crate::headless::TooltipState;
 use crate::overlay::{place_anchored, Anchor, Side};
@@ -17,7 +17,115 @@ pub struct Tooltip {
     trigger: Option<Button>,
 }
 
+/// A keyboard hint attached to a focusable control.
+pub struct ShortcutTooltip {
+    trigger: Button,
+    caption: String,
+    keys: KbdGroup,
+}
+
+impl Component for ShortcutTooltip {}
+
+impl LowerToTree for ShortcutTooltip {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        use mikui_runtime::view_geometry::{ElementAttributes, ViewGeometry};
+        use std::time::Duration;
+
+        let recipe = mikui_style::tooltip::tooltip();
+        let root = tree.push_view(parent, recipe.root)?;
+        let result = (|| {
+            tree.set_presentation(
+                root,
+                ElementAttributes(vec![
+                    ("data-slot", "tooltip".into()),
+                    ("data-group-member", String::new()),
+                ]),
+            );
+            let control = self.trigger.lower_to_tree(tree, root, registry)?;
+            let mut attrs = vec![("data-slot", "tooltip-trigger".into())];
+            if matches!(tree.get(control).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled)
+            {
+                attrs.push(("tabindex", "0".into()));
+            }
+            tree.set_presentation(control, ElementAttributes(attrs));
+            let panel = tree.push_view(root, format!("hidden {}", recipe.panel))?;
+            tree.set_presentation(
+                panel,
+                ElementAttributes(vec![
+                    ("data-slot", "tooltip-content".into()),
+                    ("role", "tooltip".into()),
+                ]),
+            );
+            tree.set_presentation(panel, recipe.surface);
+            tree.set_presentation(panel, recipe.foreground);
+            tree.set_presentation(
+                panel,
+                ViewGeometry {
+                    padding: Some(recipe.padding),
+                    gap: Some(recipe.gap),
+                    ..Default::default()
+                },
+            );
+            tree.push_text(
+                panel,
+                &self.caption,
+                mikui_runtime::TextVariant::Body,
+                recipe.caption,
+            )?;
+            self.keys.lower_to_tree(tree, panel, registry)?;
+            overlay::bind_anchor(
+                tree,
+                root,
+                control,
+                panel,
+                overlay::AnchorSpec {
+                    nested: false,
+                    end: false,
+                    rtl: false,
+                    width: recipe.max_width,
+                    height: f32::INFINITY,
+                    gap: recipe.offset,
+                    inset: recipe.inset,
+                    radius: recipe.surface.radius,
+                    focus: None,
+                    outputs: vec![control, panel],
+                    placement: Some(overlay::AnchorPlacement {
+                        side: overlay::AnchorSide::Top,
+                        align_offset: 0.0,
+                        auto_height: true,
+                        auto_width: true,
+                    }),
+                },
+            );
+            overlay::bind_hover_anchor(tree, control, Duration::from_millis(600), Duration::ZERO);
+            Ok(root)
+        })();
+        if result.is_err() {
+            tree.remove_node(root);
+        }
+        result
+    }
+}
+
 impl Tooltip {
+    /// Compose an anchored description with a shortcut on an inverse surface.
+    pub fn shortcut(
+        trigger: Button,
+        caption: impl Into<String>,
+        keys: KbdGroup,
+    ) -> ShortcutTooltip {
+        ShortcutTooltip {
+            trigger,
+            caption: caption.into(),
+            keys: keys.inverted(),
+        }
+    }
+
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             props: json!({"content": content.into(), "visible": false}),

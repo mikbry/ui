@@ -661,6 +661,16 @@ pub fn compute_layout(tree: &AppTree, viewport: Size, measure: &dyn LeafMeasure)
     compute_layout_with_viewport(tree, viewport, viewport.width, measure)
 }
 
+/// Intrinsic inline size used to shrink-wrap an out-of-flow subtree.
+pub fn measure_fixed_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    root: NodeId,
+) -> f32 {
+    natural_width(tree, measure, viewport_width, root)
+}
+
 /// Intrinsic height of a fixed subtree at a definite width. A caller can use
 /// this before supplying its final, viewport-constrained rectangle.
 pub fn measure_fixed_height(
@@ -1358,7 +1368,13 @@ fn natural_width(
             // ScrollArea's intrinsic contribution to a Row parent stays at
             // its children's un-inset width, and the border clips into
             // content final layout correctly left room for.
-            let padding = intrinsic_horizontal_padding_px(node, style, measure, custom_insets);
+            let geometry = view_geometry::for_node(tree, id);
+            let padding = if let Some(px) = geometry.padding_inline.or(geometry.padding) {
+                let insets = custom_insets.unwrap_or_default();
+                2.0 * (px as f32 + scroll_area_inset_px(node, measure)) + insets.left + insets.right
+            } else {
+                intrinsic_horizontal_padding_px(node, style, measure, custom_insets)
+            };
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
@@ -1369,7 +1385,9 @@ fn natural_width(
             );
             let inner = match dir {
                 Direction::Row => {
-                    let gap = gap_px(style, Direction::Row);
+                    let gap = geometry
+                        .gap
+                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
                     let sum: f32 = kids
                         .iter()
                         .map(|id| natural_width(tree, measure, viewport_width, *id))
@@ -1402,7 +1420,9 @@ fn natural_width(
                 .width
                 + pad_x * 2.0
         }
-        NodeKind::Button(b) => button_layout_size(tree, node, b, measure, None).width,
+        NodeKind::Button(b) => {
+            button_layout_size(tree, node, b, measure, viewport_width, None).width
+        }
         NodeKind::TextField(f) => {
             measure
                 .measure_text_field(&f.value, &f.placeholder, &node.resolved, None)
@@ -1643,7 +1663,9 @@ fn min_content_width(
                 .fold(0.0_f32, f32::max)
                 + pad_x * 2.0
         }
-        NodeKind::Button(b) => button_layout_size(tree, node, b, measure, None).width,
+        NodeKind::Button(b) => {
+            button_layout_size(tree, node, b, measure, viewport_width, None).width
+        }
         // See `TEXT_FIELD_MIN_WIDTH_PX`'s doc comment: a text field fills
         // whatever width it's given, so its floor is a small fixed
         // minimum, not its (potentially much wider) value/placeholder
@@ -1925,7 +1947,15 @@ fn layout_subtree_inner(
             ComputedNode::text_leaf(size, inner_avail_width)
         }
         NodeKind::Button(b) => {
-            let mut size = button_layout_size(tree, node, b, measure, Some(avail_width.max(0.0)));
+            let intrinsic = button_layout_size(
+                tree,
+                node,
+                b,
+                measure,
+                viewport_width,
+                Some(avail_width.max(0.0)),
+            );
+            let mut size = intrinsic;
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
             }
@@ -1933,13 +1963,42 @@ fn layout_subtree_inner(
                 size.width = avail_width.max(0.0);
             }
             let mut button = ComputedNode::leaf(size);
+            let end_content = button_end_content(tree, node, measure, viewport_width);
             if let Some(avatar) = button_avatar(tree, node) {
                 let content = layout_avatar(tree, measure, avatar);
+                let trailing_width = end_content.map_or(0.0, |(end, width)| {
+                    width + end.gap as f32 - end.padding_reduction as f32
+                });
                 let origin = Point::new(
-                    (size.width - content.size.width) / 2.0,
+                    (size.width - trailing_width - content.size.width) / 2.0,
                     (size.height - content.size.height) / 2.0,
                 );
                 button.children.push((avatar.id, origin, content));
+            }
+            if let Some((end, width)) = end_content {
+                let content = layout_subtree_inner(
+                    tree,
+                    measure,
+                    viewport_width,
+                    end.child,
+                    width,
+                    None,
+                    true,
+                    false,
+                );
+                let free = size.width - intrinsic.width;
+                let offset = if node.resolved.justify_between {
+                    0.0
+                } else if class_has_token(node, "justify-start") {
+                    free
+                } else {
+                    free / 2.0
+                };
+                let origin = Point::new(
+                    size.width - (end.padding + end.border) as f32 - content.size.width - offset,
+                    (size.height - content.size.height) / 2.0,
+                );
+                button.children.push((end.child, origin, content));
             }
             button
         }
@@ -2006,23 +2065,45 @@ fn calendar_cell_width(node: &Node) -> Option<f32> {
         .filter(|side| (20.0..=64.0).contains(side))
 }
 
+fn button_end_content<'a>(
+    tree: &'a AppTree,
+    node: &Node,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+) -> Option<(&'a mikui_runtime::view_geometry::InlineEndContent, f32)> {
+    let end = tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(node.id)?;
+    if tree.get(end.child)?.parent != Some(node.id)
+        || tree.is_hidden_at_viewport(end.child, viewport_width)
+    {
+        return None;
+    }
+    let width = natural_width(tree, measure, viewport_width, end.child);
+    Some((end, width))
+}
+
 fn button_layout_size(
     tree: &AppTree,
     node: &Node,
     button: &mikui_runtime::ButtonProps,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     width: Option<f32>,
 ) -> Size {
     if let Some(side) = calendar_cell_width(node) {
         return Size::new(side, side);
     }
-    let size = measure
+    let mut size = measure
         .measure_button_node(button, &node.resolved, width)
         .size;
-    match button_avatar(tree, node).map(avatar_size) {
-        Some(avatar) => Size::new(size.width.max(avatar.width), size.height.max(avatar.height)),
-        None => size,
+    if let Some(avatar) = button_avatar(tree, node).map(avatar_size) {
+        size.width = size.width.max(avatar.width);
+        size.height = size.height.max(avatar.height);
     }
+    if let Some((end, content)) = button_end_content(tree, node, measure, viewport_width) {
+        size.width =
+            (size.width + content + end.gap as f32 - end.padding_reduction as f32).max(0.0);
+    }
+    size
 }
 
 fn avatar_icon(
@@ -2333,14 +2414,17 @@ fn layout_container(
         children.push((id, Point::new(x, 4.0), actions));
     }
 
-    // A connected group fits its buttons. Stretch leaves on the cross
-    // axis, ignoring the standalone Separator's placeholder length.
+    // Fit connected controls, including wrapped controls, on the cross
+    // axis. Ignore the standalone separator's placeholder length.
     if matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some()) {
         let vertical = dir == Direction::Column;
         let cross = children
             .iter()
             .filter(|(id, _, _)| {
-                matches!(tree.get(*id).map(|n| &n.kind), Some(NodeKind::Button(_)))
+                matches!(
+                    tree.get(*id).map(|n| &n.kind),
+                    Some(NodeKind::Button(_) | NodeKind::View(_))
+                )
             })
             .map(|(_, _, child)| {
                 if vertical {

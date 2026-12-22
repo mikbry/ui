@@ -12,6 +12,7 @@ pub enum Paint {
     Border,
     Destructive,
     ForegroundTint(f32),
+    BackgroundTint { light: f32, dark: f32 },
     DestructiveTint { light: f32, dark: f32 },
     Srgb { light: [u8; 3], dark: [u8; 3] },
 }
@@ -22,6 +23,10 @@ pub struct Surface {
     pub radius: f32,
     pub stroke: Option<(Paint, f32)>,
 }
+
+/// Inherited text color on an ordinary element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foreground(pub Paint);
 
 /// Alternate surface fill when the pointer is over the element.
 #[derive(Clone, Copy, Debug, PartialEq)]
