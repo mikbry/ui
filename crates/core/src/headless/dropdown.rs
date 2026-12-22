@@ -190,6 +190,7 @@ impl Focusable for Dropdown {
 impl KeyboardInteractable for Dropdown {
     fn handle_key_down(&mut self, key: &str) {
         match key {
+            "Enter" | " " if !self.is_open() => {}
             "Enter" | " " => self.confirm(),
             "ArrowRight" => self.open_submenu(),
             "ArrowLeft" | "Escape" => self.close_submenu(),
