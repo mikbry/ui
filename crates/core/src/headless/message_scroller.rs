@@ -380,7 +380,7 @@ impl MessageScroller {
             && self.scrollable == (true, false)
             && self.spacer == 0.
             && changed(self.last_viewport, metrics.viewport)
-            && self.same_rows(items);
+            && self.same_ids(items);
         if self.mode == Mode::Following || resized_at_end {
             return self.place(metrics.end(0.0), metrics, false);
         }
@@ -522,17 +522,22 @@ impl MessageScroller {
 
     // Reflow can increase or decrease total height. Use stable row identities
     // to distinguish that from an append, even when both happen in one frame.
-    fn same_rows(&self, items: &[Item]) -> bool {
-        self.rows.len() == items.len()
+    fn same_ids(&self, items: &[Item]) -> bool {
+        self.rows
+            .iter()
+            .map(|row| &row.id)
+            .eq(items.iter().map(|item| &item.id))
+    }
+
+    fn remember_rows(&mut self, items: &[Item]) {
+        // Keep anchor changes for the next turn even when row IDs are unchanged.
+        if self.rows.len() == items.len()
             && self
                 .rows
                 .iter()
                 .zip(items)
                 .all(|(row, item)| row.matches(item))
-    }
-
-    fn remember_rows(&mut self, items: &[Item]) {
-        if self.same_rows(items) {
+        {
             return;
         }
         self.rows.clear();
@@ -729,6 +734,11 @@ mod tests {
             model.observe(0., 200., 500., std::slice::from_ref(&first)),
             Some(300.)
         );
+        let mut cleared = model.clone();
+        let same_id = [item("first", 0., 500., false)];
+        assert_eq!(cleared.observe(300., 180., 500., &same_id), Some(320.));
+        assert_eq!(cleared.current_anchor_id(), None);
+        assert!(!cleared.rows[0].anchor);
         let mut reflow = model.clone();
         let same = [item("first", 0., 550., true)];
         assert_eq!(reflow.observe(300., 180., 550., &same), Some(370.));
