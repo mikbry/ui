@@ -135,10 +135,12 @@ async function verify(cdp, host, width, shortTouchOnly = false) {
   const focused = (row, name) => wait(snapshot => top(snapshot, row).some(item => matches(item, name) && item.focused), `focus on ${name}`);
   const closed = () => wait(snapshot => snapshot.panels.length === 0 && snapshot.top.every(item => !item.expanded), 'navigation panels closed');
 
-  async function key(key, modifiers = 0) {
-    for (const type of ['keyDown', 'keyUp']) {
+  async function key(key, modifiers = 0, onHold) {
+    const sequence = onHold ? ['keyDown', 'keyDown', 'keyUp'] : ['keyDown', 'keyUp'];
+    for (const [index, type] of sequence.entries()) {
+      if (onHold && index === 1) await onHold();
       await cdp.send('Input.dispatchKeyEvent', {
-        type, key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: keys[key], modifiers,
+        type, key, autoRepeat: Boolean(onHold && index === 1), code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: keys[key], modifiers,
         text: type === 'keyDown' ? ({Enter: '\r', ' ': ' '})[key] : undefined,
       });
     }
@@ -394,6 +396,8 @@ async function verify(cdp, host, width, shortTouchOnly = false) {
       const start = candidates.sort((a, b) => b.y - a.y)[0];
       assert.ok(start && start.y - bounds.y >= 55, `${context} visible link with room for an upward swipe`);
       const {x, y} = start;
+      const action = await read(`getComputedStyle(document.elementFromPoint(${x}, ${y})).touchAction`);
+      assert.match(action, /pinch-zoom/, 'a scrollable link still permits browser zoom');
       const maximum = Math.min(84, y - bounds.y - 3);
       await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
       for (const fraction of [0.2, 0.45, 0.7, 1]) {
@@ -440,7 +444,9 @@ async function verify(cdp, host, width, shortTouchOnly = false) {
   await key('End');
   await focused('demo', intro);
   for (const activation of ['Enter', ' ']) {
-    await key(activation);
+    const before = await read('location.href');
+    await key(activation, 0, reference ? undefined : () => focusedLink(copy.en.intro[0]));
+    assert.equal(await read('location.href'), before, 'holding the disclosure key does not activate a link');
     await panel('intro', 'en', 'demo');
     await focusedLink(copy.en.intro[0]);
     await key('Escape');

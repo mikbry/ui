@@ -165,7 +165,7 @@ impl CanvasApp {
                         &actions,
                     );
                     if pointer_enabled && scroll_at_link {
-                        style.push_str("touch-action:none;");
+                        style.push_str("touch-action:pan-x pinch-zoom;");
                     }
                     style
                 })
@@ -321,6 +321,19 @@ impl Anchor {
                 return;
             };
             let key = event.key();
+            // A disclosure can move focus from the canvas to this native
+            // anchor before its activation key is released. Only a fresh
+            // press should follow the link.
+            if event.repeat() && matches!(key.as_str(), "Enter" | " ") {
+                let state = app.borrow();
+                if overlay::routed(state.core.tree(), node)
+                    || super::button_activation_key(event)
+                        .is_some_and(|code| state.overlay.owns_activation(&code))
+                {
+                    event.prevent_default();
+                    return;
+                }
+            }
             if key == "Escape" {
                 let canvas = CanvasApp::update(app, |state| {
                     if state.overlay.top().is_some()
@@ -392,7 +405,10 @@ impl Anchor {
         })?;
         anchor.listen("keyup", owner, |app, event| {
             if let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>() {
-                if event.key() == "Escape" {
+                if event.key() == "Escape"
+                    || super::button_activation_key(event)
+                        .is_some_and(|code| app.borrow().overlay.owns_activation(&code))
+                {
                     CanvasApp::update(app, |state| state.on_key_up(event));
                 }
             }
