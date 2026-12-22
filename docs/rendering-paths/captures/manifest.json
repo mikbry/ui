@@ -9,7 +9,7 @@
     {
       "slug": true,
       "dir": "slug-on",
-      "commit": "4bb48e86e205a039f4a94343c4e4abf5cede279d",
+      "commit": "76aae408650afee495e085187831a6554340e204",
       "cratesTree": "aa6d7f373c538750ef9764f0054870f2fc8dc656",
       "dirtyPaths": "0",
       "adapter": "Apple M4 Max",
@@ -21,7 +21,7 @@
     {
       "slug": false,
       "dir": "slug-off",
-      "commit": "4bb48e86e205a039f4a94343c4e4abf5cede279d",
+      "commit": "76aae408650afee495e085187831a6554340e204",
       "cratesTree": "aa6d7f373c538750ef9764f0054870f2fc8dc656",
       "dirtyPaths": "0",
       "adapter": "Apple M4 Max",
