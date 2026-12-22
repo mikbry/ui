@@ -24,7 +24,7 @@ mod session;
 mod windows_mouse;
 pub(crate) use retained::visible_spans;
 pub use retained::RetainedPresenter;
-pub(crate) use session::TerminalSession;
+pub(crate) use session::{PanicScreen, TerminalSession};
 
 /// Leave the last cell empty to avoid terminal autowrap.
 pub(crate) const RESERVED_COLUMNS: u16 = 1;

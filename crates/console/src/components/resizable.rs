@@ -1,6 +1,8 @@
 //! Two retained Console panes with a keyboard-operated separator.
 
-use super::{remap_lines, walk_children, Line, RowStyle, ScrollStats, Selectable};
+use super::{
+    remap_lines, walk_children, windowed_areas, Line, Paging, RowStyle, ScrollStats, Selectable,
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use mikui_core::components::{Button, Component, LowerToTree, LoweringRegistry};
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
@@ -215,13 +217,16 @@ impl ResizeRow {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Walk state, as in `walk_children`.
 pub(super) fn push_rows(
     tree: &AppTree,
     node: &Node,
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
+    paging: Paging,
     area: Option<NodeId>,
     size: (usize, usize),
+    stats: &mut ScrollStats,
     style: RowStyle,
 ) {
     let Some(props) = split_props(node) else {
@@ -259,20 +264,48 @@ pub(super) fn push_rows(
     for (i, (&slot, (width, height))) in slots.iter().zip(extents).enumerate() {
         if width > 0 && height > 0 {
             let mut scoped = Vec::new();
+            let measure = || ScrollStats {
+                term_width: usize::from(width),
+                split_rows: usize::from(height),
+                ..ScrollStats::default()
+            };
+            let mut pane = measure();
+            // Windowed areas share the lines that the rest of the pane,
+            // their indicators included, leaves free.
+            let areas = windowed_areas(tree, slot);
+            if areas > 0 {
+                let mut lines = Vec::new();
+                walk_children(
+                    tree,
+                    &[slot],
+                    &mut lines,
+                    &mut Vec::new(),
+                    paging,
+                    None,
+                    &mut measure(),
+                    style,
+                );
+                pane.pane_rows = usize::from(height)
+                    .saturating_sub(lines.len())
+                    .checked_div(areas)
+                    .map_or(0, |rows| rows.max(1));
+            }
             walk_children(
                 tree,
                 &[slot],
                 &mut panes[i],
                 &mut scoped,
-                None,
+                paging,
                 area.map(|id| (id, usize::MAX)),
-                &mut ScrollStats {
-                    term_width: usize::from(width),
-                    split_rows: usize::from(height),
-                    ..ScrollStats::default()
-                },
+                &mut pane,
                 style,
             );
+            // Windowed areas in a pane page like any other nested area.
+            stats.max_total_pages = stats.max_total_pages.max(pane.max_total_pages);
+            stats
+                .total_pages_per_area
+                .append(&mut pane.total_pages_per_area);
+            stats.nested_page_rows.append(&mut pane.nested_page_rows);
             panes[i].truncate(usize::from(height));
             remap_lines(&mut panes[i], &scoped, selectables);
         }
