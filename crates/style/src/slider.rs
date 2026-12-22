@@ -24,10 +24,15 @@ pub fn thumb() -> Surface {
 }
 
 /// A single-thumb slider paired with its current value on the same line.
-pub const INLINE_GROUP: &str = "flex items-center gap-2 w-28 shrink-0";
-// Reserve room for three digits and the unit. Updating the readout during
-// a drag must not change the rail's origin or available travel.
-pub const INLINE_READOUT: &str = "w-10 shrink-0";
+/// Reserve room for the largest value and its unit. Keep the same rail
+/// travel when the current value gains or loses a digit during a drag.
+pub fn inline_widths(largest: u32) -> (&'static str, &'static str) {
+    match largest {
+        0..=999 => ("flex items-center gap-2 w-28 shrink-0", "w-10 shrink-0"),
+        1000..=999_999 => ("flex items-center gap-2 w-36 shrink-0", "w-18 shrink-0"),
+        _ => ("flex items-center gap-2 w-44 shrink-0", "w-26 shrink-0"),
+    }
+}
 pub const INLINE_VALUE: &str = "text-xs text-muted-foreground";
 pub const INLINE_TRACK: &str = "flex items-center h-4";
 pub const INLINE_THUMB: &str = "w-4 h-4 shrink-0";

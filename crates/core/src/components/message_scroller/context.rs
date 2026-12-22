@@ -46,9 +46,10 @@ impl Peek {
         max: u32,
         default: u32,
     ) -> Result<Self, ClassParseError> {
-        let root = tree.push_view(actions, style::INLINE_GROUP)?;
+        let (group, readout_slot) = style::inline_widths(min.max(max));
+        let root = tree.push_view(actions, group)?;
         tree.set_presentation(root, ViewGeometry::default());
-        let slot = tree.push_view(root, style::INLINE_READOUT)?;
+        let slot = tree.push_view(root, readout_slot)?;
         tree.set_presentation(slot, ViewGeometry::default());
         let readout = tree.push_text(slot, "", TextVariant::Body, style::INLINE_VALUE)?;
         tree.set_presentation(readout, InlineElement::Span);

@@ -170,6 +170,51 @@ fn dom_range_retains_fractional_track_width() {
 }
 
 #[wasm_bindgen_test]
+fn wide_peek_leaves_space_for_its_readout_and_rail() {
+    let doc = document();
+    let host = doc.create_element("div").unwrap();
+    host.set_id("app");
+    host.set_class_name("wide-peek");
+    doc.body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::prelude::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app
+        .child(
+            MessageScroller::new("Chat", "Context")
+                .scripted_chat("Reset", "Done", false, 35)
+                .exchange("one", "Question", "Answer")
+                .previous_context("Peek", 64, 999_999, 999_999),
+        )
+        .mount()
+        .unwrap();
+    // Mirror the viewer's layout utilities in this standalone wasm test.
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(concat!(
+        ".wide-peek .flex{display:flex}.wide-peek .gap-2{gap:8px}",
+        ".wide-peek .w-10{width:40px}.wide-peek .w-18{width:72px}",
+        ".wide-peek .w-28{width:112px}.wide-peek .w-36{width:144px}",
+        ".wide-peek .shrink-0{flex-shrink:0}.wide-peek .text-xs{font-size:12px}",
+    )));
+    host.append_child(&style).unwrap();
+    let track = mount
+        .root()
+        .query_selector("[data-slot=slider-track]")
+        .unwrap()
+        .unwrap();
+    let text = track
+        .previous_element_sibling()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
+    assert_eq!(text.text_content().as_deref(), Some("999999px"));
+    let rail = track.get_bounding_client_rect();
+    assert!(text.get_bounding_client_rect().right() <= rail.left());
+    assert!(rail.width() >= 60., "rail width {}", rail.width());
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn scaled_dom_peek_uses_layout_pixels_for_the_thumb_inset() {
     let doc = document();
     let host = doc.create_element("div").unwrap();

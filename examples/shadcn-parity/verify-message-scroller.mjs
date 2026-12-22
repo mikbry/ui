@@ -608,7 +608,14 @@ async function verify(cdp, host, dir) {
       const samples = [];
       const events = new AbortController();
       let frame;
-      function stop() {events.abort(); cancelAnimationFrame(frame); return samples;}
+      function stop() {
+        events.abort();
+        cancelAnimationFrame(frame);
+        // A delayed screenshot may consume the entire frame budget while
+        // the test clock is held. Always read the current paint at stop.
+        sample();
+        return samples;
+      }
       function sample() {
         const part = measure();
         if (!part || !(part.height ?? 1)) return;
