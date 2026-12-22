@@ -69,6 +69,7 @@ fn content(id: &str) -> View {
         "context-menu" => return super::viewer_context_menu::examples(),
         "dialog" => return super::viewer_dialog::examples(),
         "date-picker" => return super::viewer_date_picker::examples(),
+        "scroll-area" => return super::viewer_scroll_area::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
@@ -83,7 +84,6 @@ fn content(id: &str) -> View {
         "select" => root.child(super::selects(false)),
         "slider" => root.child(super::sliders(false)),
         "textarea" => root.child(super::textareas(false)),
-        "scroll-area" => root.child(super::scroll_area(false)),
         "separator" => root.child(super::separators(false)),
         "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),

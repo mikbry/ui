@@ -115,6 +115,15 @@ All four [rows](viewer-resizable-rows.json) are registered. The DOM pane project
 - The DOM pane does not apply the authored `rounded-lg border` utilities. The split has no outer box or corner radius.
 - Upstream difference: the pinned reference mirrors the RTL layout but not its arrow keys or pointer drag. Mik/ui mirrors both.
 
+### Scroll Area
+
+All three [rows](viewer-scroll-area-rows.json) are registered. [Chrome checks](verify-scroll-area.mjs) cover wheel and keyboard scrolling, focus, 320 and 840 px, both themes and RTL.
+
+- WebGPU scrolls a `ScrollArea` on one axis only. The horizontal gallery is clipped and cannot be scrolled there.
+- WebGPU does not apply the authored separator margin or stretch the separator across the list, so tag rows are denser than upstream. The caption has no top padding.
+- The DOM pane does not apply the authored border, radius, text size, weight or muted color utilities. It uses the browser scrollbar instead of the themed thumb, and `ScrollBar` has no Mik/ui part.
+- The 12 Scroll Area differences reported by the standalone computed-style gate stay open. These registrations do not touch that fixture or its gate.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

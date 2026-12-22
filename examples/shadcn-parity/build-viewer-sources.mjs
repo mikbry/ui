@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'resizable'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'resizable', 'scroll-area'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -718,6 +718,14 @@ export function collectSources() {
         rust['Missing WebGPU host'] = excerpt(fixture + 'viewer-pane.mjs', /^const noCanvasHost/, /^]\);/);
         ref['Reference frame'] = tsx('resizable-examples');
         ref['Reference provenance'] = excerpt(reference + 'README.md', /^## Resizable$/);
+      }
+      if (component === 'scroll-area') {
+        rust['Scroll Area API'] = excerpt('crates/core/src/components/scroll_area.rs');
+        rust['Separator API'] = excerpt('crates/core/src/components/separator.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM renderer'] = excerpt('crates/web/src/render.rs', /^        NodeKind::ScrollArea\(_\) => \{/, /^        }$/);
+        rust['DOM styles'] = excerpt('crates/web/styles.css');
+        rust['WebGPU renderer'] = fn('crates/graphics/src/walker.rs', 'render_scroll_area');
+        if (id !== 'horizontal-demo') ref.Separator = tsx('ui/separator');
       }
       if (component === 'radio-group') {
         rust['Radio Group parts'] = excerpt('crates/core/src/components/radio_group/fields.rs');

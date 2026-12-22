@@ -690,3 +690,17 @@ test('Resizable shows the shared model, DOM host and missing canvas host', () =>
     assert.ok(sources[ref.Component].path.endsWith('/ui/resizable.tsx'));
   }
 });
+
+test('Scroll Area shows the public parts and pinned examples', () => {
+  const rows = readJson('./viewer-scroll-area-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'horizontal-demo', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['scroll-area/' + id];
+    assert.equal(sources[rust['Scroll Area API']].path, 'crates/core/src/components/scroll_area.rs');
+    assert.match(sources[rust['DOM renderer']].code, /overflow-y: auto/);
+    assert.match(sources[rust['WebGPU renderer']].code, /fn render_scroll_area/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/scroll-area-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/scroll-area.tsx'));
+  }
+});

@@ -126,6 +126,8 @@ mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_scroll_area;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually
@@ -2346,6 +2348,15 @@ mod canvas_demo {
                     | "progress"
                     | "questionnaire"
                     | "radio-group"
+                    | "scroll-area"
+                    | "select"
+                    | "separator"
+                    | "sheet"
+                    | "sidebar"
+                    | "skeleton"
+                    | "slider"
+                    | "spinner"
+                    | "switch"
                     | "data-table"
                     | "command"
                     | "combobox"

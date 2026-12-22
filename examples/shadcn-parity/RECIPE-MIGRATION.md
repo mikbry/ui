@@ -176,3 +176,8 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 - Split sizes, limits and keyboard steps stay in `crates/core/src/headless/resizable.rs`. `crates/web/src/resizable.rs` owns the DOM projection and `crates/graphics/src/components/resizable` the native painting.
 - The four [viewer scenes](src/viewer_resizable.rs) describe their splits with plain views and mount `WebResizable` once. A shared composition could replace that step. This increment adds no recipe and no branded method.
 - A browser canvas mount and a handle part are open library work.
+
+## Scroll Area
+
+- The [three scenes](src/viewer_scroll_area.rs) compose the public `ScrollArea`, `Separator`, `Image` and `Text`. They add no recipe and no branded method.
+- A horizontal axis, a scrollbar part and caller spacing on `Separator` in the canvas host are open library work.

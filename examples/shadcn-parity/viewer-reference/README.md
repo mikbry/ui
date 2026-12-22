@@ -434,3 +434,10 @@ revision with the Nova handle classes expanded from its `style-nova.css`,
 and the examples from that revision. `react-resizable-panels` is pinned to
 4.5.8, the version in the upstream lockfile. The viewer resolves imports
 locally and removes the RTL registry path. [Resizable docs](https://ui.shadcn.com/docs/components/base/resizable)
+
+## Scroll Area
+
+The three rows use the Base registry wrapper with the Nova scrollbar classes
+expanded, and the pinned examples. The horizontal gallery uses `img` in
+place of `next/image`, with [local copies](../images/scroll-area/README.md)
+of its photographs. [Scroll Area docs](https://ui.shadcn.com/docs/components/base/scroll-area)
