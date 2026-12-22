@@ -1,9 +1,9 @@
 {
   "slug": false,
   "dir": "slug-off",
-  "commit": "1e6a769240e4b10edb87d204ca71956ce6bb728a",
-  "cratesTree": "0358bd5bc79585f3706d042e0956330119a3a94a",
-  "dirtyPaths": "1",
+  "commit": "4bb48e86e205a039f4a94343c4e4abf5cede279d",
+  "cratesTree": "aa6d7f373c538750ef9764f0054870f2fc8dc656",
+  "dirtyPaths": "0",
   "adapter": "Apple M4 Max",
   "backend": "Metal",
   "deviceType": "IntegratedGpu",
