@@ -2,12 +2,61 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
+import {trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const rows = JSON.parse(readFileSync(new URL('./viewer-spinner-rows.json', import.meta.url)));
 const height = rows.reduce((total, row) => total + row.height, 0) + 32;
 const spinners = {demo: 1, custom: 1, size: 4, button: 3, badge: 3, 'input-group': 2, empty: 1, rtl: 1};
+
+// The Customization row holds one spinner and nothing else in its middle.
+const customTop = rows.slice(0, rows.findIndex(row => row.id === 'custom'))
+  .reduce((total, row) => total + row.height, 0);
+const customHeight = rows.find(row => row.id === 'custom').height;
+
+// Wait for startup, then for spinner ink, then for that ink to move. Frames are
+// read from the render attachment, since screenshots of a WebGPU canvas can be
+// blank on software adapters. Only pixel counts leave the page.
+async function spinnerMotion(cdp, context, {paintMs = 15000, motionMs = 5000} = {}) {
+  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+  async function within(ms, probe, message) {
+    const end = Date.now() + ms;
+    let last;
+    do {
+      last = await probe();
+      if (last.ok) return last;
+      await delay(100);
+    } while (Date.now() < end);
+    assert.fail(`${context}: ${message} after ${ms}ms (${last.detail})`);
+  }
+  await within(paintMs, async () => {
+    const smoke = await read('document.documentElement?.dataset.smoke ?? null');
+    return {ok: smoke === 'pass', detail: 'data-smoke ' + smoke};
+  }, 'canvas never became ready');
+  // Ink is any pixel unlike the corner background; changes compare two frames.
+  const measure = keep => read(`(async () => {
+    const b = document.querySelector('canvas').getBoundingClientRect();
+    const next = (await window.readMessagePaint(b.x + b.width / 2 - 24, b.y + ${customTop}, 48, ${customHeight})).data;
+    if (${keep}) window.paintedFrame = next;
+    const first = window.paintedFrame;
+    const unlike = (x, i, y, j) => Math.max(...[0, 1, 2].map(c => Math.abs(x[i + c] - y[j + c]))) > 24;
+    let ink = 0, changed = 0;
+    for (let i = 0; i < next.length; i += 4) {
+      if (unlike(next, i, next, 0)) ink++;
+      if (unlike(first, i, next, i)) changed++;
+    }
+    return {ink, changed};
+  })()`);
+  await within(paintMs, async () => {
+    const {ink} = await measure(true);
+    return {ok: ink >= 12, detail: ink + ' ink pixels'};
+  }, 'spinner region stayed blank');
+  await within(motionMs, async () => {
+    const {ink, changed} = await measure(false);
+    return {ok: ink >= 12 && changed >= 6, detail: `${ink} ink, ${changed} changed pixels`};
+  }, 'spinner is frozen');
+}
 
 async function verifyDom(path, width, theme, language) {
   let sizes;
@@ -64,18 +113,41 @@ try {
   for (const path of ['mikui.html', 'viewer-reference/index.html']) {
     for (const language of ['en', 'he']) await verifyDom(path, 840, 'light', language);
   }
+  const canvasUrl = theme => `${origin}/webgpu.html?component=spinner&theme=${theme}`;
+  // The attachment hook must be in place before the canvas allocates it.
+  const reload = async (cdp, width, setup = '') => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument',
+      {source: `if (navigator.gpu) { (${trackMessagePaint})(); ${setup} }`});
+    const previous = await evaluate(cdp, 'performance.timeOrigin');
+    await cdp.send('Page.reload');
+    for (let attempt = 0; attempt < 200; attempt++) {
+      await delay(50);
+      try { if (await evaluate(cdp, 'performance.timeOrigin') !== previous) return; } catch {}
+    }
+    assert.fail('canvas pane did not reload');
+  };
   for (const width of [320, 840]) {
     for (const theme of ['light', 'dark']) {
-      await withPage(`${origin}/webgpu.html?component=spinner&theme=${theme}`, async cdp => {
-        await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
-        await delay(500);
-        const shot = async () => (await cdp.send('Page.captureScreenshot', {format: 'png'})).data;
-        const first = await shot();
-        await delay(270);
-        assert.notEqual(await shot(), first, `webgpu ${width}px ${theme} motion`);
+      await withPage(canvasUrl(theme), async cdp => {
+        await reload(cdp, width);
+        await spinnerMotion(cdp, `webgpu ${width}px ${theme}`);
       });
     }
   }
+  await withPage(canvasUrl('light'), async cdp => {
+    // Control: a late GPU adapter must delay the check, not fail it.
+    const started = Date.now();
+    await reload(cdp, 320, `const request = navigator.gpu.requestAdapter.bind(navigator.gpu);
+      navigator.gpu.requestAdapter = options => new Promise(done => setTimeout(done, 3000)).then(() => request(options));`);
+    await spinnerMotion(cdp, 'webgpu delayed startup');
+    assert.ok(Date.now() - started >= 2500, 'the delayed startup was exercised');
+    // Control: reduced motion stops the animation, which must be reported.
+    await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+    await delay(500);
+    await assert.rejects(spinnerMotion(cdp, 'webgpu frozen control', {motionMs: 1500}), /spinner is frozen/);
+  });
   console.log('Verified Spinner');
 } finally {
   closeServer();
