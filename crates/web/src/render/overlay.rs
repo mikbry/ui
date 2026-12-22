@@ -173,7 +173,7 @@ fn visible_anchor(element: &Element, frame: Bounds) -> Option<Bounds> {
         let style = window.get_computed_style(&parent).ok()??;
         let clip_x = style.get_property_value("overflow-x").ok()? != "visible";
         let clip_y = style.get_property_value("overflow-y").ok()? != "visible";
-        if clip_x || clip_y {
+        if (clip_x || clip_y) && !super::overflow_propagates_to_viewport(&window, &parent, &style) {
             let rect = parent.get_bounding_client_rect();
             let scale = |extent: f64, layout| {
                 if layout > 0 {

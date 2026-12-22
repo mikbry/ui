@@ -421,7 +421,7 @@ fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), J
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32"))]
 mod tests {
     use super::*;
     use wasm_bindgen::JsCast;
@@ -430,6 +430,11 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn responsive_geometry_uses_one_listener_and_the_latest_retained_rules() {
+        // The shared library suite also runs under Node. This case needs
+        // the browser runner (WASM_BINDGEN_USE_BROWSER=1).
+        if web_sys::window().is_none() {
+            return;
+        }
         let doc = crate::utils::document();
         let iframe = doc
             .create_element("iframe")
@@ -492,6 +497,11 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn clearing_blur_preserves_other_motion() {
+        // The shared library suite also runs under Node. This case needs
+        // the browser runner (WASM_BINDGEN_USE_BROWSER=1).
+        if web_sys::window().is_none() {
+            return;
+        }
         let element = crate::utils::document().create_element("div").unwrap();
         let mut tree = AppTree::new();
         let id = tree.push_view(tree.root(), "").unwrap();

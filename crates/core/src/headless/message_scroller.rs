@@ -845,7 +845,8 @@ impl MessageScroller {
             offset > self.edge_threshold,
             metrics.end(0.0) - offset > self.edge_threshold,
         );
-        let line = offset + self.margin + self.previous_item_peek;
+        // Match the start inset used by hold() and offset_for().
+        let line = offset + self.padding.0 + self.margin + self.previous_item_peek;
         let bottom = offset + metrics.viewport;
         let mut anchor = None;
         let mut reader = None;
@@ -1106,6 +1107,7 @@ mod tests {
         rows.push(item("answer", 142.25, 160., true));
         assert_eq!(model.observe(0., 417., 322.25, &rows), Some(58.25));
         assert_eq!(model.tail_spacer_height(), 153.);
+        assert_eq!(model.current_anchor_id(), Some("answer"));
 
         // The row replaces an intrinsic-size placeholder with measured text.
         // The old tail no longer makes the target reachable and the host
@@ -1121,6 +1123,7 @@ mod tests {
         assert_eq!(model.observe(58.25, 417., 546.75, &rows), Some(282.75));
         rows[3].height = 93.;
         assert_eq!(model.observe(216., 417., 479.75, &rows), Some(282.75));
+        assert_eq!(model.current_anchor_id(), Some("next answer"));
         assert_eq!(model.tail_spacer_height(), 220.);
     }
 

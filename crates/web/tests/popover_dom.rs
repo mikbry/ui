@@ -8,6 +8,91 @@ use web_sys::HtmlElement;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+#[wasm_bindgen_test]
+fn visible_popover_anchors_survive_root_and_propagated_body_overflow_on_scroll() {
+    let doc = document();
+    let window = doc.default_view().unwrap();
+    let root = doc.document_element().unwrap();
+    let body = doc.body().unwrap();
+    let height = root.client_height();
+    let host = doc.create_element("div").unwrap();
+    host.set_id("overflow-popover");
+    host.set_attribute(
+        "style",
+        &format!(
+            "position:absolute;left:8px;top:{}px;height:{height}px",
+            height + 72
+        ),
+    )
+    .unwrap();
+    body.append_child(&host).unwrap();
+    let style = doc.create_element("style").unwrap();
+    doc.head().unwrap().append_child(&style).unwrap();
+    let original_scroll = (window.scroll_x().unwrap(), window.scroll_y().unwrap());
+
+    for css in [
+        "html{overflow-y:scroll}body{overflow:visible}",
+        "html{height:100%;overflow:visible}body{height:100%;overflow-x:hidden}",
+    ] {
+        style.set_text_content(Some(css));
+        let mount = Mikui::new_in("overflow-popover")
+            .unwrap()
+            .child(
+                mikui_core::components::View::new()
+                    .class("overflow-hidden")
+                    .child(
+                        Popover::with_trigger(Button::new("Open"))
+                            .child(Button::new("Apply").on_press(|| {})),
+                    ),
+            )
+            .mount()
+            .unwrap();
+        let trigger = element(&mount, "[data-slot=popover-trigger]");
+        let clipper = mount.root().first_element_child().unwrap();
+        clipper
+            .set_attribute("style", "height:64px;overflow:hidden")
+            .unwrap();
+        let spacer = doc.create_element("div").unwrap();
+        spacer.set_attribute("style", "height:120px").unwrap();
+        clipper.append_child(&spacer).unwrap();
+        window.scroll_to_with_x_and_y(0., f64::from(height));
+        assert_eq!(window.scroll_y().unwrap(), f64::from(height), "{css}");
+        let before = trigger.get_bounding_client_rect();
+        assert!(
+            before.top() >= 0. && before.bottom() < f64::from(height),
+            "{css}"
+        );
+
+        trigger.click();
+        assert_eq!(
+            trigger.get_attribute("aria-expanded").as_deref(),
+            Some("true"),
+            "{css}"
+        );
+        assert!(
+            element(&mount, "[data-slot=popover-content]")
+                .get_bounding_client_rect()
+                .height()
+                > 0.,
+            "{css}"
+        );
+
+        clipper.set_scroll_top(100);
+        clipper
+            .dispatch_event(&web_sys::Event::new("scroll").unwrap())
+            .unwrap();
+        assert_eq!(
+            trigger.get_attribute("aria-expanded").as_deref(),
+            Some("false"),
+            "{css}"
+        );
+        drop(mount);
+    }
+    style.remove();
+    host.remove();
+    window.scroll_to_with_x_and_y(original_scroll.0, original_scroll.1);
+}
+
 fn element(mount: &DomMount, selector: &str) -> HtmlElement {
     mount
         .root()

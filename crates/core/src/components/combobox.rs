@@ -223,6 +223,8 @@ impl LowerToTree for Combobox {
             "leading_icon": props.appearance.leading_icon,
         });
         let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;
+        // Store the enabled capabilities. tree_access_semantics masks them
+        // using the live disabled flag and any inherited disabled scope.
         tree.set_presentation(
             id,
             mikui_runtime::AccessSemantics {
@@ -674,6 +676,28 @@ mod tests {
         assert!(!tree.actions().contains(action));
         assert!(tree.actions().contains(unrelated));
         assert_eq!(Rc::strong_count(&captured), 1);
+    }
+
+    #[test]
+    fn disabled_combobox_loses_focus_and_actions_until_reenabled() {
+        let (mut tree, id) = mount(component().disabled(true));
+        for disabled in [true, false, true] {
+            let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                unreachable!()
+            };
+            let mut props = props.clone();
+            props["disabled"] = json!(disabled);
+            tree.set_custom_props(id, &props);
+            let semantic = mikui_runtime::tree_access_semantics(&tree, tree.get(id).unwrap());
+            assert_eq!(semantic.disabled, disabled);
+            assert_eq!(semantic.focusable, !disabled);
+            assert_eq!(
+                semantic
+                    .actions
+                    .contains(&mikui_runtime::AccessAction::Press),
+                !disabled
+            );
+        }
     }
 
     #[test]

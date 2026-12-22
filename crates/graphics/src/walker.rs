@@ -4350,6 +4350,9 @@ fn walk_node_dispatch(
                     }
                 }
             } else if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Label) {
+                // A sibling control may be enabled, retired, or installed
+                // without revising this label.
+                stats.saw_custom = true;
                 if let Some((checkbox, _, disabled)) =
                     crate::components::field_checkbox(tree, node.id)
                 {
@@ -4378,6 +4381,11 @@ fn walk_node_dispatch(
             );
         }
         NodeKind::Button(b) => {
+            // Loading chrome registers the spinner transform in the current scene.
+            stats.saw_custom |= b
+                .details
+                .as_ref()
+                .is_some_and(|details| details.loading.is_some());
             let rect = rect.unwrap_or_else(fallback_rect);
             let end = tree
                 .presentation::<mikui_runtime::view_geometry::InlineEndContent>(node.id)
@@ -4478,6 +4486,10 @@ fn walk_node_dispatch(
             if type_name == "disclosure_trigger" && props["composed"] == true =>
         {
             if let Some(button) = mikui_core::components::disclosure::button_presentation(props) {
+                stats.saw_custom |= button
+                    .details
+                    .as_ref()
+                    .is_some_and(|details| details.loading.is_some());
                 render_button(
                     node,
                     &button,
@@ -20121,6 +20133,111 @@ mod tests {
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         }
+    }
+
+    #[cfg(native_shell)]
+    #[test]
+    fn cached_walk_rechecks_loading_button_spinner_slots() {
+        use mikui_core::components::{
+            ButtonIconPosition, Collapsible, CollapsibleContent, CollapsibleTrigger,
+        };
+
+        let mut core = CoreMikui::new()
+            .child(Button::new("Sending").loading(ButtonIconPosition::Start))
+            .child(Collapsible::composed(
+                View::new()
+                    .child(CollapsibleTrigger::new(
+                        Button::new("Uploading").loading(ButtonIconPosition::End),
+                    ))
+                    .child(CollapsibleContent::new()),
+            ))
+            .child(CoreText::new("Before"));
+        let tree = core.tree();
+        let children = &tree.get(tree.root()).unwrap().children;
+        let button = children[0];
+        let unrelated = children[2];
+        let trigger = tree.nodes().find(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger")
+        }).unwrap().id;
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text = BitmapTextSystem::new();
+        let options = hud_options(&text, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+
+        for expected_text in ["Before", "Beyond"] {
+            core.tree_mut().set_text(unrelated, expected_text);
+            registry.spinner_slots.replace(Some(Vec::new()));
+            let (output, _) =
+                walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).unwrap();
+            let slots = registry.spinner_slots.take().unwrap();
+            assert_eq!(
+                slots.len(),
+                2,
+                "each loading button registers its spinner on every walk"
+            );
+            for (id, (index, _)) in [button, trigger].into_iter().zip(slots) {
+                let bounds = output
+                    .layouts
+                    .iter()
+                    .find(|layout| layout.node == id)
+                    .unwrap()
+                    .rect;
+                let Primitive::PushTransform(transform) = output.scene.primitives[index] else {
+                    panic!("spinner slot must address a transform in the current scene");
+                };
+                assert!(crate::types::rect_contains(bounds, transform.pivot));
+            }
+        }
+    }
+
+    #[test]
+    fn cached_walk_rechecks_field_checkbox_label_hit_after_control_changes() {
+        use mikui_core::components::{field::field_part, Checkbox, Field};
+        use mikui_runtime::FieldSlot;
+
+        let mut core = CoreMikui::new()
+            .child(Field::new("Notify", Checkbox::new().disabled(true)).checkbox_card());
+        let tree = core.tree();
+        let field = tree.get(tree.root()).unwrap().children[0];
+        let caption = field_part(tree, field, FieldSlot::Label).unwrap();
+        let checkbox = field_part(tree, field, FieldSlot::Control).unwrap();
+        let node = tree.get(checkbox).unwrap();
+        let parent = node.parent.unwrap();
+        let class = node.class.raw().to_owned();
+        let NodeKind::Custom { props, .. } = &node.kind else {
+            panic!("expected checkbox")
+        };
+        let mut props = props.clone();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text = BitmapTextSystem::new();
+        let options = hud_options(&text, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+        let mut hit_label = |tree: &AppTree| {
+            let (output, _) = walk_app_tree_cached(tree, &registry, &options, &mut cache).unwrap();
+            let rect = output
+                .layouts
+                .iter()
+                .find(|layout| layout.node == caption)
+                .unwrap()
+                .rect;
+            let hit = crate::pointer::hit_entry(&output.hit_tests, rect.center())?;
+            Some((hit.node, hit.disabled))
+        };
+
+        assert_eq!(hit_label(core.tree()), Some((checkbox, true)));
+        let label_revision = core.tree().subtree_revision(caption);
+        props["disabled"] = false.into();
+        assert!(core.tree_mut().set_custom_props(checkbox, &props));
+        assert_eq!(core.tree().subtree_revision(caption), label_revision);
+        assert_eq!(hit_label(core.tree()), Some((checkbox, false)));
+
+        let tree = core.tree_mut();
+        tree.remove_node(checkbox);
+        assert_eq!(hit_label(tree), None);
+        let replacement = tree.push_custom(parent, "checkbox", props, &class).unwrap();
+        tree.set_field_slot(replacement, FieldSlot::Control);
+        assert_eq!(tree.subtree_revision(caption), label_revision);
+        assert_eq!(hit_label(tree), Some((replacement, false)));
     }
 
     /// #294: a hover-`NodeId` change must flush [`WalkCache`] wholesale —

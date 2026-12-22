@@ -2378,7 +2378,7 @@ impl SelectionEndpoints {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32"))]
 mod insertion_presentation_tests {
     use super::*;
     use mikui_runtime::{
@@ -2472,6 +2472,10 @@ mod insertion_presentation_tests {
             Some(&ExpandedFill(Paint::Primary))
         );
         assert!(target.presentation::<DashedBorder>(inserted).is_some());
+        // The copy checks run under Node too. Compare actual elements in Chrome.
+        if web_sys::window().is_none() {
+            return;
+        }
         let target = Rc::new(RefCell::new(target));
         let document = crate::utils::document();
         let baseline =

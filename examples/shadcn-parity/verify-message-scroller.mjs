@@ -885,7 +885,12 @@ async function verify(cdp, host, dir) {
       'adds the continuation while keeping the marker anchored');
     assert.ok(normalize(replied.text).includes('Rocky Amaze.') || normalize(replied.text).includes('RockyAmaze.'),
       `${host} preserves the participant heading and reply`);
-    await checkParticipantTint(item(replied, 'group-5'));
+    // The GPU layout snapshot can precede presentation of that frame.
+    // Wait for paint and sample the live reply bounds at the original threshold.
+    if (host === 'gpu') {
+      await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+    }
+    await checkParticipantTint(item(await state(row), 'group-5'));
     if (host === 'dom') {
       // Apps may supply only their own palette, with no color-scheme rule.
       const shades = await read(`(() => {

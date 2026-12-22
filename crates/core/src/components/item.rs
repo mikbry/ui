@@ -431,6 +431,21 @@ fn view_part(
 
 impl Component for Item {}
 
+// Keep the default below a caller's first breakpoint, but let the
+// utility cascade choose the width above it instead of forcing 100% inline.
+fn width_defaults(class: &str) -> (bool, &'static str) {
+    if !super::field::has_width_override(class) {
+        (true, "")
+    } else if class
+        .split_whitespace()
+        .any(|token| token.starts_with("w-"))
+    {
+        (false, "")
+    } else {
+        (false, "w-full ")
+    }
+}
+
 impl LowerToTree for Item {
     fn lower_to_tree(
         &mut self,
@@ -450,9 +465,10 @@ impl LowerToTree for Item {
             recipe.row
         };
         let authored = StyleClass::from_str(&self.class).parse()?;
+        let (full_width, stretch) = width_defaults(&self.class);
         let class = |appearance| {
             format!(
-                "{} {layout} {} {appearance} {}",
+                "{} {layout} {} {appearance} {stretch}{}",
                 recipe.root, recipe.fallback_spacing, self.class
             )
         };
@@ -485,7 +501,7 @@ impl LowerToTree for Item {
         tree.set_presentation(
             root,
             ViewGeometry {
-                full_width: authored.width.is_none(),
+                full_width,
                 padding: (authored.padding.is_none() && authored.padding_y.is_none())
                     .then_some(recipe.padding),
                 padding_inline: (authored.padding.is_none() && authored.padding_x.is_none())
@@ -683,7 +699,8 @@ impl LowerToTree for ItemGroup {
                 .map(|item| item::adjacent_gap(item.size))
                 .min()
         });
-        let root = tree.push_view(parent, format!("{} {}", recipe.root, self.class))?;
+        let (full_width, stretch) = width_defaults(&self.class);
+        let root = tree.push_view(parent, format!("{} {stretch}{}", recipe.root, self.class))?;
         tree.set_presentation(root, Passive);
         tree.set_presentation(
             root,
@@ -695,7 +712,7 @@ impl LowerToTree for ItemGroup {
         tree.set_presentation(
             root,
             ViewGeometry {
-                full_width: authored.width.is_none(),
+                full_width,
                 max_width: recipe.max_width,
                 gap: if authored.gap.is_some() { None } else { gap },
                 ..Default::default()
@@ -722,6 +739,29 @@ mod tests {
         ColorRole, NodeKind,
     };
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn responsive_widths_keep_the_base_stretch_out_of_inline_styles() {
+        let app = Mikui::new().child(
+            ItemGroup::new()
+                .class("md:w-96")
+                .item(Item::new("Row").class("sm:w-64")),
+        );
+        let tree = app.tree();
+        let group = tree.get(tree.root()).unwrap().children[0];
+        let item = tree.get(group).unwrap().children[0];
+        for (id, units) in [(group, 96), (item, 64)] {
+            let node = tree.get(id).unwrap();
+            assert!(node
+                .class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "w-full"));
+            assert!(!tree.presentation::<ViewGeometry>(id).unwrap().full_width);
+            assert_eq!(node.resolved.at_viewport(320.).width, None);
+            assert_eq!(node.resolved.at_viewport(840.).width, Some(units));
+        }
+    }
 
     #[test]
     fn only_enabled_buttons_can_take_focus_and_activate() {

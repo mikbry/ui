@@ -255,6 +255,9 @@ pub struct ResponsiveOverride {
     /// Numeric container width in the same units as the base width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
+    /// Explicit display override for a responsive flex container.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex: Option<bool>,
     /// `sm:hidden` (`Some(true)`) or a visible display utility like
     /// `sm:block` (`Some(false)`) — read by `mikui_layout::flex::is_visible`
     /// and `mikui-graphics`'s own paint-time hidden check.
@@ -270,6 +273,9 @@ impl ResponsiveOverride {
     fn apply(&self, out: &mut ResolvedStyle) {
         if let Some(width) = self.width {
             out.width = Some(width);
+        }
+        if let Some(flex) = self.flex {
+            out.flex = flex;
         }
         if let Some(hidden) = self.hidden {
             out.hidden = hidden;
@@ -768,28 +774,27 @@ fn apply_responsive_variant(
     }
     let delta = match rest {
         "hidden" => ResponsiveOverride {
+            flex: None,
             width: None,
             hidden: Some(true),
             flex_column: None,
         },
-        // `block`: the one visible-display utility actually needed to
-        // pair with a base `hidden` (`hidden sm:block` — see the module
-        // doc section this function's own doc links to). Real Tailwind
-        // also has `sm:flex`/`sm:inline`/etc as distinct display values;
-        // only `block` has a showcase call site today, so only it is
-        // recognised — same "ship what's used" discipline `JUSTIFY_VALUES`
-        // follows.
-        "block" => ResponsiveOverride {
+        // A visible display utility cancels a base hidden class. Flex
+        // also enables row layout when no base display was specified.
+        "block" | "flex" => ResponsiveOverride {
+            flex: (rest == "flex").then_some(true),
             width: None,
             hidden: Some(false),
             flex_column: None,
         },
         "flex-row" => ResponsiveOverride {
+            flex: None,
             width: None,
             hidden: None,
             flex_column: Some(false),
         },
         "flex-col" => ResponsiveOverride {
+            flex: None,
             width: None,
             hidden: None,
             flex_column: Some(true),
@@ -804,6 +809,9 @@ fn apply_responsive_variant(
         }
     };
     let override_ = slot.get_or_insert_with(ResponsiveOverride::default);
+    if delta.flex.is_some() {
+        override_.flex = delta.flex;
+    }
     if delta.hidden.is_some() {
         override_.hidden = delta.hidden;
     }
@@ -1208,6 +1216,7 @@ mod tests {
         assert_eq!(
             r.sm,
             Some(ResponsiveOverride {
+                flex: None,
                 width: None,
                 hidden: Some(false),
                 flex_column: None,
@@ -1225,6 +1234,18 @@ mod tests {
     }
 
     #[test]
+    fn responsive_flex_reveals_a_hidden_row_only_at_its_breakpoint() {
+        let style = StyleClass::from_str("hidden md:flex flex-col md:flex-row")
+            .parse()
+            .unwrap();
+        assert_eq!(style.unknown_count, 0);
+        let narrow = style.at_viewport(BREAKPOINT_MD_PX - 1.);
+        assert!(narrow.hidden && narrow.flex_column);
+        let wide = style.at_viewport(BREAKPOINT_MD_PX);
+        assert!(wide.flex && !wide.hidden && !wide.flex_column);
+    }
+
+    #[test]
     fn sm_flex_row_resolves_to_a_responsive_override() {
         // #473: the showcase footer's real class string — `flex-col` as
         // the base (mobile-first) direction, `sm:flex-row` overriding it
@@ -1235,6 +1256,7 @@ mod tests {
         assert_eq!(
             r.sm,
             Some(ResponsiveOverride {
+                flex: None,
                 width: None,
                 hidden: None,
                 flex_column: Some(false),

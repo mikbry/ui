@@ -1835,6 +1835,47 @@ pub(crate) fn clipped_viewport(
     clipped_element_viewport(current, origin, size, None)
 }
 
+/// Root overflow is applied to the viewport. An HTML body can supply it
+/// when both root overflow axes are visible, unless containment prevents
+/// that propagation. These boxes must not clip again in page coordinates.
+fn overflow_propagates_to_viewport(
+    window: &web_sys::Window,
+    element: &Element,
+    style: &web_sys::CssStyleDeclaration,
+) -> bool {
+    let Some(document) = element.owner_document() else {
+        return false;
+    };
+    let Some(root) = document.document_element() else {
+        return false;
+    };
+    if *element == root {
+        return true;
+    }
+    if root.local_name() != "html"
+        || element.local_name() != "body"
+        || document.body().as_ref().map(AsRef::<Element>::as_ref) != Some(element)
+        || element.parent_element().as_ref() != Some(&root)
+    {
+        return false;
+    }
+    let Some(root_style) = window.get_computed_style(&root).ok().flatten() else {
+        return false;
+    };
+    [style, &root_style].into_iter().all(|style| {
+        style
+            .get_property_value("contain")
+            .is_ok_and(|value| value == "none")
+            && style
+                .get_property_value("display")
+                .is_ok_and(|value| value != "none")
+    }) && ["overflow-x", "overflow-y"].into_iter().all(|property| {
+        root_style
+            .get_property_value(property)
+            .is_ok_and(|value| value == "visible")
+    })
+}
+
 /// Include clipping ancestors of a surface in its own document before
 /// walking the same-origin frame chain.
 pub(crate) fn clipped_element_viewport(
@@ -1894,6 +1935,10 @@ pub(crate) fn clipped_element_viewport(
                 let clip_y = style.get_property_value("overflow-y").is_ok_and(|value| {
                     matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
                 });
+                if !(clip_x || clip_y) || overflow_propagates_to_viewport(&window, &element, &style)
+                {
+                    continue;
+                }
                 let bounds = element.get_bounding_client_rect();
                 if clip_x {
                     let x = bounds.left() + f64::from(element.client_left()) - offset_x;
@@ -1924,6 +1969,80 @@ pub(crate) fn clipped_element_viewport(
             (visible.3 - visible.1).max(0.0) as f32,
         ),
     )
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod viewport_tests {
+    use super::*;
+    use wasm_bindgen_futures::JsFuture;
+    use wasm_bindgen_test::wasm_bindgen_test;
+    use web_sys::HtmlIFrameElement;
+
+    async fn frame(parent: &Element, height: u32, css: &str) -> HtmlIFrameElement {
+        let iframe = parent
+            .owner_document()
+            .unwrap()
+            .create_element("iframe")
+            .unwrap()
+            .unchecked_into::<HtmlIFrameElement>();
+        iframe
+            .set_attribute(
+                "style",
+                &format!("display:block;border:0;width:360px;height:{height}px"),
+            )
+            .unwrap();
+        iframe.set_srcdoc(&format!("<!doctype html><style>{css}</style><body></body>"));
+        let load = js_sys::Promise::new(&mut |resolve, _| {
+            iframe
+                .add_event_listener_with_callback("load", &resolve)
+                .unwrap();
+        });
+        parent.append_child(&iframe).unwrap();
+        JsFuture::from(load).await.unwrap();
+        iframe
+    }
+
+    #[wasm_bindgen_test]
+    async fn nested_viewports_clip_outer_windows_instead_of_scrolled_document_boxes() {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let doc = window.document().unwrap();
+        let host = doc.create_element("div").unwrap();
+        host.set_attribute("style", "position:fixed;top:0;left:0")
+            .unwrap();
+        doc.body().unwrap().append_child(&host).unwrap();
+        for css in [
+            "html{overflow-y:scroll}body{margin:0}",
+            "html,body{height:100%}body{margin:0;overflow-x:hidden}",
+        ] {
+            let outer = frame(&host, 360, css).await;
+            let outer_doc = outer.content_document().unwrap();
+            let outer_body = outer_doc.body().unwrap();
+            let spacer = outer_doc.create_element("div").unwrap();
+            spacer.set_attribute("style", "height:400px").unwrap();
+            outer_body.append_child(&spacer).unwrap();
+            let clipper = outer_doc.create_element("div").unwrap();
+            outer_body.append_child(&clipper).unwrap();
+            let inner = frame(&clipper, 300, "").await;
+            let outer_window = outer_doc.default_view().unwrap();
+            outer_window.scroll_to_with_x_and_y(0., 200.);
+            assert_eq!(outer_window.scroll_y().unwrap(), 200., "{css}");
+            assert_eq!(inner.get_bounding_client_rect().top(), 200., "{css}");
+
+            let viewport = || clipped_viewport(inner.content_window(), (0., 0.), (360., 300.));
+            let visible = viewport();
+            assert_eq!(visible.origin.y, 0., "{css}");
+            assert_eq!(visible.size.height, 160., "{css}");
+
+            clipper
+                .set_attribute("style", "height:100px;overflow:hidden")
+                .unwrap();
+            assert_eq!(viewport().size.height, 100., "{css}");
+            outer.remove();
+        }
+        host.remove();
+    }
 }
 
 fn shadow_host(root: &Node) -> Option<Node> {
