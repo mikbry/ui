@@ -22,7 +22,7 @@ export function matrixRequests(fontDigests, families = MATRIX_FAMILIES) {
     height: entry.height,
     scale: 1,
     string: entry.string,
-    font: { family: 'Lato', digests: fontDigests },
+    font: { family: 'Lato', digests: fontDigests, files: FONT_FILES },
   })))));
 }
 

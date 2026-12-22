@@ -1172,7 +1172,8 @@ lists what was removed.
 `<dir>` receives `manifest.json`, `metrics.json`, `metrics.md`, `images/` and
 one contact sheet `<family>.png` per family (rows: state and theme; columns:
 source; 1:1). Nothing is measured until every image passes validation: a
-missing image, or a font (file digest or resolved face), scale, state, theme,
+missing image, or a font (file digest or resolved face of the measured text,
+placeholder included), scale, state, theme,
 viewport, direction, text string or line count that differs from the request is
 reported by source and field, and the command exits non-zero. So is a browser
 bundle that was not built from the current source.

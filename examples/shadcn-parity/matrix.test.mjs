@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { chunk } from './png-fixture.mjs';
-import { checkShotReport, isCaptureImageOf, matrixKey, validateMatrixCaptures } from './compare-lib.mjs';
-import { MATRIX_FAMILIES, matrixFamilyOf, SHOT_TARGETS } from './parity-targets.mjs';
+import { checkShotReport, faceFileFor, isCaptureImageOf, matrixKey, validateMatrixCaptures } from './compare-lib.mjs';
+import { familyShotReport, MATRIX_FAMILIES, matrixFamilyOf, SHOT_TARGETS } from './parity-targets.mjs';
 import { comparableCurvature, compareToReference, cornerCurvature, CORNERS, decodePixels, textInk } from './matrix-metrics.mjs';
-import { matrixRequests, metricsTable, redact, SOURCES } from './matrix-jobs.mjs';
+import { FONT_FILES, matrixRequests, metricsTable, redact, SOURCES } from './matrix-jobs.mjs';
 
 const WHITE = [255, 255, 255];
 const BLACK = [10, 10, 10];
@@ -155,7 +155,7 @@ const good = (request) => ({
     scale: 1,
     font: { resolved: 'Lato', loaded: true, digests: { 'Lato-Medium.ttf': 'bb' } },
     box: { x: 0, y: 0, width: 10, height: 10 },
-    text: { string: request.string, lineCount: 1, bounds: { x: 1, y: 1, width: 5, height: 5 } },
+    text: { string: request.string, lineCount: 1, bounds: { x: 1, y: 1, width: 5, height: 5 }, ...(request.source === 'graphics' ? {} : { fontWeight: '500' }) },
   },
 });
 
@@ -186,6 +186,57 @@ test('validation: font, scale, state and a missing image are named failures with
   delete set[matrixKey(target)];
   const [missing] = validateMatrixCaptures(requests, set);
   assert.deepEqual([missing.source, missing.field, missing.actual], ['web', 'image', 'missing']);
+});
+
+test('validation: the face of the measured text itself must be loaded, not just any Lato face', () => {
+  assert.deepEqual([300, 400, 450, 500, 600, 700, 900].map((w) => faceFileFor(w, FONT_FILES)),
+    ['Regular', 'Regular', 'Medium', 'Medium', 'Bold', 'Bold', 'Bold'].map((f) => `Lato-${f}.ttf`));
+  const [request] = matrixRequests(DIGESTS).filter((r) => r.family === 'input' && r.source === 'web');
+  const failures = (fontWeight, digests) => {
+    const capture = good(request);
+    capture.observed.text.fontWeight = fontWeight;
+    capture.observed.font.digests = digests;
+    return validateMatrixCaptures([request], { [matrixKey(request)]: capture }).map((f) => f.field);
+  };
+  assert.deepEqual(failures('600', { 'Lato-Bold.ttf': 'cc' }), []);
+  assert.deepEqual(failures('400', { 'Lato-Medium.ttf': 'bb' }), ['font.face']);
+  assert.deepEqual(failures(undefined, { 'Lato-Medium.ttf': 'bb' }), ['font.face']);
+});
+
+test('the Input report names the font of the placeholder it measures, not of the field', () => {
+  const names = ['document', 'getComputedStyle', 'innerWidth', 'innerHeight', 'devicePixelRatio'];
+  const saved = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const field = {
+    placeholder: 'Keyboard focus', parentElement: null, matches: () => false, contains: () => false, closest: () => null,
+    getBoundingClientRect: () => ({ x: 24, y: 192, width: 320, height: 36 }),
+  };
+  const context = { fillRect() {}, measureText: () => ({ width: 95 }), getImageData: () => ({ data: [0, 0, 0, 255] }) };
+  const report = (placeholderFamily) => {
+    const stubs = {
+      document: {
+        querySelectorAll: () => [field], activeElement: null, body: {}, documentElement: { dataset: { smoke: 'pass' } },
+        createElement: () => ({ getContext: () => context }),
+        fonts: Object.assign([{ family: 'Lato', weight: '400', status: 'loaded' }], { check: () => true }),
+      },
+      getComputedStyle: (el, pseudo) => ({
+        fontFamily: pseudo === '::placeholder' ? placeholderFamily : 'Lato, sans-serif',
+        fontWeight: '400', fontSize: '14px', lineHeight: '20px', direction: 'ltr', color: '#000', backgroundColor: '#fff', getPropertyValue: () => '',
+      }),
+      innerWidth: 1280, innerHeight: 260, devicePixelRatio: 1,
+    };
+    for (const name of names) Object.defineProperty(globalThis, name, { value: stubs[name], configurable: true, writable: true });
+    return familyShotReport('input', 'mikui');
+  };
+  const pair = { theme: 'light', state: 'idle', direction: 'ltr', viewport: { width: 1280, height: 260 } };
+  try {
+    assert.deepEqual(checkShotReport(report('Lato, sans-serif'), pair), []);
+    assert.deepEqual(checkShotReport(report('Arial'), pair), ['the measured text does not resolve to a loaded Lato face (Arial)']);
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
 });
 
 test('family table: six families, 8 family/state pairs, 48 images, aliases and fixed states', () => {

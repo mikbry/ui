@@ -1425,6 +1425,19 @@ export function supersede(path, into = null) {
  */
 export const matrixKey = (e) => `${e.family}/${e.state}/${e.theme}/${e.source}`;
 
+/** The face file (`files`: weight -> file) that CSS font matching selects for `weight`, or `null`. */
+export function faceFileFor(weight, files) {
+  const want = Number(weight);
+  if (!(want > 0)) return null;
+  const weights = Object.keys(files).map(Number).sort((a, b) => a - b);
+  const lighter = weights.filter((w) => w < want).reverse();
+  const heavier = weights.filter((w) => w >= want);
+  // Up to 500, lighter faces come before heavier ones, except that 400 to 500 first looks up to 500.
+  const first = heavier.filter((w) => w === want || (want >= 400 && w <= 500));
+  const order = want > 500 ? [...heavier, ...lighter] : [...first, ...lighter, ...heavier];
+  return files[order[0]] ?? null;
+}
+
 export function validateMatrixCaptures(expected, captures) {
   const failures = [];
   for (const want of expected) {
@@ -1450,6 +1463,14 @@ export function validateMatrixCaptures(expected, captures) {
     const digests = Object.entries(seen.font?.digests ?? {});
     if (digests.length === 0) fail('font.digest', 'a digest of every loaded face', 'none');
     for (const [file, digest] of digests) if (want.font.digests[file] !== digest) fail('font.digest', `${file} ${want.font.digests[file] ?? '(not a requested face)'}`, `${file} ${digest}`);
+    // The face that paints the measured text must be among the loaded ones: another
+    // Lato face being loaded proves nothing about it. The Graphics renderer checks
+    // the face of every glyph run itself (`fontResolved`) and reports no weight.
+    if (want.source !== 'graphics') {
+      const face = faceFileFor(seen.text?.fontWeight, want.font.files);
+      if (!face) fail('font.face', 'the weight of the measured text', seen.text?.fontWeight);
+      else if (digests.length > 0 && !(face in seen.font.digests)) fail('font.face', `${face} (weight ${seen.text.fontWeight}) loaded`, digests.map(([file]) => file).join(', '));
+    }
     check('text.string', want.string, seen.text?.string);
     check('text.lineCount', 1, seen.text?.lineCount);
     if (!(seen.box?.width > 0 && seen.box?.height > 0)) fail('box', 'a measured box', 'none');

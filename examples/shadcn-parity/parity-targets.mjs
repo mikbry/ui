@@ -793,9 +793,12 @@ function backgroundsOf(el) {
   return ['#fff', ...chain];
 }
 
+/** The style that paints the measured glyphs: a placeholder has its own, which the field's does not show. */
+const glyphStyle = (el, placeholder) => getComputedStyle(el, placeholder ? '::placeholder' : null);
+
 /** The measured text line: its bounds, string, line count and colours. */
 function textLine(el, placeholder) {
-  const style = getComputedStyle(el, placeholder ? '::placeholder' : null);
+  const style = glyphStyle(el, placeholder);
   let bounds;
   let lineCount;
   let string;
@@ -842,7 +845,7 @@ export function familyShotReport(family, side, removedRules = []) {
     state,
     direction: getComputedStyle(box).direction,
     viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
-    editorFamily: getComputedStyle(textElement).fontFamily,
+    editorFamily: glyphStyle(textElement, Boolean(entry.placeholder)).fontFamily,
     fonts: captureFonts(),
     box: rectOf(box.getBoundingClientRect()),
     text: textLine(textElement, Boolean(entry.placeholder)),
