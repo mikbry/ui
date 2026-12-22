@@ -782,6 +782,11 @@ export function collectSources() {
         rust['Headless behavior'] = excerpt('crates/core/src/headless/slider.rs', /^use |^\/\/\//, /^#\[cfg\(test\)\]/, -2);
         rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_slider\(/, /^}/);
         rust['Recipe classes'] = excerpt('crates/style/src/slider.rs');
+        if (id === 'range' || id === 'controlled') {
+          rust['Range component'] = excerpt('crates/core/src/components/slider/range.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Range behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^use |^\/\/\/|^#\[derive/, /^#\[cfg\(test\)\]/, -2);
+        }
+        if (id === 'controlled') rust['Readout format'] = fn(module, 'readout');
         ref['Reference frame'] = tsx('slider-examples');
         if (id === 'controlled') ref.Label = tsx('ui/label');
       }

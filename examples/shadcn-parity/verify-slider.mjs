@@ -32,15 +32,17 @@ async function verify(cdp, path, width, theme) {
   }
   // Each pane reports an example's thumbs as {value, rect}.
   const thumbs = {
-    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} input[type=range]')]
-      .map(e => ({value: +e.value, disabled: e.disabled, rect: e.getBoundingClientRect().toJSON()}))`,
+    // A Slider is a native range; a RangeSlider has two ARIA thumbs.
+    'mikui.html': id => `[...document.querySelectorAll('.sample-id-${id} input[type=range], .sample-id-${id} [role=slider]')]
+      .map(e => ({value: +(e.value ?? e.getAttribute('aria-valuenow')), disabled: !!e.disabled,
+        rect: e.getBoundingClientRect().toJSON()}))`,
     'viewer-reference/index.html': id => `[...document.querySelectorAll('[data-example=${id}] [data-slot=slider]')]
       .flatMap(s => [...s.querySelectorAll('input')].map(e => ({value: +e.value, disabled: e.disabled,
         rect: s.getBoundingClientRect().toJSON()})))`,
     'webgpu.html': id => `import('./pkg-canvas/shadcn_parity.js').then(m => {
       const origin = document.querySelector('canvas').getBoundingClientRect();
       return JSON.parse(m.debug_example_controls()).filter(p => p.kind === 'slider' && p.example === '${id}')
-        .map(p => ({value: p.value, disabled: !!p.disabled,
+        .map(p => ({value: +p.value, disabled: !!p.disabled,
           rect: {x: p.x + origin.x, y: p.y + origin.y, width: p.width, height: p.height}}));
     })`,
   }[path];
@@ -65,6 +67,29 @@ async function verify(cdp, path, width, theme) {
     });
   }
   const value = async id => (await state(id))[0].value;
+  const pair = async id => (await state(id)).map(t => Math.round(t.value * 10) / 10);
+  const click = async rect => {
+    const point = {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1});
+    }
+    await delay(120);
+  };
+  // Two thumbs stay ordered; the Controlled readout follows them.
+  const ranges = {};
+  if (path !== 'viewer-reference/index.html') {
+    await click((await state('range'))[0].rect);
+    await key('ArrowRight');
+    assert.deepEqual(await pair('range'), [30, 50], `${context} range step`);
+    await key('End');
+    assert.deepEqual(await pair('range'), [50, 50], `${context} range stays ordered`);
+    await click((await state('controlled'))[1].rect);
+    await key('ArrowRight');
+    assert.deepEqual(await pair('controlled'), [0.3, 0.8], `${context} controlled step`);
+    ranges.readout = path === 'mikui.html'
+      ? await read("document.querySelector('.sample-id-controlled [role=group]').textContent") : null;
+    if (path === 'mikui.html') assert.match(ranges.readout, /0\.3, 0\.8/, context);
+  }
   let [demo] = await state('demo');
   await drag(demo.rect, 0.5, 0.2);
   // Hosts inset the thumb path differently, so the pointer mapping is near.
@@ -97,7 +122,7 @@ async function verify(cdp, path, width, theme) {
   const mirrored = await value('rtl');
   // The WebGPU track does not mirror; the others follow the reference.
   assert.ok(Math.abs(mirrored - (path === 'webgpu.html' ? 20 : 80)) <= 6, `${context} rtl ${mirrored}`);
-  return {stepped, mirrored};
+  return {stepped, mirrored, ...ranges};
 }
 
 try {

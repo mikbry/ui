@@ -791,6 +791,7 @@ test('Slider shows the shared model and hosts', () => {
     const {rust, ref} = examples['slider/' + id];
     assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/slider.rs');
     assert.match(sources[rust['DOM host']].code, /fn render_slider/);
+    if (id === 'range' || id === 'controlled') assert.match(sources[rust['Range component']].code, /impl LowerToTree for RangeSlider/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/slider-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/slider.tsx'));
   }

@@ -212,5 +212,5 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 
 ## Slider
 
-- The [seven scenes](src/viewer_slider.rs) use the shared `Slider` with authored range, step, value, disabled and width. They add no recipe and no branded method.
-- Multiple thumbs, vertical tracks, a change callback, an accessible name, and browser canvas keys and RTL are open library work.
+- The [seven scenes](src/viewer_slider.rs) use the shared `Slider` and, for Range and Controlled, `RangeSlider` with its `description` readout. They add no recipe and no branded method.
+- A third thumb, vertical tracks, an untitled range, a `Slider` accessible name, and browser canvas `Slider` keys and RTL are open library work.

@@ -176,13 +176,13 @@ The DOM layout stylesheet now defines the `xs` and `sm` container widths and the
 
 ### Slider
 
-All seven [rows](viewer-slider-rows.json) are registered. [Chrome checks](verify-slider.mjs) cover authored values, pointer drag, disabled input and RTL in all three panes, 320 and 840 px, both themes, and DOM keyboard steps.
+All seven [rows](viewer-slider-rows.json) are registered. Range and Controlled use the shared `RangeSlider`, the rest `Slider`. [Chrome checks](verify-slider.mjs) cover authored values, pointer drag, disabled input and RTL in all three panes at 320 and 840 px in both themes, DOM `Slider` key steps, and DOM and WebGPU `RangeSlider` keys, thumb order and the DOM readout.
 
-- **No multi-thumb Slider.** Range, Multiple Thumbs and Controlled show one independent slider per value, with a note. Thumbs do not constrain each other.
+- `RangeSlider` always shows its label as a visible title and puts the readout under it. Upstream Range has neither, and Controlled puts the readout beside the label.
+- **No three-thumb Slider.** Multiple Thumbs shows one independent slider per value, with a note.
 - **No vertical orientation.** The Vertical row shows two horizontal tracks.
-- **No change callback.** The Controlled readout keeps the initial values, and says so.
-- **The browser canvas ignores Slider keys.** Key handling is compiled for native windows only.
-- WebGPU does not mirror the track in RTL and paints 200px wide instead of the authored `max-w-xs`. The Label is not associated with a slider, and no thumb has an accessible name in either pane.
+- **The browser canvas ignores `Slider` keys.** That key handling is compiled for native windows only. `RangeSlider` keys work there.
+- WebGPU does not mirror the `Slider` track in RTL and paints 200px wide instead of the authored `max-w-xs`. A `Slider` has no accessible name in either pane.
 
 The debug probe now reports a native slider's value and disabled state.
 
