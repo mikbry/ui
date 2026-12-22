@@ -214,3 +214,8 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 
 - The [seven scenes](src/viewer_slider.rs) use the shared `Slider` and, for Range and Controlled, `RangeSlider` with its `description` readout. They add no recipe and no branded method.
 - A third thumb, vertical tracks, an untitled range, a `Slider` accessible name, and browser canvas `Slider` keys and RTL are open library work.
+
+## Switch
+
+- The [seven scenes](src/viewer_switch.rs) use `Toggle`, `Toggle::on_change` and `Field`. They add no recipe and no branded method.
+- A web renderer switch recipe, sizes, a choice card and an invalid ring are open library work.

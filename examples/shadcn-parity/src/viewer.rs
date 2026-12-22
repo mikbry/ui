@@ -76,6 +76,7 @@ fn content(id: &str) -> View {
         "sidebar" => return super::viewer_sidebar::examples(),
         "skeleton" => return super::viewer_skeleton::examples(),
         "slider" => return super::viewer_slider::examples(),
+        "switch" => return super::viewer_switch::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
@@ -83,7 +84,6 @@ fn content(id: &str) -> View {
     let root = View::new().class("flex flex-col p-6");
     match id {
         // Reuse the standalone fixture rows now exposed by the docs sidebar.
-        "switch" => root.child(super::toggles(false)),
         "tabs" => root.child(super::tabs(false)),
         "toggle" => root.child(recipes::toggles::toggle()),
         "toggle-group" => root.child(recipes::toggles::group()),

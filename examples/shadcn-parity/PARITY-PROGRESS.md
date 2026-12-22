@@ -186,6 +186,16 @@ All seven [rows](viewer-slider-rows.json) are registered. Range and Controlled u
 
 The debug probe now reports a native slider's value and disabled state.
 
+### Switch
+
+All seven [rows](viewer-switch-rows.json) are registered with `Toggle`, named through `Field` where the example has a description. [Chrome checks](verify-switch.mjs) cover initial states, pointer and Space input, disabled input, the RTL side, 320 and 840 px and both themes in all three panes, plus DOM label presses and state across a language change.
+
+- **The DOM pane draws a native checkbox.** It has `role="switch"`, but the web renderer has no switch recipe.
+- `Toggle` has one size, so both Size rows look alike.
+- There is no switch choice card: `Field::checkbox_card` applies to a Checkbox only.
+- An invalid row colors its label and marks the DOM control, but neither pane draws an invalid ring on the switch.
+- WebGPU ignores the authored `max-w-sm`, so field rows span the pane.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

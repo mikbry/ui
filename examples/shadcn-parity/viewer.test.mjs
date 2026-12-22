@@ -796,3 +796,17 @@ test('Slider shows the shared model and hosts', () => {
     assert.ok(sources[ref.Component].path.endsWith('/ui/slider.tsx'));
   }
 });
+
+test('Switch shows the shared Toggle, Field labelling and both hosts', () => {
+  const rows = readJson('./viewer-switch-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'description', 'choice-card', 'disabled', 'invalid', 'sizes', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['switch/' + id];
+    assert.equal(sources[rust.Component].path, 'crates/core/src/components/toggle.rs');
+    assert.match(sources[rust['DOM host']].code, /fn render_toggle/);
+    assert.match(sources[rust['Field labelling']].code, /pub fn invalid/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/switch-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/switch.tsx'));
+  }
+});

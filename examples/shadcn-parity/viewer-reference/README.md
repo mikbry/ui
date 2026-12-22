@@ -477,3 +477,9 @@ the pinned examples.
 The seven rows use the Base registry wrapper with the Nova classes expanded and
 the pinned examples.
 [Slider docs](https://ui.shadcn.com/docs/components/base/slider)
+
+## Switch
+
+The seven rows use the Base registry wrapper with the Nova classes expanded and
+the pinned examples.
+[Switch docs](https://ui.shadcn.com/docs/components/base/switch)
