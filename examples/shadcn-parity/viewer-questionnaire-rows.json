@@ -1,0 +1,16 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 584},
+  {"id": "multiple", "label": "Multiple Selection", "frame": "center", "height": 444},
+  {"id": "freeform", "label": "Freeform Answer", "frame": "center", "height": 444},
+  {"id": "skip", "label": "Explicit Skip", "frame": "center", "height": 544},
+  {"id": "shortcuts", "label": "Shortcuts", "frame": "fill", "height": 504},
+  {"id": "validation", "label": "Custom Validation", "frame": "center", "height": 544},
+  {"id": "controlled", "label": "Controlled", "frame": "fill", "height": 544},
+  {"id": "resume", "label": "Resume", "frame": "center", "height": 544},
+  {"id": "conditional", "label": "Conditional Items", "frame": "center", "height": 544},
+  {"id": "navigation-state", "label": "Navigation State", "frame": "center", "height": 504},
+  {"id": "progress", "label": "Custom Progress", "frame": "center", "height": 544},
+  {"id": "animated", "label": "Animated Items", "frame": "center", "height": 544},
+  {"id": "card", "label": "Card", "frame": "center", "height": 584},
+  {"id": "dialog", "label": "Dialog", "frame": "center", "height": 344}
+]

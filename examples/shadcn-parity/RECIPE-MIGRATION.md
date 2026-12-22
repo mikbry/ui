@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all four Progress rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all 14 Questionnaire rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -151,3 +151,10 @@ The five examples in `examples/shadcn-parity/src/viewer_native_select.rs` use th
 - Move the named parts in `crates/core/src/components/progress/{composed,controlled}.rs` and `components/slider/rail.rs` to Basic. Message Scroller uses the same slider rail and headless interactions. Preserve the existing slider and range APIs, their call sites and the grouped control’s output bindings.
 - Move the track surfaces, caption rhythm, fill timing and sizing in `crates/style/src/{progress,slider}.rs` to Kit. No branded methods were added. There are still 17 branded calls across seven viewer modules.
 - Browser adapters in `crates/web/src/{render,canvas}/view_input.rs` schedule a pending view timer at mount. WebGPU also picks up tickets when new rows mount inside a windowed area. The DOM output adapter in `crates/web/src/render/live_view.rs` reconciles attributes owned by each view. Keep passive accessibility metadata and appearance in `crates/web/src/live_update.rs` when copying eligible static trees. These are shared platform services. Keep the existing host-specific paths for raw progress and slider nodes on the migration list.
+
+## Questionnaire
+
+- Keep answers, skip and reset rules, item visibility, validation, navigation requests, keyboard handling and accessibility in `crates/core/src/headless/questionnaire.rs` and its submodules. The controlled example supplies the current item and change handler from its host.
+- Move the named form, question, choice, input, actions and dialog composition in `crates/core/src/components/questionnaire.rs` and `components/questionnaire/{parts,input}.rs` to Basic. Keep the application prompts and callbacks in the example. The inspector includes both the definitions and the actual recipe and input paths.
+- Move `crates/style/src/questionnaire.rs` to Kit. This increment leaves the 17 existing branded calls across seven viewer files unchanged. The flex layout and DOM adapter consume generic geometry on buttons and editors. Neither needs a form-specific layout path.
+- Keep the generic view response in Core. Both web adapters project focus and invoke the queued notification after releasing the host borrow. The DOM shares the live output cache between native input and view events, and synchronizes initialized outputs before opening a retained overlay. Check clearing fixed choices during freeform input, disabled activation, owner veto, cancel/reopen, submit and trigger focus in regression runs. Native Graphics still needs a corresponding focus and notification check.

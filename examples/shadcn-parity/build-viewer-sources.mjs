@@ -659,7 +659,52 @@ export function collectSources() {
           rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn begin_view_drag/, /^    fn schedule_view_tick/, -2);
           ref.Slider = tsx('ui/slider');
           ref['Original scalar example'] = tsx('upstream/progress-controlled');
-          ref['Slider adaptation'] = excerpt(reference + 'README.md', /^## Progress$/);
+          ref['Slider adaptation'] = excerpt(reference + 'README.md', /^## Progress$/, /^## Questionnaire$/, -2);
+        }
+      }
+      if (component === 'questionnaire') {
+        rust.Builder = excerpt('crates/core/src/components/questionnaire.rs');
+        rust['Questionnaire parts'] = excerpt('crates/core/src/components/questionnaire/parts.rs');
+        rust['Questionnaire binding'] = excerpt('crates/core/src/components/questionnaire/input.rs');
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/questionnaire.rs');
+        rust['Keyboard behavior'] = excerpt('crates/core/src/headless/questionnaire/keyboard.rs');
+        rust['Accessibility semantics'] = excerpt('crates/core/src/headless/questionnaire/semantics.rs');
+        rust['Questionnaire recipe'] = excerpt('crates/style/src/questionnaire.rs');
+        rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
+        rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control/, /^    }$/);
+        rust['Read an answer'] = fn(module, 'answer');
+        if (id === 'demo' || id === 'multiple' || id === 'resume') rust['Read multiple answers'] = fn(module, 'answer_list');
+        rust['Submission notification'] = fn(module, 'notify_submission');
+        rust['Notification mount'] = excerpt(fixture + 'src/viewer_toast.rs');
+        rust['Notification viewport'] = excerpt('crates/web/src/toast/rows/viewport.rs');
+        ref.Button = tsx('ui/button');
+        ref['Reference frame'] = tsx('questionnaire-examples');
+        ref['Toast host'] = excerpt(reference + 'reference.tsx', /questionnaire.*<Toaster /, /questionnaire.*<Toaster /);
+        ref['Reference provenance'] = excerpt(reference + 'README.md', /^## Questionnaire$/);
+        const upstream = reference + 'vendor/shadcn-react/questionnaire/';
+        ref['Questionnaire exports'] = excerpt(upstream + 'index.ts');
+        ref['Questionnaire parts'] = excerpt(upstream + 'components.tsx');
+        ref['Questionnaire context'] = excerpt(upstream + 'context.ts');
+        ref['Questionnaire types'] = excerpt(upstream + 'types.ts');
+        ref['Ordered item collection'] = excerpt(upstream + 'collection.ts');
+        ref['Questionnaire utilities'] = excerpt(upstream + 'utils.ts');
+        ref['Form and keyboard behavior'] = excerpt(upstream + 'use-questionnaire-root.ts');
+        ref['Active item behavior'] = excerpt(upstream + 'use-questionnaire-item.ts');
+        ref['Choice behavior'] = excerpt(upstream + 'use-questionnaire-choice.ts');
+        ref['Freeform behavior'] = excerpt(upstream + 'use-questionnaire-input.ts');
+        ref['Render helper'] = excerpt(reference + 'vendor/shadcn-react/use-render/index.ts');
+        if (id === 'shortcuts') {
+          rust['Select API and parts'] = excerpt('crates/core/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Headless selection'] = excerpt('crates/core/src/headless/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Select recipe'] = excerpt('crates/style/src/native_select.rs');
+          ref['Native Select'] = tsx('ui/native-select');
+        }
+        if (id === 'card' || id === 'validation') ref.Card = tsx('ui/card');
+        if (id === 'dialog') {
+          rust['Overlay behavior'] = excerpt('crates/core/src/components/overlay.rs');
+          rust['DOM overlay'] = excerpt('crates/web/src/render/overlay.rs');
+          rust['WebGPU overlay'] = excerpt('crates/web/src/canvas/overlay.rs');
+          ref.Dialog = tsx('ui/dialog');
         }
       }
       if (component === 'popover') {

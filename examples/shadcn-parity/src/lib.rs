@@ -116,6 +116,8 @@ mod viewer_popover;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_progress;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_questionnaire;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1387,7 +1389,10 @@ mod web {
             mikui_web::Mikui::new()?
                 .child(super::viewer::scene(&id))
                 .run()?;
-            if matches!(id.as_str(), "bubble" | "drawer" | "marker") {
+            if matches!(
+                id.as_str(),
+                "bubble" | "drawer" | "marker" | "questionnaire"
+            ) {
                 super::viewer_toast::mount()?;
             } else if id == "button" {
                 super::viewer_button::mount_group_menu()?;
@@ -1790,7 +1795,7 @@ mod canvas_demo {
                     };
                     let r=layout.rect;
                     if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
-                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("aria-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant"),("aria-disabled","disabledState")] {
+                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("aria-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant"),("aria-disabled","disabledState"),("aria-valuemax","max"),("aria-keyshortcuts","shortcut"),("data-status","status")] {
                             if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
                         }
                         if attrs.0.iter().any(|(key,_)|*key=="data-message-id") {
@@ -1806,6 +1811,10 @@ mod canvas_demo {
                                 data["scale"]=json!(frame.scale);
                                 data["blur"]=json!(frame.blur);
                             }
+                        }
+                        if let Some(frame)=tree.presentation::<mikui_style::element::PaintMotion>(node.id) {
+                            data["opacity"]=json!(frame.opacity);
+                            data["translateY"]=json!(frame.y);
                         }
                         if let NodeKind::Text(text)=&node.kind{data["text"]=json!(text.content);}
                         if let Some((_,value)) = attrs.0.iter().find(|(k,_)| *k=="title") {
@@ -2329,6 +2338,7 @@ mod canvas_demo {
                     | "pagination"
                     | "popover"
                     | "progress"
+                    | "questionnaire"
                     | "data-table"
                     | "command"
                     | "combobox"
@@ -2427,7 +2437,10 @@ mod canvas_demo {
         .await
         .map_err(JsValue::from)?;
 
-        if matches!(selected.as_deref(), Some("bubble" | "drawer" | "marker")) {
+        if matches!(
+            selected.as_deref(),
+            Some("bubble" | "drawer" | "marker" | "questionnaire")
+        ) {
             super::viewer_toast::mount()?;
         }
         if let Some(trigger) = avatar_menu {

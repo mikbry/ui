@@ -1,5 +1,5 @@
 //! Route input for views that opt in to a core event binding.
-use mikui_core::components::view_input::{DelayedTick, ViewEvent, ViewInput};
+use mikui_core::components::view_input::{DelayedTick, ViewEvent, ViewInput, ViewResponse};
 use mikui_runtime::{AppTree, Direction, NodeId};
 use std::{
     cell::{Cell, RefCell},
@@ -13,17 +13,19 @@ use super::{
     windowed::{keep_listener, listen_for_element, on_row_dispose},
 };
 
+pub(super) const BEFORE_SHOW: &str = "mikui-before-show";
+
 struct Projection {
     owner: Rc<RefCell<AppTree>>,
     id: NodeId,
-    outputs: Vec<Output>,
+    outputs: Rc<Vec<Output>>,
     root: Element,
     start: Cell<Option<(i32, i32, i32)>>,
 }
 
 impl Projection {
     fn sync(&self, tree: &AppTree) -> Result<(), JsValue> {
-        for output in &self.outputs {
+        for output in self.outputs.iter() {
             output.sync(tree)?;
         }
         Ok(())
@@ -55,6 +57,19 @@ impl Projection {
             if let Err(err) = self.sync(&self.owner.borrow()) {
                 web_sys::console::error_1(&err);
             }
+            let response = self
+                .owner
+                .borrow()
+                .binding::<ViewResponse>(self.id)
+                .cloned();
+            if response
+                .as_ref()
+                .is_some_and(ViewResponse::take_overlay_change)
+            {
+                if let Err(e) = super::overlay::refresh_after_input(&self.owner) {
+                    web_sys::console::error_1(&e);
+                }
+            }
             if let ViewEvent::Activate(control)
             | ViewEvent::Key(control, _)
             | ViewEvent::Drag {
@@ -63,7 +78,10 @@ impl Projection {
             {
                 let target = {
                     let tree = self.owner.borrow();
-                    ViewInput::focus_target(&tree, control)
+                    response
+                        .as_ref()
+                        .and_then(ViewResponse::take_focus)
+                        .or_else(|| ViewInput::focus_target(&tree, control))
                         .and_then(|id| descendant(&tree, self.id, &self.root, id))
                 };
                 if let Some(element) =
@@ -73,6 +91,9 @@ impl Projection {
                         let _ = element.focus();
                     }
                 }
+            }
+            if let Some(notify) = response.as_ref().and_then(ViewResponse::take_notification) {
+                notify();
             }
         }
         changed
@@ -201,7 +222,7 @@ pub(super) fn wire(
     id: NodeId,
 ) -> Result<(), JsValue> {
     let Some(input) = tree.binding::<ViewInput>(id) else {
-        return Ok(());
+        return super::live_view::wire(root, tree, owner, id, None);
     };
     let find = |target| {
         descendant(tree, id, root, target).ok_or_else(|| JsValue::from_str("View input missing"))
@@ -227,6 +248,16 @@ pub(super) fn wire(
             Ok::<_, JsValue>(output)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // Native edit and model events may update the same controls. Share the
+    // output cache so removed dynamic attributes are cleared in both directions.
+    let outputs = Rc::new(outputs);
+    super::live_view::wire(
+        root,
+        tree,
+        owner,
+        id,
+        Some((&input.outputs, outputs.clone())),
+    )?;
     let p = Rc::new(Projection {
         root: root.clone(),
         owner: owner.clone(),
@@ -246,6 +277,18 @@ pub(super) fn wire(
         }
     });
     window.request_animation_frame(initial.unchecked_ref())?;
+    if let Some((_, panel)) = mikui_core::components::overlay::parts(tree, id) {
+        let projection = p.clone();
+        let sync = Closure::<dyn FnMut(Event)>::new(move |_| {
+            if let Ok(tree) = projection.owner.try_borrow() {
+                if let Err(error) = projection.sync(&tree) {
+                    web_sys::console::error_1(&error);
+                }
+            }
+        });
+        let target = find(panel)?;
+        listen_for_element(root, &target, BEFORE_SHOW, false, sync)?;
+    }
     let drag = input.drag_surface.map(find).transpose()?;
     for &control in &input.controls {
         let element = find(control)?;
@@ -266,14 +309,30 @@ pub(super) fn wire(
         listen_for_element(root, &element, "click", false, listener)?;
         let projection = p.clone();
         let key = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-            if event.ctrl_key()
-                || event.alt_key()
-                || event.meta_key()
-                || event.target() != event.current_target()
-            {
+            if event.alt_key() || event.is_composing() || event.target() != event.current_target() {
                 return;
             }
-            if projection.change(ViewEvent::Key(control, &event.key())) {
+            let modified = event.ctrl_key() || event.meta_key();
+            if modified || event.repeat() && event.key() == "Enter" {
+                let routed = projection
+                    .owner
+                    .borrow()
+                    .binding::<ViewResponse>(projection.id)
+                    .is_some();
+                if routed && event.key() == "Enter" && event.repeat() {
+                    event.prevent_default();
+                    return;
+                }
+                if modified && (!routed || event.key() != "Enter" || event.shift_key()) {
+                    return;
+                }
+            }
+            let key = if modified {
+                "Control+Enter".to_owned()
+            } else {
+                event.key()
+            };
+            if projection.change(ViewEvent::Key(control, &key)) {
                 event.prevent_default();
             }
         });

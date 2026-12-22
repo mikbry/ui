@@ -23,7 +23,7 @@ export function previewGap(id, reason) {
 
 // The upstream index also lists components with no standalone Mik/ui fixture.
 const noFixture = new Set([
-  'questionnaire', 'sheet',
+  'sheet',
   'sidebar', 'tooltip', 'trace',
 ]);
 

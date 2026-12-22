@@ -147,6 +147,15 @@ impl Output {
                     self.el.remove_attribute("aria-disabled")?;
                 }
             }
+            NodeKind::TextField(field)
+                if !matches!(field.kind, mikui_runtime::TextFieldKind::File) =>
+            {
+                if let Some(input) = self.el.dyn_ref::<web_sys::HtmlInputElement>() {
+                    if input.value() != field.value {
+                        input.set_value(&field.value);
+                    }
+                }
+            }
             NodeKind::Table(_) => {
                 for (&section, section_el) in table_sections(tree, self.id, &self.el) {
                     let Some(section) = tree.get(section) else {
@@ -194,17 +203,22 @@ pub(super) fn wire(
     tree: &AppTree,
     owner: &Rc<RefCell<AppTree>>,
     id: NodeId,
+    shared: Option<(&[NodeId], Rc<Vec<Output>>)>,
 ) -> Result<(), JsValue> {
     let Some(update) = tree.binding::<ViewUpdate>(id) else {
         return Ok(());
     };
-    let outputs = update
-        .outputs()
-        .iter()
-        .map(|&output| Output::mount(tree, id, root, output))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| JsValue::from_str("Missing retained view output"))?;
-    let outputs = Rc::new(outputs);
+    let outputs = if let Some((_, outputs)) = shared.filter(|(ids, _)| *ids == update.outputs()) {
+        outputs
+    } else {
+        let outputs = update
+            .outputs()
+            .iter()
+            .map(|&output| Output::mount(tree, id, root, output))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| JsValue::from_str("Missing retained view output"))?;
+        Rc::new(outputs)
+    };
     if let Some(projected) = tree.binding::<EditorProjection>(id) {
         return wire_editor(root, tree, owner, id, projected, outputs);
     }

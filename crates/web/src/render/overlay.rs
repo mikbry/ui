@@ -34,6 +34,16 @@ thread_local! {
     static ROUTERS: RefCell<Vec<Weak<Router>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Reconcile a stack changed by a retained input before returning focus.
+pub(super) fn refresh_after_input(owner: &Rc<RefCell<AppTree>>) -> Result<(), JsValue> {
+    let routers =
+        ROUTERS.with_borrow(|routers| routers.iter().filter_map(Weak::upgrade).collect::<Vec<_>>());
+    for router in routers {
+        router.refresh_owner(owner, false)?;
+    }
+    Ok(())
+}
+
 struct Capture {
     owner: Rc<RefCell<AppTree>>,
     elements: HashMap<NodeId, Element>,
@@ -1239,6 +1249,15 @@ impl Mount {
             if !shown {
                 if let Ok(tree) = self.owner.try_borrow() {
                     self.initialize_editors(&tree, layer)?;
+                    if tree
+                        .binding::<mikui_core::components::view_input::ViewInput>(layer.root)
+                        .is_some()
+                    {
+                        drop(tree);
+                        panel
+                            .element
+                            .dispatch_event(&Event::new(super::view_input::BEFORE_SHOW)?)?;
+                    }
                 }
             }
             let auto_height = self

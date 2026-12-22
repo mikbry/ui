@@ -192,6 +192,50 @@ test('Progress exposes the live timer, shared controls, recipes and pinned examp
   }
 });
 
+test('Questionnaire exposes all pinned forms, shared control behavior and notification sources', () => {
+  const rows = readJson('./viewer-questionnaire-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), [
+    'demo', 'multiple', 'freeform', 'skip', 'shortcuts', 'validation', 'controlled',
+    'resume', 'conditional', 'navigation-state', 'progress', 'animated', 'card', 'dialog',
+  ]);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['questionnaire/' + id];
+    const sample = sources[rust.Example].code;
+    assert.ok(sample.includes('fn ' + id.replaceAll('-', '_') + '('));
+    assert.match(sample, /Questionnaire::new/);
+    assert.doesNotMatch(sample, /\.(?:class|size|style)\(/);
+    assert.equal(sources[rust.Builder].path, 'crates/core/src/components/questionnaire.rs');
+    assert.equal(sources[rust['Questionnaire parts']].path, 'crates/core/src/components/questionnaire/parts.rs');
+    assert.equal(sources[rust['Questionnaire binding']].path, 'crates/core/src/components/questionnaire/input.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/questionnaire.rs');
+    assert.equal(sources[rust['Keyboard behavior']].path, 'crates/core/src/headless/questionnaire/keyboard.rs');
+    assert.equal(sources[rust['Accessibility semantics']].path, 'crates/core/src/headless/questionnaire/semantics.rs');
+    assert.equal(sources[rust['Questionnaire recipe']].path, 'crates/style/src/questionnaire.rs');
+    assert.equal(sources[rust['DOM input']].path, 'crates/web/src/render/view_input.rs');
+    assert.equal(sources[rust['WebGPU input']].path, 'crates/web/src/canvas/view_input.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/questionnaire-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/questionnaire.tsx'));
+    assert.ok(sources[ref['Form and keyboard behavior']].path.endsWith('/vendor/shadcn-react/questionnaire/use-questionnaire-root.ts'));
+    assert.match(sources[ref['Toast host']].code, /questionnaire.*<Toaster /);
+    assert.match(sources[rust['Submission notification']].code, /notify\(/);
+    if (id === 'resume') {
+      assert.match(sample, /default_checked\(true\)/);
+      assert.match(sample, /Saved answers restored/);
+    } else if (id === 'validation') {
+      assert.match(sample, /Public answers need enough context/);
+      assert.ok(sources[ref.Card].path.endsWith('/ui/card.tsx'));
+    } else if (id === 'shortcuts') {
+      assert.ok(sources[ref['Native Select']].path.endsWith('/ui/native-select.tsx'));
+      assert.ok(sources[rust['Select API and parts']].path.endsWith('/select.rs'));
+    } else if (id === 'dialog') {
+      assert.ok(sources[ref.Dialog].path.endsWith('/ui/dialog.tsx'));
+      assert.ok(sources[rust['DOM overlay']].path.endsWith('/render/overlay.rs'));
+      assert.ok(sources[rust['WebGPU overlay']].path.endsWith('/canvas/overlay.rs'));
+    }
+  }
+});
+
 test('Pagination maps each row to its production links, field and upstream template', () => {
   const rows = readJson('./viewer-pagination-rows.json');
   assert.deepEqual(rows.map(({id}) => id), ['demo', 'simple', 'icons-only', 'rtl']);

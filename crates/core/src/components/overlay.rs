@@ -69,6 +69,15 @@ enum Control {
     Close(NodeId),
 }
 
+/// Reinitialize the contents of a retained sheet when it opens again.
+#[derive(Clone, Copy)]
+pub(crate) struct OnOpen(pub fn(&mut AppTree, NodeId));
+impl PartialEq for OnOpen {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
 pub(crate) fn bind(tree: &mut AppTree, root: NodeId, binding: Binding, recipe: PanelRecipe) {
     tree.set_presentation(binding.panel, OutOfFlow);
     tree.set_presentation(binding.panel, recipe);
@@ -442,6 +451,9 @@ pub(crate) fn open_control(
     };
     if stack.get(root).is_some() {
         return None;
+    }
+    if let Some(OnOpen(initialize)) = tree.binding::<OnOpen>(root).copied() {
+        initialize(tree, root);
     }
     let entry = layer(tree, root, viewport)?;
     // Press, keyboard entry and pointer dwell must all replace unrelated

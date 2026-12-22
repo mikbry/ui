@@ -58,6 +58,7 @@ fn content(id: &str) -> View {
         "pagination" => return super::viewer_pagination::examples(),
         "popover" => return super::viewer_popover::examples(),
         "progress" => return super::viewer_progress::examples(),
+        "questionnaire" => return super::viewer_questionnaire::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),

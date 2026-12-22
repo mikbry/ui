@@ -759,7 +759,6 @@ fn render_node(
             // rather than inside `render_tabs` itself.
             wire_tabs_panel_aria(&el);
             dialog::wire(document, tree, owner, node, &el)?;
-            live_view::wire(&el, tree, owner, id)?;
             scroll_projection::wire(&el, tree, owner, id)?;
             view_input::wire(&el, tree, owner, id)?;
             if let Some(parts) = node

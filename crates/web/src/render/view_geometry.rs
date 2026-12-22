@@ -228,6 +228,9 @@ fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), J
         style.set_property("min-width", "var(--mikui-flex-min, 0px)")?;
     }
     if !matches!(node.kind, mikui_runtime::NodeKind::View(_)) {
+        if let Some(height) = geometry.height {
+            style.set_property("height", &format!("{height}px"))?;
+        }
         if geometry.full_width {
             style.set_property("width", "100%")?;
         }

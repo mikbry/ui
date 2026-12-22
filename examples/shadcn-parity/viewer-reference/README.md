@@ -407,3 +407,13 @@ Controlled's scalar through a one-entry array so the pinned Base Slider
 renders one interactive thumb. The [original example](upstream/progress-controlled.tsx)
 is included for comparison. The language selector switches the RTL example
 between Arabic, Hebrew and English, with Arabic numerals in Arabic.
+
+## Questionnaire
+
+The fourteen examples use the pinned [Base Questionnaire template](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui/questionnaire.tsx)
+and Nova utilities. The [unstyled React implementation](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/react/src/questionnaire)
+is vendored at the same revision under the upstream [MIT license](LICENSE.md).
+The examples use the real form, controlled state and navigation, plus the
+existing Zod validation and Sonner toast dependencies. Their source changes
+are local import paths. The shared viewer rows reserve the documented
+minimum preview height plus room for the headings.

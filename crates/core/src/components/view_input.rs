@@ -444,6 +444,42 @@ impl ViewInput {
     }
 }
 
+/// One-shot effects from a retained view. The host applies focus after
+/// projection and calls application code outside its tree borrow.
+#[derive(Clone, Default)]
+pub struct ViewResponse(std::rc::Rc<PendingResponse>);
+#[derive(Default)]
+struct PendingResponse {
+    focus: std::cell::Cell<Option<NodeId>>,
+    overlay_changed: std::cell::Cell<bool>,
+    notify: std::cell::Cell<Option<Box<dyn FnOnce()>>>,
+}
+impl PartialEq for ViewResponse {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl ViewResponse {
+    pub(crate) fn focus(&self, id: NodeId) {
+        self.0.focus.set(Some(id));
+    }
+    pub(crate) fn overlay_changed(&self) {
+        self.0.overlay_changed.set(true);
+    }
+    pub(crate) fn notify(&self, callback: impl FnOnce() + 'static) {
+        self.0.notify.set(Some(Box::new(callback)));
+    }
+    pub fn take_focus(&self) -> Option<NodeId> {
+        self.0.focus.take()
+    }
+    pub fn take_overlay_change(&self) -> bool {
+        self.0.overlay_changed.take()
+    }
+    pub fn take_notification(&self) -> Option<Box<dyn FnOnce()>> {
+        self.0.notify.take()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

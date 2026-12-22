@@ -26,6 +26,7 @@ pub mod pagination;
 pub(crate) mod popover;
 pub mod preview;
 pub mod progress;
+pub mod questionnaire;
 pub mod radio_group;
 pub mod range_slider;
 pub mod resizable;

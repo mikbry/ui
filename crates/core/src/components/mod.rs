@@ -86,6 +86,7 @@ pub mod overlay;
 pub mod pagination;
 pub mod popover;
 pub mod progress;
+pub mod questionnaire;
 pub mod radio_cards;
 pub mod radio_group;
 pub mod scroll_area;
@@ -194,6 +195,7 @@ pub use navigation_menu::{
 pub use pagination::*;
 pub use popover::{Popover, PopoverAlign, PopoverContent};
 pub use progress::{ControlledProgress, Progress};
+pub use questionnaire::{Questionnaire, QuestionnaireLayout};
 pub use radio_cards::RadioCards;
 pub use radio_group::RadioGroup;
 pub use scroll_area::*;
@@ -362,6 +364,7 @@ impl LoweringRegistry {
         reg.register::<Alert>();
         reg.register::<Progress>();
         reg.register::<ControlledProgress>();
+        reg.register::<Questionnaire>();
         reg.register::<Skeleton>();
         reg.register::<Spinner>();
         reg.register::<Breadcrumb>();

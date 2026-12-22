@@ -2026,7 +2026,11 @@ fn layout_subtree_inner(
             );
             ComputedNode::leaf(Size::new(
                 fill.unwrap_or(m.size.width),
-                explicit_height_px(&node.resolved).unwrap_or(m.size.height),
+                view_geometry::for_node(tree, id)
+                    .height
+                    .map(|h| h as f32)
+                    .or_else(|| explicit_height_px(&node.resolved))
+                    .unwrap_or(m.size.height),
             ))
         }
         NodeKind::Image(img) => {
@@ -2109,6 +2113,9 @@ fn button_layout_size(
     let mut size = measure
         .measure_button_node(button, &node.resolved, width)
         .size;
+    if let Some(height) = view_geometry::for_node(tree, node.id).height {
+        size.height = height as f32;
+    }
     if let Some(avatar) = button_avatar(tree, node).map(avatar_size) {
         size.width = size.width.max(avatar.width);
         size.height = size.height.max(avatar.height);

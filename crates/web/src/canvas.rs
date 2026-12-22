@@ -682,6 +682,12 @@ impl CanvasApp {
                         app.core.tree(),
                         root,
                     )
+                    .or_else(|| {
+                        app.core
+                            .tree()
+                            .binding::<mikui_core::components::view_input::ViewResponse>(root)?
+                            .take_notification()
+                    })
                 })
                 .collect::<Vec<_>>();
             (result, notifications)
@@ -3127,6 +3133,27 @@ impl CanvasApp {
         }
 
         let dom_key = event.key();
+        if dom_key == "Enter"
+            && ((event.ctrl_key() || event.meta_key()) && !event.shift_key() || event.repeat())
+            && !event.alt_key()
+            && !event.is_composing()
+        {
+            if let Some(id) = self.focused_node {
+                let tree = self.core.tree();
+                if mikui_core::components::view_input::ViewInput::owner(tree, id, false)
+                    .and_then(|root| {
+                        tree.binding::<mikui_core::components::view_input::ViewResponse>(root)
+                    })
+                    .is_some()
+                    && self.overlay_node_allowed(id)
+                    && (event.repeat() || self.dispatch_view_control(id, Some("Control+Enter")))
+                {
+                    event.prevent_default();
+                    self.rebuild_and_render();
+                    return None;
+                }
+            }
+        }
         let activation_key = button_activation_key(event);
         if event.repeat()
             && activation_key
