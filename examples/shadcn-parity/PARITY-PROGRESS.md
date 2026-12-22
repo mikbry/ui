@@ -143,6 +143,17 @@ All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](veri
 - The DOM pane does not apply the authored text size, weight or leading utilities, so line spacing differs slightly.
 - The RTL description shapes with a different Arabic face in WebGPU and wraps onto a second line.
 
+### Sheet
+
+All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each authored panel to the shared `WebSheet`. [Chrome checks](verify-sheet.mjs) cover all seven triggers, each edge, focus containment and return, Escape, backdrop press, the footer button, 320 and 840 px, both themes and RTL.
+
+- **WebGPU is missing.** The browser canvas host has no Sheet mount. That pane reports the gap.
+- `WebSheet` always adds a text `Close` button at the top left. The No Close Button example therefore still has one, and it takes initial focus where upstream focuses the first field.
+- The panel adds 24px padding, keeps the footer under the content instead of at the bottom edge, and has no backdrop blur or slide transition.
+- The DOM pane does not apply `capitalize`, so the side triggers read in lower case.
+- Typed values stay while a Sheet is closed. The pinned reference remounts its fields and starts over.
+- #1243 covers dialog focus return and #1244 a fixed popup inside a Sheet. Focus returned to each trigger here, and no pinned Sheet example holds a popup, so neither was reproduced.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

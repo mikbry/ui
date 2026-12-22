@@ -1,0 +1,149 @@
+// Open every Sheet with real pointer input and check its edge, focus and dismissal.
+import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
+import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+
+const origin = 'http://127.0.0.1:' + port;
+const codes = {Tab: 9, Escape: 27};
+const row = id => `[data-example=${id}], .sample-id-${id}`;
+// Row, button position in that row and the edge it opens from.
+const sheets = [
+  ['demo', 0, 'right'], ['side', 0, 'top'], ['side', 1, 'right'], ['side', 2, 'bottom'],
+  ['side', 3, 'left'], ['no-close-button', 0, 'right'], ['rtl', 0, 'left'],
+];
+const hosts = {
+  'mikui.html': {panel: 'dialog[open]', trigger: (id, i) =>
+    `document.querySelectorAll('.sample-id-${id} [class*=sheet-trigger-]')[${i}]`},
+  'viewer-reference/index.html': {panel: '[data-slot=sheet-content]', trigger: (id, i) =>
+    `[...document.querySelectorAll('[data-example=${id}] button:not([data-name=language-selector])')][${i}]`},
+};
+
+async function verify(cdp, path, width, theme) {
+  const context = `${path} ${width}px ${theme}`;
+  const {panel, trigger} = hosts[path];
+  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+  async function until(expression, message) {
+    let result;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      result = await read(expression);
+      if (result) return result;
+      await delay(50);
+    }
+    assert.fail(`${context} ${message}`);
+  }
+  async function key(key, modifiers = 0) {
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, modifiers, windowsVirtualKeyCode: codes[key]});
+    }
+    await delay(60);
+  }
+  async function clickAt(x, y) {
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1});
+    }
+  }
+  const closed = message => until(`!document.querySelector('${panel}')`, message);
+  async function open(id, index) {
+    const point = await read(`(() => {const e = ${trigger(id, index)}; e.scrollIntoView({block: 'center'});
+      const b = e.getBoundingClientRect(); return {x: b.x + b.width / 2, y: b.y + b.height / 2}})()`);
+    await clickAt(point.x, point.y);
+    await until(`!!document.querySelector('${panel}')`, `${id} ${index} opens`);
+    await delay(350);
+    return read(`(() => {const p = document.querySelector('${panel}'); const b = p.getBoundingClientRect();
+      return {left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height,
+        inside: p.contains(document.activeElement), text: p.textContent, direction: getComputedStyle(p.querySelector('[dir]') ?? p).direction}})()`);
+  }
+
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 760, deviceScaleFactor: 1, mobile: false});
+  await cdp.send('Page.reload');
+  await delay(700);
+  assert.equal(await until("!!document.querySelector('html.dark, body.dark')||true", 'theme') &&
+    await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
+  assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
+  const returned = new Set();
+  for (const [id, index, side] of sheets) {
+    const name = `${id}/${side}`;
+    const box = await open(id, index);
+    assert.ok(box.inside, `${context} ${name} takes focus`);
+    const vertical = side === 'left' || side === 'right';
+    assert.ok(Math.abs(box[side] - {left: 0, top: 0, right: width, bottom: 760}[side]) < 2, `${context} ${name} edge ${JSON.stringify(box)}`);
+    if (vertical) assert.ok(box.width <= 385 && Math.abs(box.height - 760) < 2, `${context} ${name} ${box.width}x${box.height}`);
+    else assert.ok(Math.abs(box.width - width) < 2 && box.height <= 381, `${context} ${name} ${box.width}x${box.height}`);
+    if (id === 'rtl') assert.equal(box.direction, 'rtl', `${context} ${name}`);
+    for (let step = 0; step < 7; step++) {
+      await key('Tab', step % 2 ? 8 : 0);
+      assert.equal(await read(`document.querySelector('${panel}').contains(document.activeElement)`), true, `${context} ${name} focus stays`);
+    }
+    await key('Escape');
+    await closed(`${name} Escape`);
+    await delay(350);
+    returned.add(await read(`document.activeElement === ${trigger(id, index)}`));
+    await open(id, index);
+    // A press on the backdrop, away from the panel.
+    const outside = {left: [width - 4, 380], right: [4, 380], top: [4, 756], bottom: [4, 4]}[side];
+    await clickAt(...outside);
+    await closed(`${name} outside press`);
+    await delay(350);
+  }
+  // The footer button closes the sheet.
+  await open('demo', 0);
+  const point = await read(`(() => {const b = [...document.querySelectorAll('${panel} button')]
+    .filter(e => e.textContent.trim() === 'Close').at(-1); b.scrollIntoView({block: 'nearest'});
+    const r = b.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}})()`);
+  await clickAt(point.x, point.y);
+  await closed('footer Close');
+  await delay(350);
+  // Edits persist while the sheet is closed.
+  await open('demo', 0);
+  await read(`document.querySelector('#sheet-demo-name').select()`);
+  await cdp.send('Input.insertText', {text: 'Ada'});
+  await key('Escape');
+  await closed('edit');
+  await delay(350);
+  await open('demo', 0);
+  const kept = await read(`document.querySelector('#sheet-demo-name').value`);
+  // The no-close example: upstream removes the corner button.
+  await key('Escape');
+  await closed('reset');
+  await delay(350);
+  await open('no-close-button', 0);
+  const corner = await read(`document.querySelectorAll('${panel} button').length`);
+  return {returned: [...returned].join(), kept, corner};
+}
+
+try {
+  const observed = {};
+  for (const path of Object.keys(hosts)) {
+    for (const width of [320, 840]) {
+      for (const theme of ['light', 'dark']) {
+        await withPage(`${origin}/${path}?component=sheet&theme=${theme}`, async cdp => {
+          await delay(300);
+          observed[path] = await verify(cdp, path, width, theme);
+        });
+      }
+    }
+  }
+  assert.deepEqual(observed['mikui.html'].returned, 'true');
+  assert.equal(observed['mikui.html'].kept, 'Ada');
+  // Known gap: WebSheet always adds its own close button.
+  assert.equal(observed['mikui.html'].corner, 1);
+  assert.equal(observed['viewer-reference/index.html'].corner, 0);
+  for (const theme of ['light', 'dark']) {
+    await withPage(`${origin}/index.html?component=sheet&theme=${theme}`, async cdp => {
+      let pane;
+      for (let attempt = 0; attempt < 100 && !pane?.[1]; attempt++) {
+        await delay(100);
+        pane = await evaluate(cdp, `(() => {
+          const doc = document.querySelectorAll('iframe')[2]?.contentDocument;
+          return [doc?.documentElement?.dataset.smoke, doc?.querySelector('[data-gap=sheet]')?.textContent ?? ''];
+        })()`);
+      }
+      assert.equal(pane[0], 'gap');
+      assert.match(pane[1], /no Sheet mount/);
+    });
+  }
+  console.log('Verified Sheet', JSON.stringify(observed));
+} finally {
+  closeServer();
+}

@@ -191,3 +191,9 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 
 - The [five scenes](src/viewer_separator.rs) use the public `Separator` with plain view and text elements. They add no recipe and no branded method.
 - Cross-axis stretching in the canvas host is open library work.
+
+## Sheet
+
+- Open state, sides, extent and dismissal stay in `crates/core/src/headless/sheet.rs`, with the DOM projection in `crates/web/src/sheet.rs`.
+- The [four scenes](src/viewer_sheet.rs) author plain views and hand them to `WebSheet`. The footer button calls its public `close`. They add no recipe and no branded method.
+- A browser canvas mount, an optional corner button and a close part for content are open library work.

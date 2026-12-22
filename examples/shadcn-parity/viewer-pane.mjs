@@ -23,7 +23,6 @@ export function previewGap(id, reason) {
 
 // The upstream index also lists components with no standalone Mik/ui fixture.
 const noFixture = new Set([
-  'sheet',
   'sidebar', 'tooltip', 'trace',
 ]);
 
@@ -34,6 +33,7 @@ const hostOnly = new Map([
 // Pages with a DOM host but no browser canvas host.
 const noCanvasHost = new Map([
   ['resizable', 'The browser canvas host has no Resizable mount, so this pane has no split panels.'],
+  ['sheet', 'The browser canvas host has no Sheet mount, so this pane has no Sheet examples.'],
 ]);
 
 export function prepareMikui(id, canvas) {

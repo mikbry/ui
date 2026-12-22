@@ -72,6 +72,7 @@ fn content(id: &str) -> View {
         "scroll-area" => return super::viewer_scroll_area::examples(),
         "select" => return super::viewer_select::examples(),
         "separator" => return super::viewer_separator::examples(),
+        "sheet" => return super::viewer_sheet::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }

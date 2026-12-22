@@ -732,3 +732,17 @@ test('Separator shows the public element and pinned examples', () => {
     assert.ok(sources[ref.Component].path.endsWith('/ui/separator.tsx'));
   }
 });
+
+test('Sheet shows the shared model, DOM host and missing canvas host', () => {
+  const rows = readJson('./viewer-sheet-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'side', 'no-close-button', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['sheet/' + id];
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/sheet.rs');
+    assert.match(sources[rust['DOM mount']].code, /WebSheet::new/);
+    assert.match(sources[rust['Missing WebGPU host']].code, /no Sheet mount/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/sheet-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/sheet.tsx'));
+  }
+});

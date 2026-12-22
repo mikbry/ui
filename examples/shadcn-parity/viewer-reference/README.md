@@ -452,3 +452,9 @@ the earlier single Select preview. [Select docs](https://ui.shadcn.com/docs/comp
 
 The five rows use the Base Nova Separator recipe with the pinned examples.
 [Separator docs](https://ui.shadcn.com/docs/components/base/separator)
+
+## Sheet
+
+The four rows use the Base registry wrapper with the Nova classes expanded
+and the pinned examples. The close icon placeholder resolves to Lucide.
+[Sheet docs](https://ui.shadcn.com/docs/components/base/sheet)

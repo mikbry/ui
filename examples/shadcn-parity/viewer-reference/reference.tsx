@@ -89,6 +89,8 @@ import { questionnaireExamples } from "./questionnaire-examples"
 import questionnaireRows from "../viewer-questionnaire-rows.json"
 import { radioGroupExamples } from "./radio-group-examples"
 import radioGroupRows from "../viewer-radio-group-rows.json"
+import { sheetExamples } from "./sheet-examples"
+import sheetRows from "../viewer-sheet-rows.json"
 import { separatorExamples } from "./separator-examples"
 import separatorRows from "../viewer-separator-rows.json"
 import { selectExamples } from "./select-examples"
@@ -301,6 +303,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["scroll-area", { rows: scrollAreaRows, examples: scrollAreaExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["select", { rows: selectRows, examples: selectExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["separator", { rows: separatorRows, examples: separatorExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["sheet", { rows: sheetRows, examples: sheetExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
