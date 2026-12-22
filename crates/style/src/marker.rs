@@ -31,7 +31,7 @@ pub fn marker() -> MarkerRecipe {
         separator: "flex items-center gap-3",
         frame: "flex flex-col gap-2",
         icon: "flex items-center justify-center shrink-0 w-4 h-4",
-        caption: "flex flex-col min-w-0 wrap-break-word",
+        caption: "flex flex-col min-w-0 wrap-anywhere",
         content: "text-sm",
         centered_content: "text-sm text-center",
         // Only the caption is underlined, not the whole anchor.

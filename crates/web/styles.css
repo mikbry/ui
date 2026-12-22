@@ -310,7 +310,7 @@
   }
   :where(a.no-underline) { text-decoration: none; }
   :where(.min-w-0) { min-width: 0; }
-  :where(.wrap-break-word) { overflow-wrap: break-word; }
+  :where(.wrap-anywhere) { overflow-wrap: anywhere; }
   :where(a[data-mikui-hover-fill]) { color: inherit; text-decoration: none; }
   :where([data-mikui-hover-fill]) { --mikui-active-fill: initial; }
   :where([data-mikui-hover-fill]:hover:not([aria-disabled="true"])) {

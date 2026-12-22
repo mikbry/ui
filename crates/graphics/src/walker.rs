@@ -6099,9 +6099,22 @@ fn render_text(
             max_lines: Some((content_rect.size.height / line_height).floor().max(1.) as usize),
             ..LayoutSpec::default()
         };
-        let runs = ctx
+        let mut runs = ctx
             .text_system
             .layout(&text.content, &spec, Some(inner_width));
+        // Positioned runs no longer carry their source string. Retain the
+        // scalar used by the normal bitmap fallback if outline extraction
+        // fails, without replacing layout-synthesized glyphs like ellipses.
+        let chars: Vec<_> = text.content.chars().collect();
+        for run in &mut runs {
+            if run.render_class == mikui_text::TextRenderClass::Slug {
+                for glyph in &mut run.glyphs {
+                    if glyph.fallback_char.is_none() {
+                        glyph.fallback_char = chars.get(glyph.cluster as usize).copied();
+                    }
+                }
+            }
+        }
         ctx.scene
             .primitives
             .extend(runs.into_iter().map(|run| Primitive::PositionedText {
@@ -9267,6 +9280,51 @@ mod tests {
             (bottom_quad.rect.size.width - layout_rect.size.width).abs() < 0.01,
             "the hairline must span the box's full width: {bottom_quad:?}"
         );
+    }
+
+    #[test]
+    fn decorated_text_retains_the_fallback_scalar_for_each_positioned_outline() {
+        use mikui_text::CompositeTextSystem;
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        let mut core = CoreMikui::new().child(CoreText::new("Résumé"));
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        core.tree_mut()
+            .set_presentation(id, mikui_style::element::Underline(3));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let mut scalars = String::new();
+        for primitive in &out.scene.primitives {
+            if let Primitive::PositionedText { run, .. } = primitive {
+                for glyph in &run.glyphs {
+                    scalars.push(glyph.fallback_char.expect("fallback scalar"));
+                }
+            }
+        }
+        assert_eq!(scalars, "Résumé");
     }
 
     /// #439 review round 1: a real font's glyph advances almost never land

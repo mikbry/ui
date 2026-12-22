@@ -427,7 +427,7 @@ export function collectSources() {
       if (component === 'marker') {
         rust['Marker parts'] = excerpt('crates/core/src/components/marker.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['Message semantics'] = excerpt('crates/core/src/headless/marker.rs');
-        rust['DOM text wrapping'] = excerpt('crates/web/styles.css', /^  :where\(a\.no-underline\)/, /^  :where\(\.wrap-break-word\)/);
+        rust['DOM text wrapping'] = excerpt('crates/web/styles.css', /^  :where\(a\.no-underline\)/, /^  :where\(\.wrap-anywhere\)/);
         rust['Marker recipe'] = excerpt('crates/style/src/marker.rs');
         ref['Reference frame'] = tsx('marker-examples');
         ref.Theme = excerpt(reference + 'rhea-blue.css');

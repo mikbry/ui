@@ -165,6 +165,20 @@ async function verify(cdp, host, theme, direction) {
     });
     await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
     assert.equal(await read('document.documentElement.scrollWidth'), width, context + ' horizontal fit');
+    if (host === 'dom' && width === 160) {
+      const fits = await read(`(() => {
+        const marker = document.querySelector('[data-variant=separator][data-slot=marker]');
+        const caption = marker.querySelector('[data-slot=marker-content]');
+        const original = caption.textContent;
+        try {
+          caption.textContent = 'W'.repeat(40);
+          const outer = marker.getBoundingClientRect(), inner = caption.getBoundingClientRect();
+          return inner.left >= outer.left && inner.right <= outer.right &&
+            caption.scrollWidth <= caption.clientWidth && inner.height > 40;
+        } finally { caption.textContent = original; }
+      })()`);
+      assert.ok(fits, context + ' long separator captions wrap inside narrow rows');
+    }
     const controls = gpu ? await canvas('debug_example_controls') : [];
     const elements = gpu ? await canvas('debug_example_elements') : [];
     for (const [id, expected] of Object.entries(examples)) {
