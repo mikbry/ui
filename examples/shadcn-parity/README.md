@@ -2037,14 +2037,14 @@ stay on the shared scalar: those are sub-pixel cosmetic nudges (at most
 them would mean changing `mikui-vector2d-wgpu`'s public API for no
 correctness gain.
 
-**Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
-`Image` primitive lane yet (#250). `#mikui-canvas`'s own `touch-action:
-none` (webgpu.html) blocks touch panning over the whole canvas now that
-it covers the whole page (#374 review round 5's wheel fix only covers
-mouse wheel input) — not evaluated here since #180 already defers
-real-device mobile acceptance criteria to a separate prerequisite; a
-narrower `touch-action: pan-y` is the likely fix if/when that's picked
-up. None of this affects the DOM or shadcn/ui panes.
+**Known gaps** include the missing `Backdrop` blur and `Image` primitive
+lane (#250). In `webgpu.html`, `#mikui-canvas` uses `touch-action: pinch-zoom`.
+The browser handles pinch zoom and the canvas handles one-finger input.
+Native one-finger page panning remains limited over the canvas. The wheel
+fix in #374 covers mouse wheel input. The [Navigation Menu browser test](verify-navigation-menu.mjs)
+checks two-finger zoom over both links and canvas gaps, and one-finger
+scrolling within a clipped menu. Real-device mobile testing remains
+separate (#180). The DOM and shadcn/ui panes use their own touch handling.
 
 ### Browser smoke test
 
