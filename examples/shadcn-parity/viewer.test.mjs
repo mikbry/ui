@@ -134,11 +134,11 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
-test('Message Scroller shows sources for the nine live rows and records the other two as pending', () => {
+test('Message Scroller shows sources for all eleven pinned rows', () => {
   const component = 'message-scroller';
   const rows = readJson('./viewer-message-scroller-rows.json');
-  assert.deepEqual(rows.map(({id}) => id), ['demo', 'anchoring', 'group-chat', 'streaming', 'opening-position', 'load-history', 'commands', 'visibility', 'scrollable']);
-  assert.equal(pendingExamples[component].length, 2);
+  assert.equal(rows.length, 11);
+  assert.equal(pendingExamples[component], undefined);
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples[component + '/' + id];
@@ -149,19 +149,33 @@ test('Message Scroller shows sources for the nine live rows and records the othe
     assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message-scroller.tsx'));
     assert.ok(sources[ref['Scroller parts']].path.endsWith('/vendor/shadcn-react/message-scroller/components.tsx'));
   }
-  for (const id of ['demo', 'streaming']) {
+  for (const id of ['demo', 'previous-context', 'streaming', 'animation']) {
     const {rust, ref} = examples[component + '/' + id];
     assert.equal(sources[rust['Chat controls']].path, 'crates/core/src/components/message_scroller/chat.rs');
     assert.equal(sources[rust['Chat state']].path, 'crates/core/src/headless/message_scroller/chat.rs');
-    assert.match(sources[rust['Scripted transcript']].code, /^fn scripted_chat\(/);
     assert.match(sources[rust['View events and delayed ticks']].code, /pub struct DelayedTick/);
     assert.equal(sources[rust['DOM timer routing']].path, 'crates/web/src/render/view_input.rs');
     assert.equal(sources[rust['WebGPU timer routing']].path, 'crates/web/src/canvas/view_input.rs');
     assert.match(sources[rust['WebGPU timer routing']].code, /DelayedTick/);
-    assert.ok(sources[ref['Read-only composer']].path.endsWith('/ui/rhea/input-group.tsx'));
     assert.ok(sources[ref['Local stream']].path.endsWith('/vendor/shadcn-helpers/core/stream.ts'));
     assert.ok(sources[ref['Stream event lowering']].path.endsWith('/vendor/shadcn-helpers/core/lower.ts'));
+    if (id !== 'animation') {
+      assert.match(sources[rust['Scripted transcript']].code, /^fn scripted_chat\(/);
+      assert.ok(sources[ref['Read-only composer']].path.endsWith('/ui/rhea/input-group.tsx'));
+    }
   }
+  const context = examples[component + '/previous-context'];
+  assert.equal(sources[context.rust['Context controls']].path, 'crates/core/src/components/message_scroller/context.rs');
+  assert.equal(sources[context.rust['Slider recipe']].path, 'crates/style/src/slider.rs');
+  assert.ok(sources[context.ref['Peek slider']].path.endsWith('/ui/rhea/slider.tsx'));
+  const animation = examples[component + '/animation'];
+  assert.equal(sources[animation.rust['Motion controls']].path, 'crates/core/src/components/message_scroller/motion.rs');
+  assert.equal(sources[animation.rust['Motion state']].path, 'crates/core/src/headless/message_scroller/motion.rs');
+  assert.match(sources[animation.rust['Motion presentation']].code, /^pub struct PaintMotion/);
+  assert.equal(sources[animation.rust['DOM motion projection']].path, 'crates/web/src/render/view_geometry.rs');
+  assert.equal(sources[animation.rust['WebGPU motion projection']].path, 'crates/graphics/src/walker.rs');
+  assert.ok(sources[animation.ref['Preset select']].path.endsWith('/ui/rhea/select.tsx'));
+  assert.ok(sources[animation.ref['Animation presets']].path.endsWith('/message-animations.ts'));
   const anchoring = examples[component + '/anchoring'];
   const groupChat = examples[component + '/group-chat'];
   for (const {rust} of [anchoring, groupChat]) {

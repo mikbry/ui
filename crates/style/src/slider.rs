@@ -22,3 +22,39 @@ pub fn thumb() -> Surface {
         stroke: Some((Paint::ForegroundTint(0.4), 1.)),
     }
 }
+
+/// A single-thumb slider paired with its current value on the same line.
+pub const INLINE_GROUP: &str = "flex items-center gap-2 w-28 shrink-0";
+pub const INLINE_VALUE: &str = "text-xs text-muted-foreground shrink-0";
+pub const INLINE_TRACK: &str = "flex items-center h-4";
+pub const INLINE_THUMB: &str = "w-4 h-4 shrink-0";
+
+pub fn inline_bar(active: bool) -> Surface {
+    Surface {
+        fill: if active {
+            Paint::Primary
+        } else {
+            Paint::InputTint(0.9)
+        },
+        ..bar(active)
+    }
+}
+
+pub fn inline_thumb() -> Surface {
+    let white = [255; 3];
+    let edge = [230; 3];
+    Surface {
+        fill: Paint::Srgb {
+            light: white,
+            dark: white,
+        },
+        radius: 8.,
+        stroke: Some((
+            Paint::Srgb {
+                light: edge,
+                dark: edge,
+            },
+            1.,
+        )),
+    }
+}

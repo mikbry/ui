@@ -510,9 +510,8 @@ export function collectSources() {
         ref.Card = tsx('ui/rhea/card');
         ref.Button = tsx('ui/rhea/button');
         ref.Theme = excerpt(reference + 'rhea-blue.css');
-        if (id === 'demo' || id === 'streaming') {
-          rust['Scripted transcript'] = fn(module, 'scripted_chat');
-          rust['Composer menu glyphs'] = excerpt(module, /^const PAPERCLIP:/, /^const GLOBE:/);
+        const composer = ['demo', 'previous-context', 'streaming'].includes(id);
+        if (composer || id === 'animation') {
           rust['Chat controls'] = excerpt('crates/core/src/components/message_scroller/chat.rs');
           rust['Chat state'] = excerpt('crates/core/src/headless/message_scroller/chat.rs');
           rust['View events and delayed ticks'] = excerpt('crates/core/src/components/view_input.rs', /^pub enum ViewEvent/, /^pub struct ViewInput/, -2);
@@ -520,15 +519,12 @@ export function collectSources() {
           rust['WebGPU control routing'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control\(/, /^    }/);
           rust['WebGPU timer routing'] = excerpt('crates/web/src/canvas/view_input.rs', /^    fn schedule_view_tick\(/, /^    }/);
           rust['Browser timer'] = fn('crates/web/src/utils.rs', 'after_delay');
-          rust['Composer menu API'] = excerpt('crates/core/src/components/dropdown_menu.rs', /^    pub fn prefer_above\(/, /^    }/);
-          rust['Popup placement'] = fn('crates/core/src/components/overlay/anchor.rs', 'place');
-          rust['Empty parts'] = excerpt('crates/core/src/components/empty.rs');
-          rust['Empty recipe'] = excerpt('crates/style/src/empty.rs');
           rust['Button API'] = buttonParts['Button API'];
-          ref.Empty = tsx('ui/rhea/empty');
-          ref['Read-only composer'] = tsx('ui/rhea/input-group');
-          ref['Composer menu'] = tsx('ui/rhea/dropdown-menu');
-          ref['Reset tooltip'] = tsx('ui/rhea/tooltip');
+          if (id !== 'previous-context') {
+            rust['Empty parts'] = excerpt('crates/core/src/components/empty.rs');
+            rust['Empty recipe'] = excerpt('crates/style/src/empty.rs');
+            ref.Empty = tsx('ui/rhea/empty');
+          }
           ref['Chat import bridge'] = excerpt(reference + 'message-scroller-scripted-chat.ts');
           const helpers = reference + 'vendor/shadcn-helpers/';
           ref['Chat builder'] = excerpt(helpers + 'core/chat.ts');
@@ -537,6 +533,33 @@ export function collectSources() {
           ref['Local stream'] = excerpt(helpers + 'core/stream.ts');
           ref['Stream event lowering'] = excerpt(helpers + 'core/lower.ts');
           ref['Stream chunk timing'] = excerpt(helpers + 'core/utils.ts');
+        }
+        if (composer) {
+          rust['Scripted transcript'] = fn(module, 'scripted_chat');
+          rust['Composer menu glyphs'] = excerpt(module, /^const PAPERCLIP:/, /^const GLOBE:/);
+          rust['Composer menu API'] = excerpt('crates/core/src/components/dropdown_menu.rs', /^    pub fn prefer_above\(/, /^    }/);
+          rust['Popup placement'] = fn('crates/core/src/components/overlay/anchor.rs', 'place');
+          ref['Read-only composer'] = tsx('ui/rhea/input-group');
+          ref['Composer menu'] = tsx('ui/rhea/dropdown-menu');
+          ref['Reset tooltip'] = tsx('ui/rhea/tooltip');
+        }
+        if (id === 'previous-context') {
+          rust['Context controls'] = excerpt('crates/core/src/components/message_scroller/context.rs');
+          rust['Headless slider'] = excerpt('crates/core/src/headless/slider.rs');
+          rust['Slider recipe'] = excerpt('crates/style/src/slider.rs');
+          ref['Peek slider'] = tsx('ui/rhea/slider');
+        }
+        if (id === 'animation') {
+          rust['Motion controls'] = excerpt('crates/core/src/components/message_scroller/motion.rs');
+          rust['Motion state'] = excerpt('crates/core/src/headless/message_scroller/motion.rs');
+          rust['Motion presentation'] = excerpt('crates/style/src/element.rs', /^pub struct PaintMotion/, /^}/);
+          rust['DOM motion projection'] = excerpt('crates/web/src/render/view_geometry.rs', /^pub\(super\) fn project/, /^}/);
+          rust['WebGPU paint offsets'] = fn('crates/graphics/src/walker.rs', 'apply_paint_offsets');
+          rust['WebGPU motion projection'] = fn('crates/graphics/src/walker.rs', 'walk_node');
+          rust['Choice menu'] = excerpt('crates/core/src/components/dropdown_menu.rs', /^impl DropdownMenu /, /^}/);
+          rust['Selected option projection'] = excerpt('crates/core/src/components/dropdown_menu/input.rs', /^pub\(super\) fn project/, /^}/);
+          rust['Choice routing'] = excerpt('crates/core/src/components/dropdown_menu/input.rs', /^pub\(super\) fn handle/, /^}/);
+          ref['Preset select'] = tsx('ui/rhea/select');
         }
         if (id === 'anchoring' || id === 'group-chat') {
           rust['Turn controls'] = excerpt('crates/core/src/components/message_scroller/turns.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
@@ -568,7 +591,7 @@ export function collectSources() {
         }
         if (id === 'commands') ref['Command menu'] = tsx('ui/rhea/dropdown-menu');
         if (id === 'visibility') ref['Outline preview'] = tsx('ui/rhea/hover-card');
-        if (['demo', 'anchoring', 'streaming', 'scrollable'].includes(id)) {
+        if (['demo', 'anchoring', 'previous-context', 'streaming', 'animation', 'scrollable'].includes(id)) {
           ref['Animated messages'] = tsx('ui/rhea/message-animated');
           ref['Animation presets'] = excerpt(reference + 'message-animations.ts');
         } else if (['commands', 'load-history', 'visibility'].includes(id)) {

@@ -28,9 +28,11 @@ const titles = {
   demo: 'New Chat',
   anchoring: 'Anchoring Turns',
   'group-chat': 'Group Chat',
+  'previous-context': 'Keeping Context Visible',
   streaming: 'Streaming Messages',
   'opening-position': 'Opening Position',
   'load-history': 'Load History',
+  animation: 'Animation',
   commands: 'Commands',
   visibility: 'Transcript Outline',
   scrollable: 'Scroll Status',
@@ -41,6 +43,7 @@ const anchorRoles = {user: 'Anchor user messages', assistant: 'Anchor assistant 
 const anchorIds = [1, 2, 3].flatMap(turn => ['user', 'assistant'].map(role => `anchor-${turn}-${role}`));
 const joined = 'Rocky has joined the chat';
 const chatChoices = ['Add Photos & Files', 'Create Image', 'Deep Research', 'Web Search'];
+const animationPresets = ['Fade', 'Slide Up', 'Slide Side', 'Pop', 'Spring Bounce', 'Blur Fade', 'Scale Fade'];
 const statuses = {
   top: 'You are at the top. You can only scroll down.',
   middle: 'You can scroll both ways.',
@@ -81,15 +84,23 @@ function domState(row, reference) {
     const current = items.find(item => item.dataset.current === 'true')
       ?? anchors[indicators.findIndex(item => item.dataset.current === 'true')];
     const menu = find('[role=menu]', document);
+    const listbox = find('[role=listbox]', document);
     const outline = find('[data-slot=hover-card-content]', document);
     const tabs = [...root.querySelectorAll('[role=tab]')].map(describe);
     const buttons = [...root.querySelectorAll('button,[role=button]')].filter(shown).map(describe);
+    const preset = find('[aria-label="Animation preset"]');
+    const slider = find('[role=slider],input[type=range]');
+    const track = slider && (find('[data-slot=slider-track],.mikui-slider-track') || slider);
     return {
       viewport: viewport && {...rect(viewport), offset: viewport.scrollTop, maxOffset: viewport.scrollHeight - viewport.clientHeight,
         label: viewport.getAttribute('aria-label')},
       viewportBounds: rect(viewportElement),
       log: log && {busy:log.getAttribute('aria-busy'), relevant:log.getAttribute('aria-relevant')},
       prompt: prompt?.textContent,
+      slider: slider && {...describe(slider), track: rect(track), value: Number(slider.getAttribute('aria-valuenow') ?? slider.value)},
+      preset: preset && {...describe(preset), value: preset.querySelector('[data-slot=select-value]')?.textContent ?? preset.textContent},
+      presets: [...((listbox || menu)?.querySelectorAll('[role=option],[role=menuitemradio]') ?? [])].filter(shown)
+        .map(part => ({...describe(part), selected: part.getAttribute('aria-selected') === 'true' || part.getAttribute('aria-checked') === 'true'})),
       spacer: viewportElement?.querySelector('[data-message-scroller-spacer]')?.getBoundingClientRect().height,
       laidOutIds: allItems.filter(part => {
         const {width,height} = rect(part);
@@ -145,10 +156,17 @@ function gpuState(row) {
       : [];
     const buttons = rowControls.filter(part => part.kind === 'button' || part.role === 'button').map(hostRect);
     const empty = rowControls.find(part => part.slot === 'empty');
+    const slider = rowControls.find(part => part.kind === 'slider' || part.role === 'slider');
+    const track = rowControls.find(part => part.slot === 'slider-track');
+    const preset = rowControls.find(part => part.label === 'Animation preset');
     return {
       viewport: viewport && hostRect(viewport), end: end && hostRect(end), trigger: trigger && hostRect(trigger),
       viewportBounds: viewport && hostRect(viewport),
       log, prompt: prompt?.text || prompt?.label,
+      slider: slider && {...hostRect(slider), track: track && hostRect(track), value: Number(slider.value)},
+      preset: preset && {...hostRect(preset), value: preset.text ?? elements.find(part => part.kind === 'button' && fits(preset, part))?.text},
+      presets: layers.controls.filter(part => part.layer != null && part.role === 'menuitemradio').sort((a,b) => a.y-b.y)
+        .map(part => hostRect({...part, label:part.name, selected:part.checked, x:part.x-part.width/2, y:part.y-part.height/2})),
       laidOutIds: items.filter(part => part.width > 0 && part.height > 0).map(part => part.id),
       empty: empty && hostRect(empty), buttons,
       current: items.find(item => item.current === true || item.current === 'true')?.id,
@@ -221,7 +239,12 @@ async function verify(cdp, host, dir) {
   async function focusControl(label) {
     const probe = host === 'gpu'
       ? "import('./pkg-canvas/shadcn_parity.js').then(m=>m.debug_focused_control())"
-      : "document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent?.trim() || ''";
+      : `(() => {
+        const element = document.activeElement;
+        return element?.getAttribute('aria-label')
+          || element?.closest('[data-slot=slider][aria-label]')?.getAttribute('aria-label')
+          || element?.textContent?.trim() || '';
+      })()`;
     for (let index = 0; index < 30; index++) {
       if (normalize(await read(probe)).endsWith(label)) return;
       await key('Tab', 9);
@@ -328,6 +351,23 @@ async function verify(cdp, host, dir) {
       await input(menu.choices[1]);
     }
     const closed = await until(row, s => !s.choices.length && empty(s), 'selects a file option and closes the menu');
+    if (host === 'gpu') {
+      // A software adapter can draw several streaming frames between CDP
+      // reads. Sample each committed canvas frame until the first reply ends.
+      await read(`import('./pkg-canvas/shadcn_parity.js').then(m => {
+        const lengths = window.replyLengths = [];
+        const observer = new MutationObserver(() => {
+          const parts = JSON.parse(m.debug_example_controls()).filter(c => c.example === ${JSON.stringify(row)});
+          const log = parts.find(c => c.role === 'log');
+          if (log?.busy === 'true') {
+            lengths.push(parts.find(c => c.id === ${JSON.stringify(replyId(1))})?.textLength ?? 0);
+          } else if (lengths.length) {
+            observer.disconnect();
+          }
+        });
+        observer.observe(document.querySelector('canvas'), {attributes:true, attributeFilter:['data-content-height']});
+      })`);
+    }
     if (width === 840 && !streaming) {
       await focusControl('Send');
       await key('Enter', 13);
@@ -337,16 +377,40 @@ async function verify(cdp, host, dir) {
     const pending = await until(row, s => busy(s) && item(s, 'msg-1') && send(s)?.disabled && resetChat(row, s)?.disabled,
       'sets the log busy and disables Send and Reset during streaming');
     assert.equal(pending.log.relevant, 'additions', `${host} ${row} announces newly added log content`);
-    const partial = await until(row, s => busy(s) && length(s, 1) > 0 && length(s, 1) < 400,
-      'shows a partial assistant reply', 100);
-    await until(row, s => length(s, 1) > length(partial, 1) + 10, 'grows the reply in place', 100);
+    if (host !== 'gpu') {
+      const partial = await until(row, s => busy(s) && length(s, 1) > 0 && length(s, 1) < 400,
+        'shows a partial assistant reply', 100);
+      await until(row, s => length(s, 1) > length(partial, 1) + 10, 'grows the reply in place', 100);
+    }
     const completed = await until(row, s => s.log?.busy === 'false' && length(s, 1) > 420
       && send(s)?.disabled === false && resetChat(row, s)?.disabled === false,
       'completes the reply and clears the busy state', 120);
+    if (host === 'gpu') {
+      const lengths = await read('window.replyLengths');
+      const partial = lengths.find(n => n > 0 && n < 400);
+      assert.ok(partial && length(completed, 1) > partial + 10,
+        `${host} ${row} grows the partial reply in place: ${JSON.stringify(lengths)}`);
+    }
     assert.ok(normalize(completed.prompt || completed.text).includes('Okay, but when someone sends a new message'),
       `${host} ${row} advances the queued prompt`);
 
-    if (streaming) {
+    if (!streaming) return;
+    if (host === 'gpu') {
+      // The first exchange runs in real time. On software adapters a wheel
+      // redraw can outlive a whole reply. Slow only the two input sequences.
+      await read(`(() => {
+        const now = performance.now.bind(performance);
+        const start = now();
+        Object.defineProperty(performance, 'now', {configurable:true, value: () => start + (now() - start) / 5});
+      })()`);
+    }
+    try {
+      await verifyLiveEdge();
+    } finally {
+      if (host === 'gpu') await read('delete performance.now');
+    }
+
+    async function verifyLiveEdge() {
       const liveEdge = (s, exchange) => {
         const latest = reply(s, exchange);
         return latest && s.viewport && !active(s.end?.active)
@@ -400,20 +464,8 @@ async function verify(cdp, host, dir) {
       if (host === 'gpu') {
         const completed = await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && liveEdge(s, 2),
           'follows the rest of the second reply to the live edge', 120);
-        // Keep the first two turns in real time. On software adapters drawing
-        // the wheel and click can consume an entire reply. Slow the monotonic
-        // clock only for this extra turn so intermediate frames are observable.
-        await read(`(() => {
-          const now = performance.now.bind(performance);
-          const start = now();
-          Object.defineProperty(performance, 'now', {configurable:true, value: () => start + (now() - start) / 5});
-        })()`);
-        try {
-          const following = await catchUpCanvasStream(row, completed, reviewing.end);
-          await verifyFollowing(3, following);
-        } finally {
-          await read('delete performance.now');
-        }
+        const following = await catchUpCanvasStream(row, completed, reviewing.end);
+        await verifyFollowing(3, following);
       } else {
         await verifyFollowing(2, await read('window.messageScrollerResume'));
       }
@@ -465,6 +517,170 @@ async function verify(cdp, host, dir) {
           `${host} Preview reset leaves the populated Streaming transcript alone`);
       }
     }
+  }
+
+  async function verifyPreviousContext(width) {
+    const row = 'previous-context';
+    const reset = s => control(s, 'Reset context example');
+    const seeded = s => s.log?.busy === 'false' && item(s, 'msg-1') && length(s, 1) > 420
+      && !s.laidOutIds.includes('msg-3') && s.slider?.value === 64 && s.slider.disabled === false
+      && send(s)?.disabled === false && reset(s)?.disabled === false;
+    const initial = await until(row, seeded, 'opens with the first exchange and a 64px peek');
+    assert.ok(normalize(initial.prompt || initial.text).includes('Okay, but when someone sends a new message'),
+      `${host} previous context starts with the second queued prompt`);
+    await input(initial.slider.track);
+    const adjusted = await until(row, s => s.slider?.value > 64 && s.slider.value < 128,
+      'moves the peek slider to an intermediate value by pointer');
+    await focusControl('Previous context peek');
+    const peek = width === 840 ? 128 : 64;
+    await key(peek === 128 ? 'End' : 'Home', peek === 128 ? 35 : 36);
+    await until(row, s => s.slider?.value === peek, 'keyboard selects the range endpoint');
+    await key(peek === 128 ? 'ArrowDown' : 'ArrowUp', peek === 128 ? 40 : 38);
+    await until(row, s => s.slider?.value === (peek === 128 ? 127 : 65), 'keyboard advances by one pixel');
+    await key(peek === 128 ? 'End' : 'Home', peek === 128 ? 35 : 36);
+    const selected = await until(row, s => s.slider?.value === peek, 'restores the selected peek');
+    assert.ok(adjusted.slider.track.x >= 0 && adjusted.slider.track.x + adjusted.slider.track.width <= width + 1,
+      `${host} slider fits ${width}px`);
+
+    await input(send(selected), 'press');
+    const anchored = s => {
+      const previous = reply(s, 1);
+      return atInset(s, item(s, 'msg-3'), 44 + peek) && previous?.y < s.viewport.y
+        && Math.abs(previous.y + previous.height - s.viewport.y - (12 + peek)) <= 3;
+    };
+    const pending = await until(row, s => busy(s) && s.slider?.disabled && send(s)?.disabled && reset(s)?.disabled
+      && anchored(s), `places the new turn ${44 + peek}px down with the earlier reply visible`);
+    assert.equal(pending.slider.value, peek);
+    const ready = await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && anchored(s)
+      && !s.slider?.disabled && send(s)?.disabled === false && reset(s)?.disabled === false,
+      'keeps the previous context visible after the reply finishes', 140);
+    await input(reset(ready));
+    await until(row, seeded, 'reset restores the seeded transcript and the 64px peek');
+  }
+
+  async function captureMessageMotion(row, id, action) {
+    const rowSelector = '[data-example="' + row + '"],.sample-id-' + row;
+    const itemSelector = '[data-message-id="' + id + '"]';
+    const measure = host === 'gpu'
+      ? `() => {
+          const parts = JSON.parse(m.debug_example_controls()).filter(part => part.example === ${JSON.stringify(row)});
+          const motion = parts.find(part => part.id === ${JSON.stringify(id)});
+          if (!motion) return;
+          return {...motion, busy:parts.some(part => part.role === 'log' && part.busy === 'true'),
+            blocked:['Send Message', 'Reset animated messages'].every(label => parts.some(part => part.label === label && part.disabled))};
+        }`
+      : `() => {
+          const root = document.querySelector(${JSON.stringify(rowSelector)});
+          const item = root?.querySelector(${JSON.stringify(itemSelector)});
+          const surface = ${host === 'reference' ? 'item' : 'item?.firstElementChild'};
+          if (!surface || !surface.getClientRects().length) return;
+          const css = getComputedStyle(surface);
+          const matrix = css.transform === 'none' ? new DOMMatrixReadOnly() : new DOMMatrixReadOnly(css.transform);
+          const [x = 0,y = 0] = css.translate === 'none' ? [] : css.translate.trim().split(' ').map(parseFloat);
+          return {opacity:Number(css.opacity), translateX:x + matrix.e, translateY:y + matrix.f,
+            blur:css.filter.startsWith('blur(') ? parseFloat(css.filter.slice(5)) : 0,
+            scale:css.scale === 'none' ? Math.hypot(matrix.a,matrix.b) : parseFloat(css.scale),
+            busy:root.querySelector('[role=log]')?.getAttribute('aria-busy') === 'true',
+            blocked:['Send Message', 'Reset animated messages'].every(label => [...root.querySelectorAll('button')]
+              .some(el => (el.getAttribute('aria-label') || el.textContent.trim()) === label && el.disabled))};
+        }`;
+    const start = host === 'gpu' ? "import('./pkg-canvas/shadcn_parity.js').then(m => {" : '(() => {';
+    const end = host === 'gpu' ? '})' : '})()';
+    await read(`${start}
+      window.messageMotion?.stop();
+      const measure = ${measure};
+      const samples = [];
+      const events = new AbortController();
+      let frame;
+      function stop() {events.abort(); cancelAnimationFrame(frame); return samples;}
+      function sample() {
+        const part = measure();
+        if (!part || !(part.height ?? 1)) return;
+        const record = {blur:part.blur ?? 0, opacity:part.opacity ?? 1, translateX:part.translateX ?? 0, translateY:part.translateY ?? 0,
+          scale:part.scale ?? 1, preset:part.preset, busy:part.busy, blocked:part.blocked};
+        samples.push(record);
+      }
+      function tick() {
+        sample();
+        if (samples.length < 45) frame = requestAnimationFrame(tick);
+      }
+      window.addEventListener('pointerup', sample, {signal:events.signal});
+      window.addEventListener('keyup', sample, {signal:events.signal});
+      window.messageMotion = {stop};
+      frame = requestAnimationFrame(tick);
+    ${end}`);
+    await action();
+  }
+
+  async function verifyAnimation(width, extraPresets = false) {
+    const row = 'animation';
+    const sendMessage = s => control(s, 'Send Message');
+    const reset = s => control(s, 'Reset animated messages');
+    const empty = name => s => s.empty?.height > 0 && !s.viewport && !s.laidOutIds.length
+      && reset(s)?.disabled && sendMessage(s)?.disabled === false && normalize(s.preset?.value) === name;
+    async function choose(label, current, keyboard = false) {
+      const before = await state(row);
+      await input(before.preset);
+      const open = await until(row, s => s.presets.length === animationPresets.length, 'opens the full animation picker');
+      assert.deepEqual(names(open.presets), animationPresets, `${host} animation preset order`);
+      assert.deepEqual(names(open.presets.filter(part => active(part.selected))), [current], `${host} selected animation option`);
+      assert.ok(open.presets.every(part => part.x >= -1 && part.x + part.width <= width + 1), `${host} picker fits ${width}px`);
+      if (keyboard) {
+        await key('Home', 36);
+        for (let index = 0; index < animationPresets.indexOf(label); index++) await key('ArrowDown', 40);
+        await key('Enter', 13);
+      } else {
+        await input(open.presets.find(part => normalize(part.label) === label));
+      }
+      return until(row, s => !s.presets.length && normalize(s.preset?.value) === label, `selects ${label}`);
+    }
+    async function sendAnimated(state, id, exchange, preset, moving) {
+      await captureMessageMotion(row, id, () => input(sendMessage(state), 'press'));
+      const ready = await until(row, s => s.log?.busy === 'false' && length(s, exchange) > 180
+        && item(s, id) && sendMessage(s)?.disabled === false && reset(s)?.disabled === false,
+        'finishes the reply and enables reset', 120);
+      const samples = await read('window.messageMotion.stop()');
+      assert.ok(samples.some(part => part.busy && part.blocked), `${host} disables send and reset during the reply`);
+      const presetId = preset.toLowerCase().replaceAll(' ', '-');
+      assert.ok(samples.some(part => part.opacity < 0.97 && moving(part) && (host !== 'gpu' || part.preset === presetId)),
+        `${host} ${preset} paints the selected entrance: ${JSON.stringify(samples.slice(0, 8))}`);
+      const settled = samples.at(-1);
+      assert.ok(settled?.opacity >= 0.99 && Math.abs(settled.translateX) < 1 && Math.abs(settled.translateY) < 1
+        && Math.abs(settled.scale - 1) < 0.01, `${host} ${preset} settles to the natural row`);
+      return ready;
+    }
+
+    const initial = await until(row, empty('Fade'), 'starts empty with Fade and disabled Reset');
+    assert.ok(normalize(initial.text).includes('No Messages Yet'));
+    if (extraPresets) {
+      let previous = 'Fade';
+      for (const [name, moves] of [
+        ['Pop', p => p.scale < 0.995 && p.translateY > 1],
+        ['Spring Bounce', p => p.scale < 0.995 && p.translateY > 1],
+        // Canvas exposes the requested blur amount but does not yet
+        // composite a foreground filter. Check its motion separately.
+        ['Blur Fade', p => p.translateY > 1 && (host === 'gpu' || p.blur > 0)],
+        ['Scale Fade', p => p.scale < 0.999],
+      ]) {
+        const selected = await choose(name, previous);
+        const animated = await sendAnimated(selected, 'msg-1', 1, name, moves);
+        await input(reset(animated));
+        await until(row, empty(name), 'retains the selected preset after reset');
+        previous = name;
+      }
+      return;
+    }
+    const faded = await sendAnimated(initial, 'msg-1', 1, 'Fade', part =>
+      Math.abs(part.translateX) < 1 && Math.abs(part.translateY) < 1 && Math.abs(part.scale - 1) < 0.01);
+    const preset = width === 840 ? 'Slide Up' : 'Slide Side';
+    const selected = await choose(preset, 'Fade', width === 840);
+    assert.ok(item(selected, 'msg-1') && length(selected, 1) === length(faded, 1),
+      `${host} changing presets keeps the existing transcript`);
+    const animated = await sendAnimated(selected, 'msg-3', 2, preset, part =>
+      Math.abs(width === 840 ? part.translateY : part.translateX) > 2);
+    await input(reset(animated));
+    await until(row, empty(preset), 'reset clears the transcript and preserves the chosen preset');
+    await choose('Fade', preset);
   }
 
   async function verifyAnchoring(width) {
@@ -786,6 +1002,27 @@ async function verify(cdp, host, dir) {
   }
 
   assert.equal(await read('document.documentElement.dataset.component'), 'message-scroller');
+  if (process.argv.includes('--motion')) {
+    await size(400);
+    await verifyAnimation(400, true);
+    // Exercise the real application startup with the system preference set.
+    await cdp.send('Emulation.setEmulatedMedia', {features: [{name:'prefers-reduced-motion',value:'reduce'}]});
+    await cdp.send('Page.navigate', {url:`http://127.0.0.1:${port}/${hosts[host]}?component=message-scroller&test=reduce#reduce`});
+    let ready = false;
+    for (let i=0; i<200 && !ready; i++) {
+      await delay(100);
+      ready = await read("location.hash === '#reduce' && document.documentElement.dataset.smoke === 'pass'").catch(() => false);
+    }
+    assert.ok(ready, 'reduced-motion page loaded');
+    await size(400);
+    const initial = await state('animation');
+    await captureMessageMotion('animation','msg-1',() => input(control(initial,'Send Message')));
+    await until('animation',s => s.log?.busy === 'false' && length(s,1) > 180,'streams with reduced motion');
+    const samples = await read('window.messageMotion.stop()');
+    assert.ok(samples.length > 0 && samples.every(f => f.opacity === 1 && f.scale === 1 && !f.translateX && !f.translateY && !f.blur),
+      `${host} skips entry effects under reduced motion`);
+    return;
+  }
   await size(840);
   // Keep the command menu outside the transform. The target row is
   // measured in visual coordinates while the native scrollTop is local.
@@ -868,6 +1105,8 @@ async function verify(cdp, host, dir) {
   await verifyAnchoring(840);
   await verifyGroupChat(840);
   await verifyScriptedChats(840);
+  await verifyPreviousContext(840);
+  await verifyAnimation(840);
 
   await size(320);
   if (host !== 'reference') {
@@ -911,6 +1150,8 @@ async function verify(cdp, host, dir) {
   await verifyAnchoring(320);
   await verifyGroupChat(320);
   await verifyScriptedChats(320);
+  await verifyPreviousContext(320);
+  await verifyAnimation(320);
 }
 
 async function verifyTallCanvas(cdp) {
@@ -952,11 +1193,11 @@ async function verifyTallCanvas(cdp) {
 }
 
 try {
-  const requested = process.argv.slice(2);
+  const requested = process.argv.slice(2).filter(arg => arg !== '--motion');
   for (const [host, path] of Object.entries(hosts)) {
     if (requested.length && !requested.includes(host)) continue;
     if (process.env.VIEWER_HOST && host !== process.env.VIEWER_HOST) continue;
-    for (const dir of ['ltr', 'rtl']) {
+    for (const dir of process.argv.includes('--motion') ? ['ltr'] : ['ltr', 'rtl']) {
       const params = new URLSearchParams({component: 'message-scroller', dir, theme: dir === 'rtl' ? 'dark' : 'light'});
       await withPage(`http://127.0.0.1:${port}/${path}?${params}`, async cdp => {
         await verify(cdp, host, dir);

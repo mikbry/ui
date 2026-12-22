@@ -41,6 +41,7 @@ fn scripted_chat(
     exhausted_prompt: &str,
     auto_scroll: bool,
     reset_when_empty: bool,
+    delay_ms: u32,
 ) -> MessageScroller {
     let turns = [
         (
@@ -65,7 +66,7 @@ fn scripted_chat(
         ),
     ];
     let mut scroller = scroller
-        .scripted_chat(reset_label, exhausted_prompt, auto_scroll, 20)
+        .scripted_chat(reset_label, exhausted_prompt, auto_scroll, delay_ms)
         .reset_when_empty(reset_when_empty)
         .chat_menu(
             "Add files",
@@ -95,6 +96,7 @@ fn demo() -> MessageScroller {
         "No messages queued. Reset the conversation.",
         false,
         true,
+        20,
     )
 }
 
@@ -113,6 +115,54 @@ fn streaming() -> MessageScroller {
         "No messages queued. Reset the stream.",
         true,
         false,
+        20,
+    )
+}
+
+fn previous_context() -> MessageScroller {
+    scripted_chat(
+        MessageScroller::new(
+            "Keeping Context Visible",
+            "New turns keep part of the previous reply in view.",
+        )
+        .hint("Adjust the slider and send. Observe the previous message peak"),
+        "Reset context example",
+        "No messages queued. Reset the context.",
+        false,
+        true,
+        35,
+    )
+    .initial_exchanges(1)
+    .previous_context("Previous context peek", 64, 128, 64)
+    .scroll_margin(24.)
+}
+
+fn animation() -> MessageScroller {
+    MessageScroller::new(
+        "Animation",
+        "Choose how user messages are animated when they are added to the conversation.",
+    )
+    .empty_state(
+        "No Messages Yet",
+        "Click the button below to send the first message.",
+    )
+    .hint("Select an animation then click send to see it in action.")
+    .scripted_chat("Reset animated messages", "", false, 15)
+    .animation_picker("Animation preset", "Send Message")
+    .exchange(
+        "msg-1",
+        "Can user messages pop in like iMessage without breaking anchoring?",
+        "Yes. Animate the user row with transform and opacity, and let the assistant response stream normally below it.\n\nThat keeps the row measurement predictable while still giving the newly sent bubble a more tactile entrance.",
+    )
+    .exchange(
+        "msg-3",
+        "What makes the animation feel more like iMessage?",
+        "Use a quick spring from the trailing edge: a little scale, a small upward move, and no layout animation.\n\nThe bubble feels tactile, but the measured row stays predictable, so anchoring and auto-scroll do not have to fight a changing layout.",
+    )
+    .exchange(
+        "msg-5",
+        "Can I switch between presets while testing the same thread?",
+        "Yes. Keep the conversation in place while you change the preset, then send the next message to compare the new entrance against the same context.\n\nThat makes it easier to judge the difference between a subtle fade, a snappy pop, and a more dramatic 3D tilt without rebuilding the scenario each time.",
     )
 }
 
@@ -345,9 +395,11 @@ pub(super) fn examples() -> View {
         .sample("demo", demo())
         .sample("anchoring", anchoring())
         .sample("group-chat", group_chat())
+        .sample("previous-context", previous_context())
         .sample("streaming", streaming())
         .sample("opening-position", opening_position())
         .sample("load-history", load_history())
+        .sample("animation", animation())
         .sample("commands", commands())
         .sample("visibility", visibility())
         .sample("scrollable", scrollable())
@@ -376,7 +428,7 @@ fn shared_message_scroller_compositions_mount_all_turns() {
             })
             .count()
     };
-    assert_eq!(count("message-scroller-viewport"), 6);
-    assert_eq!(count("message"), 40);
-    assert_eq!(count("empty"), 3);
+    assert_eq!(count("message-scroller-viewport"), 7);
+    assert_eq!(count("message"), 42);
+    assert_eq!(count("empty"), 4);
 }

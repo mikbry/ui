@@ -4,6 +4,7 @@
 //! in the same coordinate system and exposes visibility and scroll affordances.
 
 pub mod chat;
+pub mod motion;
 
 use mikui_runtime::{AccessAction, AccessRole, AccessSemantics};
 

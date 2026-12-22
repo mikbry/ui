@@ -1,6 +1,8 @@
 //! A transcript composed of ordinary scrollable, text, menu and button elements.
 mod chat;
+mod context;
 mod controls;
+mod motion;
 mod turns;
 use super::{
     hover_card::HoverCardSide,
@@ -213,6 +215,7 @@ fn short_label(text: &str) -> String {
 }
 
 enum Glyph {
+    Chevron,
     Plus,
     Up,
     Chat,
@@ -228,6 +231,7 @@ fn glyph(glyph: Glyph) -> mikui_vector::Document {
     };
     let p = |x, y: f32| Vec2::new(x, -y);
     let commands = match glyph {
+        Glyph::Chevron => vec![MoveTo(p(6., 9.)), LineTo(p(12., 15.)), LineTo(p(18., 9.))],
         Glyph::Plus => vec![
             MoveTo(p(5., 12.)),
             LineTo(p(19., 12.)),
@@ -484,6 +488,9 @@ impl LowerToTree for MessageScroller {
                 block_start: false,
                 inset: 0.,
                 outside: match self.footer {
+                    Some(Footer::Chat) if self.chat.picker.is_some() => {
+                        recipe::button_offset(Some(recipe::TURN_CONTROL_HEIGHT))
+                    }
                     Some(Footer::Chat) => recipe::chat_button_offset(),
                     Some(Footer::Status(_)) => recipe::button_offset(Some(recipe::STATUS_HEIGHT)),
                     Some(Footer::PositionTabs(_)) => {

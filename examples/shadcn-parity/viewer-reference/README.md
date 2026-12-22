@@ -316,22 +316,27 @@ pinned accessible names and titles. Their examples supply no action handlers.
 
 ## Message Scroller
 
-The reference includes Preview, Anchoring Turns, Group Chat, Following the Live
-Edge, Opening Saved Threads, Loading Earlier Messages, Commands, Visibility,
-and Scrollable from the pinned
+The reference includes all eleven examples from the pinned
 [Message Scroller documentation](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/message-scroller.mdx).
 The reference uses the Base Rhea recipe and blue preview palette. The
 [Message Scroller](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/react/src/message-scroller)
 and [render helper](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/react/src/use-render)
 sources are vendored at the same revision under the upstream [MIT license](LICENSE.md).
-Preview and Following the Live Edge use the pinned AI SDK React hook and
+Preview, Keeping Context Visible, Following the Live Edge, and Animating New
+Messages use the pinned AI SDK React hook and
 [local scripted transport](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/helpers/src).
 Each reply waits 1,000 ms, then streams one word plus its trailing whitespace
-every 20 ms. The transport runs in the browser without network requests. The
-composer uses the pinned Base Input Group with Rhea utilities. Following the
-Live Edge enables `autoScroll` and resumes following when the reader selects
-Scroll to end. The original import aliases resolve to local copies of the
-recipes and chat import bridge.
+per chunk. The chunk interval is 35 ms for Keeping Context Visible, 15 ms for
+Animating New Messages, and 20 ms for the other two. The transport runs in the
+browser without network requests. The composer uses the pinned Base Input Group
+with Rhea utilities. Following the Live Edge enables `autoScroll` and resumes
+following when the reader selects Scroll to end. The original import aliases
+resolve to local copies of the recipes and chat import bridge.
+Keeping Context Visible uses the pinned Base Rhea Slider. It starts with one
+exchange and reset restores that exchange and the 64 px peek. Animating New
+Messages uses the pinned Base Rhea Select and seven upstream Motion presets.
+The selected preset stays in place after reset. User messages honor the
+browser's reduced-motion preference.
 Anchoring Turns uses the Base Empty, Toggle Group and Toggle templates
 with their [pinned Rhea utilities](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/styles/style-rhea.css).
 The animated row uses the same pinned

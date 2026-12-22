@@ -19,9 +19,13 @@ use mikui_style::{
 use std::rc::Rc;
 pub(super) mod input;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ChoiceLabel;
+
 pub struct DropdownMenu {
     trigger: Button,
     prefer_above: bool,
+    reflect_choice: bool,
     content: MenuContent,
     recipe: MenuRecipe,
 }
@@ -34,9 +38,22 @@ impl DropdownMenu {
         Self {
             trigger,
             prefer_above: false,
+            reflect_choice: false,
             content: MenuContent::default(),
             recipe: mikui_style::dropdown_menu::menu(),
         }
+    }
+    /// Reflect a single radio group's checked label on the trigger.
+    pub(crate) fn reflect_choice(mut self) -> Self {
+        self.reflect_choice = true;
+        self
+    }
+    pub(crate) fn selected_index(tree: &AppTree, root: NodeId) -> Option<usize> {
+        tree.binding::<Level>(root)?
+            .model
+            .items
+            .iter()
+            .position(|item| matches!(item.kind, Kind::Radio { checked: true, .. }))
     }
     pub fn entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
         self.content.entries.extend(entries);
@@ -337,6 +354,9 @@ impl LowerToTree for DropdownMenu {
                     ("aria-haspopup", "menu".into()),
                 ]),
             );
+            if self.reflect_choice {
+                tree.set_presentation(trigger, ChoiceLabel);
+            }
             if self.prefer_above {
                 tree.set_presentation(trigger, overlay::PreferAbove);
             }

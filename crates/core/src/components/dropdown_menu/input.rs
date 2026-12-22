@@ -7,7 +7,7 @@ use crate::headless::menu::Outcome;
 use mikui_runtime::{ActionId, AppTree, NodeId};
 
 pub(super) fn project(tree: &mut AppTree, root: NodeId, level: Level) {
-    let Some((_, panel)) = overlay::parts(tree, root) else {
+    let Some((trigger, panel)) = overlay::parts(tree, root) else {
         return;
     };
     let Some(mut spec) = tree.binding::<AnchorSpec>(panel).cloned() else {
@@ -55,6 +55,20 @@ pub(super) fn project(tree: &mut AppTree, root: NodeId, level: Level) {
         }
         tree.set_presentation(row.control, ElementAttributes(attrs));
         tree.set_presentation(row.control, level.recipe.surface(focused, row.danger));
+    }
+    if tree.presentation::<super::ChoiceLabel>(trigger).is_some() {
+        if let Some(selected) = level
+            .model
+            .items
+            .iter()
+            .find(|item| matches!(item.kind, Kind::Radio { checked: true, .. }))
+        {
+            if let Some(mikui_runtime::NodeKind::Button(b)) =
+                tree.get(trigger).map(|node| &node.kind)
+            {
+                tree.set_button_state(trigger, &selected.label, b.disabled);
+            }
+        }
     }
     tree.set_binding(root, level);
 }

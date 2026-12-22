@@ -3146,6 +3146,24 @@ impl<'a> WgpuLeafMeasure<'a> {
     }
 }
 
+/// Move paint and pointer targets together after natural measurement
+/// and scroll extents have been resolved. Ancestor offsets compose.
+fn apply_paint_offsets(tree: &AppTree, layout: &mut mikui_layout::LayoutResult) {
+    for node in tree.nodes() {
+        let Some(motion) = tree.presentation::<mikui_style::element::PaintMotion>(node.id) else {
+            continue;
+        };
+        if (motion.x == 0. && motion.y == 0.) || layout.get(node.id).is_none() {
+            continue;
+        }
+        let shift = mikui_layout::Point::new(motion.x, motion.y);
+        layout.translate(node.id, shift);
+        for id in subtree_node_ids(tree, node.id, false) {
+            layout.translate(id, shift);
+        }
+    }
+}
+
 fn walk_app_tree_inner(
     source: WalkTree<'_>,
     registry: &WgpuRendererRegistry,
@@ -3352,6 +3370,7 @@ fn walk_app_tree_inner_with_snapshot(
     }
     // A fixed panel can also materialize rows, retiring the old focus.
     let tree = source.tree();
+    apply_paint_offsets(tree, &mut layout_result);
     if let Some(end) = options.armed_node.and_then(|id| {
         let NodeKind::Button(button) = &tree.get(id)?.kind else {
             return None;
@@ -3980,14 +3999,27 @@ fn walk_node(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
-    let transform = node.transform;
+    let mut transform = node.transform;
+    let motion = tree.presentation::<mikui_style::element::PaintMotion>(node.id);
+    if let Some(frame) = motion {
+        transform.opacity *= frame.opacity;
+        transform.scale *= frame.scale;
+    }
     let has_transform = !transform.is_identity();
     // The pivot is fixed before the dispatch: the flow-position fallback
     // moves as the subtree advances `ctx.cursor_y`, and hit testing must
     // use the pivot paint used (#1205).
-    let pivot = rect
-        .unwrap_or_else(|| Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0)))
-        .center();
+    let bounds = rect
+        .unwrap_or_else(|| Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0)));
+    let pivot = motion.map_or_else(
+        || bounds.center(),
+        |frame| {
+            Point::new(
+                bounds.origin.x + bounds.size.width * frame.origin[0],
+                bounds.origin.y + bounds.size.height * frame.origin[1],
+            )
+        },
+    );
     if has_transform {
         ctx.scene.push_transform(crate::types::NodeTransform {
             pivot,
@@ -20180,6 +20212,50 @@ mod tests {
             .iter()
             .position(|p| matches!(p, Primitive::PopTransform))?;
         Some((first, last))
+    }
+
+    #[test]
+    fn paint_motion_moves_descendants_and_keeps_adjacent_layout_stable() {
+        use mikui_style::element::PaintMotion;
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let view = tree.push_view(root, "flex flex-col").unwrap();
+        let child = tree
+            .push_button(view, "Press", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let next = tree.push_view(root, "bg-card h-6").unwrap();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let system = BitmapTextSystem::new();
+        let options = hud_options(&system, Size::new(480., 320.));
+        let walk = |tree: &AppTree| walk_app_tree(tree, &registry, &options).unwrap();
+        let rect = |out: &WalkOutput, id| out.layouts.iter().find(|l| l.node == id).unwrap().rect;
+        let before = walk(&tree);
+        tree.set_presentation(
+            view,
+            PaintMotion {
+                x: 18.,
+                y: 6.,
+                scale: 0.94,
+                opacity: 0.35,
+                origin: [1.; 2],
+                blur: 0.,
+            },
+        );
+        let after = walk(&tree);
+        assert_eq!(rect(&after, next), rect(&before, next));
+        for id in [view, child] {
+            assert_eq!(rect(&after, id).origin.x, rect(&before, id).origin.x + 18.);
+            assert_eq!(rect(&after, id).origin.y, rect(&before, id).origin.y + 6.);
+        }
+        let (start, _) = transform_marker_bounds(&after.scene.primitives).unwrap();
+        let Primitive::PushTransform(transform) = after.scene.primitives[start] else {
+            unreachable!()
+        };
+        assert_eq!(transform.opacity, 0.35);
+        assert_eq!(transform.scale, 0.94);
+        let bounds = rect(&after, view);
+        assert_eq!(transform.pivot.x, bounds.origin.x + bounds.size.width);
+        assert_eq!(transform.pivot.y, bounds.origin.y + bounds.size.height);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through the nine registered Message Scroller rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all eleven Message Scroller rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -102,6 +102,10 @@ Keep the page ID `drawer` and the [seven row IDs](viewer-drawer-rows.json) in or
 Update [the source extractor](build-viewer-sources.mjs) and [source tests](viewer.test.mjs) with each move. Run [the interaction checks](verify-documented.mjs) and the [viewer checks](verify-viewer.mjs). Preserve the pinned React sources and the standalone measurement fixture.
 
 ## Message Scroller
+
+Keep the slider model, preset identity and elapsed time in `crates/core/src/headless/{slider.rs,message_scroller/motion.rs}`. Move `crates/core/src/components/message_scroller/{context,motion}.rs`, the shared composer and the menu's selected label projection into Basic. Preserve the initial exchange count, per-send preset capture, adjustable peek and keyboard behavior. The concrete inline slider values in `crates/style/src/slider.rs` and entry curves in `crates/style/src/message_scroller.rs` move to Kit. The original 17 branded calls remain unchanged.
+
+Keep `PaintMotion` in `crates/style/src/element.rs` generic. DOM projects it on the moving child through `crates/web/src/render/view_geometry.rs`. Graphics translates that subtree and pointer targets after measuring scroll bounds in `crates/graphics/src/walker.rs`. The item wrapper stays put. Foreground blur still needs a Graphics compositor. Exercise all seven presets and reduced motion with `node examples/shadcn-parity/verify-message-scroller.mjs --motion` alongside the ordinary interaction checks.
 
 Keep the scripted transport state and timing in `crates/core/src/headless/message_scroller/chat.rs`. Move the read-only composer in `crates/core/src/components/message_scroller/chat.rs` to Basic with the scroller. The transcript, action labels and assets remain application data. The composer measurements, prompt colors and scoped Empty recipe in `crates/style/src/message_scroller.rs` move to Kit. Preserve the shared Empty recipe parameter and dropdown placement above the trigger. Keep `Paint::InputTint` with token operations. Both browser hosts report elapsed time through generic delayed ticks. The DOM adapter retains managed button actions and avoids replacing unchanged text.
 

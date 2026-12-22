@@ -1355,6 +1355,7 @@ mod web {
 
     #[wasm_bindgen(start)]
     pub fn start() -> Result<(), JsValue> {
+        super::read_motion_preference();
         let document = web_sys::window().unwrap().document().unwrap();
         super::install_component_styles(&document)?;
         if let Some(id) = super::viewer::selected() {
@@ -1751,17 +1752,30 @@ mod canvas_demo {
                     };
                     let r=layout.rect;
                     if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
-                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant")] {
+                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant"),("aria-disabled","disabledState")] {
                             if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
                         }
                         if attrs.0.iter().any(|(key,_)|*key=="data-message-id") {
                             data["textLength"]=json!(text_length(tree,node.id));
+                            if let Some(preset)=tree.presentation::<mikui_core::headless::message_scroller::motion::Preset>(node.id) {
+                                use mikui_core::headless::message_scroller::motion::Preset;
+                                data["preset"]=json!(Preset::OPTIONS.iter().find(|p|&p.0==preset).map(|p|p.1));
+                            }
+                            if let Some(frame)=node.children.first().and_then(|id|tree.presentation::<mikui_style::element::PaintMotion>(*id)){
+                                data["opacity"]=json!(frame.opacity);
+                                data["translateX"]=json!(frame.x);
+                                data["translateY"]=json!(frame.y);
+                                data["scale"]=json!(frame.scale);
+                                data["blur"]=json!(frame.blur);
+                            }
                         }
                         if let NodeKind::Text(text)=&node.kind{data["text"]=json!(text.content);}
                         if let Some((_,value)) = attrs.0.iter().find(|(k,_)| *k=="title") {
                             data["title"] = json!(value);
                         }
                     }
+                    if let NodeKind::Button(b)=&node.kind{data["text"]=json!(b.label);}
+                    if kind=="slider" {data["disabled"]=json!(data["disabledState"]=="true");}
                     let mut parent=node.parent;
                     while let Some(ancestor)=parent.and_then(|id|tree.get(id)){
                         if let Some(example)=ancestor.class.raw().split_whitespace().find_map(|s|s.strip_prefix("sample-id-")){
@@ -2137,6 +2151,7 @@ mod canvas_demo {
     /// `navigator.gpu` doesn't exist — lives in `webgpu.html` itself.
     #[wasm_bindgen]
     pub async fn canvas_start() -> Result<(), JsValue> {
+        super::read_motion_preference();
         let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
         let document = window
             .document()
@@ -4383,5 +4398,16 @@ mod tests {
              border-inset right edge ({box_right_edge}), not the full \
              canvas's — got track {track:?}"
         );
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_motion_preference() {
+    if let Some(query) = web_sys::window().and_then(|w| {
+        w.match_media("(prefers-reduced-motion: reduce)")
+            .ok()
+            .flatten()
+    }) {
+        mikui_runtime::animation::set_reduced_motion(query.matches());
     }
 }

@@ -18,6 +18,26 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
             element.set_attribute(name, value)?;
         }
     }
+    if let Some(frame) = tree.presentation::<mikui_style::element::PaintMotion>(id) {
+        let style = super::table_element_style(element)?;
+        let base = tree.get(id).map_or(1., |node| node.transform.opacity);
+        style.set_property("opacity", &(base * frame.opacity).to_string())?;
+        if *frame == Default::default() {
+            for prop in ["translate", "scale", "transform-origin", "filter"] {
+                style.remove_property(prop)?;
+            }
+        } else {
+            style.set_property("translate", &format!("{}px {}px", frame.x, frame.y))?;
+            style.set_property("scale", &frame.scale.to_string())?;
+            style.set_property(
+                "transform-origin",
+                &format!("{}% {}%", frame.origin[0] * 100., frame.origin[1] * 100.),
+            )?;
+            if frame.blur > 0. {
+                style.set_property("filter", &format!("blur({}px)", frame.blur))?;
+            }
+        }
+    }
     if let Some(radii) = tree.presentation::<mikui_style::element::InlineRadii>(id) {
         let style = super::table_element_style(element)?;
         for (edge, radius) in [("start", radii.start), ("end", radii.end)] {

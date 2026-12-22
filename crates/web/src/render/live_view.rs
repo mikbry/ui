@@ -53,6 +53,7 @@ pub(super) fn managed_output(tree: &AppTree, node: &mikui_runtime::Node) -> bool
 pub(super) struct Output {
     id: NodeId,
     el: Element,
+    opacity: Cell<f32>,
     rows: HashMap<NodeId, Element>,
 }
 
@@ -72,13 +73,22 @@ impl Output {
                 }
             }
         }
-        Some(Self { id, el, rows })
+        Some(Self {
+            id,
+            el,
+            rows,
+            opacity: Cell::new(tree.get(id)?.transform.opacity),
+        })
     }
 
     pub(super) fn sync(&self, tree: &AppTree) -> Result<(), JsValue> {
         let Some(node) = tree.get(self.id) else {
             return Ok(());
         };
+        if self.opacity.replace(node.transform.opacity) != node.transform.opacity {
+            super::table_element_style(&self.el)?
+                .set_property("opacity", &node.transform.opacity.to_string())?;
+        }
         // Keep inline display modes such as line clamping on visible text.
         if node.resolved.hidden || self.el.has_attribute("hidden") {
             super::set_hidden_display(&self.el, node.resolved.hidden)?;

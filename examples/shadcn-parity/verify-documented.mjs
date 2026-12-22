@@ -16,8 +16,11 @@ for (const id of documented) {
   const path = name => fileURLToPath(new URL('./verify-' + name + '.mjs', import.meta.url));
   if (['alert','aspect-ratio','badge'].includes(id) && !existsSync(path(id))) continue;
   for (const check of additional.get(id) ?? [id]) {
-    const result = spawnSync(process.execPath,[path(check)],{stdio:'inherit'});
-    if (result.error) throw result.error;
-    if (result.status !== 0) process.exit(result.status ?? 1);
+    const runs = check === 'message-scroller' ? [[], ['--motion']] : [[]];
+    for (const args of runs) {
+      const result = spawnSync(process.execPath,[path(check), ...args],{stdio:'inherit'});
+      if (result.error) throw result.error;
+      if (result.status !== 0) process.exit(result.status ?? 1);
+    }
   }
 }

@@ -190,3 +190,28 @@ pub struct Paragraph {
 /// Maximum visible lines of plain, wrapping text. Keep the full accessible string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineClamp(pub std::num::NonZeroU16);
+
+/// A transient paint effect, applied after measuring the element. The
+/// origin is a fraction of the element's box on each axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaintMotion {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub opacity: f32,
+    pub blur: f32,
+    pub origin: [f32; 2],
+}
+
+impl Default for PaintMotion {
+    fn default() -> Self {
+        Self {
+            x: 0.,
+            y: 0.,
+            scale: 1.,
+            opacity: 1.,
+            blur: 0.,
+            origin: [0.5; 2],
+        }
+    }
+}

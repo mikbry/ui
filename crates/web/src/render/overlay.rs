@@ -205,6 +205,7 @@ struct Output {
     id: NodeId,
     element: Element,
     classes: RefCell<String>,
+    button_label: Option<RefCell<String>>,
     attributes: RefCell<Vec<&'static str>>,
     surface: Cell<bool>,
 }
@@ -216,6 +217,10 @@ impl Output {
             id,
             element: element.clone(),
             classes: RefCell::new(node.class.raw().to_owned()),
+            button_label: match &node.kind {
+                NodeKind::Button(b) => Some(RefCell::new(b.label.clone())),
+                _ => None,
+            },
             attributes: RefCell::new(attribute_names(tree, id)),
             surface: Cell::new(tree.presentation::<Surface>(id).is_some()),
         })
@@ -225,6 +230,22 @@ impl Output {
         let Some(node) = tree.get(self.id) else {
             return Ok(());
         };
+        if let (Some(previous), NodeKind::Button(button)) = (&self.button_label, &node.kind) {
+            let mut label = previous.borrow_mut();
+            if *label != button.label {
+                // A label is a direct text node between any icon children.
+                // Keep the existing SVGs and the trigger's accessible name.
+                let mut child = self.element.first_child();
+                while let Some(node) = child {
+                    if node.node_type() == web_sys::Node::TEXT_NODE {
+                        node.set_node_value(Some(&button.label));
+                        label.clone_from(&button.label);
+                        break;
+                    }
+                    child = node.next_sibling();
+                }
+            }
+        }
         let mut previous = self.classes.borrow_mut();
         let next = node.class.raw();
         if *previous != next {
