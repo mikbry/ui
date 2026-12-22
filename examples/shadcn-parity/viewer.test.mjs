@@ -759,6 +759,11 @@ test('Sidebar shows the shared model, DOM host, icons and missing canvas host', 
   assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/sidebar.rs');
   assert.match(sources[rust['DOM mount']].code, /WebSidebar::new/);
   assert.match(sources[rust.Icons].code, /PANEL_LEFT/);
+  assert.match(sources[rust['Team selection']].code, /set_button_state/);
+  assert.match(sources[rust['Menu callback']].code, /on_select/);
+  assert.match(sources[rust.Navigation].code, /team_switcher/);
+  // No recipe styling is authored into the scene.
+  assert.doesNotMatch(sources[rust.Navigation].code, /text-muted|pl-5/);
   assert.match(sources[rust['Missing WebGPU host']].code, /no Sidebar mount/);
   assert.ok(sources[ref.Example].path.endsWith('/examples/sidebar-demo.tsx'));
   assert.ok(sources[ref.Component].path.endsWith('/ui/sidebar.tsx'));

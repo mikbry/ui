@@ -157,12 +157,12 @@ All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each 
 
 ### Sidebar
 
-The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the authored navigation to the shared `WebSidebar`. [Chrome checks](verify-sidebar.mjs) cover the trigger, the Ctrl+B shortcut, a section by click and Enter, the team menu with Escape, the narrow modal with focus return, 320 and 840 px and both themes.
+The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the authored navigation to the shared `WebSidebar`. [Chrome checks](verify-sidebar.mjs) cover the trigger, the Ctrl+B shortcut, a section by click and Enter, team selection by pointer and keyboard with the live trigger label, the narrow modal with focus return, 320 and 840 px and both themes.
 
 - **WebGPU is missing.** The browser canvas host has no Sidebar mount. That pane reports the gap.
-- There are no public Sidebar header, footer, group, menu button, sub menu or action parts. Items are plain ghost Buttons on one line: no team plan or user email subtitle, trailing chevrons, sub menu guide line, footer pinned to the bottom, hover-only actions or link semantics.
+- There are no public Sidebar header, footer, group, menu button, sub menu or action parts. Items are plain ghost Buttons with no added styling: they are centered, with no muted group labels, sub menu indent or guide line, team plan or user email subtitle, trailing chevrons, footer pinned to the bottom, hover-only actions or link semantics.
 - Collapsing hides the panel. Upstream collapses to an icon rail with tooltips and has a draggable rail. No tooltip is shown here, so #1246 was not reproduced.
-- Choosing a team does not change the switcher label, because menu entries report no selection. #1243 was therefore not exercised.
+- Choosing a team runs `MenuEntry::on_select`, which renames the trigger with `DomMount::set_button_state`. The navigation is its own mount, so that update still holds after `WebSidebar` moves it. `set_button_state` rejects a Button with start or end icons, so the trigger has no logo and the plan line is missing. `Add team` does nothing, as upstream. Enter selection worked here, so #1243 was not reproduced.
 
 ### Skeleton
 

@@ -759,6 +759,10 @@ export function collectSources() {
         rust['Headless behavior'] = excerpt('crates/core/src/headless/sidebar.rs', /^use |^\/\/\/ Physical/, /^#\[cfg\(test\)\]/, -2);
         rust['DOM host'] = excerpt('crates/web/src/sidebar.rs');
         rust['DOM mount'] = fn(module, 'mount_sidebar');
+        rust['Team selection'] = fn(module, 'select_team');
+        rust['Retained Button update'] = excerpt('crates/web/src/live_update.rs', /pub fn set_button_state\(/, /^    }/);
+        rust.Navigation = fn(module, 'navigation');
+        rust['Menu callback'] = excerpt('crates/core/src/components/dropdown_menu.rs', /pub fn on_select\(/, /^    }/);
         rust.Icons = excerpt(fixture + 'src/viewer_sidebar_icons.rs');
         rust['Missing WebGPU host'] = excerpt(fixture + 'viewer-pane.mjs', /^const noCanvasHost/, /^]\);/);
         ref['Reference frame'] = tsx('sidebar-examples');

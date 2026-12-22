@@ -12,12 +12,11 @@ use super::{viewer_icons::document, viewer_rows::Rows};
 mod glyph;
 
 /// A navigation control. Sidebar menu parts do not exist yet, so this is the
-/// shared ghost Button with an authored full width.
+/// shared ghost Button without added styling.
 fn item(label: &str, icon: Option<&str>) -> Button {
     let button = Button::new(label)
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Sm)
-        .class("w-full justify-start")
         .on_press(|| {});
     match icon {
         Some(paths) => button.icon(ButtonIconPosition::Start, document(paths)),
@@ -29,9 +28,15 @@ fn entry(label: &str, paths: &str) -> MenuEntry {
     MenuEntry::new(label).icon(document(paths))
 }
 
+/// Choosing a team renames the trigger. Retained Button updates support only
+/// a Button without start or end icons, so this trigger has no logo.
 fn team_switcher() -> DropdownMenu {
-    let team = |name: &str, key: &str, paths| entry(name, paths).shortcut(key);
-    DropdownMenu::new(item("Acme Inc", Some(glyph::GALLERY_VERTICAL_END))).entries([
+    let team = |name: &'static str, key: &str, paths| {
+        entry(name, paths)
+            .shortcut(key)
+            .on_select(move || select_team(name))
+    };
+    DropdownMenu::new(item("Acme Inc", None).class("sidebar-team")).entries([
         MenuEntry::label("Teams"),
         team("Acme Inc", "⌘1", glyph::GALLERY_VERTICAL_END),
         team("Acme Corp.", "⌘2", glyph::AUDIO_WAVEFORM),
@@ -41,14 +46,45 @@ fn team_switcher() -> DropdownMenu {
     ])
 }
 
+#[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
+thread_local! {
+    static MOUNT: std::cell::RefCell<Option<mikui_web::DomMount>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The menu callback: relabel the trigger through the retained DOM mount.
+fn select_team(name: &str) {
+    #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
+    MOUNT.with_borrow(|mount| {
+        let Some(mount) = mount else { return };
+        let trigger = mount
+            .tree()
+            .nodes()
+            .find(|node| {
+                node.class
+                    .raw()
+                    .split_whitespace()
+                    .any(|class| class == "sidebar-team")
+            })
+            .map(|node| node.id);
+        if let Some(trigger) = trigger {
+            if let Err(error) = mount.set_button_state(trigger, name, false) {
+                web_sys::console::error_1(&error.to_string().into());
+            }
+        }
+    });
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "webgpu-canvas"))))]
+    let _ = name;
+}
+
 fn section(title: &str, icon: &str, links: &[&str], open: bool) -> Collapsible {
     let content = links.iter().fold(
-        CollapsibleContent::new().class("flex flex-col w-full gap-1 pl-5"),
+        CollapsibleContent::new().class("flex flex-col"),
         |content, link| content.child(item(link, None)),
     );
     Collapsible::composed(
         View::new()
-            .class("flex flex-col w-full gap-1")
+            .class("flex flex-col")
             .child(
                 CollapsibleTrigger::new(item(title, None))
                     .indicator(document(icon), document(icon)),
@@ -60,8 +96,8 @@ fn section(title: &str, icon: &str, links: &[&str], open: bool) -> Collapsible {
 
 fn platform() -> View {
     View::new()
-        .class("flex flex-col w-full gap-1")
-        .child(Text::new("Platform").class("text-xs text-muted-foreground"))
+        .class("flex flex-col")
+        .child(Text::new("Platform"))
         .child(section(
             "Playground",
             glyph::SQUARE_TERMINAL,
@@ -95,7 +131,7 @@ fn project(name: &str, icon: &str) -> View {
         .size(ButtonSize::IconSm)
         .icon(ButtonIconPosition::Start, document(glyph::MORE_HORIZONTAL));
     View::new()
-        .class("flex w-full items-center gap-1")
+        .class("flex items-center")
         .child(
             View::new()
                 .class("flex-1 min-w-0")
@@ -111,8 +147,8 @@ fn project(name: &str, icon: &str) -> View {
 
 fn projects() -> View {
     View::new()
-        .class("flex flex-col w-full gap-1")
-        .child(Text::new("Projects").class("text-xs text-muted-foreground"))
+        .class("flex flex-col")
+        .child(Text::new("Projects"))
         .child(project("Design Engineering", glyph::FRAME))
         .child(project("Sales & Marketing", glyph::PIE_CHART))
         .child(project("Travel", glyph::MAP))
@@ -143,28 +179,39 @@ fn user_menu() -> DropdownMenu {
     ])
 }
 
-fn demo() -> View {
-    let navigation = View::new()
-        .class("sidebar-content flex flex-col w-full gap-4")
+fn navigation() -> View {
+    View::new()
+        .class("flex flex-col")
         .child(team_switcher())
         .child(platform())
         .child(projects())
-        .child(user_menu());
+        .child(user_menu())
+}
+
+/// The DOM pane leaves the content host empty and mounts `navigation` into it.
+fn demo() -> View {
+    let content = View::new().class("sidebar-content");
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "webgpu-canvas"))))]
+    let content = content.child(navigation());
     let toggle = Button::new("")
         .accessible_name("Toggle Sidebar")
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::IconSm)
-        .class("sidebar-trigger")
+        .class("sidebar-trigger -ml-1")
         .icon(ButtonIconPosition::Start, document(glyph::PANEL_LEFT))
         .on_press(|| {});
     View::new()
         .class("sidebar-scope flex w-full h-full")
-        .child(navigation)
+        .child(content)
         .child(
             View::new().class("flex flex-1 min-w-0 flex-col").child(
                 View::new()
-                    .class("flex h-16 items-center px-4")
-                    .child(toggle),
+                    .class("flex h-16 shrink-0 items-center gap-2")
+                    .child(
+                        View::new()
+                            .class("flex items-center gap-2 px-4")
+                            .child(toggle),
+                    ),
             ),
         )
 }
@@ -175,7 +222,8 @@ pub(super) fn examples() -> View {
         .finish()
 }
 
-/// Hand the authored navigation and trigger to a `WebSidebar`.
+/// Mount the navigation as its own retained app, so it stays updatable when
+/// `WebSidebar` moves its host, then hand the host and trigger to that owner.
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 pub(super) fn mount_sidebar() -> Result<(), wasm_bindgen::JsValue> {
     use mikui_core::{headless::Sidebar, overlay::OverlayStack};
@@ -194,6 +242,12 @@ pub(super) fn mount_sidebar() -> Result<(), wasm_bindgen::JsValue> {
             .query_selector(selector)?
             .ok_or_else(|| JsValue::from_str(&format!("Sidebar requires {selector}")))
     };
+    let content = part(".sidebar-content")?;
+    content.set_id("sidebar-navigation");
+    let mount = mikui_web::Mikui::new_in("sidebar-navigation")?
+        .child(navigation())
+        .mount()?;
+    MOUNT.set(Some(mount));
     let mut next = 1;
     let layer = WebDialogLayer::new(
         &document,
@@ -209,7 +263,7 @@ pub(super) fn mount_sidebar() -> Result<(), wasm_bindgen::JsValue> {
         &part(".sidebar-scope")?,
         part(".sidebar-trigger")?.dyn_into()?,
         "Sidebar",
-        part(".sidebar-content")?,
+        content,
         Sidebar::new(),
     )?;
     SIDEBAR.set(Some(sidebar));

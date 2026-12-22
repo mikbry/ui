@@ -202,7 +202,8 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 
 - Mode and open state stay in `crates/core/src/headless/sidebar.rs`, with the DOM projection in `crates/web/src/sidebar.rs`.
 - The [scene](src/viewer_sidebar.rs) composes Button, Collapsible, Dropdown Menu and Avatar and hands them to `WebSidebar`. It adds no recipe and no branded method.
-- Sidebar parts, an icon rail, an entry selection callback and a browser canvas mount are open library work.
+- Team selection uses `MenuEntry::on_select` and `DomMount::set_button_state` on a separately mounted navigation.
+- Sidebar parts, an icon rail, retained updates for Buttons with icons and a browser canvas mount are open library work.
 
 ## Skeleton
 

@@ -4,7 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
-const codes = {Enter: 13, Escape: 27, b: 66};
+const codes = {Enter: 13, Escape: 27, Home: 36, ArrowDown: 40, b: 66};
 const shownHelpers = `
   const shown = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const named = (root, text) => [...root.querySelectorAll('button, a')].filter(shown).find(e => e.textContent.trim().startsWith(text));`;
@@ -65,6 +65,21 @@ async function verify(cdp, path, width, theme) {
     assert.match(open, /Acme Corp\./, context);
     await key('Escape');
     await until(`!(${menus})`, 'team menu closes');
+    // Pointer selection renames the trigger, as in the reference.
+    await click(`named(${nav}, 'Acme Inc')`);
+    await click(`[...document.querySelectorAll('[role^=menuitem]')]
+      .find(e => e.getClientRects().length && e.textContent.trim().startsWith('Acme Corp.'))`);
+    await until(`!(${menus})`, 'pointer selection closes the menu');
+    await until(`(() => {${shownHelpers} return !!named(${nav}, 'Acme Corp.')})()`, 'pointer selection relabels');
+    assert.equal(await visible('Acme Inc'), false, `${context} old team label`);
+    // Keyboard selection: open on the trigger, move to the third team, Enter.
+    await read(`(() => {${shownHelpers} named(${nav}, 'Acme Corp.').focus()})()`);
+    await key('Enter');
+    await until(menus, 'keyboard opens the team menu');
+    // A resting pointer can highlight an item, so start from the first one.
+    for (const name of ['Home', 'ArrowDown', 'ArrowDown', 'Enter']) await key(name);
+    await until(`!(${menus})`, 'keyboard selection closes the menu');
+    await until(`(() => {${shownHelpers} return !!named(${nav}, 'Evil Corp.')})()`, 'keyboard selection relabels');
   }
 
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 760, deviceScaleFactor: 1, mobile: false});
@@ -90,7 +105,7 @@ async function verify(cdp, path, width, theme) {
     await sectionsAndMenu();
     await key('Escape');
     await delay(400);
-    assert.equal(await visible('Acme Inc'), false, `${context} Escape closes`);
+    assert.equal(await visible('Evil Corp.'), false, `${context} Escape closes`);
     assert.equal(await read(`document.activeElement === ${trigger}`), true, `${context} focus returns`);
   }
   assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
