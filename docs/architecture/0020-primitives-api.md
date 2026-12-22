@@ -273,8 +273,8 @@ measurements. This ADR changes no code.
 
 The pull request that adds this ADR lists them for the maintainer.
 
-- ADR 0018, Consequences: plans `mikui-primitives` and a recreated
-  `mikui-wgpu` built on `mikui-vector2d`.
+- ADR 0018, Consequences: plans `mikui-primitives` and a recreated `mikui-wgpu`
+  built on `mikui-vector2d`. (Revised on 2026-12-22 to follow this ADR.)
 - ADR 0007: its decision is `mikui-vector2d-wgpu` as a crate of its own;
   folding it reverses that.
 - ADR 0019: names `mikui-vector2d-wgpu` and `mikui-vector2d-svg`; its exit for

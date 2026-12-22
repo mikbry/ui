@@ -39,6 +39,14 @@ def paged_showcase(session):
         os.write(session.master, keys)
         session.expect(*wanted, absent=absent)
 
+    def page_until(key, *wanted, absent=()):
+        for _ in range(12):
+            if all(text in session.text for text in wanted) and not any(
+                    text in session.text for text in absent):
+                return
+            send(key)
+        session.expect(*wanted, absent=absent)
+
     send(page_down, "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]")
     send(page_down, "Express", "Europe (disabled)")
     # The Profile card spans a few short pages before Spinner and Empty.
@@ -60,35 +68,26 @@ def paged_showcase(session):
     else:
         send(page_down, "[ Import ]")
         send(b" ", "[ Import ]")
-    while "[ Primary ]" not in session.text:
-        send(page_down)
-    session.expect("[ Primary ]")
-    # Slider shares a page with the actions. Input Group spans the next two
-    # pages, so its Send must remain distinct from theirs.
-    session.expect("[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]", absent=("[Project name]",))
-    # Eleven Down keys reach Send from the first focus stop.
-    send(down * 11 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
-    def page_until(key, *wanted, absent=()):
-        # The Profile card moves page breaks, so page by landmark.
-        for _ in range(12):
-            if all(text in session.text for text in wanted) and not any(
-                    text in session.text for text in absent):
-                return
-            send(key)
-        raise AssertionError((wanted, session.text))
+    page_until(page_down, "[ Primary ]")
+    # At this height the heading can appear on the preceding page. Navigate
+    # to the actual actions and keep the two Send buttons on separate pages.
+    page_until(page_down, "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]",
+               absent=("[Project name]",))
+    # Undo is the first focus stop on this page.
+    send(down * 5 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
 
-    page_until(page_down, "Project framework")
-    page_until(page_down, "Input Group", "https://[Project name].dev")
-    # The page starts at a Slider; two Down keys reach Project name.
-    send(down * 2 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
-    # Input Group now fits one page. Check is the next focus stop, then Message.
-    send(down + b"\r", "[ Send ]")
-    send(down * 2 + b" ", "[ Send ]")
+    page_until(page_down, "Project framework", "Input Group", "https://[Project name].dev")
+    # Focus starts at Email and passes the disabled and invalid
+    # fields and the framework Combobox before reaching Project name.
+    send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
+    send(down + b"\r", "[ Check ]")
+    page_until(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
+    send(down + b" ", "[ Send ]")
     page_until(page_up, "[ Send ][ Schedule ]", absent=("[ Check ]",))
     page_until(page_up, "[ Primary ]", absent=("[ Check ]",))
     page_until(page_down, "[ Send ][ Schedule ]")
-    page_until(page_down, "Project framework", absent=("[ Schedule ]",))
-    page_until(page_down, "Plain text", "[ Send ]", "https://[test].dev", absent=("[ Schedule ]",))
+    page_until(page_down, "Project framework", "https://[test].dev", absent=("[ Schedule ]",))
+    page_until(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
     # Paging must not transfer activation to a retired action or the other Send.
     actions = re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript)
     assert actions == [
