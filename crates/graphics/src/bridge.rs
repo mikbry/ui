@@ -2849,11 +2849,12 @@ pub mod builtins {
             }
 
             // A floating list and its trigger are distinct painted shapes.
-            // Both belong to one focus stop and use the same value coordinates.
+            // Only the list carries option coordinates. When a short viewport
+            // puts it over the trigger, hit testing still distinguishes them.
             let popup = recipe
                 .filter(|_| open)
                 .map(|_| Rect::new(Point::new(x, list_top), Size::new(width, list_height)));
-            let mut add_hit = |rect, radius| {
+            let mut add_hit = |rect, radius, value_rect| {
                 ctx.hits.push(HitTestEntry {
                     rect,
                     node: node.id,
@@ -2862,15 +2863,15 @@ pub mod builtins {
                     corner_radii: CornerRadii::all(radius),
                     clip_rect: None,
                     rounded_clip: None,
-                    value_rect: popup,
+                    value_rect,
                     transform: None,
                 });
             };
             if let Some(list) = popup.filter(|list| list.size.height > 0.) {
-                add_hit(trigger_rect, trigger_style.corner_radius);
-                add_hit(list, list_style.corner_radius);
+                add_hit(trigger_rect, trigger_style.corner_radius, None);
+                add_hit(list, list_style.corner_radius, Some(list));
             } else {
-                add_hit(whole_rect, trigger_style.corner_radius);
+                add_hit(whole_rect, trigger_style.corner_radius, None);
             }
             ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)

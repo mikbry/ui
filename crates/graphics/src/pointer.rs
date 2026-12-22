@@ -213,7 +213,7 @@ use crate::theme::WgpuTheme;
 use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
 use crate::walker::HitTestEntry;
 
-// A Select has one hit rect and focus stop, but multiple activation targets.
+// A Select has one focus stop and separate trigger and option targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PressTarget {
     Node,
@@ -280,12 +280,13 @@ impl ChoiceScroll {
 
 fn select_target(
     tree: &AppTree,
-    node: NodeId,
+    hit: ClickHit,
     props: &serde_json::Value,
-    rect: Rect,
     cursor: Point,
 ) -> PressTarget {
     use mikui_core::components::select::{self, Row};
+    let node = hit.node;
+    let rect = hit.value_rect.unwrap_or(hit.rect);
     let native_row_height = tree
         .presentation::<mikui_style::element::ChoiceField>(node)
         .map(|f| f.row_height);
@@ -293,7 +294,11 @@ fn select_target(
         return PressTarget::Inert;
     }
     let (top, row_height, capacity) = if let Some(height) = native_row_height {
-        if props["open"] != true || cursor.y < rect.origin.y || cursor.y >= rect.height_end() {
+        if hit.value_rect.is_none()
+            || props["open"] != true
+            || cursor.y < rect.origin.y
+            || cursor.y >= rect.height_end()
+        {
             return PressTarget::Trigger;
         }
         (
@@ -329,17 +334,10 @@ fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTa
         .and_then(|tree| tree.get(hit.node))
         .map(|node| &node.kind)
     {
-        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
-            tree.map_or(PressTarget::Inert, |tree| {
-                select_target(
-                    tree,
-                    hit.node,
-                    props,
-                    hit.value_rect.unwrap_or(hit.rect),
-                    cursor,
-                )
-            })
-        }
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => tree
+            .map_or(PressTarget::Inert, |tree| {
+                select_target(tree, hit, props, cursor)
+            }),
         Some(NodeKind::Custom { type_name, props })
             if type_name == "chart" && hit.value_rect.is_some() =>
         {
@@ -683,17 +681,39 @@ fn row_index_at(hit_rect: Rect, cursor_y: f32, option_count: usize) -> usize {
 /// is already marked dirty; the caller never needs its own `mark_dirty`
 /// call for this path.
 ///
-/// Shared by the native `WgpuApp` and `mikui-web`'s registry-backed
-/// canvas mode (both route clicks through the same
-/// `WgpuRendererRegistry`/`HitTestEntry` contract this module defines) —
-/// a single call site each, rather than two copies of the same `match`
-/// that can only ever drift apart.
+/// This form accepts an already resolved value rectangle. Native and canvas
+/// input should use [`dispatch_custom_hit`] with the original hit whenever
+/// the control has separate trigger and value regions.
 pub fn dispatch_custom_click(
     tree: &mut AppTree,
     node: NodeId,
     hit_rect: Rect,
     cursor: Point,
 ) -> Option<Option<ActionId>> {
+    // Compatibility for callers supplying an already resolved value area.
+    dispatch_custom_hit(
+        tree,
+        ClickHit {
+            node,
+            rect: hit_rect,
+            value_rect: Some(hit_rect),
+            local_cursor: None,
+            action: None,
+        },
+        cursor,
+    )
+}
+
+/// Preserve the matched region through activation. A trigger and a floating
+/// value area can overlap, even though they share a single node and focus stop.
+pub fn dispatch_custom_hit(
+    tree: &mut AppTree,
+    hit: ClickHit,
+    cursor: Point,
+) -> Option<Option<ActionId>> {
+    let node = hit.node;
+    let hit_rect = hit.value_rect.unwrap_or(hit.rect);
+    let cursor = hit.local_cursor.unwrap_or(cursor);
     if mikui_core::components::calendar::activate(tree, node).is_some() {
         return Some(None);
     }
@@ -760,7 +780,7 @@ pub fn dispatch_custom_click(
             let NodeKind::Custom { props, .. } = &tree.get(node)?.kind else {
                 return None;
             };
-            match select_target(tree, node, props, hit_rect, cursor) {
+            match select_target(tree, hit, props, cursor) {
                 PressTarget::Trigger => select::toggle(tree, node),
                 PressTarget::Option(index) => select::select(tree, node, index),
                 _ => None,

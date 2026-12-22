@@ -4418,12 +4418,8 @@ impl CanvasApp {
             self.core.tree().get(click.node).map(|n| &n.kind),
             Some(NodeKind::Custom { type_name, .. }) if type_name == "select"
         );
-        let dispatch_result = dispatch_custom_click(
-            self.core.tree_mut(),
-            click.node,
-            click.value_rect.unwrap_or(click.rect),
-            click.local_cursor.unwrap_or(cursor),
-        );
+        let dispatch_result =
+            mikui_graphics::pointer::dispatch_custom_hit(self.core.tree_mut(), click, cursor);
         // #581 review round 11: ported from the identical native
         // `WgpuApp::fire_action` fix (see its own doc) — a pointer
         // click closing an open Select (an option row, or re-clicking

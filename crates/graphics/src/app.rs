@@ -3238,12 +3238,8 @@ impl WgpuApp {
                 core_mut.tree().get(click_hit.node).map(|n| &n.kind),
                 Some(NodeKind::Custom { type_name, .. }) if type_name == "select"
             );
-            let dispatch_result = crate::pointer::dispatch_custom_click(
-                core_mut.tree_mut(),
-                click_hit.node,
-                click_hit.value_rect.unwrap_or(click_hit.rect),
-                cursor,
-            );
+            let dispatch_result =
+                crate::pointer::dispatch_custom_hit(core_mut.tree_mut(), click_hit, cursor);
             (dispatch_result, clicked_a_select)
         };
         let action_id = match dispatch_result {
@@ -11199,19 +11195,19 @@ mod tests {
         let before = pos(&app);
         assert!(app.apply_tab_press(false));
         assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
-        let popup = app
-            .hit_tests
-            .iter()
-            .find(|h| h.node == id)
-            .unwrap()
-            .value_rect
-            .unwrap();
+        let list = |app: &WgpuApp| {
+            app.hit_tests
+                .iter()
+                .filter(|h| h.node == id)
+                .find_map(|h| h.value_rect)
+                .unwrap()
+        };
+        let popup = list(&app);
         assert!(app.apply_wheel_at(popup.center(), crate::WheelDelta::Lines(24.)));
         app.rebuild_scene_from_tree();
         assert!(seen.borrow().is_empty());
         assert_eq!(pos(&app), before);
-        let hit = app.hit_tests.iter().find(|h| h.node == id).unwrap();
-        let popup = hit.value_rect.unwrap();
+        let popup = list(&app);
         assert!(popup.height_end() <= 120.);
         assert_eq!(popup.size.height, 3. * 28.);
         let last = crate::types::Point::new(popup.center().x, popup.height_end() - 14.);
@@ -11219,6 +11215,53 @@ mod tests {
         app.handle_mouse_release(last);
         assert_eq!(*seen.borrow(), [19]);
         assert_eq!(pos(&app), before);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_trigger_exposed_under_a_rounded_list_closes_without_selecting() {
+        use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = seen.clone();
+        let core = CoreMikui::new().child(
+            Select::native("Fruit")
+                .small(true)
+                .placeholder("Choose")
+                .item(SelectOption::new("a", "Apple"))
+                .on_change(move |i| record.borrow_mut().push(i)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(crate::types::Size::new(320., 40.));
+        let id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        let popup = app
+            .hit_tests
+            .iter()
+            .filter(|hit| hit.node == id)
+            .find_map(|hit| hit.value_rect)
+            .unwrap();
+        let point = |x, y| crate::types::Point::new(popup.origin.x + x, popup.origin.y + y);
+        let edge = point(1.5, 1.5);
+        let trigger = crate::pointer::hit_test(&app.hit_tests, edge).unwrap();
+        assert_eq!(trigger.node, id);
+        assert!(trigger.value_rect.is_none());
+        let option = point(5., 5.);
+        assert_eq!(
+            crate::pointer::hit_test(&app.hit_tests, option)
+                .unwrap()
+                .value_rect,
+            Some(popup)
+        );
+        app.handle_mouse_press(edge, std::time::Instant::now());
+        app.handle_mouse_release(option);
+        assert!(app.select_is_open(id));
+        app.handle_mouse_press(edge, std::time::Instant::now());
+        app.handle_mouse_release(edge);
+        assert!(!app.select_is_open(id));
+        assert!(seen.borrow().is_empty());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -11263,7 +11306,7 @@ mod tests {
         assert_eq!(rect.size.height, 28.);
         assert_eq!(popup.rect.size.height, 5. * 28.);
         assert_eq!(popup.rect.origin.y, rect.height_end());
-        assert_eq!(trigger_hit.value_rect, Some(popup.rect));
+        assert_eq!(trigger_hit.value_rect, None);
         assert_eq!(popup.value_rect, Some(popup.rect));
         assert_eq!(
             popup.corner_radii,
