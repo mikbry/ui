@@ -125,6 +125,7 @@ impl LowerToTree for DataTableView {
         let filter = tree.get(controls).unwrap().children[0];
         let frame = tree.push_view(root, data_table().viewport)?;
         let table = self.table.lower_to_tree(tree, frame, registry)?;
+        tree.set_binding(table, super::checkbox::MixedSelection);
         let body = tree
             .get(table)
             .unwrap()

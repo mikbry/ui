@@ -25,6 +25,7 @@ async function verifyDom(cdp, host) {
     const disabled = document.querySelector('#toggle-checkbox-disabled');
     return {
       table: boxes.map(checked),
+      mixed: boxes[0].indeterminate === true || boxes[0].getAttribute('aria-checked') === 'mixed',
       selected: table.querySelectorAll('tr[data-state=selected]').length,
       invalid: invalid?.getAttribute('aria-invalid'),
       disabled: disabled?.disabled === true || disabled?.getAttribute('aria-disabled') === 'true',
@@ -34,7 +35,7 @@ async function verifyDom(cdp, host) {
   })()`);
   const initial = await values();
   assert.deepEqual(initial, {
-    table: [false, true, false, false, false], selected: 1,
+    table: [false, true, false, false, false], mixed: false, selected: 1,
     invalid: 'true', disabled: true, basic: false, option: false,
   }, host);
   await evaluate(cdp, `document.querySelector('label[for=terms-checkbox-basic]').click()`);
@@ -52,6 +53,7 @@ async function verifyDom(cdp, host) {
     await delay(80);
     const state = await values();
     assert.deepEqual(state.table, expected, host);
+    assert.equal(state.mixed, false, host + ' uses a binary select-all header');
     assert.equal(state.selected, expected.slice(1).filter(Boolean).length, host);
   }
   assert.ok(await evaluate(cdp, "document.body.innerText.includes('قبول الشروط والأحكام')"), host);
