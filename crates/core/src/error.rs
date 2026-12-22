@@ -28,6 +28,10 @@ pub enum MikuiError {
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 
+    /// A platform service failed.
+    #[error("platform service: {0}")]
+    Platform(#[from] crate::platform::PlatformError),
+
     /// Text-system error (font registration, layout, rasterization).
     #[error("text: {0}")]
     Text(#[from] mikui_text::TextError),
