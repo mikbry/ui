@@ -86,6 +86,9 @@ impl KeyboardActivation {
                 if mikui_core::components::toggle_group::enabled(tree, id) {
                     return Some(ActivationKind::ToggleButton);
                 }
+                if mikui_core::headless::button::PressAction::enabled(tree, id).is_some() {
+                    return Some(ActivationKind::Button);
+                }
                 return match &node.kind {
                     NodeKind::Button(b) if !b.disabled && b.on_press.is_some() => {
                         Some(ActivationKind::Button)
@@ -191,10 +194,18 @@ impl KeyboardActivation {
                     self.menu_selection?.1,
                 )
             }
-            ActivationKind::Button => match &tree.get(id)?.kind {
-                NodeKind::Button(button) => button.on_press,
-                _ => return None,
-            },
+            ActivationKind::Button => {
+                if mikui_core::components::calendar::activate(tree, id).is_some() {
+                    return Some(None);
+                }
+                match &tree.get(id)?.kind {
+                    NodeKind::Button(button) => button.on_press,
+                    NodeKind::View(_) => Some(mikui_core::headless::button::PressAction::enabled(
+                        tree, id,
+                    )?),
+                    _ => return None,
+                }
+            }
         })
     }
 }
@@ -202,7 +213,7 @@ use crate::theme::WgpuTheme;
 use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
 use crate::walker::HitTestEntry;
 
-// A Select has one hit rect and focus stop, but multiple activation targets.
+// A Select has one focus stop and separate trigger and option targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PressTarget {
     Node,
@@ -211,17 +222,103 @@ enum PressTarget {
     Inert,
 }
 
-fn select_target(props: &serde_json::Value, rect: Rect, cursor: Point) -> PressTarget {
+/// A painted, overflowing choice list. Offsets in host input are logical pixels.
+#[derive(Clone, Copy)]
+pub struct ChoiceScroll {
+    node: NodeId,
+    row_height: f32,
+    capacity: usize,
+    pub offset: f32,
+}
+
+impl ChoiceScroll {
+    pub fn new(tree: &AppTree, node: NodeId, rect: Rect) -> Option<Self> {
+        let row_height = tree
+            .presentation::<mikui_style::element::ChoiceField>(node)?
+            .row_height;
+        let capacity = (rect.size.height / row_height).round() as usize;
+        let offset =
+            mikui_core::components::select::popup_offset(tree, node, capacity)? * row_height;
+        Some(Self {
+            node,
+            row_height,
+            capacity,
+            offset,
+        })
+    }
+
+    pub fn at(tree: &AppTree, hits: &[HitTestEntry], point: Point) -> Option<Self> {
+        let hit = hit_test(hits, point)?;
+        let rect = hit.value_rect?;
+        if !crate::types::rect_contains(rect, hit.local_cursor.unwrap_or(point)) {
+            return None;
+        }
+        Self::new(tree, hit.node, rect)
+    }
+
+    pub fn height(self) -> f32 {
+        self.capacity as f32 * self.row_height
+    }
+
+    pub fn scroll_to(self, tree: &mut AppTree, offset: f32) {
+        mikui_core::components::select::scroll_popup(
+            tree,
+            self.node,
+            self.capacity,
+            offset / self.row_height,
+        );
+    }
+
+    pub fn wheel(self, tree: &mut AppTree, delta: crate::WheelDelta) {
+        let dy = match delta {
+            crate::WheelDelta::Lines(lines) => lines * self.row_height,
+            crate::WheelDelta::Pixels(px) => px,
+        };
+        self.scroll_to(tree, self.offset + dy);
+    }
+}
+
+fn select_target(
+    tree: &AppTree,
+    hit: ClickHit,
+    props: &serde_json::Value,
+    cursor: Point,
+) -> PressTarget {
     use mikui_core::components::select::{self, Row};
+    let node = hit.node;
+    let rect = hit.value_rect.unwrap_or(hit.rect);
+    let native_row_height = tree
+        .presentation::<mikui_style::element::ChoiceField>(node)
+        .map(|f| f.row_height);
     if props["disabled"] == true {
         return PressTarget::Inert;
     }
-    let top = rect.origin.y + crate::components::select::trigger_height(props);
-    if cursor.y < top {
-        return PressTarget::Trigger;
-    }
-    let row = ((cursor.y - top) / crate::components::SELECT_OPTION_ROW_HEIGHT_PX) as usize;
-    match select::rows(props).nth(row) {
+    let (top, row_height, capacity) = if let Some(height) = native_row_height {
+        if hit.value_rect.is_none()
+            || props["open"] != true
+            || cursor.y < rect.origin.y
+            || cursor.y >= rect.height_end()
+        {
+            return PressTarget::Trigger;
+        }
+        (
+            rect.origin.y,
+            height,
+            (rect.size.height / height).round() as usize,
+        )
+    } else {
+        let top = rect.origin.y + crate::components::select::trigger_height(props);
+        if cursor.y < top {
+            return PressTarget::Trigger;
+        }
+        (
+            top,
+            crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            usize::MAX,
+        )
+    };
+    let row = ((cursor.y - top) / row_height) as usize;
+    match select::popup_rows(tree, node, props, capacity).nth(row) {
         Some(Row::Option {
             index,
             disabled: false,
@@ -237,8 +334,15 @@ fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTa
         .and_then(|tree| tree.get(hit.node))
         .map(|node| &node.kind)
     {
-        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
-            select_target(props, hit.rect, cursor)
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => tree
+            .map_or(PressTarget::Inert, |tree| {
+                select_target(tree, hit, props, cursor)
+            }),
+        Some(NodeKind::Custom { type_name, props })
+            if type_name == "chart" && hit.value_rect.is_some() =>
+        {
+            let count = props["series"].as_array().map_or(0, Vec::len);
+            PressTarget::Option(segment_index_at(hit.rect, cursor.x, count))
         }
         _ => PressTarget::Node,
     }
@@ -476,6 +580,11 @@ pub fn cursor_for_hit(
         return PointerCursor::Default;
     };
     let node_kind = tree.get(hit.node).map(|node| &node.kind);
+    if matches!(node_kind, Some(NodeKind::Button(button)) if button.details.as_ref().is_some_and(|d| d.href.is_none()
+        && mikui_style::button::sized(d.size.map(mikui_runtime::ButtonSize::as_str), d.has_adornments()).is_some()))
+    {
+        return PointerCursor::Default;
+    }
     if matches!(node_kind, Some(NodeKind::TextField(_))) {
         return PointerCursor::Text;
     }
@@ -572,17 +681,42 @@ fn row_index_at(hit_rect: Rect, cursor_y: f32, option_count: usize) -> usize {
 /// is already marked dirty; the caller never needs its own `mark_dirty`
 /// call for this path.
 ///
-/// Shared by the native `WgpuApp` and `mikui-web`'s registry-backed
-/// canvas mode (both route clicks through the same
-/// `WgpuRendererRegistry`/`HitTestEntry` contract this module defines) —
-/// a single call site each, rather than two copies of the same `match`
-/// that can only ever drift apart.
+/// This form accepts an already resolved value rectangle. Native and canvas
+/// input should use [`dispatch_custom_hit`] with the original hit whenever
+/// the control has separate trigger and value regions.
 pub fn dispatch_custom_click(
     tree: &mut AppTree,
     node: NodeId,
     hit_rect: Rect,
     cursor: Point,
 ) -> Option<Option<ActionId>> {
+    // Compatibility for callers supplying an already resolved value area.
+    dispatch_custom_hit(
+        tree,
+        ClickHit {
+            node,
+            rect: hit_rect,
+            value_rect: Some(hit_rect),
+            local_cursor: None,
+            action: None,
+        },
+        cursor,
+    )
+}
+
+/// Preserve the matched region through activation. A trigger and a floating
+/// value area can overlap, even though they share a single node and focus stop.
+pub fn dispatch_custom_hit(
+    tree: &mut AppTree,
+    hit: ClickHit,
+    cursor: Point,
+) -> Option<Option<ActionId>> {
+    let node = hit.node;
+    let hit_rect = hit.value_rect.unwrap_or(hit.rect);
+    let cursor = hit.local_cursor.unwrap_or(cursor);
+    if mikui_core::components::calendar::activate(tree, node).is_some() {
+        return Some(None);
+    }
     let type_name = match tree.get(node).map(|n| &n.kind) {
         Some(NodeKind::Custom { type_name, .. }) if is_dynamically_activated_custom(type_name) => {
             type_name.clone()
@@ -646,7 +780,7 @@ pub fn dispatch_custom_click(
             let NodeKind::Custom { props, .. } = &tree.get(node)?.kind else {
                 return None;
             };
-            match select_target(props, hit_rect, cursor) {
+            match select_target(tree, hit, props, cursor) {
                 PressTarget::Trigger => select::toggle(tree, node),
                 PressTarget::Option(index) => select::select(tree, node, index),
                 _ => None,
@@ -661,7 +795,17 @@ pub fn dispatch_custom_click(
         // action to fire — this always returns `Some(None)`, like
         // `toggle`'s own handler-less case.
         "chart" => {
-            crate::components::chart::point_at(tree, node, hit_rect, cursor);
+            if cursor.y < hit_rect.origin.y {
+                let Some(NodeKind::Custom { props, .. }) = tree.get(node).map(|node| &node.kind)
+                else {
+                    return None;
+                };
+                let count = props["series"].as_array().map_or(0, Vec::len);
+                let column = segment_index_at(hit_rect, cursor.x, count);
+                mikui_core::components::chart::select_series(tree, node, column);
+            } else {
+                crate::components::chart::point_at(tree, node, hit_rect, cursor);
+            }
             None
         }
         "slider" => {
@@ -840,7 +984,7 @@ pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit>
 /// must independently admit `cursor` — see [`HitTestEntry::rounded_clip`]'s
 /// own doc comment for why a list of shapes, not one collapsed
 /// intersection.
-pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTestEntry> {
+pub fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTestEntry> {
     hit_entries
         .iter()
         .rev()
@@ -918,21 +1062,25 @@ pub fn text_field_caret_hit(
     x: f32,
 ) -> Option<(NodeId, String, usize)> {
     let node_id = target?;
-    let value = match tree.get(node_id).map(|node| &node.kind) {
-        Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
-        _ => return None,
+    let node = tree.get(node_id)?;
+    let NodeKind::TextField(field) = &node.kind else {
+        return None;
     };
+    if field.disabled {
+        return None;
+    }
+    let display = field.display_value();
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
     let style = crate::walker::input_group::editor_style(
         tree,
-        tree.get(node_id)?,
+        node,
         theme.input_for_viewport(true, viewport_width),
     );
-    let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
-    Some((node_id, value, caret))
+    let caret = caret_for_x(text_system, &display, font_id, style, field_rect, x);
+    Some((node_id, field.value.clone(), field.source_offset(caret)))
 }
 
 /// #571: like [`text_field_caret_hit`], but resolves `x` to the clicked
@@ -955,21 +1103,25 @@ pub fn text_field_word_click_hit(
     x: f32,
 ) -> Option<(NodeId, String, usize)> {
     let node_id = target?;
-    let value = match tree.get(node_id).map(|node| &node.kind) {
-        Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
-        _ => return None,
+    let node = tree.get(node_id)?;
+    let NodeKind::TextField(field) = &node.kind else {
+        return None;
     };
+    if field.disabled {
+        return None;
+    }
+    let display = field.display_value();
     let field_rect = hit_entries
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
     let style = crate::walker::input_group::editor_style(
         tree,
-        tree.get(node_id)?,
+        node,
         theme.input_for_viewport(true, viewport_width),
     );
-    let at = word_click_byte_at_x(text_system, &value, font_id, style, field_rect, x);
-    Some((node_id, value, at))
+    let at = word_click_byte_at_x(text_system, &display, font_id, style, field_rect, x);
+    Some((node_id, field.value.clone(), field.source_offset(at)))
 }
 
 /// Pixel-`(x, y)` → caret byte-offset hit-test for a `"textarea"` Custom
@@ -1131,15 +1283,7 @@ pub fn textarea_caret_hit_for_viewport(
     let line = lines.get(line_index).copied().unwrap_or("");
     let offsets = crate::components::glyph_offsets(text_system, line, font_id, &text_style);
     let target_x = x - text_rect.origin.x + scroll_offset_x;
-    let mut best_column = 0;
-    let mut best_distance = f32::INFINITY;
-    for (column, &offset) in offsets.iter().enumerate() {
-        let distance = (offset - target_x).abs();
-        if distance < best_distance {
-            best_distance = distance;
-            best_column = column;
-        }
-    }
+    let best_column = crate::components::nearest_caret_column(&offsets, target_x);
     let caret = crate::components::byte_offset_for_line_and_column(&value, line_index, best_column);
     Some((node_id, caret))
 }
@@ -2493,7 +2637,9 @@ mod tests {
 
     #[test]
     fn textarea_caret_hit_resolves_the_line_from_y_and_the_column_from_x() {
-        let (app, field) = textarea_app("abcd\nxy\nefgh");
+        // A trailing direction mark has no width but is part of the last line.
+        let value = "abcd\nxy\nefgh\u{200f}";
+        let (app, field) = textarea_app(value);
         let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 80.0));
         let hit_tests = vec![HitTestEntry {
             rect,
@@ -2560,7 +2706,7 @@ mod tests {
             text_rect.origin.y + 10_000.0,
         )
         .expect("click on an enabled textarea resolves");
-        assert_eq!(caret, "abcd\nxy\nefgh".len());
+        assert_eq!(caret, value.len());
     }
 
     /// Review follow-up: once a focused caret's own line has scrolled a

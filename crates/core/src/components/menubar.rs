@@ -6,14 +6,23 @@ use serde_json::{json, Value};
 use super::{Component, LowerToTree, LoweringRegistry};
 pub use crate::headless::{MenubarMenu, MenubarSelection};
 
+mod shared;
+pub(super) use shared::switch_from_panel;
+pub use shared::MenubarPanel;
+
+enum Entry {
+    Legacy(MenubarMenu),
+    Panel(MenubarPanel),
+}
+
 pub const TYPE_NAME: &str = "menubar";
 
-/// Horizontal command bar. Each menu holds one list of command items.
-/// The DOM, Console and native WGPU renderers project this Custom node using
-/// shared headless state.
+/// Horizontal command bar. Use [`Self::dropdown`] for menus composed from
+/// shared elements, including nested menus, checkbox and radio items.
 pub struct Menubar {
     label: String,
-    menus: Vec<MenubarMenu>,
+    menus: Vec<Entry>,
+    disabled: bool,
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(MenubarSelection)>>,
@@ -24,6 +33,7 @@ impl Menubar {
         Self {
             label: label.into(),
             menus: Vec::new(),
+            disabled: false,
             class: String::new(),
             retired: Default::default(),
             on_select: None,
@@ -31,7 +41,18 @@ impl Menubar {
     }
 
     pub fn menu(mut self, menu: MenubarMenu) -> Self {
-        self.menus.push(menu);
+        self.menus.push(Entry::Legacy(menu));
+        self
+    }
+
+    /// Add a panel with retained state and ordinary menu elements.
+    pub fn dropdown(mut self, menu: MenubarPanel) -> Self {
+        self.menus.push(Entry::Panel(menu));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -53,10 +74,23 @@ impl LowerToTree for Menubar {
         &mut self,
         tree: &mut AppTree,
         parent: NodeId,
-        _registry: &LoweringRegistry,
+        registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let entries = std::mem::take(&mut self.menus);
+        if entries.iter().any(|entry| matches!(entry, Entry::Panel(_))) {
+            return self.lower_shared(tree, parent, registry, entries);
+        }
         let tree = &mut *self.retired.scope(tree);
-        let menus = std::mem::take(&mut self.menus);
+        let menus = entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Legacy(menu) => {
+                    let disabled = self.disabled || menu.is_disabled();
+                    Some(menu.disabled(disabled))
+                }
+                Entry::Panel(_) => None,
+            })
+            .collect::<Vec<_>>();
         let menu_props: Vec<_> = menus
             .iter()
             .map(|menu| {

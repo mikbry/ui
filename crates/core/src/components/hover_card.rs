@@ -1,12 +1,17 @@
 use std::time::Duration;
 
-use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, Frameless, ViewGeometry},
+    AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass, TextVariant,
+};
 use serde_json::json;
 
 use crate::geometry::{Rect, Size};
 use crate::overlay::{place_anchored, Anchor, Side};
 
-use super::{Component, LowerToTree, LoweringRegistry, Text};
+use super::{overlay, Button, Component, LowerToTree, LoweringRegistry, Text, View};
+pub use crate::headless::preview::{pending_deadline, should_be_open};
+pub use overlay::AnchorSide as HoverCardSide;
 
 /// shadcn's default `openDelay`/`closeDelay` (`hover-card.tsx` wraps
 /// Radix's own `HoverCardPrimitive.Root`, which defaults to `700`/`300`).
@@ -18,27 +23,97 @@ pub const DEFAULT_CLOSE_DELAY_MS: u64 = 300;
 /// [`Interaction`] with a monotonic clock or immediate terminal selection.
 pub struct HoverCard {
     trigger_label: String,
+    trigger: Option<Button>,
     content: String,
+    heading: Option<String>,
+    title_emphasis: bool,
+    muted_content: bool,
+    detail: Option<String>,
+    children: View,
+    side: HoverCardSide,
+    direction: Option<Direction>,
     class: String,
     disabled: bool,
+    open_on_press: bool,
     open_delay: Duration,
     close_delay: Duration,
+    retired: mikui_runtime::tree::Retired,
 }
 
 impl HoverCard {
     pub fn new(trigger_label: impl Into<String>) -> Self {
         Self {
             trigger_label: trigger_label.into(),
+            trigger: None,
             content: String::new(),
+            heading: None,
+            title_emphasis: false,
+            muted_content: false,
+            detail: None,
+            children: View::new(),
+            side: HoverCardSide::Bottom,
+            direction: None,
             class: String::new(),
             disabled: false,
+            open_on_press: false,
             open_delay: Duration::from_millis(DEFAULT_OPEN_DELAY_MS),
             close_delay: Duration::from_millis(DEFAULT_CLOSE_DELAY_MS),
+            retired: Default::default(),
         }
+    }
+
+    /// Create a rich preview using an ordinary button or button link.
+    pub fn with_trigger(trigger: Button) -> Self {
+        Self {
+            trigger: Some(trigger),
+            ..Self::new("")
+        }
+    }
+
+    /// Preferred side. An inline side follows the inherited reading direction.
+    pub fn side(mut self, side: HoverCardSide) -> Self {
+        self.side = side;
+        self
+    }
+
+    pub fn direction(mut self, direction: Direction) -> Self {
+        self.direction = Some(direction);
+        self
+    }
+
+    pub fn heading(mut self, heading: impl Into<String>) -> Self {
+        self.heading = Some(heading.into());
+        self.title_emphasis = false;
+        self
+    }
+
+    /// A more prominent name for an entity preview.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.heading = Some(title.into());
+        self.title_emphasis = true;
+        self
+    }
+
+    pub fn muted_content(mut self, content: impl Into<String>) -> Self {
+        self.content = content.into();
+        self.muted_content = true;
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Append ordinary content to a preview created with [`Self::with_trigger`].
+    pub fn child(mut self, child: impl Component + 'static) -> Self {
+        self.children = self.children.child(child);
+        self
     }
 
     pub fn content(mut self, content: impl Into<String>) -> Self {
         self.content = content.into();
+        self.muted_content = false;
         self
     }
 
@@ -49,6 +124,13 @@ impl HoverCard {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Allow a button to open an interactive preview by tap or key press.
+    /// The preview remains open until dismissed or activated again.
+    pub fn open_on_press(mut self, enabled: bool) -> Self {
+        self.open_on_press = enabled;
         self
     }
 
@@ -72,6 +154,9 @@ impl LowerToTree for HoverCard {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        if let Some(trigger) = self.trigger.take() {
+            return self.lower_preview(tree, parent, registry, trigger);
+        }
         let class = std::mem::take(&mut self.class);
         let trigger_label = std::mem::take(&mut self.trigger_label);
         let content = std::mem::take(&mut self.content);
@@ -80,6 +165,9 @@ impl LowerToTree for HoverCard {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
+        if let Some(direction) = self.direction {
+            tree.set_direction(wrapper_id, Some(direction));
+        }
 
         let trigger_props = json!({
             "label": trigger_label,
@@ -97,6 +185,142 @@ impl LowerToTree for HoverCard {
 
         Ok(wrapper_id)
     }
+}
+
+impl HoverCard {
+    fn lower_preview(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+        trigger: Button,
+    ) -> Result<NodeId, ClassParseError> {
+        let style = mikui_style::hover_card::hover_card();
+        let mut trigger = if self.disabled {
+            trigger.disabled(true)
+        } else {
+            trigger
+        };
+        let mut children = std::mem::take(&mut self.children);
+        let content = std::mem::take(&mut self.content);
+        let heading = self.heading.take().filter(|title| !title.trim().is_empty());
+        self.retired.edit(tree, |draft| {
+            let result = (|| {
+                let root = draft.push_view(parent, std::mem::take(&mut self.class))?;
+                if let Some(direction) = self.direction {
+                    draft.set_direction(root, Some(direction));
+                }
+                part(draft, root, "hover-card");
+                let control = trigger.lower_to_tree(draft, root, registry)?;
+                let mut attributes = vec![("data-slot", "hover-card-trigger".into())];
+                if matches!(draft.get(control).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled) {
+                    attributes.push(("tabindex", "0".into()));
+                }
+                draft.set_presentation(control, ElementAttributes(attributes));
+                let panel = draft.push_view(root, format!("hidden {}", style.panel))?;
+                let trigger_name = match &draft.get(control).expect("just lowered").kind {
+                    NodeKind::Button(props) => props.details.as_ref()
+                        .and_then(|details| details.accessible_name.as_deref())
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or(&props.label),
+                    _ => "",
+                };
+                let name = heading.as_deref().or_else(|| (!trigger_name.trim().is_empty()).then_some(trigger_name)).unwrap_or("Preview");
+                draft.set_presentation(panel, ElementAttributes(vec![
+                    ("data-slot", "hover-card-content".into()),
+                    ("aria-label", name.into()),
+                ]));
+                draft.set_presentation(panel, style.elevation);
+                draft.set_presentation(panel, ViewGeometry::default());
+                let viewport = draft.push_scroll_area(panel, style.viewport)?;
+                draft.set_presentation(viewport, Frameless);
+                part(draft, viewport, "hover-card-viewport");
+                let body = draft.push_view(viewport, style.content)?;
+                draft.set_presentation(
+                    body,
+                    ViewGeometry {
+                        padding: Some(style.padding),
+                        gap: Some(if self.detail.is_some() {
+                            style.detail_gap
+                        } else {
+                            style.body_gap
+                        }),
+                        ..Default::default()
+                    },
+                );
+                if let Some(heading) = heading {
+                    let id = draft.push_text(
+                        body,
+                        heading,
+                        TextVariant::Heading4,
+                        if self.title_emphasis {
+                            style.title
+                        } else {
+                            style.heading
+                        },
+                    )?;
+                    draft.set_presentation(id, ElementAttributes(vec![
+                        ("data-slot", "hover-card-heading".into()),
+                        ("data-mikui-overlay-title", String::new()),
+                    ]));
+                }
+                if !content.is_empty() {
+                    let id = draft.push_text(
+                        body,
+                        content,
+                        TextVariant::Body,
+                        if self.muted_content {
+                            style.muted_body
+                        } else {
+                            style.body
+                        },
+                    )?;
+                    part(draft, id, "hover-card-description");
+                }
+                if let Some(detail) = self.detail.take() {
+                    let id = draft.push_text(body, detail, TextVariant::Caption, style.detail)?;
+                    part(draft, id, "hover-card-detail");
+                }
+                if children.children_len() > 0 {
+                    children.lower_to_tree(draft, body, registry)?;
+                }
+                overlay::bind_anchor(
+                    draft,
+                    root,
+                    control,
+                    panel,
+                    overlay::AnchorSpec {
+                        nested: false,
+                        end: false,
+                        rtl: false,
+                        width: style.width,
+                        height: f32::INFINITY,
+                        gap: style.gap,
+                        inset: style.inset,
+                        radius: style.radius,
+                        focus: None,
+                        outputs: vec![control, panel],
+                        placement: Some(overlay::AnchorPlacement {
+                            side: self.side,
+                            align_offset: style.align_offset,
+                            auto_height: true,
+                            auto_width: false,
+                        }),
+                    },
+                );
+                let mut timing = crate::headless::preview::Timing::new(self.open_delay, self.close_delay);
+                timing.open_on_press = self.open_on_press;
+                overlay::bind_hover_anchor(draft, control, timing);
+                Ok(root)
+            })();
+            draft.retire((trigger, children));
+            result
+        })
+    }
+}
+
+fn part(tree: &mut AppTree, id: NodeId, name: &'static str) {
+    tree.set_presentation(id, ElementAttributes(vec![("data-slot", name.into())]));
 }
 
 struct TriggerState {
@@ -326,55 +550,175 @@ impl<T: Copy + std::ops::Sub<Output = Duration>> Interaction<T> {
     }
 }
 
-/// Pure decision, no clock access: given whether the pointer/focus is
-/// currently over the trigger-or-content region (`hovering`), how long
-/// it has been continuously in that state (`elapsed_since_hover_changed`
-/// — time since `hovering` last flipped, not since the card opened), and
-/// the configured delays, returns whether the card should be open right
-/// now. A backend calls this on every tick/event where `hovering` might
-/// have changed, then writes the result through
-/// [`open_hover_card`]/[`close_hover_card`] if it differs from the
-/// tree's current [`is_hover_card_open`].
-pub fn should_be_open(
-    currently_open: bool,
-    hovering: bool,
-    elapsed_since_hover_changed: Duration,
-    open_delay: Duration,
-    close_delay: Duration,
-) -> bool {
-    if hovering {
-        currently_open || elapsed_since_hover_changed >= open_delay
-    } else {
-        currently_open && elapsed_since_hover_changed < close_delay
-    }
-}
-
-/// Companion to [`should_be_open`]: `Some(remaining)` when a state flip
-/// is still pending (hovering-but-not-yet-open, or open-but-no-longer-
-/// hovering) — the time left until `should_be_open` would flip, so a
-/// frame-driven backend (`mikui-graphics`) can schedule its next wakeup no
-/// later than that instead of polling every frame. `None` once stable
-/// (nothing pending either way).
-pub fn pending_deadline(
-    currently_open: bool,
-    hovering: bool,
-    elapsed_since_hover_changed: Duration,
-    open_delay: Duration,
-    close_delay: Duration,
-) -> Option<Duration> {
-    if hovering && !currently_open {
-        open_delay.checked_sub(elapsed_since_hover_changed)
-    } else if !hovering && currently_open {
-        close_delay.checked_sub(elapsed_since_hover_changed)
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::Mikui;
+    use crate::components::{Drawer, Mikui};
+
+    const VIEWPORT: overlay::Bounds = overlay::Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: 1000.0,
+        height: 600.0,
+    };
+
+    #[test]
+    fn interactive_preview_stays_open_after_tap_until_dismissed() {
+        let mut app = Mikui::new().child(
+            HoverCard::with_trigger(Button::new("Show outline").on_press(|| {}))
+                .open_on_press(true)
+                .child(Button::new("Passive"))
+                .child(Button::new("Turn").on_press(|| {})),
+        );
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(tree, root).unwrap();
+        let first = tree
+            .nodes()
+            .find(|node| matches!(&node.kind,NodeKind::Button(button) if button.label=="Turn"))
+            .unwrap()
+            .id;
+        assert!(overlay::contains(tree, panel, first));
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(first));
+        assert_eq!(
+            overlay::update_hover_anchor(tree, trigger, false, Duration::from_secs(2), VIEWPORT),
+            (false, None)
+        );
+        assert!(overlay::expanded(tree, trigger));
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(trigger));
+        assert!(!overlay::expanded(tree, trigger));
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(first));
+        overlay::update_hover_anchor(tree, trigger, true, Duration::from_secs(3), VIEWPORT);
+        assert_eq!(overlay::dismiss(tree, false), Some(trigger));
+        overlay::update_hover_anchor(tree, trigger, true, Duration::from_secs(4), VIEWPORT);
+        overlay::update_hover_anchor(tree, trigger, true, Duration::from_secs(6), VIEWPORT);
+        assert!(!overlay::expanded(tree, trigger));
+    }
+
+    #[test]
+    fn rich_preview_waits_for_dwell_survives_panel_entry_and_dismisses_until_leave() {
+        let mut app = Mikui::new().child(
+            HoverCard::with_trigger(Button::new("Preview"))
+                .heading("Title")
+                .content("Description")
+                .child(Button::new("Details").link("/details"))
+                .open_delay(Duration::from_millis(10))
+                .close_delay(Duration::from_millis(100)),
+        );
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(tree, root).unwrap();
+        let update = |tree: &mut AppTree, active, ms| {
+            overlay::update_hover_anchor(tree, trigger, active, Duration::from_millis(ms), VIEWPORT)
+        };
+        assert!(matches!(
+            tree.get(trigger).unwrap().kind,
+            NodeKind::Button(_)
+        ));
+        assert!(overlay::activate(tree, trigger, VIEWPORT).is_none());
+        assert_eq!(overlay::hover_triggers(tree), [trigger]);
+        assert!(overlay::anchor_auto_height(tree, panel));
+        assert_eq!(
+            update(tree, true, 1000),
+            (false, Some(Duration::from_millis(10)))
+        );
+        assert_eq!(
+            update(tree, true, 1009),
+            (false, Some(Duration::from_millis(1)))
+        );
+        assert_eq!(update(tree, true, 1010), (true, None));
+        assert_eq!(overlay::layers(tree, VIEWPORT)[0].panel, panel);
+        assert_eq!(overlay::navigation_panel(tree), None);
+        let nested = *tree.get(panel).unwrap().children.last().unwrap();
+        assert_eq!(overlay::hover_trigger_for(tree, nested), Some(trigger));
+        assert_eq!(
+            update(tree, false, 1020),
+            (false, Some(Duration::from_millis(100)))
+        );
+        assert_eq!(update(tree, true, 1080), (false, None));
+        assert!(overlay::dismiss_hover_anchor(tree, trigger));
+        assert_eq!(update(tree, true, 1090), (false, None));
+        assert!(overlay::layers(tree, VIEWPORT).is_empty());
+        assert_eq!(overlay::hover_trigger_for(tree, nested), None);
+        assert_eq!(update(tree, false, 1100), (false, None));
+        assert_eq!(
+            update(tree, true, 1110),
+            (false, Some(Duration::from_millis(10)))
+        );
+        assert_eq!(update(tree, true, 1120), (true, None));
+        assert_eq!(
+            update(tree, false, 1130),
+            (false, Some(Duration::from_millis(100)))
+        );
+        assert_eq!(update(tree, false, 1230), (true, None));
+        assert!(overlay::layers(tree, VIEWPORT).is_empty());
+    }
+
+    #[test]
+    fn opening_a_modal_retires_an_unrelated_preview() {
+        let mut app = Mikui::new()
+            .child(
+                HoverCard::with_trigger(Button::new("Preview"))
+                    .content("More")
+                    .open_delay(Duration::ZERO),
+            )
+            .child(Drawer::new(Button::new("Drawer"), "Example"));
+        let tree = app.tree_mut();
+        let roots = &tree.get(tree.root()).unwrap().children;
+        let (preview, panel) = overlay::parts(tree, roots[0]).unwrap();
+        let (drawer, drawer_panel) = overlay::parts(tree, roots[1]).unwrap();
+        assert!(overlay::update_hover_anchor(tree, preview, true, Duration::ZERO, VIEWPORT).0);
+        assert!(overlay::activate(tree, drawer, VIEWPORT).is_some());
+        assert!(tree.get(panel).unwrap().resolved.hidden);
+        assert_eq!(overlay::modal_panel(tree), Some(drawer_panel));
+        assert!(
+            !overlay::update_hover_anchor(tree, preview, true, Duration::from_secs(2), VIEWPORT).0
+        );
+        assert_eq!(overlay::layers(tree, VIEWPORT).len(), 1);
+    }
+
+    #[test]
+    fn rich_preview_resolves_physical_and_logical_placement() {
+        let anchor = overlay::Bounds {
+            x: 480.0,
+            y: 250.0,
+            width: 40.0,
+            height: 30.0,
+        };
+        for (requested, direction, x, y) in [
+            (HoverCardSide::Left, Direction::Ltr, 220.0, 229.0),
+            (HoverCardSide::Right, Direction::Ltr, 524.0, 229.0),
+            (HoverCardSide::Top, Direction::Ltr, 376.0, 166.0),
+            (HoverCardSide::Bottom, Direction::Ltr, 376.0, 284.0),
+            (HoverCardSide::InlineStart, Direction::Ltr, 220.0, 229.0),
+            (HoverCardSide::InlineStart, Direction::Rtl, 524.0, 229.0),
+            (HoverCardSide::InlineEnd, Direction::Rtl, 220.0, 229.0),
+            (HoverCardSide::Left, Direction::Rtl, 220.0, 229.0),
+        ] {
+            let mut app = Mikui::new().child(
+                HoverCard::with_trigger(Button::new("Open"))
+                    .side(requested)
+                    .direction(direction)
+                    .content("Details")
+                    .open_delay(Duration::ZERO),
+            );
+            let trigger = trigger_id(&app);
+            let tree = app.tree_mut();
+            overlay::update_hover_anchor(tree, trigger, true, Duration::ZERO, VIEWPORT);
+            let mut layer = overlay::layers(tree, VIEWPORT)[0];
+            layer.rect.height = 80.0;
+            overlay::place(tree, &mut layer, VIEWPORT, anchor);
+            assert_eq!(
+                layer.rect,
+                overlay::Bounds {
+                    x,
+                    y,
+                    width: 256.0,
+                    height: 80.0
+                }
+            );
+        }
+    }
 
     fn trigger_id(app: &Mikui) -> NodeId {
         let wrapper = app.tree().get(app.tree().root()).unwrap().children[0];

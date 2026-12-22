@@ -21,6 +21,18 @@ pub enum ButtonVariant {
 }
 
 impl ButtonVariant {
+    /// Stable token for this visual variant.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Secondary => "secondary",
+            Self::Destructive => "destructive",
+            Self::Outline => "outline",
+            Self::Ghost => "ghost",
+            Self::Link => "link",
+        }
+    }
+
     /// Stable integer code used by C / Python FFI to identify a variant.
     /// Order is **load-bearing** — the C header exposes the same numbers as
     /// `MIKUI_BUTTON_PRIMARY` … `MIKUI_BUTTON_LINK`. Do not reorder.
@@ -58,6 +70,80 @@ impl std::fmt::Display for ButtonVariantParseError {
 }
 
 impl std::error::Error for ButtonVariantParseError {}
+
+/// Size selector for the Button element. Bindings and snapshots use the
+/// stable selector while style recipes resolve it to physical dimensions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum ButtonSize {
+    /// Text-sized control for links and triggers in running text.
+    Inline,
+    Xs,
+    Sm,
+    #[default]
+    Default,
+    Lg,
+    IconXs,
+    IconSm,
+    Icon,
+    IconLg,
+}
+
+impl ButtonSize {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inline => "inline",
+            Self::Xs => "xs",
+            Self::Sm => "sm",
+            Self::Default => "default",
+            Self::Lg => "lg",
+            Self::IconXs => "icon-xs",
+            Self::IconSm => "icon-sm",
+            Self::Icon => "icon",
+            Self::IconLg => "icon-lg",
+        }
+    }
+}
+
+/// Where a button adornment appears in inline flow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ButtonIconPosition {
+    Start,
+    End,
+}
+
+/// Optional content and presentation inputs for the Button element.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ButtonDetails {
+    pub size: Option<ButtonSize>,
+    pub rounded: bool,
+    pub accessible_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_text: Option<String>,
+    pub leading_icon: Option<crate::IconDocument>,
+    pub trailing_icon: Option<crate::IconDocument>,
+    /// Where to draw the busy indicator. Activation uses the element's disabled flag.
+    pub loading: Option<ButtonIconPosition>,
+    pub href: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_new_tab: bool,
+}
+
+impl ButtonDetails {
+    pub fn has_adornments(&self) -> bool {
+        self.has_start() || self.has_end()
+    }
+
+    pub fn has_start(&self) -> bool {
+        self.leading_icon.is_some() || self.loading == Some(ButtonIconPosition::Start)
+    }
+
+    pub fn has_end(&self) -> bool {
+        self.trailing_icon.is_some() || self.loading == Some(ButtonIconPosition::End)
+    }
+}
 
 /// Semantic role of a text node.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]

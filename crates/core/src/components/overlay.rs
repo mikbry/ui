@@ -1,0 +1,559 @@
+//! Bind ordinary triggers, floating Views and dismiss controls to a window's
+//! overlay stack. The host supplies the visible viewport and performs focus.
+pub use crate::headless::surface::Edge;
+use crate::{
+    geometry::{Point, Rect, Size},
+    headless::surface::{Position, Release, SnapPoint},
+    overlay::{DismissOn, OverlayEntry, OverlayStack},
+};
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, OutOfFlow},
+    AppTree, NodeId, NodeKind,
+};
+use mikui_style::element::PanelRecipe;
+/// An edge-aligned popup can open above its trigger while retaining
+/// logical alignment and the ordinary viewport collision policy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PreferAbove;
+
+mod anchor;
+mod hover;
+pub use anchor::{
+    anchor_auto_height, anchor_auto_width, anchored, fit_anchor_width, fit_trigger_width, outputs,
+    place, reconcile_anchors, route, route_deferred, routed, AnchorAlign, AnchorSide, Input,
+};
+pub(crate) use anchor::{
+    bind_anchor, bind_route, close_anchor, routed_focus, set_anchor_focus, AnchorPlacement,
+    AnchorSpec, PerpendicularFallback,
+};
+pub(crate) use hover::{bind_hover_anchor, hover_anchor_pinned, pin_hover_anchor};
+pub use hover::{
+    dismiss_hover_anchor, dismiss_on_press, hover_anchor, hover_panel, hover_trigger_for,
+    hover_triggers, immediate_focus, preview_on_focus, update_hover_anchor, update_preview,
+};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Layer {
+    pub root: NodeId,
+    pub trigger: NodeId,
+    pub panel: NodeId,
+    pub modal: bool,
+    pub dismiss_outside: bool,
+    pub rect: Bounds,
+    pub backdrop_alpha: f32,
+    pub radius: f32,
+    pub swipe: Option<Edge>,
+    pub focus: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Binding {
+    pub trigger: NodeId,
+    pub panel: NodeId,
+    pub close: Vec<NodeId>,
+    pub modal: bool,
+    pub outside: bool,
+    pub edge: Edge,
+    pub wide: Option<Edge>,
+    pub snaps: Vec<SnapPoint>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Control {
+    Open(NodeId),
+    Close(NodeId),
+}
+
+/// Reinitialize the contents of a retained sheet when it opens again.
+#[derive(Clone, Copy)]
+pub(crate) struct OnOpen(pub fn(&mut AppTree, NodeId));
+impl PartialEq for OnOpen {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+pub(crate) fn bind(tree: &mut AppTree, root: NodeId, binding: Binding, recipe: PanelRecipe) {
+    tree.set_presentation(binding.panel, OutOfFlow);
+    tree.set_presentation(binding.panel, recipe);
+    tree.set_binding(binding.trigger, Control::Open(root));
+    for &button in &binding.close {
+        tree.set_binding(button, Control::Close(root));
+    }
+    tree.set_binding(root, binding);
+}
+
+pub fn parts(tree: &AppTree, root: NodeId) -> Option<(NodeId, NodeId)> {
+    let b = tree.binding::<Binding>(root)?;
+    if tree.get(b.trigger)?.parent != Some(root) || tree.get(b.panel)?.parent != Some(root) {
+        return None;
+    }
+    Some((b.trigger, b.panel))
+}
+
+pub fn is_panel(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .and_then(|n| n.parent)
+        .and_then(|root| parts(tree, root))
+        .is_some_and(|(_, panel)| id == panel)
+}
+/// Whether this control currently exposes its bound popup.
+pub fn expanded(tree: &AppTree, trigger: NodeId) -> bool {
+    let Some(Control::Open(root)) = tree.binding::<Control>(trigger) else {
+        return false;
+    };
+    parts(tree, *root).is_some_and(|(control, panel)| {
+        control == trigger && tree.get(panel).is_some_and(|node| !node.resolved.hidden)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TriggerGroup(NodeId);
+
+/// A grouped preview stays open while focus moves between its peers.
+pub fn timed_focus_scope(tree: &AppTree, trigger: NodeId) -> Option<NodeId> {
+    let group = tree.binding::<TriggerGroup>(trigger)?.0;
+    (hover_anchor(tree, trigger) && contains(tree, group, trigger)).then_some(group)
+}
+
+/// Dismiss a non-modal anchor when focus exits its trigger and panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CloseOnFocusExit;
+
+/// The element containing the controls that may retain this popup's focus.
+pub fn focus_scope(tree: &AppTree, trigger: NodeId) -> Option<NodeId> {
+    timed_focus_scope(tree, trigger).or_else(|| {
+        let Control::Open(root) = *tree.binding::<Control>(trigger)? else {
+            return None;
+        };
+        let (control, panel) = parts(tree, root)?;
+        (control == trigger
+            && anchored(tree, panel)
+            && tree.presentation::<CloseOnFocusExit>(panel).is_some())
+        .then_some(root)
+    })
+}
+
+/// Close the focus scope's own branch and leave unrelated layers intact.
+pub fn dismiss_on_focus_exit(tree: &mut AppTree, trigger: NodeId) -> bool {
+    let Some(scope) = focus_scope(tree, trigger) else {
+        return false;
+    };
+    if hover_anchor(tree, trigger) {
+        dismiss_hover_anchor(tree, trigger)
+    } else {
+        close_anchor(tree, scope).is_some()
+    }
+}
+
+/// Peers share one popup branch.
+pub(crate) fn bind_trigger_group(tree: &mut AppTree, trigger: NodeId, group: NodeId) {
+    tree.set_binding(trigger, TriggerGroup(group));
+}
+
+pub fn peer_triggers(tree: &AppTree, first: NodeId, second: NodeId) -> bool {
+    let Some(group) = tree.binding::<TriggerGroup>(first) else {
+        return false;
+    };
+    first != second
+        && tree.binding::<TriggerGroup>(second) == Some(group)
+        && contains(tree, group.0, first)
+        && contains(tree, group.0, second)
+}
+
+pub fn is_trigger(tree: &AppTree, id: NodeId) -> bool {
+    matches!(tree.binding::<Control>(id), Some(Control::Open(_)))
+}
+pub fn contains(tree: &AppTree, ancestor: NodeId, node: NodeId) -> bool {
+    tree.get(node).is_some()
+        && std::iter::successors(Some(node), |id| tree.get(*id)?.parent).any(|id| id == ancestor)
+}
+
+fn stack(tree: &AppTree) -> OverlayStack {
+    let mut stack = tree
+        .binding::<OverlayStack>(tree.root())
+        .cloned()
+        .unwrap_or_default();
+    let stale: Vec<_> = stack
+        .entries()
+        .filter(|e| parts(tree, e.node).is_none())
+        .map(|e| e.node)
+        .collect();
+    for root in stale {
+        stack.remove(root);
+    }
+    stack
+}
+
+fn owned(tree: &AppTree, panel: NodeId, width: f32) -> Vec<NodeId> {
+    let mut controls = Vec::new();
+    let mut pending = vec![panel];
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.get(id) else { continue };
+        if id != panel && (node.resolved.at_viewport(width).hidden || is_panel(tree, id)) {
+            continue;
+        }
+        let focusable = match &node.kind {
+            NodeKind::Button(props) => !props.disabled,
+            NodeKind::TextField(props) => !props.disabled,
+            NodeKind::Custom { .. } => focusable_custom(tree, node),
+            NodeKind::View(_) => owned_view(tree, id),
+            _ => false,
+        };
+        if focusable {
+            controls.push(id);
+        }
+        pending.extend(node.children.iter().rev().copied());
+    }
+    controls
+}
+
+pub(super) fn focusable_custom(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    let NodeKind::Custom { props, .. } = &node.kind else {
+        return false;
+    };
+    let access = mikui_runtime::tree_access_semantics(tree, node);
+    props["disabled"] != true
+        && !tree.inherits_disabled(node.id)
+        && access.focusable
+        && !access.disabled
+}
+
+pub(super) fn owned_view(tree: &AppTree, id: NodeId) -> bool {
+    use super::view_input::ViewInput;
+
+    let attributes = tree.presentation::<ElementAttributes>(id);
+    let attribute = |name| {
+        attributes?
+            .0
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
+    };
+    if tree.inherits_disabled(id)
+        || attribute("aria-disabled").is_some_and(|value| value.eq_ignore_ascii_case("true"))
+    {
+        return false;
+    }
+    ViewInput::focus_target(tree, id) == Some(id)
+        || (ViewInput::interactive(tree, id)
+            && attribute("tabindex")
+                .and_then(|value| value.trim().parse::<i32>().ok())
+                .is_some_and(|index| index >= 0))
+}
+
+fn stops(snaps: &[SnapPoint], available: f32) -> Vec<f32> {
+    let mut values: Vec<_> = snaps.iter().filter_map(|s| s.extent(available)).collect();
+    values.sort_by(f32::total_cmp);
+    values.dedup();
+    values
+}
+
+fn inset_bounds(view: Bounds, inset: f32) -> Bounds {
+    let margin = inset.max(0.).min(view.width.min(view.height) * 0.5);
+    Bounds {
+        x: view.x + margin,
+        y: view.y + margin,
+        width: view.width - 2. * margin,
+        height: view.height - 2. * margin,
+    }
+}
+
+fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
+    let b = tree.binding::<Binding>(root)?;
+    let (trigger, panel) = parts(tree, root)?;
+    if let Some(spec) = tree.binding::<AnchorSpec>(panel) {
+        return Some(spec.layer(tree, root, trigger, panel, viewport));
+    }
+    let recipe = tree.presentation::<PanelRecipe>(panel)?;
+    let edge = if viewport.width >= recipe.breakpoint {
+        b.wide.unwrap_or(b.edge)
+    } else {
+        b.edge
+    };
+    let side = matches!(edge, Edge::Left | Edge::Right);
+    let center = edge == Edge::Center;
+    let viewport_width = viewport.width;
+    let wide_side = viewport_width >= recipe.side_breakpoint;
+    let viewport = if center {
+        viewport
+    } else {
+        inset_bounds(viewport, recipe.inset)
+    };
+    let width = if side {
+        if wide_side {
+            recipe.side_width.min(viewport.width)
+        } else {
+            viewport.width * recipe.narrow_side_fraction
+        }
+    } else if center {
+        recipe
+            .center_width
+            .min((viewport.width - 2. * recipe.center_margin).max(0.))
+    } else {
+        viewport.width
+    };
+    let available = (viewport.height - recipe.max_vertical_gap).max(viewport.height * 0.5);
+    let snaps = stops(&b.snaps, available);
+    let position = tree.binding::<Position>(root).copied().unwrap_or_default();
+    let height = if side {
+        viewport.height
+    } else {
+        snaps
+            .get(position.snap)
+            .or_else(|| snaps.last())
+            .copied()
+            .unwrap_or(recipe.height.min(available))
+    };
+    let x = viewport.x
+        + match edge {
+            Edge::Center => (viewport.width - width) / 2.,
+            Edge::Right => viewport.width - width,
+            _ => 0.,
+        };
+    let y = viewport.y
+        + match edge {
+            Edge::Center => (viewport.height - height) / 2.,
+            Edge::Bottom => viewport.height - height,
+            _ => 0.,
+        };
+    Some(Layer {
+        root,
+        trigger,
+        panel,
+        modal: b.modal,
+        dismiss_outside: b.outside,
+        rect: Bounds {
+            x,
+            y,
+            width,
+            height,
+        },
+        backdrop_alpha: if b.modal { recipe.backdrop_alpha } else { 0. },
+        radius: recipe.radius,
+        swipe: (!center).then_some(edge),
+        focus: owned(tree, panel, viewport_width).first().copied(),
+    })
+}
+
+fn visible(tree: &AppTree, root: NodeId, viewport: Bounds) -> bool {
+    parts(tree, root).is_some_and(|(trigger, panel)| {
+        contains(tree, tree.root(), root)
+            && !tree.is_hidden_at_viewport(trigger, viewport.width)
+            && !tree.is_hidden_at_viewport(panel, viewport.width)
+    })
+}
+
+/// Discard unavailable surfaces before host input or focus projection. Walk
+/// parents first so closing a removed trigger also invalidates nested layers.
+/// Returning to the original viewport must not resurrect a dismissed modal.
+pub fn reconcile(tree: &mut AppTree, viewport: Bounds) -> bool {
+    let Some(stack) = tree.binding::<OverlayStack>(tree.root()) else {
+        return false;
+    };
+    if stack.entries().all(|e| visible(tree, e.node, viewport)) {
+        return false;
+    }
+    let mut next = stack.clone();
+    let roots = stack.entries().map(|e| e.node).collect::<Vec<_>>();
+    for root in roots {
+        if !visible(tree, root, viewport) {
+            next.remove(root);
+            if let Some((trigger, panel)) =
+                tree.binding::<Binding>(root).map(|b| (b.trigger, b.panel))
+            {
+                hover::suppress(tree, trigger);
+                set_panel_visible(tree, panel, false);
+            }
+        }
+    }
+    tree.set_binding(tree.root(), next);
+    true
+}
+
+/// A non-spatial host displays the active anchored panel as its own page.
+pub fn navigation_panel(tree: &AppTree) -> Option<NodeId> {
+    tree.binding::<OverlayStack>(tree.root())?
+        .entries()
+        .rev()
+        .find_map(|entry| {
+            let (_, panel) = parts(tree, entry.node)?;
+            (entry.modal || (anchored(tree, panel) && !hover_panel(tree, panel))).then_some(panel)
+        })
+}
+
+/// The subtree available for sequential navigation on a non-spatial host.
+pub fn modal_panel(tree: &AppTree) -> Option<NodeId> {
+    tree.binding::<OverlayStack>(tree.root())?
+        .entries()
+        .rev()
+        .filter(|entry| entry.modal)
+        .find_map(|entry| parts(tree, entry.node).map(|(_, panel)| panel))
+}
+
+pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
+    let Some(stack) = tree.binding::<OverlayStack>(tree.root()) else {
+        return Vec::new();
+    };
+    let mut layers: Vec<_> = stack
+        .entries()
+        .filter(|entry| visible(tree, entry.node, viewport))
+        .filter_map(|entry| layer(tree, entry.node, viewport))
+        .collect();
+    // Reveal an edge of the parent under each nested surface.
+    for index in (1..layers.len()).rev() {
+        let front = layers[index];
+        let back = &mut layers[index - 1];
+        if !contains(tree, back.panel, front.trigger) || back.swipe != front.swipe {
+            continue;
+        }
+        if let Some(recipe) = tree.presentation::<PanelRecipe>(back.panel) {
+            let peek = recipe.stack_offset;
+            match front.swipe {
+                Some(Edge::Right) => back.rect.x = (front.rect.x - peek).max(viewport.x),
+                Some(Edge::Left) => back.rect.x = front.rect.x + peek,
+                Some(Edge::Top) => back.rect.y = front.rect.y + peek,
+                Some(Edge::Bottom) => back.rect.y = (front.rect.y - peek).max(viewport.y),
+                _ => {}
+            }
+        }
+    }
+    layers
+}
+
+/// Alternate trigger decorations follow all visibility changes, including
+/// dismissal on focus loss, scrolling and viewport changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Indicators {
+    pub collapsed: NodeId,
+    pub expanded: NodeId,
+}
+
+fn set_panel_visible(tree: &mut AppTree, panel: NodeId, visible: bool) {
+    super::view::set_visible(tree, panel, visible);
+    if let Some(pair) = tree.binding::<Indicators>(panel).copied() {
+        super::view::set_visible(tree, pair.collapsed, !visible);
+        super::view::set_visible(tree, pair.expanded, visible);
+    }
+}
+
+/// Returns the requested focus target if this button participates in a transition.
+pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
+    if routed(tree, control) {
+        return route(tree, control, Input::Activate, viewport);
+    }
+    if hover_anchor(tree, control) {
+        return hover::activate(tree, control, viewport);
+    }
+    open_control(tree, control, viewport)
+}
+
+pub(crate) fn open_control(
+    tree: &mut AppTree,
+    control: NodeId,
+    viewport: Bounds,
+) -> Option<NodeId> {
+    let role = *tree.binding::<Control>(control)?;
+    reconcile(tree, viewport);
+    if !(matches!(&tree.get(control)?.kind,NodeKind::Button(button) if !button.disabled)
+        || (routed(tree, control) && matches!(tree.get(control)?.kind, NodeKind::View(_))))
+        || tree.is_hidden_at_viewport(control, viewport.width)
+    {
+        return None;
+    }
+    let mut stack = stack(tree);
+    if modal_panel(tree).is_some_and(|panel| !contains(tree, panel, control)) {
+        return None;
+    }
+    let root = match role {
+        Control::Close(root) => {
+            hover::dismiss_unrelated(tree, control);
+            stack = self::stack(tree);
+            return if stack.top_node() == Some(root) {
+                dismiss(tree, false)
+            } else {
+                None
+            };
+        }
+        Control::Open(root) => root,
+    };
+    if stack.get(root).is_some() {
+        return None;
+    }
+    if let Some(OnOpen(initialize)) = tree.binding::<OnOpen>(root).copied() {
+        initialize(tree, root);
+    }
+    let entry = layer(tree, root, viewport)?;
+    // Press, keyboard entry and pointer dwell must all replace unrelated
+    // previews, including ones from a different group of controls.
+    hover::dismiss_unrelated(tree, control);
+    stack = self::stack(tree);
+    let r = entry.rect;
+    stack.push(OverlayEntry {
+        node: root,
+        rect: Rect::new(Point::new(r.x, r.y), Size::new(r.width, r.height)),
+        owned: owned(tree, entry.panel, viewport.width),
+        dismiss: DismissOn {
+            escape: true,
+            outside_press: entry.dismiss_outside,
+            focus_loss: false,
+        },
+        modal: entry.modal,
+        trigger: Some(entry.trigger),
+    });
+    tree.set_binding(tree.root(), stack);
+    tree.set_binding(root, Position::default());
+    set_panel_visible(tree, entry.panel, true);
+    Some(entry.focus.unwrap_or(entry.panel))
+}
+
+pub fn dismiss(tree: &mut AppTree, outside: bool) -> Option<NodeId> {
+    let mut stack = stack(tree);
+    if outside && !stack.top()?.dismiss.outside_press {
+        return None;
+    }
+    let mut trigger;
+    loop {
+        let top = stack.pop()?;
+        let (control, panel) = parts(tree, top.node)?;
+        trigger = control;
+        hover::suppress(tree, control);
+        set_panel_visible(tree, panel, false);
+        if !outside || !tree.binding::<AnchorSpec>(panel).is_some_and(|s| s.nested) {
+            break;
+        }
+    }
+    tree.set_binding(tree.root(), stack);
+    Some(trigger)
+}
+
+pub fn swipe(tree: &mut AppTree, dx: f32, dy: f32, viewport: Bounds) -> Option<NodeId> {
+    let top = layers(tree, viewport).pop()?;
+    let side = top.swipe?;
+    let b = tree.binding::<Binding>(top.root)?;
+    let recipe = tree.presentation::<PanelRecipe>(top.panel)?;
+    let viewport = inset_bounds(viewport, recipe.inset);
+    let available = (viewport.height - recipe.max_vertical_gap).max(viewport.height * 0.5);
+    let count = stops(&b.snaps, available).len();
+    let extent = if matches!(side, Edge::Left | Edge::Right) {
+        top.rect.width
+    } else {
+        top.rect.height
+    };
+    let pos = tree.binding::<Position>(top.root).copied()?;
+    match pos.release(side, dx, dy, extent, count) {
+        Release::Close => dismiss(tree, false),
+        Release::Stay => None,
+        Release::Move(next) => {
+            tree.set_binding(top.root, next);
+            Some(top.focus.unwrap_or(top.panel))
+        }
+    }
+}

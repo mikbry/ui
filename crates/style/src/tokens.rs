@@ -100,6 +100,28 @@ color_tokens! {
 }
 
 impl ColorTokens {
+    /// Blue accent on the neutral base, from shadcn/ui's legacy blue theme.
+    pub fn blue(dark: bool) -> Self {
+        let mut tokens = if dark { Self::dark() } else { Self::light() };
+        tokens.primary = if dark {
+            Oklch::new(0.424, 0.199, 265.638)
+        } else {
+            Oklch::new(0.488, 0.243, 264.376)
+        };
+        tokens.primary_foreground = Oklch::new(0.97, 0.014, 254.604);
+        tokens.secondary = if dark {
+            Oklch::new(0.274, 0.006, 286.033)
+        } else {
+            Oklch::new(0.967, 0.001, 286.375)
+        };
+        tokens.secondary_foreground = if dark {
+            Oklch::new(0.985, 0.0, 0.0)
+        } else {
+            Oklch::new(0.21, 0.006, 285.885)
+        };
+        tokens
+    }
+
     /// shadcn/ui's pinned "neutral" light-mode palette
     /// (`examples/shadcn-parity/tokens.css`'s `:root` block).
     pub fn light() -> Self {

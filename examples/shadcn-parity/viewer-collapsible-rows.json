@@ -1,0 +1,7 @@
+[
+  { "id": "demo", "label": "Preview", "height": 256 },
+  { "id": "basic", "label": "Basic", "height": 204 },
+  { "id": "settings", "label": "Settings Panel", "height": 220 },
+  { "id": "file-tree", "label": "File Tree", "height": 1160 },
+  { "id": "rtl", "label": "RTL", "height": 300 }
+]

@@ -91,6 +91,123 @@ pub fn checkbox(
     }
 }
 
+/// Draw the Lucide check mark for the Nova indicator.
+#[cfg(feature = "slug")]
+pub fn checkbox_check_mark(scene: &mut Scene, rect: Rect, color: crate::Color) {
+    use mikui_vector::{Bounds, FillRule, LineCap, LineJoin, PathCommand, Vec2, VectorPath};
+    use std::sync::{Arc, OnceLock};
+    // lucide-react 0.468.0: <path d="M20 6 9 17l-5-5"/>, viewBox 0 0 24 24,
+    // stroke-width=2, round caps/joins. Y-up path, centered 14px SVG box.
+    static CHECK: OnceLock<Arc<VectorPath>> = OnceLock::new();
+    let path = CHECK.get_or_init(|| {
+        Arc::new(VectorPath::new(
+            vec![
+                PathCommand::MoveTo(Vec2::new(20.0, -6.0)),
+                PathCommand::LineTo(Vec2::new(9.0, -17.0)),
+                PathCommand::LineTo(Vec2::new(4.0, -12.0)),
+            ],
+            FillRule::NonZero,
+            Bounds::new(Vec2::new(4.0, -17.0), Vec2::new(20.0, -6.0)),
+        ))
+    });
+    scene.vector_path(crate::PlacedVectorPath {
+        path: path.clone(),
+        stroke: Some(mikui_vector::Stroke {
+            width_px: 2.0,
+            cap: LineCap::Round,
+            join: LineJoin::Round,
+            dash: None,
+        }),
+        stroke_color: color,
+        fill_color: None,
+        origin_px: [
+            rect.origin.x + (rect.size.width - 14.0) * 0.5,
+            rect.origin.y + (rect.size.height - 14.0) * 0.5,
+        ],
+        scale_px_per_unit: 14.0 / 24.0,
+    });
+}
+
+pub(crate) fn field_checkbox(
+    tree: &mikui_runtime::AppTree,
+    mut id: mikui_runtime::NodeId,
+) -> Option<(mikui_runtime::NodeId, bool, bool)> {
+    use mikui_runtime::{FieldSlot, NodeKind};
+    while !matches!(tree.field_slot(id), Some(FieldSlot::Field { .. })) {
+        id = tree.get(id)?.parent?;
+    }
+    let id = mikui_core::components::field::field_part(tree, id, FieldSlot::Control)?;
+    match &tree.get(id)?.kind {
+        NodeKind::Custom { type_name, props } if type_name == "checkbox" => {
+            Some((id, props["checked"] == true, props["disabled"] == true))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn field_hit(
+    ctx: &mut crate::bridge::WgpuRenderCtx<'_>,
+    node: mikui_runtime::NodeId,
+    rect: Rect,
+    radius: f32,
+    disabled: bool,
+) {
+    ctx.hits.push(crate::walker::HitTestEntry {
+        node,
+        rect,
+        action: None,
+        disabled,
+        corner_radii: CornerRadii::all(radius),
+        clip_rect: None,
+        rounded_clip: None,
+        value_rect: None,
+        transform: None,
+    });
+}
+
+pub(crate) fn field_option(
+    ctx: &mut crate::bridge::WgpuRenderCtx<'_>,
+    node: &mikui_runtime::Node,
+    rect: Rect,
+) {
+    if !node
+        .class
+        .raw()
+        .split_whitespace()
+        .any(|token| token == "field-option")
+    {
+        return;
+    }
+    let Some((checkbox, checked, disabled)) = field_checkbox(ctx.tree, node.id) else {
+        return;
+    };
+    field_hit(ctx, checkbox, rect, 8.0, disabled);
+    let tokens = &ctx.theme.tokens;
+    let hovered = !disabled && ctx.hovered_node == Some(checkbox);
+    let focused = !disabled && ctx.focused_node == Some(checkbox);
+    ctx.scene.quad(Quad {
+        rect,
+        fill: if checked {
+            tokens.primary.multiply_alpha(0.05)
+        } else if hovered {
+            tokens.muted.multiply_alpha(0.5)
+        } else {
+            crate::Color::TRANSPARENT
+        },
+        corner_radii: CornerRadii::all(8.0),
+        stroke: Some(Stroke {
+            color: if focused {
+                tokens.primary_ring
+            } else if checked {
+                tokens.primary.multiply_alpha(0.3)
+            } else {
+                tokens.border
+            },
+            width: 1.0,
+        }),
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

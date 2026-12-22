@@ -190,6 +190,53 @@ impl Slider {
         }
     }
 
+    pub(crate) fn semantics(&self, name: &str) -> mikui_runtime::AccessSemantics {
+        mikui_runtime::AccessSemantics {
+            role: mikui_runtime::AccessRole::Slider,
+            name: Some(name.into()),
+            disabled: self.is_disabled(),
+            focusable: !self.is_disabled(),
+            ..Default::default()
+        }
+    }
+
+    /// The host reports the logical inline fraction. Endpoints land at the
+    /// thumb centers, even when the control is narrower than its thumb.
+    pub(crate) fn track_position(&mut self, fraction: f32, width: f32, inset: f32) -> bool {
+        if self.is_disabled() || !fraction.is_finite() || !width.is_finite() || width <= 0. {
+            return false;
+        }
+        let travel = width - 2. * inset;
+        self.set_fraction(if travel > 0. {
+            (fraction * width - inset) / travel
+        } else {
+            fraction
+        });
+        true
+    }
+
+    pub(crate) fn inline_key(&mut self, key: &str, rtl: bool) -> bool {
+        if self.state.disabled {
+            return false;
+        }
+
+        let key = match (rtl, key) {
+            (true, "ArrowLeft") => "ArrowRight",
+            (true, "ArrowRight") => "ArrowLeft",
+            _ => key,
+        };
+        match key {
+            "ArrowRight" | "ArrowUp" => self.increment(),
+            "ArrowLeft" | "ArrowDown" => self.decrement(),
+            "PageUp" => self.page_increment(),
+            "PageDown" => self.page_decrement(),
+            "Home" => self.jump_to_min(),
+            "End" => self.jump_to_max(),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn jump_to_min(&mut self) {
         self.set_value(self.state.min);
     }
@@ -262,19 +309,7 @@ impl Focusable for Slider {
 /// arm does.
 impl KeyboardInteractable for Slider {
     fn handle_key_down(&mut self, key: &str) {
-        if self.state.disabled {
-            return;
-        }
-
-        match key {
-            "ArrowRight" | "ArrowUp" => self.increment(),
-            "ArrowLeft" | "ArrowDown" => self.decrement(),
-            "PageUp" => self.page_increment(),
-            "PageDown" => self.page_decrement(),
-            "Home" => self.jump_to_min(),
-            "End" => self.jump_to_max(),
-            _ => {}
-        }
+        self.inline_key(key, false);
     }
 
     fn handle_key_up(&mut self, _key: &str) {

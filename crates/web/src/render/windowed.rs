@@ -682,14 +682,23 @@ impl Window {
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         let rows = self.owner.borrow().mounted_windowed_rows(self.id).to_vec();
         let active: std::collections::HashSet<_> = rows.iter().map(|(_, id)| *id).collect();
+        let mut unmounted_listeners = Vec::new();
         self.elements.retain(|id, mounted| {
             if active.contains(id) {
                 return true;
             }
             dispose_windowed_collections(&mounted.element);
             mounted.element.remove();
+            unmounted_listeners.append(&mut mounted._listeners);
             false
         });
+        if !unmounted_listeners.is_empty() {
+            // Modal teardown may synchronously move focus. Release listeners
+            // after the window borrow ends, as we do for retired tree actions.
+            retired
+                .scope(&mut self.owner.borrow_mut())
+                .retire(unmounted_listeners);
+        }
 
         let mut before = self.after.clone();
         let mut tables = Vec::new();
@@ -701,14 +710,16 @@ impl Window {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     let (row, listeners) = capture_listeners(|| {
-                        render_node(
-                            &tree,
-                            id,
-                            &self.document,
-                            &self.registry,
-                            &self.owner,
-                            &mut tables,
-                        )
+                        overlay::capture_subtree(&tree, &self.owner, id, || {
+                            render_node(
+                                &tree,
+                                id,
+                                &self.document,
+                                &self.registry,
+                                &self.owner,
+                                &mut tables,
+                            )
+                        })
                     });
                     let row = row?;
                     let height = spec.row_height.get();

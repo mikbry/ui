@@ -1,0 +1,9 @@
+[
+  {"id": "demo", "label": "Preview", "height": 120},
+  {"id": "sides", "label": "Sides", "height": 120},
+  {"id": "swipe-handle", "label": "Swipe Handle", "height": 120},
+  {"id": "nested", "label": "Nested", "height": 120},
+  {"id": "non-modal", "label": "Non-Modal", "height": 120},
+  {"id": "snap-points", "label": "Snap Points", "height": 120},
+  {"id": "dialog", "label": "Responsive Dialog", "height": 120}
+]

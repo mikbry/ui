@@ -1,0 +1,10 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 308},
+  {"id": "variants", "label": "Variants", "frame": "center", "height": 264},
+  {"id": "status", "label": "Status", "frame": "center", "height": 204},
+  {"id": "shimmer", "label": "Shimmer", "frame": "center", "height": 204},
+  {"id": "separator", "label": "Separator", "frame": "center", "height": 256},
+  {"id": "border", "label": "Border", "frame": "center", "height": 244},
+  {"id": "icon", "label": "With Icon", "frame": "center", "height": 312},
+  {"id": "link-button", "anchor": "links-and-buttons", "label": "Links and Buttons", "frame": "center", "height": 204}
+]

@@ -1,6 +1,6 @@
 use mikui_runtime::{AppTree, AspectRatioValue, ClassParseError, NodeId, NodeKind};
 
-use super::{Component, LowerToTree, LoweringRegistry, View};
+use super::{Component, Image, LowerToTree, LoweringRegistry, View};
 
 /// Width-driven frame following shadcn/ui's Radix Aspect Ratio. Defaults to
 /// square. As in the reference, classes style the inner content; constrain
@@ -19,6 +19,7 @@ use super::{Component, LowerToTree, LoweringRegistry, View};
 pub struct AspectRatio {
     ratio: AspectRatioValue,
     view: View,
+    image: Option<Image>,
 }
 
 impl AspectRatio {
@@ -26,6 +27,7 @@ impl AspectRatio {
         Self {
             ratio: AspectRatioValue::new(1, 1).unwrap(),
             view: View::new(),
+            image: None,
         }
     }
 
@@ -36,6 +38,13 @@ impl AspectRatio {
     pub fn ratio(mut self, width: u32, height: u32) -> Self {
         self.ratio = AspectRatioValue::new(width, height)
             .expect("AspectRatio requires positive width and height");
+        self
+    }
+
+    /// Fill the entire ratio frame with an image, behind any child content.
+    /// The image's fit decides whether the source is cropped or letterboxed.
+    pub fn image(mut self, image: Image) -> Self {
+        self.image = Some(image);
         self
     }
 
@@ -72,6 +81,9 @@ impl LowerToTree for AspectRatio {
             unreachable!("View lowering produces a View")
         };
         props.aspect_ratio = Some(self.ratio);
+        if let Some(mut image) = self.image.take() {
+            image.lower_to_tree(tree, id, registry)?;
+        }
         self.view.lower_to_tree(tree, id, registry)?;
         Ok(id)
     }

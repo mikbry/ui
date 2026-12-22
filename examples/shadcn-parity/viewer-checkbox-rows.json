@@ -1,0 +1,10 @@
+[
+  { "id": "demo", "label": "Preview", "height": 320 },
+  { "id": "invalid", "label": "Invalid State", "height": 112 },
+  { "id": "basic", "label": "Basic", "height": 112 },
+  { "id": "description", "label": "Description", "height": 140 },
+  { "id": "disabled", "label": "Disabled", "height": 112 },
+  { "id": "group", "label": "Group", "height": 268 },
+  { "id": "table", "label": "Table", "height": 352 },
+  { "id": "rtl", "label": "RTL", "height": 376 }
+]

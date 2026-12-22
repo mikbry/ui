@@ -48,6 +48,38 @@ impl Image {
         })
     }
 
+    /// Decode to monochrome with a brightness multiplier (1.0 preserves
+    /// luminance). Keep the alpha channel and encode once for all backends.
+    pub fn from_monochrome(bytes: &[u8], brightness: f32) -> Result<Self, ImageDecodeError> {
+        let mut pixels = decode_rgba8(bytes, sniff_format(bytes)?)?;
+        // Slice::as_chunks requires Rust 1.88. The workspace supports 1.87.
+        #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+        for rgba in pixels.rgba.chunks_exact_mut(4) {
+            let gray = 0.2126 * f32::from(rgba[0])
+                + 0.7152 * f32::from(rgba[1])
+                + 0.0722 * f32::from(rgba[2]);
+            rgba[..3].fill((gray * brightness).round() as u8);
+        }
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, pixels.width, pixels.height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.write_header()?.write_image_data(&pixels.rgba)?;
+        }
+        Ok(Self {
+            class: String::new(),
+            source: Some(ImageSource::Encoded {
+                format: mikui_runtime::ImageFormat::Png,
+                bytes: encoded,
+            }),
+            alt: None,
+            fit: ImageFit::Contain,
+            width: pixels.width,
+            height: pixels.height,
+        })
+    }
+
     /// Build from a GPU texture a host already registered with its own
     /// renderer (e.g. `mikui_graphics::Renderer::register_texture`). `width`/
     /// `height` are the host's own — this crate never touches a real GPU
@@ -63,9 +95,15 @@ impl Image {
         }
     }
 
-    pub(super) fn alt(mut self, alt: String) -> Self {
-        self.alt = Some(alt);
+    /// Provide descriptive text to backends with image semantics.
+    pub fn alt(mut self, alt: impl Into<String>) -> Self {
+        self.alt = Some(alt.into());
         self
+    }
+
+    /// The authored alternative text, if the caller supplied one.
+    pub fn alternative_text(&self) -> Option<&str> {
+        self.alt.as_deref()
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -142,6 +180,18 @@ mod tests {
             writer.write_image_data(&[1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
         }
         bytes
+    }
+
+    #[test]
+    fn monochrome_preserves_alpha_and_scales_brightness() {
+        let image = Image::from_monochrome(&tiny_png_bytes(), 0.5).unwrap();
+        let Some(ImageSource::Encoded { bytes, format }) = image.source else {
+            panic!("expected encoded image")
+        };
+        assert_eq!(
+            decode_rgba8(&bytes, format).unwrap().rgba,
+            [1, 1, 1, 4, 3, 3, 3, 8]
+        );
     }
 
     #[test]

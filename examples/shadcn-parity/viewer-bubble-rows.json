@@ -1,0 +1,11 @@
+[
+  { "id": "demo", "label": "Preview", "height": 592 },
+  { "id": "variants", "label": "Variants", "height": 960 },
+  { "id": "alignment", "label": "Alignment", "height": 304 },
+  { "id": "group", "label": "Group", "height": 480 },
+  { "id": "link-button", "label": "Link Button", "height": 340 },
+  { "id": "reactions", "label": "Reactions", "height": 588 },
+  { "id": "collapsible", "label": "Collapsible", "height": 600 },
+  { "id": "tooltip", "label": "Tooltip", "height": 260 },
+  { "id": "popover", "label": "Popover", "height": 260 }
+]

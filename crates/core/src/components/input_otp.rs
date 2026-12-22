@@ -1,5 +1,8 @@
 use std::rc::Rc;
 
+pub mod slots;
+pub use crate::headless::InputOtpPattern;
+
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -36,6 +39,7 @@ pub struct InputOtp {
     disabled: bool,
     class: String,
     on_complete: Option<Rc<dyn Fn()>>,
+    slots: Option<slots::Options>,
 }
 
 impl InputOtp {
@@ -46,6 +50,7 @@ impl InputOtp {
             disabled: false,
             class: String::new(),
             on_complete: None,
+            slots: None,
         }
     }
 
@@ -59,6 +64,9 @@ impl InputOtp {
         self
     }
 
+    /// With projected slots, supplying a class delegates the container width
+    /// to the host stylesheet. The bundled defaults supply the slot width
+    /// until an application rule overrides it.
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
@@ -73,7 +81,11 @@ impl InputOtp {
     }
 }
 
-impl Component for InputOtp {}
+impl Component for InputOtp {
+    fn id(&self) -> Option<&str> {
+        self.slots.as_ref()?.id.as_deref()
+    }
+}
 
 impl LowerToTree for InputOtp {
     fn lower_to_tree(
@@ -82,6 +94,9 @@ impl LowerToTree for InputOtp {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        if let Some(options) = self.slots.take() {
+            return slots::lower(self, options, tree, parent, _registry);
+        }
         // `HeadlessInputOtp::from_value` truncates an overlong initial
         // value to `length` — routed through here so a caller passing
         // `.value("too many digits")` can't desync the tree's `value`

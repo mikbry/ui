@@ -624,6 +624,7 @@ try {
     'Disclosure: Is it accessible?',
     'Disclosure: Is it styled?',
     'Disclosure: Is it animated?',
+    'Command: ',
     'Context Menu: Right-click here',
     'Alert Dialog: Delete account',
   ];

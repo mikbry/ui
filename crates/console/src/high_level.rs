@@ -35,10 +35,12 @@ use crate::terminal_text::{clip_to_columns, cluster_width, column_width, graphem
 mod combobox;
 mod context_menu;
 mod menubar;
+mod overlay;
 mod popover;
 #[cfg(test)]
 mod retained_tests;
 mod toast;
+mod view_input;
 
 /// Console backend for the shared `mikui-core` component tree.
 pub struct Mikui {
@@ -452,11 +454,13 @@ impl Mikui {
                     self.apply_textarea_editing_key(code);
                 }
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
+                Event::Key(key) if self.route_surface_key(key) => {}
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
                 Event::Key(key) if self.popover_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
                 Event::Key(key) if self.handle_toggle_key(key) => {}
                 Event::Key(key) if self.handle_native_select_key(key) => {}
+                Event::Key(key) if self.handle_view_input_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -520,6 +524,7 @@ impl Mikui {
                     KeyCode::BackTab => {
                         self.app.focus_prev_scroll_area(&self.scroll_area_ids);
                     }
+                    KeyCode::Esc if self.dismiss_surface() => {}
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
                 },
@@ -688,10 +693,26 @@ impl Mikui {
         if self.activate_popover() {
             return;
         }
+        if self.activate_view_input() {
+            return;
+        }
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
             return;
         };
 
+        if let Selectable::Button(button) = selectable {
+            if mikui_core::components::overlay::routed(self.core.tree(), button.node)
+                && matches!(
+                    self.core.tree().get(button.node).map(|node| &node.kind),
+                    Some(NodeKind::View(_))
+                )
+            {
+                if !button.disabled {
+                    self.activate_surface(button.node);
+                }
+                return;
+            }
+        }
         if let Selectable::Combobox(field) = selectable {
             self.activate_combobox(field.node);
             return;
@@ -773,8 +794,14 @@ impl Mikui {
         let Some(action_id) = selectable.on_activate() else {
             return;
         };
+        let button = match selectable {
+            Selectable::Button(button) => Some(button.node),
+            _ => None,
+        };
         self.fire_action(action_id);
-        self.build_layout();
+        if !button.is_some_and(|id| self.activate_surface(id)) {
+            self.build_layout();
+        }
     }
 
     fn fire_action(&mut self, action_id: mikui_runtime::ActionId) {
@@ -1546,9 +1573,14 @@ impl Mikui {
         let selected_identity = previously_selected.map(Selectable::id);
         let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
+        let bounds = self.surface_bounds();
+        mikui_core::components::overlay::reconcile(self.core.tree_mut(), bounds);
+        view_input::resize(self.core.tree_mut());
+        let modal = mikui_core::components::overlay::navigation_panel(self.core.tree()).is_some();
         let cached = self
             .retained_layout
             .as_mut()
+            .filter(|_| !modal)
             .and_then(|cache| cache.build(self.core.tree(), (width, height)));
         let retained_rows = cached.is_some();
         let (mut layout, mut selectables, stats) = cached.unwrap_or_else(|| {
@@ -2462,6 +2494,9 @@ fn build_layout_for_height(
     if let Err(error) = materialize_windowed_areas(&mut retired.scope(tree), &scroll, &probe_stats)
     {
         eprintln!("mikui-console: could not build collection rows: {error}");
+    }
+    if tree.has_windowed_rows() {
+        view_input::resize(tree);
     }
     let stats = walk_tree_with_size(
         tree,

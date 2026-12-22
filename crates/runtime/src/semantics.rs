@@ -191,9 +191,17 @@ struct CustomAccessHint {
     actions: Vec<AccessAction>,
 }
 
-/// Include group semantics stored alongside a tree allocation.
+/// Read an explicit, nonempty name from the generic element attributes.
+pub fn explicit_accessible_name(tree: &crate::AppTree, id: crate::NodeId) -> Option<&str> {
+    let attributes = tree.presentation::<crate::view_geometry::ElementAttributes>(id)?;
+    attributes.0.iter().find_map(|(attribute, value)| {
+        (*attribute == "aria-label" && !value.trim().is_empty()).then_some(value.as_str())
+    })
+}
+
+/// Include accessibility presentation stored alongside a tree allocation.
 pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemantics {
-    match tree.field_slot(node.id) {
+    let mut semantics = match tree.field_slot(node.id) {
         Some(crate::FieldSlot::Set { disabled } | crate::FieldSlot::Field { disabled, .. }) => {
             AccessSemantics {
                 role: AccessRole::Group,
@@ -201,8 +209,28 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
                 ..Default::default()
             }
         }
+        _ if matches!(node.kind, NodeKind::View(_) | NodeKind::Custom { .. }) => {
+            let mut view = tree
+                .presentation::<AccessSemantics>(node.id)
+                .cloned()
+                .unwrap_or_else(|| access_semantics(node));
+            let disabled =
+                matches!(&node.kind, NodeKind::Custom { props, .. } if props["disabled"] == true);
+            if (disabled || tree.inherits_disabled(node.id)) && view.focusable {
+                view.disabled = true;
+                view.focusable = false;
+                view.actions.clear();
+            }
+            view
+        }
         _ => access_semantics(node),
+    };
+    if semantics.role != AccessRole::Generic {
+        if let Some(name) = explicit_accessible_name(tree, node.id) {
+            semantics.name = Some(name.to_owned());
+        }
     }
+    semantics
 }
 
 /// Derive a node's accessibility semantics from its kind and presentation slot (#68).
@@ -258,21 +286,24 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             ..Default::default()
         },
         NodeKind::Button(button) => {
-            // A button with no `on_press` handler has nothing a Press
-            // action could fire: `AppTree`'s own `press()` already
-            // rejects it (no handler to invoke), and both `mikui-graphics`
-            // and `mikui-web`'s canvas backend require
-            // `!disabled && on_press.is_some()` before giving it keyboard
-            // focus. Matching that here, not just `!disabled`, keeps this
-            // tree from advertising a phantom focus stop with an action
-            // that can never actually fire.
-            let focusable = !button.disabled && button.on_press.is_some();
+            let is_link = button.details.as_ref().is_some_and(|d| d.href.is_some());
+            // Browser links navigate via their href. Only command buttons
+            // expose a runtime Press action backed by an on_press handler.
+            let focusable = !button.disabled && (is_link || button.on_press.is_some());
             AccessSemantics {
-                role: AccessRole::Button,
-                name: non_empty(&button.label),
+                role: if is_link {
+                    AccessRole::Link
+                } else {
+                    AccessRole::Button
+                },
+                name: button
+                    .details
+                    .as_ref()
+                    .and_then(|d| d.accessible_name.as_deref().and_then(non_empty))
+                    .or_else(|| non_empty(&button.label)),
                 disabled: button.disabled,
                 focusable,
-                actions: if focusable {
+                actions: if focusable && !is_link {
                     vec![AccessAction::Press]
                 } else {
                     Vec::new()
@@ -506,6 +537,40 @@ mod tests {
         assert!(!semantics.disabled);
         assert!(semantics.focusable);
         assert_eq!(semantics.actions, vec![AccessAction::Press]);
+    }
+
+    #[test]
+    fn styled_link_uses_its_href_for_focusability_and_has_no_press_action() {
+        let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        let root = tree.root();
+        for (disabled, on_press) in [(false, None), (false, Some(action)), (true, Some(action))] {
+            let id = tree
+                .push_button_with_disabled(
+                    root,
+                    "Login",
+                    ButtonVariant::Secondary,
+                    "",
+                    on_press,
+                    disabled,
+                )
+                .unwrap();
+            let node = tree.get_mut(id).unwrap();
+            let NodeKind::Button(button) = &mut node.kind else {
+                unreachable!()
+            };
+            button.details = Some(Box::new(crate::ButtonDetails {
+                href: Some("#".into()),
+                accessible_name: Some("Sign in".into()),
+                ..Default::default()
+            }));
+            let semantics = access_semantics(node);
+            assert_eq!(semantics.role, AccessRole::Link);
+            assert_eq!(semantics.name.as_deref(), Some("Sign in"));
+            assert_eq!(semantics.disabled, disabled);
+            assert_eq!(semantics.focusable, !disabled);
+            assert!(semantics.actions.is_empty());
+        }
     }
 
     #[test]

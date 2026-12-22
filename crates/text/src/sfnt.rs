@@ -9,8 +9,7 @@
 //! - face index 0 of a single-font `sfnt` or a selected member of a `ttcf`
 //!   collection,
 //! - the SFNT table directory, validated for in-bounds offsets/lengths,
-//! - `head` / `maxp` / `hhea` / `hmtx` for metrics, `cmap` **format 4** (the
-//!   format the fixture's Unicode subtable uses), `loca` + `glyf` for simple
+//! - `head` / `maxp` / `hhea` / `hmtx` for metrics, `cmap` format 4 or 12 for Unicode coverage, `loca` + `glyf` for simple
 //!   TrueType quadratic outlines **and** composite (component) outlines
 //!   (#660: a glyph built from one or more other glyphs placed by an
 //!   explicit `(dx, dy)` offset — Lato's `:`/`;`/accented letters/`…` are
@@ -26,8 +25,7 @@
 //! - horizontal pair kerning from the `GPOS` `kern` feature, with the legacy
 //!   `kern` table's version-0 format-0 horizontal subtables as a fallback,
 //! - static `CFF ` Type 2 outlines (name- or CID-keyed, with subroutines,
-//!   FDSelect and `FontMatrix`), converted to quadratics, and Unicode
-//!   character mapping via `cmap` format 4 or 12 for these faces,
+//!   FDSelect and `FontMatrix`), converted to quadratics,
 //! - advances and simple-or-composite quadratic outlines, y-up in font units.
 //!
 //! Everything outside that slice is a **typed** [`SfntError`]: CFF2 outlines
@@ -199,7 +197,7 @@ struct KernSubtable {
 enum OutlineSource {
     TrueType {
         index_to_loc_long: bool,
-        cmap_format4: TableRecord,
+        cmap: cmap::UnicodeCmap,
         loca: TableRecord,
         glyf: TableRecord,
     },
@@ -326,7 +324,7 @@ impl SfntFace {
             };
             OutlineSource::TrueType {
                 index_to_loc_long,
-                cmap_format4: Self::find_unicode_cmap_format4(&bytes, cmap)?,
+                cmap: cmap::UnicodeCmap::select(&bytes, cmap)?,
                 loca,
                 glyf,
             }
@@ -428,54 +426,6 @@ impl SfntFace {
         Ok(tables)
     }
 
-    /// Locate a Unicode `cmap` format-4 subtable, preferring Windows BMP
-    /// (platform 3 / encoding 1) then Unicode (platform 0). Returns the
-    /// subtable as a [`TableRecord`].
-    fn find_unicode_cmap_format4(data: &[u8], cmap: TableRecord) -> Result<TableRecord, SfntError> {
-        let base = cmap.offset;
-        let num_subtables = read_u16(data, base + 2)? as usize;
-        let mut best: Option<usize> = None;
-        let mut best_rank = u8::MAX;
-        for i in 0..num_subtables {
-            let rec = base + 4 + i * 8;
-            let platform = read_u16(data, rec)?;
-            let encoding = read_u16(data, rec + 2)?;
-            let sub_off = base + read_u32(data, rec + 4)? as usize;
-            // Only Unicode-capable subtables, and only format 4.
-            let unicode = matches!((platform, encoding), (3, 1) | (3, 10) | (0, _));
-            if !unicode {
-                continue;
-            }
-            if read_u16(data, sub_off).unwrap_or(0) != 4 {
-                continue;
-            }
-            // Prefer Windows BMP (rank 0), then any Unicode platform (rank 1).
-            let rank = if platform == 3 { 0 } else { 1 };
-            if rank < best_rank {
-                best_rank = rank;
-                best = Some(sub_off);
-            }
-        }
-        let sub_off = best.ok_or(SfntError::UnsupportedCmap)?;
-        // The subtable's own length field bounds the format-4 arrays.
-        let length = read_u16(data, sub_off + 2)? as usize;
-        if sub_off + length > data.len() {
-            return Err(SfntError::Malformed("cmap subtable out of bounds"));
-        }
-        Ok(TableRecord {
-            offset: sub_off,
-            length,
-        })
-    }
-
-    /// Read the grouping family name: the typographic family (name id 16) —
-    /// which groups weight/style variants beyond the four RIBBI styles
-    /// (regular/bold/italic/bold-italic) under one caller-facing name, e.g.
-    /// "Open Sans" for both its Regular and SemiBold statics — preferred over
-    /// the compatibility family (name id 1), which several non-RIBBI statics
-    /// instead bake the style into (e.g. "Open Sans SemiBold"). Either way,
-    /// prefers a Windows UTF-16BE record then a Macintosh Roman record.
-    /// Best-effort: a font with an unreadable name table simply reports
     /// `None`.
     fn read_family_name(data: &[u8], name: TableRecord) -> Result<String, SfntError> {
         if let Ok(typographic) = Self::read_name_record(data, name, 16) {
@@ -734,17 +684,12 @@ impl SfntFace {
     /// the character is unmapped (the layout-time bitmap-fallback boundary).
     pub fn glyph_index(&self, ch: char) -> Option<u16> {
         let glyph = match &self.outlines {
-            OutlineSource::TrueType { cmap_format4, .. } => {
-                self.cmap_format4_lookup(*cmap_format4, u16::try_from(ch as u32).ok()?)
+            OutlineSource::TrueType { cmap, .. } => {
+                u16::try_from(cmap.lookup(&self.data, ch)?).ok()
             }
             OutlineSource::Cff(source) => source.glyph_index(&self.data, ch),
         };
-        glyph.filter(|&g| g != 0)
-    }
-
-    /// Format-4 segment search; see [`cmap::format4_lookup`].
-    fn cmap_format4_lookup(&self, table: TableRecord, cp: u16) -> Option<u16> {
-        cmap::format4_lookup(&self.data, table.offset, cp)
+        glyph.filter(|&g| g != 0 && g < self.num_glyphs)
     }
 
     /// Horizontal advance width of `glyph_id`, in font units. Per the `hmtx`

@@ -1,0 +1,677 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { collectSources } from './build-viewer-sources.mjs';
+import { readCatalogue } from './generate-viewer-catalogue.mjs';
+import { documented, documentationLinks, paneUrls, pendingExamples, viewerState } from './viewer.mjs';
+
+const readJson = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+const entries = readJson('./viewer-catalogue.json');
+const ids = entries.map(({ id }) => id);
+
+test('sidebar follows the alphabetical Base UI index, with Button Group inside Button', () => {
+  const labels = entries.map(({ label }) => label);
+  assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b, 'en')));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, 65);
+  assert.equal(ids[0], 'accordion');
+  assert.equal(ids.at(-1), 'typography');
+  assert.equal(ids.includes('button-group'), false);
+  assert.ok(readJson('./viewer-button-rows.json').some(row => row.id === 'button-group'));
+  assert.ok(['attachment', 'bubble', 'marker', 'message'].every(id => ids.includes(id)));
+});
+
+test('docs refresh deduplicates navigation links and preserves acronyms and separate controls', () => {
+  const links = [...ids, 'button-group', 'button'].reverse()
+    .map(id => `<a href="/docs/components/base/${id}">${id}</a>`).join('');
+  assert.deepEqual(readCatalogue(links), entries);
+  assert.equal(entries.find(entry => entry.id === 'input-otp').label, 'Input OTP');
+  assert.throws(() => readCatalogue(''), /Base UI index/);
+});
+
+test('every selection and theme targets the same component in three live panes', () => {
+  for (const component of ids) {
+    for (const theme of ['light', 'dark']) {
+      const params = new URLSearchParams({ component, theme, viewport: 'narrow' });
+      const state = viewerState(params, ids);
+      assert.deepEqual(state, { component, theme, viewport: 'narrow' });
+      const [dom, reference, webgpu] = paneUrls(state).map(url => new URL(url, 'https://parity.invalid/'));
+      assert.equal(dom.pathname, '/mikui.html');
+      const liveReference = [...documented, 'select', 'table'].includes(component);
+      assert.equal(reference.pathname, liveReference ? '/viewer-reference/index.html' : '/shadcn.html');
+      assert.equal(webgpu.pathname, '/webgpu.html');
+      for (const pane of [dom, reference, webgpu]) {
+        assert.deepEqual(Object.fromEntries(pane.searchParams), { component, theme });
+      }
+    }
+    for (const [, url] of documentationLinks(component)) {
+      assert.equal(new URL(url).origin, 'https://ui.shadcn.com');
+    }
+  }
+  assert.equal(viewerState(new URLSearchParams('component=button-group'), ids).component, 'button');
+  assert.equal(viewerState(new URLSearchParams('component=conversation'), ids).component, 'message');
+});
+
+test('unrecognised URL settings fall back to Button in light desktop mode', () => {
+  assert.deepEqual(viewerState(new URLSearchParams('component=invalid&theme=invalid&viewport=invalid'), ids), {
+    component: 'button', theme: 'light', viewport: 'desktop',
+  });
+});
+
+test('Radio Group uses the documented route in all three panes', () => {
+  assert.ok(documented.includes('radio-group'));
+  assert.deepEqual(paneUrls({component: 'radio-group', theme: 'dark'}), [
+    './mikui.html?component=radio-group&theme=dark',
+    './viewer-reference/index.html?component=radio-group&theme=dark',
+    './webgpu.html?component=radio-group&theme=dark',
+  ]);
+});
+
+test('Button rows are unique and have room for the shared title inset', () => {
+  const rows = readJson('./viewer-button-rows.json');
+  assert.equal(rows.length, 15);
+  assert.equal(new Set(rows.map(({ id }) => id)).size, rows.length);
+  assert.equal(rows.reduce((height, row) => height + row.height, 0), 1760);
+  assert.ok(rows.every(({ label, height }) => label.length > 0 && height >= 100));
+});
+
+test('source excerpts are exact slices of the build inputs, including each Button row', () => {
+  const { examples, sources } = collectSources();
+  const inputs = new Map();
+  for (const { path, line, code } of Object.values(sources)) {
+    if (!inputs.has(path)) inputs.set(path, readFileSync(new URL('../../' + path, import.meta.url), 'utf8').split('\n'));
+    assert.equal(inputs.get(path).slice(line - 1, line - 1 + code.split('\n').length).join('\n'), code);
+    assert.ok(code.trim().length);
+  }
+  for (const { id } of readJson('./viewer-button-rows.json')) {
+    const { rust, ref } = examples['button/' + id];
+    const call = sources[rust.Example].code;
+    assert.ok(call.includes('"' + id + '"'));
+    assert.equal(call.match(/\.child\(row\(/g).length, 1);
+    assert.ok(sources[ref.Example].path.includes('viewer-reference/examples/button-'));
+    assert.ok(sources[ref.Example].code.includes(id === 'as-link' ? 'buttonVariants(' : '<Button'));
+    for (const label of ['DOM styles', 'DOM renderer', 'WebGPU renderer', 'Size metrics']) {
+      assert.ok(sources[rust[label]].path.startsWith('crates/'));
+    }
+  }
+  for (const component of documented) {
+    for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
+      const row = examples[component + '/' + id];
+      assert.ok(row, component + '/' + id);
+      assert.ok(sources[row.rust.Example].code.length);
+      assert.ok(sources[row.ref.Example].code.length);
+    }
+  }
+  for (const { id } of readJson('./viewer-date-picker-rows.json')) {
+    const { rust } = examples['date-picker/' + id];
+    const bindings = sources[rust['Picker bindings']].code;
+    assert.match(bindings, /fn mount_pickers\(/);
+    assert.match(bindings, /fn mount_canvas_pickers\(/);
+  }
+  for (const [id, { rust, ref }] of Object.entries(examples)) {
+    if (!id.includes('/')) assert.ok(sources[rust.Example].code.includes('"' + id + '" =>'));
+    for (const key of [...Object.values(rust), ...Object.values(ref)]) assert.ok(sources[key], key);
+  }
+});
+
+test('the interactive Mik/ui viewer has no capture styles or Button-specific CSS', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  assert.doesNotMatch(read('./src/viewer.rs'), /\(true\b|parity-/);
+  assert.doesNotMatch(read('./viewer-layout.css'), /button|\.btn|data-slot|color:|radius:|!important/i);
+  assert.doesNotMatch(read('../../crates/web/styles.css'), /button-(?:demo|sample)-/);
+  assert.doesNotMatch(read('../../crates/graphics/src/walker.rs'), /button-(?:demo|sample)-/);
+});
+
+test('live and pending examples account for the pinned upstream examples in their original order', () => {
+  const { pages } = readJson('./viewer-examples.json');
+  assert.deepEqual(Object.keys(pages), ids);
+  assert.ok(Object.keys(pendingExamples).every(component => documented.includes(component)));
+  const { sources, examples } = collectSources();
+  for (const component of documented) {
+    const rows = readJson(`./viewer-${component}-rows.json`);
+    const used = rows.map(row => {
+      const path = sources[examples[component + '/' + row.id].ref.Example].path;
+      return path.split('/').pop().replace(/\.tsx$/, '');
+    });
+    const pending = (pendingExamples[component] ?? []).map(({id, label}) => {
+      assert.ok(label, component + '/' + id);
+      assert.equal(examples[component + '/' + id], undefined, component + '/' + id);
+      return component + '-' + id;
+    });
+    assert.deepEqual(used, pages[component].filter(example => !pending.includes(example)), component);
+    assert.deepEqual(pending, pages[component].filter(example => !used.includes(example)), component);
+  }
+});
+
+test('Popover shows the shared implementation and pinned code for every row', () => {
+  const rows = readJson('./viewer-popover-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'basic', 'alignments', 'form', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['popover/' + id];
+    assert.match(sources[rust.Example].code, new RegExp('fn ' + id + '\\('));
+    assert.doesNotMatch(sources[rust.Example].code, /\.(?:class|width|style)\(/);
+    assert.match(sources[rust.Trigger].code, /Popover::with_trigger/);
+    assert.equal(sources[rust['Popover parts']].path, 'crates/core/src/components/popover/content.rs');
+    assert.equal(sources[rust['Popover recipe']].path, 'crates/style/src/popover.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/popover.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/popover-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/popover.tsx'));
+    if (id === 'demo' || id === 'form') {
+      assert.match(sources[rust.Editor].code, /TextField::new/);
+      assert.match(sources[rust.Example].code, /reset_fields_on_open/);
+      assert.match(sources[rust['DOM editor initialization']].code, /write_text_field_selection/);
+      assert.ok(sources[ref.Input].path.endsWith('/ui/input.tsx'));
+    }
+    if (id === 'rtl') {
+      assert.match(sources[rust.Example].code, /InlineStart/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+    }
+  }
+});
+
+test('Progress exposes the live timer, shared controls, recipes and pinned examples', () => {
+  const rows = readJson('./viewer-progress-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'label', 'controlled', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['progress/' + id];
+    const sample = sources[rust.Example].code;
+    assert.ok(sample.includes('fn ' + id + '('));
+    assert.doesNotMatch(sample, /\.(?:class|width_percent|style)\(/);
+    assert.equal(sources[rust['Progress parts']].path, 'crates/core/src/components/progress/composed.rs');
+    assert.equal(sources[rust['Progress recipe']].path, 'crates/style/src/progress.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/progress.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/progress-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/progress.tsx'));
+    if (id === 'demo') {
+      assert.match(sample, /value_after/);
+      for (const host of ['DOM', 'WebGPU']) assert.match(sources[rust[host + ' timer']].code, /DelayedTick/);
+    } else if (id === 'controlled') {
+      assert.match(sample, /Slider::new/);
+      assert.match(sources[rust.Binding].code, /set_controlled_value/);
+      assert.match(sources[rust['Slider parts']].code, /ViewEvent::Drag/);
+      assert.ok(sources[ref.Slider].path.endsWith('/ui/slider.tsx'));
+      assert.ok(sources[ref['Original scalar example']].path.endsWith('/upstream/progress-controlled.tsx'));
+      assert.match(sources[ref.Example].code, /sliderValue/);
+    } else if (id === 'rtl') {
+      assert.match(sample, /arabic_digits/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+    }
+  }
+});
+
+test('Questionnaire exposes all pinned forms, shared control behavior and notification sources', () => {
+  const rows = readJson('./viewer-questionnaire-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), [
+    'demo', 'multiple', 'freeform', 'skip', 'shortcuts', 'validation', 'controlled',
+    'resume', 'conditional', 'navigation-state', 'progress', 'animated', 'card', 'dialog',
+  ]);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['questionnaire/' + id];
+    const sample = sources[rust.Example].code;
+    assert.ok(sample.includes('fn ' + id.replaceAll('-', '_') + '('));
+    assert.match(sample, /Questionnaire::new/);
+    assert.doesNotMatch(sample, /\.(?:class|size|style)\(/);
+    assert.equal(sources[rust.Builder].path, 'crates/core/src/components/questionnaire.rs');
+    assert.equal(sources[rust['Questionnaire parts']].path, 'crates/core/src/components/questionnaire/parts.rs');
+    assert.equal(sources[rust['Questionnaire binding']].path, 'crates/core/src/components/questionnaire/input.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/questionnaire.rs');
+    assert.equal(sources[rust['Keyboard behavior']].path, 'crates/core/src/headless/questionnaire/keyboard.rs');
+    assert.equal(sources[rust['Accessibility semantics']].path, 'crates/core/src/headless/questionnaire/semantics.rs');
+    assert.equal(sources[rust['Questionnaire recipe']].path, 'crates/style/src/questionnaire.rs');
+    assert.equal(sources[rust['DOM input']].path, 'crates/web/src/render/view_input.rs');
+    assert.equal(sources[rust['WebGPU input']].path, 'crates/web/src/canvas/view_input.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/questionnaire-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/questionnaire.tsx'));
+    assert.ok(sources[ref['Form and keyboard behavior']].path.endsWith('/vendor/shadcn-react/questionnaire/use-questionnaire-root.ts'));
+    assert.match(sources[ref['Toast host']].code, /questionnaire.*<Toaster /);
+    assert.match(sources[rust['Submission notification']].code, /notify\(/);
+    if (id === 'resume') {
+      assert.match(sample, /default_checked\(true\)/);
+      assert.match(sample, /Saved answers restored/);
+    } else if (id === 'validation') {
+      assert.match(sample, /Public answers need enough context/);
+      assert.ok(sources[ref.Card].path.endsWith('/ui/card.tsx'));
+    } else if (id === 'shortcuts') {
+      assert.ok(sources[ref['Native Select']].path.endsWith('/ui/native-select.tsx'));
+      assert.ok(sources[rust['Select API and parts']].path.endsWith('/select.rs'));
+    } else if (id === 'dialog') {
+      assert.ok(sources[ref.Dialog].path.endsWith('/ui/dialog.tsx'));
+      assert.ok(sources[rust['DOM overlay']].path.endsWith('/render/overlay.rs'));
+      assert.ok(sources[rust['WebGPU overlay']].path.endsWith('/canvas/overlay.rs'));
+    }
+  }
+});
+
+test('Radio Group exposes the live parts, recipe and shared locale examples', () => {
+  const rows = readJson('./viewer-radio-group-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'description', 'choice-card', 'fieldset', 'disabled', 'invalid', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['radio-group/' + id];
+    assert.match(sources[rust.Example].code, new RegExp('fn ' + id.replaceAll('-', '_') + '\\('));
+    assert.equal(sources[rust['Radio Group parts']].path, 'crates/core/src/components/radio_group/fields.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/radio_group.rs');
+    assert.equal(sources[rust['Radio Group recipe']].path, 'crates/style/src/radio_group.rs');
+    assert.equal(sources[rust['DOM input']].path, 'crates/web/src/render/view_input.rs');
+    assert.equal(sources[rust['WebGPU input']].path, 'crates/web/src/canvas/view_input.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/radio-group-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/radio-group.tsx'));
+    if (id === 'demo') {
+      assert.ok(sources[ref.Label].path.endsWith('/ui/label.tsx'));
+    } else {
+      assert.ok(sources[ref.Field].path.endsWith(id === 'rtl' ? '/ui/field-rtl.tsx' : '/ui/field.tsx'));
+    }
+    if (id === 'description' || id === 'rtl') {
+      assert.match(sources[rust['Spacing labels']].code, /const SPACING/);
+      assert.match(sources[rust['Spacing labels']].code, /const ENGLISH/);
+      assert.match(sources[rust['Spacing examples']].code, /fn spacing\(/);
+    } else {
+      assert.equal(rust['Spacing labels'], undefined);
+      assert.equal(rust['Spacing examples'], undefined);
+    }
+    if (id === 'rtl') {
+      assert.match(sources[rust['Language direction']].code, /fn localized_with_query/);
+      assert.match(sources[rust['Preserve spacing on language change']].code, /fn query_with_spacing/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+    }
+  }
+});
+
+test('Pagination maps each row to its production links, field and upstream template', () => {
+  const rows = readJson('./viewer-pagination-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'simple', 'icons-only', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['pagination/' + id];
+    assert.match(sources[rust.Example].code, new RegExp('fn ' + id.replaceAll('-', '_') + '\\('));
+    assert.doesNotMatch(sources[rust.Example].code, /\.(?:class|size|style)\(/);
+    assert.equal(sources[rust['Pagination parts']].path, 'crates/core/src/components/pagination/links.rs');
+    assert.match(sources[rust['Headless links']].code, /struct Destination/);
+    assert.match(sources[rust['Button colors']].code, /"outline" if dark/);
+    assert.equal(sources[rust['Pagination recipe']].path, 'crates/style/src/pagination.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/pagination-' + id + '.tsx'));
+    assert.match(sources[ref.Component].code, /aria-current/);
+    if (id === 'icons-only') {
+      assert.match(sources[rust['Page size field']].code, /Field::new/);
+      assert.match(sources[rust['WebGPU placement']].code, /add_hit\(list, list_style.corner_radius, Some\(list\)\)/);
+      assert.match(sources[rust['Select API and parts']].code, /pub struct Select/);
+      assert.ok(sources[ref.Select].path.endsWith('/ui/select.tsx'));
+    }
+    if (id === 'rtl') {
+      assert.match(sources[rust.Example].code, /السابق/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+    }
+  }
+});
+
+test('Navigation Menu exposes the shared builder, behavior, presentation and pinned examples', () => {
+  const component = 'navigation-menu';
+  const rows = readJson('./viewer-navigation-menu-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples[component + '/' + id];
+    assert.match(sources[rust['Shared menu']].code, /NavigationMenu::new/);
+    assert.doesNotMatch(sources[rust['Shared menu']].code, /\.(?:class|size|style)\(/);
+    assert.equal(sources[rust['Navigation parts']].path, 'crates/core/src/components/navigation_menu.rs');
+    assert.match(sources[rust['Navigation input']].code, /key_visible/);
+    assert.match(sources[rust['Headless navigation']].code, /fn key_visible/);
+    assert.equal(sources[rust['Navigation recipe']].path, 'crates/style/src/navigation_menu.rs');
+    assert.ok(sources[ref.Component].path.endsWith('/ui/navigation-menu.tsx'));
+    assert.match(sources[ref.Component].code, /@base-ui\/react\/navigation-menu/);
+    if (id === 'rtl') assert.match(sources[rust.Translations].code, /HEBREW/);
+  }
+});
+
+test('Native Select exposes the real browser control, recipe and localized reference', () => {
+  const component = 'native-select';
+  const rows = readJson('./viewer-native-select-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'groups', 'disabled', 'invalid', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples[component + '/' + id];
+    assert.equal(sources[rust['Select API and parts']].path, 'crates/core/src/components/select.rs');
+    assert.equal(sources[rust['Headless selection']].path, 'crates/core/src/headless/select.rs');
+    assert.equal(sources[rust['Select recipe']].path, 'crates/style/src/native_select.rs');
+    assert.match(sources[rust['DOM native select']].code, /create_element\("select"\)/);
+    assert.ok(sources[ref.Component].path.endsWith('/ui/native-select.tsx'));
+    assert.match(sources[ref.Component].code, /<select\b/);
+  }
+  const {ref} = examples[component + '/rtl'];
+  assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+  assert.match(sources[ref['Reference frame']].code, /dir=\{dir\}/);
+});
+
+test('Message Scroller shows sources for all eleven pinned rows', () => {
+  const component = 'message-scroller';
+  const rows = readJson('./viewer-message-scroller-rows.json');
+  assert.equal(rows.length, 11);
+  assert.equal(pendingExamples[component], undefined);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples[component + '/' + id];
+    const paths = Object.values(rust).map(key => sources[key].path);
+    assert.ok(paths.includes('crates/core/src/components/message_scroller.rs'));
+    assert.ok(paths.includes('crates/core/src/headless/message_scroller.rs'));
+    assert.ok(paths.includes('crates/style/src/message_scroller.rs'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message-scroller.tsx'));
+    assert.ok(sources[ref['Scroller parts']].path.endsWith('/vendor/shadcn-react/message-scroller/components.tsx'));
+  }
+  for (const id of ['demo', 'previous-context', 'streaming', 'animation']) {
+    const {rust, ref} = examples[component + '/' + id];
+    assert.equal(sources[rust['Chat controls']].path, 'crates/core/src/components/message_scroller/chat.rs');
+    assert.equal(sources[rust['Chat state']].path, 'crates/core/src/headless/message_scroller/chat.rs');
+    assert.match(sources[rust['View events and delayed ticks']].code, /pub struct DelayedTick/);
+    assert.equal(sources[rust['DOM timer routing']].path, 'crates/web/src/render/view_input.rs');
+    assert.equal(sources[rust['WebGPU timer routing']].path, 'crates/web/src/canvas/view_input.rs');
+    assert.match(sources[rust['WebGPU timer routing']].code, /DelayedTick/);
+    assert.ok(sources[ref['Local stream']].path.endsWith('/vendor/shadcn-helpers/core/stream.ts'));
+    assert.ok(sources[ref['Stream event lowering']].path.endsWith('/vendor/shadcn-helpers/core/lower.ts'));
+    if (id !== 'animation') {
+      assert.match(sources[rust['Scripted transcript']].code, /^fn scripted_chat\(/);
+      assert.ok(sources[ref['Read-only composer']].path.endsWith('/ui/rhea/input-group.tsx'));
+    }
+  }
+  const context = examples[component + '/previous-context'];
+  assert.equal(sources[context.rust['Context controls']].path, 'crates/core/src/components/message_scroller/context.rs');
+  assert.equal(sources[context.rust['Slider recipe']].path, 'crates/style/src/slider.rs');
+  assert.ok(sources[context.ref['Peek slider']].path.endsWith('/ui/rhea/slider.tsx'));
+  const animation = examples[component + '/animation'];
+  assert.equal(sources[animation.rust['Motion controls']].path, 'crates/core/src/components/message_scroller/motion.rs');
+  assert.equal(sources[animation.rust['Motion state']].path, 'crates/core/src/headless/message_scroller/motion.rs');
+  assert.match(sources[animation.rust['Motion presentation']].code, /^pub struct PaintMotion/);
+  assert.equal(sources[animation.rust['DOM motion projection']].path, 'crates/web/src/render/view_geometry.rs');
+  assert.equal(sources[animation.rust['WebGPU motion projection']].path, 'crates/graphics/src/walker.rs');
+  assert.ok(sources[animation.ref['Preset select']].path.endsWith('/ui/rhea/select.tsx'));
+  assert.ok(sources[animation.ref['Animation presets']].path.endsWith('/message-animations.ts'));
+  const anchoring = examples[component + '/anchoring'];
+  const groupChat = examples[component + '/group-chat'];
+  for (const {rust} of [anchoring, groupChat]) {
+    assert.equal(sources[rust['Turn controls']].path, 'crates/core/src/components/message_scroller/turns.rs');
+  }
+  assert.ok(sources[anchoring.ref.Empty].path.endsWith('/ui/rhea/empty.tsx'));
+  assert.ok(sources[anchoring.ref['Animated messages']].path.endsWith('/ui/rhea/message-animated.tsx'));
+  assert.ok(sources[anchoring.ref['Anchor role toggle group']].path.endsWith('/ui/rhea/toggle-group.tsx'));
+  assert.equal(sources[groupChat.rust['DOM paints']].path, 'crates/web/src/render/element_presentation.rs');
+  assert.equal(sources[groupChat.rust['WebGPU paints']].path, 'crates/graphics/src/walker/preformatted.rs');
+  assert.ok(sources[groupChat.ref.Marker].path.endsWith('/ui/rhea/marker.tsx'));
+  assert.ok(sources[groupChat.ref['Reset tooltip']].path.endsWith('/ui/rhea/tooltip.tsx'));
+  const opening = examples[component + '/opening-position'].ref;
+  const openingRust = examples[component + '/opening-position'].rust;
+  assert.ok(sources[opening['Opening position tabs']].path.endsWith('/ui/rhea/tabs.tsx'));
+  assert.equal(sources[openingRust['Headless tabs']].path, 'crates/core/src/headless/tabs.rs');
+  const history = examples[component + '/load-history'].ref;
+  const historyRust = examples[component + '/load-history'].rust;
+  for (const rust of [openingRust, historyRust]) {
+    assert.equal(sources[rust['Scroller controls']].path, 'crates/core/src/components/message_scroller/controls.rs');
+  }
+  assert.ok(sources[history.Marker].path.endsWith('/ui/rhea/marker.tsx'));
+  assert.ok(sources[history['Reset tooltip']].path.endsWith('/ui/rhea/tooltip.tsx'));
+  assert.match(sources[history['Toast host']].code, /message-scroller.*<Toaster /);
+  assert.ok(sources[history['Static transcript builder']].path.endsWith('/message-scroller-chat.ts'));
+});
+
+test('example sources separate headless transitions from style recipes and runtime storage', () => {
+  const { sources, examples } = collectSources();
+  const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'menubar']) {
+    const module = component.replaceAll('-', '_');
+    for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
+      const row = examples[component + '/' + id];
+      const paths = Object.values(row.rust).map(key => sources[key].path);
+      assert.ok(paths.includes('crates/style/src/' + module + '.rs'), component + '/' + id);
+      if (['accordion', 'carousel', 'code-block', 'data-table', 'drawer', 'dropdown-menu', 'menubar'].includes(component)) {
+        const model = 'crates/core/src/headless/' + ({drawer:'surface', 'dropdown-menu':'menu'}[component] ?? module) + '.rs';
+        assert.ok(paths.includes(model), component + '/' + id);
+        assert.doesNotMatch(read(model), /mikui_style::|mikui_(graphics|web|layout)::|\.class\("/);
+      }
+    }
+  }
+  for (const file of ['canvas.rs', 'render.rs', 'canvas/view_input.rs', 'render/view_input.rs']) {
+    assert.doesNotMatch(read('crates/web/src/' + file), /\b(?:carousel|code_block|data_table|dropdown_menu|DropdownMenu)\b/i, file);
+  }
+  for (const file of ['crates/runtime/src/lib.rs', 'crates/runtime/src/tree.rs', 'crates/runtime/src/props.rs', 'crates/layout/src/flex.rs']) {
+    assert.doesNotMatch(read(file), /\b(?:carousel|code_block|data_table|dropdown_menu|DropdownMenu|CarouselState|CodeContent|TableBinding|ButtonMetrics|AlertPalette|BadgePalette)\b/, file);
+  }
+});
+
+test('Drawer sources include the active recipes and keep presentation out of the samples', () => {
+  const { sources, examples } = collectSources();
+  const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const sample = read('examples/shadcn-parity/src/viewer_drawer.rs').split('#[cfg(')[0];
+  assert.doesNotMatch(sample, /\.(?:class|nova|rhea|recipe|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-drawer-rows.json')) {
+    const {rust, ref} = examples['drawer/' + id];
+    const code = key => sources[key].code;
+    assert.match(code(rust['DOM theme selection']), /data-mikui-accent/);
+    assert.match(code(rust['WebGPU accent']), /button_default_idle_fill/);
+    assert.match(code(rust['Overlay behavior']), /fn reconcile\(/);
+    assert.match(sources[ref.Component].path, /ui\/rhea\/drawer\.tsx$/);
+    if (id === 'demo') assert.match(code(ref.Options), /RadioGroupItem/);
+    if (id === 'dialog') assert.match(code(ref.Dialog), /DialogContent/);
+  }
+  for (const file of ['web/src/render/overlay.rs', 'web/src/canvas/overlay.rs',
+    'graphics/src/walker/fixed_layers.rs', 'runtime/src/view_geometry.rs', 'layout/src/flex.rs']) {
+    const production = read('crates/' + file).split('#[cfg(test)]')[0];
+    assert.doesNotMatch(production, /\b(?:DropdownMenu|dropdown_menu|Drawer|drawer|RadioCards|radio_cards|nova|rhea)\b/, file);
+  }
+});
+
+test('Dropdown Menu shows the actual recipes, routing and reference for every row', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_dropdown_menu.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|nova|rhea|recipe|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-dropdown-menu-rows.json')) {
+    const {rust, ref} = examples['dropdown-menu/' + id];
+    assert.match(sources[rust['Actions and selection']].code, /\.select_with_checks/);
+    assert.match(sources[rust['Menu recipe']].code, /nested_elevation/);
+    assert.match(sources[rust['WebGPU layout']].code, /overlay::place/);
+    assert.match(sources[rust['DOM anchor']].code, /overlay::place/);
+    assert.ok(sources[ref.Example].path.endsWith('/dropdown-menu-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/dropdown-menu' + (id === 'rtl' ? '-rtl' : '') + '.tsx'));
+  }
+});
+
+test('Menubar exposes the shared actions, actual trigger parts and pinned sources', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_menubar.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|nova|rhea|recipe|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-menubar-rows.json')) {
+    const {rust, ref} = examples['menubar/' + id];
+    assert.match(sources[rust['Menubar API']].code, /pub fn dropdown/);
+    assert.match(sources[rust['Trigger and panel composition']].code, /bind_trigger_group/);
+    assert.match(sources[rust['Roving focus']].code, /RovingBar/);
+    assert.match(sources[rust['Actions and selection']].code, /\.select_with_checks/);
+    assert.match(sources[rust['Menubar recipe']].code, /pub fn menubar/);
+    assert.match(sources[rust['WebGPU surface']].code, /ExpandedFill/);
+    assert.ok(sources[ref.Example].path.endsWith('/menubar-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/menubar.tsx'));
+    assert.ok(sources[ref['Dropdown primitives']].path.endsWith('/ui/dropdown-menu-rtl.tsx'));
+  }
+  assert.match(sources[examples['menubar/demo'].rust.document_menu].code, /incognito/);
+  assert.match(sources[examples['menubar/rtl'].rust.Translations].code, /HEBREW/);
+  assert.match(sources[examples['menubar/icons'].rust['Icon paths']].code, /SETTINGS/);
+});
+
+test('Hover Card repeats the pinned profile and exposes physical and logical sides', () => {
+  const {sources,examples} = collectSources();
+  const preview=examples['hover-card/demo'];
+  assert.equal(preview.ref.Example,examples['hover-card/basic'].ref.Example);
+  assert.match(sources[preview.rust.Profile].code, /@nextjs/);
+  const rtl=examples['hover-card/rtl'];
+  assert.match(sources[rtl.rust['Physical and logical sides']].code, /InlineStart/);
+  assert.match(sources[rtl.rust.Timing].code, /open_delay/);
+  assert.match(sources[rtl.ref.Example].code, /inline-start/);
+});
+
+test('Field exposes the composition, recipe and real bindings for every pinned example', () => {
+  const {sources,examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_field.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe)\(|\.class\("(?!w-full flex flex-col items-center")/);
+  for (const {id} of readJson('./viewer-field-rows.json')) {
+    const {rust,ref} = examples['field/' + id];
+    assert.match(sources[rust['Field parts']].code, /impl LowerToTree for Field/);
+    assert.ok(sources[ref.Example].path.endsWith('/field-' + id + '.tsx'));
+    if (['demo','rtl'].includes(id)) {
+      assert.match(sources[rust['Checkout form']].code, /checkout-exp-month/);
+      assert.match(sources[rust.options].code, /Select/);
+      assert.ok(sources[ref.select].path.endsWith('/select.tsx'));
+    }
+    if (id === 'slider') {
+      assert.match(sources[rust['Range behavior']].code, /fn drag/);
+      assert.match(sources[rust['Range input']].code, /ViewEvent::Drag/);
+      assert.match(sources[ref.slider].code, /SliderPrimitive.Thumb/);
+    }
+  }
+});
+
+test('Empty uses production composition and only the reference frame supplies preview geometry', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_empty.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-empty-rows.json')) {
+    const {rust,ref} = examples['empty/' + id];
+    assert.match(sources[rust['Empty API and parts']].code, /impl LowerToTree for Empty/);
+    assert.ok(sources[ref.Example].path.endsWith('/empty-' + id + '.tsx'));
+    if (id === 'input-group') {
+      assert.match(sources[rust['Input Group']].code, /addon_kbd/);
+      assert.match(sources[ref.Kbd].code, /function Kbd/);
+    }
+  }
+});
+
+test('Input and Input Group expose the editors, recipes and behavior behind every sample', () => {
+  const {sources,examples} = collectSources();
+  for (const component of ['input','input-group']) {
+    const path = './src/viewer_' + component.replaceAll('-', '_') + '.rs';
+    const sample = readFileSync(new URL(path, import.meta.url), 'utf8');
+    assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
+    for (const {id} of readJson('./viewer-' + component + '-rows.json')) {
+      const {rust,ref} = examples[component + '/' + id];
+      assert.ok(sources[ref.Example].path.endsWith('/' + component + '-' + id + '.tsx'));
+      assert.ok(sources[rust.Example].path.endsWith(path.slice(1)));
+      assert.ok(rust['Text field API'] && rust['WebGPU editor'] && rust['DOM editor']);
+      if (component === 'input-group' || id === 'input-group') {
+        assert.ok(rust['Group recipe'] && rust['Input Group'] && rust['Graphics group'] && ref.Group);
+      }
+    }
+  }
+  const {rust,ref} = examples['input-group/button'];
+  assert.match(sources[rust['Headless feedback']].code, /confirm_copy/);
+  assert.match(sources[ref.Clipboard].code, /writeText/);
+  assert.match(sources[examples['input/file'].rust['Canvas file picker']].code,/HtmlInputElement/);
+  assert.match(sources[examples['input/form'].rust['Implicit submission']].code,/form::implicit/);
+});
+
+test('Input OTP sources expose joined slots, editing and example composition', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_input_otp.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation)\(|mikui_style::|set_property\(/);
+  const rows = readJson('./viewer-input-otp-rows.json');
+  assert.equal(rows.length, 10);
+  for (const {id} of rows) {
+    const {rust, ref} = examples['input-otp/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/input-otp-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/input-otp.tsx'));
+    assert.match(sources[rust.otp].code, /\.display_slots\(\)/);
+    assert.ok(!rust.pattern && !rust.separator, id + ' excludes unrelated examples with the same names as builder methods');
+    assert.match(sources[rust['Slot composition and updates']].code, /input-otp-slot/);
+    assert.match(sources[rust['Headless editor']].code, /pub enum InputOtpPattern/);
+    assert.match(sources[rust['Single-line paste']].code, /fn strip_line_breaks/);
+    for (const section of ['WebGPU keyboard', 'WebGPU paste']) {
+      assert.match(sources[rust[section]].code, /EditorProjection::edit/);
+    }
+    assert.ok(rust.Recipe && rust['DOM editor'] && rust['WebGPU editor']);
+  }
+});
+
+test('Item source exposes the real recipes, retained links, assets and dropdown menu', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_item.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|recipe|nova|rhea|set_presentation|on_press)\(|mikui_style::|set_property\(/);
+  const rows = readJson('./viewer-item-rows.json');
+  assert.equal(rows.length, 11);
+  for (const {id} of rows) {
+    const {rust, ref} = examples['item/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/item-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/item.tsx'));
+    assert.ok(sources[rust['Item recipe']].path.endsWith('/style/src/item.rs'));
+    assert.match(sources[rust['DOM fallback styles']].code, /mikui-item-content/);
+    assert.match(sources[rust['DOM line limit']].code, /LineClamp/);
+    assert.match(sources[rust['Canvas text measurement']].code, /LineClamp/);
+    if (['demo', 'image', 'link', 'rtl'].includes(id)) {
+      assert.match(sources[rust['Retained link']].code, /Link/);
+      assert.match(sources[rust['Canvas navigation']].code, /control_link/);
+    }
+  }
+  const avatar = examples['item/avatar'].rust;
+  assert.match(sources[avatar['Avatar group recipe']].code, /expand_at/);
+  const header = examples['item/header'].rust;
+  assert.equal((sources[header['Model photos']].code.match(/\.webp"/g) ?? []).length, 3);
+  const dropdown = examples['item/dropdown'].rust;
+  assert.match(sources[dropdown.Example].code, /MenuEntry::new\(name\)\.content\(/);
+  assert.match(sources[dropdown['Dropdown Menu']].code, /pub fn content\(/);
+});
+
+test('Message shows shared parts, recipes and pinned code for every thread', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_message.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe|class|content_class|icon_class)\(/);
+  for (const {id} of readJson('./viewer-message-rows.json')) {
+    const {rust, ref} = examples['message/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/message-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message.tsx'));
+    assert.match(sources[rust.Example].code, /MessageThread::new/);
+    assert.match(sources[rust['Message parts']].code, /fn lower_avatar/);
+    assert.match(sources[rust['Thread recipe']].code, /fn message_group/);
+    assert.match(sources[rust['Content recipes']].code, /fn bubble/);
+  }
+  assert.match(sources[examples['message/actions'].rust.action].code, /\.title\(label\)/);
+  assert.match(sources[examples['message/attachment'].rust.Example].code, /Attachment::preview/);
+});
+
+test('Marker exposes the shared builder, recipe, effects and pinned reference for each row', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_marker.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe|class|content_class|icon_class)\(/);
+  for (const {id} of readJson('./viewer-marker-rows.json')) {
+    const {rust, ref} = examples['marker/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/marker-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/marker.tsx'));
+    assert.match(sources[rust.Example].code, /MarkerGroup::new/);
+    assert.match(sources[rust.marker].code, /Marker::new/);
+    assert.match(sources[rust['Marker parts']].code, /fn lower_parts/);
+    assert.match(sources[rust['Marker recipe']].code, /fn marker_group/);
+  }
+  assert.match(sources[examples['marker/link-button'].rust.Revert].code, /notify/);
+  assert.match(sources[examples['marker/shimmer'].ref.Shimmer].code, /@utility shimmer/);
+  assert.match(sources[examples['marker/shimmer'].rust['WebGPU shimmer']].code, /Shimmer::DURATION_SECONDS/);
+});
+
+test('Kbd and Label display the compiled compositions and their actual reference sources', () => {
+  const {sources, examples} = collectSources();
+  for (const component of ['kbd', 'label']) {
+    const sample = readFileSync(new URL('./src/viewer_' + component + '.rs', import.meta.url), 'utf8');
+    assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe|class)\(/);
+    for (const {id} of readJson('./viewer-' + component + '-rows.json')) {
+      const {rust, ref} = examples[component + '/' + id];
+      const alias = id === 'field' ? 'field-demo' : component + '-' + id;
+      assert.ok(sources[ref.Example].path.endsWith('/' + alias + '.tsx'));
+      assert.ok(sources[rust.Example].path.endsWith('/viewer_' + (id === 'field' ? 'field' : component) + '.rs'));
+      if (component === 'kbd') {
+        assert.match(sources[rust['Keyboard parts']].code, /fn lower_cap/);
+        assert.match(sources[rust['Keycap recipe']].code, /pub fn kbd/);
+      } else if (id !== 'field') {
+        assert.match(sources[rust.Label].code, /fn associated_control/);
+        assert.match(sources[rust.terms].code, /for_id/);
+      }
+    }
+  }
+  assert.match(sources[examples['kbd/tooltip'].rust['Shortcut tooltip']].code, /bind_hover_anchor/);
+  assert.match(sources[examples['kbd/tooltip'].ref.Tooltip].code, /TooltipPrimitive/);
+  assert.match(sources[examples['kbd/input-group'].rust.search_icon].code, /glyph::SEARCH/);
+  assert.match(sources[examples['label/field'].rust['Checkout form']].code, /FieldGroup/);
+});

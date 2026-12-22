@@ -1,3 +1,4 @@
+use super::view::set_visible;
 use std::rc::Rc;
 
 use mikui_runtime::{
@@ -36,17 +37,58 @@ pub enum CommandKey {
 /// display text filtering matches against.
 pub struct CommandItem {
     label: String,
+    icon: Option<mikui_vector::Document>,
+    shortcut: Option<String>,
+    disabled: bool,
 }
 
 impl CommandItem {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
+            icon: None,
+            shortcut: None,
+            disabled: false,
         }
     }
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    pub fn icon(mut self, icon: mikui_vector::Document) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: impl Into<String>) -> Self {
+        self.shortcut = Some(shortcut.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+/// A titled section of a command list.
+pub struct CommandGroup {
+    heading: String,
+    items: Vec<CommandItem>,
+}
+
+impl CommandGroup {
+    pub fn new(heading: impl Into<String>) -> Self {
+        Self {
+            heading: heading.into(),
+            items: Vec::new(),
+        }
+    }
+
+    pub fn item(mut self, item: CommandItem) -> Self {
+        self.items.push(item);
+        self
     }
 }
 
@@ -89,6 +131,8 @@ impl CommandItem {
 /// visible item whenever the query changes.
 pub struct Command {
     items: Vec<CommandItem>,
+    groups: Vec<CommandGroup>,
+    nova: bool,
     placeholder: String,
     empty_message: String,
     class: String,
@@ -101,6 +145,8 @@ impl Command {
     pub fn new() -> Self {
         Self {
             items: Vec::new(),
+            groups: Vec::new(),
+            nova: false,
             placeholder: String::new(),
             empty_message: "No results found.".to_string(),
             class: String::new(),
@@ -112,6 +158,17 @@ impl Command {
 
     pub fn item(mut self, label: impl Into<String>) -> Self {
         self.items.push(CommandItem::new(label));
+        self
+    }
+
+    pub fn nova(mut self) -> Self {
+        self.nova = true;
+        self
+    }
+
+    pub fn group(mut self, group: CommandGroup) -> Self {
+        self.groups.push(group);
+        self.nova = true;
         self
     }
 
@@ -155,6 +212,20 @@ impl Default for Command {
 
 impl Component for Command {}
 
+/// Bind an editor to the list of options in the same scope.
+#[derive(PartialEq)]
+pub struct ListboxScope;
+
+fn part(tree: &mut AppTree, id: NodeId, slot: &str, attributes: &[(&'static str, &str)]) {
+    let mut attrs = vec![("data-slot", slot.to_owned())];
+    attrs.extend(
+        attributes
+            .iter()
+            .map(|&(key, value)| (key, value.to_owned())),
+    );
+    tree.set_presentation(id, mikui_runtime::view_geometry::ElementAttributes(attrs));
+}
+
 impl LowerToTree for Command {
     fn lower_to_tree(
         &mut self,
@@ -169,36 +240,134 @@ impl LowerToTree for Command {
         let empty_message = std::mem::take(&mut self.empty_message);
         let disabled = self.disabled;
         let on_select = super::take_handler(tree, &mut self.on_select);
-        let has_items = !items.is_empty();
+        let groups = std::mem::take(&mut self.groups);
+        let nova = self.nova;
+        let has_items = !items.is_empty() || groups.iter().any(|group| !group.items.is_empty());
 
+        let class = if nova {
+            format!("command-panel flex flex-col w-full {class}")
+        } else {
+            class
+        };
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
 
-        let props = json!({
+        let mut props = json!({
             "query": "",
             "caret": 0,
             "anchor": serde_json::Value::Null,
             "highlighted": 0,
             "placeholder": placeholder,
             "disabled": disabled,
+            "nova": nova,
         });
-        tree.push_custom(wrapper_id, "command_query", props, "command-query")?;
-
-        for (index, item) in items.into_iter().enumerate() {
-            let mut button = Button::new(item.label).variant(ButtonVariant::Ghost);
-            if let Some(on_select) = on_select.clone() {
-                button = button.on_press(move || on_select(index));
+        let query_id =
+            tree.push_custom(wrapper_id, "command_query", props.clone(), "command-query")?;
+        let list = if nova {
+            let id =
+                tree.push_scroll_area(wrapper_id, "command-list flex flex-col p-1 max-h-72")?;
+            tree.set_binding(wrapper_id, ListboxScope);
+            part(tree, wrapper_id, "command-panel", &[]);
+            part(
+                tree,
+                id,
+                "command-list",
+                &[("role", "listbox"), ("tabindex", "-1")],
+            );
+            tree.set_presentation(id, mikui_runtime::view_geometry::Frameless);
+            id
+        } else {
+            wrapper_id
+        };
+        let mut index = 0;
+        let mut append = |item: CommandItem, tree: &mut AppTree| {
+            let mut button = Button::new(item.label)
+                .variant(ButtonVariant::Ghost)
+                .disabled(item.disabled || (nova && disabled));
+            if nova {
+                button = button
+                    .class("command-option w-full justify-start")
+                    .size(super::ButtonSize::Default);
+                if let Some(icon) = item.icon {
+                    button = button.icon(super::ButtonIconPosition::Start, icon);
+                }
+                if let Some(shortcut) = item.shortcut {
+                    button = button.end_text(shortcut);
+                }
             }
-            registry.lower_boxed(Box::new(button), tree, wrapper_id)?;
+            if let Some(on_select) = on_select.clone() {
+                let item_index = index;
+                button = button.on_press(move || on_select(item_index));
+            }
+            index += 1;
+            let id = registry.lower_boxed(Box::new(button), tree, list)?;
+            if nova {
+                part(
+                    tree,
+                    id,
+                    "command-item",
+                    &[
+                        ("role", "option"),
+                        ("tabindex", "-1"),
+                        ("aria-selected", "false"),
+                    ],
+                );
+            }
+            Ok::<_, ClassParseError>(id)
+        };
+        for item in items {
+            append(item, tree)?;
+        }
+        let mut parts = Vec::new();
+        for group in groups {
+            let separator = if parts.is_empty() {
+                None
+            } else {
+                let separator = tree.push_view(list, "command-separator h-0")?;
+                if nova {
+                    part(tree, separator, "command-separator", &[]);
+                }
+                Some(separator)
+            };
+            let heading =
+                registry.lower_boxed(
+                    Box::new(Text::new(group.heading).class(
+                        "command-heading text-xs font-medium text-muted-foreground px-2 py-1",
+                    )),
+                    tree,
+                    list,
+                )?;
+            if nova {
+                part(tree, heading, "command-heading", &[]);
+            }
+            let group_items = group
+                .items
+                .into_iter()
+                .map(|item| append(item, tree))
+                .collect::<Result<Vec<_>, _>>()?;
+            parts.push(json!({"heading": heading, "separator": separator, "items": group_items}));
         }
 
-        let empty_class = if has_items { "hidden" } else { "" };
-        registry.lower_boxed(
+        let empty_class = match (nova, has_items) {
+            (false, true) => "hidden",
+            (false, false) => "",
+            (true, true) => "command-empty text-center text-sm py-6 hidden",
+            (true, false) => "command-empty text-center text-sm py-6",
+        };
+        let empty = registry.lower_boxed(
             Box::new(Text::new(empty_message).class(empty_class)),
             tree,
-            wrapper_id,
+            list,
         )?;
+        if nova {
+            part(tree, empty, "command-empty", &[]);
+            props["list"] = json!(list);
+            props["groups"] = json!(parts);
+            props["empty"] = json!(empty);
+            tree.set_custom_props(query_id, &props);
+            refilter(tree, query_id, "");
+        }
 
         Ok(wrapper_id)
     }
@@ -213,56 +382,79 @@ fn command_matches(label: &str, query: &str) -> bool {
 /// and showing the trailing empty-state `Text` iff none matched — the
 /// in-place filter [`Command`]'s own doc comment describes. No-op if
 /// `leaf_id` has no parent (never true for a tree this module built).
-fn refilter(tree: &mut AppTree, leaf_id: NodeId, query: &str) {
-    let Some(wrapper_id) = tree.get(leaf_id).and_then(|n| n.parent) else {
-        return;
-    };
-    let Some(children) = tree.get(wrapper_id).map(|n| n.children.clone()) else {
-        return;
-    };
-    let mut any_visible = false;
-    let mut empty_text_id = None;
-    for child in children {
-        if child == leaf_id {
-            continue;
+pub fn list_for_query(tree: &AppTree, query: NodeId) -> Option<NodeId> {
+    let node = tree.get(query)?;
+    if let NodeKind::Custom { props, .. } = &node.kind {
+        if let Some(list) = props
+            .get("list")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+        {
+            return Some(list);
         }
-        let Some(node) = tree.get(child) else {
-            continue;
-        };
+    }
+    node.parent
+}
+
+fn refilter(tree: &mut AppTree, leaf_id: NodeId, query: &str) {
+    let Some(list) = list_for_query(tree, leaf_id) else {
+        return;
+    };
+    let Some(children) = tree.get(list).map(|node| node.children.clone()) else {
+        return;
+    };
+    let rich = tree.get(leaf_id).and_then(|node| match &node.kind {
+        NodeKind::Custom { props, .. } if props["nova"] == true => Some(props.clone()),
+        _ => None,
+    });
+    let mut any_visible = false;
+    let mut empty = rich
+        .as_ref()
+        .and_then(|p| serde_json::from_value(p["empty"].clone()).ok());
+    for id in children {
+        let Some(node) = tree.get(id) else { continue };
         match &node.kind {
-            NodeKind::Button(b) => {
-                let matches = command_matches(&b.label, query);
+            NodeKind::Button(button) => {
+                let matches = command_matches(&button.label, query);
                 any_visible |= matches;
-                let _ = tree.set_class(child, if matches { "" } else { "hidden" });
+                set_visible(tree, id, matches);
             }
-            NodeKind::Text(_) => {
-                empty_text_id = Some(child);
-            }
+            NodeKind::Text(_) if rich.is_none() => empty = Some(id),
             _ => {}
         }
     }
-    if let Some(empty_text_id) = empty_text_id {
-        let _ = tree.set_class(empty_text_id, if any_visible { "hidden" } else { "" });
+    if let Some(empty) = empty {
+        set_visible(tree, empty, !any_visible);
+    }
+    if let Some(groups) = rich.as_ref().and_then(|props| props["groups"].as_array()) {
+        let mut had_group = false;
+        for group in groups {
+            let members: Vec<NodeId> =
+                serde_json::from_value(group["items"].clone()).unwrap_or_default();
+            let visible = members
+                .iter()
+                .any(|&id| tree.get(id).is_some_and(|node| !node.resolved.hidden));
+            if let Ok(heading) = serde_json::from_value(group["heading"].clone()) {
+                set_visible(tree, heading, visible);
+            }
+            if let Ok(separator) = serde_json::from_value(group["separator"].clone()) {
+                set_visible(tree, separator, had_group && visible);
+            }
+            had_group |= visible;
+        }
     }
 }
 
-/// Count of currently-visible item `Button`s among `leaf_id`'s siblings
-/// (those `refilter` last left un-hidden) — what [`move_highlight`]
-/// wraps against and [`confirm_highlighted`] indexes into.
+/// Visible rows that can receive an active command selection.
 fn visible_button_ids(tree: &AppTree, leaf_id: NodeId) -> Vec<NodeId> {
-    let Some(wrapper_id) = tree.get(leaf_id).and_then(|n| n.parent) else {
-        return Vec::new();
-    };
-    let Some(children) = tree.get(wrapper_id).map(|n| n.children.clone()) else {
-        return Vec::new();
-    };
-    children
+    list_for_query(tree, leaf_id)
+        .and_then(|list| tree.get(list))
         .into_iter()
-        .filter(|&child| {
-            child != leaf_id
-                && tree
-                    .get(child)
-                    .is_some_and(|n| matches!(&n.kind, NodeKind::Button(_)) && !n.resolved.hidden)
+        .flat_map(|node| node.children.iter().copied())
+        .filter(|&id| {
+            tree.get(id).is_some_and(|node| {
+                !node.resolved.hidden
+                    && matches!(&node.kind, NodeKind::Button(button) if !button.disabled)
+            })
         })
         .collect()
 }
@@ -341,7 +533,7 @@ pub fn set_query(tree: &mut AppTree, id: NodeId, raw_query: &str) -> bool {
     if state.disabled || state.query == raw_query {
         return false;
     }
-    let caret = raw_query.chars().count();
+    let caret = raw_query.len();
     write_query_state(tree, id, raw_query, caret, None);
     true
 }

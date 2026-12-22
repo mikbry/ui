@@ -18,6 +18,16 @@ use web_sys::{Document, Event, EventTarget, HtmlElement, KeyboardEvent, MouseEve
 type Listener = (EventTarget, &'static str, Closure<dyn FnMut(Event)>, bool);
 thread_local! { static NEXT_ID: RefCell<u32> = const { RefCell::new(0) }; }
 
+use mikui_core::components::context_menu::{self, ContextEntry, ContextEntryKind};
+
+struct ContextPresentation {
+    entries: Vec<ContextEntry>,
+    point: Option<Point>,
+    side: Side,
+    rtl: bool,
+    on_select: Rc<dyn Fn(usize)>,
+}
+
 struct Layer {
     document: Document,
     stack: RefCell<OverlayStack>,
@@ -139,6 +149,7 @@ impl Popup {
         let element: HtmlElement = document.create_element("div")?.dyn_into()?;
         element.set_id(id);
         element.set_class_name("mikui-dropdown-popup");
+        element.set_attribute("data-slot", "dropdown-content")?;
         element.set_attribute("role", "menu")?;
         element.set_attribute("aria-labelledby", &trigger.id())?;
         element.set_attribute("tabindex", "-1")?;
@@ -150,6 +161,7 @@ impl Popup {
         for item in items {
             let row: HtmlElement = document.create_element("div")?.dyn_into()?;
             row.set_attribute("role", "menuitem")?;
+            row.set_attribute("data-slot", "dropdown-item")?;
             row.set_attribute("tabindex", "-1")?;
             row.set_attribute("aria-disabled", &item.is_disabled().to_string())?;
             row.set_text_content(Some(item.label()));
@@ -157,6 +169,98 @@ impl Popup {
             rows.push(row);
         }
         Ok(Self { element, rows })
+    }
+
+    fn configure_context(
+        &self,
+        document: &Document,
+        entries: &[ContextEntry],
+    ) -> Result<(), JsValue> {
+        for (row, entry) in self.rows.iter().zip(entries) {
+            if entry.separator_before {
+                let separator = document.create_element("div")?;
+                separator.set_attribute("role", "separator")?;
+                separator.set_attribute("data-slot", "dropdown-separator")?;
+                self.element.insert_before(&separator, Some(row.as_ref()))?;
+            }
+            if entry.is_heading() {
+                row.set_attribute("role", "presentation")?;
+                row.set_attribute("data-slot", "dropdown-label")?;
+                row.remove_attribute("tabindex")?;
+                row.remove_attribute("aria-disabled")?;
+            }
+            if entry.destructive {
+                row.set_attribute("data-variant", "destructive")?;
+            }
+            if let Some(icon) = &entry.icon {
+                let icon = crate::render::icon::build_svg(document, 16, icon.document())?;
+                icon.set_attribute("data-slot", "dropdown-item-icon")?;
+                row.insert_before(&icon, row.first_child().as_ref())?;
+            }
+            if let Some(shortcut) = &entry.shortcut {
+                let label = document.create_element("span")?;
+                label.set_attribute("data-slot", "dropdown-shortcut")?;
+                label.set_attribute("aria-hidden", "true")?;
+                label.set_text_content(Some(shortcut));
+                row.append_child(&label)?;
+            }
+        }
+        self.sync_context(entries)
+    }
+
+    fn sync_context(&self, entries: &[ContextEntry]) -> Result<(), JsValue> {
+        for (row, entry) in self.rows.iter().zip(entries) {
+            let role = match entry.kind {
+                ContextEntryKind::Checkbox { .. } => "menuitemcheckbox",
+                ContextEntryKind::Radio { .. } => "menuitemradio",
+                _ => continue,
+            };
+            row.set_attribute("role", role)?;
+            row.set_attribute("aria-checked", &entry.checked().to_string())?;
+        }
+        Ok(())
+    }
+
+    fn place_context(
+        &self,
+        point: Point,
+        side: Side,
+        rtl: bool,
+        viewport: Size,
+    ) -> Result<Rect, JsValue> {
+        let content = self.element.get_bounding_client_rect();
+        let size = Size::new(content.width() as f32, content.height() as f32);
+        let rect = context_menu::point_menu_rect(point, size, viewport, side, rtl);
+        self.element
+            .style()
+            .set_property("left", &format!("{}px", rect.origin.x))?;
+        self.element
+            .style()
+            .set_property("top", &format!("{}px", rect.origin.y))?;
+        Ok(rect)
+    }
+
+    fn place_context_submenu(
+        &self,
+        anchor: &HtmlElement,
+        viewport: Size,
+        rtl: bool,
+    ) -> Result<(), JsValue> {
+        let row = anchor.get_bounding_client_rect();
+        let content = self.element.get_bounding_client_rect();
+        let row = Rect::new(
+            Point::new(row.x() as f32, row.y() as f32),
+            Size::new(row.width() as f32, row.height() as f32),
+        );
+        let size = Size::new(content.width() as f32, content.height() as f32);
+        let rect = context_menu::context_submenu_rect(row, size, viewport, rtl);
+        self.element
+            .style()
+            .set_property("left", &format!("{}px", rect.origin.x))?;
+        self.element
+            .style()
+            .set_property("top", &format!("{}px", rect.origin.y))?;
+        Ok(())
     }
 
     fn sync(&self, open: bool, selected: Option<usize>) -> Result<(), JsValue> {
@@ -175,15 +279,27 @@ impl Popup {
         self.rows.iter().position(|row| row.contains(Some(target)))
     }
 
-    fn place(&self, anchor: &HtmlElement, side: Side, viewport: Size) -> Result<Rect, JsValue> {
+    fn place(
+        &self,
+        anchor: &HtmlElement,
+        side: Side,
+        viewport: Size,
+        align_left: bool,
+    ) -> Result<Rect, JsValue> {
         let anchor = anchor.get_bounding_client_rect();
         let content = self.element.get_bounding_client_rect();
+        let content_size = Size::new(content.width() as f32, content.height() as f32);
+        let anchor_width = if align_left {
+            content_size.width
+        } else {
+            anchor.width() as f32
+        };
         let rect = place_anchored(
             Anchor::Element(Rect::new(
                 Point::new(anchor.x() as f32, anchor.y() as f32),
-                Size::new(anchor.width() as f32, anchor.height() as f32),
+                Size::new(anchor_width, anchor.height() as f32),
             )),
-            Size::new(content.width() as f32, content.height() as f32),
+            content_size,
             side,
             4.0,
             viewport,
@@ -207,7 +323,10 @@ struct Projection {
     root: HtmlElement,
     trigger: HtmlElement,
     popup: Popup,
+    align_left: bool,
+    context: Option<ContextPresentation>,
     submenus: BTreeMap<usize, Popup>,
+    submenu_radio_values: BTreeMap<usize, usize>,
 }
 impl Projection {
     fn update(projection: &RefCell<Self>, action: impl FnOnce(&mut Self) -> Result<(), JsValue>) {
@@ -234,6 +353,13 @@ impl Projection {
         Ok(())
     }
 
+    fn root_row(&self, index: usize) -> Result<&HtmlElement, JsValue> {
+        self.popup
+            .rows
+            .get(index)
+            .ok_or_else(|| JsValue::from_str("dropdown item index out of bounds"))
+    }
+
     fn is_top(&self) -> bool {
         self.alive.get()
             && self.model.is_open()
@@ -249,10 +375,37 @@ impl Projection {
             window.inner_width()?.as_f64().unwrap_or(0.0) as f32,
             window.inner_height()?.as_f64().unwrap_or(0.0) as f32,
         );
-        let rect = self.popup.place(&self.trigger, Side::Bottom, viewport)?;
+        let rtl = self.context.as_ref().is_some_and(|context| context.rtl);
+        let rect = if let Some(context) = &self.context {
+            let point = context.point.unwrap_or_else(|| {
+                let anchor = self.trigger.get_bounding_client_rect();
+                Point::new(
+                    anchor.x() as f32 + anchor.width() as f32 / 2.0,
+                    anchor.y() as f32 + anchor.height() as f32 / 2.0,
+                )
+            });
+            self.popup
+                .place_context(point, context.side, context.rtl, viewport)?
+        } else {
+            self.popup
+                .place(&self.trigger, Side::Bottom, viewport, self.align_left)?
+        };
         self.layer.stack.borrow_mut().set_top_rect(rect);
         if let Some(owner) = self.model.active_submenu() {
-            self.submenus[&owner].place(&self.popup.rows[owner], Side::Right, viewport)?;
+            if self.context.is_some() {
+                self.submenus[&owner].place_context_submenu(
+                    &self.popup.rows[owner],
+                    viewport,
+                    rtl,
+                )?;
+            } else {
+                self.submenus[&owner].place(
+                    &self.popup.rows[owner],
+                    Side::Right,
+                    viewport,
+                    false,
+                )?;
+            }
         }
         Ok(())
     }
@@ -261,6 +414,9 @@ impl Projection {
             .set_attribute("aria-expanded", &self.model.is_open().to_string())?;
         self.popup
             .sync(self.model.is_open(), self.model.selected_index())?;
+        if let Some(context) = &self.context {
+            self.popup.sync_context(&context.entries)?;
+        }
         for (&owner, popup) in &self.submenus {
             let open = self.model.active_submenu() == Some(owner);
             self.popup.rows[owner].set_attribute("aria-expanded", &open.to_string())?;
@@ -269,6 +425,22 @@ impl Projection {
                 .submenu(owner)
                 .and_then(|menu| menu.selected_index());
             popup.sync(open, selected)?;
+            if let Some(entry) = self
+                .context
+                .as_ref()
+                .and_then(|context| context.entries.get(owner))
+            {
+                popup.sync_context(&entry.children)?;
+            }
+            if let Some(&value) = self.submenu_radio_values.get(&owner) {
+                for (index, row) in popup.rows.iter().enumerate() {
+                    row.set_attribute("role", "menuitemradio")?;
+                    row.set_attribute(
+                        "aria-checked",
+                        if index == value { "true" } else { "false" },
+                    )?;
+                }
+            }
         }
         Ok(())
     }
@@ -386,6 +558,9 @@ impl Projection {
     }
     fn close(&mut self, return_focus: bool) -> Result<(), JsValue> {
         self.layer.stack.borrow_mut().remove(self.node);
+        if let Some(context) = &mut self.context {
+            context_menu::reset_context_checks(&mut context.entries);
+        }
         self.model.close();
         self.model.blur();
         self.sync()?;
@@ -403,7 +578,44 @@ impl Projection {
             // Confirmation invokes user code, which may destroy or activate
             // another mount sharing this stack. Hold no stack borrow across
             // it, and remove only our entry afterward (a new top may exist).
-            self.model.confirm();
+            if let Some((value, selected)) = child.and_then(|owner| {
+                let selected = self.model.submenu(owner)?.selected_index()?;
+                self.submenu_radio_values
+                    .get_mut(&owner)
+                    .map(|value| (value, selected))
+            }) {
+                *value = selected;
+            }
+            let retained = self.context.as_mut().is_some_and(|context| {
+                let (entries, selection) = if let Some(owner) = child {
+                    (
+                        &mut context.entries[owner].children,
+                        self.model
+                            .submenu(owner)
+                            .and_then(|menu| menu.selected_index()),
+                    )
+                } else {
+                    (&mut context.entries, self.model.selected_index())
+                };
+                selection.is_some_and(|index| context_menu::select_context_entry(entries, index))
+            });
+            let command = if let Some(owner) = child {
+                self.model
+                    .submenu(owner)
+                    .and_then(|menu| menu.selected_item())
+                    .filter(|item| !item.is_disabled())
+                    .map(|_| owner)
+            } else {
+                self.model.selected_index().filter(|&index| {
+                    !self.model.is_item_disabled(index) && self.model.submenu(index).is_none()
+                })
+            };
+            if !retained {
+                self.model.confirm();
+            }
+            if let (Some(index), Some(context)) = (command, &self.context) {
+                (context.on_select)(index);
+            }
             let refocus = if self.model.is_open() {
                 false
             } else {
@@ -424,7 +636,16 @@ impl Projection {
             };
             (true, refocus)
         } else if matches!(key, Key::Left | Key::Right) || (key == Key::Escape && child.is_some()) {
-            if let Some(key) = key.as_str() {
+            let direction = if self.context.as_ref().is_some_and(|context| context.rtl) {
+                match key {
+                    Key::Left => Key::Right,
+                    Key::Right => Key::Left,
+                    _ => key,
+                }
+            } else {
+                key
+            };
+            if let Some(key) = direction.as_str() {
                 self.model.handle_key_down(key);
             }
             (self.model.active_submenu() != child, false)
@@ -441,6 +662,9 @@ impl Projection {
             return Ok(());
         }
         if !self.model.is_open() {
+            if let Some(context) = &mut self.context {
+                context_menu::reset_context_checks(&mut context.entries);
+            }
             self.model.blur();
         }
         self.sync()?;
@@ -499,6 +723,12 @@ impl Projection {
         if name == "click" {
             self.key(Key::Enter, event)
         } else {
+            if self.context.is_some() && owner.is_none() && self.model.submenu(index).is_some() {
+                self.model.handle_key_down("ArrowRight");
+                self.sync()?;
+                self.place()?;
+                return self.focus_menu();
+            }
             self.sync()?;
             self.focus_menu()
         }
@@ -513,6 +743,16 @@ impl Drop for Projection {
     }
 }
 
+/// Visual treatment of a dropdown action. Selection and command behavior
+/// come from the supplied headless model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DropdownItemVariant {
+    #[default]
+    Default,
+    Destructive,
+}
+
 /// A fixed action menu backed by the supplied headless model. Mount `element()`
 /// and retain this owner. Drop detaches it, removes its overlay and listeners.
 /// Labels are plain text. Disabled rows cannot be highlighted or activated.
@@ -524,13 +764,71 @@ pub struct WebDropdown {
     projection: Rc<RefCell<Projection>>,
     alive: Rc<Cell<bool>>,
     listeners: Vec<Listener>,
+    long_press: Option<crate::long_press::LongPress>,
 }
 impl WebDropdown {
-    pub fn new(
+    pub fn new(layer: &WebDropdownLayer, label: &str, model: Dropdown) -> Result<Self, JsValue> {
+        let trigger: HtmlElement = layer.0.document.create_element("button")?.dyn_into()?;
+        trigger.set_text_content(Some(label));
+        Self::with_trigger(layer, trigger, model)
+    }
+
+    /// Use a styled native button as the menu trigger. The button moves into
+    /// `element()`, which owns its position in the mounted document. Mount
+    /// that wrapper directly in a ButtonGroup to join the trigger's edges
+    /// to its neighboring buttons using the default component stylesheet.
+    pub fn with_trigger(
         layer: &WebDropdownLayer,
-        label: &str,
-        mut model: Dropdown,
+        trigger: HtmlElement,
+        model: Dropdown,
     ) -> Result<Self, JsValue> {
+        Self::with_presentation(layer, trigger, model, None)
+    }
+
+    pub(crate) fn for_context(
+        layer: &WebDropdownLayer,
+        trigger: HtmlElement,
+        props: &serde_json::Value,
+        rtl: bool,
+        on_select: impl Fn(usize) + 'static,
+    ) -> Result<Self, JsValue> {
+        let entries = context_menu::read_entries(&props["entries"]);
+        let model = context_menu::context_dropdown(&entries);
+        let context = ContextPresentation {
+            entries,
+            point: None,
+            side: context_menu::side_from_props(props),
+            rtl,
+            on_select: Rc::new(on_select),
+        };
+        let menu = Self::with_presentation(layer, trigger, model, Some(context))?;
+        if let Some(width) = props["popup_width"].as_u64() {
+            menu.set_panel_width(width as u32)?;
+        } else {
+            let p = menu.projection.borrow();
+            p.popup
+                .element
+                .style()
+                .set_property("--mikui-dropdown-min-width", "144px")?;
+            p.popup
+                .element
+                .style()
+                .set_property("width", "max-content")?;
+        }
+        Ok(menu)
+    }
+
+    fn with_presentation(
+        layer: &WebDropdownLayer,
+        trigger: HtmlElement,
+        mut model: Dropdown,
+        context: Option<ContextPresentation>,
+    ) -> Result<Self, JsValue> {
+        if !trigger.tag_name().eq_ignore_ascii_case("button") {
+            return Err(JsValue::from_str(
+                "dropdown trigger must be a native button",
+            ));
+        }
         model.close();
         model.blur();
         let document = &layer.0.document;
@@ -542,10 +840,17 @@ impl WebDropdown {
         let node = NodeId::from_raw(id, 0);
         let root: HtmlElement = document.create_element("div")?.dyn_into()?;
         root.set_class_name("mikui-dropdown");
-        let trigger: HtmlElement = document.create_element("button")?.dyn_into()?;
+        root.set_attribute("data-slot", "dropdown")?;
         trigger.set_attribute("type", "button")?;
-        trigger.set_id(&format!("mikui-dropdown-trigger-{id}"));
-        trigger.set_text_content(Some(label));
+        let slot = if context.is_some() {
+            "context-menu-trigger"
+        } else {
+            "dropdown-trigger"
+        };
+        trigger.set_attribute("data-slot", slot)?;
+        if trigger.id().is_empty() {
+            trigger.set_id(&format!("mikui-dropdown-trigger-{id}"));
+        }
         let popup = Popup::new(
             document,
             &format!("mikui-dropdown-menu-{id}"),
@@ -569,6 +874,22 @@ impl WebDropdown {
                 .insert_before(&submenu.element, row.next_sibling().as_ref())?;
             submenus.insert(index, submenu);
         }
+        if let Some(context) = &context {
+            let dir = if context.rtl { "rtl" } else { "ltr" };
+            root.set_attribute("dir", dir)?;
+            root.set_attribute("data-slot", "context-menu")?;
+            popup.configure_context(document, &context.entries)?;
+            for (&owner, submenu) in &submenus {
+                let item = &context.entries[owner];
+                submenu.configure_context(document, &item.children)?;
+                if let Some(width) = item.submenu_width {
+                    submenu
+                        .element
+                        .style()
+                        .set_property("width", &format!("{width}px"))?;
+                }
+            }
+        }
         root.append_child(&trigger)?;
         root.append_child(&popup.element)?;
         let alive = Rc::new(Cell::new(true));
@@ -581,7 +902,10 @@ impl WebDropdown {
             root,
             trigger,
             popup,
+            align_left: false,
+            context,
             submenus,
+            submenu_radio_values: BTreeMap::new(),
         }));
         layer
             .0
@@ -592,20 +916,78 @@ impl WebDropdown {
             projection,
             alive,
             listeners: Vec::new(),
+            long_press: None,
         };
+        if owner.projection.borrow().context.is_some() {
+            let trigger = owner.projection.borrow().trigger.clone();
+            let weak = Rc::downgrade(&owner.projection);
+            let allowed = trigger.clone();
+            owner.long_press = Some(crate::long_press::LongPress::new(
+                trigger.into(),
+                move |_, _| allowed.is_connected() && !allowed.has_attribute("disabled"),
+                move |x, y, _| {
+                    if let Some(projection) = weak.upgrade() {
+                        Projection::update(&projection, |p| {
+                            if let Some(context) = &mut p.context {
+                                context.point = Some(Point::new(x as f32, y as f32));
+                            }
+                            p.open(false)
+                        });
+                    }
+                },
+            )?);
+        }
         owner.projection.borrow().sync()?;
         let trigger: EventTarget = owner.projection.borrow().trigger.clone().into();
-        owner.listen(trigger.clone(), "click", |p, _| {
+        owner.listen(trigger.clone(), "click", |p, event| {
+            if p.context.is_some()
+                && event
+                    .dyn_ref::<web_sys::MouseEvent>()
+                    .is_some_and(|event| event.detail() > 0)
+            {
+                return Ok(());
+            }
+            if let Some(context) = &mut p.context {
+                context.point = None;
+            }
             if p.model.is_open() {
                 p.close(true)
             } else {
                 p.open(false)
             }
         })?;
+        owner.listen(trigger.clone(), "contextmenu", |p, event| {
+            let Some(context) = &mut p.context else {
+                return Ok(());
+            };
+            if p.trigger.has_attribute("disabled") {
+                return Ok(());
+            }
+            let Some(pointer) = event.dyn_ref::<web_sys::MouseEvent>() else {
+                return Ok(());
+            };
+            event.prevent_default();
+            context.point = Some(Point::new(
+                pointer.client_x() as f32,
+                pointer.client_y() as f32,
+            ));
+            p.open(false)
+        })?;
         owner.listen(trigger, "keydown", |p, event| {
             let Some(k) = event.dyn_ref::<KeyboardEvent>() else {
                 return Ok(());
             };
+            if p.context.is_some()
+                && !p.trigger.has_attribute("disabled")
+                && (k.key() == "ContextMenu" || (k.shift_key() && k.key() == "F10"))
+            {
+                event.prevent_default();
+                event.stop_propagation();
+                if let Some(context) = &mut p.context {
+                    context.point = None;
+                }
+                return p.open(false);
+            }
             if k.alt_key() || k.ctrl_key() || k.meta_key() {
                 return Ok(());
             }
@@ -701,6 +1083,93 @@ impl WebDropdown {
         self.listeners.push((target, name, callback, false));
         Ok(())
     }
+    /// Set the preferred main popup width in CSS pixels.
+    pub fn set_panel_width(&self, width: u32) -> Result<(), JsValue> {
+        let p = self.projection.borrow();
+        let style = p.popup.element.style();
+        style.set_property("--mikui-dropdown-min-width", &format!("{width}px"))?;
+        style.set_property("width", &format!("{width}px"))?;
+        p.place()
+    }
+
+    /// Align the main popup with the left edge of its trigger.
+    pub fn align_left(&self) -> Result<(), JsValue> {
+        let mut p = self.projection.borrow_mut();
+        p.align_left = true;
+        p.place()
+    }
+
+    /// Prepend a decorative vector icon to a root action without changing
+    /// its label or keyboard position.
+    pub fn set_item_icon(
+        &self,
+        index: usize,
+        size: u32,
+        icon: &mikui_vector::Document,
+    ) -> Result<(), JsValue> {
+        let projection = self.projection.borrow();
+        let row = projection.root_row(index)?;
+        let svg = crate::render::icon::build_svg(&projection.layer.document, size, icon)?;
+        svg.set_attribute("data-dropdown-icon", "")?;
+        if let Some(previous) = row.query_selector("[data-dropdown-icon]")? {
+            row.replace_child(&svg, &previous)?;
+        } else {
+            row.insert_before(&svg, row.first_child().as_ref())?;
+        }
+        Ok(())
+    }
+
+    /// Set how a root action is presented. A destructive action retains its
+    /// menu item role and participates in the usual pointer and key routing.
+    pub fn set_item_variant(
+        &self,
+        index: usize,
+        variant: DropdownItemVariant,
+    ) -> Result<(), JsValue> {
+        let projection = self.projection.borrow();
+        let row = projection.root_row(index)?;
+        match variant {
+            DropdownItemVariant::Default => row.remove_attribute("data-variant"),
+            DropdownItemVariant::Destructive => row.set_attribute("data-variant", "destructive"),
+        }
+    }
+
+    /// Separate root rows visually and semantically. The divider does not
+    /// participate in focus navigation or the model's action indexes.
+    pub fn insert_separator_before(&self, index: usize) -> Result<(), JsValue> {
+        let projection = self.projection.borrow();
+        let row = projection.root_row(index)?;
+        if row
+            .previous_element_sibling()
+            .is_some_and(|sibling| sibling.get_attribute("role").as_deref() == Some("separator"))
+        {
+            return Ok(());
+        }
+        let separator = projection.layer.document.create_element("div")?;
+        separator.set_attribute("role", "separator")?;
+        separator.set_attribute("data-slot", "dropdown-separator")?;
+        projection
+            .popup
+            .element
+            .insert_before(&separator, Some(row.as_ref()))?;
+        Ok(())
+    }
+
+    /// Expose a submenu as a single-choice list, with `value` initially
+    /// checked. Confirming an item updates its checked state before closing.
+    pub fn set_submenu_radio_value(&self, owner: usize, value: usize) -> Result<(), JsValue> {
+        let mut projection = self.projection.borrow_mut();
+        if !projection
+            .submenus
+            .get(&owner)
+            .is_some_and(|popup| value < popup.rows.len())
+        {
+            return Err(JsValue::from_str("dropdown radio item index out of bounds"));
+        }
+        projection.submenu_radio_values.insert(owner, value);
+        projection.sync()
+    }
+
     pub fn element(&self) -> HtmlElement {
         self.projection.borrow().root.clone()
     }

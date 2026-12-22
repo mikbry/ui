@@ -46,18 +46,30 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
+mod avatar;
+mod calendar;
 mod chart;
 mod combobox;
+mod composed_disclosure;
 mod context_menu;
 mod conversation;
+mod dialog;
+pub(crate) mod element_presentation;
+pub(crate) mod file_input;
 mod hover_card;
-mod icon;
-mod item;
+pub(crate) mod icon;
+mod live_view;
 mod menubar;
+mod overlay;
 mod popover;
 mod popup;
 mod progress;
+mod recipe;
+mod rich_context_menu;
+mod scroll_projection;
 mod toggle_group;
+mod view_geometry;
+mod view_input;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -204,7 +216,16 @@ pub fn render_tree(
     wrapper_class: &str,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    windowed::render_scope(|| render_tree_inner(tree, document, registry, wrapper_class, owner))
+    windowed::render_scope(|| {
+        overlay::capture(tree, owner, || {
+            render_tree_inner(tree, document, registry, wrapper_class, owner)
+        })
+    })
+}
+
+/// Synchronize a retained Calendar after a companion input updates its date.
+pub fn refresh_retained_calendar(root: &Element, tree: &AppTree) -> Result<(), JsValue> {
+    calendar::update(root, tree)
 }
 
 fn render_tree_inner(
@@ -331,7 +352,8 @@ pub(crate) fn sync_field_messages(field: &Element, invalid: bool) -> Result<(), 
     } else {
         field.remove_attribute("data-invalid")?;
     }
-    let Some(input) = field.query_selector("[data-slot=field-control]")? else {
+    let Some(input) = field.query_selector("[data-slot=field-control],[data-field-control]")?
+    else {
         return Ok(());
     };
     if invalid {
@@ -391,9 +413,14 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
     let Some(editor) = group.query_selector(":scope > div > :is(input, textarea)")? else {
         return Ok(());
     };
+    if editor.get_attribute("data-slot").as_deref() == Some("field-control") {
+        editor.set_attribute("data-field-control", "")?;
+    }
     editor.set_attribute("data-slot", "input-group-control")?;
     let editor = editor.dyn_into::<web_sys::HtmlElement>()?;
-    let addons = group.query_selector_all(":scope > p, :scope > div > p")?;
+    let addons = group.query_selector_all(
+        ":scope > p, :scope > div > :is(p, .input-group-addon-icon, kbd, [role=status])",
+    )?;
     for i in 0..addons.length() {
         let Some(addon) = addons.get(i) else { continue };
         let addon = addon.dyn_into::<Element>()?;
@@ -407,15 +434,51 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
             (false, true) => "block-start",
             (false, false) => "block-end",
         };
-        addon.set_attribute("data-slot", "input-group-addon")?;
+        // Preserve the inner part when the add-on is itself a named element.
+        if addon.has_attribute("data-slot") {
+            addon.set_attribute("data-input-group-addon", "")?;
+        } else {
+            addon.set_attribute("data-slot", "input-group-addon")?;
+        }
         addon.set_attribute("data-align", align)?;
-        let down = Closure::wrap(
-            Box::new(|event: web_sys::Event| event.prevent_default()) as Box<dyn Fn(_)>
-        );
+        // Status messages can contain independent controls, including
+        // controls added after mount. Only passive clicks label the editor.
+        fn passive(event: &web_sys::Event) -> bool {
+            let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+                return false;
+            };
+            let Some(label) = event
+                .current_target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+            else {
+                return false;
+            };
+            // Static text also gets tabindex=-1 from the generic ARIA pass.
+            let interactive = "button, input, textarea, select, a[href], label, summary, [tabindex]:not([tabindex='-1']), [role=button], [role=link]";
+            // Only HTML elements expose the effective inherited editing state.
+            // Skip SVG and other foreign elements even if they carry attributes.
+            let html = std::iter::successors(Some(target.clone()), |node| node.parent_element())
+                .find_map(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+            if html.is_some_and(|element| element.is_content_editable()) {
+                return false;
+            }
+            match target.closest(interactive) {
+                Ok(Some(control)) => !label.contains(Some(&control)),
+                Ok(None) => true,
+                Err(_) => false,
+            }
+        }
+        let down = Closure::wrap(Box::new(|event: web_sys::Event| {
+            if passive(&event) {
+                event.prevent_default();
+            }
+        }) as Box<dyn Fn(_)>);
         windowed::listen_for_element(&addon, &addon, "mousedown", false, down)?;
         let target = editor.clone();
-        let click = Closure::wrap(Box::new(move |_: web_sys::Event| {
-            let _ = target.focus();
+        let click = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            if passive(&event) {
+                let _ = target.focus();
+            }
         }) as Box<dyn Fn(_)>);
         windowed::listen_for_element(&addon, &addon, "click", false, click)?;
     }
@@ -433,20 +496,139 @@ fn render_node(
     let node = tree
         .get(id)
         .ok_or_else(|| JsValue::from_str("stale NodeId encountered during render"))?;
+    use mikui_core::components::view_input::InlineElement;
+    let inline_tag = || {
+        tree.presentation::<InlineElement>(id)
+            .map(|kind| match kind {
+                InlineElement::Keyboard => "kbd",
+                InlineElement::Span => "span",
+            })
+    };
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
+        NodeKind::View(_) if avatar::is_avatar(node) => avatar::render(tree, node, document)?,
         NodeKind::View(props) => {
+            use mikui_core::components::view::Structure;
+            let structure = tree.presentation::<Structure>(id).map(|kind| match kind {
+                Structure::Navigation => "nav",
+                Structure::OrderedList => "ol",
+                Structure::ListItem => "li",
+                Structure::Span => "span",
+            });
+            let form_role = mikui_core::headless::form::role(tree, id);
+            use mikui_core::headless::button::PressAction;
+            let button = tree.binding::<PressAction>(id);
+            let link = tree.binding::<mikui_core::headless::link::Link>(id);
             let tag = match tree.field_slot(node.id) {
+                _ if button.is_some() => "button",
+                _ if link.is_some() => "a",
+                _ if matches!(form_role, Some(mikui_core::headless::form::Role::Scope(_))) => {
+                    "form"
+                }
+                _ if mikui_core::components::overlay::is_panel(tree, id) => "dialog",
                 Some(FieldSlot::Set { .. }) => "fieldset",
+                Some(FieldSlot::Field { .. })
+                    if class_has_token(node.class.raw(), "field-option") =>
+                {
+                    "label"
+                }
                 Some(FieldSlot::ErrorList) => "ul",
-                _ => "div",
+                _ => inline_tag().or(structure).unwrap_or("div"),
             };
             let el = document.create_element(tag)?;
+            if button.is_some() {
+                el.set_attribute("type", "button")?;
+                el.set_attribute("data-mikui-press", "")?;
+                if let Some(action) = PressAction::enabled(tree, id) {
+                    let owner = Rc::clone(owner);
+                    let onclick = Closure::wrap(Box::new(move |_: web_sys::Event| {
+                        if owner
+                            .try_borrow()
+                            .is_ok_and(|tree| PressAction::enabled(&tree, id) == Some(action))
+                        {
+                            fire_action(&owner, action.index(), action.generation());
+                        }
+                    }) as Box<dyn Fn(_)>);
+                    el.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
+                    windowed::keep_event_listener(&el, "click", onclick);
+                } else {
+                    el.set_attribute("disabled", "")?;
+                }
+            }
+            if let Some(link) = link {
+                let anchor = el
+                    .dyn_ref::<web_sys::HtmlAnchorElement>()
+                    .expect("created anchor");
+                anchor.set_attribute("aria-label", &link.name)?;
+                if tree.inherits_disabled(id) {
+                    anchor.set_attribute("aria-disabled", "true")?;
+                } else {
+                    set_safe_href(anchor, &link.href)?;
+                }
+                if link.new_tab {
+                    anchor.set_target("_blank");
+                    anchor.set_rel("noopener noreferrer");
+                }
+            }
+            if let Some(mikui_core::headless::form::Role::Scope(action)) = form_role {
+                let owner = Rc::clone(owner);
+                let submit = Closure::wrap(Box::new(move |event: web_sys::Event| {
+                    event.prevent_default();
+                    if event.target() != event.current_target() {
+                        return;
+                    }
+                    if let Some(action) = action {
+                        let current = owner.try_borrow().is_ok_and(|tree| {
+                            mikui_core::headless::form::role(&tree, id)
+                                == Some(mikui_core::headless::form::Role::Scope(Some(action)))
+                        });
+                        // Submission can synchronously patch or remove this form.
+                        if current {
+                            fire_action(&owner, action.index(), action.generation());
+                        }
+                    }
+                }) as Box<dyn Fn(_)>);
+                windowed::listen_for_element(&el, &el, "submit", false, submit)?;
+            }
+            if let Some(expanded) = tree.presentation::<mikui_style::element::ExpandedFill>(id) {
+                el.set_attribute("data-mikui-expanded-fill", "")?;
+                table_element_style(&el)?.set_property(
+                    "--mikui-expanded-fill",
+                    &element_presentation::paint(expanded.0),
+                )?;
+            }
+            if let Some(hover) = tree.presentation::<mikui_style::element::HoverFill>(id) {
+                el.set_attribute("data-mikui-hover-fill", "")?;
+                table_element_style(&el)?
+                    .set_property("--mikui-hover-fill", &element_presentation::paint(hover.0))?;
+            }
+            if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
+                element_presentation::surface(&el, surface)?;
+            }
+            if let Some(hover) = tree.presentation::<mikui_style::element::HoverForeground>(id) {
+                el.set_attribute("data-mikui-hover-foreground", "")?;
+                table_element_style(&el)?
+                    .set_property("--mikui-hover-color", &element_presentation::paint(hover.0))?;
+            }
+            element_presentation::foreground(tree, id, &el)?;
+            if let Some(radius) = tree.presentation::<mikui_style::element::CornerRadius>(id) {
+                table_element_style(&el)?
+                    .set_property("border-radius", &format!("{}px", radius.0))?;
+            }
+            if let Some(border) = tree.presentation::<mikui_style::element::DashedBorder>(id) {
+                element_presentation::dashed_border(&el, border)?;
+            }
             if let Some(direction) = tree.local_direction(id) {
                 el.set_attribute("dir", direction.as_str())?;
             }
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
+            }
+            if tree
+                .presentation::<mikui_style::avatar::GroupRecipe>(id)
+                .is_some()
+            {
+                el.class_list().remove_1("-space-x-2")?;
             }
             if props.button_group.is_some() {
                 el.set_attribute("data-slot", "button-group")?;
@@ -459,6 +641,19 @@ fn render_node(
                     },
                 )?;
             }
+            let accordion = tree.presentation::<mikui_style::accordion::AccordionRecipe>(id);
+            if let Some(recipe) = accordion {
+                let style = table_element_style(&el)?;
+                for (property, value) in [
+                    ("--accordion-border", recipe.border),
+                    ("--accordion-inset", recipe.inset),
+                    ("--accordion-padding", recipe.padding),
+                    ("--accordion-font", recipe.font_size),
+                    ("--accordion-line", recipe.line_height),
+                ] {
+                    style.set_property(property, &format!("{value}px"))?;
+                }
+            }
             // Review (#672 round 4): `aria-controls` linking a disclosure
             // trigger (`Collapsible`/`AccordionItem`) to its own content
             // `View`. Must happen here, in the parent's own children loop
@@ -469,6 +664,7 @@ fn render_node(
             // own fixed-adjacency shape) never see each other's DOM
             // element until a shared parent, here, has both in hand.
             let mut pending_disclosure_trigger: Option<Element> = None;
+            let mut pending_accordion_item: Option<Element> = None;
             let mut manages_next_sibling = false;
             let mut manages_command_rows = false;
             for child_id in &node.children {
@@ -505,13 +701,30 @@ fn render_node(
                     };
                     child.set_attribute("id", &content_dom_id)?;
                     trigger_element.set_attribute("aria-controls", &content_dom_id)?;
+                    if let Some(item) = pending_accordion_item.take() {
+                        let trigger_dom_id = format!("{content_dom_id}-trigger");
+                        trigger_element.set_id(&trigger_dom_id);
+                        child.set_attribute("data-slot", "accordion-content")?;
+                        child.set_attribute("role", "region")?;
+                        child.set_attribute("aria-labelledby", &trigger_dom_id)?;
+                        item.append_child(&child)?;
+                        continue;
+                    }
                 }
                 if custom_type == "disclosure_trigger"
                     || (custom_type == "context_menu_trigger" && !child.id().is_empty())
                 {
                     pending_disclosure_trigger = Some(child.clone());
                 }
-                el.append_child(&child)?;
+                if accordion.is_some()
+                    && child.get_attribute("data-slot").as_deref() == Some("accordion-trigger")
+                {
+                    let item = accordion_item_element(document, &child)?;
+                    el.append_child(&item)?;
+                    pending_accordion_item = Some(item);
+                } else {
+                    el.append_child(&child)?;
+                }
             }
             // #581 review round 6: a no-op for every `View` except the
             // one wrapping a `"tabs"` bar plus its panels — see
@@ -519,12 +732,44 @@ fn render_node(
             // here, as a separate pass over the now-fully-built `el`,
             // rather than inside `render_tabs` itself.
             wire_tabs_panel_aria(&el);
+            dialog::wire(document, tree, owner, node, &el)?;
+            scroll_projection::wire(&el, tree, owner, id)?;
+            view_input::wire(&el, tree, owner, id)?;
             if let Some(parts) = node
                 .children
                 .first()
                 .and_then(|&id| mikui_core::components::popover::Parts::for_trigger(tree, id))
             {
                 popover::wire(document, &el, parts)?;
+            }
+            if let Some((_, tooltip_id, props)) =
+                mikui_core::components::tooltip::automatic(tree, id)
+            {
+                if let (Some(anchor), Some(bubble)) =
+                    (el.first_element_child(), el.last_element_child())
+                {
+                    let mut props = props.clone();
+                    if props["content_width"].is_null() {
+                        let content = mikui_core::components::tooltip::content(&props);
+                        props["content_width"] =
+                            serde_json::json!((content.chars().count() * 7 + 24).min(320));
+                    }
+                    if props["content_height"].is_null() {
+                        props["content_height"] = serde_json::json!(28);
+                    }
+                    bubble.set_class_name("mikui-tooltip mikui-tooltip-automatic");
+                    windowed::keep_listener(crate::tooltip::TooltipBinding::new(
+                        anchor,
+                        bubble,
+                        props,
+                        mikui_core::headless::TooltipState::with_delays(
+                            std::time::Duration::from_millis(100),
+                            std::time::Duration::ZERO,
+                        ),
+                        Rc::new(RefCell::new(mikui_core::overlay::OverlayStack::default())),
+                        tooltip_id,
+                    )?);
+                }
             }
             if let Some(ratio) = props.aspect_ratio {
                 el.set_attribute("data-radix-aspect-ratio-wrapper", "")?;
@@ -548,7 +793,9 @@ fn render_node(
             el
         }
         NodeKind::Text(t) => {
+            let pre = tree.presentation::<mikui_style::element::PreformattedText>(id);
             let tag = match tree.field_slot(node.id) {
+                _ if pre.is_some() => "pre",
                 Some(FieldSlot::Legend { .. }) => "legend",
                 Some(FieldSlot::Title) => "div",
                 Some(FieldSlot::Label) if t.for_id.is_none() => "span",
@@ -557,7 +804,13 @@ fn render_node(
                 {
                     "li"
                 }
-                _ if node.class.raw().starts_with("mikui-item-title ") => "div",
+                _ if tree
+                    .presentation::<mikui_core::components::view_input::BlockText>(id)
+                    .is_some() =>
+                {
+                    "div"
+                }
+                _ if inline_tag().is_some() => inline_tag().unwrap(),
                 _ => match t.variant {
                     TextVariant::Heading1 => "h1",
                     TextVariant::Heading2 => "h2",
@@ -572,10 +825,46 @@ fn render_node(
             if let Some(class) = plain_class_attribute(node.class.raw()) {
                 el.set_attribute("class", class)?;
             }
+            if let Some(line) = tree.presentation::<mikui_style::element::Underline>(id) {
+                let css = table_element_style(&el)?;
+                css.set_property("text-decoration-line", "underline")?;
+                css.set_property("text-underline-offset", &format!("{}px", line.0))?;
+            }
+            if tree
+                .presentation::<mikui_style::element::Shimmer>(id)
+                .is_some()
+            {
+                el.set_attribute("data-mikui-shimmer", "")?;
+            }
+            if let Some(lines) = tree.presentation::<mikui_style::element::LineClamp>(id) {
+                let css = table_element_style(&el)?;
+                css.set_property("display", "-webkit-box")?;
+                css.set_property("-webkit-box-orient", "vertical")?;
+                css.set_property("-webkit-line-clamp", &lines.0.to_string())?;
+                css.set_property("overflow", "hidden")?;
+            }
+            if let Some(paragraph) = tree.presentation::<mikui_style::element::Paragraph>(id) {
+                let css = table_element_style(&el)?;
+                css.set_property("line-height", &paragraph.line_height_em.to_string())?;
+                if t.content.contains('\n') {
+                    css.set_property("white-space", "pre-wrap")?;
+                }
+                if paragraph.balance {
+                    css.set_property("text-wrap", "balance")?;
+                }
+            }
             if let Some(for_id) = &t.for_id {
                 el.set_attribute("for", for_id)?;
             }
-            if let Some(text) = tree.rich_text(id) {
+            if let Some(text) = pre {
+                element_presentation::render_text(
+                    document,
+                    &el,
+                    id,
+                    Rc::as_ptr(owner) as usize,
+                    text,
+                )?;
+            } else if let Some(text) = tree.rich_text(id) {
                 render_inline_text(document, &el, text)?;
             } else {
                 el.set_text_content(Some(&t.content));
@@ -599,6 +888,26 @@ fn render_node(
                 format!("card {}", node.class.raw())
             };
             el.set_class_name(&class);
+            if let Some(spacing) = tree.presentation::<mikui_style::element::SectionSpacing>(id) {
+                let style = table_element_style(&el)?;
+                style.set_property("--mikui-card-spacing", &format!("{}px", spacing.0))?;
+                style.set_property("gap", "var(--mikui-card-spacing)")?;
+                el.set_attribute(
+                    "data-card-node",
+                    &format!("{}-{}", id.index(), id.generation()),
+                )?;
+                if let Some(direction) = tree.local_direction(id) {
+                    el.set_attribute(
+                        "dir",
+                        if direction == mikui_runtime::Direction::Rtl {
+                            "rtl"
+                        } else {
+                            "ltr"
+                        },
+                    )?;
+                }
+            }
+
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
@@ -714,6 +1023,9 @@ fn render_node(
                 format!("table-row {}", node.class.raw())
             };
             el.set_class_name(&class);
+            if mikui_core::components::checkbox::table_row_selected(tree, id) {
+                el.set_attribute("data-state", "selected")?;
+            }
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner, tables)?;
                 el.append_child(&child)?;
@@ -756,10 +1068,48 @@ fn render_node(
             }
             el
         }
-        NodeKind::Button(b) => render_button(tree, node, b, document, owner)?,
+        NodeKind::Button(b) => {
+            let button = render_button(tree, node, b, document, owner)?;
+            if let Some(avatar) = node
+                .children
+                .first()
+                .and_then(|&id| tree.get(id))
+                .filter(|node| avatar::is_avatar(node))
+            {
+                let content = avatar::render(tree, avatar, document)?;
+                content.set_attribute("aria-hidden", "true")?;
+                if let Some(html) = button.dyn_ref::<web_sys::HtmlElement>() {
+                    let side = avatar.resolved.width.unwrap_or(8) * 4;
+                    html.style()
+                        .set_property("--mikui-button-avatar-size", &format!("{side}px"))?;
+                }
+                button.append_child(&content)?;
+            }
+            if let Some(end) =
+                tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id)
+            {
+                let content = render_node(tree, end.child, document, registry, owner, tables)?;
+                // Keep the action name stable while exposing the passive hint.
+                if let Some(name) = tree
+                    .presentation::<mikui_runtime::AccessSemantics>(end.child)
+                    .and_then(|semantics| semantics.name.clone())
+                    .or_else(|| content.text_content())
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    button.set_attribute("aria-description", &name)?;
+                }
+                content.set_attribute("aria-hidden", "true")?;
+                content.set_attribute("data-icon", "inline-end")?;
+                let style = button.unchecked_ref::<web_sys::HtmlElement>().style();
+                style.set_property("--button-pad-end", &format!("{}px", end.padding))?;
+                style.remove_property("--button-width")?;
+                button.append_child(&content)?;
+            }
+            button
+        }
         NodeKind::TextField(f) => render_text_field(tree, node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
-        NodeKind::Icon(icon) => icon::render_icon(node, icon, document)?,
+        NodeKind::Icon(icon) => icon::render_icon(tree, node, icon, document)?,
         NodeKind::Custom { type_name, .. }
             if type_name == crate::toast::ToastViewport::TYPE_NAME =>
         {
@@ -785,13 +1135,19 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "badge" => {
             render_badge(node, props, document)?
         }
-        // `"alert"`/`"skeleton"`/`"breadcrumb"` (#582) are non-interactive,
-        // same shape as `"badge"` above.
         NodeKind::Custom { type_name, props } if type_name == "alert" => {
-            render_alert(node, props, document)?
+            let alert = render_alert(node, props, document)?;
+            for &child in &node.children {
+                let content = render_node(tree, child, document, registry, owner, tables)?;
+                alert.append_child(&content)?;
+            }
+            alert
         }
         NodeKind::Custom { type_name, props } if type_name == "chart" => {
             chart::render(node, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "chart_tooltip" => {
+            chart::render_tooltip(document, props)?
         }
         NodeKind::Custom { type_name, props }
             if matches!(type_name.as_str(), "kbd" | "kbd_group") =>
@@ -864,6 +1220,17 @@ fn render_node(
         }
         // `"context_menu_trigger"` (#582) is special-cased for the same
         // `id`/`owner` reason `"command_query"` above is.
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER =>
+        {
+            rich_context_menu::render(
+                document,
+                props,
+                tree.direction(id) == mikui_runtime::Direction::Rtl,
+                owner,
+                id,
+            )?
+        }
         NodeKind::Custom { type_name, props } if type_name == "context_menu_trigger" => {
             render_context_menu_trigger(node, id, props, document, owner)?
         }
@@ -896,6 +1263,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "tabs" => {
             render_tabs(node, id, props, document, owner)?
         }
+        NodeKind::Custom { type_name, .. } if type_name == "calendar_state" => {
+            let element = document.create_element("div")?;
+            element.set_attribute("hidden", "")?;
+            element
+        }
         NodeKind::Custom { type_name, props } if type_name == "select" => {
             render_select(node, id, props, document, owner)?
         }
@@ -921,7 +1293,10 @@ fn render_node(
             menubar::render(document, node.class.raw(), id, props, owner)?
         }
         NodeKind::Custom { type_name, props } if type_name == "textarea" => {
-            render_textarea(node, id, props, document, owner)?
+            let autosize = tree
+                .presentation::<mikui_runtime::view_geometry::TextContentHeight>(id)
+                .is_some();
+            render_textarea(node, id, props, document, owner, autosize)?
         }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
@@ -973,6 +1348,14 @@ fn render_node(
     // whatever backend-specific class prefix an arm above composed onto
     // the element, e.g. `render_checkbox`'s `"checkbox {class}"`)
     // carries `"hidden"` as one of its tokens.
+    if let Some(inset) = tree.presentation::<mikui_style::element::SectionInset>(id) {
+        use mikui_style::element::SectionInset;
+        let property = match inset {
+            SectionInset::Inline => "padding-inline",
+            SectionInset::All => "padding",
+        };
+        table_element_style(&element)?.set_property(property, "var(--mikui-card-spacing, 1rem)")?;
+    }
     if class_has_token(node.class.raw(), "hidden") {
         element.set_attribute("hidden", "")?;
     }
@@ -984,6 +1367,11 @@ fn render_node(
     // real role/attributes the renderer already set. Built-in nodes use
     // the shared semantics, except Aspect Ratio's plain layout Views.
     let apply_generic_aria = match &node.kind {
+        NodeKind::Custom { type_name, .. }
+            if type_name == mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER =>
+        {
+            false
+        }
         // Native accessibility uses the static-text hint. The semantic kbd
         // already exposes its text and must not gain even tabindex="-1".
         NodeKind::Custom { type_name, .. } if matches!(type_name.as_str(), "kbd" | "kbd_group") => {
@@ -994,6 +1382,8 @@ fn render_node(
         // The icon sets its own `role`/`aria-label` or `aria-hidden`: the
         // generic pass would add `tabindex="-1"` to a purely visual node.
         NodeKind::Icon(_) => false,
+        // The native file chooser exposes its browser-defined role and name.
+        NodeKind::TextField(field) if field.kind == mikui_runtime::TextFieldKind::File => false,
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
         // Aspect Ratio's outer frame and inner content are plain layout
         // divs, like Radix's wrappers. Do not add a generic role (or
@@ -1017,9 +1407,44 @@ fn render_node(
             }
         }
     }
-    if !item::project(tree, node, &element)? && apply_generic_aria {
+    if apply_generic_aria
+        && tree
+            .presentation::<mikui_core::components::view_input::Passive>(id)
+            .is_none()
+    {
         apply_aria_attributes(tree, &element, node)?;
     }
+    if tree
+        .binding::<mikui_core::components::command::ListboxScope>(id)
+        .is_some()
+    {
+        thread_local! {
+            static NEXT_COMMAND: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        }
+        let prefix = NEXT_COMMAND.with(|next| {
+            let id = next.get() + 1;
+            next.set(id);
+            format!("mikui-command-{id}")
+        });
+        if let Some(list) = element.query_selector(":scope > [data-slot=command-list]")? {
+            list.set_id(&format!("{prefix}-list"));
+            let options = list.query_selector_all("[role=option]")?;
+            for index in 0..options.length() {
+                if let Some(option) = options
+                    .item(index)
+                    .and_then(|node| node.dyn_into::<Element>().ok())
+                {
+                    option.set_id(&format!("{prefix}-item-{index}"));
+                }
+            }
+            if let Some(input) = element.query_selector(":scope > [data-slot=command-input]")? {
+                input.set_attribute("aria-controls", &list.id())?;
+            }
+        }
+        element.remove_attribute("tabindex")?;
+    }
+    calendar::project(tree, node, &element, owner)?;
+    composed_disclosure::project(tree, node, &element)?;
     if let Some(slot) = tree.field_slot(node.id) {
         apply_field_part(&element, slot)?;
     }
@@ -1050,7 +1475,7 @@ fn render_node(
     // the same fixed-adjacency assumption [`content_id_of`]/
     // [`alert_dialog_buttons`] already rely on.
     if let Some(trigger_id) = alert_dialog_content_views_own_trigger(tree, node, id) {
-        apply_alert_dialog_content_aria(&element, trigger_id)?;
+        project_alert_dialog_content(tree, document, &element, trigger_id)?;
     }
     // Review (#672 round 4, same-class): a `ContextMenu`'s content has
     // real ArrowUp/ArrowDown/Enter keyboard navigation already (see
@@ -1092,7 +1517,9 @@ fn render_node(
         element.set_attribute("style", &style)?;
         ensure_transformable_box(document, &element, &node.transform)?;
     }
+    view_geometry::project(tree, id, &element)?;
     crate::live_update::record_node(owner, id, &element);
+    overlay::record(owner, id, &element);
     Ok(element)
 }
 
@@ -1387,7 +1814,7 @@ pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
     });
 }
 
-fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Document)> {
+pub(crate) fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Document)> {
     let mut view = document.default_view();
     std::iter::from_fn(move || {
         // frameElement is absent at the top level and across origin boundaries.
@@ -1396,6 +1823,226 @@ fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Docum
         view = document.default_view();
         Some((frame, document))
     })
+}
+
+/// Intersect the configured viewport with the window and its same-origin
+/// embedding clips. Return coordinates local to the requested origin.
+pub(crate) fn clipped_viewport(
+    current: Option<web_sys::Window>,
+    origin: (f64, f64),
+    size: (f64, f64),
+) -> mikui_core::geometry::Rect {
+    clipped_element_viewport(current, origin, size, None)
+}
+
+/// Root overflow is applied to the viewport. An HTML body can supply it
+/// when both root overflow axes are visible, unless containment prevents
+/// that propagation. These boxes must not clip again in page coordinates.
+fn overflow_propagates_to_viewport(
+    window: &web_sys::Window,
+    element: &Element,
+    style: &web_sys::CssStyleDeclaration,
+) -> bool {
+    let Some(document) = element.owner_document() else {
+        return false;
+    };
+    let Some(root) = document.document_element() else {
+        return false;
+    };
+    if *element == root {
+        return true;
+    }
+    if root.local_name() != "html"
+        || element.local_name() != "body"
+        || document.body().as_ref().map(AsRef::<Element>::as_ref) != Some(element)
+        || element.parent_element().as_ref() != Some(&root)
+    {
+        return false;
+    }
+    let Some(root_style) = window.get_computed_style(&root).ok().flatten() else {
+        return false;
+    };
+    [style, &root_style].into_iter().all(|style| {
+        style
+            .get_property_value("contain")
+            .is_ok_and(|value| value == "none")
+            && style
+                .get_property_value("display")
+                .is_ok_and(|value| value != "none")
+    }) && ["overflow-x", "overflow-y"].into_iter().all(|property| {
+        root_style
+            .get_property_value(property)
+            .is_ok_and(|value| value == "visible")
+    })
+}
+
+/// Include clipping ancestors of a surface in its own document before
+/// walking the same-origin frame chain.
+pub(crate) fn clipped_element_viewport(
+    mut current: Option<web_sys::Window>,
+    (mut offset_x, mut offset_y): (f64, f64),
+    (width, height): (f64, f64),
+    element: Option<&Element>,
+) -> mikui_core::geometry::Rect {
+    use mikui_core::geometry::{Point, Rect, Size};
+
+    let mut visible = (0.0_f64, 0.0_f64, width, height);
+    let mut surface = element.cloned();
+    // Each same-origin iframe has its own client coordinate system.
+    // Intersect its viewport, then the scroll clips surrounding the iframe.
+    for _ in 0..16 {
+        let Some(window) = current.take() else { break };
+        let width = window
+            .inner_width()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::MAX);
+        let height = window
+            .inner_height()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::MAX);
+        visible.0 = visible.0.max(-offset_x);
+        visible.1 = visible.1.max(-offset_y);
+        visible.2 = visible.2.min(width - offset_x);
+        visible.3 = visible.3.min(height - offset_y);
+        if let Some(surface) = surface.take() {
+            // An out-of-flow box escapes the overflow clips between it
+            // and its containing block. The containing block can itself
+            // be clipped, so continue the walk from there.
+            let mut current = Some(surface.clone());
+            while let Some(element) = current {
+                let Some(style) = window.get_computed_style(&element).ok().flatten() else {
+                    current = element.parent_element();
+                    continue;
+                };
+                current = match style.get_property_value("position").as_deref() {
+                    Ok("absolute" | "fixed")
+                        if element.is_instance_of::<web_sys::HtmlElement>() =>
+                    {
+                        element
+                            .unchecked_ref::<web_sys::HtmlElement>()
+                            .offset_parent()
+                    }
+                    _ => element.parent_element(),
+                };
+                if element == surface {
+                    continue;
+                }
+                let clip_x = style.get_property_value("overflow-x").is_ok_and(|value| {
+                    matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
+                });
+                let clip_y = style.get_property_value("overflow-y").is_ok_and(|value| {
+                    matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
+                });
+                if !(clip_x || clip_y) || overflow_propagates_to_viewport(&window, &element, &style)
+                {
+                    continue;
+                }
+                let bounds = element.get_bounding_client_rect();
+                if clip_x {
+                    let x = bounds.left() + f64::from(element.client_left()) - offset_x;
+                    visible.0 = visible.0.max(x);
+                    visible.2 = visible.2.min(x + f64::from(element.client_width()));
+                }
+                if clip_y {
+                    let y = bounds.top() + f64::from(element.client_top()) - offset_y;
+                    visible.1 = visible.1.max(y);
+                    visible.3 = visible.3.min(y + f64::from(element.client_height()));
+                }
+            }
+        }
+        let Some(frame) = window.frame_element().ok().flatten() else {
+            break;
+        };
+        let outer = frame.owner_document().and_then(|doc| doc.default_view());
+        let frame_rect = frame.get_bounding_client_rect();
+        offset_x += frame_rect.left() + f64::from(frame.client_left());
+        offset_y += frame_rect.top() + f64::from(frame.client_top());
+        surface = Some(frame);
+        current = outer;
+    }
+    Rect::new(
+        Point::new(visible.0 as f32, visible.1 as f32),
+        Size::new(
+            (visible.2 - visible.0).max(0.0) as f32,
+            (visible.3 - visible.1).max(0.0) as f32,
+        ),
+    )
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod viewport_tests {
+    use super::*;
+    use wasm_bindgen_futures::JsFuture;
+    use wasm_bindgen_test::wasm_bindgen_test;
+    use web_sys::HtmlIFrameElement;
+
+    async fn frame(parent: &Element, height: u32, css: &str) -> HtmlIFrameElement {
+        let iframe = parent
+            .owner_document()
+            .unwrap()
+            .create_element("iframe")
+            .unwrap()
+            .unchecked_into::<HtmlIFrameElement>();
+        iframe
+            .set_attribute(
+                "style",
+                &format!("display:block;border:0;width:360px;height:{height}px"),
+            )
+            .unwrap();
+        iframe.set_srcdoc(&format!("<!doctype html><style>{css}</style><body></body>"));
+        let load = js_sys::Promise::new(&mut |resolve, _| {
+            iframe
+                .add_event_listener_with_callback("load", &resolve)
+                .unwrap();
+        });
+        parent.append_child(&iframe).unwrap();
+        JsFuture::from(load).await.unwrap();
+        iframe
+    }
+
+    #[wasm_bindgen_test]
+    async fn nested_viewports_clip_outer_windows_instead_of_scrolled_document_boxes() {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let doc = window.document().unwrap();
+        let host = doc.create_element("div").unwrap();
+        host.set_attribute("style", "position:fixed;top:0;left:0")
+            .unwrap();
+        doc.body().unwrap().append_child(&host).unwrap();
+        for css in [
+            "html{overflow-y:scroll}body{margin:0}",
+            "html,body{height:100%}body{margin:0;overflow-x:hidden}",
+        ] {
+            let outer = frame(&host, 360, css).await;
+            let outer_doc = outer.content_document().unwrap();
+            let outer_body = outer_doc.body().unwrap();
+            let spacer = outer_doc.create_element("div").unwrap();
+            spacer.set_attribute("style", "height:400px").unwrap();
+            outer_body.append_child(&spacer).unwrap();
+            let clipper = outer_doc.create_element("div").unwrap();
+            outer_body.append_child(&clipper).unwrap();
+            let inner = frame(&clipper, 300, "").await;
+            let outer_window = outer_doc.default_view().unwrap();
+            outer_window.scroll_to_with_x_and_y(0., 200.);
+            assert_eq!(outer_window.scroll_y().unwrap(), 200., "{css}");
+            assert_eq!(inner.get_bounding_client_rect().top(), 200., "{css}");
+
+            let viewport = || clipped_viewport(inner.content_window(), (0., 0.), (360., 300.));
+            let visible = viewport();
+            assert_eq!(visible.origin.y, 0., "{css}");
+            assert_eq!(visible.size.height, 160., "{css}");
+
+            clipper
+                .set_attribute("style", "height:100px;overflow:hidden")
+                .unwrap();
+            assert_eq!(viewport().size.height, 100., "{css}");
+            outer.remove();
+        }
+        host.remove();
+    }
 }
 
 fn shadow_host(root: &Node) -> Option<Node> {
@@ -1645,12 +2292,33 @@ fn apply_aria_attributes(
     if matches!(&node.kind, NodeKind::Text(t) if t.variant.heading_level().is_some()) {
         return Ok(());
     }
+    if element.tag_name() == "A"
+        && (matches!(&node.kind, NodeKind::Button(_))
+            || tree
+                .binding::<mikui_core::headless::link::Link>(node.id)
+                .is_some())
+    {
+        // Keep the native link role and Tab behavior of the anchor.
+        if let NodeKind::Button(button) = &node.kind {
+            if let Some(name) = button
+                .details
+                .as_ref()
+                .and_then(|d| d.accessible_name.as_deref())
+            {
+                element.set_attribute("aria-label", name)?;
+            }
+            if button.disabled {
+                element.set_attribute("aria-disabled", "true")?;
+            }
+        }
+        return Ok(());
+    }
     let semantics = mikui_runtime::tree_access_semantics(tree, node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
     // Passive Avatar content should not gain programmatic focus via tabindex=-1.
     let passive_avatar = match &node.kind {
-        NodeKind::View(_) => class_has_token(node.class.raw(), "avatar"),
+        NodeKind::View(_) => class_has_token(node.class.raw(), "avatar") || avatar::is_avatar(node),
         NodeKind::Text(_) => node.class.raw() == "avatar-fallback",
         NodeKind::Image(image) => image.alt.is_some(),
         _ => false,
@@ -1705,7 +2373,10 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             required,
             ..
         } => {
-            element.set_attribute("role", "group")?;
+            let wraps_label = element.tag_name() == "LABEL";
+            if !wraps_label {
+                element.set_attribute("role", "group")?;
+            }
             element.set_attribute(
                 "data-orientation",
                 match orientation {
@@ -1723,7 +2394,9 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             if required {
                 element.set_attribute("data-required", "true")?;
             }
-            if let Some(input) = element.query_selector("[data-slot=field-control]")? {
+            if let Some(input) =
+                element.query_selector("[data-slot=field-control],[data-field-control]")?
+            {
                 if required {
                     input.set_attribute("aria-required", "true")?;
                 }
@@ -1739,6 +2412,14 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                     input.set_id(&id);
                     if let Some(label) = element.query_selector("label[data-slot=field-label]")? {
                         label.set_attribute("for", &id)?;
+                    }
+                }
+                if wraps_label {
+                    element.set_attribute("for", &input.id())?;
+                    if let Some(caption) = element.query_selector("[data-slot=field-label]")? {
+                        let id = format!("mikui-field-label-{}", input.id());
+                        caption.set_id(&id);
+                        input.set_attribute("aria-labelledby", &id)?;
                     }
                 }
                 // A radiogroup has no native label target. Keep its own
@@ -1762,7 +2443,23 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             "field-error"
         }
         FieldSlot::Separator => "field-separator",
-        FieldSlot::Control => "field-control",
+        FieldSlot::Control => {
+            // Preserve a wrapped control's own slots. Its label and
+            // validation attributes must target the native input.
+            if let Some(control) =
+                element.query_selector(":scope > input, :scope > select, :scope > textarea")?
+            {
+                if !element.id().is_empty() {
+                    control.set_id(&element.id());
+                    element.remove_attribute("id")?;
+                }
+                if control.has_attribute("data-slot") {
+                    return control.set_attribute("data-field-control", "");
+                }
+                return control.set_attribute("data-slot", "field-control");
+            }
+            "field-control"
+        }
         FieldSlot::ErrorList | FieldSlot::Message => return Ok(()),
     };
     element.set_attribute("data-slot", name)
@@ -2209,6 +2906,74 @@ fn render_badge(
         _ => "badge-default",
     };
 
+    if props["nova"] == true {
+        use mikui_runtime::ButtonIconPosition::{End, Start};
+
+        let mut class = "badge-nova".to_owned();
+        if !node.class.raw().is_empty() {
+            class.push(' ');
+            class.push_str(node.class.raw());
+        }
+        let el = if let Some(href) = props["href"].as_str() {
+            let anchor = document
+                .create_element("a")?
+                .dyn_into::<web_sys::HtmlAnchorElement>()?;
+            set_safe_href(&anchor, href)?;
+            anchor.into()
+        } else {
+            document.create_element("span")?
+        };
+        el.set_class_name(&class);
+        el.set_attribute("data-slot", "badge")?;
+        el.set_attribute("data-variant", variant_class.trim_start_matches("badge-"))?;
+        let palette =
+            serde_json::from_value::<mikui_style::badge::BadgePalette>(props["palette"].clone())
+                .ok();
+        let metrics = mikui_style::badge::badge();
+        let variant = variant_class.trim_start_matches("badge-");
+        let linked = props["href"].is_string();
+        let details =
+            serde_json::from_value::<mikui_runtime::ButtonDetails>(props["details"].clone())
+                .unwrap_or_default();
+        let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
+        for (name, value) in [
+            ("height", metrics.height),
+            ("gap", metrics.gap),
+            ("border-width", metrics.border),
+            ("pad-start", metrics.padding_for(details.has_start())),
+            ("pad-end", metrics.padding_for(details.has_end())),
+            ("font-size", metrics.font_size),
+            ("line-height", metrics.line_height),
+            ("icon-size", metrics.icon),
+            ("focus-width", metrics.focus_width),
+            ("underline-offset", metrics.underline_offset),
+        ] {
+            style.set_property(&format!("--badge-{name}"), &format!("{value}px"))?;
+        }
+        for (scheme, dark) in [("light", false), ("dark", true)] {
+            let paint = metrics.paint(variant, dark, linked, false, palette);
+            let hover = metrics.paint(variant, dark, linked, true, palette);
+            for (name, color) in [
+                ("background", paint.fill),
+                ("foreground", paint.text),
+                ("border", paint.border),
+                ("hover-background", hover.fill),
+                ("hover-foreground", hover.text),
+                ("ring", paint.ring),
+            ] {
+                recipe::set_color(&style, &format!("--badge-{scheme}-{name}"), color, dark)?;
+            }
+            style.set_property(
+                "--badge-hover-decoration",
+                if hover.underline { "underline" } else { "none" },
+            )?;
+        }
+        add_button_adornment(document, &el, &details, Start, metrics.icon)?;
+        el.append_child(&document.create_text_node(label))?;
+        add_button_adornment(document, &el, &details, End, metrics.icon)?;
+        return Ok(el);
+    }
+
     let mut class = format!("badge {variant_class}");
     if size == "sm" {
         class.push_str(" badge-sm");
@@ -2224,46 +2989,76 @@ fn render_badge(
     Ok(el)
 }
 
-/// Render an `"alert"` `NodeKind::Custom` node (#582) as a `<div
-/// role="alert">` with a title and an optional description, mirroring
-/// shadcn's `alert.tsx` two-variant set.
+/// Render the outer Alert and support leaf data produced by older hosts.
 fn render_alert(
     node: &mikui_runtime::Node,
     props: &serde_json::Value,
     document: &Document,
 ) -> Result<Element, JsValue> {
-    let title = props.get("title").and_then(|v| v.as_str()).unwrap_or("");
-    let description = props.get("description").and_then(|v| v.as_str());
-    let variant = props
-        .get("variant")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default");
-    let variant_class = if variant == "destructive" {
-        "alert-destructive"
-    } else {
-        "alert-default"
+    let variant_class = match props.get("variant").and_then(|v| v.as_str()) {
+        Some("destructive") => "alert-destructive",
+        Some("warning") => "alert-warning",
+        _ => "alert-default",
     };
-
-    let mut class = format!("alert {variant_class}");
-    if !node.class.raw().is_empty() {
-        class.push(' ');
-        class.push_str(node.class.raw());
-    }
-
     let el = document.create_element("div")?;
-    el.set_class_name(&class);
+    el.set_class_name(&format!("alert {variant_class} {}", node.class.raw()));
+    el.set_attribute("data-slot", "alert")?;
     el.set_attribute("role", "alert")?;
 
-    let title_el = document.create_element("div")?;
-    title_el.set_class_name("alert-title");
-    title_el.set_text_content(Some(title));
-    el.append_child(&title_el)?;
+    let palette =
+        serde_json::from_value::<mikui_style::alert::AlertPalette>(props["palette"].clone()).ok();
+    let variant = variant_class.trim_start_matches("alert-");
+    let style = el.unchecked_ref::<web_sys::HtmlElement>().style();
+    let metrics = mikui_style::alert::alert(variant, false, palette);
+    for (name, value) in [
+        ("padding-x", metrics.padding_x),
+        ("padding-y", metrics.padding_y),
+        ("border-width", metrics.border),
+        ("row-gap", metrics.row_gap),
+        ("copy-gap", metrics.copy_gap),
+        ("font-size", metrics.font_size),
+        ("line-height", metrics.line_height),
+        ("icon-offset", metrics.icon_offset_y),
+    ] {
+        style.set_property(&format!("--alert-{name}"), &format!("{value}px"))?;
+    }
+    style.set_property("--alert-title-weight", &metrics.title_weight.to_string())?;
+    style.set_property(
+        "--alert-description-opacity",
+        &metrics.description_opacity.to_string(),
+    )?;
+    for (scheme, dark) in [("light", false), ("dark", true)] {
+        let colors = mikui_style::alert::alert(variant, dark, palette);
+        let description_property = format!("--alert-{scheme}-description-color");
+        if let Some(color) = colors.description_color {
+            recipe::set_color(&style, &description_property, color, dark)?;
+        } else {
+            style.set_property(&description_property, "currentColor")?;
+        }
+        for (name, color) in [
+            ("background", colors.fill),
+            ("foreground", colors.text),
+            ("border", colors.stroke),
+        ] {
+            recipe::set_color(&style, &format!("--alert-{scheme}-{name}"), color, dark)?;
+        }
+    }
 
-    if let Some(description) = description.filter(|d| !d.is_empty()) {
-        let description_el = document.create_element("div")?;
-        description_el.set_class_name("alert-description");
-        description_el.set_text_content(Some(description));
-        el.append_child(&description_el)?;
+    if node.children.is_empty() {
+        let title_el = document.create_element("div")?;
+        title_el.set_class_name("alert-title");
+        title_el.set_text_content(props.get("title").and_then(|v| v.as_str()));
+        el.append_child(&title_el)?;
+        if let Some(description) = props
+            .get("description")
+            .and_then(|v| v.as_str())
+            .filter(|text| !text.is_empty())
+        {
+            let description_el = document.create_element("div")?;
+            description_el.set_class_name("alert-description");
+            description_el.set_text_content(Some(description));
+            el.append_child(&description_el)?;
+        }
     }
 
     Ok(el)
@@ -2272,17 +3067,22 @@ fn render_alert(
 // Animate only the arc, leaving the node's own transform and accessible
 // name stable. The common ARIA pass supplies role and label from the tree.
 fn render_spinner(node: &mikui_runtime::Node, document: &Document) -> Result<Element, JsValue> {
+    spinner_element(
+        document,
+        node.class.raw(),
+        mikui_core::components::Spinner::SIZE,
+    )
+}
+
+fn spinner_element(document: &Document, class: &str, size: f32) -> Result<Element, JsValue> {
     use mikui_core::components::Spinner;
     const SVG: &str = "http://www.w3.org/2000/svg";
     let icon = document.create_element_ns(Some(SVG), "svg")?;
-    icon.set_attribute(
-        "class",
-        format!("mikui-spinner {}", node.class.raw()).trim_end(),
-    )?;
+    icon.set_attribute("class", format!("mikui-spinner {class}").trim_end())?;
     icon.set_attribute("focusable", "false")?;
     icon.set_attribute("viewBox", "0 0 24 24")?;
     for dimension in ["width", "height"] {
-        icon.set_attribute(dimension, &Spinner::SIZE.to_string())?;
+        icon.set_attribute(dimension, &size.to_string())?;
     }
     let arc = document.create_element_ns(Some(SVG), "path")?;
     arc.set_attribute("d", "M21 12a9 9 0 1 1-6.219-8.56")?;
@@ -2510,6 +3310,9 @@ fn render_toggle(
         .dyn_into::<web_sys::HtmlInputElement>()?;
     input.set_type("checkbox");
     input.set_class_name("toggle-input");
+    if let Some(id) = props.get("id").and_then(|v| v.as_str()) {
+        input.set_id(id);
+    }
     input.set_checked(checked);
     input.set_disabled(disabled);
     // shadcn's `Switch` is semantically a switch, not a plain checkbox.
@@ -2598,6 +3401,16 @@ fn render_checkbox(
         input.set_id(html_id);
     }
 
+    if props["invalid"] == true {
+        input.set_attribute("aria-invalid", "true")?;
+    }
+    if props["table_selection"].is_string() {
+        let id = node.id;
+        input.set_attribute(
+            "data-mikui-checkbox-node",
+            &format!("{}-{}", id.index(), id.generation()),
+        )?;
+    }
     let id = node.id;
     if let Some(binding) = crate::live_update::record_checkbox(owner, tree, node, props, &input)? {
         // A retained update can enable an initially disabled checkbox.
@@ -2633,8 +3446,10 @@ fn render_checkbox(
         windowed::keep_event_listener(&input, "change", listener);
     } else if !disabled {
         let owner = Rc::clone(owner);
+        let target = input.clone();
         let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             sync_checkbox(&owner, id);
+            sync_table_checkboxes(&owner.borrow(), id, &target);
         }) as Box<dyn FnMut(_)>);
         input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
         windowed::keep_listener(onchange);
@@ -2740,6 +3555,59 @@ fn sync_checkbox(owner: &Rc<RefCell<AppTree>>, id: NodeId) {
     ctx.drain_emitted();
 }
 
+fn sync_table_checkboxes(tree: &AppTree, source: NodeId, input: &web_sys::HtmlInputElement) {
+    use mikui_core::components::checkbox::selection_table;
+    let Some(table) = selection_table(tree, source) else {
+        return;
+    };
+    let Ok(Some(table_element)) = input.closest("table") else {
+        return;
+    };
+    sync_selection_inputs(tree, table, &table_element);
+}
+
+fn sync_selection_inputs(tree: &AppTree, table: NodeId, table_element: &Element) {
+    use mikui_core::components::checkbox::selection_table;
+    let Ok(inputs) = table_element.query_selector_all("input[data-mikui-checkbox-node]") else {
+        return;
+    };
+    for index in 0..inputs.length() {
+        let Some(input) = inputs
+            .item(index)
+            .and_then(|node| node.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            continue;
+        };
+        let Some(key) = input.get_attribute("data-mikui-checkbox-node") else {
+            continue;
+        };
+        let Some((index, generation)) = key.split_once('-') else {
+            continue;
+        };
+        let (Ok(index), Ok(generation)) = (index.parse(), generation.parse()) else {
+            continue;
+        };
+        let id = NodeId::from_raw(index, generation);
+        if selection_table(tree, id) != Some(table) {
+            continue;
+        }
+        let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) else {
+            continue;
+        };
+        input.set_checked(props["checked"] == true);
+        input.set_indeterminate(props["indeterminate"] == true);
+        if props["table_selection"] == "row" {
+            if let Ok(Some(row)) = input.closest("tr") {
+                if props["checked"] == true {
+                    let _ = row.set_attribute("data-state", "selected");
+                } else {
+                    let _ = row.remove_attribute("data-state");
+                }
+            }
+        }
+    }
+}
+
 fn sync_retained_checkbox(
     owner: &Rc<RefCell<AppTree>>,
     id: NodeId,
@@ -2761,6 +3629,7 @@ fn sync_retained_checkbox(
         // Native activation has already set these values. Also keep a manual
         // change event coherent with the shared model activation semantics.
         sync_checkbox_input(&tree, id, input, &native);
+        sync_table_checkboxes(&tree, id, input);
         action_id.and_then(|id| tree.actions().get(id).cloned())
     };
     let Some(action) = action else {
@@ -3994,12 +4863,16 @@ fn render_select(
     }
 
     let mut group = None;
+    let mut next_option = 0;
     for row in select::rows(props) {
         match row {
             Row::Group(label) => {
                 let element = document.create_element("optgroup")?;
                 element.set_attribute("label", label)?;
                 element.set_attribute("data-slot", "native-select-optgroup")?;
+                if select::is_group_disabled(&owner.borrow(), id, next_option) {
+                    element.set_attribute("disabled", "")?;
+                }
                 select.append_child(&element)?;
                 group = Some(element);
             }
@@ -4011,6 +4884,7 @@ fn render_select(
                 let option = document
                     .create_element("option")?
                     .dyn_into::<web_sys::HtmlOptionElement>()?;
+                next_option = index + 1;
                 let meta = &props["option_meta"][index];
                 if native {
                     option.set_attribute("data-slot", "native-select-option")?;
@@ -4093,8 +4967,67 @@ fn render_select(
     )?;
     let wrapper = document.create_element("div")?;
     wrapper.set_attribute("data-slot", "native-select-wrapper")?;
+    wrapper.set_attribute(
+        "data-size",
+        if props["small"] == true {
+            "sm"
+        } else {
+            "default"
+        },
+    )?;
+    if select::is_invalid(&owner.borrow(), id) {
+        select.set_attribute("aria-invalid", "true")?;
+    }
+    if let Some(recipe) = owner
+        .borrow()
+        .presentation::<mikui_style::element::ChoiceField>(id)
+    {
+        let style = table_element_style(&wrapper)?;
+        use element_presentation::paint;
+        for (name, px) in [
+            ("--control-height", recipe.height),
+            ("--control-radius", recipe.radius),
+            ("--control-pad-start", recipe.padding_start),
+            ("--control-pad-end", recipe.padding_end),
+            ("--control-font-size", recipe.font_size),
+            ("--control-leading", recipe.line_height),
+            ("--control-icon-size", recipe.icon_size),
+            ("--control-icon-inset", recipe.icon_inset),
+            ("--control-stroke", recipe.border_width),
+            ("--control-ring-width", recipe.focus_ring_width),
+        ] {
+            style.set_property(name, &format!("{px}px"))?;
+        }
+        for (name, color) in [
+            ("--control-dark", recipe.dark_fill),
+            ("--control-dark-hover", recipe.dark_hover_fill),
+            ("--control-border", recipe.border),
+            ("--control-text", recipe.text),
+            ("--control-icon", recipe.icon),
+        ] {
+            style.set_property(name, &paint(color))?;
+        }
+        style.set_property("--control-disabled", &recipe.disabled_opacity.to_string())?;
+        style.set_property(
+            "--control-ring-alpha",
+            &format!("{}%", recipe.focus_ring_opacity * 100.),
+        )?;
+        if let Some(ring) = recipe.invalid_ring {
+            style.set_property("--control-error", &paint(ring.color))?;
+        }
+    }
     wrapper.append_child(&select)?;
-    let icon = document.create_element("span")?;
+    let svg = Some("http://www.w3.org/2000/svg");
+    let icon = document.create_element_ns(svg, "svg")?;
+    icon.set_attribute("viewBox", "0 0 24 24")?;
+    icon.set_attribute("fill", "none")?;
+    icon.set_attribute("stroke", "currentColor")?;
+    icon.set_attribute("stroke-width", "2")?;
+    icon.set_attribute("stroke-linecap", "round")?;
+    icon.set_attribute("stroke-linejoin", "round")?;
+    let chevron = document.create_element_ns(svg, "path")?;
+    chevron.set_attribute("d", "m6 9 6 6 6-6")?;
+    icon.append_child(&chevron)?;
     icon.set_attribute("data-slot", "native-select-icon")?;
     icon.set_attribute("aria-hidden", "true")?;
     wrapper.append_child(&icon)?;
@@ -4165,6 +5098,7 @@ fn render_textarea(
     props: &serde_json::Value,
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
+    autosize: bool,
 ) -> Result<Element, JsValue> {
     let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
     let placeholder = props
@@ -4219,7 +5153,7 @@ fn render_textarea(
         textarea
             .style()
             .set_property("--textarea-height", &format!("{height}px"))?;
-    } else {
+    } else if !autosize {
         // The configured rows set an intrinsic minimum that always shows
         // every row, under the same 4rem floor.
         textarea.set_attribute("data-rows", "")?;
@@ -4376,93 +5310,71 @@ fn set_active_input_otp_slot(slots: &[Element], filled_count: usize) {
     }
 }
 
-/// Reflect `leaf_id`'s current sibling visibility (as [`mikui_core::
-/// components::command`]'s `refilter` last left it, via `AppTree::
-/// set_class`) onto the real DOM, position-matched against `leaf_
-/// element`'s own siblings in the already-rendered `<div>` `render_node`
-/// built for the `Command`'s `View` wrapper.
-///
-/// Review (request-changes): corrected the claim this doc comment used
-/// to make — that `crates/web/styles.css` having no `.hidden` rule of
-/// its own meant DOM mode's `hidden` class never has a CSS effect at
-/// all, so setting each sibling's inline `style.display` directly was
-/// a sufficient, deliberate scope decision. That's exactly backwards on
-/// a real page: `set_content_display`'s own doc (#672 round 4) already
-/// established that a page whose CSS is Tailwind-content-scanned
-/// against this crate (any host built like `examples/web-showcase`)
-/// *does* get a real `.hidden { display: none }` rule the moment
-/// `"hidden"` appears as a literal under `crates/web/src/**/*.rs` — the
-/// exact class this function's own empty-state sibling is mounted with
-/// whenever a query starts with no matches. Setting only the inline
-/// style left that class rule in sole control once the override
-/// cleared, so the empty-state message never actually reappeared on
-/// such a page. Now calls the same shared `set_content_display` every
-/// other toggled-content element in this module already uses, instead
-/// of writing `style.display` directly.
+/// Reflect the retained Command list's visibility and highlighted option.
 fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Element, focused: bool) {
-    let Some(wrapper_id) = tree.get(leaf_id).and_then(|n| n.parent) else {
+    use mikui_core::components::command;
+    let Some(list_id) = command::list_for_query(tree, leaf_id) else {
         return;
     };
-    let Some(wrapper_children) = tree.get(wrapper_id).map(|n| n.children.clone()) else {
+    let Some(list) = tree.get(list_id) else {
         return;
     };
-    let Some(wrapper_element) = leaf_element.parent_element() else {
+    let Some(wrapper_element) = leaf_element
+        .closest("[data-slot=command-panel]")
+        .ok()
+        .flatten()
+        .or_else(|| leaf_element.parent_element())
+    else {
         return;
     };
-    // #582: Up/Down move a keyboard-only `highlighted` index that nothing
-    // else here paints — `mikui-graphics`/`mikui-console` get it for free
-    // from `ButtonColorInput::highlighted`/`is_command_highlighted`, but
-    // DOM mode has no pointer-hover-equivalent mechanism of its own to
-    // piggyback on, so this toggles a plain `.command-item-highlighted`
-    // class directly. Not in `DEFAULT_COMPONENT_CSS` (`crates/web/
-    // styles.css`): no #582-tier component's chrome lives there today
-    // (`.card`/`.scroll-area` are the library's own opt-in defaults;
-    // alert/breadcrumb/input-otp/command are all approximate,
-    // example-only CSS, same scope decision as every other #582
-    // component) — the rule lives in `examples/shadcn-parity/mikui.css`
-    // alongside `.command-query`'s own.
-    // `focused` is `false` on blur (see its own call site) — the
-    // highlight is a cue for *this* query box's own keyboard navigation,
-    // so it must disappear the instant focus leaves, not keep marking
-    // whatever index was last highlighted while some other control (or
-    // nothing) has the real keyboard focus.
-    let highlighted_id = focused
-        .then(|| mikui_core::components::command::highlighted_button_id(tree, leaf_id))
+    let dom_list = if matches!(list.kind, NodeKind::ScrollArea(_)) {
+        let Ok(Some(element)) = wrapper_element.query_selector("[data-slot=command-list]") else {
+            return;
+        };
+        element
+    } else {
+        wrapper_element
+    };
+    let highlighted = focused
+        .then(|| command::highlighted_button_id(tree, leaf_id))
         .flatten();
-    let dom_children = wrapper_element.children();
-    for (index, child_id) in wrapper_children.iter().enumerate() {
-        if *child_id == leaf_id {
+    if highlighted.is_none() {
+        let _ = leaf_element.remove_attribute("aria-activedescendant");
+    }
+    let elements = dom_list.children();
+    for (index, id) in list.children.iter().copied().enumerate() {
+        if id == leaf_id {
             continue;
         }
-        let Some(node) = tree.get(*child_id) else {
+        let Some(node) = tree.get(id) else { continue };
+        let Some(element) = elements
+            .item(index as u32)
+            .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+        else {
             continue;
         };
-        let Some(dom_child) = dom_children.item(index as u32) else {
-            continue;
-        };
-        let Ok(dom_child) = dom_child.dyn_into::<web_sys::HtmlElement>() else {
-            continue;
-        };
-        // Review (request-changes): `set_content_display` toggles the
-        // `"hidden"` class token alongside the inline `display`, not
-        // just the inline style this used to set alone — same bug
-        // `sync_*_visibility`'s own #672 round 4 fix already covers for
-        // every other toggled-content element in this module (see that
-        // function's own doc). `render_node` mounts this element with
-        // `class="hidden"` whenever the tree starts with an empty
-        // Command query match, and a page whose CSS defines `.hidden {
-        // display: none }` (any page Tailwind-content-scans this crate,
-        // e.g. `examples/web-showcase`) kept that rule in control even
-        // after the inline override cleared, so the empty-state message
-        // never actually reappeared.
-        set_content_display(&dom_child, !node.resolved.hidden);
-        let class_list = dom_child.class_list();
-        let is_highlighted = highlighted_id == Some(*child_id);
-        let _ = if is_highlighted {
-            class_list.add_1("command-item-highlighted")
-        } else {
-            class_list.remove_1("command-item-highlighted")
-        };
+        set_content_display(&element, !node.resolved.hidden);
+        let selected = highlighted == Some(id);
+        let _ = element
+            .class_list()
+            .toggle_with_force("command-item-highlighted", selected);
+        if element.get_attribute("role").as_deref() == Some("option") {
+            let _ = element.set_attribute("aria-selected", if selected { "true" } else { "false" });
+            if selected {
+                let _ = leaf_element.set_attribute("aria-activedescendant", &element.id());
+                let bounds = dom_list.get_bounding_client_rect();
+                let item = element.get_bounding_client_rect();
+                if item.top() < bounds.top() {
+                    dom_list.set_scroll_top(
+                        dom_list.scroll_top() + (item.top() - bounds.top()).floor() as i32,
+                    );
+                } else if item.bottom() > bounds.bottom() {
+                    dom_list.set_scroll_top(
+                        dom_list.scroll_top() + (item.bottom() - bounds.bottom()).ceil() as i32,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -4492,6 +5404,20 @@ fn render_command_query(
     input.set_disabled(disabled);
     if !node.class.raw().is_empty() {
         input.set_class_name(node.class.raw());
+    }
+
+    if props["nova"] == true {
+        input.set_attribute("role", "combobox")?;
+        input.set_attribute("aria-autocomplete", "list")?;
+        input.set_attribute("aria-expanded", "true")?;
+        input.set_attribute("aria-label", placeholder)?;
+        input.set_attribute("data-slot", "command-input")?;
+        if let Ok(list) = serde_json::from_value::<NodeId>(props["list"].clone()) {
+            input.set_attribute(
+                "aria-controls",
+                &format!("mikui-command-list-{}-{}", list.index(), list.generation()),
+            )?;
+        }
     }
 
     if !disabled {
@@ -4890,6 +5816,110 @@ fn apply_alert_dialog_content_aria(content: &Element, trigger_id: NodeId) -> Res
     Ok(())
 }
 
+/// Project a sized dialog's retained children into a backdrop, panel, header
+/// and footer. The regular tree keeps its stable child order for other hosts.
+fn project_alert_dialog_content(
+    tree: &AppTree,
+    document: &Document,
+    content: &Element,
+    trigger_id: NodeId,
+) -> Result<(), JsValue> {
+    let Some(NodeKind::Custom { props, .. }) = tree.get(trigger_id).map(|node| &node.kind) else {
+        return Ok(());
+    };
+    if props["dialog"] == true {
+        return Ok(());
+    }
+    let children = content.children();
+    let Some(description) = children.item(1) else {
+        return apply_alert_dialog_content_aria(content, trigger_id);
+    };
+    if let Some(link_control) = content.query_selector(":scope > .alert-dialog-description-link")? {
+        link_control.remove();
+    }
+    if let Some(DialogDescriptionLink {
+        before,
+        label,
+        href,
+        after,
+    }) = dialog_description_link(props)
+    {
+        let anchor = document
+            .create_element("a")?
+            .dyn_into::<web_sys::HtmlAnchorElement>()?;
+        set_safe_href(&anchor, href)?;
+        anchor.set_text_content(Some(label));
+        anchor.set_attribute("data-slot", "alert-dialog-description-link")?;
+        description.set_text_content(None);
+        description.append_child(&document.create_text_node(before))?;
+        description.append_child(&anchor)?;
+        description.append_child(&document.create_text_node(after))?;
+    }
+    let Some(size) = props["panel_size"].as_str() else {
+        return apply_alert_dialog_content_aria(content, trigger_id);
+    };
+    let (Some(title), Some(cancel), Some(action)) =
+        (children.item(0), children.item(2), children.item(3))
+    else {
+        return apply_alert_dialog_content_aria(content, trigger_id);
+    };
+    let media = children
+        .item(4)
+        .filter(|child| class_has_token(&child.class_name(), "alert-dialog-media"));
+    let panel = document.create_element("div")?;
+    panel.set_attribute("data-slot", "alert-dialog-content")?;
+    panel.set_attribute("data-size", size)?;
+    panel.set_attribute("tabindex", "-1")?;
+    // Assign the accessible names while title and description are the first
+    // two children; their IDs remain valid after they move into the header.
+    panel.append_child(&title)?;
+    panel.append_child(&description)?;
+    apply_alert_dialog_content_aria(&panel, trigger_id)?;
+    title.set_attribute("data-slot", "alert-dialog-title")?;
+    description.set_attribute("data-slot", "alert-dialog-description")?;
+    title.class_list().remove_1("text-center")?;
+    description.class_list().remove_1("text-center")?;
+    let header = document.create_element("div")?;
+    header.set_attribute("data-slot", "alert-dialog-header")?;
+    if let Some(media) = media {
+        media.set_attribute("data-slot", "alert-dialog-media")?;
+        if class_has_token(&media.class_name(), "alert-dialog-media-destructive") {
+            media.set_attribute("data-variant", "destructive")?;
+        }
+        header.append_child(&media)?;
+    }
+    header.append_child(&title)?;
+    header.append_child(&description)?;
+    panel.append_child(&header)?;
+    let footer = document.create_element("div")?;
+    footer.set_attribute("data-slot", "alert-dialog-footer")?;
+    cancel.set_attribute("data-slot", "alert-dialog-cancel")?;
+    action.set_attribute("data-slot", "alert-dialog-action")?;
+    footer.append_child(&cancel)?;
+    footer.append_child(&action)?;
+    panel.append_child(&footer)?;
+    content.set_attribute("data-slot", "alert-dialog-overlay")?;
+    content.append_child(&panel)?;
+    Ok(())
+}
+
+struct DialogDescriptionLink<'a> {
+    before: &'a str,
+    label: &'a str,
+    href: &'a str,
+    after: &'a str,
+}
+
+fn dialog_description_link(props: &serde_json::Value) -> Option<DialogDescriptionLink<'_>> {
+    let link = &props["description_link"];
+    Some(DialogDescriptionLink {
+        before: link["before"].as_str()?,
+        label: link["label"].as_str()?,
+        href: link["href"].as_str()?,
+        after: link["after"].as_str()?,
+    })
+}
+
 /// A page-wide counter backing [`apply_alert_dialog_content_aria`]'s own
 /// id uniqueness — see that function's doc for why `trigger_id` alone
 /// isn't enough. wasm is single-threaded, so a plain `Cell` is enough;
@@ -4935,6 +5965,20 @@ fn alert_dialog_buttons(
     trigger_element: &Element,
 ) -> Option<(web_sys::HtmlElement, web_sys::HtmlElement)> {
     let content = trigger_element.next_element_sibling()?;
+    if content.get_attribute("data-slot").as_deref() == Some("alert-dialog-overlay") {
+        let button = |selector| {
+            content
+                .query_selector(selector)
+                .ok()
+                .flatten()?
+                .dyn_into::<web_sys::HtmlElement>()
+                .ok()
+        };
+        return Some((
+            button("[data-slot=alert-dialog-cancel]")?,
+            button("[data-slot=alert-dialog-action]")?,
+        ));
+    }
     let children = content.children();
     let mut buttons = Vec::new();
     for i in 0..children.length() {
@@ -4949,6 +5993,15 @@ fn alert_dialog_buttons(
     let action = buttons.pop()?;
     let cancel = buttons.pop()?;
     Some((cancel, action))
+}
+
+fn alert_dialog_description_anchor(trigger: &Element) -> Option<web_sys::HtmlElement> {
+    trigger
+        .next_element_sibling()?
+        .query_selector("[data-slot=alert-dialog-description-link][href]")
+        .ok()??
+        .dyn_into()
+        .ok()
 }
 
 /// Whether `target` falls outside `trigger`'s own trigger-plus-content
@@ -4967,8 +6020,13 @@ fn is_outside_alert_dialog_subtree(
         return false;
     }
     if let Some(content) = trigger.next_element_sibling() {
-        let content_node: &web_sys::Node = &content;
-        if content_node.contains(Some(target)) {
+        let surface =
+            if content.get_attribute("data-slot").as_deref() == Some("alert-dialog-overlay") {
+                content.first_element_child()
+            } else {
+                Some(content)
+            };
+        if surface.is_some_and(|panel| panel.contains(Some(target))) {
             return false;
         }
     }
@@ -5038,11 +6096,7 @@ fn is_outside_alert_dialog_subtree(
 ///   trigger — same shape the Context Menu/Hover Card review round 2
 ///   fixes already use.
 /// - `keydown` `Tab`/`Shift+Tab`: traps focus between Cancel and
-///   Action, `mikui-graphics`'s own real per-`NodeId` Tab-focus trap's DOM
-///   equivalent (console instead drives this through the shared
-///   `highlighted` prop — see `AlertDialog`'s own doc on why the two
-///   backends diverge here). With only two stops, both directions are
-///   the same toggle, so `shift_key` needs no separate branch.
+///   Action and an optional description link, in DOM order.
 fn render_alert_dialog_trigger(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -5061,14 +6115,27 @@ fn render_alert_dialog_trigger(
         .create_element("button")?
         .dyn_into::<web_sys::HtmlButtonElement>()?;
     button.set_type("button");
-    button.set_text_content(Some(label));
     button.set_disabled(disabled);
-    let class = if node.class.raw().is_empty() {
-        "btn btn-ghost alert-dialog-trigger".to_string()
-    } else {
-        format!("btn btn-ghost alert-dialog-trigger {}", node.class.raw())
-    };
-    button.set_class_name(&class);
+    let variant = serde_json::from_value(props["variant"].clone()).unwrap_or(ButtonVariant::Ghost);
+    let details = props["panel_size"].is_string().then(|| {
+        Box::new(mikui_runtime::ButtonDetails {
+            size: Some(mikui_runtime::ButtonSize::Default),
+            ..Default::default()
+        })
+    });
+    paint_button_content(
+        document,
+        &button,
+        node,
+        &mikui_runtime::ButtonProps {
+            label: label.to_owned(),
+            variant,
+            disabled,
+            details,
+            on_press: None,
+        },
+    )?;
+    button.class_list().add_1("alert-dialog-trigger")?;
     // Review (#672 round 4, same "dialog semantics" finding): a real
     // dialog trigger advertises what it opens and whether it already
     // has, same convention a real `<button aria-haspopup="dialog">`
@@ -5077,13 +6144,17 @@ fn render_alert_dialog_trigger(
     button.set_attribute("aria-haspopup", "dialog")?;
     button.set_attribute("aria-expanded", if open { "true" } else { "false" })?;
 
+    if props["dialog"] == true {
+        button.set_attribute("data-slot", "dialog-trigger")?;
+        return Ok(button.into());
+    }
     if !disabled {
         let node_index = id.index();
         let node_generation = id.generation();
 
         let owner_for_click = Rc::clone(owner);
         let button_for_click = button.clone();
-        let onclick = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
+        let onclick = Closure::wrap(Box::new(move |event: web_sys::MouseEvent| {
             let id = NodeId::from_raw(node_index, node_generation);
             if mikui_core::components::alert_dialog::is_alert_dialog_open(
                 &owner_for_click.borrow(),
@@ -5096,8 +6167,24 @@ fn render_alert_dialog_trigger(
                 id,
             );
             sync_alert_dialog_visibility(&owner_for_click.borrow(), id, &button_for_click);
-            if let Some((cancel, _action)) = alert_dialog_buttons(&button_for_click) {
-                let _ = cancel.focus();
+            let touch = event
+                .dyn_ref::<web_sys::PointerEvent>()
+                .is_some_and(|event| event.pointer_type() == "touch");
+            let panel = touch
+                .then(|| button_for_click.next_element_sibling())
+                .flatten()
+                .and_then(|overlay| {
+                    overlay
+                        .query_selector("[data-slot=alert-dialog-content]")
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|panel| panel.dyn_into::<web_sys::HtmlElement>().ok());
+            let target = panel
+                .or_else(|| alert_dialog_description_anchor(&button_for_click))
+                .or_else(|| alert_dialog_buttons(&button_for_click).map(|(cancel, _)| cancel));
+            if let Some(target) = target {
+                let _ = target.focus();
             }
         }) as Box<dyn FnMut(_)>);
         button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
@@ -5236,9 +6323,19 @@ fn render_alert_dialog_trigger(
                 };
                 let cancel_node: &web_sys::Node = &cancel;
                 let action_node: &web_sys::Node = &action;
-                if !cancel_node.is_same_node(Some(&target_node))
-                    && !action_node.is_same_node(Some(&target_node))
-                {
+                let close_for_action = if action_node.contains(Some(&target_node)) {
+                    let tree = owner_for_doc_click.borrow();
+                    mikui_core::components::alert_dialog::action_button_id(&tree, id).is_some_and(
+                        |button_id| {
+                            mikui_core::components::alert_dialog::should_close_after_button(
+                                &tree, id, button_id,
+                            )
+                        },
+                    )
+                } else {
+                    false
+                };
+                if !cancel_node.contains(Some(&target_node)) && !close_for_action {
                     return;
                 }
                 mikui_core::components::alert_dialog::close_alert_dialog(
@@ -5295,15 +6392,19 @@ fn render_alert_dialog_trigger(
                         {
                             event.prevent_default();
                             event.stop_propagation();
+                            let link = alert_dialog_description_anchor(&button_for_doc_keydown);
+                            let stops: Vec<_> = link.into_iter().chain([cancel, action]).collect();
                             let active = document_for_keydown.active_element();
-                            let cancel_el: &web_sys::HtmlElement = &cancel;
-                            let on_cancel =
-                                active.as_deref() == Some(cancel_el.as_ref() as &Element);
-                            let _ = if on_cancel {
-                                action.focus()
-                            } else {
-                                cancel.focus()
+                            let index = stops
+                                .iter()
+                                .position(|element| active.as_ref() == Some(element.as_ref()));
+                            let next = match (event.shift_key(), index) {
+                                (true, Some(index)) => (index + stops.len() - 1) % stops.len(),
+                                (true, None) => stops.len() - 1,
+                                (false, Some(index)) => (index + 1) % stops.len(),
+                                (false, None) => 0,
                             };
+                            let _ = stops[next].focus();
                         }
                     }
                     _ => {}
@@ -5340,19 +6441,62 @@ fn disclosure_content_dom_id(content_id: NodeId) -> String {
     )
 }
 
+/// Project the retained trigger and panel pair into a semantic Accordion item.
+fn accordion_item_element(document: &Document, trigger: &Element) -> Result<Element, JsValue> {
+    let item = document.create_element("div")?;
+    item.set_attribute("data-slot", "accordion-item")?;
+    if class_has_token(&trigger.class_name(), "accordion-divider") {
+        item.set_attribute("data-divider", "")?;
+    }
+    let heading = document.create_element("h3")?;
+    heading.set_attribute("data-slot", "accordion-header")?;
+    heading.append_child(trigger)?;
+    item.append_child(&heading)?;
+    Ok(item)
+}
+
+fn disclosure_dom_pair(
+    wrapper_element: &Element,
+    index: u32,
+    accordion: bool,
+) -> Option<(Element, Element)> {
+    let children = wrapper_element.children();
+    if accordion {
+        let item = children.item(index / 2)?;
+        let heading = item.first_element_child()?;
+        let trigger = heading.first_element_child()?;
+        let content = heading.next_element_sibling()?;
+        Some((trigger, content))
+    } else {
+        Some((children.item(index)?, children.item(index + 1)?))
+    }
+}
+
 /// A single-mode Accordion can close a sibling item. Update the whole
 /// group by pairing tree children with DOM children in render order.
 fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
+    if composed_disclosure::sync(tree, trigger_id, trigger_element).unwrap_or(false) {
+        return;
+    }
     let Some(wrapper_id) = tree.get(trigger_id).and_then(|n| n.parent) else {
         return;
     };
-    let Some(wrapper_element) = trigger_element.parent_element() else {
+    let accordion =
+        trigger_element.get_attribute("data-slot").as_deref() == Some("accordion-trigger");
+    let wrapper = if accordion {
+        trigger_element
+            .closest("[data-slot=accordion]")
+            .ok()
+            .flatten()
+    } else {
+        trigger_element.parent_element()
+    };
+    let Some(wrapper_element) = wrapper else {
         return;
     };
     let Some(children) = tree.get(wrapper_id).map(|n| n.children.clone()) else {
         return;
     };
-    let dom_children = wrapper_element.children();
     for (index, &child_id) in children.iter().enumerate() {
         let is_trigger = matches!(
             tree.get(child_id).map(|n| &n.kind),
@@ -5362,7 +6506,9 @@ fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &E
             continue;
         }
         let open = mikui_core::components::disclosure::is_disclosure_open(tree, child_id);
-        let Some(dom_trigger) = dom_children.item(index as u32) else {
+        let Some((dom_trigger, dom_content)) =
+            disclosure_dom_pair(&wrapper_element, index as u32, accordion)
+        else {
             continue;
         };
         let _ = dom_trigger.set_attribute("aria-expanded", if open { "true" } else { "false" });
@@ -5373,11 +6519,60 @@ fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &E
         {
             glyph_span.set_text_content(Some(if open { "v" } else { ">" }));
         }
-        let Some(dom_content) = dom_children.item((index + 1) as u32) else {
-            continue;
-        };
+        if let Ok(Some(path)) =
+            dom_trigger.query_selector("[data-slot=accordion-trigger-icon] > path")
+        {
+            let _ = path.set_attribute("d", accordion_chevron_path(open));
+        }
+        if let Some(NodeKind::Custom { props, .. }) = tree.get(child_id).map(|node| &node.kind) {
+            use mikui_core::components::disclosure;
+            if let Some(text) = disclosure::preview_text(props) {
+                if let Some(preview) = dom_trigger.previous_element_sibling() {
+                    preview.set_text_content(Some(text));
+                }
+                if let Ok(Some(label)) = dom_trigger.query_selector("[data-disclosure-label]") {
+                    label.set_text_content(Some(disclosure::active_label(props)));
+                }
+                if let Ok(Some(path)) = dom_trigger.query_selector("svg > path") {
+                    let _ = path.set_attribute("d", accordion_chevron_path(open));
+                }
+            }
+        }
         set_content_display(&dom_content, open);
     }
+}
+
+fn accordion_chevron_path(open: bool) -> &'static str {
+    if open {
+        "m6 15 6-6 6 6"
+    } else {
+        "m6 9 6 6 6-6"
+    }
+}
+
+fn accordion_trigger_icon(document: &Document, open: bool) -> Result<Element, JsValue> {
+    const SVG_NS: &str = "http://www.w3.org/2000/svg";
+    let size = mikui_style::accordion::accordion(false).icon.to_string();
+    let icon = document.create_element_ns(Some(SVG_NS), "svg")?;
+    for (name, value) in [
+        ("data-slot", "accordion-trigger-icon"),
+        ("aria-hidden", "true"),
+        ("focusable", "false"),
+        ("width", size.as_str()),
+        ("height", size.as_str()),
+        ("viewBox", "0 0 24 24"),
+        ("fill", "none"),
+        ("stroke", "currentColor"),
+        ("stroke-width", "2"),
+        ("stroke-linecap", "round"),
+        ("stroke-linejoin", "round"),
+    ] {
+        icon.set_attribute(name, value)?;
+    }
+    let path = document.create_element_ns(Some(SVG_NS), "path")?;
+    path.set_attribute("d", accordion_chevron_path(open))?;
+    icon.append_child(&path)?;
+    Ok(icon)
 }
 
 /// Renders a `Collapsible`/`AccordionItem`'s trigger — the
@@ -5390,13 +6585,14 @@ fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &E
 /// gesture — this trigger's only gesture *is* an ordinary click, which a
 /// `<button>` already turns Enter/Space into for free.
 ///
-/// The glyph (`>`/`v`) renders inside its own `<span aria-hidden="true">`
+/// The Collapsible glyph (`>`/`v`) renders inside its own `<span aria-hidden="true">`
 /// (review, same class as round 4's own DOM AlertDialog finding: setting
 /// the whole button's `textContent` would fold the glyph into the
 /// button's accessible name, e.g. `"v Section"`, which is redundant
 /// noise once `aria-expanded` already states the open/closed fact) —
 /// [`sync_disclosure_group`] only ever rewrites this span's own text,
-/// never the trigger's label.
+/// never the trigger's label. Accordion uses a decorative trailing SVG
+/// chevron and a heading supplied by its parent group.
 fn render_disclosure_trigger(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -5404,7 +6600,7 @@ fn render_disclosure_trigger(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let label = mikui_core::components::disclosure::active_label(props);
     let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
     let disabled = props
         .get("disabled")
@@ -5414,22 +6610,43 @@ fn render_disclosure_trigger(
     let button = document
         .create_element("button")?
         .dyn_into::<web_sys::HtmlButtonElement>()?;
+    let accordion = props["accordion"] == true;
     button.set_type("button");
-    button.set_disabled(disabled);
-    let class = if node.class.raw().is_empty() {
-        "btn btn-ghost disclosure-trigger".to_string()
-    } else {
-        format!("btn btn-ghost disclosure-trigger {}", node.class.raw())
-    };
-    button.set_class_name(&class);
+    button.set_disabled(disabled && !accordion);
     button.set_attribute("aria-expanded", if open { "true" } else { "false" })?;
-
-    let glyph_span = document.create_element("span")?;
-    glyph_span.set_class_name("disclosure-trigger-glyph");
-    glyph_span.set_attribute("aria-hidden", "true")?;
-    glyph_span.set_text_content(Some(if open { "v" } else { ">" }));
-    button.append_child(&glyph_span)?;
-    button.append_child(&document.create_text_node(&format!(" {label}")))?;
+    if accordion {
+        button.set_class_name(node.class.raw());
+        button.set_attribute("data-slot", "accordion-trigger")?;
+        if disabled {
+            button.set_attribute("aria-disabled", "true")?;
+        }
+        button.append_child(&document.create_text_node(label))?;
+        let icon = accordion_trigger_icon(document, open)?;
+        button.append_child(&icon)?;
+    } else if props["composed"] == true {
+        composed_disclosure::paint_button(document, &button, node, props)?;
+    } else if props["preview"].is_object() {
+        button.set_class_name(node.class.raw());
+        let text = document.create_element("span")?;
+        text.set_attribute("data-disclosure-label", "")?;
+        text.set_text_content(Some(label));
+        button.append_child(&text)?;
+        let icon = accordion_trigger_icon(document, open)?;
+        button.append_child(&icon)?;
+    } else {
+        let class = if node.class.raw().is_empty() {
+            "btn btn-ghost disclosure-trigger".to_string()
+        } else {
+            format!("btn btn-ghost disclosure-trigger {}", node.class.raw())
+        };
+        button.set_class_name(&class);
+        let glyph_span = document.create_element("span")?;
+        glyph_span.set_class_name("disclosure-trigger-glyph");
+        glyph_span.set_attribute("aria-hidden", "true")?;
+        glyph_span.set_text_content(Some(if open { "v" } else { ">" }));
+        button.append_child(&glyph_span)?;
+        button.append_child(&document.create_text_node(&format!(" {label}")))?;
+    }
 
     if !disabled {
         let node_index = id.index();
@@ -5598,6 +6815,18 @@ fn sync_input_otp(
         .map(|s| s.to_string())
 }
 
+fn set_safe_href(anchor: &web_sys::HtmlAnchorElement, href: &str) -> Result<(), JsValue> {
+    anchor.set_href(href);
+    // Read the browser's resolved URL scheme before making the link live.
+    if !matches!(
+        anchor.protocol().as_str(),
+        "http:" | "https:" | "file:" | "mailto:" | "tel:"
+    ) {
+        anchor.remove_attribute("href")?;
+    }
+    Ok(())
+}
+
 fn render_button(
     tree: &AppTree,
     node: &mikui_runtime::Node,
@@ -5605,11 +6834,25 @@ fn render_button(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
+    let details = b.details.as_deref();
+    if let Some(href) = details.and_then(|d| d.href.as_deref()) {
+        let link = document
+            .create_element("a")?
+            .dyn_into::<web_sys::HtmlAnchorElement>()?;
+        if !b.disabled {
+            set_safe_href(&link, href)?;
+        }
+        if details.is_some_and(|details| details.link_new_tab) {
+            link.set_target("_blank");
+            link.set_rel("noopener noreferrer");
+        }
+        paint_button_content(document, &link, node, b)?;
+        return Ok(link.into());
+    }
     let button = document
         .create_element("button")?
         .dyn_into::<web_sys::HtmlButtonElement>()?;
-    button.set_type("button");
-    button.set_text_content(Some(&b.label));
+    button.set_type(button_type(tree, node.id));
 
     // Native disabled semantics suppress user activation. The public recipe
     // keeps pointer-events enabled so the button blocks controls beneath it.
@@ -5618,6 +6861,7 @@ fn render_button(
     // The popup owns command styling and resolves the live action on selection.
     // A detached, closed or disabled item must never fire a stale action.
     if is_context_menu_item_button(tree, node) {
+        button.set_text_content(Some(&b.label));
         button.set_class_name(node.class.raw());
         if b.disabled {
             button.set_attribute("aria-disabled", "true")?;
@@ -5625,24 +6869,11 @@ fn render_button(
         return Ok(button.into());
     }
 
-    let variant_class = match b.variant {
-        ButtonVariant::Primary => "btn btn-primary",
-        ButtonVariant::Secondary => "btn btn-secondary",
-        ButtonVariant::Destructive => "btn btn-destructive",
-        ButtonVariant::Outline => "btn btn-outline",
-        ButtonVariant::Ghost => "btn btn-ghost",
-        ButtonVariant::Link => "btn btn-link",
-        // ButtonVariant is `#[non_exhaustive]`; fall back to primary.
-        _ => "btn btn-primary",
-    };
-    let class = if node.class.raw().is_empty() {
-        variant_class.to_string()
-    } else {
-        format!("{} {}", variant_class, node.class.raw())
-    };
-    button.set_class_name(&class);
+    paint_button_content(document, &button, node, b)?;
+    element_presentation::button_state(&button, tree, node.id, Rc::as_ptr(owner) as usize)?;
 
-    let retained = crate::live_update::record_button(owner, tree, node);
+    let retained = crate::live_update::record_button(owner, tree, node)
+        || live_view::managed_output(tree, node);
     // An owned Button can be enabled later, so install its listener once.
     // Ordinary rendering continues to skip listeners on disabled Buttons.
     if retained || !b.disabled {
@@ -5675,6 +6906,14 @@ fn render_button(
                     }
                 }
                 fire_action(&owner, action_idx, action_gen);
+                if let Some(button) = event
+                    .current_target()
+                    .and_then(|target| target.dyn_into::<Element>().ok())
+                {
+                    if let Err(error) = element_presentation::dispatch(owner.clone(), id, &button) {
+                        web_sys::console::error_1(&error);
+                    }
+                }
             }) as Box<dyn Fn(_)>);
             button.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
             windowed::keep_event_listener(&button, "click", onclick);
@@ -5682,6 +6921,182 @@ fn render_button(
     }
 
     Ok(button.into())
+}
+
+fn paint_button_content(
+    document: &Document,
+    element: &Element,
+    node: &mikui_runtime::Node,
+    b: &mikui_runtime::ButtonProps,
+) -> Result<(), JsValue> {
+    let variant_class = match b.variant {
+        ButtonVariant::Primary => "btn btn-primary",
+        ButtonVariant::Secondary => "btn btn-secondary",
+        ButtonVariant::Destructive => "btn btn-destructive",
+        ButtonVariant::Outline => "btn btn-outline",
+        ButtonVariant::Ghost => "btn btn-ghost",
+        ButtonVariant::Link => "btn btn-link",
+        // ButtonVariant is `#[non_exhaustive]`; fall back to primary.
+        _ => "btn btn-primary",
+    };
+    let class = if node.class.raw().is_empty() {
+        variant_class.to_string()
+    } else {
+        format!("{} {}", variant_class, node.class.raw())
+    };
+    element.set_class_name(&class);
+
+    let Some(details) = &b.details else {
+        element.set_text_content(Some(&b.label));
+        return Ok(());
+    };
+    if details.rounded {
+        element.set_attribute("data-rounded", "true")?;
+    }
+    if details.loading.is_some() {
+        element.set_attribute("aria-busy", "true")?;
+    }
+    let explicit_size = details.size.map(mikui_runtime::ButtonSize::as_str);
+    let metrics = mikui_style::button::sized(explicit_size, details.has_adornments());
+    if let Some(metrics) = metrics {
+        let size = explicit_size.unwrap_or("default");
+        element.set_attribute("data-size", size)?;
+        apply_sized_button_style(element, b.variant, size, metrics, details)?;
+    }
+    // Adornments select a sized recipe even without an explicit size.
+    let icon_size = metrics.map_or(0, |metrics| metrics.icon);
+    if details.has_start() {
+        add_button_adornment(
+            document,
+            element,
+            details,
+            mikui_runtime::ButtonIconPosition::Start,
+            icon_size,
+        )?;
+    }
+    if !b.label.is_empty() {
+        element.append_child(&document.create_text_node(&b.label))?;
+    }
+    if let Some(text) = &details.end_text {
+        let end = document.create_element("span")?;
+        end.set_attribute("data-slot", "button-end-text")?;
+        end.set_attribute("aria-hidden", "true")?;
+        end.set_text_content(Some(text));
+        element.append_child(&end)?;
+    }
+    if details.has_end() {
+        add_button_adornment(
+            document,
+            element,
+            details,
+            mikui_runtime::ButtonIconPosition::End,
+            icon_size,
+        )?;
+    }
+    Ok(())
+}
+
+fn apply_sized_button_style(
+    element: &Element,
+    variant: ButtonVariant,
+    size: &str,
+    metrics: mikui_style::button::ButtonMetrics,
+    details: &mikui_runtime::ButtonDetails,
+) -> Result<(), JsValue> {
+    use mikui_style::button;
+
+    let style = element.unchecked_ref::<web_sys::HtmlElement>().style();
+    for (name, value) in [
+        ("height", metrics.height as f32),
+        ("font-size", metrics.font_size),
+        ("line-height", metrics.line_height),
+        ("gap", metrics.gap as f32),
+        ("pad-start", metrics.padding_for(details.has_start()) as f32),
+        ("pad-end", metrics.padding_for(details.has_end()) as f32),
+        ("border-width", metrics.border as f32),
+        ("pressed-offset", button::ACTIVE_OFFSET as f32),
+        ("focus-width", button::FOCUS_WIDTH as f32),
+        ("underline-offset", button::UNDERLINE_OFFSET as f32),
+    ] {
+        style.set_property(&format!("--button-{name}"), &format!("{value}px"))?;
+    }
+    style.set_property("--button-font-weight", &metrics.font_weight.to_string())?;
+    style.set_property(
+        "--button-disabled-opacity",
+        &button::DISABLED_OPACITY.to_string(),
+    )?;
+    if metrics.square {
+        style.set_property("--button-width", "var(--button-height)")?;
+    } else {
+        style.remove_property("--button-width")?;
+    }
+    if let Some(cap) = metrics.radius_cap {
+        style.set_property(
+            "--button-radius",
+            &format!("min(var(--radius-md, 6px), {cap}px)"),
+        )?;
+    } else {
+        style.remove_property("--button-radius")?;
+    }
+
+    let inline = size == "inline";
+    let decoration = if button::colors(variant.as_str(), false, inline).underline_on_hover {
+        "underline"
+    } else {
+        "none"
+    };
+    style.set_property("--button-hover-decoration", decoration)?;
+    for (scheme, dark) in [("light", false), ("dark", true)] {
+        let colors = button::colors(variant.as_str(), dark, inline);
+        for (name, color) in [
+            ("fill", colors.idle.fill),
+            ("text", colors.idle.text),
+            ("border", colors.idle.border),
+            ("hover-fill", colors.hover.fill),
+            ("hover-text", colors.hover.text),
+            ("focus-border", colors.focus_border),
+            ("focus-ring", colors.focus_ring),
+        ] {
+            recipe::set_color(&style, &format!("--button-{scheme}-{name}"), color, dark)?;
+        }
+        for (name, color) in [
+            ("expanded-fill", colors.expanded.map(|paint| paint.fill)),
+            ("expanded-text", colors.expanded.map(|paint| paint.text)),
+        ] {
+            let property = format!("--button-{scheme}-{name}");
+            if let Some(color) = color {
+                recipe::set_color(&style, &property, color, dark)?;
+            } else {
+                style.remove_property(&property)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn add_button_adornment(
+    document: &Document,
+    element: &Element,
+    details: &mikui_runtime::ButtonDetails,
+    position: mikui_runtime::ButtonIconPosition,
+    size: u32,
+) -> Result<(), JsValue> {
+    use mikui_runtime::ButtonIconPosition::{End, Start};
+    let (placement, glyph) = match position {
+        Start => ("inline-start", &details.leading_icon),
+        End => ("inline-end", &details.trailing_icon),
+    };
+    let adornment = if details.loading == Some(position) {
+        spinner_element(document, "", size as f32)?
+    } else if let Some(glyph) = glyph {
+        icon::build_svg(document, size, glyph.document())?
+    } else {
+        return Ok(());
+    };
+    adornment.set_attribute("aria-hidden", "true")?;
+    adornment.set_attribute("data-icon", placement)?;
+    element.append_child(&adornment)?;
+    Ok(())
 }
 
 /// Fire `(index, generation)` against `owner` and propagate its
@@ -5937,6 +7352,13 @@ impl NativeTextField {
         })
     }
 
+    fn lacks_selection_api(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
+        Ok(matches!(
+            self.input_type.call0(input)?.as_string().as_deref(),
+            Some("email" | "time")
+        ))
+    }
+
     pub(crate) fn is_text(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
         Ok(self.input_type.call0(input)?.as_string().as_deref() == Some("text"))
     }
@@ -6034,6 +7456,14 @@ impl NativeTextField {
         &self,
         input: &HtmlInputElement,
     ) -> Result<InputSelection, JsValue> {
+        if self.lacks_selection_api(input)? {
+            let end = self.read_value(input)?.encode_utf16().count() as u32;
+            return Ok(InputSelection {
+                start: end,
+                end,
+                direction: "none".into(),
+            });
+        }
         let start = self.selection_start.call0(input)?.as_f64();
         let end = self.selection_end.call0(input)?.as_f64();
         let direction = self.selection_direction.call0(input)?.as_string();
@@ -6052,6 +7482,9 @@ impl NativeTextField {
         input: &HtmlInputElement,
         selection: &InputSelection,
     ) -> Result<(), JsValue> {
+        if self.lacks_selection_api(input)? {
+            return Ok(());
+        }
         self.set_selection_range
             .call3(
                 input,
@@ -6168,6 +7601,69 @@ fn blur_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) ->
     )
 }
 
+pub(crate) fn configure_text_input(
+    input: &HtmlInputElement,
+    field: &mikui_runtime::TextFieldProps,
+) {
+    use mikui_runtime::TextFieldKind;
+    input.set_type(match field.kind {
+        TextFieldKind::Text => "text",
+        TextFieldKind::Email => "email",
+        TextFieldKind::Password => "password",
+        TextFieldKind::Time => "time",
+        TextFieldKind::Search => "search",
+        TextFieldKind::Url => "url",
+        TextFieldKind::Tel => "tel",
+        TextFieldKind::File => "file",
+    });
+    if field.kind == TextFieldKind::Time {
+        input.set_step("1");
+    }
+    input.set_required(field.required);
+}
+
+pub(crate) fn button_type(tree: &AppTree, id: NodeId) -> &'static str {
+    if mikui_core::headless::form::role(tree, id) == Some(mikui_core::headless::form::Role::Submit)
+    {
+        "submit"
+    } else {
+        "button"
+    }
+}
+
+fn write_text_field_selection(
+    native: &NativeTextField,
+    input: &HtmlInputElement,
+    field: &mikui_runtime::TextFieldProps,
+) -> Result<(), JsValue> {
+    // #329: restore the supplied `caret`/`anchor`, not just `value` —
+    // `set_value` alone always leaves the native caret at the end.
+    // `caret`/`anchor` mirror `InputSelection::byte_offsets`: equal (or no
+    // `anchor`) is a collapsed caret; otherwise the smaller of the two is
+    // `selectionStart` and `selectionDirection` says which end `caret`
+    // actually is.
+    let caret_utf16 = byte_offset_to_utf16_offset(&field.value, field.caret) as u32;
+    let (start, end, direction) = match field.anchor {
+        Some(anchor) => {
+            let anchor_utf16 = byte_offset_to_utf16_offset(&field.value, anchor) as u32;
+            if field.caret <= anchor {
+                (caret_utf16, anchor_utf16, "backward")
+            } else {
+                (anchor_utf16, caret_utf16, "forward")
+            }
+        }
+        None => (caret_utf16, caret_utf16, "none"),
+    };
+    native.write_selection(
+        input,
+        &InputSelection {
+            start,
+            end,
+            direction: direction.into(),
+        },
+    )
+}
+
 /// Renders [`mikui_runtime::NodeKind::TextField`] (#312) through a real
 /// `<input>` — a native element gets focus/caret/selection, keyboard
 /// editing, and IME composition for free, which is exactly the "mikui-web
@@ -6190,12 +7686,17 @@ fn render_text_field(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
+    use mikui_runtime::TextFieldKind;
+    if field.kind == TextFieldKind::File {
+        return file_input::render(document, node, field).map(Into::into);
+    }
     let input: HtmlInputElement = create_html_element(document, "input")?;
-    input.set_type("text");
+    configure_text_input(&input, field);
     let native = Rc::new(NativeTextField::new(document)?);
     native.write_value(&input, &field.value)?;
     input.set_placeholder(&field.placeholder);
     input.set_disabled(field.disabled);
+    input.set_read_only(class_has_token(node.class.raw(), "readonly"));
 
     // #405: `id` is how a `<label for="...">` associates with this field
     // and how autofill/test automation targets it — no-op (attribute left
@@ -6204,32 +7705,7 @@ fn render_text_field(
         input.set_id(id);
     }
 
-    // #329: restore the supplied `caret`/`anchor`, not just `value` —
-    // `set_value` alone always leaves the native caret at the end.
-    // `caret`/`anchor` mirror `InputSelection::byte_offsets`: equal (or no
-    // `anchor`) is a collapsed caret; otherwise the smaller of the two is
-    // `selectionStart` and `selectionDirection` says which end `caret`
-    // actually is.
-    let caret_utf16 = byte_offset_to_utf16_offset(&field.value, field.caret) as u32;
-    let (start, end, direction) = match field.anchor {
-        Some(anchor) => {
-            let anchor_utf16 = byte_offset_to_utf16_offset(&field.value, anchor) as u32;
-            if field.caret <= anchor {
-                (caret_utf16, anchor_utf16, "backward")
-            } else {
-                (anchor_utf16, caret_utf16, "forward")
-            }
-        }
-        None => (caret_utf16, caret_utf16, "none"),
-    };
-    native.write_selection(
-        &input,
-        &InputSelection {
-            start,
-            end,
-            direction: direction.into(),
-        },
-    )?;
+    write_text_field_selection(&native, &input, field)?;
 
     let class = if node.class.raw().is_empty() {
         "text-field".to_string()

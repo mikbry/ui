@@ -49,6 +49,9 @@ struct Projection {
     empty: HtmlElement,
     status: Element,
     options: Vec<HtmlElement>,
+    groups: Vec<(HtmlElement, Vec<usize>)>,
+    chips: Vec<(HtmlElement, HtmlElement)>,
+    toggle: Option<HtmlElement>,
     was_connected: Cell<bool>,
     keep_query_until_blur: Cell<bool>,
     dismissal: PopupOwner,
@@ -75,12 +78,10 @@ impl Projection {
             self.dismissal.close();
             self.pending_presses.borrow_mut().clear();
         }
-        let value = if open || self.keep_query_until_blur.get() {
+        let value = if self.keep_query_until_blur.get() {
             model.query()
         } else {
-            model
-                .value()
-                .map_or("", |index| model.items()[index].label())
+            snapshot.display()
         };
         // Leave the native caret, selection and IME alone during input.
         if self.input.value() != value {
@@ -90,6 +91,34 @@ impl Projection {
         self.input
             .set_attribute("aria-expanded", if open { "true" } else { "false" })?;
         self.popup.set_hidden(!open);
+        if let Some(toggle) = &self.toggle {
+            toggle.set_attribute("aria-expanded", if open { "true" } else { "false" })?;
+            if snapshot.appearance.popup {
+                let selected = model.value().map_or(snapshot.label.as_str(), |index| {
+                    model.items()[index].label()
+                });
+                if let Some(text) = toggle.first_element_child() {
+                    text.set_text_content(Some(selected));
+                }
+            } else {
+                let clear = snapshot.appearance.clearable && model.value().is_some();
+                toggle.set_attribute(
+                    "aria-label",
+                    if clear {
+                        "Clear selection"
+                    } else {
+                        "Show options"
+                    },
+                )?;
+                toggle.set_attribute("data-action", if clear { "clear" } else { "toggle" })?;
+            }
+        }
+        for (index, (chip, _)) in self.chips.iter().enumerate() {
+            chip.set_hidden(!snapshot.is_value(index));
+        }
+        for (group, indices) in &self.groups {
+            group.set_hidden(!indices.iter().any(|&index| model.is_item_visible(index)));
+        }
         let mut any_visible = false;
         let mut active = None;
         for (index, option) in self.options.iter().enumerate() {
@@ -99,13 +128,15 @@ impl Projection {
             let highlighted =
                 open && visible && !model.is_item_disabled(index) && model.is_selected(index);
             // The open listbox follows focus. Only confirmation changes the value.
-            let selected = if open {
+            let selected = if snapshot.appearance.nova {
+                snapshot.is_value(index)
+            } else if open {
                 highlighted
             } else {
                 model.is_value(index)
             };
             option.set_attribute("aria-selected", if selected { "true" } else { "false" })?;
-            option.toggle_attribute_with_force("data-committed", model.is_value(index))?;
+            option.toggle_attribute_with_force("data-committed", snapshot.is_value(index))?;
             option.toggle_attribute_with_force("data-highlighted", highlighted)?;
             if highlighted {
                 active = Some(option);
@@ -171,7 +202,13 @@ impl Projection {
                 && !self.is_open()
                 && self.input.matches(":focus").unwrap_or(false)
             {
-                self.input.select();
+                if snapshot.appearance.popup {
+                    if let Some(button) = &self.toggle {
+                        let _ = button.focus();
+                    }
+                } else {
+                    self.input.select();
+                }
             }
             if let Some(action) = action {
                 fire_action(&self.owner, action.index(), action.generation());
@@ -197,7 +234,13 @@ impl Projection {
                 event.prevent_default();
                 event.stop_propagation();
                 self.interact(Interaction::Dismiss);
-                self.input.select();
+                if self.root.has_attribute("data-combobox-button") {
+                    if let Some(button) = &self.toggle {
+                        let _ = button.focus();
+                    }
+                } else {
+                    self.input.select();
+                }
                 return;
             }
             _ => return,
@@ -247,7 +290,7 @@ impl Projection {
         outside_hit: Option<bool>,
     ) -> Result<(), JsValue> {
         let path = event.composed_path();
-        if path.includes(&self.input, 0) || path.includes(&self.popup, 0) {
+        if path.includes(&self.root, 0) || path.includes(&self.popup, 0) {
             return Ok(());
         }
         // Resolve boundaries at dispatch, since an open control may move.
@@ -326,9 +369,7 @@ impl Projection {
         let shadow = self.root.get_root_node().dyn_into::<ShadowRoot>()?;
         Ok(shadow
             .element_from_point(x as f32, y as f32)
-            .is_some_and(|hit| {
-                !self.input.is_same_node(Some(&hit)) && !self.popup.contains(Some(&hit))
-            }))
+            .is_some_and(|hit| !self.root.contains(Some(&hit)) && !self.popup.contains(Some(&hit))))
     }
 
     fn host_fallback(
@@ -385,7 +426,17 @@ pub(super) fn render(
     let list_id = format!("mikui-combobox-{serial}-list");
 
     let root = document.create_element("div")?;
+    let appearance = &snapshot.appearance;
     root.set_class_name(&format!("combobox {class}"));
+    if appearance.nova {
+        root.set_attribute("data-combobox-nova", "")?;
+    }
+    if appearance.popup {
+        root.set_attribute("data-combobox-button", "")?;
+    }
+    if appearance.multiple {
+        root.set_attribute("data-combobox-multiple", "")?;
+    }
     let input: HtmlInputElement = document.create_element("input")?.dyn_into()?;
     input.set_type("text");
     input.set_class_name("text-field combobox-input");
@@ -396,15 +447,74 @@ pub(super) fn render(
     input.set_attribute("aria-autocomplete", "list")?;
     input.set_attribute("aria-controls", &list_id)?;
     input.set_attribute("aria-label", &snapshot.label)?;
-    root.append_child(&input)?;
+    if appearance.invalid {
+        input.set_attribute("aria-invalid", "true")?;
+    }
+    let mut toggle = None;
+    let mut chips = Vec::new();
+    if appearance.nova {
+        let field = document.create_element("div")?;
+        field.set_class_name("combobox-field");
+        if let Some(icon) = &appearance.leading_icon {
+            let icon = super::icon::build_svg(document, 16, icon.document())?;
+            icon.set_attribute("class", "combobox-leading-icon")?;
+            field.append_child(&icon)?;
+        }
+        if appearance.multiple {
+            for item in snapshot.model.items() {
+                let chip: HtmlElement = document.create_element("span")?.dyn_into()?;
+                chip.set_class_name("combobox-chip");
+                chip.set_text_content(Some(item.label()));
+                let remove: HtmlElement = document.create_element("button")?.dyn_into()?;
+                remove.set_attribute("type", "button")?;
+                remove.set_attribute("aria-label", &format!("Remove {}", item.label()))?;
+                remove.set_text_content(Some("×"));
+                chip.append_child(&remove)?;
+                field.append_child(&chip)?;
+                chips.push((chip, remove));
+            }
+        }
+        if !appearance.popup {
+            field.append_child(&input)?;
+        }
+        if !appearance.multiple {
+            let button: HtmlElement = document.create_element("button")?.dyn_into()?;
+            button.set_class_name("combobox-toggle");
+            button.set_attribute("type", "button")?;
+            button.set_attribute("aria-haspopup", "listbox")?;
+            button.set_attribute("aria-controls", &list_id)?;
+            if snapshot.disabled {
+                button.set_attribute("disabled", "")?;
+            }
+            if appearance.popup {
+                let value = document.create_element("span")?;
+                button.append_child(&value)?;
+            }
+            let glyph = document.create_element("span")?;
+            glyph.set_class_name("combobox-toggle-icon");
+            glyph.set_attribute("aria-hidden", "true")?;
+            button.append_child(&glyph)?;
+            field.append_child(&button)?;
+            toggle = Some(button);
+        }
+        root.append_child(&field)?;
+    } else {
+        root.append_child(&input)?;
+    }
 
     let popup: HtmlElement = document.create_element("div")?.dyn_into()?;
     popup.set_class_name("combobox-popup");
+    if appearance.popup {
+        popup.append_child(&input)?;
+    }
     let list: HtmlElement = document.create_element("div")?.dyn_into()?;
     list.set_class_name("combobox-list");
     list.set_id(&list_id);
     list.set_tab_index(-1);
     list.set_attribute("role", "listbox")?;
+    if appearance.multiple {
+        list.set_attribute("aria-multiselectable", "true")?;
+    }
     list.set_attribute("aria-label", &snapshot.label)?;
     popup.append_child(&list)?;
     let empty: HtmlElement = document.create_element("div")?.dyn_into()?;
@@ -419,6 +529,8 @@ pub(super) fn render(
     root.append_child(&status)?;
 
     let mut options = Vec::new();
+    let mut groups: Vec<(HtmlElement, Vec<usize>)> = Vec::new();
+    let mut last_group = None;
     for (index, item) in snapshot.model.items().iter().enumerate() {
         let option: HtmlElement = document.create_element("div")?.dyn_into()?;
         option.set_class_name("combobox-option");
@@ -427,8 +539,36 @@ pub(super) fn render(
         if item.is_disabled() {
             option.set_attribute("aria-disabled", "true")?;
         }
+        let group = snapshot.group(index);
+        if group != last_group {
+            last_group = group;
+            if let Some(group) = group {
+                let section: HtmlElement = document.create_element("div")?.dyn_into()?;
+                section.set_attribute("role", "group")?;
+                section.set_attribute("aria-label", group)?;
+                section.set_class_name("combobox-option-group");
+                let title = document.create_element("div")?;
+                title.set_class_name("combobox-option-group-label");
+                title.set_text_content(Some(group));
+                section.append_child(&title)?;
+                list.append_child(&section)?;
+                groups.push((section, Vec::new()));
+            }
+        }
         option.set_text_content(Some(item.label()));
-        list.append_child(&option)?;
+        if let Some(description) = snapshot.description(index) {
+            let detail = document.create_element("small")?;
+            detail.set_class_name("combobox-option-description");
+            detail.set_text_content(Some(description));
+            option.append_child(&detail)?;
+        }
+        if group.is_some() {
+            let (section, indices) = groups.last_mut().expect("combobox group is present");
+            section.append_child(&option)?;
+            indices.push(index);
+        } else {
+            list.append_child(&option)?;
+        }
         options.push(option);
     }
 
@@ -442,6 +582,9 @@ pub(super) fn render(
         empty,
         status,
         options,
+        groups,
+        chips,
+        toggle,
         was_connected: Cell::new(false),
         keep_query_until_blur: Cell::new(false),
         dismissal: PopupOwner::new(document)?,
@@ -453,6 +596,36 @@ pub(super) fn render(
         return Ok(root);
     }
 
+    if let Some(toggle) = &projection.toggle {
+        projection.listen(toggle, "mousedown", |_, event| event.prevent_default())?;
+        projection.listen(toggle, "click", |this, _| {
+            let clear = this
+                .toggle
+                .as_ref()
+                .and_then(|button| button.get_attribute("data-action"))
+                .as_deref()
+                == Some("clear");
+            if clear {
+                this.interact(Interaction::Clear);
+                let _ = this.input.focus();
+            } else if this.is_open() {
+                this.interact(Interaction::Dismiss);
+                if let Some(button) = &this.toggle {
+                    let _ = button.focus();
+                }
+            } else {
+                this.interact(Interaction::Open);
+                let _ = this.input.focus();
+            }
+        })?;
+    }
+    for (index, (_, chip)) in projection.chips.iter().enumerate() {
+        projection.listen(chip, "mousedown", |_, event| event.prevent_default())?;
+        projection.listen(chip, "click", move |this, _| {
+            this.interact(Interaction::Remove(index));
+            let _ = this.input.focus();
+        })?;
+    }
     projection.listen(&projection.input, "focus", |this, _| {
         if !this.is_open() {
             this.input.select();
@@ -471,8 +644,14 @@ pub(super) fn render(
             this.keydown(event);
         }
     })?;
-    projection.listen(&projection.input, "blur", |this, _| {
-        if this.keep_query_until_blur.replace(false) || this.is_open() {
+    projection.listen(&projection.input, "blur", |this, event| {
+        let next = event
+            .dyn_ref::<web_sys::FocusEvent>()
+            .and_then(web_sys::FocusEvent::related_target)
+            .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+        if !this.root.contains(next.as_ref())
+            && (this.keep_query_until_blur.replace(false) || this.is_open())
+        {
             this.interact(Interaction::Dismiss);
         }
     })?;

@@ -1,0 +1,8 @@
+[
+  { "id": "demo", "label": "Preview", "height": 420 },
+  { "id": "basic", "label": "Basic", "height": 112 },
+  { "id": "shortcuts", "label": "Shortcuts", "height": 112 },
+  { "id": "groups", "label": "Groups", "height": 112 },
+  { "id": "scrollable", "label": "Scrollable", "height": 112 },
+  { "id": "rtl", "label": "RTL", "height": 460 }
+]
