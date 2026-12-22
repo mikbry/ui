@@ -1,0 +1,34 @@
+{
+  "generatedBy": "rendering-paths-screenshot --manifest",
+  "boundsAreRelativeToEachCell": true,
+  "layouts": {
+    "compact": {"cases": ["clipping", "borders"], "cell": "140 x 80", "whole": "x=10 y=10 w=120 h=60", "fractional": "x=10.5 y=10.25 w=120.5 h=60.5"},
+    "padded": {"cases": ["shadows", "translucent"], "cell": "180 x 120", "whole": "x=30 y=30 w=120 h=60", "fractional": "x=30.5 y=30.25 w=120.5 h=60.5"}
+  },
+  "runs": [
+    {
+      "slug": true,
+      "dir": "slug-on",
+      "commit": "76aae408650afee495e085187831a6554340e204",
+      "cratesTree": "aa6d7f373c538750ef9764f0054870f2fc8dc656",
+      "dirtyPaths": "0",
+      "adapter": "Apple M4 Max",
+      "backend": "Metal",
+      "deviceType": "IntegratedGpu",
+      "command": "cargo run -p wgpu-screenshot --release --features offscreen --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-on --manifest docs/rendering-paths/captures/manifest.json",
+      "files": ["clipping-whole.png", "clipping-fractional.png", "borders-whole.png", "borders-fractional.png", "shadows-whole.png", "shadows-fractional.png", "translucent-whole.png", "translucent-fractional.png"]
+    },
+    {
+      "slug": false,
+      "dir": "slug-off",
+      "commit": "76aae408650afee495e085187831a6554340e204",
+      "cratesTree": "aa6d7f373c538750ef9764f0054870f2fc8dc656",
+      "dirtyPaths": "0",
+      "adapter": "Apple M4 Max",
+      "backend": "Metal",
+      "deviceType": "IntegratedGpu",
+      "command": "cargo run -p wgpu-screenshot --release --no-default-features --features offscreen --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-off --manifest docs/rendering-paths/captures/manifest.json",
+      "files": ["clipping-whole.png", "clipping-fractional.png", "borders-whole.png", "borders-fractional.png", "shadows-whole.png", "shadows-fractional.png", "translucent-whole.png", "translucent-fractional.png"]
+    }
+  ]
+}
