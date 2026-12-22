@@ -245,6 +245,13 @@ async function verify(cdp, host, dir) {
     const anchor = [...reading.items].sort((a, b) => a.y - b.y)
       .find(part => historyIds.includes(part.id) && intersects(part, reading.viewport));
     assert.ok(anchor, `${host} has an identifiable message at the current reading position`);
+    if (host === 'dom') {
+      assert.ok(await read(`(() => {
+        const region = document.querySelector('[data-slot=message-scroller-notice][role=status]');
+        return region && getComputedStyle(region).display !== 'none'
+          && region.getAttribute('aria-live') === 'polite' && region.textContent === '';
+      })()`), 'the empty live region is mounted before loading');
+    }
     await input(reading.load);
     const loaded = await until(row, s => {
       const retained = hasItem(s, anchor.id);
@@ -255,17 +262,29 @@ async function verify(cdp, host, dir) {
     if (host !== 'gpu') assert.deepEqual(itemIds(loaded), historyIds, `${host} all history rows restored`);
     const announced = await until(row, s => ['History loaded', 'Scroll up to see earlier messages.']
       .every(text => normalize(s.announcement).includes(text)), 'announces that earlier messages are available');
-    await input(announced.load);
+    if (host === 'dom' && width === 320) {
+      const area = await read(`(() => {
+        const el = document.querySelector('[data-slot=message-scroller-notice]');
+        const {x,y,width,height} = el.getBoundingClientRect();
+        return {x,y,width,height};
+      })()`);
+      assert.ok(area.y >= announced.viewport.y && area.y + area.height <= announced.viewport.y + announced.viewport.height);
+      await input(area,'wheel',-50);
+      const above = await until(row, s => s.viewport.offset < announced.viewport.offset - 20 && s.announcement,
+        'wheel passes through visible feedback to the transcript');
+      await input(above.end);
+      await until(row, s => atLatest(s) && s.announcement, 'scroll-to-end remains reachable during feedback');
+    }
+    const restored = width === 840
+      ? await until(row, s => normalize(s.announcement) === '' && s.load?.disabled && s.reset?.disabled === false,
+        'dismisses the history notice without further input', 120)
+      : announced;
+    await input(restored.load);
     const afterDisabledLoad = await state(row);
     assert.ok(afterDisabledLoad.load.disabled && afterDisabledLoad.load.label === 'History Loaded'
       && !afterDisabledLoad.reset.disabled && hasItem(afterDisabledLoad, anchor.id),
       `${host} disabled load leaves the restored history unchanged`);
     if (host !== 'gpu') assert.deepEqual(itemIds(afterDisabledLoad), itemIds(loaded));
-
-    if (width === 840) {
-      await until(row, s => normalize(s.announcement) === '' && s.load?.disabled && s.reset?.disabled === false,
-        'dismisses the history notice without resetting the restored messages', 120);
-    }
 
     await input(loaded.viewport);
     await key('Home', 36);

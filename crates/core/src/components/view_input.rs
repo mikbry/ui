@@ -10,6 +10,11 @@ use std::time::Duration;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Passive;
 
+/// Non-interactive feedback above an input surface leaves the underlying
+/// pointer targets reachable. Canvas already hit-tests only controls.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PointerTransparent;
+
 /// Block text without paragraph or heading semantics.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BlockText;

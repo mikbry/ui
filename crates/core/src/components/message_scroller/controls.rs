@@ -152,7 +152,7 @@ struct HistoryParts {
     older: Vec<NodeId>,
     reset: NodeId,
     load: NodeId,
-    notice: Option<NodeId>,
+    notice: Option<Notice>,
 }
 
 pub(super) fn reset_button(
@@ -175,12 +175,34 @@ pub(super) fn reset_button(
     Ok(reset)
 }
 
+#[derive(Clone, PartialEq)]
+pub(super) struct Notice {
+    region: NodeId,
+    surface: NodeId,
+    title: (NodeId, String),
+    description: (NodeId, String),
+}
+impl Notice {
+    fn present(&self, tree: &mut AppTree, visible: bool) {
+        set_visible(tree, self.surface, visible);
+        for (id, text) in [&self.title, &self.description] {
+            tree.set_text(*id, if visible { text.as_str() } else { "" });
+        }
+        let name = if visible {
+            format!("{}. {}", self.title.1, self.description.1)
+        } else {
+            String::new()
+        };
+        tree.set_presentation(self.region, status_semantics(&name));
+    }
+}
+
 pub(super) fn notice(
     tree: &mut AppTree,
     parent: NodeId,
     title: String,
     description: String,
-) -> Result<NodeId, ClassParseError> {
+) -> Result<Notice, ClassParseError> {
     tree.set_presentation(
         parent,
         EdgeOverlay {
@@ -190,18 +212,21 @@ pub(super) fn notice(
             outside: recipe::NOTICE_OFFSET,
         },
     );
-    let notice = tree.push_view(parent, recipe::NOTICE)?;
-    let name = format!("{title}. {description}");
-    tree.set_presentation(notice, status_semantics(&name));
+    // Keep an empty live region mounted between announcements. Only the
+    // visual surface collapses, and the text nodes receive fresh content.
+    let region = tree.push_view(parent, recipe::COLUMN)?;
+    tree.set_presentation(region, CenterInline);
+    tree.set_presentation(region, crate::components::view_input::PointerTransparent);
     tree.set_presentation(
-        notice,
+        region,
         ElementAttributes(vec![
             ("data-slot", "message-scroller-notice".into()),
             ("role", "status".into()),
-            ("aria-label", name),
+            ("aria-live", "polite".into()),
+            ("aria-atomic", "true".into()),
         ]),
     );
-    tree.set_presentation(notice, CenterInline);
+    let notice = tree.push_view(region, recipe::NOTICE)?;
     tree.set_presentation(notice, recipe::NOTICE_SURFACE);
     tree.set_presentation(
         notice,
@@ -211,21 +236,26 @@ pub(super) fn notice(
             ..Default::default()
         },
     );
-    tree.push_text(notice, title, TextVariant::Body, recipe::NOTICE_TITLE)?;
-    tree.push_text(
-        notice,
-        description,
-        TextVariant::Body,
-        recipe::NOTICE_DESCRIPTION,
-    )?;
-    set_visible(tree, notice, false);
+    let notice = Notice {
+        region,
+        surface: notice,
+        title: (
+            tree.push_text(notice, "", TextVariant::Body, recipe::NOTICE_TITLE)?,
+            title,
+        ),
+        description: (
+            tree.push_text(notice, "", TextVariant::Body, recipe::NOTICE_DESCRIPTION)?,
+            description,
+        ),
+    };
+    notice.present(tree, false);
     Ok(notice)
 }
 
 pub(super) struct HistoryControls {
     pub history: History,
     pub reset: NodeId,
-    pub notice: Option<NodeId>,
+    pub notice: Option<Notice>,
     pub hint: Option<String>,
 }
 impl HistoryControls {
@@ -260,7 +290,14 @@ impl HistoryControls {
             set_visible(tree, id, false);
         }
         outputs.extend([self.reset, load]);
-        outputs.extend(self.notice);
+        if let Some(notice) = &self.notice {
+            outputs.extend([
+                notice.region,
+                notice.surface,
+                notice.title.0,
+                notice.description.0,
+            ]);
+        }
         tree.set_binding(
             root,
             binding(root, vec![self.reset, load], outputs, history_input),
@@ -286,20 +323,20 @@ fn history_input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32)
     };
     match event {
         ViewEvent::Activate(id) if id == parts.load && parts.history.load_older() => {
-            if let Some(notice) = parts.notice {
-                set_visible(tree, notice, true);
+            if let Some(notice) = &parts.notice {
+                notice.present(tree, true);
                 DelayedTick::request(tree, root, Duration::from_secs(4));
             }
         }
         ViewEvent::Activate(id) if id == parts.reset && parts.history.reset() => {
             parts.controller.model.borrow_mut().scroll_to_start();
-            if let Some(notice) = parts.notice {
-                set_visible(tree, notice, false);
+            if let Some(notice) = &parts.notice {
+                notice.present(tree, false);
             }
         }
         ViewEvent::Tick => {
-            if let Some(notice) = parts.notice {
-                set_visible(tree, notice, false);
+            if let Some(notice) = &parts.notice {
+                notice.present(tree, false);
                 return true;
             }
             return false;
@@ -383,7 +420,7 @@ mod tests {
         assert_eq!(observe(tree, 100., false), Some(0.));
         assert!(click(tree, parts.load));
         assert!(!ticket.current(tree, root));
-        let notice = parts.notice.unwrap();
+        let notice = parts.notice.unwrap().surface;
         assert!(!tree.get(notice).unwrap().resolved.hidden);
         assert!(ViewInput::dispatch(tree, root, ViewEvent::Tick, 320.));
         assert!(tree.get(notice).unwrap().resolved.hidden);

@@ -7,6 +7,12 @@ use web_sys::Element;
 
 /// Apply geometry and semantics at the ordinary element boundary.
 pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
+    if tree
+        .presentation::<mikui_core::components::view_input::PointerTransparent>(id)
+        .is_some()
+    {
+        super::table_element_style(element)?.set_property("pointer-events", "none")?;
+    }
     if let Some(attributes) = tree.presentation::<ElementAttributes>(id) {
         for (name, value) in &attributes.0 {
             element.set_attribute(name, value)?;
