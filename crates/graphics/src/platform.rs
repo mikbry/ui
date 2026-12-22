@@ -225,7 +225,7 @@ mod stand_in {
 
     macro_rules! codes {
         ($($name:ident),* $(,)?) => {
-            /// The physical keys the retained shell reads.
+            /// The physical keys the retained shell reads or its tests name.
             #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
             pub enum KeyCode { $($name),* }
         };
@@ -251,6 +251,8 @@ mod stand_in {
         KeyC,
         KeyD,
         KeyE,
+        KeyH,
+        KeyQ,
         KeyS,
         KeyV,
         KeyW,

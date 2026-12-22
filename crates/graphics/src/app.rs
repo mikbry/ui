@@ -10780,12 +10780,12 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn field_controls_keep_keyboard_behavior_and_native_relationships() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_a11y::native::{HostActions, NativeProjection};
         use mikui_core::components::{
             Field, FieldGroup, FieldSet, Mikui, RadioGroup, Select, Textarea,
         };
         use mikui_runtime::AccessRole;
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         for width in [180, 640] {
             let group = FieldGroup::new()
@@ -11074,10 +11074,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn chart_pointer_keyboard_and_signed_geometry_share_the_retained_plot() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use crate::types::{Color, Point, Primitive};
         use mikui_core::components::{Chart, Mikui as CoreMikui};
         use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let data = ChartData::new(
             ["A", "B", "C"],
@@ -11223,8 +11223,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn native_select_popup_windows_long_lists_without_moving_siblings() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         let record = seen.clone();
@@ -11271,8 +11271,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn clicking_a_trigger_exposed_under_a_rounded_list_closes_without_selecting() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let seen = Rc::new(RefCell::new(Vec::new()));
         let record = seen.clone();
@@ -11318,8 +11318,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn native_select_requires_matching_enabled_pointer_targets() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         let record = Rc::clone(&seen);

@@ -332,6 +332,16 @@ jobs:
           cargo clippy --locked -p mikui-graphics --no-default-features --all-targets -- -D warnings
           cargo test --locked -p mikui-graphics --no-default-features --lib
           cargo test --locked -p native-window --no-default-features
+      # The same entry with the AppKit host on, with and without Slug: the
+      # configuration the native showcase uses on macOS (#1286).
+      - name: Check Graphics with the AppKit host without winit (#1286)
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          for features in "appkit-host" "appkit-host slug"; do
+            cargo clippy --locked -p mikui-graphics --no-default-features --features "$features" --all-targets -- -D warnings
+            cargo test --locked -p mikui-graphics --no-default-features --features "$features" --lib
+          done
       # #302: the shaping adapter stays feature isolated; check its own
       # targets explicitly rather than enabling it in renderer defaults.
       - run: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings

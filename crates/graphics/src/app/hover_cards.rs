@@ -310,9 +310,9 @@ mod tests {
 
     #[test]
     fn combobox_above_preview_owns_wheel_and_commits_once() {
+        use crate::platform::MouseScrollDelta;
         use mikui_core::components::Combobox;
         use std::{cell::RefCell, rc::Rc};
-        use winit::event::MouseScrollDelta;
 
         let choices = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&choices);
