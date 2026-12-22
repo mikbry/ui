@@ -71,6 +71,7 @@
         const matrix = await import('./parity-targets.mjs');
         removedRules = await matrix.removeFixtureSkinRules();
         matrix.disableTransitionsForCapture(document.body);
+        matrix.hideCaretForCapture();
       }
       if (component) {
         for (const row of document.querySelectorAll('.sample-row')) {

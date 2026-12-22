@@ -1160,7 +1160,9 @@ node examples/shadcn-parity/capture-matrix.mjs --out-dir <dir>
 States come from one table, `MATRIX_FAMILIES` in
 [`parity-targets.mjs`](parity-targets.mjs): `idle` for all six and
 `focus-visible` for Button and Input. Each is taken light and dark, at width
-1280, scale 1, left to right, in Lato: 48 images.
+1280, scale 1, left to right, in Lato: 48 images. A focused Input is captured
+without its caret, in all three sources: the caret stands in the measured text
+line and would count as ink.
 
 In these captures only (`?matrix=1`), the Web page removes the `mikui.css`
 rules that restyle Button and Badge themselves, and the Input's height,
@@ -1215,7 +1217,6 @@ A metric that cannot apply carries a reason, never a blank or 0.
   differ by 1. Dark `graphics` values include that.
 - An ink ratio also reflects font size and weight, not only how light the text
   is drawn.
-- Input `focus-visible` has no ink value: the caret can lie in the line.
 - `mikui.css` also sets the layout of the families, and the border and radius
   of the Scroll Area box and the type of its items, as the reference page does.
   Those rules stay in the `web` capture.

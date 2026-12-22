@@ -107,7 +107,7 @@ try {
       '--component', family, '--theme', THEMES.length === 2 ? 'both' : THEMES[0],
       '--width', String(VIEWPORT_WIDTH), '--height', String(entry.height),
       ...Object.keys(entry.focus).flatMap((state) => ['--state', state]),
-      '--out-dir', nativeDir,
+      '--hide-caret', '--out-dir', nativeDir,
     ], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
     if (run.status !== 0) {
       const reason = `native capture failed: ${(run.stderr ?? String(run.error)).trim().split('\n').slice(-6).join(' | ')}`;
@@ -198,9 +198,8 @@ for (const reference of requests.filter((r) => r.source === 'reference')) {
   const entry = MATRIX_FAMILIES[reference.family];
   const corners = comparableCurvature(group, entry.border);
   group.forEach(({ request, got, image }, i) => {
-    const noInk = entry.noInk?.[request.state];
     measured.set(matrixKey(request), {
-      ink: noInk ? { reason: noInk } : textInk(image, got.observed.text.bounds, got.observed.text.color),
+      ink: textInk(image, got.observed.text.bounds, got.observed.text.color),
       corners: corners[i],
     });
   });

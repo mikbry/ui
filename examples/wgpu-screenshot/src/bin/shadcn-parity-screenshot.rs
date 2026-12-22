@@ -56,6 +56,8 @@ mod component_args {
         pub group_widths: Vec<u32>,
         /// `None`: the tree's natural content height.
         pub height: Option<u32>,
+        /// Leave a focused text field's caret out of the capture.
+        pub hide_caret: bool,
         pub out_dir: PathBuf,
     }
 
@@ -69,6 +71,7 @@ mod component_args {
             directions: Vec::new(),
             group_widths: Vec::new(),
             height: None,
+            hide_caret: false,
             out_dir: PathBuf::from("target/parity/native"),
         };
         let mut it = args.iter();
@@ -114,6 +117,10 @@ mod component_args {
                     }
                     out.height = Some(px);
                 }
+                "--hide-caret" => match inline {
+                    None => out.hide_caret = true,
+                    Some(_) => return Err("--hide-caret takes no value".to_string()),
+                },
                 "--out-dir" => out.out_dir = PathBuf::from(value()?),
                 other => return Err(format!("unknown argument {other:?}")),
             }
@@ -651,6 +658,7 @@ mod component {
                                     font: lato,
                                     font_bold: lato_bold,
                                     font_medium: lato_medium,
+                                    hide_caret: args.hide_caret,
                                 },
                                 state,
                             )?)
@@ -722,9 +730,10 @@ mod component {
                         let observation = match observed.as_ref().and_then(|o| o.via.zip(o.focused))
                         {
                             Some((via, (role, _))) => format!(
-                                "\"stateObserved\":true,\"observedVia\":{},\"focusedRole\":{}",
+                                "\"stateObserved\":true,\"observedVia\":{},\"focusedRole\":{},\"caretHidden\":{}",
                                 json_str(via),
-                                json_str(role)
+                                json_str(role),
+                                args.hide_caret && role == "input"
                             ),
                             None => "\"stateObserved\":true".to_string(),
                         };

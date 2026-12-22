@@ -340,6 +340,17 @@ export function disableTransitionsForCapture(el) {
 }
 
 /**
+ * #1214: matrix captures only. The caret of a focused field stands in the
+ * measured text line, where it would count as ink. The Graphics tool leaves
+ * it out with `--hide-caret`. Focus and the ring are unchanged.
+ */
+export function hideCaretForCapture() {
+  const style = document.createElement('style');
+  style.textContent = '* { caret-color: transparent !important; }';
+  document.head.appendChild(style);
+}
+
+/**
  * Independently-authored focus-ring recipes for the "equals the actual
  * expected value" check below — not derived from the element being
  * tested, so a regression in its real CSS/markup shows up as a mismatch
@@ -615,8 +626,6 @@ export const MATRIX_FAMILIES = {
     text: { mikui: '.parity-input-focus-target', shadcn: '#input-focus-target' },
     string: 'Keyboard focus',
     placeholder: true,
-    // The blinking caret sits inside the placeholder line.
-    noInk: { 'focus-visible': 'the focused field draws its caret inside the placeholder line, where it would count as ink' },
   },
   badge: {
     focus: { idle: 'button' },

@@ -239,6 +239,10 @@ test('the Input report names the font of the placeholder it measures, not of the
   }
 });
 
+test('no family and state is exempt from the ink metric', () => {
+  for (const [family, entry] of Object.entries(MATRIX_FAMILIES)) assert.equal(entry.noInk, undefined, family);
+});
+
 test('family table: six families, 8 family/state pairs, 48 images, aliases and fixed states', () => {
   assert.deepEqual(Object.keys(MATRIX_FAMILIES), ['card', 'button', 'input', 'badge', 'scroll', 'toggle']);
   assert.deepEqual(Object.entries(MATRIX_FAMILIES).flatMap(([f, e]) => Object.keys(e.focus).map((s) => `${f}:${s}`)),

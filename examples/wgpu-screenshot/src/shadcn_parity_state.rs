@@ -28,6 +28,8 @@ pub struct Config {
     pub font: Option<mikui_text::FontId>,
     pub font_bold: Option<mikui_text::FontId>,
     pub font_medium: Option<mikui_text::FontId>,
+    /// Leave the focused text field's caret out of the observed scene.
+    pub hide_caret: bool,
 }
 
 /// The state actually reached, and the frame it was observed on.
@@ -131,6 +133,47 @@ fn ring_appears(idle: &Scene, focused: &Scene, field: Rect) -> bool {
         .primitives
         .iter()
         .any(|p| is_ring_around(p, field) && !idle.primitives.contains(p))
+}
+
+/// Widest quad taken for a caret, in logical px.
+const CARET_MAX_WIDTH_PX: f32 = 2.0;
+
+/// Remove the caret of the focused `field` from `focused`, so that the text
+/// line can be measured. The caret is the one narrow, unstroked quad inside
+/// the field that the idle frame does not have; anything else is an error
+/// rather than a guess.
+fn remove_caret(idle: &Scene, focused: &mut Scene, field: Rect) -> Result<(), String> {
+    let inside = |r: Rect| {
+        r.origin.x >= field.origin.x
+            && r.origin.y >= field.origin.y
+            && r.origin.x + r.size.width <= field.origin.x + field.size.width
+            && r.origin.y + r.size.height <= field.origin.y + field.size.height
+    };
+    let carets: Vec<usize> = focused
+        .primitives
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| match p {
+            Primitive::Quad(quad) => {
+                quad.stroke.is_none()
+                    && quad.rect.size.width <= CARET_MAX_WIDTH_PX
+                    && inside(quad.rect)
+                    && !idle.primitives.contains(p)
+            }
+            _ => false,
+        })
+        .map(|(index, _)| index)
+        .collect();
+    match carets[..] {
+        [caret] => {
+            focused.primitives.remove(caret);
+            Ok(())
+        }
+        _ => Err(format!(
+            "cannot hide the caret: found {} caret-like quads in the focused field, expected 1",
+            carets.len()
+        )),
+    }
 }
 
 /// Whether `rect` lies inside the `width` x `height` capture viewport.
@@ -274,9 +317,13 @@ pub fn reach_and_observe(config: &Config, state: &str) -> Result<Observed, Strin
             "state {state:?} not observed: the frame paints no focus ring around the focused {role}"
         ));
     }
+    let mut scene = app.scene().clone();
+    if config.hide_caret && role == "input" {
+        remove_caret(idle.scene(), &mut scene, rect)?;
+    }
     Ok(Observed {
         state: state.to_string(),
-        scene: app.scene().clone(),
+        scene,
         via: Some("keyboard-tab"),
         focused: Some((role, rect)),
     })
@@ -305,6 +352,7 @@ mod tests {
             font: None,
             font_bold: None,
             font_medium: None,
+            hide_caret: false,
         }
     }
 
@@ -337,6 +385,45 @@ mod tests {
         assert_eq!(role, "input");
         assert!(ring_appears(&idle.scene, &observed.scene, rect));
         assert_ne!(idle.scene, observed.scene);
+    }
+
+    #[test]
+    fn hiding_the_caret_removes_that_one_quad_and_keeps_the_ring() {
+        let shown = reach_and_observe(&config("input"), "focus-visible").unwrap();
+        let cfg = Config {
+            hide_caret: true,
+            ..config("input")
+        };
+        let idle = reach_and_observe(&cfg, "idle").unwrap();
+        let mut hidden = reach_and_observe(&cfg, "focus-visible").unwrap();
+        let (_, field) = hidden.focused.unwrap();
+        assert!(ring_appears(&idle.scene, &hidden.scene, field));
+        let gone: Vec<_> = shown
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| !hidden.scene.primitives.contains(p))
+            .collect();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(
+            shown.scene.primitives.len(),
+            hidden.scene.primitives.len() + 1
+        );
+        assert!(matches!(gone[0], Primitive::Quad(q) if q.rect.size.width <= 2.0));
+        // With no caret left to find it fails instead of removing something else.
+        let err = remove_caret(&idle.scene, &mut hidden.scene, field).unwrap_err();
+        assert!(err.contains("found 0"), "{err}");
+    }
+
+    #[test]
+    fn hiding_the_caret_does_not_touch_a_focused_button() {
+        let shown = reach_and_observe(&config("button"), "focus-visible").unwrap();
+        let cfg = Config {
+            hide_caret: true,
+            ..config("button")
+        };
+        let hidden = reach_and_observe(&cfg, "focus-visible").unwrap();
+        assert_eq!(shown.scene, hidden.scene);
     }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
