@@ -220,6 +220,7 @@ impl CanvasApp {
         }
 
         let had_link_focus = self
+            .interaction
             .focused_node
             .is_some_and(|id| self.links.anchors.contains_key(&id));
         self.links.anchors.retain(|id, _| current.contains(id));
@@ -251,12 +252,13 @@ impl CanvasApp {
         // Removing a focused element can suppress its blur event.
         if had_link_focus
             && self
+                .interaction
                 .focused_node
                 .is_some_and(|id| self.links.anchor(id).is_none())
         {
             self.set_focused_node(None);
         }
-        if let (Some(trigger), Some(id)) = (modal, self.focused_node) {
+        if let (Some(trigger), Some(id)) = (modal, self.interaction.focused_node) {
             let is_modal_link = mikui_core::components::alert_dialog::description_link_id(
                 self.core.tree(),
                 trigger,
@@ -271,7 +273,7 @@ impl CanvasApp {
                 let callback = Closure::once_into_js(move || {
                     if owner.upgrade().is_some_and(|app| {
                         app.try_borrow()
-                            .is_ok_and(|state| state.focused_node == Some(id))
+                            .is_ok_and(|state| state.interaction.focused_node == Some(id))
                     }) {
                         let _ = anchor.focus();
                     }
@@ -354,7 +356,7 @@ impl Anchor {
                 .dyn_ref::<web_sys::FocusEvent>()
                 .and_then(|event| event.related_target())
                 .is_some_and(|target| target == *state.canvas.as_ref());
-            let clear = state.focused_node == Some(node) && !to_canvas;
+            let clear = state.interaction.focused_node == Some(node) && !to_canvas;
             drop(state);
             if clear {
                 CanvasApp::update(app, CanvasApp::on_canvas_blur);
@@ -381,7 +383,7 @@ impl Anchor {
             if key == "Escape" {
                 let canvas = CanvasApp::update(app, |state| {
                     if state.overlay.top().is_some()
-                        || (state.focused_node == Some(node)
+                        || (state.interaction.focused_node == Some(node)
                             && overlay::routed(state.core.tree(), node))
                     {
                         state.on_key_down(event);
@@ -408,7 +410,7 @@ impl Anchor {
                     && !event.is_composing()
                 {
                     CanvasApp::update(app, |state| {
-                        if state.focused_node == Some(node)
+                        if state.interaction.focused_node == Some(node)
                             && overlay::routed(state.core.tree(), node)
                             && !state.confirm_dialog.is_open()
                             && mikui_core::components::alert_dialog::open_trigger_ids(
@@ -432,7 +434,7 @@ impl Anchor {
             }
             let (current, trapped) = {
                 let state = app.borrow();
-                (state.focused_node, state.overlay_modal_open())
+                (state.interaction.focused_node, state.overlay_modal_open())
             };
             if let Some(target) = CanvasApp::tab_target(app, current, event.shift_key()) {
                 if CanvasApp::tab_to(app, target) || trapped {

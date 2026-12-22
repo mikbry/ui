@@ -100,7 +100,7 @@ impl CanvasApp {
         let Some(document) = self.canvas.owner_document() else {
             return;
         };
-        let fg = self.focused_node;
+        let fg = self.interaction.focused_node;
         let prev_focused = fg.is_some_and(|id| self.files.controls.contains_key(&id));
         let hits = &self.hit_tests;
         let entries = self
@@ -241,7 +241,7 @@ impl FileInput {
                 .dyn_ref::<web_sys::FocusEvent>()
                 .and_then(|event| event.related_target())
                 .is_some_and(|target| target == *state.canvas.as_ref());
-            let clear = state.focused_node == Some(id) && !to_canvas;
+            let clear = state.interaction.focused_node == Some(id) && !to_canvas;
             drop(state);
             if clear {
                 CanvasApp::update(app, CanvasApp::on_canvas_blur);

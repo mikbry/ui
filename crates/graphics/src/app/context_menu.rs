@@ -202,7 +202,7 @@ impl WgpuApp {
         let action = {
             let core = core.borrow();
             let tree = core.tree();
-            if self.focused_node != Some(id)
+            if self.interaction.focused_node != Some(id)
                 || tree.is_hidden_at_viewport(id, self.scene.viewport.width)
                 || !self.sidebar_allows(tree, id)
                 || menu::highlighted_item_id(tree, id).is_none()

@@ -100,7 +100,7 @@ impl WgpuApp {
         if self.alt_held || self.ctrl_held || self.cmd_held {
             return false;
         }
-        let Some(target) = self.focused_node else {
+        let Some(target) = self.interaction.focused_node else {
             return false;
         };
         let key = match code {
@@ -145,7 +145,7 @@ impl WgpuApp {
         if self.scroll_drag.is_some() {
             return false;
         }
-        self.hovered_node.is_some_and(|target| {
+        self.interaction.hovered_node.is_some_and(|target| {
             Some(target) != previous && self.route_anchored_input(target, Input::Hover)
         })
     }
@@ -194,7 +194,7 @@ impl WgpuApp {
         // New panel descendants need real layout before scrolling can reveal
         // the selected item or first editor.
         self.rebuild_scene_from_tree();
-        if self.focused_node == Some(focus) && self.scroll_into_view(focus) {
+        if self.interaction.focused_node == Some(focus) && self.scroll_into_view(focus) {
             self.rebuild_scene_from_tree();
         }
         true
@@ -226,7 +226,8 @@ impl WgpuApp {
         let focus = {
             let core = core.borrow();
             let tree = core.tree();
-            self.focused_node
+            self.interaction
+                .focused_node
                 .filter(|&target| {
                     tree.get(target).is_some()
                         && !tree.is_hidden_at_viewport(target, bounds.width)
@@ -272,7 +273,8 @@ impl WgpuApp {
                     && self.overlay_allows(tree, target)
             };
             let surviving = overlay::layers(tree, bounds);
-            self.focused_node
+            self.interaction
+                .focused_node
                 .filter(|&target| still_visible(target))
                 .or_else(|| Some(clipped.trigger).filter(|&trigger| still_visible(trigger)))
                 .or_else(|| {

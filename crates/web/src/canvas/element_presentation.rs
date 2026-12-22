@@ -47,7 +47,7 @@ impl CanvasApp {
         }
         if let Some(result) = element_command::dispatch(self.core.tree_mut(), button) {
             if let Some(node) = result.changed {
-                self.text_offsets.remove(&node);
+                self.interaction.text_offsets.remove(&node);
             }
             if let Some(animation) = crate::render::element_presentation::platform_effect(
                 result.effect,
@@ -132,6 +132,7 @@ impl CanvasApp {
             let viewport =
                 mikui_graphics::preformatted_text_viewport(text, Some(layout.rect.size.width));
             let offset = self
+                .interaction
                 .text_offsets
                 .get(&layout.node)
                 .copied()
@@ -143,7 +144,7 @@ impl CanvasApp {
             if next == offset {
                 return false;
             }
-            self.text_offsets.insert(layout.node, next);
+            self.interaction.text_offsets.insert(layout.node, next);
             self.rebuild_and_render();
             return true;
         }
@@ -162,6 +163,7 @@ impl super::CanvasHandle {
     pub fn text_scroll_offset(&self, id: NodeId) -> [f32; 2] {
         self.inner
             .borrow()
+            .interaction
             .text_offsets
             .get(&id)
             .copied()

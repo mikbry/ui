@@ -11,6 +11,7 @@
 //! output without duplicating bookkeeping fields.
 
 use crate::renderer::ConsoleRenderer;
+use mikui_core::interaction::InteractionState;
 use mikui_runtime::NodeId;
 
 /// Persistent state for an interactive console session.
@@ -29,38 +30,12 @@ pub struct ConsoleApp {
     renderer: ConsoleRenderer,
     last_terminal_size: (u16, u16),
     selected_index: usize,
-    /// Current 0-indexed page of each top-level `ScrollArea` in the tree
-    /// (#345), keyed by that area's own runtime tree `NodeId`. Review
-    /// follow-up: an earlier cut keyed this by ordinal tree-walk position
-    /// instead, which broke the moment a *sibling* area was added or
-    /// removed — every area after it shifted position, so this map
-    /// silently started answering for the wrong area (e.g. a later
-    /// area's own stored page got read back as if it were an earlier
-    /// one's, or vice versa). A `NodeId` never changes just because a
-    /// sibling did. An area with no entry yet behaves as page 0, the
-    /// same bootstrap value #337's single global counter always started
-    /// at, so a tree that has (still, the common case) only ever had one
-    /// `ScrollArea` never grows this past one entry and every pre-#345
-    /// single-area call site keeps working unchanged. `clamp_all_scroll_
-    /// pages` (called after every rebuild) also prunes an entry whose
-    /// area no longer exists in the tree, so this never grows without
-    /// bound across a long session of areas coming and going.
-    scroll_pages: Vec<(NodeId, usize)>,
-    /// Which `scroll_pages` entry PageUp/PageDown currently targets (#345)
-    /// — the console's per-area scroll focus, by that area's own
-    /// `NodeId` (same review follow-up as `scroll_pages`'s own doc: an
-    /// ordinal index silently handed focus to a different area the
-    /// moment a sibling area was added or removed; a `NodeId` can't).
-    /// `None` until a tree has at least one `ScrollArea` to focus —
-    /// `clamp_focused_scroll_area` is what seeds it the first time,
-    /// matching #337's old "the one ScrollArea" assumption exactly when
-    /// there is only one. [`crate::high_level::Mikui`] keeps this in
-    /// sync with the unified selection cursor (moving onto a control
-    /// inside a different top-level `ScrollArea` moves focus there too —
-    /// see `Mikui::sync_focused_scroll_area`'s own doc) and lets
-    /// Tab/Shift-Tab cycle it explicitly, for areas a selection can't
-    /// reach (e.g. one with no interactive controls at all).
-    focused_scroll_area: Option<NodeId>,
+    /// The window's interaction state. `scroll_pages` holds the current
+    /// 0-indexed page of each top-level `ScrollArea` (#345), keyed by
+    /// `NodeId` so a sibling coming or going cannot shift it; an area with no
+    /// entry is on page 0. `focused_scroll_area` is the area PageUp/PageDown
+    /// target.
+    pub(crate) interaction: InteractionState,
 }
 
 impl ConsoleApp {
@@ -71,8 +46,7 @@ impl ConsoleApp {
             renderer,
             last_terminal_size,
             selected_index: 0,
-            scroll_pages: Vec::new(),
-            focused_scroll_area: None,
+            interaction: InteractionState::default(),
         })
     }
 
@@ -132,13 +106,15 @@ impl ConsoleApp {
     /// `scroll_pages` yet) or when nothing is focused at all, the same
     /// bootstrap value #337's single global counter always started at.
     pub fn scroll_page(&self) -> usize {
-        self.focused_scroll_area
+        self.interaction
+            .focused_scroll_area
             .and_then(|area| self.page_for(area))
             .unwrap_or(0)
     }
 
     fn page_for(&self, area: NodeId) -> Option<usize> {
-        self.scroll_pages
+        self.interaction
+            .scroll_pages
             .iter()
             .find(|(id, _)| *id == area)
             .map(|(_, page)| *page)
@@ -148,12 +124,13 @@ impl ConsoleApp {
         if let Some(current) = self.page_for_mut(area) {
             *current = page;
         } else {
-            self.scroll_pages.push((area, page));
+            self.interaction.scroll_pages.push((area, page));
         }
     }
 
     fn page_for_mut(&mut self, area: NodeId) -> Option<&mut usize> {
-        self.scroll_pages
+        self.interaction
+            .scroll_pages
             .iter_mut()
             .find(|(id, _)| *id == area)
             .map(|(_, page)| page)
@@ -167,12 +144,12 @@ impl ConsoleApp {
     /// range; this method just counts up. A no-op with nothing focused
     /// (no `ScrollArea` in the tree at all).
     pub fn scroll_page_down(&mut self) {
-        let Some(area) = self.focused_scroll_area else {
+        let Some(area) = self.interaction.focused_scroll_area else {
             return;
         };
         match self.page_for_mut(area) {
             Some(page) => *page += 1,
-            None => self.scroll_pages.push((area, 1)),
+            None => self.interaction.scroll_pages.push((area, 1)),
         }
     }
 
@@ -180,7 +157,7 @@ impl ConsoleApp {
     /// area's page, floored at 0. A no-op if the focused area has no
     /// entry yet (already at its own floor of 0) or nothing is focused.
     pub fn scroll_page_up(&mut self) {
-        let Some(area) = self.focused_scroll_area else {
+        let Some(area) = self.interaction.focused_scroll_area else {
             return;
         };
         if let Some(page) = self.page_for_mut(area) {
@@ -199,7 +176,7 @@ impl ConsoleApp {
     /// — this single-area method stays for direct `ConsoleApp`-level
     /// testing and as the #337-era single-area call shape).
     pub fn clamp_scroll_page(&mut self, total_pages: usize) {
-        let Some(area) = self.focused_scroll_area else {
+        let Some(area) = self.interaction.focused_scroll_area else {
             return;
         };
         let max_index = total_pages.saturating_sub(1);
@@ -227,7 +204,8 @@ impl ConsoleApp {
     /// that was never its own the moment a sibling area was added or
     /// removed.
     pub fn clamp_all_scroll_pages(&mut self, totals: &[(NodeId, usize)]) {
-        self.scroll_pages
+        self.interaction
+            .scroll_pages
             .retain(|(id, _)| totals.iter().any(|(total_id, _)| total_id == id));
         for (id, total_pages) in totals {
             let max_index = total_pages.saturating_sub(1);
@@ -244,7 +222,7 @@ impl ConsoleApp {
     /// top-level `ScrollArea` renders at its own stored page rather than
     /// every one in the tree paging in lockstep off a single cursor.
     pub fn scroll_pages(&self) -> &[(NodeId, usize)] {
-        &self.scroll_pages
+        &self.interaction.scroll_pages
     }
 
     /// Which top-level `ScrollArea` (by its own `NodeId`) PageUp/PageDown
@@ -252,7 +230,7 @@ impl ConsoleApp {
     /// first `build_layout`/`clamp_focused_scroll_area` call, or a tree
     /// with no `ScrollArea` at all).
     pub fn focused_scroll_area(&self) -> Option<NodeId> {
-        self.focused_scroll_area
+        self.interaction.focused_scroll_area
     }
 
     /// Set the focused area directly — used by
@@ -260,7 +238,7 @@ impl ConsoleApp {
     /// cursor into whichever top-level `ScrollArea` (if any) the
     /// currently-selected control lives inside.
     pub fn set_focused_scroll_area(&mut self, area: NodeId) {
-        self.focused_scroll_area = Some(area);
+        self.interaction.focused_scroll_area = Some(area);
     }
 
     /// Tab (#345): move scroll focus to the next top-level `ScrollArea`
@@ -276,13 +254,14 @@ impl ConsoleApp {
             return;
         }
         let current = self
+            .interaction
             .focused_scroll_area
             .and_then(|area| areas_in_order.iter().position(|&a| a == area));
         let next = match current {
             Some(pos) => (pos + 1) % areas_in_order.len(),
             None => 0,
         };
-        self.focused_scroll_area = Some(areas_in_order[next]);
+        self.interaction.focused_scroll_area = Some(areas_in_order[next]);
     }
 
     /// Shift-Tab (#345): move scroll focus to the previous top-level
@@ -295,13 +274,14 @@ impl ConsoleApp {
             return;
         }
         let current = self
+            .interaction
             .focused_scroll_area
             .and_then(|area| areas_in_order.iter().position(|&a| a == area));
         let prev = match current {
             Some(0) | None => areas_in_order.len() - 1,
             Some(pos) => pos - 1,
         };
-        self.focused_scroll_area = Some(areas_in_order[prev]);
+        self.interaction.focused_scroll_area = Some(areas_in_order[prev]);
     }
 
     /// Keep `focused_scroll_area` pointed at the same area if it still
@@ -319,15 +299,15 @@ impl ConsoleApp {
     /// right there in the tree.
     pub fn clamp_focused_scroll_area(&mut self, areas_in_order: &[NodeId]) {
         if areas_in_order.is_empty() {
-            self.focused_scroll_area = None;
+            self.interaction.focused_scroll_area = None;
             return;
         }
-        if let Some(area) = self.focused_scroll_area {
+        if let Some(area) = self.interaction.focused_scroll_area {
             if areas_in_order.contains(&area) {
                 return;
             }
         }
-        self.focused_scroll_area = Some(areas_in_order[0]);
+        self.interaction.focused_scroll_area = Some(areas_in_order[0]);
     }
 
     /// Snap `selected_index` back into `[0, len)` (`0` if `len == 0`) —
@@ -345,6 +325,24 @@ impl ConsoleApp {
         if self.selected_index > max_index {
             self.selected_index = max_index;
         }
+    }
+}
+
+// Test-only: the tests below set `focused_scroll_area` and the other fields on
+// the app directly. Production code names `self.interaction`.
+#[cfg(test)]
+impl std::ops::Deref for ConsoleApp {
+    type Target = InteractionState;
+
+    fn deref(&self) -> &InteractionState {
+        &self.interaction
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for ConsoleApp {
+    fn deref_mut(&mut self) -> &mut InteractionState {
+        &mut self.interaction
     }
 }
 

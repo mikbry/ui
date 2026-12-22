@@ -59,7 +59,7 @@ impl CanvasHandle {
             Some(json!({
                 "sample": sample, "slot": slot, "name": name, "state": state,
                 "date": calendar::day_date(node).map(|date| date.to_string()),
-                "focused": app.focused_node == Some(node.id),
+                "focused": app.interaction.focused_node == Some(node.id),
                 "x": rect.origin.x, "y": rect.origin.y,
                 "width": rect.size.width, "height": rect.size.height,
             }))
