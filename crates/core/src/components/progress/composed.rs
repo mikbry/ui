@@ -158,7 +158,7 @@ pub(super) fn lower(
                 handle: input,
             },
         );
-        DelayedTick::request(tree, owner, delay);
+        DelayedTick::request_passive(tree, owner, delay);
     }
     tree.set_binding(owner, parts);
     Ok(owner)
@@ -259,7 +259,16 @@ fn project(tree: &mut AppTree, parts: &Parts) {
         );
     }
     if let Some(readout) = parts.readout {
-        tree.set_text(readout, &status);
+        if parts.arabic_digits
+            && state.value().is_some()
+            && tree.direction(readout) == Direction::Rtl
+        {
+            // A standalone number has no strong character. Give the text
+            // shaper its Arabic base direction without reversing the digits.
+            tree.set_text(readout, &format!("\u{061c}{status}"));
+        } else {
+            tree.set_text(readout, &status);
+        }
     }
     tree.set_presentation(parts.bar, semantics(&parts.name, &status, parts.disabled));
     let mut attrs = vec![
@@ -312,7 +321,7 @@ pub(super) fn tick(tree: &mut AppTree, owner: NodeId, root: NodeId) -> bool {
         .binding::<DelayedTick>(owner)
         .map_or_else(|| motion.next_frame(), DelayedTick::elapsed);
     parts.motion = if !crate::animation::reduced_motion() && motion.advance(elapsed) {
-        DelayedTick::request(tree, owner, motion.next_frame());
+        DelayedTick::continue_after(tree, owner, motion.next_frame());
         Some(motion)
     } else {
         None
@@ -346,7 +355,7 @@ fn update(
         {
             if from != to && !crate::animation::reduced_motion() {
                 let motion = style::FillTransition::new(from, to);
-                DelayedTick::request(tree, timer, motion.next_frame());
+                DelayedTick::continue_after(tree, timer, motion.next_frame());
                 parts.motion = Some(motion);
             }
         }
@@ -407,7 +416,7 @@ mod tests {
         assert_eq!(attr(tree, bar, "aria-valuemax"), Some("110"));
         assert_eq!(attr(tree, bar, "aria-valuetext"), Some("٥٦%"));
         assert!(
-            matches!(&tree.get(readout).unwrap().kind, NodeKind::Text(text) if text.content == "٥٦%")
+            matches!(&tree.get(readout).unwrap().kind, NodeKind::Text(text) if text.content == "\u{061c}٥٦%")
         );
         assert!(set_value(tree, bar, -40.));
         assert_eq!(attr(tree, bar, "aria-valuenow"), Some("10"));
@@ -473,6 +482,50 @@ mod tests {
         assert!(DelayedTick::take(tree, root).is_none());
         assert!(!ViewInput::dispatch(tree, root, ViewEvent::Tick, 840.));
         assert_eq!(outputs(tree, bar), parts);
+    }
+
+    #[test]
+    fn disabled_progress_advances_its_timer_and_indicator_with_either_width() {
+        for compact in [false, true] {
+            let progress = Progress::new("Upload")
+                .disabled(true)
+                .value(13.)
+                .value_after(Duration::from_millis(500), 66.);
+            let mut app = Mikui::new().child(if compact {
+                progress.compact()
+            } else {
+                progress
+            });
+            let tree = app.tree_mut();
+            let owner = root(tree);
+            let parts = outputs(tree, owner);
+            let (bar, indicator) = (parts[0], parts[1]);
+            assert_eq!(attr(tree, bar, "aria-disabled"), Some("true"));
+            assert_eq!(attr(tree, bar, "aria-valuenow"), Some("13"));
+
+            let ticket = DelayedTick::take(tree, owner).unwrap();
+            assert_eq!(ticket.delay, Duration::from_millis(500));
+            let fraction = |tree: &AppTree| {
+                let grow = tree.presentation::<ViewGeometry>(indicator).unwrap().grow;
+                f32::from(grow.unwrap()) / f32::from(u16::MAX)
+            };
+            assert!((fraction(tree) - 0.13).abs() < 0.001);
+            assert!(ViewInput::dispatch(tree, owner, ViewEvent::Tick, 840.));
+            assert_eq!(attr(tree, bar, "aria-valuenow"), Some("66"));
+
+            if let Some(frame) = DelayedTick::take(tree, owner) {
+                frame.record_elapsed(Duration::from_millis(75));
+                assert!(ViewInput::dispatch(tree, owner, ViewEvent::Tick, 840.));
+                assert!((0.13..0.66).contains(&fraction(tree)));
+                let final_frame = DelayedTick::take(tree, owner).unwrap();
+                final_frame.record_elapsed(Duration::from_millis(75));
+                assert!(ViewInput::dispatch(tree, owner, ViewEvent::Tick, 840.));
+            }
+            assert!((fraction(tree) - 0.66).abs() < 0.001);
+            assert_eq!(attr(tree, bar, "aria-disabled"), Some("true"));
+            assert!(DelayedTick::take(tree, owner).is_none());
+            assert_eq!(outputs(tree, bar), parts);
+        }
     }
 
     #[test]

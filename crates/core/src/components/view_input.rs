@@ -226,6 +226,7 @@ pub struct DelayedTick {
     token: std::rc::Rc<std::cell::Cell<bool>>,
     elapsed: std::rc::Rc<std::cell::Cell<Duration>>,
     pub delay: Duration,
+    passive: bool,
 }
 impl PartialEq for DelayedTick {
     fn eq(&self, other: &Self) -> bool {
@@ -234,12 +235,30 @@ impl PartialEq for DelayedTick {
 }
 impl DelayedTick {
     pub(crate) fn request(tree: &mut AppTree, root: NodeId, delay: Duration) {
+        Self::request_with_policy(tree, root, delay, false);
+    }
+
+    /// Schedule a passive visual or status update independent of enabled input.
+    pub(crate) fn request_passive(tree: &mut AppTree, root: NodeId, delay: Duration) {
+        Self::request_with_policy(tree, root, delay, true);
+    }
+
+    /// Continue a timer using the current ticket's dispatch policy.
+    pub(crate) fn continue_after(tree: &mut AppTree, root: NodeId, delay: Duration) {
+        let passive = tree
+            .binding::<Self>(root)
+            .is_some_and(|ticket| ticket.passive);
+        Self::request_with_policy(tree, root, delay, passive);
+    }
+
+    fn request_with_policy(tree: &mut AppTree, root: NodeId, delay: Duration, passive: bool) {
         tree.set_binding(
             root,
             Self {
                 token: std::rc::Rc::new(std::cell::Cell::new(true)),
                 delay,
                 elapsed: std::rc::Rc::new(std::cell::Cell::new(delay)),
+                passive,
             },
         );
     }
@@ -381,7 +400,13 @@ impl ViewInput {
 
     pub fn dispatch(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, width: f32) -> bool {
         if tree.inherits_disabled(root) || Self::is_disabled(tree, root) {
-            return false;
+            let passive_tick = matches!(event, ViewEvent::Tick)
+                && tree
+                    .binding::<DelayedTick>(root)
+                    .is_some_and(|ticket| ticket.passive);
+            if !passive_tick {
+                return false;
+            }
         }
         let Some(input) = tree.binding::<Self>(root) else {
             return false;
@@ -416,5 +441,53 @@ impl ViewInput {
             current = tree.get(id)?.parent;
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_runtime::view_geometry::DisabledScope;
+
+    #[test]
+    fn a_passive_timer_does_not_enable_disabled_input_or_ordinary_timers() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let owner = tree.push_view(root, "").unwrap();
+        tree.set_presentation(root, DisabledScope);
+        tree.set_binding(
+            owner,
+            ViewInput {
+                controls: vec![],
+                interactive: vec![],
+                focus: None,
+                drag_surface: None,
+                swipe_surface: None,
+                outputs: vec![],
+                interval: None,
+                projected_width: None,
+                observe_children: owner,
+                projected_children: vec![],
+                handle: |_, _, _, _| true,
+            },
+        );
+        DelayedTick::request(&mut tree, owner, Duration::ZERO);
+        assert!(DelayedTick::take(&tree, owner).is_some());
+        assert!(!ViewInput::dispatch(
+            &mut tree,
+            owner,
+            ViewEvent::Tick,
+            840.
+        ));
+
+        DelayedTick::request_passive(&mut tree, owner, Duration::ZERO);
+        assert!(DelayedTick::take(&tree, owner).is_some());
+        assert!(!ViewInput::dispatch(
+            &mut tree,
+            owner,
+            ViewEvent::Key(owner, "Enter"),
+            840.,
+        ));
+        assert!(ViewInput::dispatch(&mut tree, owner, ViewEvent::Tick, 840.));
     }
 }

@@ -1252,6 +1252,7 @@ impl CanvasApp {
         // source (not `hit_tests`) and same reasoning as the native
         // `WgpuApp::focus_order`'s own doc comment.
         self.layouts = output.layouts.clone();
+        self.schedule_windowed_ticks();
         if let Some(top) = self.popovers.top() {
             use mikui_core::geometry as geo;
             if let Some(layout) = self.layouts.iter().find(|layout| layout.node == top.body) {

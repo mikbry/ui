@@ -646,6 +646,7 @@ export function collectSources() {
         if (['demo', 'controlled'].includes(id)) {
           rust['One-shot timer'] = excerpt('crates/core/src/components/view_input.rs', /^pub struct DelayedTick/, /^pub struct ViewInput/, -3);
           rust['DOM timer'] = excerpt('crates/web/src/render/view_input.rs', /^    fn schedule_tick/, /^    }/);
+          rust['Late mounts'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn schedule_windowed_ticks/, /^    }/);
           rust['WebGPU timer'] = excerpt('crates/web/src/canvas/view_input.rs', /^    fn schedule_view_tick/, /^    }/);
         }
         if (id === 'controlled') {

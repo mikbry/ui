@@ -189,7 +189,8 @@ async function verify(cdp, host, width, theme) {
     if (row === 'label' || row === 'rtl') {
       assert.equal(item.label?.text, locale[language].label, `${context} ${row} label`);
       assert.equal(item.name, locale[language].label, `${context} ${row} accessible name`);
-      assert.equal(item.percentage?.text, locale[language].value, `${context} ${row} value text`);
+      const mark = !reference && language === 'ar' ? '\u061c' : '';
+      assert.equal(item.percentage?.text, mark + locale[language].value, `${context} ${row} value text`);
       assert.equal(item.label.x < item.percentage.x, language === 'en', `${context} ${row} label/value inline order`);
     }
     return item;

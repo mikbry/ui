@@ -333,6 +333,16 @@ impl CanvasApp {
         handled
     }
 
+    pub(super) fn schedule_windowed_ticks(&self) {
+        // Windowing can lower new views during the walk, after startup.
+        // Tickets are consumed once and invalidated when their owner retires.
+        if self.core.tree().has_windowed_rows() {
+            for layout in &self.layouts {
+                self.schedule_view_tick(layout.node);
+            }
+        }
+    }
+
     fn schedule_view_tick(&self, root: NodeId) {
         let Some(ticket) = DelayedTick::take(self.core.tree(), root) else {
             return;

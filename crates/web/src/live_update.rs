@@ -2065,17 +2065,29 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<ViewGeometry>(source, id, target, new_id);
     copy::<ContentInsets>(source, id, target, new_id);
     copy::<CornerRadius>(source, id, target, new_id);
+    copy::<mikui_style::element::InlineRadii>(source, id, target, new_id);
     copy::<mikui_style::element::Surface>(source, id, target, new_id);
     copy::<mikui_style::element::Foreground>(source, id, target, new_id);
     copy::<LineClamp>(source, id, target, new_id);
+    copy::<mikui_style::element::Paragraph>(source, id, target, new_id);
     copy::<mikui_style::element::Underline>(source, id, target, new_id);
     copy::<mikui_style::element::Shimmer>(source, id, target, new_id);
     copy::<mikui_style::element::HoverForeground>(source, id, target, new_id);
     copy::<mikui_core::components::view_input::InlineElement>(source, id, target, new_id);
     copy::<BlockText>(source, id, target, new_id);
+    let semantics = source
+        .presentation::<mikui_runtime::AccessSemantics>(id)
+        .filter(|semantics| !semantics.focusable && semantics.actions.is_empty());
+    if let Some(semantics) = semantics {
+        target.set_presentation(new_id, semantics.clone());
+    }
     if source.presentation::<Passive>(id).is_some() {
         target.set_presentation(new_id, Passive);
         if let Some(attributes) = source.presentation::<ElementAttributes>(id) {
+            // Passive elements bypass generated ARIA, so keep authored roles
+            // that agree with the transferable semantics.
+            let semantic_role = semantics
+                .and_then(|semantics| mikui_a11y::aria_attributes_for_semantics(semantics).role);
             let attributes = attributes
                 .0
                 .iter()
@@ -2083,10 +2095,15 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
                     "data-slot" | "data-size" | "data-variant" | "aria-label" | "aria-hidden" => {
                         true
                     }
-                    "role" => matches!(
-                        value.as_str(),
-                        "list" | "listitem" | "separator" | "presentation" | "img"
-                    ),
+                    "role" => {
+                        semantic_role == Some(value.as_str())
+                            || matches!(
+                                value.as_str(),
+                                "list" | "listitem" | "separator" | "presentation" | "img"
+                            )
+                    }
+                    "aria-disabled" | "aria-valuemin" | "aria-valuemax" | "aria-valuenow"
+                    | "aria-valuetext" => semantic_role.is_some(),
                     _ => false,
                 })
                 .cloned()
