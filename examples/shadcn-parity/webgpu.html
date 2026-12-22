@@ -417,7 +417,7 @@
         if (component) await (await import('./viewer-pane.mjs')).installRowAnchors(component, canvas);
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
-        if (['button', 'spinner', 'attachment', 'badge', 'input-group', 'marker'].includes(component)) {
+        if (['button', 'spinner', 'attachment', 'badge', 'input-group', 'marker', 'message'].includes(component)) {
           const { animateSpinners } = await import('./viewer-pane.mjs');
           await animateSpinners(canvas, component, set_animation_time);
         }

@@ -9,6 +9,9 @@ pub(super) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
     let dark = tokens.surface.r < tokens.surface_foreground.r;
     match paint {
         Paint::Primary => tokens.primary,
+        Paint::PrimaryForeground => tokens.primary_foreground,
+        Paint::Secondary => tokens.secondary,
+        Paint::SecondaryForeground => tokens.secondary_foreground,
         Paint::Background => tokens.surface,
         Paint::BackgroundTint { light, dark: night } => {
             tokens

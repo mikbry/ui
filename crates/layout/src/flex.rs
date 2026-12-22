@@ -3429,6 +3429,10 @@ fn layout_column_children(
             {
                 return inner_width;
             }
+            if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(p.id) {
+                let cap = inner_width * f32::from(fit.max_percent.min(100)) / 100.;
+                return natural_width(tree, measure, viewport_width, p.id).min(cap);
+            }
             let limit = match child.class.conversation() {
                 Some(Slot::Bubble(variant, _)) if variant != BubbleVariant::Ghost => {
                     inner_width * 0.8
@@ -3454,35 +3458,33 @@ fn layout_column_children(
         .map(|(p, &w)| layout_subtree(tree, measure, viewport_width, p.id, w, None))
         .collect();
 
-    if class_has_token(node, "bubble-rhea") {
-        if let [body, reaction] = plans.as_slice() {
-            if let Some(Slot::BubbleReactions(side, align)) =
-                tree.get(reaction.id).and_then(|n| n.class.conversation())
-            {
-                let mut computed = computed.into_iter();
-                let body_layout = computed.next().expect("bubble body");
-                let reaction_layout = computed.next().expect("bubble reaction");
-                let height = body_layout.size.height;
-                let inset = (inner_width - reaction_layout.size.width).clamp(0.0, 12.0);
-                let x = if align == MessageAlign::End {
-                    (inner_width - reaction_layout.size.width - inset).max(0.0)
-                } else {
-                    inset
-                };
-                let y = if side == ReactionSide::Top {
-                    -0.75 * reaction_layout.size.height
-                } else {
-                    height - 0.25 * reaction_layout.size.height
-                };
-                return (
-                    vec![
-                        (body.id, Point::new(0.0, 0.0), body_layout),
-                        (reaction.id, Point::new(x, y), reaction_layout),
-                    ],
-                    Size::new(inner_width, height),
-                );
-            }
-        }
+    if let ([body, decoration], Some(edge)) = (
+        plans.as_slice(),
+        tree.presentation::<mikui_runtime::view_geometry::EdgeOverlay>(node.id),
+    ) {
+        let mut computed = computed.into_iter();
+        let body_layout = computed.next().unwrap();
+        let decoration_layout = computed.next().unwrap();
+        let height = body_layout.size.height;
+        let space = (inner_width - decoration_layout.size.width).max(0.);
+        let inset = edge.inset.clamp(0., space);
+        let x = if edge.inline_end {
+            space - inset
+        } else {
+            inset
+        };
+        let y = if edge.block_start {
+            -edge.outside * decoration_layout.size.height
+        } else {
+            height - (1. - edge.outside) * decoration_layout.size.height
+        };
+        return (
+            vec![
+                (body.id, Point::new(0., 0.), body_layout),
+                (decoration.id, Point::new(x, y), decoration_layout),
+            ],
+            Size::new(inner_width, height),
+        );
     }
 
     let margins: Vec<(f32, f32)> = plans
@@ -3595,7 +3597,12 @@ fn layout_column_children(
     let mut cursor_y = leading_offset;
     for (i, plan) in plans.iter().enumerate() {
         cursor_y += auto_margin_before[i] + margins[i].0;
+        let fit = tree.presentation::<mikui_runtime::view_geometry::FitContent>(plan.id);
         let x = match align_mode {
+            _ if fit.is_some_and(|fit| fit.inline_end) => {
+                (inner_width - computed[i].size.width).max(0.)
+            }
+            _ if fit.is_some() => 0.,
             _ if end_aligned(tree, node, tree.get(plan.id).unwrap()) => {
                 (inner_width - computed[i].size.width).max(0.0)
             }

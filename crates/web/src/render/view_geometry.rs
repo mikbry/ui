@@ -51,6 +51,57 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("overflow-y", "auto")?;
     }
     apply_geometry(tree, id, element)?;
+    if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(id) {
+        let css = super::table_element_style(element)?;
+        css.set_property("width", "fit-content")?;
+        css.set_property("max-width", &format!("{}%", fit.max_percent.min(100)))?;
+        css.set_property(
+            "align-self",
+            if fit.inline_end {
+                "flex-end"
+            } else {
+                "flex-start"
+            },
+        )?;
+    }
+    if tree
+        .presentation::<mikui_runtime::view_geometry::EdgeOverlay>(id)
+        .is_some()
+    {
+        super::table_element_style(element)?.set_property("position", "relative")?;
+    }
+    if let Some(edge) = tree
+        .get(id)
+        .and_then(|node| node.parent)
+        .and_then(|parent| {
+            let [_, child] = tree.get(parent)?.children.as_slice() else {
+                return None;
+            };
+            if *child != id {
+                return None;
+            }
+            tree.presentation::<mikui_runtime::view_geometry::EdgeOverlay>(parent)
+        })
+    {
+        let css = super::table_element_style(element)?;
+        css.set_property("position", "absolute")?;
+        css.set_property(
+            if edge.inline_end {
+                "inset-inline-end"
+            } else {
+                "inset-inline-start"
+            },
+            &format!("{}px", edge.inset),
+        )?;
+        css.set_property(if edge.block_start { "top" } else { "bottom" }, "0")?;
+        css.set_property(
+            "translate",
+            &format!(
+                "0 {}%",
+                if edge.block_start { -100. } else { 100. } * edge.outside
+            ),
+        )?;
+    }
     if let Some(child) = FollowChildVisibility::source(tree, id) {
         // Keep host padding inside the structural wrapper's allocated width
         // without overriding its display mode.

@@ -262,8 +262,10 @@ mod tests {
 
     #[cfg(feature = "webgpu-canvas")]
     #[test]
-    fn emoji_reactions_use_the_outline_fallback() {
-        use mikui_text::{CompositeTextSystem, LayoutSpec, TextRenderClass, TextSystem};
+    fn emoji_labels_use_the_outline_fallback() {
+        use mikui_text::{
+            Affine2Fixed, CompositeTextSystem, LayoutSpec, OutlineKey, TextRenderClass, TextSystem,
+        };
         use std::sync::Arc;
         let mut system = CompositeTextSystem::new();
         let lato = system
@@ -273,20 +275,43 @@ mod tests {
             )
             .unwrap();
         super::configure_emoji_labels(&mut system, &[lato]).unwrap();
+        let spec = LayoutSpec {
+            font_id: lato,
+            ..LayoutSpec::default()
+        };
         for emoji in ["👍", "🔥", "👀", "😮", "🚀", "🎉", "👏"] {
-            let run = system
-                .layout(
-                    emoji,
-                    &LayoutSpec {
-                        font_id: lato,
-                        ..LayoutSpec::default()
-                    },
-                    None,
-                )
-                .remove(0);
+            let run = system.layout(emoji, &spec, None).remove(0);
             assert_ne!(run.font_id, lato);
             assert_eq!(run.render_class, TextRenderClass::Slug);
             assert!(run.glyphs.iter().all(|glyph| glyph.glyph_id != 0));
         }
+
+        let prefix = "Current build ";
+        let runs = system.layout(&format!("{prefix}😭!"), &spec, Some(100.0));
+        assert!(runs.iter().any(|run| run.font_id == lato));
+        let cluster = prefix.chars().count() as u32;
+        let (run, glyph) = runs
+            .iter()
+            .find_map(|run| {
+                run.glyphs
+                    .iter()
+                    .find(|glyph| glyph.cluster == cluster)
+                    .map(|glyph| (run, glyph))
+            })
+            .expect("mixed text retains the emoji glyph");
+        assert_ne!(run.font_id, lato);
+        assert_eq!(run.render_class, TextRenderClass::Slug);
+        assert_ne!(glyph.glyph_id, 0);
+        let outline = system
+            .glyph_outline(&OutlineKey {
+                font_id: run.font_id,
+                font_generation: run.font_generation,
+                glyph_id: glyph.glyph_id,
+                variations: run.variations.clone(),
+                synthesis_flags: run.synthesis_flags,
+                transform: Affine2Fixed::IDENTITY,
+            })
+            .unwrap();
+        assert!(!outline.commands.is_empty());
     }
 }

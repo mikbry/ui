@@ -12,6 +12,7 @@ use super::{element_command, Avatar, Component, Kbd, LowerToTree, LoweringRegist
 /// Cross-platform `Button` component.
 pub struct Button {
     content: String,
+    title: Option<String>,
     avatar: Option<Avatar>,
     shortcut: Option<Box<Kbd>>,
     class: String,
@@ -29,6 +30,7 @@ impl Button {
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
+            title: None,
             avatar: None,
             shortcut: None,
             class: String::new(),
@@ -77,6 +79,12 @@ impl Button {
 
     pub(crate) fn set_rounded(&mut self, rounded: bool) {
         self.details().rounded = rounded;
+    }
+
+    /// Optional advisory text for hosts that support a native title.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
     }
 
     /// Set an accessible name, for example on an icon-only button.
@@ -283,6 +291,12 @@ impl LowerToTree for Button {
         let id = tree.push_button_with_disabled_unchecked(
             parent, content, variant, style, action_id, disabled,
         );
+        if let Some(title) = self.title.take() {
+            tree.set_presentation(
+                id,
+                mikui_runtime::view_geometry::ElementAttributes(vec![("title", title)]),
+            );
+        }
         if self.full_width {
             tree.set_presentation(
                 id,

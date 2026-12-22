@@ -303,3 +303,13 @@ and submenu placement, and resolves the registry's checkmark placeholders to
 Lucide icons. The RTL example uses the original translations and shared
 language selector. The fixed checked and selected values and the stateful radio
 groups follow the pinned React examples.
+
+## Message
+
+The six [Message examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/message.mdx)
+use the pinned Base Rhea recipe and blue preview palette under the upstream
+[MIT license](LICENSE.md). The shared Avatar recipe matches both Nova and Rhea.
+The original repository avatars `02.png`, `03.png`, and `10.png` are served
+locally from `assets/avatars/`. The Attachment example reuses the Workspace
+image from the Attachment page. The footer and download controls retain the
+pinned accessible names and titles. Their examples supply no action handlers.

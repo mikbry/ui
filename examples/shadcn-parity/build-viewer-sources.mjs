@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -443,6 +443,45 @@ export function collectSources() {
           rust['Input Group recipe'] = excerpt('crates/style/src/input_group.rs');
           ref['Input Group'] = tsx('ui/input-group');
           ref.Input = tsx('ui/input');
+        }
+      }
+      if (component === 'message') {
+        rust['Message parts'] = excerpt('crates/core/src/components/conversation/message.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Content parts'] = excerpt('crates/core/src/components/conversation/content.rs');
+        rust['Conversation builders'] = excerpt('crates/core/src/components/conversation.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Thread recipe'] = excerpt('crates/style/src/message.rs');
+        rust['Content recipes'] = excerpt('crates/style/src/message_content.rs');
+        rust['Column layout'] = fn('crates/layout/src/flex.rs', 'layout_column_children');
+        rust['DOM geometry'] = excerpt('crates/web/src/render/view_geometry.rs');
+        rust['WebGPU paint'] = fn('crates/graphics/src/walker/preformatted.rs', 'color');
+        ref['Reference frame'] = tsx('message-examples');
+        ref.Bubble = tsx('ui/rhea/bubble');
+        ref.Theme = excerpt(reference + 'rhea-blue.css');
+        if (['demo', 'avatar', 'group'].includes(id)) {
+          rust['Portraits'] = excerpt(module, /^const RABBIT/, /^const ME/);
+          rust.Avatar = excerpt('crates/core/src/components/avatar.rs');
+          ref.Avatar = tsx('ui/avatar');
+        }
+        if (id === 'demo') {
+          rust['Marker parts'] = excerpt('crates/core/src/components/marker.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Marker semantics'] = excerpt('crates/core/src/headless/marker.rs');
+          rust['Marker recipe'] = excerpt('crates/style/src/marker.rs');
+          rust['WebGPU shimmer'] = excerpt('crates/graphics/src/walker/shimmer.rs');
+          rust['Reaction semantics'] = excerpt('crates/core/src/headless/message.rs');
+          rust['Reaction glyphs'] = fn(fixture + 'src/viewer_bubble.rs', 'configure_emoji_labels');
+          ref.Marker = tsx('ui/rhea/marker');
+        }
+        if (id === 'attachment') {
+          rust['Workspace asset'] = excerpt(module, /^const WORKSPACE/, /^const WORKSPACE/);
+          rust['File glyph'] = excerpt(fixture + 'src/viewer_marker_icons.rs');
+          ref.Attachment = tsx('ui/rhea/attachment');
+        }
+        if (['actions', 'attachment'].includes(id)) {
+          rust['Button API'] = buttonParts['Button API'];
+          rust['Icon paths'] = excerpt(module, /^const COPY/, /^const DOWNLOAD/);
+          rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs', 'document');
+          if (id === 'actions') rust['Retry glyph'] = excerpt(fixture + 'src/viewer_empty_icons.rs');
+          ref.Button = tsx('ui/rhea/button');
         }
       }
       if (component === 'marker') {
@@ -833,7 +872,7 @@ export function collectSources() {
     if (local) rust[local[1]] = fn(fixture + 'src/lib.rs', local[1]);
     if (id === 'progress') rust.Rows = fn(shared + 'progress.rs', 'rows');
     if (recipe) {
-      const file = recipe[1] ?? (id === 'message' ? 'conversation' : id.replaceAll('-', '_'));
+      const file = recipe[1] ?? id.replaceAll('-', '_');
       rust[recipe[2]] = fn(shared + file + '.rs', recipe[2]);
     }
     if (id === 'direction') rust.Order = fn(shared + 'direction.rs', 'order');

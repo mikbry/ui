@@ -11,6 +11,9 @@ use web_sys::{Document, Element, HtmlElement};
 pub(super) fn paint(value: Paint) -> String {
     match value {
         Paint::Primary=>"var(--primary)".into(),
+        Paint::PrimaryForeground=>"var(--primary-foreground)".into(),
+        Paint::Secondary=>"var(--secondary)".into(),
+        Paint::SecondaryForeground=>"var(--secondary-foreground)".into(),
         Paint::Background=>"var(--background)".into(),
         Paint::Foreground => "var(--foreground)".into(),
         Paint::MutedForeground => "var(--muted-foreground)".into(),

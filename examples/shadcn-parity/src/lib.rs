@@ -102,6 +102,8 @@ mod viewer_menubar;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_menubar_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_message;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1356,7 +1358,7 @@ mod web {
         if let Some(id) = super::viewer::selected() {
             if matches!(
                 id.as_str(),
-                "attachment" | "bubble" | "code-block" | "drawer" | "marker"
+                "attachment" | "bubble" | "code-block" | "drawer" | "marker" | "message"
             ) {
                 document
                     .get_element_by_id("app")
@@ -1494,7 +1496,7 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("attachment" | "bubble" | "code-block" | "drawer" | "marker")
+        Some("attachment" | "bubble" | "code-block" | "drawer" | "marker" | "message")
     ) {
         theme = theme.with_blue_accent(value == Some("dark"));
     }
@@ -1694,6 +1696,7 @@ mod canvas_demo {
                     let node=tree.get(layout.node)?;
                     let (kind,mut data)=match &node.kind {
                         NodeKind::Icon(_)=>("icon",json!({})),
+                        NodeKind::Image(image)=>("image",json!({"label":image.alt})),
                         NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder,"type":f.kind,"disabled":f.disabled,"required":f.required,"invalid":f.invalid,"focused":tree.focused_text_field()==Some(node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}})),
                         NodeKind::Button(b)=>("button",json!({
                             "label":b.details.as_ref().and_then(|d|d.accessible_name.as_deref()).unwrap_or(&b.label),
@@ -1715,11 +1718,16 @@ mod canvas_demo {
                                 mikui_runtime::AccessRole::Button=>Some("button"),
                                 _=>None,
                             }));
-                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label"),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"active":attr("data-active")}))
                         }
                         _=>return None,
                     };
                     let r=layout.rect;
+                    if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
+                        if let Some((_,value)) = attrs.0.iter().find(|(k,_)| *k=="title") {
+                            data["title"] = json!(value);
+                        }
+                    }
                     data["kind"]=json!(kind);
                     data["x"]=json!(r.origin.x);
                     data["y"]=json!(r.origin.y);
@@ -2227,7 +2235,7 @@ mod canvas_demo {
             )
             .map_err(JsValue::from_str)?;
         }
-        if selected.as_deref() == Some("bubble") {
+        if matches!(selected.as_deref(), Some("bubble" | "message")) {
             super::viewer_bubble::configure_emoji_labels(
                 &mut text_system,
                 &[lato_font_id, lato_medium_font_id, lato_bold_font_id],

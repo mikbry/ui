@@ -22,6 +22,8 @@ use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, StyleClass,
 
 type Lowered = Result<NodeId, ClassParseError>;
 
+mod content;
+
 fn style(slot: Slot, classes: &str) -> StyleClass {
     StyleClass::from_str(classes).with_conversation(slot)
 }
@@ -126,97 +128,10 @@ macro_rules! container {
 }
 
 container!(BubbleGroup, "flex flex-col gap-2");
-container!(MessageGroup, "flex flex-col gap-2");
 container!(AttachmentGroup, "flex gap-3 py-1");
 
-/// A message keeps the avatar first in reading order on either side.
-#[derive(Default)]
-pub struct Message {
-    align: MessageAlign,
-    avatar: Option<String>,
-    header: Option<String>,
-    footer: Option<String>,
-    children: Vec<Box<dyn Component>>,
-    retired: Retired,
-    class: String,
-}
-
-impl Message {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn align(mut self, align: MessageAlign) -> Self {
-        self.align = align;
-        self
-    }
-    pub fn avatar(mut self, initials: impl Into<String>) -> Self {
-        self.avatar = Some(initials.into());
-        self
-    }
-    pub fn header(mut self, text: impl Into<String>) -> Self {
-        self.header = Some(text.into());
-        self
-    }
-    pub fn footer(mut self, text: impl Into<String>) -> Self {
-        self.footer = Some(text.into());
-        self
-    }
-    pub fn child(mut self, child: impl Component + 'static) -> Self {
-        self.children.push(Box::new(child));
-        self
-    }
-    pub fn class(mut self, class: impl Into<String>) -> Self {
-        self.class = class.into();
-        self
-    }
-}
-
-impl Component for Message {}
-impl LowerToTree for Message {
-    fn lower_to_tree(
-        &mut self,
-        tree: &mut AppTree,
-        parent: NodeId,
-        registry: &LoweringRegistry,
-    ) -> Lowered {
-        let root = view(
-            tree,
-            parent,
-            Slot::Message(self.align),
-            &format!("flex gap-2 {}", self.class),
-        );
-        if let Some(avatar) = self.avatar.take() {
-            text(
-                tree,
-                root,
-                Slot::MessageAvatar,
-                avatar,
-                "text-center text-sm py-1",
-            );
-        }
-        let body = view(
-            tree,
-            root,
-            Slot::MessageContent(self.align),
-            "flex flex-col flex-1 gap-2",
-        );
-        let caption = "font-medium text-muted-foreground";
-        if let Some(header) = self.header.take() {
-            text(tree, body, Slot::MessageHeader, header, caption);
-        }
-        children(
-            &mut self.retired.scope(tree),
-            root,
-            body,
-            registry,
-            &mut self.children,
-        )?;
-        if let Some(footer) = self.footer.take() {
-            text(tree, body, Slot::MessageFooter, footer, caption);
-        }
-        Ok(root)
-    }
-}
+mod message;
+pub use message::{Message, MessageFooter, MessageGroup, MessageThread};
 
 /// A chat bubble with text or composed content and an optional reaction.
 #[derive(Default)]
@@ -229,6 +144,8 @@ pub struct Bubble {
     reactions: Option<(BubbleReaction, ReactionSide, MessageAlign)>,
     class: String,
     rhea: bool,
+    in_message: bool,
+    reaction_label: Option<String>,
 }
 
 enum BubbleReaction {
@@ -304,6 +221,9 @@ impl LowerToTree for Bubble {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        if self.in_message {
+            return self.lower_message(tree, parent, registry);
+        }
         let recipe = if self.rhea { "bubble-rhea" } else { "" };
         let root = view(
             tree,
@@ -311,6 +231,11 @@ impl LowerToTree for Bubble {
             Slot::Bubble(self.variant, self.align),
             &format!("flex flex-col gap-1 {recipe} {}", self.class),
         );
+        if self.rhea {
+            if let Some((_, side, align)) = &self.reactions {
+                content::attach_edge(tree, root, *side, *align);
+            }
+        }
         let result = self.lower_contents(tree, root, registry);
         if result.is_err() {
             tree.remove_node(root);
@@ -408,6 +333,7 @@ enum Media {
 #[derive(Default)]
 pub struct Attachment {
     title: String,
+    in_message: bool,
     description: Option<String>,
     state: AttachmentState,
     orientation: AttachmentOrientation,
@@ -491,6 +417,9 @@ impl LowerToTree for Attachment {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        if self.in_message {
+            return self.lower_message(tree, parent, registry);
+        }
         // Vertical attachments use a grid for the DOM preview and actions.
         // flex-col alone selects a column on native without forcing display:flex.
         let direction = match self.orientation {

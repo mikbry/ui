@@ -299,6 +299,7 @@ impl LoweringRegistry {
         reg.register::<MarkerGroup>();
         reg.register::<Message>();
         reg.register::<MessageGroup>();
+        reg.register::<MessageThread>();
         reg.register::<AspectRatio>();
         reg.register::<Empty>();
         reg.register::<DirectionProvider>();

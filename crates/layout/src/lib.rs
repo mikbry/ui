@@ -72,6 +72,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn intrinsic_column_children_cap_width_and_anchor_decoration_on_logical_edges() {
+        use mikui_runtime::{
+            view_geometry::{EdgeOverlay, FitContent},
+            Direction,
+        };
+        for rtl in [false, true] {
+            for end in [false, true] {
+                let mut tree = AppTree::new();
+                let column = tree
+                    .push_view(tree.root(), "flex flex-col items-center w-40")
+                    .unwrap();
+                tree.set_direction(
+                    column,
+                    Some(if rtl { Direction::Rtl } else { Direction::Ltr }),
+                );
+                let item = tree.push_view(column, "flex flex-col").unwrap();
+                tree.set_presentation(
+                    item,
+                    FitContent {
+                        max_percent: 75,
+                        inline_end: end,
+                    },
+                );
+                tree.set_presentation(
+                    item,
+                    EdgeOverlay {
+                        inline_end: end,
+                        block_start: end,
+                        inset: 4.,
+                        outside: 0.75,
+                    },
+                );
+                tree.push_view(item, "w-48 h-10").unwrap();
+                let badge = tree.push_view(item, "w-4 h-4").unwrap();
+                let next = tree.push_view(column, "h-2").unwrap();
+                let layout = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+                let item = layout.get(item).unwrap();
+                let badge = layout.get(badge).unwrap();
+                assert_eq!(item.size, Size::new(120., 40.));
+                assert_eq!(item.origin.x, if end != rtl { 40. } else { 0. });
+                assert_eq!(
+                    badge.origin.x - item.origin.x,
+                    if end != rtl { 100. } else { 4. }
+                );
+                assert_eq!(badge.origin.y, if end { -12. } else { 36. });
+                assert_eq!(layout.get(next).unwrap().origin.y, 40.);
+            }
+        }
+    }
+
+    #[test]
     fn filling_views_split_remaining_space_by_weight_after_fixed_children() {
         use mikui_runtime::view_geometry::ViewGeometry;
         let mut tree = AppTree::new();

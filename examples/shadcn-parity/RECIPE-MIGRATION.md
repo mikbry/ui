@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through Menubar. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through Message. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -11,7 +11,7 @@ This inventory tracks the published baseline `8788c78a1` and the subsequent incr
 | `examples/shadcn-parity/src/viewer_{badge,bubble,card,checkbox,code_block,combobox,data_table}.rs` | Direct builder calls and the local Combobox `nova()` helper | Select the pinned recipe through Kit. Retain the actual upstream style per example. |
 | `crates/graphics/src/{bridge,walker}.rs`, `crates/web/src/{measure,render}.rs` | Read branded props for measurement or rendering | Supply typed element geometry and paint. Keep measurement consistent with drawing and hit testing. |
 | `crates/web/src/render.rs`, `crates/graphics/src/walker.rs` | Both call Badge and Button recipes. DOM also calls Accordion and Alert recipes. | Resolve component recipes before rendering. Keep generic element presentation and platform behavior in each host. |
-| `crates/layout/src/flex.rs`, `crates/graphics/src/walker/conversation.rs` | Read `bubble-rhea` for reaction placement and `bubble-rhea-content` for paint | Move offsets and fill choices to the Bubble recipe and expose positioning and paint as generic element values. |
+| `crates/graphics/src/walker/conversation.rs` | Reads `bubble-rhea-content` for legacy paint | Migrate the remaining fill choices to typed element paint. Both paths already use a generic edge overlay for reaction placement. |
 
 ## Ownership and regression checks
 
@@ -80,6 +80,12 @@ Compare [all eight IDs](viewer-marker-rows.json) with [the Chrome runner](verify
 Keep horizontal focus movement in `crates/core/src/headless/menubar.rs` and shared navigation, selection and controlled checks in `crates/core/src/headless/menu.rs`. Preserve the flat `Menubar::menu` route for existing callers. The shared trigger and popup parts in `crates/core/src/components/menubar/shared.rs` and `crates/core/src/components/dropdown_menu{.rs,/input.rs}` can move into Basic together. Check the callback indices and disabled states before migrating existing callers.
 
 Move the concrete recipes from `crates/style/src/{menubar,dropdown_menu}.rs` into Kit. Keep intrinsic sizing, cross-axis offsets and expanded paint generic. No new branded builder calls were added. Compare [the six rows](viewer-menubar-rows.json) with [the Chrome runner](verify-menubar.mjs), including trigger movement with panels closed and open, persistent and fixed selections, hover across nested menus, narrow wrapping and logical submenu placement.
+
+## Message threads and their content
+
+Keep reaction group names in `crates/core/src/headless/message.rs`, status announcements in `headless/marker.rs` and action dispatch on ordinary buttons. The row, group, avatar, header, content and footer builders in `crates/core/src/components/conversation/message.rs` and the bubble and media composition in `conversation/content.rs` can move to Basic. Retain the old Conversation slots for existing callers during migration. The existing seven viewer modules above still contain 17 direct branded calls. Message adds none.
+
+The two recipe files `crates/style/src/{message,message_content}.rs` can move to Kit. Leave theme paint and paragraph metrics in Style. The generic `FitContent` and `EdgeOverlay` properties in `crates/runtime/src/view_geometry.rs` describe sizing and position. Both DOM and Layout use them, including the previous Bubble reaction path. Preserve the [six Message rows](viewer-message-rows.json), named actions, avatar slots and logical alignment in [Chrome](verify-message.mjs).
 
 ## Stable comparison inputs
 

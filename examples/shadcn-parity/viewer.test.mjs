@@ -169,10 +169,7 @@ test('Drawer sources include the active recipes and keep presentation out of the
   for (const file of ['web/src/render/overlay.rs', 'web/src/canvas/overlay.rs',
     'graphics/src/walker/fixed_layers.rs', 'runtime/src/view_geometry.rs', 'layout/src/flex.rs']) {
     const production = read('crates/' + file).split('#[cfg(test)]')[0];
-    // The existing Bubble reaction positioning is listed in RECIPE-MIGRATION.
-    const current = file === 'layout/src/flex.rs'
-      ? production.replace('class_has_token(node, "bubble-rhea")', '') : production;
-    assert.doesNotMatch(current, /\b(?:DropdownMenu|dropdown_menu|Drawer|drawer|RadioCards|radio_cards|nova|rhea)\b/, file);
+    assert.doesNotMatch(production, /\b(?:DropdownMenu|dropdown_menu|Drawer|drawer|RadioCards|radio_cards|nova|rhea)\b/, file);
   }
 });
 
@@ -330,6 +327,23 @@ test('Item source exposes the real recipes, retained links, assets and dropdown 
   const dropdown = examples['item/dropdown'].rust;
   assert.match(sources[dropdown.Example].code, /MenuEntry::new\(name\)\.content\(/);
   assert.match(sources[dropdown['Dropdown Menu']].code, /pub fn content\(/);
+});
+
+test('Message shows shared parts, recipes and pinned code for every thread', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_message.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /mikui_style::|set_presentation|set_property|\.(?:nova|rhea|recipe|class|content_class|icon_class)\(/);
+  for (const {id} of readJson('./viewer-message-rows.json')) {
+    const {rust, ref} = examples['message/' + id];
+    assert.ok(sources[ref.Example].path.endsWith('/message-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message.tsx'));
+    assert.match(sources[rust.Example].code, /MessageThread::new/);
+    assert.match(sources[rust['Message parts']].code, /fn lower_avatar/);
+    assert.match(sources[rust['Thread recipe']].code, /fn message_group/);
+    assert.match(sources[rust['Content recipes']].code, /fn bubble/);
+  }
+  assert.match(sources[examples['message/actions'].rust.action].code, /\.title\(label\)/);
+  assert.match(sources[examples['message/attachment'].rust.Example].code, /Attachment::preview/);
 });
 
 test('Marker exposes the shared builder, recipe, effects and pinned reference for each row', () => {

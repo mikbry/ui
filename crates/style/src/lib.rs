@@ -65,6 +65,8 @@ pub mod label;
 pub mod marker;
 mod material;
 pub mod menubar;
+pub mod message;
+pub mod message_content;
 pub mod recipe;
 pub mod slider;
 pub mod textarea;

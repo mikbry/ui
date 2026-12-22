@@ -21,6 +21,23 @@ pub struct ViewGeometry {
     pub clip: bool,
 }
 
+/// Intrinsic cross-axis sizing in a column, capped by the available width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FitContent {
+    pub max_percent: u8,
+    pub inline_end: bool,
+}
+
+/// The second child of a two-child column overlaps the first child's edge.
+/// Offsets are measured in logical pixels and fractions of the second child's height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeOverlay {
+    pub inline_end: bool,
+    pub block_start: bool,
+    pub inset: f32,
+    pub outside: f32,
+}
+
 /// A passive child sharing the inline flow of an element's own content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InlineEndContent {

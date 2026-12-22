@@ -4,6 +4,9 @@
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint {
     Primary,
+    PrimaryForeground,
+    Secondary,
+    SecondaryForeground,
     Background,
     Foreground,
     MutedForeground,
