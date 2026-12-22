@@ -4,6 +4,14 @@
 
 Accepted (2026-11-16). Web rendering decision amended on 2026-11-25.
 
+Amended by [ADR 0023](0023-component-ownership.md) and [ADR
+0025](0025-parity-evidence.md) (proposed, 2026-12-22): the shadcn/ui catalogue
+stays the goal, and Kit is what is measured against it. The bar of three
+renderers stays; "exists in `mkui-core`'s contract" now means behaviour in
+Core, the control in Basic and the shadcn/ui form in Kit. Basic and design
+adapters have evidence of their own, which never counts toward the shadcn/ui
+goal.
+
 ## Context
 
 #173 (opened 2026-11-06) scoped the active roadmap around one embedding

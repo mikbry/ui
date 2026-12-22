@@ -4,6 +4,14 @@
 
 Accepted (2026-12-10, issue #68).
 
+Amended by [ADR 0023](0023-component-ownership.md) and [ADR
+0024](0024-design-adapters.md) (proposed, 2026-12-22): this derivation and
+`mikui-a11y` stay as they are, whichever design system or adapter is selected.
+Changing one keeps names, focus, reading order and action targets. When an
+alternate presentation replaces nodes, focus moves by record, field and action,
+and only the active presentation is in the tree. A native view that only draws
+an effect adds no accessible element.
+
 ## Context
 
 mkui renders custom UI through wgpu/vector/text, through a web DOM

@@ -10,14 +10,15 @@ confirmation.
 ## Context
 
 [ADR 0018](0018-vocabulary-and-layers.md) names three layers (elements,
-headless, components) and puts a component's recipe in `mikui-style`. It does
-not separate a usable control from a design system.
+headless, components). As first written, it put a component's recipe in
+`mikui-style` and did not separate a usable control from a design system.
 
 Today the component builders are in `mikui-core` and lower to elements there.
 Some lower into `NodeKind::Custom` and are then recognized by name. An
-application cannot build without a design system's choices, and there is no one
-place for the choices of shadcn/ui. [ADR 0022](0022-application-core.md) adds
-`Application` and `Window`, where a selection can live.
+application cannot build without a design system's choices, and those of
+shadcn/ui are spread over Style, Core and the renderers. [ADR
+0022](0022-application-core.md) adds `Application` and `Window`, where a
+selection can live.
 
 ## Decision
 
@@ -71,12 +72,12 @@ marking an optional one.
 
 ```text
 mikui               -> core, graphics?, web?, console?
-mikui-core          -> runtime, text, vector
+mikui-core          -> runtime, style, text, vector
 mikui-runtime       -> vector
 mikui-layout        -> runtime
 mikui-style         -> color
 mikui-console       -> core, runtime, layout
-mikui-web           -> core, runtime, layout, a11y, vector, graphics?, text?
+mikui-web           -> core, runtime, layout, style, a11y, vector, graphics?, text?
 mikui-graphics      -> core, runtime, layout, style, color, text, vector?, vector2d-wgpu?, a11y?, native
 mikui-a11y          -> runtime, layout
 mikui-vector        -> text
@@ -127,22 +128,23 @@ mikui ──> kit ──> basic ──> core ──> runtime <── layout
 renderers ──> core, runtime, layout     web, graphics ──> style
 ```
 
-The renderers' edges to Core are for the lowering contracts and part
-semantics, and those to Runtime for the element schema; those
-to Style are for shared values only. The Web edge to Style is new. The graph
+The renderers' edges to Core are for the lowering contracts and part semantics,
+and those to Runtime for the element schema; those to Style are for shared
+values only. Today Web and Graphics also read recipes through them. The graph
 leaves out existing edges that do not change: those to text, vector, SVG, a11y,
 native and `vector2d-wgpu`, the direct Graphics edge to `mikui-color`, the
 optional Web edge to Graphics, and the bindings' edges.
 
-Invariants: neither Core nor Style depends on Basic or Kit; Core does not
-depend on Style; Basic does not depend on Kit; no renderer depends on Basic or
-Kit. The graph is acyclic. One topological order, dependents first: `mikui`,
-`mikui-kit`, `mikui-web`, `mikui-console`, `mikui-graphics`, `mikui-basic`,
-`mikui-layout`, `mikui-style`, `mikui-core`, `mikui-color`, `mikui-runtime`.
+Invariants of the target: neither Core nor Style depends on Basic or Kit; Core
+does not depend on Style; Basic does not depend on Kit; no renderer depends on
+Basic or Kit. The graph is acyclic. One topological order, dependents first:
+`mikui`, `mikui-kit`, `mikui-web`, `mikui-console`, `mikui-graphics`,
+`mikui-basic`, `mikui-layout`, `mikui-style`, `mikui-core`, `mikui-color`,
+`mikui-runtime`.
 
-Core has no `mikui-style` dependency on main. The open pull request
-[#1280](https://github.com/mikbry/ui/pull/1280) adds one, which is
-transitional.
+On main, Core depends on `mikui-style` since
+[#1280](https://github.com/mikbry/ui/pull/1280), because its builders call the
+recipes there. That edge is transitional and goes when the builders have moved.
 
 ### Public API
 
@@ -199,8 +201,8 @@ use mikui::prelude::*;
     Application::new()?
 ```
 
-For one component or subtree, explicit construction paths pin the design over
-the same shared state:
+For one component, explicit construction paths pin the design over the same
+shared state:
 
 ```rust
 // Target API, not compiled. `save` is an `Rc<dyn Fn()>`.
@@ -209,6 +211,10 @@ View::new()
     .child(basic::Button::new("Save").on_press(move || plain()))
     .child(kit::Button::new("Save").on_press(move || shared()))
 ```
+
+These paths choose for that component and its parts only, not for its children.
+A choice for a whole subtree is a separate selector on the view that contains
+it, and its spelling is not decided.
 
 The selection resolves nearest first: component, nearest subtree, window,
 application, build default.
@@ -312,41 +318,38 @@ renderers without Kit. Kit replaces their appearance, not their meaning.
   so a binding can be built without Kit. `run_showcase()` in `mikui-py` builds
   Rust components through `showcase-common`; that dependency is unconditional
   today, so it becomes optional, behind a feature that requires `kit` and also
-  gates `run_showcase()`.
+  gates `run_showcase()`. (proposed) That feature is on by default, so a
+  default Python build keeps `run_showcase()`.
 - **Order (proposed).** One family at a time, each with a before and after
   comparison; file moves are separate from behaviour changes; if a measurement
-  regresses, that family's routing is reverted. Card goes first, as it already
-  has a recipe, then Button and Checkbox.
+  regresses, that family's routing is reverted. Card goes first, as it has a
+  recipe and no interactive state, then Button and Checkbox.
 
 ### Transitional today
 
-- `mikui_style::card()` and `CardRecipe` (`crates/style/src/card.rs`, #1277)
-  are a shadcn/ui recipe in Style, read directly by
-  `crates/graphics/src/theme.rs`. The values move to Kit and reach the renderer
-  as element values. The neutral `ShadowLayer` type stays in Style.
+- The shadcn/ui recipes are in Style: `mikui_style::card()` and `CardRecipe`
+  (`crates/style/src/card.rs`, #1277) were the first, and #1280 added those of
+  most other components. Core's builders, Graphics and Web read them directly.
+  The recipes move to Kit, and their values reach the renderers as element
+  values. Neutral types, such as `ShadowLayer`, stay in Style.
 - Builders in `mikui-core` lower into `NodeKind::Custom` and are recognized by
   name. Checkbox lowers to `"checkbox"`, which renderers match, and so does
   `crates/runtime/src/semantics.rs` to derive its role.
 - `ButtonVariant` is defined in `crates/runtime/src/props.rs` and carried by
   the `Button` element, so shadcn/ui's variant names are in the element
   contract.
-- Main has no branded method. The open pull request #1280 adds `.nova()` on
-  Badge, Checkbox and Command, `.rhea()` on the conversation bubble, and
-  further recipes in Style; it is comparison work. If merged, these are
-  transitional: none is added after this ADR is confirmed, and each is removed
-  as its family moves to Kit.
-- This decision replaces these passages of ADR 0018: "The component's recipe
-  lives in `mikui-style`", "One style function per component, in
-  `mikui-style`", and the ownership table's row for recipes. ADR 0021 names a
-  recipe as a function in `mikui-style`.
+- #1280 added branded methods for its comparisons: `.nova()` on Badge, Checkbox
+  and Command, and `.rhea()` on the conversation bubble. None is added after
+  this ADR is confirmed, and each is removed as its family moves to Kit.
 
-ADRs 0018, 0021, 0022, 0001, 0003, 0005, 0013, 0015 and 0016 are revised under
-[issue #1284](https://github.com/mikbry/ui/issues/1284). Until then, this ADR
-wins where they differ, once confirmed.
+The other records follow this decision: ADRs 0018 and 0021 are revised, ADR
+0022 has an amendment, and ADRs 0001, 0003, 0005, 0013, 0015 and 0016 carry a
+note ([issue #1284](https://github.com/mikbry/ui/issues/1284)). Where one still
+differs on who owns what, this ADR wins, once confirmed.
 
 ### Not decided
 
-- API spellings and feature names.
+- API spellings and feature names, including the selector for a subtree.
 - Whether Nova is the default style of Kit.
 - How a Kit-only variant is attached to the shared builder in a Basic-only
   build, and where `ButtonVariant` ends up.
@@ -354,8 +357,8 @@ wins where they differ, once confirmed.
 - The exact order of the family moves and the release that drops the deprecated
   paths.
 
-Design adapters over Kit are a separate decision, [issue
-#1282](https://github.com/mikbry/ui/issues/1282).
+Design adapters over Kit are a separate decision, [ADR
+0024](0024-design-adapters.md).
 
 ## Consequences
 

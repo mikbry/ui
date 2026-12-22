@@ -4,6 +4,13 @@
 
 Accepted (Sprint 4, 2026-05-25).
 
+Amended by [ADR 0023](0023-component-ownership.md) (proposed, 2026-12-22):
+Runtime still owns the tree, the element schema and generic bindings, and must
+not know a design system, a variant or an adapter. The builders this record
+keeps in `mkui-core` move to Basic and Kit, and the `LoweringRegistry` is
+filled by the facade, per application ([amendment to ADR
+0022](0022-application-core.md#amendment-of-2026-12-22)).
+
 ## Context
 
 By Sprint 3 close, the mkui workspace had four backend implementations
