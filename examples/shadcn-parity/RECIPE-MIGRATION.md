@@ -203,3 +203,8 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 - Mode and open state stay in `crates/core/src/headless/sidebar.rs`, with the DOM projection in `crates/web/src/sidebar.rs`.
 - The [scene](src/viewer_sidebar.rs) composes Button, Collapsible, Dropdown Menu and Avatar and hands them to `WebSidebar`. It adds no recipe and no branded method.
 - Sidebar parts, an icon rail, an entry selection callback and a browser canvas mount are open library work.
+
+## Skeleton
+
+- The [seven scenes](src/viewer_skeleton.rs) use `Skeleton::width`, `height` and `class`. They add no recipe and no branded method.
+- A web renderer recipe, shaped and fluid WebGPU placeholders, and Card header content are open library work.

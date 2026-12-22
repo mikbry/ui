@@ -763,3 +763,17 @@ test('Sidebar shows the shared model, DOM host, icons and missing canvas host', 
   assert.ok(sources[ref.Example].path.endsWith('/examples/sidebar-demo.tsx'));
   assert.ok(sources[ref.Component].path.endsWith('/ui/sidebar.tsx'));
 });
+
+test('Skeleton shows the shared component and both hosts', () => {
+  const rows = readJson('./viewer-skeleton-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'avatar', 'card', 'text', 'form', 'table', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['skeleton/' + id];
+    assert.equal(sources[rust.Component].path, 'crates/core/src/components/skeleton.rs');
+    assert.match(sources[rust['DOM host']].code, /fn render_skeleton/);
+    assert.match(sources[rust['WebGPU host']].code, /fn skeleton/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/skeleton-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/skeleton.tsx'));
+  }
+});

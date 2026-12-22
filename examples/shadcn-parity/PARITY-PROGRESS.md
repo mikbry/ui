@@ -164,6 +164,16 @@ The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the au
 - Collapsing hides the panel. Upstream collapses to an icon rail with tooltips and has a draggable rail. No tooltip is shown here, so #1246 was not reproduced.
 - Choosing a team does not change the switcher label, because menu entries report no selection. #1243 was therefore not exercised.
 
+### Skeleton
+
+All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order. Skeletons take no input.
+
+- **The DOM pane shows nothing.** The web renderer emits a sized `div` with no fill, corners or pulse. The boxes match the reference; they are just invisible. The examples do not paint them.
+- WebGPU paints a muted rounded box but has no circles or pulse, and ignores the authored percentage, `flex-1`, `w-full` and aspect classes. Those placeholders are 100 by 16 by default.
+- `CardHeader` accepts a title and description only, so the Card example puts its header lines in the content.
+
+The DOM layout stylesheet now defines the `xs` and `sm` container widths and the video aspect ratio, so earlier rows that author them take effect there.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

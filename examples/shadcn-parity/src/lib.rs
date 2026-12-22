@@ -136,6 +136,8 @@ mod viewer_sheet;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sidebar;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_skeleton;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually
