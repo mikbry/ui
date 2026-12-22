@@ -374,9 +374,7 @@ fn trigger_input(
                         .or_insert_with(|| toggle_group::tab_stop(tree, group));
                     return *stop == Some(id);
                 }
-                tree.get(id).is_some_and(|node| {
-                    !matches!(node.kind, NodeKind::Button(_)) || calendar::is_tab_stop(node)
-                })
+                tree.get(id).is_some_and(calendar::is_tab_stop)
             });
             overlay::set_anchor_focus(tree, panel, target);
             let focus = overlay::open_control(tree, trigger, viewport);
@@ -557,6 +555,23 @@ mod tests {
             .find(|&id| matches!(&tree.get(id).unwrap().kind, NodeKind::TextField(_)))
             .unwrap();
         assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(first));
+    }
+
+    #[test]
+    fn native_link_is_not_a_calendar_action() {
+        let (mut tree, _, trigger, panel) = mount(
+            Popover::with_trigger(Button::new("Open"))
+                .child(
+                    Button::new("Details")
+                        .link("#details")
+                        .class("calendar-day"),
+                )
+                .child(TextField::new("Label")),
+        );
+        let link = popover::descendants(&tree, panel, None)
+            .find(|&id| matches!(&tree.get(id).unwrap().kind, NodeKind::Button(_)))
+            .unwrap();
+        assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(link));
     }
 
     #[test]

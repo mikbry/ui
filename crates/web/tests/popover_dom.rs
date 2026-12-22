@@ -178,3 +178,28 @@ fn opening_skips_a_button_outside_the_native_tab_order() {
     assert!(element(&mount, "input").matches(":focus").unwrap());
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn opening_focus_respects_native_link_tab_order() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(
+            Popover::with_trigger(Button::new("Open"))
+                .child(
+                    Button::new("Details")
+                        .link("#details")
+                        .class("calendar-day"),
+                )
+                .child(TextField::new("Label")),
+        )
+        .mount()
+        .unwrap();
+    element(&mount, "[data-slot=popover-trigger]").click();
+    let link = element(&mount, "dialog a[href]");
+    assert_eq!(link.tab_index(), 0);
+    assert!(link.matches(":focus").unwrap());
+    host.remove();
+}

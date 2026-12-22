@@ -218,7 +218,17 @@ pub fn is_picker(node: &mikui_runtime::Node) -> bool {
 }
 
 pub fn is_tab_stop(node: &mikui_runtime::Node) -> bool {
-    !has_token(node, DAY) || has_token(node, "calendar-active")
+    // Only native action buttons participate in the grid's roving focus.
+    // Link buttons render as anchors and keep their own sequential stop.
+    let mikui_runtime::NodeKind::Button(button) = &node.kind else {
+        return true;
+    };
+    button
+        .details
+        .as_ref()
+        .is_some_and(|details| details.href.is_some())
+        || !has_token(node, DAY)
+        || has_token(node, "calendar-active")
 }
 
 pub fn day_date(node: &mikui_runtime::Node) -> Option<CalendarDate> {
