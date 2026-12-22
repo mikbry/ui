@@ -209,14 +209,18 @@ pub(super) fn notice(
             inline_end: false,
             block_start: false,
             inset: 0.,
-            outside: recipe::NOTICE_OFFSET,
+            outside: 0.,
         },
     );
     // Keep an empty live region mounted between announcements. Only the
     // visual surface collapses, and the text nodes receive fresh content.
-    let region = tree.push_view(parent, recipe::COLUMN)?;
-    tree.set_presentation(region, CenterInline);
-    tree.set_presentation(region, crate::components::view_input::PointerTransparent);
+    let overlay = tree.push_view(parent, recipe::COLUMN)?;
+    tree.set_presentation(overlay, CenterInline);
+    tree.set_presentation(overlay, crate::components::view_input::PointerTransparent);
+    let region = tree.push_view(overlay, recipe::COLUMN)?;
+    // Reserve fixed space below feedback so wrapping grows upward one line
+    // at a time without also multiplying the offset by the line count.
+    super::rule(tree, overlay, recipe::NOTICE_BOTTOM_INSET)?;
     tree.set_presentation(
         region,
         ElementAttributes(vec![

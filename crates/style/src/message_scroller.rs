@@ -83,7 +83,8 @@ pub const NOTICE_SURFACE: Surface = Surface {
     radius: 16.,
     stroke: Some((Paint::Border, 1.)),
 };
-pub const NOTICE_OFFSET: f32 = -3.;
+pub const NOTICE_BOTTOM_INSET: u32 =
+    2 * PADDING + RULE_HEIGHT + HISTORY_CONTROLS_HEIGHT + 2 * HINT_GAP + 28;
 pub const HISTORY_CONTROLS_HEIGHT: u32 = 56;
 
 /// Place the floating control one spacing unit above the content edge.

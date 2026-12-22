@@ -266,8 +266,16 @@ async function verify(cdp, host, dir) {
       const area = await read(`(() => {
         const el = document.querySelector('[data-slot=message-scroller-notice]');
         const {x,y,width,height} = el.getBoundingClientRect();
-        return {x,y,width,height};
+        const text = el.firstElementChild.lastElementChild;
+        const original = text.textContent;
+        text.textContent = Array(12).fill(original).join(' ');
+        const wrapped = el.getBoundingClientRect();
+        text.textContent = original;
+        return {x,y,width,height,wrapped:wrapped.toJSON()};
       })()`);
+      assert.ok(area.wrapped.height >= 150 && area.wrapped.y >= announced.viewport.y
+        && Math.abs(area.wrapped.bottom - area.y - area.height) < 1,
+        'wrapped feedback stays inside the viewport above the scroll-to-end button');
       assert.ok(area.y >= announced.viewport.y && area.y + area.height <= announced.viewport.y + announced.viewport.height);
       await input(area,'wheel',-50);
       const above = await until(row, s => s.viewport.offset < announced.viewport.offset - 20 && s.announcement,
