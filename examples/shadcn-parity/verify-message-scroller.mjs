@@ -528,6 +528,22 @@ async function verify(cdp, host, dir) {
     const initial = await until(row, seeded, 'opens with the first exchange and a 64px peek');
     assert.ok(normalize(initial.prompt || initial.text).includes('Okay, but when someone sends a new message'),
       `${host} previous context starts with the second queued prompt`);
+    if (host !== 'reference') {
+      // Crossing to three digits must not shrink or move the rail under
+      // the pointer. A stationary release must keep the same value.
+      const rail = initial.slider.track;
+      const travel = rail.width - 16;
+      const offset = 8 + travel * 0.58;
+      const x = dir === 'rtl' ? rail.x + rail.width - offset : rail.x + offset;
+      const y = rail.y + rail.height / 2;
+      await mouse('mousePressed', x, y, {button:'left', clickCount:1});
+      const down = await until(row, s => s.slider?.value >= 100, 'shows a three-digit peek while pressed');
+      await mouse('mouseReleased', x, y, {button:'left', clickCount:1});
+      const up = await state(row);
+      assert.equal(up.slider.value, down.slider.value, `${host} stationary release retains the pressed value`);
+      assert.ok(Math.abs(up.slider.track.width - rail.width) < 0.1 && Math.abs(up.slider.track.x - rail.x) < 0.1,
+        `${host} keeps the rail stable across digit counts`);
+    }
     await input(initial.slider.track);
     const adjusted = await until(row, s => s.slider?.value > 64 && s.slider.value < 128,
       'moves the peek slider to an intermediate value by pointer');
@@ -637,21 +653,31 @@ async function verify(cdp, host, dir) {
     async function sendAnimated(current, id, exchange, preset, moving) {
       // The tree samples below identify the curve. Verify the canvas paints
       // the fade too, holding the first frame across a CDP screenshot.
-      let firstInk;
+      let firstPaint, middlePaint;
       if (host === 'gpu') {
         await read(`(() => {
-          const start = performance.now();
-          Object.defineProperty(performance, 'now', {configurable:true, value: () => start});
+          window.paintTime = performance.now();
+          Object.defineProperty(performance, 'now', {configurable:true, value: () => window.paintTime});
         })()`);
       }
       try {
         await captureMessageMotion(row, id, () => input(sendMessage(current), 'press'));
         if (host === 'gpu') {
           const started = await until(row, s => busy(s) && item(s, id)?.height > 0, 'lays out the animated message');
-          firstInk = (await paintedCoverage(item(started, id))).ink;
+          firstPaint = await paintedCoverage(item(started, id));
+          if (preset === 'Fade') {
+            // Advance into the fade and hold there. Check the actual glyph
+            // contrast, so snapping straight to the final paint fails.
+            await read('window.paintTime += 70');
+            const fading = await until(row, s => {
+              const opacity = item(s, id)?.opacity;
+              return opacity > 0.15 && opacity < 0.85;
+            }, 'reaches an intermediate opacity', 12);
+            middlePaint = await paintedCoverage(item(fading, id));
+          }
         }
       } finally {
-        if (host === 'gpu') await read('delete performance.now');
+        if (host === 'gpu') await read('delete performance.now; delete window.paintTime');
       }
       const ready = await until(row, s => s.log?.busy === 'false' && length(s, exchange) > 180
         && item(s, id) && sendMessage(s)?.disabled === false && reset(s)?.disabled === false,
@@ -662,9 +688,14 @@ async function verify(cdp, host, dir) {
       assert.ok(samples.some(part => part.opacity < 0.97 && moving(part) && (host !== 'gpu' || part.preset === presetId)),
         `${host} ${preset} paints the selected entrance: ${JSON.stringify(samples.slice(0, 8))}`);
       if (host === 'gpu') {
-        const finalInk = (await paintedCoverage(item(ready, id))).ink;
-        assert.ok(finalInk > 0.002 && firstInk < finalInk / 2,
-          `${host} ${preset} painted text coverage grows from ${firstInk} to ${finalInk}`);
+        const finalPaint = await paintedCoverage(item(ready, id));
+        assert.ok(finalPaint.ink > 0.002 && firstPaint.ink < finalPaint.ink / 2,
+          `${host} ${preset} painted text coverage grows from ${firstPaint.ink} to ${finalPaint.ink}`);
+        if (middlePaint) {
+          const levels = [firstPaint.peak, middlePaint.peak, finalPaint.peak];
+          assert.ok(levels[1] > levels[0] + 15 && levels[1] < levels[2] - 15,
+            `${host} paints partial text contrast between blank and settled frames: ${levels}`);
+        }
       }
       const settled = samples.at(-1);
       assert.ok(settled?.opacity >= 0.99 && Math.abs(settled.translateX) < 1 && Math.abs(settled.translateY) < 1
@@ -790,13 +821,14 @@ async function verify(cdp, host, dir) {
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0);
       const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      let tinted = 0, ink = 0;
+      let tinted = 0, ink = 0, peak = 0;
       for (let i = 0; i < pixels.length; i += 4) {
+        peak = Math.max(peak, ${dark} ? pixels[i] : 255 - pixels[i]);
         if ((pixels[i] < 128) !== ${dark}) ink++;
         if (pixels[i + 2] > pixels[i] + 15 && (pixels[i] < 128) === ${dark}) tinted++;
       }
       const area = canvas.width * canvas.height;
-      return {tint:tinted / area, ink:ink / area};
+      return {tint:tinted / area, ink:ink / area, peak};
     })()`);
   }
 

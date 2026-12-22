@@ -127,6 +127,49 @@ fn dom_range_uses_inherited_rtl_for_pointer_and_keyboard() {
 }
 
 #[wasm_bindgen_test]
+fn dom_range_retains_fractional_track_width() {
+    let doc = document();
+    let host = doc.create_element("div").unwrap();
+    host.set_id("app");
+    host.set_attribute("style", "position:absolute;left:0;width:320px")
+        .unwrap();
+    doc.body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::prelude::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app
+        .child(RangeSlider::new("Price", [0., 10000.]).max(10000.))
+        .mount()
+        .unwrap();
+    let track = mount
+        .root()
+        .query_selector("[data-slot=slider-track]")
+        .unwrap()
+        .unwrap();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(
+        "[data-slot=slider-track]{width:80.25px!important;height:24px}",
+    ));
+    host.append_child(&style).unwrap();
+    let rect = track.get_bounding_client_rect();
+    assert_eq!(rect.width(), 80.25);
+    let x = (rect.left() + 35.) as f32;
+    let y = (rect.top() + 12.) as f32;
+    range_pointer(&track, "pointerdown", x, y);
+    range_pointer(&track, "pointerup", x, y);
+    let thumb = track
+        .query_selector("[aria-label='Price minimum']")
+        .unwrap()
+        .unwrap();
+    // Two 12px handles leave 56.25px of travel. (35 - 6) / 56.25 * 10000.
+    assert_eq!(
+        thumb.get_attribute("aria-valuenow").as_deref(),
+        Some("5156")
+    );
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn scaled_dom_peek_uses_layout_pixels_for_the_thumb_inset() {
     let doc = document();
     let host = doc.create_element("div").unwrap();

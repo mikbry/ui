@@ -48,7 +48,9 @@ impl Peek {
     ) -> Result<Self, ClassParseError> {
         let root = tree.push_view(actions, style::INLINE_GROUP)?;
         tree.set_presentation(root, ViewGeometry::default());
-        let readout = tree.push_text(root, "", TextVariant::Body, style::INLINE_VALUE)?;
+        let slot = tree.push_view(root, style::INLINE_READOUT)?;
+        tree.set_presentation(slot, ViewGeometry::default());
+        let readout = tree.push_text(slot, "", TextVariant::Body, style::INLINE_VALUE)?;
         tree.set_presentation(readout, InlineElement::Span);
         tree.set_presentation(readout, Passive);
         tree.set_presentation(

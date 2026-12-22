@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Element, Event, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
+use web_sys::{Element, Event, KeyboardEvent, MouseEvent, PointerEvent};
 
 use super::{
     live_view::{descendant, Output},
@@ -75,6 +75,32 @@ impl Projection {
     }
 }
 
+/// Resolve the untransformed border box without rounding fractional CSS
+/// pixels. The pointer fraction itself stays in viewport coordinates.
+fn track_width(element: &Element) -> Option<f64> {
+    let style = crate::utils::window().get_computed_style(element).ok()??;
+    let px = |name| {
+        style
+            .get_property_value(name)
+            .ok()?
+            .strip_suffix("px")?
+            .parse::<f64>()
+            .ok()
+    };
+    let mut width = px("width")?;
+    if style.get_property_value("box-sizing").ok()? != "border-box" {
+        for edge in [
+            "padding-left",
+            "padding-right",
+            "border-left-width",
+            "border-right-width",
+        ] {
+            width += px(edge)?;
+        }
+    }
+    Some(width)
+}
+
 fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> Result<(), JsValue> {
     let style = super::table_element_style(track)?;
     style.set_property("user-select", "none")?;
@@ -123,11 +149,9 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
             }
             // The pointer and bounding rectangle share viewport coordinates,
             // while the slider insets use the untransformed border-box width.
-            let layout_width = element
-                .dyn_ref::<HtmlElement>()
-                .map_or(0, HtmlElement::offset_width);
             let rect = element.get_bounding_client_rect();
-            if layout_width <= 0 || rect.width() <= 0.0 {
+            let layout_width = track_width(&element).unwrap_or(rect.width());
+            if layout_width <= 0. || rect.width() <= 0. {
                 return;
             }
             let x = f64::from(event.client_x());
