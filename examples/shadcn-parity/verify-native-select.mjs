@@ -381,6 +381,24 @@ async function verify(cdp, host, width, theme) {
     const last = await until(() => state('groups'), p => p?.rows?.[0]?.index === 9, 'one-row wheel');
     await click(last.rows[0]);
     await selected('groups', 'ops-manager');
+
+    // An absolutely positioned canvas escapes a static overflow wrapper
+    // when its containing block is outside that wrapper.
+    await read(`(() => {
+      const host = document.getElementById('clip-host');
+      host.scrollTop = 0;
+      host.parentElement.style.position = 'relative';
+      const canvas = host.querySelector('canvas');
+      Object.assign(canvas.style, {position:'absolute', top:'0', left:'0'});
+    })()`);
+    await delay(120);
+    const escaped = await state('groups');
+    assert.ok(escaped.y > 80);
+    await click(escaped);
+    const free = await opened('groups');
+    assert.equal(free.rows.length, departments.length + 3);
+    await click(free.rows[0]);
+    await selected('groups', '');
   }
 }
 

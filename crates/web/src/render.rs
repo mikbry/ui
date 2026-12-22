@@ -1957,12 +1957,28 @@ pub(crate) fn clipped_element_viewport(
         visible.2 = visible.2.min(width - offset_x);
         visible.3 = visible.3.min(height - offset_y);
         if let Some(surface) = surface.take() {
-            let mut ancestor = surface.parent_element();
-            while let Some(element) = ancestor {
-                ancestor = element.parent_element();
+            // An out-of-flow box escapes the overflow clips between it
+            // and its containing block. The containing block can itself
+            // be clipped, so continue the walk from there.
+            let mut current = Some(surface.clone());
+            while let Some(element) = current {
                 let Some(style) = window.get_computed_style(&element).ok().flatten() else {
+                    current = element.parent_element();
                     continue;
                 };
+                current = match style.get_property_value("position").as_deref() {
+                    Ok("absolute" | "fixed")
+                        if element.is_instance_of::<web_sys::HtmlElement>() =>
+                    {
+                        element
+                            .unchecked_ref::<web_sys::HtmlElement>()
+                            .offset_parent()
+                    }
+                    _ => element.parent_element(),
+                };
+                if element == surface {
+                    continue;
+                }
                 let clip_x = style.get_property_value("overflow-x").is_ok_and(|value| {
                     matches!(value.as_str(), "auto" | "scroll" | "hidden" | "clip")
                 });
