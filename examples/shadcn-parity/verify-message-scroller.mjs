@@ -25,6 +25,8 @@ const outlineLabels = [
   'Give me the follow-up checklist.',
 ].map(trimLabel);
 const titles = {
+  anchoring: 'Anchoring Turns',
+  'group-chat': 'Group Chat',
   'opening-position': 'Opening Position',
   'load-history': 'Load History',
   commands: 'Commands',
@@ -33,6 +35,9 @@ const titles = {
 };
 const positionLabels = ['start', 'end', 'last-anchor'];
 const historyIds = Array.from({length: 10}, (_, index) => `${index % 2 === 0 ? 'user' : 'assistant'}-${index + 1}`);
+const anchorRoles = {user: 'Anchor user messages', assistant: 'Anchor assistant messages'};
+const anchorIds = [1, 2, 3].flatMap(turn => ['user', 'assistant'].map(role => `anchor-${turn}-${role}`));
+const joined = 'Rocky has joined the chat';
 const statuses = {
   top: 'You are at the top. You can only scroll down.',
   middle: 'You can scroll both ways.',
@@ -50,6 +55,7 @@ function domState(row, reference) {
     const describe = element => ({
       ...rect(element), label: element.getAttribute('aria-label') || element.textContent.trim(),
       selected: element.getAttribute('aria-selected') === 'true',
+      pressed: element.getAttribute('aria-pressed') === 'true',
       disabled: element.disabled || element.getAttribute('aria-disabled') === 'true',
     });
     const shown = element => {
@@ -58,11 +64,13 @@ function domState(row, reference) {
         && getComputedStyle(element).visibility !== 'hidden';
     };
     const find = (selector, scope = root) => [...scope.querySelectorAll(selector)].find(shown);
-    const viewport = find('[data-slot=message-scroller-viewport]');
-    if (!viewport) return null;
+    const viewportElement = root.querySelector('[data-slot=message-scroller-viewport]');
+    const viewport = viewportElement && shown(viewportElement) ? viewportElement : null;
+    const empty = find('[data-slot=empty]');
     const end = root.querySelector('[data-slot=message-scroller-button]');
     const trigger = find('[data-slot=dropdown-menu-trigger],button[aria-label="Open transcript outline"]');
-    const items = [...viewport.querySelectorAll('[data-slot=message-scroller-item]')].filter(shown);
+    const allItems = [...(viewportElement?.querySelectorAll('[data-slot=message-scroller-item]') ?? [])];
+    const items = allItems.filter(shown);
     const anchors = items.filter(item => item.dataset.scrollAnchor === 'true');
     const indicators = [...(trigger?.querySelectorAll('[data-current]') ?? [])];
     const current = items.find(item => item.dataset.current === 'true')
@@ -70,13 +78,23 @@ function domState(row, reference) {
     const menu = find('[role=menu]', document);
     const outline = find('[data-slot=hover-card-content]', document);
     const tabs = [...root.querySelectorAll('[role=tab]')].map(describe);
-    const buttons = [...root.querySelectorAll('button')].map(describe);
+    const buttons = [...root.querySelectorAll('button,[role=button]')].filter(shown).map(describe);
     return {
-      viewport: {...rect(viewport), offset: viewport.scrollTop, maxOffset: viewport.scrollHeight - viewport.clientHeight,
+      viewport: viewport && {...rect(viewport), offset: viewport.scrollTop, maxOffset: viewport.scrollHeight - viewport.clientHeight,
         label: viewport.getAttribute('aria-label')},
+      viewportBounds: rect(viewportElement),
+      laidOutIds: allItems.filter(part => {
+        const {width,height} = rect(part);
+        return width > 0 && height > 0;
+      }).map(part => part.dataset.messageId),
+      empty: rect(empty), buttons,
       end: end && {...describe(end), active: end.dataset.active},
       trigger: trigger && describe(trigger), current: current?.dataset.messageId,
-      items: items.map(item => ({...rect(item), id:item.dataset.messageId})),
+      items: items.map(item => {
+        const marker = item.querySelector('[data-slot=marker]');
+        return {...rect(item), id: item.dataset.messageId, anchor: item.dataset.scrollAnchor,
+          marker: marker?.dataset.variant, markerText: marker?.textContent};
+      }),
       tabs,
       load: buttons.find(part => ['Load History','History Loaded'].includes(part.label)),
       reset: buttons.find(part => part.label === 'Reset loaded messages'),
@@ -92,6 +110,7 @@ function domState(row, reference) {
 
 function gpuState(row) {
   const {top, end} = rows.get(row);
+  const itemPrefix = {anchoring: 'anchor-', 'group-chat': 'group-', 'opening-position': 'open-'}[row];
   return `import('./pkg-canvas/shadcn_parity.js').then(m => {
     const origin = document.querySelector('canvas').getBoundingClientRect();
     const hostRect = r => ({...r, x: r.x + origin.x, y: r.y + origin.y});
@@ -102,13 +121,12 @@ function gpuState(row) {
     const rowControls = controls.filter(inRow);
     const elements = JSON.parse(m.debug_example_elements()).filter(inRow);
     const viewport = rowControls.find(part => part.slot === 'message-scroller-viewport');
-    if (!viewport) return null;
     const end = rowControls.find(part => part.slot === 'message-scroller-button');
     const status = rowControls.find(part => part.slot === 'message-scroller-status');
     const trigger = rowControls.find(part => ['Jump to...', 'Open transcript outline'].includes(part.label));
+    const prefix = ${JSON.stringify(itemPrefix ?? '')};
     const ownsItem = id => ${JSON.stringify(row)} === 'load-history'
-      ? ${JSON.stringify(historyIds)}.includes(id)
-      : ${JSON.stringify(row)} === 'opening-position' && id?.startsWith('open-');
+      ? ${JSON.stringify(historyIds)}.includes(id) : prefix && id?.startsWith(prefix);
     const items = controls.filter(part => part.slot === 'message-scroller-item' && (inRow(part) || ownsItem(part.id)));
     const layers = JSON.parse(m.debug_anchored_overlays());
     const choices = layers.controls.filter(part => part.layer != null && part.role === 'menuitem')
@@ -118,11 +136,19 @@ function gpuState(row) {
       ? controls.filter(part => part.kind === 'button' && layers.layers.some(layer => fits(layer,part)))
         .sort((a,b) => a.y-b.y).map(hostRect)
       : [];
-    const buttons = rowControls.filter(part => part.kind === 'button').map(hostRect);
+    const buttons = rowControls.filter(part => part.kind === 'button' || part.role === 'button').map(hostRect);
+    const empty = rowControls.find(part => part.slot === 'empty');
     return {
-      viewport: hostRect(viewport), end: end && hostRect(end), trigger: trigger && hostRect(trigger),
+      viewport: viewport && hostRect(viewport), end: end && hostRect(end), trigger: trigger && hostRect(trigger),
+      viewportBounds: viewport && hostRect(viewport),
+      laidOutIds: items.filter(part => part.width > 0 && part.height > 0).map(part => part.id),
+      empty: empty && hostRect(empty), buttons,
       current: items.find(item => item.current === true || item.current === 'true')?.id,
-      items: items.map(hostRect), choices, outline,
+      items: items.map(part => {
+        const marker = controls.find(other => other.slot === 'marker' && fits(part,other));
+        const markerText = marker && elements.find(other => other.kind === 'text' && fits(marker,other))?.text;
+        return {...hostRect(part), marker: marker?.variant, markerText};
+      }), choices, outline,
       tabs: rowControls.filter(part => part.role === 'tab').map(hostRect),
       load: buttons.find(part => ['Load History','History Loaded'].includes(part.label)),
       reset: buttons.find(part => part.label === 'Reset loaded messages'),
@@ -173,11 +199,132 @@ async function verify(cdp, host, dir) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: height + 32, deviceScaleFactor: 1, mobile: false});
     await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
     for (const [row, title] of Object.entries(titles)) {
-      const {viewport} = await until(row, s => s.viewport.height > 0 && normalize(s.text).includes(title), 'shows the pinned heading');
-      assert.ok(viewport.x >= -1 && viewport.x + viewport.width <= width + 1,
-        `${host} ${row} viewport fits ${width}px`);
-      assert.ok(viewport.height < rows.get(row).end - rows.get(row).top, `${host} ${row} viewport is contained in the row`);
+      const {viewport, empty} = await until(row, s => (s.viewport ?? s.empty)?.height > 0 && normalize(s.text).includes(title), 'shows the pinned heading');
+      const bounds = viewport ?? empty;
+      assert.ok(bounds.x >= -1 && bounds.x + bounds.width <= width + 1,
+        `${host} ${row} content fits ${width}px`);
+      assert.ok(bounds.height < rows.get(row).end - rows.get(row).top, `${host} ${row} content is contained in the row`);
     }
+  }
+
+  const control = (state, label) => state.buttons.find(button => button.label === label);
+  const item = (state, id) => state.items.find(part => part.id === id && part.height > 0);
+  const atInset = (state, part, inset) => !!part && !!state.viewport && Math.abs(part.y - state.viewport.y - inset) <= 3;
+  async function focusControl(label) {
+    const probe = host === 'gpu'
+      ? "import('./pkg-canvas/shadcn_parity.js').then(m=>m.debug_focused_control())"
+      : "document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent?.trim() || ''";
+    for (let index = 0; index < 30; index++) {
+      if (normalize(await read(probe)).endsWith(label)) return;
+      await key('Tab', 9);
+    }
+    assert.fail(`${host} ${dir} cannot reach ${label} with Tab`);
+  }
+
+  async function verifyAnchoring(width) {
+    const row = 'anchoring';
+    const send = state => control(state, 'Send Message');
+    const reset = state => control(state, 'Reset anchored turns');
+    const role = (state, name) => control(state, anchorRoles[name]);
+    const selected = (state, name) => active(role(state, name)?.pressed)
+      && !active(role(state, name === 'user' ? 'assistant' : 'user')?.pressed);
+    const empty = state => state.empty?.height > 0 && !state.viewport && !state.laidOutIds.length
+      && (!state.viewportBounds || (state.viewportBounds.width === 0 && state.viewportBounds.height === 0))
+      && reset(state)?.disabled;
+    async function append(id, anchored) {
+      await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+      await input(send(await state(row)));
+      const current = await until(row, s => s.viewport && item(s, id) && active(item(s, id).anchor) === anchored,
+        `appends ${id} with the selected anchor role`);
+      assert.ok(!anchorIds.slice(anchorIds.indexOf(id) + 1).some(later => current.laidOutIds.includes(later)),
+        `${host} future turns have no layout boxes after ${id}`);
+    }
+
+    const initial = await until(row, s => empty(s) && selected(s, 'user'), 'starts empty with User pressed');
+    assert.ok(normalize(initial.text).includes('No anchored messages yet')
+      && normalize(initial.text).includes('Send the first message to see the selected role anchor.'));
+    assert.ok(send(initial) && !send(initial).disabled && role(initial, 'assistant'), `${host} send and both role buttons are available`);
+    await input(reset(initial));
+    assert.ok(empty(await state(row)), `${host} disabled reset leaves the empty state visible`);
+
+    await append('anchor-1-user', true);
+    await until(row, s => atInset(s, item(s, 'anchor-1-user'), 20)
+      && reset(s)?.disabled === false, 'first user turn starts at the content inset');
+    await append('anchor-1-assistant', false);
+    await until(row, s => atInset(s, item(s, 'anchor-1-user'), 20), 'first reply keeps the user anchor in place');
+    await append('anchor-2-user', true);
+    const newTurn = await until(row, s => atInset(s, item(s, 'anchor-2-user'), 84)
+      && s.viewport.offset > 0, 'next user turn settles on the reading line');
+
+    if (width === 840) {
+      await input(role(newTurn, 'user'));
+      await focusControl(anchorRoles.user);
+      await key(dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight', dir === 'rtl' ? 37 : 39);
+      await key('Enter', 13);
+    } else {
+      await input(role(newTurn, 'assistant'));
+    }
+    await until(row, s => empty(s) && selected(s, 'assistant'), 'changing role clears the transcript');
+
+    await append('anchor-1-user', false);
+    await append('anchor-1-assistant', true);
+    await append('anchor-2-user', false);
+    await until(row, s => atInset(s, item(s, 'anchor-1-assistant'), 84)
+      && s.viewport.offset > 0, 'the next user prompt keeps the selected assistant anchor');
+    await append('anchor-2-assistant', true);
+    await until(row, s => atInset(s, item(s, 'anchor-2-assistant'), 84),
+      'the next assistant response moves the reading line');
+    if (width === 840) {
+      await append('anchor-3-user', false);
+      await append('anchor-3-assistant', true);
+      const complete = await until(row, s => send(s)?.disabled && item(s, 'anchor-3-assistant'), 'exhausts the six scripted turns');
+      await input(send(complete));
+      const stillComplete = await state(row);
+      assert.ok(send(stillComplete)?.disabled && item(stillComplete, 'anchor-3-assistant'), `${host} disabled send cannot append again`);
+      if (host !== 'gpu') assert.equal(stillComplete.items.length, 6, `${host} no extra turn was added`);
+    }
+    await input(reset(await state(row)));
+    const cleared = await until(row, s => empty(s) && selected(s, 'assistant'), 'reset keeps the selected role');
+    await input(role(cleared, 'user'));
+    await until(row, s => empty(s) && selected(s, 'user'), 'pointer can return to User');
+  }
+
+  async function verifyGroupChat(width) {
+    const row = 'group-chat';
+    const add = state => control(state, 'Add Rocky');
+    const advance = state => control(state, 'Send Message as Rocky');
+    const reset = state => control(state, 'Reset conversation');
+    const marker = state => state.items.find(part => part.marker === 'separator' && normalize(part.markerText) === joined);
+    const initial = await until(row, s => add(s)?.disabled === false && reset(s)?.disabled && item(s, 'group-3'),
+      'shows the initial Grace and Mary conversation');
+    assert.ok(normalize(initial.text).includes('Mary (Agent)') && normalize(initial.text).includes('ping @rocky'),
+      `${host} preserves the named participant and the current user's message`);
+    assert.ok(!marker(initial) && !item(initial, 'group-5'), `${host} Rocky has not joined yet`);
+    assert.ok(!initial.laidOutIds.some(id => ['group-4', 'group-5'].includes(id)), `${host} hidden future turns have no layout box`);
+    assert.ok(normalize(initial.text).includes('This will create a marker and make it the anchor'));
+    await input(add(initial));
+    const added = await until(row, s => advance(s)?.disabled === false && reset(s)?.disabled === false
+      && atInset(s, marker(s), 84) && active(marker(s).anchor) && !s.laidOutIds.includes('group-5'),
+      'brings the join marker to the reading line before the unlaid reply');
+    assert.ok(normalize(added.text).includes("Now send Rocky's reply into the conversation"));
+
+    if (width === 840) {
+      await focusControl('Send Message as Rocky');
+      await key('Enter', 13);
+    } else {
+      await input(advance(added));
+    }
+    const replied = await until(row, s => advance(s)?.disabled && item(s, 'group-5')
+      && atInset(s, marker(s), marker(added).y - added.viewport.y) && active(marker(s).anchor),
+      'adds the continuation while keeping the marker anchored');
+    assert.ok(normalize(replied.text).includes('Rocky Amaze.') || normalize(replied.text).includes('RockyAmaze.'),
+      `${host} preserves the participant heading and reply`);
+    await input(advance(replied));
+    assert.ok(advance(await state(row))?.disabled, `${host} completed sequence stays disabled`);
+    await input(reset(replied));
+    await until(row, s => add(s)?.disabled === false && reset(s)?.disabled && item(s, 'group-3')
+      && !marker(s) && !item(s, 'group-5') && !s.laidOutIds.some(id => ['group-4', 'group-5'].includes(id)),
+      'reset restores the original conversation and removes future turn layout boxes');
   }
 
   async function verifyOpening(width) {
@@ -230,7 +377,7 @@ async function verify(cdp, host, dir) {
     const controls = await until(row, isInitial, 'enables load and disables reset');
     if (width === 320 && controls.viewport.offset < 2) await input(controls.viewport, 'wheel', controls.viewport.height * 8);
     const initial = await until(row, s => isInitial(s) && atLatest(s), 'shows the latest messages');
-    assert.ok(!hasItem(initial, 'user-1'), `${host} earlier rows start hidden`);
+    assert.ok(!historyIds.slice(0, -5).some(id => initial.laidOutIds.includes(id)), `${host} earlier history starts without layout boxes`);
     assert.ok(normalize(initial.text).includes('End of Conversation'), `${host} recent end has its marker`);
     if (host !== 'gpu') assert.deepEqual(itemIds(initial), historyIds.slice(-5), `${host} initial history slice`);
     await input(initial.reset);
@@ -403,6 +550,8 @@ async function verify(cdp, host, dir) {
 
   await verifyOpening(840);
   await verifyHistory(840);
+  await verifyAnchoring(840);
+  await verifyGroupChat(840);
 
   await size(320);
   if (host !== 'reference') {
@@ -443,6 +592,8 @@ async function verify(cdp, host, dir) {
   }
   await verifyOpening(320);
   await verifyHistory(320);
+  await verifyAnchoring(320);
+  await verifyGroupChat(320);
 }
 
 try {

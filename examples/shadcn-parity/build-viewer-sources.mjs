@@ -506,21 +506,37 @@ export function collectSources() {
         ref.Card = tsx('ui/rhea/card');
         ref.Button = tsx('ui/rhea/button');
         ref.Theme = excerpt(reference + 'rhea-blue.css');
-        if (id === 'opening-position' || id === 'load-history') {
+        if (id === 'anchoring' || id === 'group-chat') {
+          rust['Turn controls'] = excerpt('crates/core/src/components/message_scroller/turns.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['DOM control mounting'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire/, /^}/);
+          rust['Button API'] = buttonParts['Button API'];
+        }
+        if (id === 'anchoring') {
+          rust['Empty parts'] = excerpt('crates/core/src/components/empty.rs');
+          rust['Empty recipe'] = excerpt('crates/style/src/empty.rs');
+          ref.Empty = tsx('ui/rhea/empty');
+          ref['Anchor role toggle group'] = tsx('ui/rhea/toggle-group');
+          ref['Toggle recipe'] = tsx('ui/rhea/toggle');
+        }
+        if (['anchoring', 'group-chat', 'opening-position', 'load-history'].includes(id)) {
           rust['Scroller controls'] = excerpt('crates/core/src/components/message_scroller/controls.rs');
         }
         if (id === 'opening-position') {
           rust['Headless tabs'] = excerpt('crates/core/src/headless/tabs.rs');
           ref['Opening position tabs'] = tsx('ui/rhea/tabs');
         }
-        if (id === 'load-history') {
+        if (id === 'group-chat' || id === 'load-history') {
+          rust['Marker parts'] = excerpt('crates/core/src/components/marker.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Marker recipe'] = excerpt('crates/style/src/marker.rs');
           ref.Marker = tsx('ui/rhea/marker');
           ref['Reset tooltip'] = tsx('ui/rhea/tooltip');
+        }
+        if (id === 'load-history') {
           ref['Toast host'] = excerpt(reference + 'reference.tsx', /^createRoot\(root\)\.render\(/, /^\)$/);
         }
         if (id === 'commands') ref['Command menu'] = tsx('ui/rhea/dropdown-menu');
         if (id === 'visibility') ref['Outline preview'] = tsx('ui/rhea/hover-card');
-        if (id === 'scrollable') {
+        if (id === 'anchoring' || id === 'scrollable') {
           ref['Animated messages'] = tsx('ui/rhea/message-animated');
           ref['Animation presets'] = excerpt(reference + 'message-animations.ts');
         } else if (['commands', 'load-history', 'visibility'].includes(id)) {

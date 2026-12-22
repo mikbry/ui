@@ -177,8 +177,20 @@ pub(super) fn wire(
         .iter()
         .copied()
         .map(|target| {
-            Output::mount(tree, id, root, target)
-                .ok_or_else(|| JsValue::from_str("View output missing"))
+            let output = Output::mount(tree, id, root, target)
+                .ok_or_else(|| JsValue::from_str("View output missing"))?;
+            // Apply managed visibility before the first measurement. Utility
+            // display rules can otherwise expose an initially hidden control.
+            // Leave breakpoint-owned visibility to the responsive projection.
+            if tree.get(target).is_some_and(|node| {
+                let style = &node.resolved;
+                style.hidden
+                    && style.sm.as_ref().and_then(|s| s.hidden).is_none()
+                    && style.md.as_ref().and_then(|s| s.hidden).is_none()
+            }) {
+                output.sync(tree)?;
+            }
+            Ok::<_, JsValue>(output)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let p = Rc::new(Projection {

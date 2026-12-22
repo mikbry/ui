@@ -1735,13 +1735,13 @@ mod canvas_demo {
                                 mikui_runtime::AccessRole::Button=>Some("button"),
                                 _=>None,
                             }));
-                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label").or_else(||access.and_then(|s|s.name.as_deref())),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"selected":attr("aria-selected").map(|v|v=="true"),"active":attr("data-active")}))
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label").or_else(||access.and_then(|s|s.name.as_deref())),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"pressed":attr("aria-pressed").map(|v|v=="true"),"selected":attr("aria-selected").map(|v|v=="true"),"active":attr("data-active")}))
                         }
                         _=>return None,
                     };
                     let r=layout.rect;
                     if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
-                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current")] {
+                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("data-scroll-anchor","anchor")] {
                             if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
                         }
                         if let NodeKind::Text(text)=&node.kind{data["text"]=json!(text.content);}

@@ -5,8 +5,6 @@ export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio',
 export const pendingExamples = {
   'message-scroller': [
     { id: 'demo', label: 'Preview' },
-    { id: 'anchoring', label: 'Anchoring Turns' },
-    { id: 'group-chat', label: 'Group Chat' },
     { id: 'previous-context', label: 'Keeping Context Visible' },
     { id: 'streaming', label: 'Following the Live Edge' },
     { id: 'animation', label: 'Animating New Messages' },

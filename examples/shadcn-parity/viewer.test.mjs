@@ -134,11 +134,11 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
-test('Message Scroller shows sources for the five live rows and records the other six as pending', () => {
+test('Message Scroller shows sources for the seven live rows and records the other four as pending', () => {
   const component = 'message-scroller';
   const rows = readJson('./viewer-message-scroller-rows.json');
-  assert.deepEqual(rows.map(({id}) => id), ['opening-position', 'load-history', 'commands', 'visibility', 'scrollable']);
-  assert.equal(pendingExamples[component].length, 6);
+  assert.deepEqual(rows.map(({id}) => id), ['anchoring', 'group-chat', 'opening-position', 'load-history', 'commands', 'visibility', 'scrollable']);
+  assert.equal(pendingExamples[component].length, 4);
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples[component + '/' + id];
@@ -149,6 +149,16 @@ test('Message Scroller shows sources for the five live rows and records the othe
     assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message-scroller.tsx'));
     assert.ok(sources[ref['Scroller parts']].path.endsWith('/vendor/shadcn-react/message-scroller/components.tsx'));
   }
+  const anchoring = examples[component + '/anchoring'];
+  const groupChat = examples[component + '/group-chat'];
+  for (const {rust} of [anchoring, groupChat]) {
+    assert.equal(sources[rust['Turn controls']].path, 'crates/core/src/components/message_scroller/turns.rs');
+  }
+  assert.ok(sources[anchoring.ref.Empty].path.endsWith('/ui/rhea/empty.tsx'));
+  assert.ok(sources[anchoring.ref['Animated messages']].path.endsWith('/ui/rhea/message-animated.tsx'));
+  assert.ok(sources[anchoring.ref['Anchor role toggle group']].path.endsWith('/ui/rhea/toggle-group.tsx'));
+  assert.ok(sources[groupChat.ref.Marker].path.endsWith('/ui/rhea/marker.tsx'));
+  assert.ok(sources[groupChat.ref['Reset tooltip']].path.endsWith('/ui/rhea/tooltip.tsx'));
   const opening = examples[component + '/opening-position'].ref;
   const openingRust = examples[component + '/opening-position'].rust;
   assert.ok(sources[opening['Opening position tabs']].path.endsWith('/ui/rhea/tabs.tsx'));

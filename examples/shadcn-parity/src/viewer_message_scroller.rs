@@ -1,6 +1,8 @@
 //! Shared compositions for the pinned Message Scroller examples.
 
-use mikui_core::components::{Bubble, BubbleVariant, Message, MessageAlign, MessageScroller, View};
+use mikui_core::components::{
+    Bubble, BubbleVariant, Marker, MarkerVariant, Message, MessageAlign, MessageScroller, View,
+};
 use mikui_core::headless::message_scroller::Position;
 
 use super::viewer_rows::Rows;
@@ -24,6 +26,90 @@ fn transcript(mut scroller: MessageScroller, turns: &[(&str, &str, &str)]) -> Me
             .item(format!("{id}-reply"), message(reply, false));
     }
     scroller
+}
+
+fn anchoring() -> MessageScroller {
+    let turns = [
+        (
+            "anchor-1-user",
+            true,
+            "Can you show me how anchoring behaves when a new prompt starts the turn?",
+        ),
+        (
+            "anchor-1-assistant",
+            false,
+            "Append the user prompt first, then append the assistant response. With User selected, the prompt settles near the top and the assistant response fills in below it.",
+        ),
+        (
+            "anchor-2-user",
+            true,
+            "What changes when assistant messages are the anchor?",
+        ),
+        (
+            "anchor-2-assistant",
+            false,
+            "Now each assistant response is the item `MessageScroller` keeps in view. This is useful when the reply is the moment you want readers to land on after each turn.",
+        ),
+        (
+            "anchor-3-user",
+            true,
+            "Can I switch roles and keep adding turns?",
+        ),
+        (
+            "anchor-3-assistant",
+            false,
+            "Yes. The next appended message with the selected role becomes the anchor, so you can compare user and assistant anchoring without resetting the demo.",
+        ),
+    ];
+    let mut scroller = MessageScroller::new(
+        "Anchoring Turns",
+        "Choose which role settles near the top edge.",
+    )
+    .anchoring()
+    .empty_state(
+        "No anchored messages yet",
+        "Send the first message to see the selected role anchor.",
+    )
+    .hint("Toggle the anchor role, then send messages to compare where turns settle.");
+    for (id, user, text) in turns {
+        scroller = scroller.turn(id, user, message(text, user));
+    }
+    scroller
+}
+
+fn group_chat() -> MessageScroller {
+    let grace = "ping @rocky";
+    let joined = "Rocky has joined the chat";
+    MessageScroller::new(
+        "Group Chat",
+        "A group chat with several participants and an assistant. The Marker is marked as a turn.",
+    )
+    .sequence(3, "Add Rocky", "Send Message as Rocky")
+    .sequence_hints(
+        "This will create a marker and make it the anchor",
+        "Now send Rocky's reply into the conversation",
+    )
+    .item(
+        "group-1",
+        message("@mary, the astrophage line keeps matching Venus energy output. Can you check my math?", true),
+    )
+    .item(
+        "group-2",
+        Message::new().inline().header("Mary (Agent)").child(
+            Bubble::message("Yes. Confirmed. The curve points to a microorganism harvesting stellar energy and breeding near carbon dioxide. If @rocky agrees, this is the clue we need.")
+                .variant(BubbleVariant::Ghost),
+        ),
+    )
+    .anchor("group-3", grace, message(grace, true))
+    .anchor("group-4", joined, Marker::new(joined).inline().variant(MarkerVariant::Separator))
+    .item(
+        "group-5",
+        Message::new().inline().header("Rocky").child(
+            Bubble::message("Amaze. Astrophage eats light, makes heat, goes to carbon dioxide. Rocky has fuel model. Grace is smart.")
+                .variant(BubbleVariant::Tinted),
+        ),
+    )
+    .hint("When a user joins, a marker is created. scrollAnchor on the marker marks it as the next turn")
 }
 
 fn commands() -> MessageScroller {
@@ -168,6 +254,8 @@ fn load_history() -> MessageScroller {
 
 pub(super) fn examples() -> View {
     Rows::new(include_str!("../viewer-message-scroller-rows.json"))
+        .sample("anchoring", anchoring())
+        .sample("group-chat", group_chat())
         .sample("opening-position", opening_position())
         .sample("load-history", load_history())
         .sample("commands", commands())
@@ -198,6 +286,6 @@ fn shared_message_scroller_compositions_mount_all_turns() {
             })
             .count()
     };
-    assert_eq!(count("message-scroller-viewport"), 5);
-    assert_eq!(count("message"), 37);
+    assert_eq!(count("message-scroller-viewport"), 6);
+    assert_eq!(count("message"), 40);
 }

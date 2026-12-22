@@ -3,7 +3,7 @@
 //! A host reports measured rows in document order. The model issues offsets
 //! in the same coordinate system and exposes visibility and scroll affordances.
 
-use mikui_runtime::{AccessRole, AccessSemantics};
+use mikui_runtime::{AccessAction, AccessRole, AccessSemantics};
 
 pub(crate) const VIEWPORT_LABEL: &str = "Messages";
 pub(crate) fn viewport_semantics() -> AccessSemantics {
@@ -90,6 +90,122 @@ impl History {
         let changed = self.can_reset();
         self.visible = self.initial;
         changed
+    }
+}
+
+/// Which speakers start the turns of a role-based transcript.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnchorRole {
+    #[default]
+    User,
+    Assistant,
+}
+
+impl AnchorRole {
+    const OPTIONS: [Self; 2] = [Self::User, Self::Assistant];
+
+    pub(crate) fn semantics(self, selected: bool) -> AccessSemantics {
+        let name = match self {
+            Self::User => "Anchor user messages",
+            Self::Assistant => "Anchor assistant messages",
+        };
+        AccessSemantics {
+            role: AccessRole::ToggleButton(selected),
+            name: Some(name.into()),
+            focusable: true,
+            actions: vec![AccessAction::Press],
+            ..Default::default()
+        }
+    }
+}
+
+/// The visible prefix of a fixed sequence of transcript rows or turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TurnSequence {
+    total: usize,
+    initial: usize,
+    visible: usize,
+    role: AnchorRole,
+    focused_role: AnchorRole,
+}
+
+impl TurnSequence {
+    pub fn new(total: usize, initial: usize) -> Self {
+        let initial = initial.min(total);
+        Self {
+            total,
+            initial,
+            visible: initial,
+            role: AnchorRole::default(),
+            focused_role: AnchorRole::default(),
+        }
+    }
+
+    pub fn visible_count(&self) -> usize {
+        self.visible
+    }
+
+    pub fn can_reset(&self) -> bool {
+        self.visible > self.initial
+    }
+
+    pub fn can_append(&self) -> bool {
+        self.visible < self.total
+    }
+
+    /// Add the next row and report whether it was revealed.
+    pub fn append(&mut self) -> bool {
+        if !self.can_append() {
+            return false;
+        }
+        self.visible += 1;
+        true
+    }
+
+    /// Restore the initial prefix, keeping the anchor role selection.
+    pub fn reset(&mut self) -> bool {
+        let changed = self.can_reset();
+        self.visible = self.initial;
+        changed
+    }
+
+    pub fn role(&self) -> AnchorRole {
+        self.role
+    }
+
+    pub fn focused_role(&self) -> AnchorRole {
+        self.focused_role
+    }
+
+    /// Record the focused option without selecting it.
+    pub fn focus_role(&mut self, role: AnchorRole) {
+        self.focused_role = role;
+    }
+
+    /// Select the option and clear appended rows if its role changed.
+    pub fn select_role(&mut self, role: AnchorRole) -> bool {
+        self.focus_role(role);
+        if self.role == role {
+            return false;
+        }
+        self.role = role;
+        self.reset();
+        true
+    }
+
+    /// Rove focus with the horizontal arrows and Home/End. Enter and Space
+    /// activate the focused option. Returns whether the key was handled.
+    pub fn role_key(&mut self, key: &str, rtl: bool) -> bool {
+        if matches!(key, "Enter" | " ") {
+            self.select_role(self.focused_role);
+            return true;
+        }
+        let index = usize::from(self.focused_role == AnchorRole::Assistant);
+        let Some(next) = horizontal_target(index, AnchorRole::OPTIONS.len(), key, rtl) else {
+            return false;
+        };
+        self.focus_role(AnchorRole::OPTIONS[next]);
+        true
     }
 }
 
@@ -187,6 +303,7 @@ impl Metrics {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessageScroller {
     opening: Position,
+    default_position: Position,
     initial_position: Option<Position>,
     pending: Option<Command>,
     mode: Mode,
@@ -218,6 +335,7 @@ impl MessageScroller {
     pub fn new(position: Position) -> Self {
         Self {
             opening: position,
+            default_position: position,
             initial_position: Some(position),
             pending: None,
             mode: Mode::Free,
@@ -238,6 +356,24 @@ impl MessageScroller {
             current_anchor: None,
             visible: Vec::new(),
         }
+    }
+
+    /// Clear the current transcript measurements, pending commands and scroll
+    /// state. The next nonempty observation reopens at the configured default;
+    /// options and the opening selector's choice are retained.
+    pub fn reset(&mut self) {
+        self.initial_position = Some(self.default_position);
+        self.pending = None;
+        self.mode = Mode::Free;
+        self.rows.clear();
+        self.reader = None;
+        self.last_offset = None;
+        self.last_viewport = 0.0;
+        self.last_width = None;
+        self.spacer = 0.0;
+        self.scrollable = (false, false);
+        self.current_anchor = None;
+        self.visible.clear();
     }
 
     pub fn set_scroll_margin(&mut self, margin: f32) {
@@ -321,23 +457,14 @@ impl MessageScroller {
     }
 
     pub(crate) fn opening_key(&mut self, key: &str, rtl: bool) -> bool {
-        use super::{traits::KeyboardInteractable, Tabs};
-        let key = match (key, rtl) {
-            ("ArrowLeft", true) => "ArrowRight",
-            ("ArrowRight", true) => "ArrowLeft",
-            ("ArrowRight" | "ArrowLeft" | "Home" | "End", _) => key,
-            _ => return false,
-        };
         let current = Position::OPTIONS
             .iter()
             .position(|&(p, _)| p == self.opening)
             .unwrap();
-        let mut tabs = Tabs::builder()
-            .tab_count(Position::OPTIONS.len())
-            .selected(current)
-            .build();
-        tabs.handle_key_down(key);
-        self.select_opening_position(Position::OPTIONS[tabs.selected()].0);
+        let Some(next) = horizontal_target(current, Position::OPTIONS.len(), key, rtl) else {
+            return false;
+        };
+        self.select_opening_position(Position::OPTIONS[next].0);
         true
     }
 
@@ -754,6 +881,19 @@ impl MessageScroller {
     }
 }
 
+fn horizontal_target(current: usize, count: usize, key: &str, rtl: bool) -> Option<usize> {
+    use super::{traits::KeyboardInteractable, Tabs};
+    let key = match (key, rtl) {
+        ("ArrowLeft", true) => "ArrowRight",
+        ("ArrowRight", true) => "ArrowLeft",
+        ("ArrowRight" | "ArrowLeft" | "Home" | "End", _) => key,
+        _ => return None,
+    };
+    let mut tabs = Tabs::builder().tab_count(count).selected(current).build();
+    tabs.handle_key_down(key);
+    Some(tabs.selected())
+}
+
 fn last_anchor(items: &[Item]) -> Option<&Item> {
     items
         .iter()
@@ -790,6 +930,232 @@ mod tests {
             height,
             anchor,
         }
+    }
+
+    #[test]
+    fn turn_sequence_caps_its_prefix_and_resets_only_revealed_rows() {
+        let mut sequence = TurnSequence::new(5, 3);
+        assert_eq!(sequence.visible_count(), 3);
+        assert!(sequence.can_append());
+        assert!(!sequence.can_reset());
+        assert!(!sequence.reset());
+        assert!(sequence.append());
+        assert_eq!(sequence.visible_count(), 4);
+        assert!(sequence.can_reset());
+        assert!(sequence.append());
+        assert_eq!(sequence.visible_count(), 5);
+        assert!(!sequence.can_append());
+        assert!(!sequence.append());
+        assert!(sequence.reset());
+        assert_eq!(sequence.visible_count(), 3);
+        assert!(sequence.can_append());
+        assert!(!sequence.can_reset());
+
+        for length in [0, 3] {
+            let mut short = TurnSequence::new(length, usize::MAX);
+            assert_eq!(short.visible_count(), length);
+            assert!(!short.append());
+            assert!(!short.reset());
+        }
+    }
+
+    #[test]
+    fn role_selection_supports_roving_and_only_clears_on_activation_of_another_role() {
+        for (rtl, toward_assistant) in [(false, "ArrowRight"), (true, "ArrowLeft")] {
+            let mut sequence = TurnSequence::new(6, 0);
+            assert_eq!(sequence.role(), AnchorRole::User);
+            assert_eq!(sequence.focused_role(), AnchorRole::User);
+            assert!(sequence.append());
+            assert!(sequence.role_key(toward_assistant, rtl));
+            assert_eq!(sequence.focused_role(), AnchorRole::Assistant);
+            assert_eq!(sequence.role(), AnchorRole::User);
+            assert_eq!(sequence.visible_count(), 1);
+            assert!(sequence.role_key(toward_assistant, rtl));
+            assert_eq!(sequence.focused_role(), AnchorRole::User);
+            assert!(sequence.role_key("End", rtl));
+            assert!(sequence.role_key("Enter", rtl));
+            assert_eq!(sequence.role(), AnchorRole::Assistant);
+            assert_eq!(sequence.visible_count(), 0);
+            assert!(sequence.append());
+            assert!(sequence.role_key(" ", rtl));
+            assert!(!sequence.select_role(AnchorRole::Assistant));
+            assert_eq!(sequence.visible_count(), 1);
+            assert!(sequence.role_key("Home", rtl));
+            assert_eq!(sequence.focused_role(), AnchorRole::User);
+            assert!(!sequence.role_key("ArrowDown", rtl));
+            assert!(sequence.select_role(AnchorRole::User));
+            assert_eq!(sequence.visible_count(), 0);
+            sequence.focus_role(AnchorRole::Assistant);
+            assert!(sequence.role_key(" ", rtl));
+            assert_eq!(sequence.role(), AnchorRole::Assistant);
+            assert!(sequence.append());
+            assert!(sequence.reset());
+            assert_eq!(sequence.role(), AnchorRole::Assistant);
+        }
+    }
+
+    #[test]
+    fn anchor_role_has_named_pressable_toggle_semantics() {
+        for (role, selected, name) in [
+            (AnchorRole::User, true, "Anchor user messages"),
+            (AnchorRole::Assistant, false, "Anchor assistant messages"),
+        ] {
+            let access = role.semantics(selected);
+            assert_eq!(access.name.as_deref(), Some(name));
+            assert_eq!(access.role, AccessRole::ToggleButton(selected));
+            assert!(access.focusable);
+            assert_eq!(access.actions, [AccessAction::Press]);
+        }
+    }
+
+    #[test]
+    fn scroller_reset_restores_opening_without_discarding_configuration() {
+        let mut model = MessageScroller::new(Position::End);
+        model.set_opening_choice(Position::LastAnchor);
+        model.set_scroll_margin(12.);
+        model.set_previous_item_peek(20.);
+        model.set_scroll_edge_threshold(3.);
+        model.set_content_padding(8., 4.);
+        model.set_auto_scroll(true);
+        model.set_preserve_scroll_on_prepend(false);
+        model.set_tail_spacer_enabled(true);
+        let fresh = model.clone();
+        let rows = [
+            item("first", 8., 250., false),
+            item("last", 280., 16., true),
+        ];
+        assert_eq!(
+            model.observe_with_width(0., 100., 300., 384., &rows),
+            Some(200.)
+        );
+        assert!(model.scroll_to_message("last", Align::Start));
+        assert_eq!(
+            model.observe_with_width(200., 100., 300., 384., &rows),
+            Some(260.)
+        );
+        assert_eq!(model.tail_spacer_height(), 60.);
+        assert_eq!(model.current_anchor_id(), Some("last"));
+        model.scroll_to_start();
+        model.reset();
+        assert_eq!(model, fresh);
+        assert_eq!(
+            model.observe_with_width(260., 100., 0., 384., &[]),
+            Some(0.)
+        );
+        assert_eq!(
+            model.observe_with_width(0., 100., 300., 384., &rows),
+            Some(200.)
+        );
+    }
+
+    #[test]
+    fn anchoring_from_an_empty_sequence_waits_for_the_selected_role() {
+        let mut sequence = TurnSequence::new(3, 0);
+        let mut model = MessageScroller::new(Position::End);
+        model.set_tail_spacer_enabled(true);
+        assert!(sequence.select_role(AnchorRole::Assistant));
+        assert_eq!(model.observe(0., 200., 0., &[]), None);
+        let rows = [
+            (AnchorRole::User, "prompt", 0., 110.),
+            (AnchorRole::Assistant, "answer", 120., 50.),
+            (AnchorRole::User, "next prompt", 180., 75.),
+        ]
+        .map(|(role, id, top, height)| item(id, top, height, role == sequence.role()));
+        assert!(sequence.append());
+        assert_eq!(
+            model.observe(0., 200., 110., &rows[..sequence.visible_count()]),
+            None
+        );
+        assert_eq!(model.tail_spacer_height(), 0.);
+        assert!(sequence.append());
+        assert_eq!(
+            model.observe(0., 200., 170., &rows[..sequence.visible_count()]),
+            Some(56.)
+        );
+        assert_eq!(model.current_anchor_id(), Some("answer"));
+        assert_eq!(model.tail_spacer_height(), 86.);
+        assert!(sequence.append());
+        assert_eq!(
+            model.observe(56., 200., 255., &rows[..sequence.visible_count()]),
+            None
+        );
+        assert_eq!(model.current_anchor_id(), Some("answer"));
+        assert_eq!(model.tail_spacer_height(), 1.);
+        assert!(sequence.select_role(AnchorRole::User));
+        model.reset();
+        assert_eq!(
+            model.observe(56., 200., 0., &rows[..sequence.visible_count()]),
+            Some(0.)
+        );
+        assert_eq!(model.tail_spacer_height(), 0.);
+        assert_eq!(model.current_anchor_id(), None);
+    }
+
+    #[test]
+    fn shrinking_a_recent_anchor_renews_its_tail_after_the_host_clamps() {
+        let mut model = MessageScroller::new(Position::End);
+        model.set_content_padding(20., 20.);
+        model.set_tail_spacer_enabled(true);
+        let mut rows = vec![item("prompt", 20., 90., false)];
+        assert_eq!(model.observe(0., 417., 130., &rows), None);
+        rows.push(item("answer", 142.25, 160., true));
+        assert_eq!(model.observe(0., 417., 322.25, &rows), Some(58.25));
+        assert_eq!(model.tail_spacer_height(), 153.);
+
+        // The row replaces an intrinsic-size placeholder with measured text.
+        // The old tail no longer makes the target reachable and the host
+        // clamps back to zero. That clamp is a layout change, not reader input.
+        rows[1].height = 93.;
+        assert_eq!(model.observe(0., 417., 255.25, &rows), Some(58.25));
+        assert_eq!(model.tail_spacer_height(), 220.);
+        rows.push(item("next prompt", 267.25, 68., false));
+        assert_eq!(model.observe(58.25, 417., 355.25, &rows), None);
+        assert_eq!(model.tail_spacer_height(), 120.);
+
+        rows.push(item("next answer", 366.75, 160., true));
+        assert_eq!(model.observe(58.25, 417., 546.75, &rows), Some(282.75));
+        rows[3].height = 93.;
+        assert_eq!(model.observe(216., 417., 479.75, &rows), Some(282.75));
+        assert_eq!(model.tail_spacer_height(), 220.);
+    }
+
+    #[test]
+    fn group_chat_marker_anchors_while_the_reply_consumes_the_tail() {
+        let rows = [
+            item("first", 0., 140., false),
+            item("answer", 148., 160., false),
+            item("ping", 316., 30., true),
+            item("joined", 358., 22., true),
+            item("reply", 392., 90., false),
+        ];
+        let mut sequence = TurnSequence::new(rows.len(), 3);
+        let mut model = MessageScroller::new(Position::End);
+        model.set_tail_spacer_enabled(true);
+        assert_eq!(
+            model.observe(0., 180., 346., &rows[..sequence.visible_count()]),
+            Some(166.)
+        );
+        assert!(sequence.append());
+        assert_eq!(
+            model.observe(166., 180., 380., &rows[..sequence.visible_count()]),
+            Some(294.)
+        );
+        assert_eq!(model.current_anchor_id(), Some("joined"));
+        assert_eq!(model.tail_spacer_height(), 94.);
+        assert!(sequence.append());
+        assert!(!sequence.can_append());
+        assert_eq!(
+            model.observe(294., 180., 482., &rows[..sequence.visible_count()]),
+            None
+        );
+        assert_eq!(model.current_anchor_id(), Some("joined"));
+        assert_eq!(model.tail_spacer_height(), 0.);
+        assert!(sequence.reset());
+        model.reset();
+        assert_eq!(
+            model.observe(0., 180., 346., &rows[..sequence.visible_count()]),
+            Some(166.)
+        );
     }
 
     #[test]

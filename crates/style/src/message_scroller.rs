@@ -92,3 +92,21 @@ pub fn button_offset(footer_content_height: Option<u32>) -> f32 {
     -((HINT_GAP + bottom) as f32) / 28.
 }
 pub const STATUS_HEIGHT: u32 = 20;
+
+pub const TURN_CONTROL_HEIGHT: u32 = 32;
+pub const TURN_FOOTER: &str = "flex flex-row w-full items-center shrink-0";
+pub const ROLE_GROUP: &str = "flex flex-row items-center";
+pub const ROLE_BUTTON: &str = "flex flex-col items-center justify-center px-3";
+pub const ROLE_LABEL: &str = "text-sm font-medium";
+pub const EMPTY_ICON_SIZE: u32 = 20;
+pub fn role_surface(selected: bool) -> Surface {
+    Surface {
+        fill: if selected {
+            Paint::Muted
+        } else {
+            Paint::ForegroundTint(0.)
+        },
+        radius: 12.,
+        stroke: None,
+    }
+}

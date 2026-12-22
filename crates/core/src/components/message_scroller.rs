@@ -1,5 +1,6 @@
 //! A transcript composed of ordinary scrollable, text, menu and button elements.
 mod controls;
+mod turns;
 use super::{
     hover_card::HoverCardSide,
     marker::{Marker, MarkerVariant},
@@ -8,7 +9,7 @@ use super::{
     LoweringRegistry, MenuEntry, MenuWidth, View,
 };
 use crate::headless::message_scroller::{
-    self, Align, History, Item, MessageScroller as Model, Position,
+    self, Align, AnchorRole, History, Item, MessageScroller as Model, Position,
 };
 use mikui_runtime::{
     tree::Retired,
@@ -21,6 +22,7 @@ use std::{cell::RefCell, rc::Rc};
 struct Row {
     id: String,
     label: Option<String>,
+    role: Option<AnchorRole>,
     child: Box<dyn Component>,
 }
 type Status = fn(bool, bool) -> &'static str;
@@ -29,6 +31,8 @@ enum Footer {
     Status(Status),
     PositionTabs(Position),
     History(usize),
+    Anchoring,
+    Sequence(usize),
 }
 struct Header {
     links: Vec<(NodeId, NodeId)>,
@@ -52,6 +56,7 @@ pub struct MessageScroller {
     history_hint: Option<String>,
     history_notice: Option<(String, String)>,
     end_marker: Option<String>,
+    turns: turns::Options,
     rows: Vec<Row>,
     retired: Retired,
 }
@@ -88,6 +93,48 @@ impl MessageScroller {
         self.footer = Some(Footer::PositionTabs(selection));
         self
     }
+    /// Choose a role for anchoring a sequence of turns appended one at a time.
+    pub fn anchoring(mut self) -> Self {
+        self.footer = Some(Footer::Anchoring);
+        self
+    }
+    pub fn empty_state(mut self, title: impl Into<String>, description: impl Into<String>) -> Self {
+        self.turns.empty = Some((title.into(), description.into()));
+        self
+    }
+    /// Begin with the first `initial` rows, then append one row per activation.
+    pub fn sequence(
+        mut self,
+        initial: usize,
+        first: impl Into<String>,
+        next: impl Into<String>,
+    ) -> Self {
+        self.footer = Some(Footer::Sequence(initial));
+        self.turns.labels = Some((first.into(), next.into()));
+        self
+    }
+    pub fn sequence_hints(mut self, first: impl Into<String>, next: impl Into<String>) -> Self {
+        self.turns.hints = Some((first.into(), next.into()));
+        self
+    }
+    pub fn turn(
+        mut self,
+        id: impl Into<String>,
+        is_user: bool,
+        child: impl Component + 'static,
+    ) -> Self {
+        self.rows.push(Row {
+            id: id.into(),
+            label: None,
+            role: Some(if is_user {
+                AnchorRole::User
+            } else {
+                AnchorRole::Assistant
+            }),
+            child: Box::new(child),
+        });
+        self
+    }
     pub fn history(mut self, initial_count: usize) -> Self {
         self.footer = Some(Footer::History(initial_count));
         self
@@ -121,6 +168,7 @@ impl MessageScroller {
         self.rows.push(Row {
             id: id.into(),
             label: Some(label.into()),
+            role: None,
             child: Box::new(child),
         });
         self
@@ -129,6 +177,7 @@ impl MessageScroller {
         self.rows.push(Row {
             id: id.into(),
             label: None,
+            role: None,
             child: Box::new(child),
         });
         self
@@ -161,6 +210,8 @@ fn short_label(text: &str) -> String {
 }
 
 enum Glyph {
+    Up,
+    Chat,
     Down,
     Outline,
     Reset,
@@ -173,6 +224,22 @@ fn glyph(glyph: Glyph) -> mikui_vector::Document {
     };
     let p = |x, y: f32| Vec2::new(x, -y);
     let commands = match glyph {
+        Glyph::Up => vec![
+            MoveTo(p(12., 19.)),
+            LineTo(p(12., 5.)),
+            MoveTo(p(5., 12.)),
+            LineTo(p(12., 5.)),
+            LineTo(p(19., 12.)),
+        ],
+        Glyph::Chat => {
+            let mut segments = vec![MoveTo(p(4., 16.)), LineTo(p(2., 22.)), LineTo(p(8., 20.))];
+            for index in 0..10 {
+                let point = |t: f32| p(12. + 9. * t.cos(), 12. + 9. * t.sin());
+                let start = 2.7 + index as f32 * 0.56;
+                segments.extend([MoveTo(point(start)), LineTo(point(start + 0.32))]);
+            }
+            segments
+        }
         Glyph::Down => vec![
             MoveTo(p(12., 5.)),
             LineTo(p(12., 19.)),
@@ -329,10 +396,29 @@ impl MessageScroller {
         }
         let line = rule(tree, parent, recipe::RULE_HEIGHT)?;
         tree.set_presentation(line, recipe::RULE);
-        let reset = if matches!(self.footer, Some(Footer::History(_))) {
-            Some(controls::reset_button(tree, header, registry)?)
-        } else {
-            None
+        let reset = match self.footer {
+            Some(Footer::History(_)) => Some(controls::reset_button(
+                tree,
+                header,
+                registry,
+                "Reset loaded messages",
+                true,
+            )?),
+            Some(Footer::Sequence(_)) => Some(controls::reset_button(
+                tree,
+                header,
+                registry,
+                "Reset conversation",
+                true,
+            )?),
+            Some(Footer::Anchoring) => Some(controls::reset_button(
+                tree,
+                header,
+                registry,
+                "Reset anchored turns",
+                false,
+            )?),
+            _ => None,
         };
         Ok(Header {
             links: entries_by_turn,
@@ -383,7 +469,8 @@ impl LowerToTree for MessageScroller {
                 outside: recipe::button_offset(self.footer.map(|footer| match footer {
                     Footer::Status(_) => recipe::STATUS_HEIGHT,
                     Footer::PositionTabs(_) => recipe::TAB_HEIGHT,
-                    Footer::History(_) => recipe::HISTORY_CONTROLS_HEIGHT,
+                    Footer::History(_) | Footer::Sequence(_) => recipe::HISTORY_CONTROLS_HEIGHT,
+                    Footer::Anchoring => recipe::TURN_CONTROL_HEIGHT,
                 })),
             },
         );
@@ -398,7 +485,13 @@ impl LowerToTree for MessageScroller {
             },
         );
         tree.set_presentation(card, recipe::CARD);
+        let sequence = match self.footer {
+            Some(Footer::Anchoring) => Some(0),
+            Some(Footer::Sequence(count)) => Some(count),
+            _ => None,
+        };
         let mut model = Model::new(self.position);
+        model.set_tail_spacer_enabled(sequence.is_some());
         model.set_scroll_margin(self.margin);
         model.set_content_padding(recipe::PADDING as f32, recipe::PADDING as f32);
         let model = Rc::new(RefCell::new(model));
@@ -408,6 +501,15 @@ impl LowerToTree for MessageScroller {
             wake: wake.clone(),
         };
         let Header { links, reset } = self.header(tree, card, registry, &model, &wake)?;
+        let empty = if sequence.is_some() {
+            self.turns
+                .empty
+                .take()
+                .map(|(title, description)| turns::empty(tree, card, registry, title, description))
+                .transpose()?
+        } else {
+            None
+        };
         let viewport = tree.push_scroll_area(card, recipe::VIEWPORT)?;
         tree.set_presentation(viewport, Frameless);
         tree.set_presentation(viewport, message_scroller::viewport_semantics());
@@ -420,7 +522,12 @@ impl LowerToTree for MessageScroller {
                 ("role", "region".into()),
             ]),
         );
-        let content = tree.push_view(viewport, recipe::ITEM)?;
+        let container = if sequence.is_some() {
+            tree.push_view(viewport, recipe::ITEM)?
+        } else {
+            viewport
+        };
+        let content = tree.push_view(container, recipe::ITEM)?;
         tree.set_presentation(
             content,
             ElementAttributes(vec![
@@ -437,11 +544,13 @@ impl LowerToTree for MessageScroller {
                 ..Default::default()
             },
         );
+        let mut roles = Vec::new();
         let mut items = Vec::new();
         let mut rows = Vec::new();
         for row in self.rows.drain(..) {
             let item = tree.push_view(content, recipe::ITEM)?;
-            let anchor = row.label.is_some();
+            let anchor = row.label.is_some() || row.role == Some(AnchorRole::User);
+            roles.push(row.role);
             tree.set_presentation(
                 item,
                 ElementAttributes(vec![
@@ -468,8 +577,33 @@ impl LowerToTree for MessageScroller {
                 .variant(MarkerVariant::Separator)
                 .lower_to_tree(tree, wrapper, registry)?;
         }
+        let tail = if sequence.is_some() {
+            let id = rule(tree, container, 0)?;
+            part(tree, id, "message-scroller-spacer");
+            Some(id)
+        } else {
+            None
+        };
         let mut outputs = items.clone();
+        outputs.extend(tail);
         outputs.extend(links.iter().flat_map(|&(wrapper, link)| [wrapper, link]));
+        let button = Button::new("")
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::IconSm)
+            .rounded(true)
+            .icon(ButtonIconPosition::Start, glyph(Glyph::Down))
+            .accessible_name("Scroll to end")
+            .on_press({
+                let model = model.clone();
+                let wake = wake.clone();
+                move || {
+                    model.borrow_mut().scroll_to_end();
+                    wake.request();
+                }
+            })
+            .lower_to_tree(tree, host, registry)?;
+        part(tree, button, "message-scroller-button");
+        tree.set_presentation(button, CenterInline);
         let status = if let Some(Footer::Status(format)) = self.footer {
             let line = rule(tree, card, recipe::RULE_HEIGHT)?;
             tree.set_presentation(line, recipe::RULE);
@@ -500,6 +634,21 @@ impl LowerToTree for MessageScroller {
             );
             outputs.push(text);
             Some((text, format))
+        } else if let Some(initial) = sequence {
+            turns::Mount {
+                initial,
+                controller,
+                options: std::mem::take(&mut self.turns),
+                reset: reset.expect("sequence reset"),
+                button,
+                tail: tail.expect("sequence tail"),
+                empty,
+                viewport,
+                items: &items,
+                roles: &roles,
+            }
+            .lower(tree, root, card, registry)?;
+            None
         } else if let Some(footer_type) = self.footer {
             let line = rule(tree, card, recipe::RULE_HEIGHT)?;
             tree.set_presentation(line, recipe::RULE);
@@ -542,23 +691,6 @@ impl LowerToTree for MessageScroller {
             rule(tree, card, recipe::PADDING)?;
             None
         };
-        let button = Button::new("")
-            .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::IconSm)
-            .rounded(true)
-            .icon(ButtonIconPosition::Start, glyph(Glyph::Down))
-            .accessible_name("Scroll to end")
-            .on_press({
-                let model = model.clone();
-                let wake = wake.clone();
-                move || {
-                    model.borrow_mut().scroll_to_end();
-                    wake.request();
-                }
-            })
-            .lower_to_tree(tree, host, registry)?;
-        part(tree, button, "message-scroller-button");
-        tree.set_presentation(button, CenterInline);
         outputs.push(button);
         if let Some(hint) = self.hint.take() {
             tree.push_text(root, hint, TextVariant::Body, recipe::HINT)?;
@@ -569,7 +701,7 @@ impl LowerToTree for MessageScroller {
             root,
             ScrollProjection {
                 viewport,
-                content,
+                content: if tail.is_some() { container } else { content },
                 items,
                 wake,
                 outputs,
@@ -584,15 +716,52 @@ impl LowerToTree for MessageScroller {
                         .iter()
                         .take_while(|&&id| tree.get(id).is_some_and(|node| node.resolved.hidden))
                         .count();
+                    let end = if let Some((count, role)) = turns::visible(tree, root) {
+                        for (row, item_role) in rows.iter_mut().zip(&roles) {
+                            if let Some(item_role) = item_role {
+                                row.anchor = role == *item_role;
+                            }
+                        }
+                        count
+                    } else {
+                        rows.len()
+                    };
+                    let visible = &rows[start.min(end)..end];
+                    // Native scroll heights include the reserved tail and are at least
+                    // the viewport height. Only real row bounds determine new space.
+                    let extent = if tail.is_some() {
+                        visible
+                            .last()
+                            .map_or(0., |row| row.top + row.height + recipe::PADDING as f32)
+                    } else {
+                        sample.extent
+                    };
                     let target = model.observe_with_width(
                         sample.offset,
                         sample.viewport,
-                        sample.extent,
+                        extent,
                         sample.width,
-                        &rows[start..],
+                        visible,
                     );
                     let (up, down) = model.scrollable();
                     let mut changed = false;
+                    if let Some(tail) = tail {
+                        let height = Some(model.tail_spacer_height() as u32);
+                        if tree
+                            .presentation::<ViewGeometry>(tail)
+                            .and_then(|g| g.height)
+                            != height
+                        {
+                            tree.set_presentation(
+                                tail,
+                                ViewGeometry {
+                                    height,
+                                    ..Default::default()
+                                },
+                            );
+                            changed = true;
+                        }
+                    }
                     if let Some((id, format)) = status {
                         let text = format(up, down);
                         if tree.set_text(id, text) {

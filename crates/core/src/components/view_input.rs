@@ -334,6 +334,13 @@ impl ViewInput {
         }
         let root = Self::owner(tree, target, false)?;
         let input = tree.binding::<Self>(root)?;
+        // Native buttons can share a binding with roving views. Activating
+        // a native button must not transfer focus into the group.
+        if !input.interactive.contains(&target)
+            && matches!(tree.get(target)?.kind, mikui_runtime::NodeKind::Button(_))
+        {
+            return None;
+        }
         input
             .focus
             .filter(|id| input.interactive.contains(id) && tree.get(*id).is_some())

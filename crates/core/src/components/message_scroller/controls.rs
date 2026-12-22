@@ -28,7 +28,7 @@ impl PartialEq for Controller {
     }
 }
 
-fn binding(
+pub(super) fn binding(
     root: NodeId,
     controls: Vec<NodeId>,
     outputs: Vec<NodeId>,
@@ -159,18 +159,25 @@ pub(super) fn reset_button(
     tree: &mut AppTree,
     header: NodeId,
     registry: &LoweringRegistry,
+    name: &str,
+    tooltip: bool,
 ) -> Result<NodeId, ClassParseError> {
     let button = Button::new("")
-        .accessible_name("Reset loaded messages")
+        .accessible_name(name)
         .size(ButtonSize::Icon)
         .icon(ButtonIconPosition::Start, glyph(Glyph::Reset))
-        .rounded(true)
+        .rounded(tooltip)
         .variant(ButtonVariant::Outline)
         .on_press(|| {});
-    let wrapper = Tooltip::description(button, "Reset").lower_to_tree(tree, header, registry)?;
-    let reset = overlay::parts(tree, wrapper)
-        .expect("description owns button and panel")
-        .0;
+    let reset = if tooltip {
+        let wrapper =
+            Tooltip::description(button, "Reset").lower_to_tree(tree, header, registry)?;
+        overlay::parts(tree, wrapper)
+            .expect("description owns button and panel")
+            .0
+    } else {
+        registry.lower_boxed(Box::new(button), tree, header)?
+    };
     tree.set_button_state(reset, "", true);
     Ok(reset)
 }
