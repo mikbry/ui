@@ -634,8 +634,25 @@ async function verify(cdp, host, dir) {
       }
       return until(row, s => !s.presets.length && normalize(s.preset?.value) === label, `selects ${label}`);
     }
-    async function sendAnimated(state, id, exchange, preset, moving) {
-      await captureMessageMotion(row, id, () => input(sendMessage(state), 'press'));
+    async function sendAnimated(current, id, exchange, preset, moving) {
+      // The tree samples below identify the curve. Verify the canvas paints
+      // the fade too, holding the first frame across a CDP screenshot.
+      let firstInk;
+      if (host === 'gpu') {
+        await read(`(() => {
+          const start = performance.now();
+          Object.defineProperty(performance, 'now', {configurable:true, value: () => start});
+        })()`);
+      }
+      try {
+        await captureMessageMotion(row, id, () => input(sendMessage(current), 'press'));
+        if (host === 'gpu') {
+          const started = await until(row, s => busy(s) && item(s, id)?.height > 0, 'lays out the animated message');
+          firstInk = (await paintedCoverage(item(started, id))).ink;
+        }
+      } finally {
+        if (host === 'gpu') await read('delete performance.now');
+      }
       const ready = await until(row, s => s.log?.busy === 'false' && length(s, exchange) > 180
         && item(s, id) && sendMessage(s)?.disabled === false && reset(s)?.disabled === false,
         'finishes the reply and enables reset', 120);
@@ -644,6 +661,11 @@ async function verify(cdp, host, dir) {
       const presetId = preset.toLowerCase().replaceAll(' ', '-');
       assert.ok(samples.some(part => part.opacity < 0.97 && moving(part) && (host !== 'gpu' || part.preset === presetId)),
         `${host} ${preset} paints the selected entrance: ${JSON.stringify(samples.slice(0, 8))}`);
+      if (host === 'gpu') {
+        const finalInk = (await paintedCoverage(item(ready, id))).ink;
+        assert.ok(finalInk > 0.002 && firstInk < finalInk / 2,
+          `${host} ${preset} painted text coverage grows from ${firstInk} to ${finalInk}`);
+      }
       const settled = samples.at(-1);
       assert.ok(settled?.opacity >= 0.99 && Math.abs(settled.translateX) < 1 && Math.abs(settled.translateY) < 1
         && Math.abs(settled.scale - 1) < 0.01, `${host} ${preset} settles to the natural row`);
@@ -753,12 +775,12 @@ async function verify(cdp, host, dir) {
 
   // Read actual painted pixels, including the WebGPU canvas. Sample the full
   // reply so font metrics, text wrapping and inline direction can vary.
-  async function checkParticipantTint({x, y, width, height}) {
+  async function paintedCoverage({x, y, width, height}) {
     const {data} = await cdp.send('Page.captureScreenshot', {
       format: 'png', clip: {x, y, width, height, scale: 1},
     });
     const dark = dir === 'rtl';
-    const coverage = await read(`(async () => {
+    return read(`(async () => {
       const image = new Image();
       image.src = 'data:image/png;base64,${data}';
       await image.decode();
@@ -768,12 +790,18 @@ async function verify(cdp, host, dir) {
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0);
       const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      let tinted = 0;
+      let tinted = 0, ink = 0;
       for (let i = 0; i < pixels.length; i += 4) {
+        if ((pixels[i] < 128) !== ${dark}) ink++;
         if (pixels[i + 2] > pixels[i] + 15 && (pixels[i] < 128) === ${dark}) tinted++;
       }
-      return tinted / (canvas.width * canvas.height);
+      const area = canvas.width * canvas.height;
+      return {tint:tinted / area, ink:ink / area};
     })()`);
+  }
+
+  async function checkParticipantTint(rect) {
+    const coverage = (await paintedCoverage(rect)).tint;
     assert.ok(coverage > 0.2, `${host} ${dir} participant tint covers ${coverage} of the reply`);
   }
 

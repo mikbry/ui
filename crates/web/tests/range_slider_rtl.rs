@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 
-use mikui_core::components::{RangeSlider, View};
+use mikui_core::components::{MessageScroller, RangeSlider, View};
 use mikui_runtime::Direction;
 use mikui_web::utils::document;
 use wasm_bindgen::{prelude::*, JsCast};
@@ -123,6 +123,63 @@ fn dom_range_uses_inherited_rtl_for_pointer_and_keyboard() {
     assert_eq!(values(), [lower + 1, 100]);
     drop(mount);
     style.remove();
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn scaled_dom_peek_uses_layout_pixels_for_the_thumb_inset() {
+    let doc = document();
+    let host = doc.create_element("div").unwrap();
+    host.set_id("app");
+    host.set_attribute(
+        "style",
+        "width:320px;transform:scale(0.5);transform-origin:top left",
+    )
+    .unwrap();
+    doc.body().unwrap().append_child(&host).unwrap();
+    let app = mikui_web::prelude::Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mount = app
+        .child(
+            MessageScroller::new("Chat", "Change how much context appears")
+                .scripted_chat("Reset", "Done", false, 35)
+                .exchange("one", "Question", "Answer")
+                .previous_context("Previous context peek", 64, 128, 64),
+        )
+        .mount()
+        .unwrap();
+    let track = mount
+        .root()
+        .query_selector("[data-slot=slider-track]")
+        .unwrap()
+        .unwrap();
+    let track = track.dyn_into::<HtmlElement>().unwrap();
+    // Keep the fixture dimensions stable when a live projection updates
+    // the track's inline geometry between pointerdown and pointerup.
+    host.set_class_name("scaled-peek");
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(
+        ".scaled-peek [data-slot=slider-track]{width:80px!important;height:16px;flex:none!important}",
+    ));
+    host.append_child(&style).unwrap();
+    let rect = track.get_bounding_client_rect();
+    assert_eq!(track.offset_width(), 80);
+    assert_eq!(rect.width(), 40.);
+    let thumb = track.query_selector("[role=slider]").unwrap().unwrap();
+    let x = (rect.left() + 8.).round() as f32;
+    let y = (rect.top() + rect.height() / 2.) as f32;
+    range_pointer(&track, "pointerdown", x, y);
+    assert_eq!(track.offset_width(), 80);
+    range_pointer(&track, "pointerup", x, y);
+    let value = thumb
+        .get_attribute("aria-valuenow")
+        .unwrap()
+        .parse::<i32>()
+        .unwrap();
+    // Eight viewport pixels are sixteen layout pixels. The first eight
+    // layout pixels account for the thumb radius and the rest set the value.
+    assert!((71..=73).contains(&value), "unexpected peek value {value}");
+    drop(mount);
     host.remove();
 }
 

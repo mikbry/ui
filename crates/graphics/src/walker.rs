@@ -3148,7 +3148,11 @@ impl<'a> WgpuLeafMeasure<'a> {
 
 /// Move paint and pointer targets together after natural measurement
 /// and scroll extents have been resolved. Ancestor offsets compose.
-fn apply_paint_offsets(tree: &AppTree, layout: &mut mikui_layout::LayoutResult) {
+fn apply_paint_offsets(
+    tree: &AppTree,
+    layout: &mut mikui_layout::LayoutResult,
+    viewports: &mut HashMap<NodeId, crate::components::ScrollAreaViewport>,
+) {
     for node in tree.nodes() {
         let Some(motion) = tree.presentation::<mikui_style::element::PaintMotion>(node.id) else {
             continue;
@@ -3157,9 +3161,15 @@ fn apply_paint_offsets(tree: &AppTree, layout: &mut mikui_layout::LayoutResult) 
             continue;
         }
         let shift = mikui_layout::Point::new(motion.x, motion.y);
-        layout.translate(node.id, shift);
-        for id in subtree_node_ids(tree, node.id, false) {
+        let descendants = subtree_node_ids(tree, node.id, false);
+        for id in std::iter::once(node.id).chain(descendants) {
             layout.translate(id, shift);
+            // Scroll clips and pointer bounds were resolved together with
+            // scroll extents. Only move clips owned by the moving subtree.
+            if let Some(viewport) = viewports.get_mut(&id) {
+                viewport.rect.origin.x += shift.x;
+                viewport.rect.origin.y += shift.y;
+            }
         }
     }
 }
@@ -3370,7 +3380,7 @@ fn walk_app_tree_inner_with_snapshot(
     }
     // A fixed panel can also materialize rows, retiring the old focus.
     let tree = source.tree();
-    apply_paint_offsets(tree, &mut layout_result);
+    apply_paint_offsets(tree, &mut layout_result, &mut scroll_viewports);
     if let Some(end) = options.armed_node.and_then(|id| {
         let NodeKind::Button(button) = &tree.get(id)?.kind else {
             return None;
@@ -20212,6 +20222,40 @@ mod tests {
             .iter()
             .position(|p| matches!(p, Primitive::PopTransform))?;
         Some((first, last))
+    }
+
+    #[test]
+    fn paint_motion_moves_scroll_clips_with_their_hit_targets() {
+        use mikui_style::element::PaintMotion;
+        let mut core = CoreMikui::new().child(
+            View::new().child(
+                ScrollArea::new()
+                    .class("w-24 h-16")
+                    .child(Button::new("Press").on_press(|| {})),
+            ),
+        );
+        let root = core.tree().root();
+        let parent = core.tree().get(root).unwrap().children[0];
+        let area = core.tree().get(parent).unwrap().children[0];
+        let before = walk_with_scroll_offsets(&core, &HashMap::new());
+        for (id, x, y) in [(parent, 20., 4.), (area, 100., 8.)] {
+            core.tree_mut().set_presentation(
+                id,
+                PaintMotion {
+                    x,
+                    y,
+                    ..Default::default()
+                },
+            );
+        }
+        let after = walk_with_scroll_offsets(&core, &HashMap::new());
+        let mut expected = before.scroll_viewports[&area].rect;
+        expected.origin.x += 120.;
+        expected.origin.y += 12.;
+        assert_eq!(after.scroll_viewports[&area].rect, expected);
+        assert!(after.hit_tests.iter().any(|hit| {
+            hit.clip_rect == Some(expected) && hit.rect.origin.x >= expected.origin.x
+        }));
     }
 
     #[test]

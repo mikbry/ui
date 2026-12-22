@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Element, Event, KeyboardEvent, MouseEvent, PointerEvent};
+use web_sys::{Element, Event, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use super::{
     live_view::{descendant, Output},
@@ -121,8 +121,13 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
                 active.set(None);
                 let _ = element.release_pointer_capture(id);
             }
+            // The pointer and bounding rectangle share viewport coordinates,
+            // while the slider insets use the untransformed border-box width.
+            let layout_width = element
+                .dyn_ref::<HtmlElement>()
+                .map_or(0, HtmlElement::offset_width);
             let rect = element.get_bounding_client_rect();
-            if rect.width() <= 0.0 {
+            if layout_width <= 0 || rect.width() <= 0.0 {
                 return;
             }
             let x = f64::from(event.client_x());
@@ -134,7 +139,7 @@ fn wire_drag(projection: &Rc<Projection>, track: &Element, surface: NodeId) -> R
             let fraction = (distance / rect.width()).clamp(0.0, 1.0) as f32;
             if p.change(ViewEvent::Drag {
                 surface,
-                width: rect.width() as f32,
+                width: layout_width as f32,
                 fraction,
                 start,
             }) && start
