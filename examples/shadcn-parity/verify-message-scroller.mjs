@@ -425,8 +425,14 @@ async function verify(cdp, host, dir) {
         const caught = await until(row, s => busy(s) && liveEdge(s, exchange)
           && s.viewport.offset > paused.viewport.offset + 15 && length(s, exchange) > following.length,
           'catches up while the reply is still streaming', 160);
+        // A smooth click may still be approaching its original target.
+        // Require a taller reply and travel beyond that entire scroll range.
+        // Canvas applies the jump immediately and exposes the settled offset.
+        const previousEnd = caught.viewport.maxOffset ?? caught.viewport.offset;
+        const previousHeight = reply(caught, exchange).height;
         const growing = await until(row, s => busy(s) && liveEdge(s, exchange)
-          && length(s, exchange) > length(caught, exchange) + 10 && s.viewport.offset > caught.viewport.offset + 8,
+          && length(s, exchange) > length(caught, exchange) + 10
+          && reply(s, exchange).height > previousHeight + 8 && s.viewport.offset > previousEnd + 8,
           'follows another line of the reply before completion', 160);
         await until(row, s => s.log?.busy === 'false' && liveEdge(s, exchange)
           && length(s, exchange) > Math.max(exchange === 3 ? 470 : 330, length(growing, exchange))
