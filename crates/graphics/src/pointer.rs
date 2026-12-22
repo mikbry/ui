@@ -984,7 +984,7 @@ pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit>
 /// must independently admit `cursor` — see [`HitTestEntry::rounded_clip`]'s
 /// own doc comment for why a list of shapes, not one collapsed
 /// intersection.
-pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTestEntry> {
+pub fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTestEntry> {
     hit_entries
         .iter()
         .rev()

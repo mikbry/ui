@@ -292,6 +292,22 @@ pub(super) fn wire(
     let drag = input.drag_surface.map(find).transpose()?;
     for &control in &input.controls {
         let element = find(control)?;
+        // An unavailable member of a roving group must not displace its
+        // current keyboard focus on the browser's default mouse press.
+        if tree
+            .presentation::<mikui_core::components::view_input::PreservePointerFocus>(control)
+            .is_some()
+        {
+            let target = element.clone();
+            let down = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
+                if event.button() == 0
+                    && target.get_attribute("aria-disabled").as_deref() == Some("true")
+                {
+                    event.prevent_default();
+                }
+            });
+            listen_for_element(root, &element, "mousedown", false, down)?;
+        }
         let drags = drag
             .as_ref()
             .is_some_and(|track| track.contains(Some(&element)));

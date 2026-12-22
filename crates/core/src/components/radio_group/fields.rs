@@ -2,12 +2,12 @@
 use super::{HeadlessRadioGroup as Model, RadioGroup};
 use crate::components::{
     view::set_visible,
-    view_input::{InlineElement, ViewEvent, ViewInput},
+    view_input::{InlineElement, PreservePointerFocus, ViewEvent, ViewInput, ViewResponse},
     Component, LowerToTree, LoweringRegistry,
 };
 use mikui_runtime::{
     view_geometry::{ElementAttributes, ViewGeometry},
-    ActionId, AppTree, ClassParseError, NodeId, TextVariant,
+    AppTree, ClassParseError, NodeId, TextVariant,
 };
 use mikui_style::{element::Paragraph, radio_group as style};
 use std::{cell::RefCell, rc::Rc};
@@ -70,8 +70,15 @@ impl RadioGroup {
     }
 }
 impl RadioFields {
+    /// Values are the identity of a choice. The first item for a given value wins.
     pub fn item(mut self, item: RadioItem) -> Self {
-        self.items.push(item);
+        if !self
+            .items
+            .iter()
+            .any(|existing| existing.value == item.value)
+        {
+            self.items.push(item);
+        }
         self
     }
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
@@ -114,9 +121,9 @@ struct Part {
     indicator: NodeId,
     dot: NodeId,
     item: RadioItem,
-    action: Option<ActionId>,
 }
 struct Group {
+    on_change: Option<Change>,
     model: Model,
     parts: Vec<Part>,
     cards: bool,
@@ -202,7 +209,7 @@ impl RadioFields {
                 described || self.cards,
                 self.invalid || item.invalid,
             ),
-            style::label_rhythm(simple,self.cards),
+            style::label_rhythm(simple, self.cards),
         )?;
         if let Some(copy) = &item.description {
             text(
@@ -218,19 +225,11 @@ impl RadioFields {
             Some(pair) => pair,
             None => indicator(tree, control)?,
         };
-        let action = self.on_change.clone().and_then(|handler| {
-            let value = item.value.clone();
-            tree.register_node_action(control, move |ctx| {
-                handler(&value);
-                ctx.mark_dirty();
-            })
-        });
         Ok(Part {
             control,
             indicator,
             dot,
             item,
-            action,
         })
     }
 }
@@ -337,11 +336,12 @@ impl LowerToTree for RadioFields {
             .map(|item| self.lower_item(tree, root, item))
             .collect::<Result<Vec<_>>>()?;
         let group = Group {
+            on_change: self.on_change.clone(),
             model,
             parts,
             cards: self.cards,
         };
-        let controls = group
+        let interactive = group
             .parts
             .iter()
             .enumerate()
@@ -353,12 +353,14 @@ impl LowerToTree for RadioFields {
             .flat_map(|p| [p.control, p.indicator, p.dot])
             .collect();
         let focus = group.project(tree);
-        if !controls.is_empty() {
+        if !interactive.is_empty() {
+            let controls = group.parts.iter().map(|p| p.control).collect();
+            tree.set_binding(root, ViewResponse::default());
             tree.set_binding(root, Binding(Rc::new(RefCell::new(group))));
             tree.set_binding(
                 root,
                 ViewInput {
-                    interactive: controls.clone(),
+                    interactive,
                     controls,
                     focus,
                     outputs,
@@ -397,8 +399,10 @@ impl Group {
                 ("aria-checked", checked.to_string()),
                 ("aria-disabled", semantics.disabled.to_string()),
                 ("aria-invalid", invalid.to_string()),
-                ("tabindex", if tab == Some(i) { "0" } else { "-1" }.into()),
             ];
+            if !semantics.disabled {
+                attrs.push(("tabindex", if tab == Some(i) { "0" } else { "-1" }.into()));
+            }
             if let Some(id) = &item.id {
                 attrs.push(("id", id.clone()));
             }
@@ -413,6 +417,7 @@ impl Group {
             }
             if semantics.disabled {
                 tree.set_presentation(p.control, style::disabled());
+                tree.set_presentation(p.control, PreservePointerFocus);
             }
             if self.cards {
                 tree.set_presentation(p.control, style::card(checked));
@@ -460,20 +465,24 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
     };
     let changed = previous != model.selected();
     if removed || changed {
-        let action = model.selected().and_then(|i| parts[i].action);
+        let selected = model.selected();
         let Some(mut input) = tree.binding::<ViewInput>(root).cloned() else {
             return false;
         };
         if removed {
             input.interactive.retain(|id| tree.get(*id).is_some());
-            input.controls.clone_from(&input.interactive);
+            input.controls.retain(|id| tree.get(*id).is_some());
             input.outputs.retain(|id| tree.get(*id).is_some());
         }
         input.focus = group.project(tree);
         tree.set_binding(root, input);
-        drop(group);
-        if let Some(action) = action.filter(|_| changed) {
-            tree.fire_action(action);
+        if let (Some(i), Some(callback), Some(response)) = (
+            selected.filter(|_| changed),
+            group.on_change.clone(),
+            tree.binding::<ViewResponse>(root),
+        ) {
+            let value = group.parts[i].item.value.clone();
+            response.notify(move || callback(&value));
         }
     }
     handled

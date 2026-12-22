@@ -10,6 +10,11 @@ use std::time::Duration;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Passive;
 
+/// An inert part of a roving control can block pointer activation while
+/// leaving keyboard focus on the active member of the group.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PreservePointerFocus;
+
 /// Non-interactive feedback above an input surface leaves the underlying
 /// pointer targets reachable. Canvas already hit-tests only controls.
 #[derive(Clone, Copy, PartialEq, Eq)]

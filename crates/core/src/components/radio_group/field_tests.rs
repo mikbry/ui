@@ -1,6 +1,6 @@
 use super::{RadioGroup, RadioItem};
 use crate::components::{
-    view_input::{ViewEvent, ViewInput},
+    view_input::{ViewEvent, ViewInput, ViewResponse},
     Mikui, View,
 };
 use mikui_runtime::{
@@ -47,6 +47,7 @@ fn value_selection_roves_and_notifies_only_on_change() {
     );
     let tree = app.tree_mut();
     let root = group(tree);
+    let response = tree.binding::<ViewResponse>(root).unwrap().clone();
     let [a, b, c] = tree.get(root).unwrap().children[..] else {
         panic!()
     };
@@ -73,12 +74,16 @@ fn value_selection_roves_and_notifies_only_on_change() {
         ViewEvent::Key(a, " "),
         320.
     ));
+    assert!(changes.borrow().is_empty());
+    assert!(checked(tree, a));
+    response.take_notification().unwrap()();
     assert!(ViewInput::dispatch(
         tree,
         root,
         ViewEvent::Activate(a),
         320.
     ));
+    assert!(response.take_notification().is_none());
     assert!(ViewInput::dispatch(
         tree,
         root,
@@ -87,6 +92,7 @@ fn value_selection_roves_and_notifies_only_on_change() {
     ));
     assert_eq!(ViewInput::focus_target(tree, a), Some(c));
     assert!(checked(tree, c));
+    response.take_notification().unwrap()();
     assert_eq!(attr(tree, c, "tabindex"), Some("0"));
     assert_eq!(attr(tree, a, "tabindex"), Some("-1"));
     for key in ["Home", "End", "Enter"] {
@@ -103,6 +109,7 @@ fn value_selection_roves_and_notifies_only_on_change() {
         ViewEvent::Activate(a),
         320.
     ));
+    response.take_notification().unwrap()();
     assert_eq!(&*changes.borrow(), &["one", "three", "one"]);
     tree.remove_node(a);
     ViewInput::resize_all(tree, 320.);
@@ -115,6 +122,7 @@ fn value_selection_roves_and_notifies_only_on_change() {
         320.
     ));
     assert!(checked(tree, c));
+    response.take_notification().unwrap()();
     assert_eq!(&*changes.borrow(), &["one", "three", "one", "three"]);
 }
 #[test]
@@ -123,6 +131,7 @@ fn checked_disabled_item_keeps_selection_without_the_tab_stop() {
         let mut app = Mikui::new().child(
             RadioGroup::fields("Days")
                 .item(RadioItem::new("m", "Monday").disabled(true))
+                .item(RadioItem::new("m", "Duplicate"))
                 .item(RadioItem::new("t", "Tuesday"))
                 .default_value("m")
                 .disabled(disabled),
@@ -132,12 +141,10 @@ fn checked_disabled_item_keeps_selection_without_the_tab_stop() {
         let [m, t] = tree.get(root).unwrap().children[..] else {
             panic!()
         };
+        assert_eq!(attr(tree, m, "aria-label"), Some("Monday"));
         assert!(checked(tree, m));
-        assert_eq!(attr(tree, m, "tabindex"), Some("-1"));
-        assert_eq!(
-            attr(tree, t, "tabindex"),
-            Some(if disabled { "-1" } else { "0" })
-        );
+        assert_eq!(attr(tree, m, "tabindex"), None);
+        assert_eq!(attr(tree, t, "tabindex"), (!disabled).then_some("0"));
         assert_eq!(
             ViewInput::dispatch(tree, root, ViewEvent::Activate(t), 320.),
             !disabled

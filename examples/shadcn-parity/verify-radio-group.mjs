@@ -276,9 +276,10 @@ async function verify(cdp, host, width, theme) {
   for (const target of [control(disabled, 'option1').indicator, textBox(disabled, 'Disabled')]) {
     await click(target);
     await settleLayout();
-    await selected('disabled', 'option3');
+    await selected('disabled', 'option3', host !== 'reference');
   }
-  await click(control(await get('disabled'), 'option3').indicator);
+  // The disabled native reference input can leave focus on the document.
+  if (host === 'reference') await click(control(await get('disabled'), 'option3').indicator);
   await key('ArrowDown');
   await selected('disabled', 'option2', true);
 

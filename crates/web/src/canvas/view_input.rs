@@ -21,6 +21,12 @@ pub(super) fn attribute_ref<'a>(tree: &'a AppTree, id: NodeId, name: &str) -> Op
         .map(|(_, value)| value.as_str())
 }
 
+pub(super) fn preserves_focus(tree: &AppTree, id: NodeId) -> bool {
+    tree.presentation::<mikui_core::components::view_input::PreservePointerFocus>(id)
+        .is_some()
+        && attribute_ref(tree, id, "aria-disabled") == Some("true")
+}
+
 pub(super) fn is_interactive(tree: &AppTree, id: NodeId) -> bool {
     matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::View(_)))
         && ViewInput::interactive(tree, id)
@@ -87,7 +93,7 @@ pub(super) fn project_hits(
         .iter()
         .enumerate()
         .filter(|(_, layout)| {
-            is_interactive(tree, layout.node)
+            (is_interactive(tree, layout.node) || preserves_focus(tree, layout.node))
                 && !mikui_core::components::overlay::routed(tree, layout.node)
         })
         .collect();
@@ -220,7 +226,7 @@ impl HitGeometry<'_> {
             node: layout.node,
             rect: layout.rect,
             action: mikui_core::headless::button::PressAction::enabled(tree, layout.node),
-            disabled: false,
+            disabled: preserves_focus(tree, layout.node),
             corner_radii: CornerRadii::all(radius),
             clip_rect: Some(clip),
             rounded_clip: (!rounded.is_empty()).then(|| Arc::new(rounded)),

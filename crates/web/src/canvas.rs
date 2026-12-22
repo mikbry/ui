@@ -2276,7 +2276,15 @@ impl CanvasApp {
         let focus_target =
             text_field_release_focus_target(gesture_node.or(drag_node), editor.or(pressed_node));
         if focus_target.is_none()
-            && (self.overlay_modal_open() || self.inside_focused_anchor(cursor))
+            && (self.overlay_modal_open()
+                || self.inside_focused_anchor(cursor)
+                || mikui_graphics::pointer::hit_entry(&self.hit_tests, cursor).is_some_and(
+                    |entry| {
+                        entry.disabled
+                            && self.overlay_hit_allowed(entry.node, cursor)
+                            && view_input::preserves_focus(self.core.tree(), entry.node)
+                    },
+                ))
         {
             self.rebuild_and_render();
             return None;

@@ -5438,7 +5438,7 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_view_input_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
-        use mikui_core::components::view_input::{ViewEvent, ViewInput};
+        use mikui_core::components::view_input::{ViewEvent, ViewInput, ViewResponse};
         if self.alt_held || self.ctrl_held || self.cmd_held {
             return false;
         }
@@ -5456,7 +5456,7 @@ impl WgpuApp {
         let (Some(id), Some(core)) = (self.focused_node, &self.core) else {
             return false;
         };
-        let next = {
+        let (next, notify) = {
             let mut core = core.borrow_mut();
             let tree = core.tree_mut();
             if !self.overlay_allows(tree, id) || !ViewInput::interactive(tree, id) {
@@ -5473,10 +5473,17 @@ impl WgpuApp {
             ) {
                 return false;
             }
-            ViewInput::focus_target(tree, id)
+            (
+                ViewInput::focus_target(tree, id),
+                tree.binding::<ViewResponse>(root)
+                    .and_then(ViewResponse::take_notification),
+            )
         };
         if let Some(next) = next.filter(|&next| next != id) {
             self.focus_tab_stop(next);
+        }
+        if let Some(notify) = notify {
+            notify();
         }
         true
     }
