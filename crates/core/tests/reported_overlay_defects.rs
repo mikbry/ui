@@ -1,4 +1,4 @@
-//! Tests for reported overlay defects; each is either a regression test or marked confirmed.
+//! Regression tests for reported overlay defects.
 use std::{cell::Cell, rc::Rc};
 
 use mikui_core::{geometry::*, prelude::*};
@@ -53,7 +53,6 @@ fn dialog_trigger_always_eligible_receives_focus_on_close() {
 }
 
 #[test]
-#[ignore = "confirmed, fixed by a later change"]
 fn dialog_trigger_ineligible_for_one_refresh_still_receives_focus_on_close() {
     let (mut stack, parent, mut child) = open_parent_and_child();
     // The button is ineligible for one refresh of the parent...
@@ -85,7 +84,6 @@ fn counting_dropdown() -> Counting {
 }
 
 #[test]
-#[ignore = "confirmed, fixed by a later change"]
 fn closed_dropdown_does_not_select_on_enter() {
     let (mut dropdown, last, calls) = counting_dropdown();
     assert!(!dropdown.is_open());
@@ -94,7 +92,6 @@ fn closed_dropdown_does_not_select_on_enter() {
 }
 
 #[test]
-#[ignore = "confirmed, fixed by a later change"]
 fn closed_dropdown_does_not_select_on_space() {
     let (mut dropdown, last, calls) = counting_dropdown();
     assert!(!dropdown.is_open());
@@ -103,7 +100,6 @@ fn closed_dropdown_does_not_select_on_space() {
 }
 
 #[test]
-#[ignore = "confirmed, fixed by a later change"]
 fn closed_combobox_does_not_select_on_enter() {
     let calls = Rc::new(Cell::new(0u32));
     let c = calls.clone();
