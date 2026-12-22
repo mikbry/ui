@@ -1,6 +1,6 @@
 //! The platform trait, driven through `TestPlatform`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -192,6 +192,8 @@ fn cursor_ime_menus_and_shares_are_recorded() {
     assert_eq!(platform.shares(), [request.clone(), request]);
 }
 
+// A browser page cannot block its thread.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_blocked_loop_ends_at_its_deadline_and_a_nested_run_is_refused() {
     let mut platform = TestPlatform::new();
@@ -262,15 +264,17 @@ fn a_post_while_the_wake_is_handled_wakes_again() {
     assert_eq!(*values.borrow(), [Some(1), Some(2)]);
 }
 
+// A browser page cannot block its thread.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_post_wakes_a_blocked_loop() {
     let mut platform = TestPlatform::new();
     platform.block_for_wake(Duration::from_secs(10));
     let (sender, receiver) = platform.wake_handle().mailbox::<u32>();
-    let poster = Cell::new(Some(sender));
+    let poster = std::cell::Cell::new(Some(sender));
     let thread = Rc::new(RefCell::new(None));
     let spawned = Rc::clone(&thread);
-    let value = Rc::new(Cell::new(None));
+    let value = Rc::new(std::cell::Cell::new(None));
     let got = Rc::clone(&value);
     platform
         .run(ApplicationState::new(move |_, event| match event {
@@ -293,6 +297,8 @@ fn a_post_wakes_a_blocked_loop() {
     assert_eq!(value.get(), Some(5));
 }
 
+// A browser page cannot block its thread.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn several_posting_threads_lose_no_final_value() {
     const THREADS: usize = 4;
