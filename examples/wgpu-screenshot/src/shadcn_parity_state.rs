@@ -40,9 +40,16 @@ pub struct Observed {
     pub focused: Option<(&'static str, Rect)>,
 }
 
+/// The families with a documented focus target.
+const FOCUSABLE_COMPONENTS: &[&str] = &["button", "input", "input-group"];
+
 /// Fails, naming the state, unless it can be reached through input.
 pub fn check_reachable(component: &str, state: &str) -> Result<(), String> {
-    if REACHABLE_STATES.contains(&state) {
+    if state == "focus-visible" && !FOCUSABLE_COMPONENTS.contains(&component) {
+        Err(format!(
+            "cannot reach state {state:?} for component {component:?}: it has no focus target"
+        ))
+    } else if REACHABLE_STATES.contains(&state) {
         Ok(())
     } else {
         Err(format!(
@@ -156,10 +163,24 @@ fn at_or_under(tree: &mikui_runtime::AppTree, node: NodeId, ancestor: NodeId) ->
     false
 }
 
-/// The field to focus: the enabled text field at or under the fixture's
-/// documented focus target when the tree has one, else the first enabled
-/// text field.
-fn focus_target(tree: &mikui_runtime::AppTree) -> Option<NodeId> {
+/// The fixture's focus target for the Button row, the one the browser capture
+/// focuses (`?focus=button`).
+pub const BUTTON_FOCUS_TARGET_CLASS: &str = "parity-btn-focus-target";
+
+fn is_enabled_button(node: &mikui_runtime::Node) -> bool {
+    matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
+}
+
+/// The node to focus. Button: the documented focus target button. Otherwise
+/// the enabled text field at or under the documented focus target when the
+/// tree has one, else the first enabled text field.
+pub fn focus_target(tree: &mikui_runtime::AppTree, component: &str) -> Option<NodeId> {
+    if component == "button" {
+        return tree
+            .nodes()
+            .find(|n| is_enabled_button(n) && has_class(n, BUTTON_FOCUS_TARGET_CLASS))
+            .map(|n| n.id);
+    }
     match tree.nodes().find(|n| has_class(n, FOCUS_TARGET_CLASS)) {
         Some(marker) => tree
             .nodes()
@@ -186,9 +207,9 @@ pub fn reach_and_observe(config: &Config, state: &str) -> Result<Observed, Strin
     let (target, stops) = {
         let core = app.core().ok_or("app has no tree")?.borrow();
         let tree = core.tree();
-        let target = focus_target(tree).ok_or_else(|| {
+        let target = focus_target(tree, &config.component).ok_or_else(|| {
             format!(
-                "component {:?} has no enabled text field to focus",
+                "component {:?} has no enabled control to focus",
                 config.component
             )
         })?;
@@ -204,7 +225,7 @@ pub fn reach_and_observe(config: &Config, state: &str) -> Result<Observed, Strin
     }
     if !reached {
         return Err(format!(
-            "state {state:?} not reached: Tab never focused the target text field of {:?}",
+            "state {state:?} not reached: Tab never focused the target control of {:?}",
             config.component
         ));
     }
@@ -221,23 +242,24 @@ pub fn reach_and_observe(config: &Config, state: &str) -> Result<Observed, Strin
             "state {state:?} not observed: focus is on a different node than the input"
         ));
     }
-    let is_input = {
+    let role = {
         let core = app.core().ok_or("app has no tree")?.borrow();
-        core.tree()
-            .get(focused)
-            .is_some_and(|n| matches!(n.kind, NodeKind::TextField(_)))
+        match core.tree().get(focused).map(|n| &n.kind) {
+            Some(NodeKind::TextField(_)) => "input",
+            Some(NodeKind::Button(_)) if config.component == "button" => "button",
+            _ => {
+                return Err(format!(
+                    "state {state:?} not observed: the focused node is not the expected control"
+                ))
+            }
+        }
     };
-    if !is_input {
-        return Err(format!(
-            "state {state:?} not observed: the focused node is not an input"
-        ));
-    }
     let rect = node_rect(&app, focused).ok_or_else(|| {
-        format!("state {state:?} not observed: the focused input has no painted rect")
+        format!("state {state:?} not observed: the focused {role} has no painted rect")
     })?;
     if !within_viewport(rect, config.width, config.height) {
         return Err(format!(
-            "state {state:?} not observed: the focused input at ({}, {}) {}x{} is not inside \
+            "state {state:?} not observed: the focused {role} at ({}, {}) {}x{} is not inside \
              the {}x{} capture viewport",
             rect.origin.x,
             rect.origin.y,
@@ -249,14 +271,14 @@ pub fn reach_and_observe(config: &Config, state: &str) -> Result<Observed, Strin
     }
     if !ring_appears(idle.scene(), app.scene(), rect) {
         return Err(format!(
-            "state {state:?} not observed: the frame paints no focus ring around the focused input"
+            "state {state:?} not observed: the frame paints no focus ring around the focused {role}"
         ));
     }
     Ok(Observed {
         state: state.to_string(),
         scene: app.scene().clone(),
         via: Some("keyboard-tab"),
-        focused: Some(("input", rect)),
+        focused: Some((role, rect)),
     })
 }
 
@@ -434,7 +456,7 @@ mod tests {
             .find(|n| has_class(n, FOCUS_TARGET_CLASS))
             .expect("the Input fixture carries its focus target")
             .id;
-        let target = focus_target(tree).unwrap();
+        let target = focus_target(tree, "input").unwrap();
         assert!(at_or_under(tree, target, marker));
         // Not the first (Email) field.
         let first = tree.nodes().find(|n| is_enabled_field(n)).unwrap().id;
@@ -443,6 +465,35 @@ mod tests {
         assert_eq!(node_rect(&app, target), Some(focused_rect));
         let first_rect = node_rect(&app, first).unwrap();
         assert!(first_rect.origin.y < focused_rect.origin.y);
+    }
+
+    #[test]
+    fn focus_visible_on_button_tabs_to_the_fixture_target_and_paints_the_ring() {
+        let cfg = config("button");
+        let app = build_app(&cfg).unwrap();
+        let idle = reach_and_observe(&cfg, "idle").unwrap();
+        let observed = reach_and_observe(&cfg, "focus-visible").unwrap();
+        assert_eq!(observed.via, Some("keyboard-tab"));
+        let (role, rect) = observed.focused.unwrap();
+        assert_eq!(role, "button");
+        assert!(ring_appears(&idle.scene, &observed.scene, rect));
+        let core = app.core().unwrap().borrow();
+        let target = focus_target(core.tree(), "button").unwrap();
+        assert!(has_class(
+            core.tree().get(target).unwrap(),
+            BUTTON_FOCUS_TARGET_CLASS
+        ));
+        assert_eq!(node_rect(&app, target), Some(rect));
+    }
+
+    #[test]
+    fn a_family_without_a_focus_target_cannot_reach_focus_visible() {
+        for component in ["card", "badge", "scroll", "toggle"] {
+            let err = reach_and_observe(&config(component), "focus-visible")
+                .err()
+                .expect("must fail");
+            assert!(err.contains("focus-visible"), "{err}");
+        }
     }
 
     #[test]

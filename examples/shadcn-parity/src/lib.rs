@@ -909,9 +909,10 @@ pub fn input_groups_with_max_w(harness: bool, step: u32) -> View {
 /// #276: the page-margin wrapper for one native per-component capture
 /// (`wgpu-screenshot`'s `shadcn-parity-screenshot --component <id>`),
 /// built from the same shared recipe builders the DOM pane and the
-/// aggregate canvas use. Only `input` and `input-group` are wired so far; any other id
-/// returns `None` so the caller can report it as unsupported instead of
-/// silently rendering something else.
+/// aggregate canvas use. Wired: `input-group` and the six compared families
+/// of #1214 (`card`, `button`, `input`, `badge`, `scroll`/`scroll-area`,
+/// `toggle`/`toggle-group`); any other id returns `None` so the caller can
+/// report it as unsupported instead of silently rendering something else.
 #[cfg(any(test, feature = "native-screenshot"))]
 pub fn native_component_root(
     component: &str,
@@ -919,17 +920,20 @@ pub fn native_component_root(
     direction: mikui_core::layout::Direction,
     max_w_step: u32,
 ) -> Option<View> {
-    let rows = match component {
-        "input" => inputs(harness),
-        "input-group" => input_groups_with_max_w(harness, max_w_step),
-        _ => return None,
-    };
     // The shared `DirectionProvider` scopes the recipe for the requested
     // direction, exactly as normal components do; the screenshot manifest
     // reads the direction back from the tree rather than echoing the flag.
-    let scoped = mikui_core::components::DirectionProvider::new()
-        .direction(direction)
-        .child(rows);
+    let scoped = mikui_core::components::DirectionProvider::new().direction(direction);
+    let scoped = match component {
+        "card" => scoped.child(card(harness)),
+        "button" => scoped.child(buttons(harness)),
+        "input" => scoped.child(inputs(harness)),
+        "input-group" => scoped.child(input_groups_with_max_w(harness, max_w_step)),
+        "badge" => scoped.child(badges(harness)),
+        "scroll" | "scroll-area" => scoped.child(scroll_area(harness)),
+        "toggle" | "toggle-group" => scoped.child(toggle_groups(harness)),
+        _ => return None,
+    };
     Some(View::new().class("flex flex-col p-6").child(scoped))
 }
 
@@ -2499,7 +2503,7 @@ mod tests {
         use mikui_core::layout::Direction;
         assert!(super::native_component_root("input-group", true, Direction::Ltr, 80).is_some());
         assert!(super::native_component_root("input", true, Direction::Ltr, 80).is_some());
-        assert!(super::native_component_root("button", true, Direction::Ltr, 80).is_none());
+        assert!(super::native_component_root("popover", true, Direction::Ltr, 80).is_none());
         assert!(super::native_component_root("", true, Direction::Ltr, 80).is_none());
         let core = mikui_core::components::Mikui::new()
             .child(super::native_component_root("input-group", true, Direction::Ltr, 80).unwrap());
@@ -2509,6 +2513,32 @@ mod tests {
             .filter(|node| node.class.raw().starts_with("input-group "))
             .count();
         assert_eq!(groups, 3, "inline, textarea and disabled groups");
+    }
+
+    /// #1214: each compared family renders from the function the DOM page mounts.
+    #[test]
+    fn native_component_root_builds_the_six_compared_families() {
+        use mikui_core::layout::Direction;
+        for (id, marker) in [
+            ("card", "parity-card"),
+            ("button", "parity-btn-focus-target"),
+            ("input", "parity-input-focus-target"),
+            ("badge", "parity-badge"),
+            ("scroll", "parity-scroll"),
+            ("scroll-area", "parity-scroll"),
+            ("toggle", "parity-toggle-group"),
+            ("toggle-group", "parity-toggle-group"),
+        ] {
+            let root = super::native_component_root(id, true, Direction::Ltr, 80)
+                .unwrap_or_else(|| panic!("{id} is supported"));
+            let core = mikui_core::components::Mikui::new().child(root);
+            assert!(
+                core.tree()
+                    .nodes()
+                    .any(|n| n.class.raw().split_whitespace().any(|c| c == marker)),
+                "{id}: no {marker} node"
+            );
+        }
     }
 
     #[test]

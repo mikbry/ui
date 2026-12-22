@@ -64,6 +64,14 @@
       const { default: init } = await import('./pkg/shadcn_parity.js');
       await init();
       setTheme(params.get('theme'));
+      // #1214: `?matrix=1` shows the renderer's own Button, Badge and Input and takes
+      // the capture after no transition is left to finish.
+      let removedRules = [];
+      if (!component && params.get('matrix') === '1') {
+        const matrix = await import('./parity-targets.mjs');
+        removedRules = await matrix.removeFixtureSkinRules();
+        matrix.disableTransitionsForCapture(document.body);
+      }
       if (component) {
         for (const row of document.querySelectorAll('.sample-row')) {
           const key = [...row.classList].find(name => name.startsWith('sample-id-'));
@@ -181,7 +189,7 @@
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
       // #276: `?shot=<selector>` isolates one component for a paired screenshot.
-      if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'), 'mikui');
+      if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'), 'mikui', removedRules);
     }
     try {
       await mount();

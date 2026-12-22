@@ -665,6 +665,11 @@ export function captureJobs(shotTarget, themes, viewports, groupWidths = [null],
   return jobs;
 }
 
+/** Whether `name` is a paired capture of exactly this component (`input` never matches `input-group-*`). */
+export function isCaptureImageOf(component, name) {
+  return name.startsWith(`${component}-shadcn-`) || name.startsWith(`${component}-mikui-`) ? name.endsWith('.png') : false;
+}
+
 export function captureFileName(component, side, job) {
   const gw = job.groupWidth ? `-gw${job.groupWidth}` : '';
   const dir = job.direction && job.direction !== 'ltr' ? `-${job.direction}` : '';
@@ -1136,9 +1141,28 @@ export function checkShotReport(report, pair, { expectFamily = null } = {}) {
   }
 }
 
+/** #1214: the shot report of a matrix family (`familyShotReport`) against the requested capture. */
+function checkFamilyShotReport(report, pair, expectFamily) {
+  const problems = [];
+  const want = pair.direction ?? 'ltr';
+  if (report.ready !== true) problems.push('page self-check did not pass');
+  if (report.theme !== pair.theme) problems.push(`theme ${report.theme} != ${pair.theme}`);
+  if (report.state !== pair.state) problems.push(`state ${report.state} != ${pair.state}`);
+  if (report.direction !== want) problems.push(`direction ${report.direction} != ${want}`);
+  if (report.viewport?.width !== pair.viewport?.width) problems.push(`viewport width ${report.viewport?.width} != ${pair.viewport?.width}`);
+  if (report.viewport?.height !== pair.viewport?.height) problems.push(`viewport height ${report.viewport?.height} != ${pair.viewport?.height}`);
+  if (report.viewport?.dpr !== 1) problems.push(`device pixel ratio ${report.viewport?.dpr} != 1`);
+  if (!(report.box?.width > 0 && report.box?.height > 0)) problems.push('the measured box has no size');
+  if (!(report.text?.bounds?.width > 0 && report.text?.bounds?.height > 0)) problems.push('the measured text line has no size');
+  const font = fontFromObserved(report, expectFamily ?? 'Lato');
+  if (!font?.matches) problems.push(`the measured text does not resolve to a loaded ${expectFamily ?? 'Lato'} face (${font?.resolved ?? 'none'})`);
+  return problems;
+}
+
 function checkShotReportUnsafe(report, pair, expectFamily = null) {
   const problems = [];
   if (!report || typeof report !== 'object') return ['no shot report'];
+  if (report.component !== undefined) return checkFamilyShotReport(report, pair, expectFamily);
   if (report.ready !== true) problems.push('page self-check did not pass');
   const want = pair.direction ?? 'ltr';
   if (report.direction?.group !== want) problems.push(`group direction ${report.direction?.group} != ${want}`);
@@ -1389,4 +1413,47 @@ export function supersede(path, into = null) {
   for (let n = 1; existsSync(target); n++) target = `${target}.${n}`;
   renameSync(path, target);
   return target;
+}
+
+/**
+ * #1214: the capture matrix's validation, run before any metric. `expected` is
+ * one entry per image (source, family, state, theme and the request);
+ * `captures` holds what each source observed, keyed like `expected` by
+ * `matrixKey`. Every problem is a named failure with its source and field: a
+ * capture that fails here is never compared, so it cannot be reported as a
+ * visual difference.
+ */
+export const matrixKey = (e) => `${e.family}/${e.state}/${e.theme}/${e.source}`;
+
+export function validateMatrixCaptures(expected, captures) {
+  const failures = [];
+  for (const want of expected) {
+    const got = captures[matrixKey(want)];
+    const fail = (field, expectedValue, actual) => failures.push({
+      source: want.source, family: want.family, state: want.state, theme: want.theme, field, expected: expectedValue, actual: actual ?? null,
+    });
+    const check = (field, expectedValue, actual) => { if (actual !== expectedValue) fail(field, expectedValue, actual); };
+    if (!got?.image?.ok) {
+      fail('image', 'a readable PNG', got?.image?.reason ?? 'missing');
+      continue;
+    }
+    const seen = got.observed ?? {};
+    check('theme', want.theme, seen.theme);
+    check('state', want.state, seen.state);
+    check('direction', want.direction, seen.direction);
+    check('viewport', `${want.width}x${want.height}`, `${seen.viewport?.width}x${seen.viewport?.height}`);
+    check('scale', want.scale, seen.scale);
+    // The pixels must be the logical size times the scale, whatever was reported.
+    check('image.size', `${want.width * want.scale}x${want.height * want.scale}`, `${got.image.width}x${got.image.height}`);
+    check('font.resolved', want.font.family, seen.font?.resolved);
+    check('font.loaded', true, seen.font?.loaded);
+    const digests = Object.entries(seen.font?.digests ?? {});
+    if (digests.length === 0) fail('font.digest', 'a digest of every loaded face', 'none');
+    for (const [file, digest] of digests) if (want.font.digests[file] !== digest) fail('font.digest', `${file} ${want.font.digests[file] ?? '(not a requested face)'}`, `${file} ${digest}`);
+    check('text.string', want.string, seen.text?.string);
+    check('text.lineCount', 1, seen.text?.lineCount);
+    if (!(seen.box?.width > 0 && seen.box?.height > 0)) fail('box', 'a measured box', 'none');
+    if (!(seen.text?.bounds?.width > 0 && seen.text?.bounds?.height > 0)) fail('text.bounds', 'a measured text line', 'none');
+  }
+  return failures;
 }

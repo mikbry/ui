@@ -33,6 +33,12 @@
 #[path = "../shadcn_parity_state.rs"]
 mod shadcn_parity_state;
 
+// #1214: measured box and text line from the walked tree; GPU-free, so its
+// tests also run without `offscreen`.
+#[allow(dead_code)]
+#[path = "../shadcn_parity_measure.rs"]
+mod shadcn_parity_measure;
+
 /// `--component` argument parsing and the checks that need no GPU (a known
 /// component, a reachable state). Compiled in every build so an invalid
 /// request fails, naming what is wrong, whether or not `offscreen` is on.
@@ -48,6 +54,8 @@ mod component_args {
         pub scales: Vec<String>,
         pub directions: Vec<String>,
         pub group_widths: Vec<u32>,
+        /// `None`: the tree's natural content height.
+        pub height: Option<u32>,
         pub out_dir: PathBuf,
     }
 
@@ -60,6 +68,7 @@ mod component_args {
             scales: Vec::new(),
             directions: Vec::new(),
             group_widths: Vec::new(),
+            height: None,
             out_dir: PathBuf::from("target/parity/native"),
         };
         let mut it = args.iter();
@@ -96,6 +105,14 @@ mod component_args {
                         return Err(format!("group width {px} must be a positive multiple of 4"));
                     }
                     out.group_widths.push(px);
+                }
+                "--height" => {
+                    let v = value()?;
+                    let px: u32 = v.parse().map_err(|_| format!("bad height {v:?}"))?;
+                    if px == 0 {
+                        return Err("height must be positive".to_string());
+                    }
+                    out.height = Some(px);
                 }
                 "--out-dir" => out.out_dir = PathBuf::from(value()?),
                 other => return Err(format!("unknown argument {other:?}")),
@@ -136,7 +153,8 @@ mod component_args {
         .is_none()
         {
             return Err(format!(
-                "unsupported native component {:?}; supported: input, input-group",
+                "unsupported native component {:?}; supported: card, button, input, \
+                 input-group, badge, scroll, toggle",
                 args.component
             ));
         }
@@ -438,11 +456,15 @@ mod component {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     }
 
-    /// The direction the lowered tree actually resolves for the first Input
-    /// Group (read from the tree's scope, not echoed from `--direction`).
-    fn resolved_direction(tree: &mikui_runtime::AppTree) -> &'static str {
+    /// The direction the lowered tree actually resolves for the component
+    /// (read from the tree's scope, not echoed from `--direction`).
+    fn resolved_direction(tree: &mikui_runtime::AppTree, component: &str) -> &'static str {
         tree.nodes()
-            .find(|node| node.class.raw().starts_with("input-group "))
+            .find(|node| match component {
+                "input-group" => node.class.raw().starts_with("input-group "),
+                other => super::shadcn_parity_measure::marker(other)
+                    .is_some_and(|m| node.class.raw().split_whitespace().any(|c| c == m)),
+            })
             .map(|node| tree.direction(node.id).as_str())
             .unwrap_or("unknown")
     }
@@ -474,6 +496,29 @@ mod component {
             out.push((role.to_string(), l.rect));
         }
         out
+    }
+
+    fn theme_for_measure(name: &str) -> mikui_graphics::WgpuTheme {
+        shadcn_parity::theme_for(Some(name))
+    }
+
+    /// SHA-256 of the embedded Lato faces; empty in the bitmap lane.
+    fn font_digests() -> std::io::Result<Vec<(&'static str, String)>> {
+        #[cfg(feature = "slug")]
+        {
+            [
+                ("Lato-Regular.ttf", super::LATO_TTF),
+                ("Lato-Medium.ttf", super::LATO_MEDIUM_TTF),
+                ("Lato-Bold.ttf", super::LATO_BOLD_TTF),
+            ]
+            .into_iter()
+            .map(|(file, bytes)| Ok((file, identity::sha256_hex(bytes)?)))
+            .collect()
+        }
+        #[cfg(not(feature = "slug"))]
+        {
+            Ok(Vec::new())
+        }
     }
 
     pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -537,7 +582,7 @@ mod component {
                 )
                 .expect("component checked above"),
             );
-            let resolved = resolved_direction(core.tree());
+            let resolved = resolved_direction(core.tree(), &args.component);
             for &width in &args.widths {
                 let measure = walk_options(
                     width,
@@ -551,7 +596,14 @@ mod component {
                     &empty,
                 );
                 let measured = mikui_graphics::walk_app_tree(core.tree(), &registry, &measure)?;
-                let height = natural_height(core.tree(), &measured.layouts);
+                let natural = natural_height(core.tree(), &measured.layouts);
+                let height = args.height.map_or(natural, |h| h as f32);
+                if height < natural {
+                    return Err(format!(
+                        "--height {height} would crop the {natural}px tall component"
+                    )
+                    .into());
+                }
                 for theme_name in &args.themes {
                     let theme = shadcn_parity::theme_for(Some(theme_name));
                     let backdrop = page_background(&theme);
@@ -619,6 +671,36 @@ mod component {
                             lato_medium,
                             Some(backdrop),
                         )?;
+                        // #1214: size, theme, box and text line as observed on
+                        // this capture, for the six compared families.
+                        let size = offscreen.size();
+                        if pixels.len() != size.0 as usize * size.1 as usize * 4 {
+                            return Err("readback size differs from the render target".into());
+                        }
+                        let observed_theme = if pixels[0] < 128 { "dark" } else { "light" };
+                        let measure_json = match super::shadcn_parity_measure::marker(
+                            &args.component,
+                        ) {
+                            Some(_) => {
+                                let m = super::shadcn_parity_measure::measure(
+                                    &args.component,
+                                    core.tree(),
+                                    &output.layouts,
+                                    scene,
+                                    &theme_for_measure(theme_name),
+                                    text_system,
+                                    [lato, lato_medium, lato_bold],
+                                )?;
+                                format!(
+                                        ",\"pixels\":{{\"width\":{},\"height\":{}}},\"observedTheme\":{},\"measure\":{}",
+                                        size.0,
+                                        size.1,
+                                        json_str(observed_theme),
+                                        m.to_json()
+                                    )
+                            }
+                            None => String::new(),
+                        };
                         // ltr keeps the original file names; rtl gets a suffix.
                         let mut suffix = if dir_name == "ltr" {
                             String::new()
@@ -647,13 +729,13 @@ mod component {
                             None => "\"stateObserved\":true".to_string(),
                         };
                         captures.push(format!(
-                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":{},{},\"direction\":{},\"requestedDirection\":{},\"groupWidth\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
+                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":{},{},\"direction\":{},\"requestedDirection\":{},\"groupWidth\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]{}}}",
                     json_str(&file), json_str(theme_name), width as u32, height as u32,
                     json_str(state), observation,
                     json_str(resolved), json_str(dir_name), group_width,
                     json_str(lane), json_str(if cfg!(debug_assertions) { "dev" } else { "release" }), json_str(font), json_str(&info.name),
                     json_str(&format!("{:?}", info.backend)),
-                    json_str(&format!("{:?}", info.device_type)), layout
+                    json_str(&format!("{:?}", info.device_type)), layout, measure_json
                 ));
                     }
                 }
@@ -671,8 +753,16 @@ mod component {
             })
             .collect::<Vec<_>>()
             .join(",");
+        let fonts = font_digests()?
+            .iter()
+            .map(|(file, digest)| format!("{}:{}", json_str(file), json_str(digest)))
+            .collect::<Vec<_>>()
+            .join(",");
         let manifest = format!(
-            "{{\"schema\":\"mikui-parity-native/1\",\"component\":{},\"status\":\"captured\",\"note\":\"captured, not compared: no pixel or layout comparison against the pinned reference is made here\",\"command\":{},\"build\":{},\"captures\":[{}],\"unsupported\":[{}]}}\n",
+            "{{\"schema\":\"mikui-parity-native/1\",\"host\":{{\"os\":{},\"arch\":{}}},\"fontDigests\":{{{}}},\"component\":{},\"status\":\"captured\",\"note\":\"captured, not compared: no pixel or layout comparison against the pinned reference is made here\",\"command\":{},\"build\":{},\"captures\":[{}],\"unsupported\":[{}]}}\n",
+            json_str(std::env::consts::OS),
+            json_str(std::env::consts::ARCH),
+            fonts,
             json_str(&args.component),
             json_str(&format!(
                 "cargo run -p wgpu-screenshot --release{} --features offscreen --bin shadcn-parity-screenshot -- --component {}",
