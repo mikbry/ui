@@ -356,3 +356,13 @@ Motion release for entry animation and reduced-motion behavior.
 The upstream outline trigger sits outside its card and clips at a 320 px pane
 width. At that width the Scrollable footer can keep its middle-position copy
 after the viewport reaches the bottom. Both examples work at desktop width.
+
+## Native Select
+
+The five examples and [Base Native Select template](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui/native-select.tsx)
+use the upstream [MIT license](LICENSE.md). The reference uses the pinned
+Base Nova utilities and Lucide chevron. Both directions share logical padding
+and chevron positioning. The RTL frame passes the selected language's
+direction to the native control and its wrapper, matching the documentation
+preview. The browser handles the popup, including option groups and native
+keyboard navigation.

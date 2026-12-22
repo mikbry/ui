@@ -75,6 +75,8 @@ import { messageExamples } from "./message-examples"
 import messageRows from "../viewer-message-rows.json"
 import { messageScrollerExamples } from "./message-scroller-examples"
 import messageScrollerRows from "../viewer-message-scroller-rows.json"
+import { nativeSelectExamples } from "./native-select-examples"
+import nativeSelectRows from "../viewer-native-select-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -269,6 +271,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["menubar", { rows: menubarRows, examples: menubarExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["message", { rows: messageRows, examples: messageExamples }],
   ["message-scroller", { rows: messageScrollerRows, examples: messageScrollerExamples }],
+  ["native-select", { rows: nativeSelectRows, examples: nativeSelectExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],

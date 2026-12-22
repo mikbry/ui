@@ -150,6 +150,21 @@ pub trait LeafMeasure {
         Measured::default()
     }
 
+    /// Allow a host to measure a leaf from typed presentation values.
+    /// Hosts without such values retain their existing measurement path.
+    fn measure_custom_leaf(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        id: NodeId,
+        type_name: &str,
+        props: &serde_json::Value,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let _ = (tree, id);
+        self.measure_custom(type_name, props, style, max_width_px)
+    }
+
     /// Intrinsic block height of a text editor, including its insets. Only
     /// nodes opting into content-based sizing use this callback.
     fn measure_text_content_height(

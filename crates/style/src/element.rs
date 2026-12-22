@@ -191,6 +191,20 @@ pub struct Paragraph {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineClamp(pub std::num::NonZeroU16);
 
+/// Intrinsic leaf sizing from the widest of its possible labels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelBox {
+    pub labels: Vec<String>,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub inline_inset: f32,
+    pub height: f32,
+}
+
+/// Paint this element above the other elements in its current layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Raised(pub bool);
+
 /// A transient paint effect, applied after measuring the element. The
 /// origin is a fraction of the element's box on each axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -214,4 +228,30 @@ impl Default for PaintMotion {
             origin: [0.5; 2],
         }
     }
+}
+
+/// Appearance and popup metrics for a single-line choice field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChoiceField {
+    pub row_height: f32,
+    pub height: f32,
+    pub radius: f32,
+    pub padding_start: f32,
+    pub padding_end: f32,
+    pub border_width: f32,
+    pub border: Paint,
+    /// A transparent trigger in light mode. Dark mode tints the input.
+    pub dark_fill: Paint,
+    pub dark_hover_fill: Paint,
+    pub text: Paint,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub icon: Paint,
+    pub icon_size: f32,
+    pub icon_inset: f32,
+    pub group_indent: f32,
+    pub focus_ring_width: f32,
+    pub focus_ring_opacity: f32,
+    pub invalid_ring: Option<Outline>,
+    pub disabled_opacity: f32,
 }

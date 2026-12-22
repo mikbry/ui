@@ -68,6 +68,7 @@ pub mod menubar;
 pub mod message;
 pub mod message_content;
 pub mod message_scroller;
+pub mod native_select;
 pub mod recipe;
 pub mod slider;
 pub mod textarea;

@@ -2662,7 +2662,17 @@ impl CanvasApp {
         let Some(highlighted) = open_select_highlighted_index(self.core.tree(), select_id) else {
             return false;
         };
-        let option_rect = select_highlighted_option_rect(select_rect, highlighted);
+        // The popup windows its own rows. Only the trigger participates in flow.
+        let option_rect = if self
+            .core
+            .tree()
+            .presentation::<mikui_style::element::ChoiceField>(select_id)
+            .is_some()
+        {
+            select_rect
+        } else {
+            select_highlighted_option_rect(select_rect, highlighted)
+        };
         let viewports: Vec<(NodeId, Rect)> = areas
             .into_iter()
             .map(|(scroll_id, outer_rect)| {
@@ -3593,7 +3603,19 @@ impl CanvasApp {
                 self.rebuild_and_render();
                 return None;
             }
-            if apply_focused_custom_control_key(self.core.tree_mut(), focused, &key, event.repeat())
+            let select_shortcut = (event.ctrl_key()
+                || event.meta_key()
+                || event.alt_key()
+                || event.is_composing())
+                && matches!(key, Key::Char(_) | Key::Space | Key::Home | Key::End)
+                && mikui_core::components::select::supports_typeahead(self.core.tree(), focused);
+            if !select_shortcut
+                && apply_focused_custom_control_key(
+                    self.core.tree_mut(),
+                    focused,
+                    &key,
+                    event.repeat(),
+                )
             {
                 event.prevent_default();
                 // #581 review round 9: an ArrowDown/ArrowUp that just
@@ -6012,7 +6034,8 @@ fn apply_context_menu_key(
 /// [`close_focused_open_select`]'s, not this function's — #581 review
 /// round 6 found this doc's own prior claim that Escape was already
 /// handled elsewhere was wrong: `CanvasApp::on_key_down`'s `Escape`
-/// branch returns before ever reaching this function at all).
+/// branch returns before ever reaching this function at all). Native Select
+/// also supports printable label prefixes and Home/End navigation.
 ///
 /// `repeat` suppresses `checkbox` Space and `select` Enter/Space — a
 /// held key auto-repeating would otherwise toggle/re-confirm on every OS
@@ -6069,18 +6092,35 @@ fn apply_focused_custom_control_key(
             Key::End => mikui_core::components::tabs::select_last(tree, focused),
             _ => return false,
         },
-        "select" => match key {
-            Key::Space | Key::Enter if !repeat => {
-                if is_open {
-                    mikui_core::components::select::confirm(tree, focused)
-                } else {
-                    mikui_core::components::select::open(tree, focused)
+        "select" => {
+            use mikui_core::components::select;
+            let character = match key {
+                Key::Char(c) => Some(*c),
+                Key::Space if !repeat => Some(' '),
+                _ => None,
+            };
+            if let Some(action) =
+                character.and_then(|c| select::typeahead(tree, focused, c, now_ms()))
+            {
+                action
+            } else {
+                match key {
+                    Key::Space | Key::Enter if !repeat => {
+                        if is_open {
+                            select::confirm(tree, focused)
+                        } else {
+                            select::open(tree, focused)
+                        }
+                    }
+                    Key::Down => select::highlight_next(tree, focused),
+                    Key::Up => select::highlight_previous(tree, focused),
+                    Key::Home | Key::End if select::supports_typeahead(tree, focused) => {
+                        select::key_down(tree, focused, key.as_str().unwrap_or_default())
+                    }
+                    _ => return false,
                 }
             }
-            Key::Down => mikui_core::components::select::highlight_next(tree, focused),
-            Key::Up => mikui_core::components::select::highlight_previous(tree, focused),
-            _ => return false,
-        },
+        }
         _ => return false,
     };
     if let Some(action_id) = action_id {
@@ -7036,6 +7076,23 @@ impl CanvasHandle {
             },
             _ => String::new(),
         }
+    }
+
+    /// Bounds of the last matching painted value area in logical pixels.
+    pub fn debug_value_bounds(&self, id: NodeId) -> Option<[f32; 4]> {
+        let app = self.inner.borrow();
+        let rect = app
+            .hit_tests
+            .iter()
+            .rev()
+            .find(|hit| hit.node == id)?
+            .value_rect?;
+        Some([
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        ])
     }
 
     /// Test/debug layout center of the focused control in canvas CSS pixels.

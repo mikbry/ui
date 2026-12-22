@@ -134,6 +134,25 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
+test('Native Select exposes the real browser control, recipe and localized reference', () => {
+  const component = 'native-select';
+  const rows = readJson('./viewer-native-select-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'groups', 'disabled', 'invalid', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples[component + '/' + id];
+    assert.equal(sources[rust['Select API and parts']].path, 'crates/core/src/components/select.rs');
+    assert.equal(sources[rust['Headless selection']].path, 'crates/core/src/headless/select.rs');
+    assert.equal(sources[rust['Select recipe']].path, 'crates/style/src/native_select.rs');
+    assert.match(sources[rust['DOM native select']].code, /create_element\("select"\)/);
+    assert.ok(sources[ref.Component].path.endsWith('/ui/native-select.tsx'));
+    assert.match(sources[ref.Component].code, /<select\b/);
+  }
+  const {ref} = examples[component + '/rtl'];
+  assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+  assert.match(sources[ref['Reference frame']].code, /dir=\{dir\}/);
+});
+
 test('Message Scroller shows sources for all eleven pinned rows', () => {
   const component = 'message-scroller';
   const rows = readJson('./viewer-message-scroller-rows.json');

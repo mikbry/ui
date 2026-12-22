@@ -106,6 +106,8 @@ mod viewer_message;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_message_scroller;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_native_select;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1732,6 +1734,33 @@ mod canvas_demo {
                             "copied":tree.presentation::<mikui_core::components::element_command::CopyState>(node.id).map(|s|s.copied),
                             "pressed":tree.presentation::<mikui_core::components::element_command::ButtonState>(node.id).and_then(|s|s.pressed),
                         })),
+                        NodeKind::Custom{type_name,props} if type_name=="select" => {
+                            use mikui_core::components::select::{self, Row};
+                            let options = select::rows(props).filter_map(|row| match row {
+                                Row::Group(_) => None,
+                                Row::Option{index,label,disabled}=>{
+                                    let meta=&props["option_meta"][index];
+                                    Some(json!({"label":label,"disabled":disabled,"value":meta["value"],"group":meta["group"]}))
+                                }
+                            }).collect::<Vec<_>>();
+                            let mut rows = vec![];
+                            if let (Some([x,top,width,height]),Some(field))=(canvas.debug_value_bounds(node.id),tree.presentation::<mikui_style::element::ChoiceField>(node.id)) {
+                                let step=field.row_height;
+                                let choices=select::limited_rows(props,(height/step).round() as usize);
+                                for (i,row) in choices.enumerate() {
+                                    let (label,index,disabled)=match row{
+                                        Row::Group(label)=>(label,None,true),
+                                        Row::Option{label,index,disabled}=>(label,Some(index),disabled)
+                                    };
+                                    rows.push(json!({"label":label,"index":index,"disabled":disabled,"x":x,
+                                        "y":top+i as f32*step,"width":width,"height":step}));
+                                }
+                            }
+                            ("select",json!({"id":props["id"],"open":props["open"],"label":props["label"],
+                                "selected":select::selected_index(props),"value":select::selected_value(props),
+                                "highlighted":props["highlighted"],"disabled":props["disabled"],"options":options,"rows":rows,
+                                "invalid":select::is_invalid(tree,node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}}))
+                        }
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
                             "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
@@ -2271,6 +2300,7 @@ mod canvas_demo {
                     | "label"
                     | "marker"
                     | "menubar"
+                    | "native-select"
                     | "data-table"
                     | "command"
                     | "combobox"

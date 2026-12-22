@@ -1,10 +1,17 @@
 use std::rc::Rc;
 
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
+use mikui_style::{
+    element::{LabelBox, Raised},
+    native_select::native_select,
+};
 use serde_json::{json, Value};
 
 use super::{Component, LowerToTree, LoweringRegistry};
-use crate::headless::Select as HeadlessSelect;
+use crate::headless::{
+    select::{SelectSemantics, Typeahead},
+    Select as HeadlessSelect,
+};
 
 /// A Native Select option. Labels can be translated independently of values.
 pub struct SelectOption {
@@ -44,7 +51,9 @@ type ValueHandler = Rc<dyn Fn(&str)>;
 pub struct Select {
     options: Vec<String>,
     metadata: Vec<OptionMeta>,
+    semantics: SelectSemantics,
     native: bool,
+    legacy_geometry: bool,
     label: Option<String>,
     name: Option<String>,
     placeholder: Option<String>,
@@ -100,14 +109,36 @@ impl Select {
     }
 
     pub fn group(
-        mut self,
+        self,
         label: impl Into<String>,
         options: impl IntoIterator<Item = SelectOption>,
     ) -> Self {
+        self.add_group(label.into(), options, false)
+    }
+
+    /// Add a group whose heading and options remain visible but unavailable.
+    pub fn disabled_group(
+        self,
+        label: impl Into<String>,
+        options: impl IntoIterator<Item = SelectOption>,
+    ) -> Self {
+        self.add_group(label.into(), options, true)
+    }
+
+    fn add_group(
+        mut self,
+        label: String,
+        options: impl IntoIterator<Item = SelectOption>,
+        disabled: bool,
+    ) -> Self {
         self.native = true;
-        let label = label.into();
-        for (i, option) in options.into_iter().enumerate() {
-            self.push_option(option, Some(&label), i == 0);
+        for (i, mut option) in options.into_iter().enumerate() {
+            let start = i == 0;
+            if start && disabled {
+                self.semantics.disabled_groups.push(self.options.len());
+            }
+            option.disabled |= disabled;
+            self.push_option(option, Some(&label), start);
         }
         self
     }
@@ -129,9 +160,21 @@ impl Select {
         self
     }
 
+    /// Indicate a supplied validation error without disabling the control.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.semantics.invalid = invalid;
+        self
+    }
+
     pub fn small(mut self, small: bool) -> Self {
         self.native = true;
         self.small = small;
+        self
+    }
+
+    /// Keep a composite's pre-existing trigger sizing and paint order.
+    pub(crate) fn legacy_geometry(mut self) -> Self {
+        self.legacy_geometry = true;
         self
     }
 
@@ -207,6 +250,33 @@ impl LowerToTree for Select {
             .filter(|&i| i < options.len() && enabled(i))
             .or(first.filter(|_| self.placeholder.is_none()))
             .or((!self.native).then_some(0));
+        let presentation = (self.native && !self.legacy_geometry).then(|| {
+            let recipe = native_select(self.small, self.semantics.invalid);
+            let mut labels = options.clone();
+            labels.extend(self.placeholder.iter().cloned());
+            labels.extend(
+                metadata
+                    .iter()
+                    .filter(|meta| meta.group_start)
+                    .filter_map(|meta| meta.group.clone()),
+            );
+            let group_indent = if metadata.iter().any(|meta| meta.group_start) {
+                recipe.group_indent
+            } else {
+                0.
+            };
+            let sizing = LabelBox {
+                labels,
+                font_size: recipe.font_size,
+                line_height: recipe.line_height,
+                inline_inset: recipe.padding_start
+                    + recipe.padding_end
+                    + 2. * recipe.border_width
+                    + group_indent,
+                height: recipe.height,
+            };
+            (recipe, sizing)
+        });
         let mut props = json!({
             "options": options,
             "selected": selected,
@@ -243,6 +313,15 @@ impl LowerToTree for Select {
         // Finish fallible construction before allocating callbacks. Ownership
         // follows the node, independent of subsequent changes to its props.
         let id = tree.push_custom(parent, "select", props, std::mem::take(&mut self.class))?;
+        if let Some((recipe, sizing)) = presentation {
+            tree.set_presentation(id, recipe);
+            tree.set_presentation(id, sizing);
+            tree.set_presentation(id, Raised(false));
+            tree.set_binding(id, Typeahead::default());
+        }
+        if self.semantics != SelectSemantics::default() {
+            tree.set_presentation(id, std::mem::take(&mut self.semantics));
+        }
         let on_change = super::take_handler(tree, &mut self.on_change);
         let on_value_change = super::take_handler(tree, &mut self.on_value_change);
         let actions: Vec<Option<ActionId>> = metadata
@@ -273,6 +352,23 @@ impl LowerToTree for Select {
         props["option_actions"] = json!(actions);
         Ok(id)
     }
+}
+
+/// Validation state supplied by the application.
+pub fn is_invalid(tree: &AppTree, id: NodeId) -> bool {
+    tree.presentation::<SelectSemantics>(id)
+        .is_some_and(|semantics| semantics.invalid)
+}
+
+/// Whether a group identified by its first option is disabled.
+pub fn is_group_disabled(tree: &AppTree, id: NodeId, first_index: usize) -> bool {
+    tree.presentation::<SelectSemantics>(id)
+        .is_some_and(|semantics| {
+            semantics
+                .disabled_groups
+                .binary_search(&first_index)
+                .is_ok()
+        })
 }
 
 /// A presentation row. Only options have indices in the shared model.
@@ -310,8 +406,13 @@ pub fn rows(props: &Value) -> impl Iterator<Item = Row<'_>> {
 /// Rows shown by a renderer with a bounded option panel. Native selects can
 /// continue to expose all options through `rows`.
 pub fn visible_rows(props: &Value) -> impl Iterator<Item = Row<'_>> {
+    limited_rows(props, usize::MAX)
+}
+
+/// Keep the highlighted option in the window available to the host.
+pub fn limited_rows(props: &Value, capacity: usize) -> impl Iterator<Item = Row<'_>> {
     let total = rows(props).count();
-    let limit = props["visible_rows"].as_u64().unwrap_or(total as u64) as usize;
+    let limit = (props["visible_rows"].as_u64().unwrap_or(total as u64) as usize).min(capacity);
     let highlighted = props["highlighted"]
         .as_u64()
         .map(|value| value as usize)
@@ -347,6 +448,47 @@ pub fn selected_value(props: &Value) -> Option<&str> {
     props["option_meta"][selected_index(props)?]["value"].as_str()
 }
 
+/// Whether the native trigger supports keyboard prefix and boundary navigation.
+pub fn supports_typeahead(tree: &AppTree, id: NodeId) -> bool {
+    tree.binding::<Typeahead>(id).is_some()
+}
+
+/// Search with a character at a host-provided monotonic time. The outer
+/// option means the key was consumed; an action requires a changed value.
+pub fn typeahead(
+    tree: &mut AppTree,
+    id: NodeId,
+    key: char,
+    now_ms: f64,
+) -> Option<Option<ActionId>> {
+    if tree.inherits_disabled(id) {
+        return None;
+    }
+    let mut state = tree.binding::<Typeahead>(id)?.clone();
+    let action = dispatch(tree, id, |select| select.typeahead(&mut state, key, now_ms))?;
+    tree.set_binding(id, state);
+    Some(action)
+}
+
+fn clear_typeahead(tree: &mut AppTree, id: NodeId) {
+    if supports_typeahead(tree, id) {
+        tree.set_binding(id, Typeahead::default());
+    }
+}
+
+fn activate_with(
+    tree: &mut AppTree,
+    id: NodeId,
+    mutate: impl FnOnce(&mut HeadlessSelect),
+) -> Option<ActionId> {
+    clear_typeahead(tree, id);
+    dispatch(tree, id, |select| {
+        mutate(select);
+        true
+    })
+    .flatten()
+}
+
 /// Reads `id`'s live `selected`/`open`/`highlighted`/`disabled`/
 /// `options`/`option_actions` props, replays `mutate` against a
 /// transient [`HeadlessSelect`] seeded with that *exact* live state (not
@@ -360,13 +502,13 @@ pub fn selected_value(props: &Value) -> Option<&str> {
 /// [`super::toggle::activate`]'s "always write back, the caller always
 /// marks dirty regardless of the return value" contract.
 ///
-/// Returns `None` if `id` isn't a `"select"` node, the node is disabled,
-/// or it has zero options.
-fn activate_with(
+/// Returns `None` for a non-select, disabled select, empty select or a
+/// mutation that declines the input.
+fn dispatch(
     tree: &mut AppTree,
     id: NodeId,
-    mutate: impl FnOnce(&mut HeadlessSelect),
-) -> Option<ActionId> {
+    mutate: impl FnOnce(&mut HeadlessSelect) -> bool,
+) -> Option<Option<ActionId>> {
     let node = tree.get(id)?;
     let NodeKind::Custom { type_name, props } = &node.kind else {
         return None;
@@ -401,10 +543,9 @@ fn activate_with(
         builder = builder.highlighted(index);
     }
     let mut headless = builder.build();
-    if headless.items().iter().all(|item| item.is_disabled()) {
+    if headless.items().iter().all(|item| item.is_disabled()) || !mutate(&mut headless) {
         return None;
     }
-    mutate(&mut headless);
     let new_selected = headless.value();
 
     // Clone the whole props bag and overwrite only the live fields —
@@ -416,13 +557,13 @@ fn activate_with(
     new_props["open"] = json!(headless.is_open());
     new_props["highlighted"] = json!(headless.highlighted());
     tree.set_custom_props(id, &new_props);
+    set_raised(tree, id, headless.is_open());
 
-    if new_selected == selected {
-        return None;
+    if let Some(index) = new_selected.filter(|_| new_selected != selected) {
+        super::calendar::change_caption(tree, id, index);
+        return Some(serde_json::from_value(new_props["option_actions"][index].clone()).ok());
     }
-    let index = new_selected?;
-    super::calendar::change_caption(tree, id, index);
-    serde_json::from_value(new_props["option_actions"][index].clone()).ok()
+    Some(None)
 }
 
 /// Restore a browser form's default without firing change callbacks.
@@ -438,6 +579,14 @@ pub fn reset(tree: &mut AppTree, id: NodeId) {
     props["highlighted"] = props["selected"].clone();
     props["open"] = json!(false);
     tree.set_custom_props(id, &props);
+    set_raised(tree, id, false);
+    clear_typeahead(tree, id);
+}
+
+fn set_raised(tree: &mut AppTree, id: NodeId, raised: bool) {
+    if tree.presentation::<Raised>(id).is_some() {
+        tree.set_presentation(id, Raised(raised));
+    }
 }
 
 /// Opens the list — the trigger-click/`ArrowDown`-while-closed entry
@@ -497,7 +646,14 @@ pub fn highlight_previous(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
 /// Handle a trigger key through the same model on retained hosts.
 pub fn key_down(tree: &mut AppTree, id: NodeId, key: &str) -> Option<ActionId> {
     use crate::headless::KeyboardInteractable;
-    activate_with(tree, id, |select| select.handle_key_down(key))
+    let native = supports_typeahead(tree, id);
+    activate_with(tree, id, |select| {
+        if native {
+            select.native_key_down(key);
+        } else {
+            select.handle_key_down(key);
+        }
+    })
 }
 
 /// Console Left/Right cycling commits immediately, skipping disabled items.
@@ -553,6 +709,145 @@ mod tests {
             )
             .group("Other", [SelectOption::new("js", "JavaScript")])
             .item(SelectOption::new("other", "Other"))
+    }
+
+    #[test]
+    fn native_select_typeahead_retains_prefix_and_defers_open_selection() {
+        let mut app = Mikui::new()
+            .child(
+                Select::native("Status")
+                    .item(SelectOption::new("", "Choose"))
+                    .item(SelectOption::new("apple", "Apple"))
+                    .item(SelectOption::new("blueberry", "Blueberry").disabled(true))
+                    .item(SelectOption::new("banana", "Banana"))
+                    .item(SelectOption::new("blackberry", "Blackberry"))
+                    .on_change(|_| {}),
+            )
+            .child(Select::new().option("Apple"))
+            .child(
+                Select::native("Calendar picker")
+                    .legacy_geometry()
+                    .option("May"),
+            );
+        let tree = app.tree_mut();
+        let [id, legacy, compact] = tree.get(tree.root()).unwrap().children[..] else {
+            panic!("expected three selects")
+        };
+        assert!(typeahead(tree, legacy, 'a', 0.).is_none());
+        assert!(typeahead(tree, compact, 'm', 0.).is_none());
+        assert!(typeahead(tree, id, 'B', 0.).unwrap().is_some());
+        assert_eq!(selected_value(&props_of(tree, id)), Some("banana"));
+        assert!(typeahead(tree, id, 'l', 40.).unwrap().is_some());
+        assert_eq!(selected_value(&props_of(tree, id)), Some("blackberry"));
+        assert!(key_down(tree, id, "Home").is_some());
+        assert_eq!(selected_value(&props_of(tree, id)), Some(""));
+        open(tree, id);
+        assert_eq!(typeahead(tree, id, 'b', 60.), Some(None));
+        assert_eq!(props_of(tree, id)["highlighted"], 3);
+        assert_eq!(selected_value(&props_of(tree, id)), Some(""));
+        assert_eq!(typeahead(tree, id, 'b', 90.), Some(None));
+        assert_eq!(props_of(tree, id)["highlighted"], 4);
+        assert!(confirm(tree, id).is_some());
+        assert_eq!(selected_value(&props_of(tree, id)), Some("blackberry"));
+        assert!(typeahead(tree, id, 'a', 120.).unwrap().is_some());
+        assert_eq!(selected_value(&props_of(tree, id)), Some("apple"));
+        open(tree, id);
+        assert!(key_down(tree, id, "End").is_none());
+        assert_eq!(props_of(tree, id)["highlighted"], 4);
+        assert_eq!(selected_value(&props_of(tree, id)), Some("apple"));
+        reset(tree, id);
+        assert_eq!(selected_value(&props_of(tree, id)), Some(""));
+        assert_eq!(props_of(tree, id)["open"], false);
+    }
+
+    #[test]
+    fn native_empty_value_and_disabled_group_preserve_option_indices() {
+        let values = Rc::new(RefCell::new(Vec::new()));
+        let changed = values.clone();
+        let mut app = Mikui::new().child(
+            Select::native("Department")
+                .item(SelectOption::new("", "Select department"))
+                .group("Team", [SelectOption::new("one", "First")])
+                .disabled_group(
+                    "Team",
+                    [
+                        SelectOption::new("two", "Second"),
+                        SelectOption::new("three", "Third"),
+                    ],
+                )
+                .group("Later", [SelectOption::new("four", "Fourth")])
+                .on_value_change(move |value| changed.borrow_mut().push(value.to_owned())),
+        );
+        let tree = app.tree_mut();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        assert_eq!(selected_value(&props_of(tree, id)), Some(""));
+        assert!(!is_group_disabled(tree, id, 1));
+        assert!(is_group_disabled(tree, id, 2));
+        assert!(!is_group_disabled(tree, id, 4));
+        assert!(select(tree, id, 2).is_none());
+        assert!(select(tree, id, 3).is_none());
+        assert_eq!(selected_value(&props_of(tree, id)), Some(""));
+        for expected in [1, 4, 0] {
+            let action = select_next(tree, id).unwrap();
+            tree.actions().fire(action);
+            assert_eq!(selected_index(&props_of(tree, id)), Some(expected));
+        }
+        assert_eq!(*values.borrow(), ["one", "four", ""]);
+        assert_eq!(selected_value(&props_of(tree, id)), Some(""));
+    }
+
+    #[test]
+    fn native_select_presents_intrinsic_size_validation_and_open_paint_order() {
+        use mikui_style::element::ChoiceField;
+        let mut app = Mikui::new()
+            .child(
+                Select::native("Department")
+                    .invalid(true)
+                    .placeholder("Select department")
+                    .group("Engineering", [SelectOption::new("dev", "Developer")])
+                    .small(true),
+            )
+            .child(
+                Select::native("Calendar picker")
+                    .small(true)
+                    .legacy_geometry()
+                    .option("May"),
+            );
+        let tree = app.tree_mut();
+        let ids = tree.get(tree.root()).unwrap().children.clone();
+        let [id, compact] = ids[..] else {
+            panic!("expected both selects")
+        };
+        let recipe = *tree.presentation::<ChoiceField>(id).unwrap();
+        assert_eq!(recipe.height, 28.);
+        assert!(recipe.invalid_ring.is_some());
+        assert!(is_invalid(tree, id));
+        assert!(props_of(tree, id).get("invalid").is_none());
+        let layout = tree.presentation::<LabelBox>(id).unwrap();
+        assert_eq!(
+            layout.labels,
+            ["Developer", "Select department", "Engineering"]
+        );
+        assert_eq!(layout.inline_inset, 58.);
+        assert_eq!(tree.presentation(id), Some(&Raised(false)));
+        open(tree, id);
+        assert_eq!(tree.presentation(id), Some(&Raised(true)));
+        confirm(tree, id);
+        assert_eq!(selected_value(&props_of(tree, id)), Some("dev"));
+        assert_eq!(tree.presentation(id), Some(&Raised(false)));
+        open(tree, id);
+        close(tree, id);
+        assert_eq!(tree.presentation(id), Some(&Raised(false)));
+        open(tree, id);
+        reset(tree, id);
+        assert_eq!(trigger_label(&props_of(tree, id)), "Select department");
+        assert_eq!(tree.presentation(id), Some(&Raised(false)));
+        assert!(is_invalid(tree, id));
+        assert!(tree.presentation::<ChoiceField>(compact).is_none());
+        assert!(tree.presentation::<LabelBox>(compact).is_none());
+        assert!(tree.presentation::<Raised>(compact).is_none());
+        open(tree, compact);
+        assert!(tree.presentation::<Raised>(compact).is_none());
     }
 
     #[test]

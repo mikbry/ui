@@ -11167,6 +11167,46 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn native_select_popup_windows_long_lists_without_moving_siblings() {
+        use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = seen.clone();
+        let core = CoreMikui::new()
+            .child(
+                Select::native("Number")
+                    .group(
+                        "Numbers",
+                        (0..20).map(|i| SelectOption::new(i.to_string(), i.to_string())),
+                    )
+                    .on_change(move |i| record.borrow_mut().push(i)),
+            )
+            .child(Select::native("Sibling").item(SelectOption::new("a", "A")));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(crate::types::Size::new(320., 120.));
+        let id = app.focus_order()[0];
+        let sibling = app.focus_order()[1];
+        let pos = |app: &WgpuApp| app.layouts.iter().find(|l| l.node == sibling).unwrap().rect;
+        let before = pos(&app);
+        assert!(app.apply_tab_press(false));
+        for code in [KeyCode::Enter, KeyCode::End] {
+            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(code), false));
+        }
+        assert_eq!(pos(&app), before);
+        let hit = app.hit_tests.iter().find(|h| h.node == id).unwrap();
+        let popup = hit.value_rect.unwrap();
+        assert!(popup.height_end() <= 120.);
+        assert_eq!(popup.size.height, 3. * 28.);
+        let last = crate::types::Point::new(popup.center().x, popup.height_end() - 14.);
+        app.handle_mouse_press(last, std::time::Instant::now());
+        app.handle_mouse_release(last);
+        assert_eq!(*seen.borrow(), [19]);
+        assert_eq!(pos(&app), before);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn native_select_requires_matching_enabled_pointer_targets() {
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
         use winit::keyboard::{KeyCode, PhysicalKey};
@@ -11206,9 +11246,9 @@ mod tests {
             .find(|hit| hit.node == id)
             .unwrap()
             .rect;
-        assert_eq!(rect.size.height, 32.0 + 5.0 * 32.0);
+        assert_eq!(rect.size.height, 28.0 + 5.0 * 28.0);
         let band = |i: i32| {
-            crate::types::Point::new(rect.center().x, rect.origin.y + 16.0 + i as f32 * 32.0)
+            crate::types::Point::new(rect.center().x, rect.origin.y + 14.0 + i as f32 * 28.0)
         };
         let trigger = band(0);
         let apple = band(2);

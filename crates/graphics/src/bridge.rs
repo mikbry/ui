@@ -2618,11 +2618,6 @@ pub mod builtins {
             use mikui_core::components::select;
             let selected = select::selected_index(props);
             let open = props["open"] == true;
-            let rows: Vec<_> = if open {
-                select::visible_rows(props).collect()
-            } else {
-                Vec::new()
-            };
             let highlighted = props["highlighted"]
                 .as_u64()
                 .map(|v| v as usize)
@@ -2651,8 +2646,16 @@ pub mod builtins {
                         .map(|v| v as f32)
                 })
                 .unwrap_or(crate::components::SELECT_WIDTH_PX);
-            let trigger_height = crate::components::select::trigger_height(props);
-            let list_height = rows.len() as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+            let recipe = ctx
+                .tree
+                .presentation::<mikui_style::element::ChoiceField>(node.id);
+            let trigger_height = recipe.map_or_else(
+                || crate::components::select::trigger_height(props),
+                |r| r.height,
+            );
+            let row_height = recipe.map_or(crate::components::SELECT_OPTION_ROW_HEIGHT_PX, |r| {
+                r.row_height
+            });
             let x = props
                 .get("x")
                 .and_then(|v| v.as_f64())
@@ -2664,19 +2667,113 @@ pub mod builtins {
                 .map(|v| v as f32)
                 .unwrap_or(ctx.cursor_y);
             let trigger_rect = Rect::new(Point::new(x, y), Size::new(width, trigger_height));
+            let (mut top, mut bottom) = (0_f32, ctx.scene.viewport.height);
+            if open && recipe.is_some() {
+                let mut ancestor = node.parent;
+                while let Some(id) = ancestor {
+                    if let Some(viewport) = ctx.scroll_viewports.get(&id) {
+                        top = top.max(viewport.rect.origin.y);
+                        bottom = bottom.min(viewport.rect.height_end());
+                    }
+                    ancestor = ctx.tree.get(id).and_then(|n| n.parent);
+                }
+            }
+            let available_above = y - top;
+            let below = bottom - y - trigger_height;
+            let capacity = recipe.map_or(usize::MAX, |_| {
+                (available_above.max(below) / row_height).floor() as usize
+            });
+            let rows: Vec<_> = if open {
+                select::limited_rows(props, capacity).collect()
+            } else {
+                Vec::new()
+            };
+            let list_height = rows.len() as f32 * row_height;
+            let above = recipe.is_some() && list_height > below && available_above > below;
+            let list_top = if above {
+                y - list_height
+            } else {
+                y + trigger_height
+            };
             let whole_rect = Rect::new(
-                Point::new(x, y),
+                Point::new(x, y.min(list_top)),
                 Size::new(width, trigger_height + list_height),
             );
 
             let trigger_style =
                 ctx.theme
                     .input_and_blend_space(false, ctx.blend_space, ctx.current_background);
-            let trigger_style = if disabled {
-                dim_input_style(trigger_style, DISABLED_ALPHA_FACTOR)
-            } else {
-                trigger_style
-            };
+            let mut trigger_style = trigger_style;
+            let mut icon = None;
+            let focused = !disabled && ctx.focused_node == Some(node.id);
+            if let Some(recipe) = recipe {
+                let color = |value| crate::walker::preformatted::color(value, ctx.theme);
+                let dark = ctx.theme.tokens.surface.r < ctx.theme.tokens.surface_foreground.r;
+                trigger_style.fill = if dark {
+                    color(if !disabled && ctx.hovered_node == Some(node.id) {
+                        recipe.dark_hover_fill
+                    } else {
+                        recipe.dark_fill
+                    })
+                } else {
+                    crate::types::Color::TRANSPARENT
+                };
+                trigger_style.corner_radius = recipe.radius;
+                trigger_style.stroke_width = recipe.border_width;
+                trigger_style.stroke = if focused && recipe.invalid_ring.is_none() {
+                    ctx.theme.tokens.primary_ring
+                } else {
+                    color(recipe.border)
+                };
+                trigger_style.text_color = color(recipe.text);
+                trigger_style.text_style.font_size_px = recipe.font_size;
+                trigger_style.text_style.line_height_px = recipe.line_height;
+                trigger_style.padding.left = recipe.padding_start + recipe.border_width;
+                trigger_style.padding.right = recipe.padding_end + recipe.border_width;
+                icon = Some((
+                    recipe.icon_inset + recipe.icon_size / 2.,
+                    color(recipe.icon).multiply_alpha(if disabled {
+                        recipe.disabled_opacity
+                    } else {
+                        1.
+                    }),
+                ));
+                let ring = recipe
+                    .invalid_ring
+                    .map(|ring| (ring.width, color(ring.color)))
+                    .or_else(|| {
+                        focused.then(|| {
+                            (
+                                recipe.focus_ring_width,
+                                ctx.theme
+                                    .tokens
+                                    .primary_ring
+                                    .multiply_alpha(recipe.focus_ring_opacity),
+                            )
+                        })
+                    });
+                if let Some((width, ink)) = ring {
+                    ctx.scene.quad(crate::types::Quad {
+                        rect: trigger_rect.expand(width),
+                        fill: crate::types::Color::TRANSPARENT,
+                        corner_radii: CornerRadii::all(recipe.radius + width),
+                        stroke: Some(crate::types::Stroke {
+                            color: ink.multiply_alpha(if disabled {
+                                recipe.disabled_opacity
+                            } else {
+                                1.
+                            }),
+                            width,
+                        }),
+                    });
+                }
+            }
+            if disabled {
+                trigger_style = dim_input_style(
+                    trigger_style,
+                    recipe.map_or(DISABLED_ALPHA_FACTOR, |r| r.disabled_opacity),
+                );
+            }
             let list_style = ctx.theme.select_list();
 
             crate::components::select::paint(
@@ -2690,6 +2787,10 @@ pub mod builtins {
                 &trigger_style,
                 &list_style,
                 props["option_meta"].is_array(),
+                icon,
+                recipe.is_some() && ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl,
+                list_top,
+                row_height,
             );
 
             // #581 review round 3: same keyboard-focus ring
@@ -2697,7 +2798,7 @@ pub mod builtins {
             // around `trigger_rect` specifically (the disclosure control
             // itself), not `whole_rect` (which grows to include the open
             // option list) — see this renderer's own doc.
-            if !disabled && ctx.focused_node == Some(node.id) {
+            if recipe.is_none() && focused {
                 emit_focus_ring(
                     ctx.scene,
                     trigger_rect,
@@ -2717,7 +2818,10 @@ pub mod builtins {
                 corner_radii: CornerRadii::all(trigger_style.corner_radius),
                 clip_rect: None,
                 rounded_clip: None,
-                value_rect: None,
+                // Both press and release resolve against the exact painted list.
+                value_rect: recipe
+                    .filter(|_| open)
+                    .map(|_| Rect::new(Point::new(x, list_top), Size::new(width, list_height))),
                 transform: None,
             });
             ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);

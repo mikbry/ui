@@ -4806,12 +4806,16 @@ fn render_select(
     }
 
     let mut group = None;
+    let mut next_option = 0;
     for row in select::rows(props) {
         match row {
             Row::Group(label) => {
                 let element = document.create_element("optgroup")?;
                 element.set_attribute("label", label)?;
                 element.set_attribute("data-slot", "native-select-optgroup")?;
+                if select::is_group_disabled(&owner.borrow(), id, next_option) {
+                    element.set_attribute("disabled", "")?;
+                }
                 select.append_child(&element)?;
                 group = Some(element);
             }
@@ -4823,6 +4827,7 @@ fn render_select(
                 let option = document
                     .create_element("option")?
                     .dyn_into::<web_sys::HtmlOptionElement>()?;
+                next_option = index + 1;
                 let meta = &props["option_meta"][index];
                 if native {
                     option.set_attribute("data-slot", "native-select-option")?;
@@ -4905,6 +4910,55 @@ fn render_select(
     )?;
     let wrapper = document.create_element("div")?;
     wrapper.set_attribute("data-slot", "native-select-wrapper")?;
+    wrapper.set_attribute(
+        "data-size",
+        if props["small"] == true {
+            "sm"
+        } else {
+            "default"
+        },
+    )?;
+    if select::is_invalid(&owner.borrow(), id) {
+        select.set_attribute("aria-invalid", "true")?;
+    }
+    if let Some(recipe) = owner
+        .borrow()
+        .presentation::<mikui_style::element::ChoiceField>(id)
+    {
+        let style = table_element_style(&wrapper)?;
+        use element_presentation::paint;
+        for (name, px) in [
+            ("--control-height", recipe.height),
+            ("--control-radius", recipe.radius),
+            ("--control-pad-start", recipe.padding_start),
+            ("--control-pad-end", recipe.padding_end),
+            ("--control-font-size", recipe.font_size),
+            ("--control-leading", recipe.line_height),
+            ("--control-icon-size", recipe.icon_size),
+            ("--control-icon-inset", recipe.icon_inset),
+            ("--control-stroke", recipe.border_width),
+            ("--control-ring-width", recipe.focus_ring_width),
+        ] {
+            style.set_property(name, &format!("{px}px"))?;
+        }
+        for (name, color) in [
+            ("--control-dark", recipe.dark_fill),
+            ("--control-dark-hover", recipe.dark_hover_fill),
+            ("--control-border", recipe.border),
+            ("--control-text", recipe.text),
+            ("--control-icon", recipe.icon),
+        ] {
+            style.set_property(name, &paint(color))?;
+        }
+        style.set_property("--control-disabled", &recipe.disabled_opacity.to_string())?;
+        style.set_property(
+            "--control-ring-alpha",
+            &format!("{}%", recipe.focus_ring_opacity * 100.),
+        )?;
+        if let Some(ring) = recipe.invalid_ring {
+            style.set_property("--control-error", &paint(ring.color))?;
+        }
+    }
     wrapper.append_child(&select)?;
     let icon = document.create_element("span")?;
     icon.set_attribute("data-slot", "native-select-icon")?;

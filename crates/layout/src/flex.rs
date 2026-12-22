@@ -1339,7 +1339,7 @@ fn natural_width(
         NodeKind::Table(_) => table_natural_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             measure
-                .measure_custom(type_name, props, &node.resolved, None)
+                .measure_custom_leaf(tree, node.id, type_name, props, &node.resolved, None)
                 .size
                 .width
         }
@@ -1547,7 +1547,7 @@ fn min_content_width(
         NodeKind::Table(_) => table_min_content_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             measure
-                .measure_custom(type_name, props, &node.resolved, None)
+                .measure_custom_leaf(tree, node.id, type_name, props, &node.resolved, None)
                 .size
                 .width
         }
@@ -1841,7 +1841,9 @@ fn layout_subtree_inner(
         ),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             let fill = fill_width();
-            let m = measure.measure_custom(
+            let m = measure.measure_custom_leaf(
+                tree,
+                node.id,
                 type_name,
                 props,
                 &node.resolved,

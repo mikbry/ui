@@ -114,8 +114,12 @@ fn current_language() -> usize {
     DEFAULT_LANGUAGE
 }
 
-#[cfg(target_arch = "wasm32")]
 fn select_language(index: usize) {
+    select_language_with_query(index, str::to_owned);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn select_language_with_query(index: usize, update: impl FnOnce(&str) -> String) {
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -124,23 +128,23 @@ fn select_language(index: usize) {
     if index != language_index(&search) {
         // Rebuild the current pane using the same recipe on both renderers.
         // Replace keeps the enclosing comparison and its history in place.
-        let query = query_with_language(&search, LANGUAGES[index].code);
+        let query = update(&query_with_language(&search, LANGUAGES[index].code));
         let hash = location.hash().unwrap_or_default();
         let _ = location.replace(&format!("{query}{hash}"));
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn select_language(_index: usize) {}
+fn select_language_with_query(_index: usize, _update: impl FnOnce(&str) -> String) {}
 
-fn selector(index: usize, id: &'static str) -> Select {
+fn selector(index: usize, id: &'static str, on_change: impl Fn(usize) + 'static) -> Select {
     LANGUAGES.iter().fold(
         Select::native("Language")
             .id(id)
             .class("w-36")
             .small(true)
             .selected(index)
-            .on_change(select_language),
+            .on_change(on_change),
         |select, language| select.item(SelectOption::new(language.code, language.name)),
     )
 }
@@ -151,11 +155,20 @@ pub(super) fn language_code() -> &'static str {
 }
 
 pub(super) fn localized<C: Component + 'static>(render: impl FnOnce(&str) -> C) -> View {
+    localized_with_query(render, str::to_owned)
+}
+
+pub(super) fn localized_with_query<C: Component + 'static>(
+    render: impl FnOnce(&str) -> C,
+    update_query: impl Fn(&str) -> String + 'static,
+) -> View {
     let index = current_language();
     let language = &LANGUAGES[index];
     View::new()
         .class("w-full flex flex-col items-center gap-2")
-        .child(selector(index, "language-selector"))
+        .child(selector(index, "language-selector", move |index| {
+            select_language_with_query(index, &update_query);
+        }))
         .child(
             View::new()
                 .class("w-full flex flex-col items-center")
@@ -174,7 +187,7 @@ fn examples(index: usize) -> View {
         Direction::Ltr => ARROW_RIGHT,
         Direction::Rtl => ARROW_LEFT,
     };
-    let selector = selector(index, "button-language-selector");
+    let selector = selector(index, "button-language-selector", select_language);
     View::new()
         .class("flex flex-col items-center gap-2")
         .direction(Direction::Ltr)

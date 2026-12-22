@@ -452,6 +452,7 @@ fn lower_caption(
     let locale = locale(state);
     let mut months = (1..=12).fold(
         Select::native("Choose the month")
+            .legacy_geometry()
             .small(true)
             .class(format!(
                 "{MONTH_PICKER} w-{}",
@@ -468,6 +469,7 @@ fn lower_caption(
     let (start, end) = bounds(state);
     let mut years = (locale.parts(start).0..=locale.parts(end).0).rev().fold(
         Select::native("Choose the year")
+            .legacy_geometry()
             .small(true)
             .class(format!("{YEAR_PICKER} w-16")),
         |select, year| select.option(locale.number(year)),

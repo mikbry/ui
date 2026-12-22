@@ -1,15 +1,6 @@
-//! `select` (#581) — a disclosure trigger plus, only while open, a
-//! vertical list of options stacked directly below it.
-//!
-//! Unlike every other #581 widget this crate paints, `Select`'s open
-//! list is **in-flow**, not a floating popover: `walker::measure_custom`
-//! reserves the trigger's own height plus `option_count *
-//! DEFAULT_OPTION_ROW_HEIGHT_PX` while open, so later siblings get
-//! pushed down the page rather than the list painting over them. This is
-//! the deliberate, minimal, self-contained choice the standing #581
-//! scope rules call for — see `bridge::builtins::SelectRenderer`'s own
-//! doc for the full #619/#271 coordination note; nothing here touches
-//! `crates/core/src/overlay.rs`.
+//! Select paints the supplied trigger and rows. The legacy presentation
+//! reserves the list in flow. Intrinsically sized triggers keep their
+//! measured box while the list paints above or below the control.
 //!
 //! Keyboard/gamepad operability is delivered by
 //! [`mikui_core::headless::Select`] — its `handle_key_down` already
@@ -87,6 +78,10 @@ pub fn select(
         trigger_style,
         list_style,
         false,
+        None,
+        false,
+        trigger_rect.height_end(),
+        DEFAULT_OPTION_ROW_HEIGHT_PX,
     )
 }
 
@@ -102,6 +97,10 @@ pub(crate) fn paint(
     trigger_style: &InputStyle,
     list_style: &SelectListStyle,
     native: bool,
+    icon: Option<(f32, crate::types::Color)>,
+    rtl: bool,
+    list_top: f32,
+    row_height: f32,
 ) -> Vec<Rect> {
     scene.quad(Quad {
         rect: trigger_rect,
@@ -113,7 +112,7 @@ pub(crate) fn paint(
         }),
     });
     let compact = trigger_rect.size.height <= 28.0;
-    let left = if compact {
+    let left = if compact && icon.is_none() {
         trigger_style.padding.left.min(7.0)
     } else {
         trigger_style.padding.left
@@ -122,14 +121,19 @@ pub(crate) fn paint(
     if native && trigger_rect.size.width >= 36.0 {
         // Reserve the Base UI trigger's 16px icon, 6px gap and 8px end
         // padding. The older 36px inset clipped labels that fit beside it.
-        right = if compact { 22.0 } else { 30.0 };
+        if icon.is_none() {
+            right = if compact { 22.0 } else { 30.0 };
+        }
+        let inset = icon.map_or(right - 8., |(inset, _)| inset);
+        let icon_x = if rtl {
+            trigger_rect.origin.x + inset
+        } else {
+            trigger_rect.origin.x + trigger_rect.size.width - inset
+        };
         // Two strokes keep the chevron independent of font coverage.
         let center = trigger_rect.center();
         for sign in [-1.0, 1.0] {
-            let pivot = Point::new(
-                trigger_rect.origin.x + trigger_rect.size.width - (right - 8.0) + sign * 2.0,
-                center.y,
-            );
+            let pivot = Point::new(icon_x + sign * 2.0, center.y);
             scene.push_transform(crate::types::NodeTransform {
                 pivot,
                 rotation: -sign * std::f32::consts::FRAC_PI_4,
@@ -141,7 +145,10 @@ pub(crate) fn paint(
                     Point::new(pivot.x - 3.5, pivot.y - 0.75),
                     Size::new(7.0, 1.5),
                 ),
-                fill: trigger_style.text_color.multiply_alpha(0.5),
+                fill: icon.map_or_else(
+                    || trigger_style.text_color.multiply_alpha(0.5),
+                    |(_, color)| color,
+                ),
                 corner_radii: CornerRadii::all(0.75),
                 stroke: None,
             });
@@ -150,7 +157,7 @@ pub(crate) fn paint(
     }
     let trigger_label_rect = Rect::new(
         Point::new(
-            trigger_rect.origin.x + left,
+            trigger_rect.origin.x + if rtl { right } else { left },
             trigger_rect.origin.y
                 + (trigger_rect.size.height - trigger_style.text_style.line_height_px) * 0.5,
         ),
@@ -164,7 +171,11 @@ pub(crate) fn paint(
         trigger_label_rect,
         trigger_label,
         TextStyle {
-            align: TextAlign::Start,
+            align: if rtl {
+                TextAlign::End
+            } else {
+                TextAlign::Start
+            },
             color: trigger_style.text_color,
             ..trigger_style.text_style
         },
@@ -175,13 +186,10 @@ pub(crate) fn paint(
     }
 
     let list_rect = Rect::new(
-        Point::new(
-            trigger_rect.origin.x,
-            trigger_rect.origin.y + trigger_rect.size.height,
-        ),
+        Point::new(trigger_rect.origin.x, list_top),
         Size::new(
             trigger_rect.size.width,
-            option_labels.len() as f32 * DEFAULT_OPTION_ROW_HEIGHT_PX,
+            option_labels.len() as f32 * row_height,
         ),
     );
     scene.quad(Quad {
@@ -207,9 +215,9 @@ pub(crate) fn paint(
         let row_rect = Rect::new(
             Point::new(
                 list_rect.origin.x,
-                list_rect.origin.y + DEFAULT_OPTION_ROW_HEIGHT_PX * row as f32,
+                list_rect.origin.y + row_height * row as f32,
             ),
-            Size::new(list_rect.size.width, DEFAULT_OPTION_ROW_HEIGHT_PX),
+            Size::new(list_rect.size.width, row_height),
         );
 
         if !disabled && index == Some(highlighted) {
@@ -231,18 +239,24 @@ pub(crate) fn paint(
             list_style.label_idle
         };
         let indent = if native && index.is_some() { 12.0 } else { 0.0 };
+        let row_end = if icon.is_some() {
+            trigger_style.padding.left
+        } else {
+            trigger_style.padding.right
+        };
         let row_label_rect = Rect::new(
             Point::new(
-                row_rect.origin.x + trigger_style.padding.left + indent,
+                row_rect.origin.x
+                    + if rtl {
+                        row_end
+                    } else {
+                        trigger_style.padding.left + indent
+                    },
                 row_rect.origin.y
                     + (row_rect.size.height - list_style.label_style.line_height_px) * 0.5,
             ),
             Size::new(
-                (row_rect.size.width
-                    - indent
-                    - trigger_style.padding.left
-                    - trigger_style.padding.right)
-                    .max(0.0),
+                (row_rect.size.width - indent - trigger_style.padding.left - row_end).max(0.0),
                 list_style.label_style.line_height_px,
             ),
         );
@@ -251,7 +265,11 @@ pub(crate) fn paint(
             row_label_rect,
             option_text,
             TextStyle {
-                align: TextAlign::Start,
+                align: if rtl {
+                    TextAlign::End
+                } else {
+                    TextAlign::Start
+                },
                 color,
                 ..list_style.label_style
             },

@@ -163,7 +163,7 @@ mod conversation;
 mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
-mod preformatted;
+pub(crate) mod preformatted;
 mod shimmer;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
 
@@ -573,6 +573,9 @@ pub struct WalkStats {
 #[derive(Default)]
 struct WalkTraversal<'a> {
     counts: WalkStats,
+    // Paint an elevated branch last at each level, keeping its transforms
+    // and clipping ancestors intact. Layout positions stay in tree order.
+    raised: std::collections::HashSet<NodeId>,
     saw_custom: bool,
     preedit: Option<PreeditPaint<'a>>,
     #[cfg(native_shell)]
@@ -1149,6 +1152,44 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     /// type (including `dot`, which has no width/height props and painted
     /// zero cursor advance pre-#287) contributes no size, matching the
     /// trait's own default.
+    fn measure_custom_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        type_name: &str,
+        props: &serde_json::Value,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let Some(metrics) = tree.presentation::<mikui_style::element::LabelBox>(id) else {
+            return self.measure_custom(type_name, props, style, max_width_px);
+        };
+        let width = mikui_layout::explicit_width_px(style).unwrap_or_else(|| {
+            metrics
+                .labels
+                .iter()
+                .map(|label| {
+                    self.measure_sized_text(
+                        label,
+                        metrics.font_size,
+                        metrics.line_height,
+                        TextAlign::Start,
+                        None,
+                        crate::types::FontWeight::Regular,
+                    )
+                    .size
+                    .width
+                })
+                .fold(0., f32::max)
+                .ceil()
+                + metrics.inline_inset
+        });
+        Measured::new(
+            width.min(max_width_px.unwrap_or(f32::INFINITY)),
+            metrics.height,
+        )
+    }
+
     fn measure_custom(
         &self,
         type_name: &str,
@@ -1944,6 +1985,26 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             .measure_text_field(value, placeholder, style, max_width_px)
     }
 
+    fn measure_custom_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        type_name: &str,
+        props: &serde_json::Value,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        if tree
+            .presentation::<mikui_style::element::LabelBox>(id)
+            .is_some()
+        {
+            return self
+                .leaf
+                .measure_custom_leaf(tree, id, type_name, props, style, max_width_px);
+        }
+        self.measure_custom(type_name, props, style, max_width_px)
+    }
+
     fn measure_custom(
         &self,
         type_name: &str,
@@ -2070,13 +2131,25 @@ fn node_rect(layout: &mikui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
 
 /// An expanded Select paints its options inside a single layout box. Both
 /// panel translation and scroll ancestors must reveal the same active row.
-pub(crate) fn select_highlight_rect(tree: &AppTree, id: NodeId, mut rect: Rect) -> Option<Rect> {
+pub(crate) fn select_highlight_rect(tree: &AppTree, id: NodeId, rect: Rect) -> Option<Rect> {
     let NodeKind::Custom { type_name, props } = &tree.get(id)?.kind else {
         return None;
     };
     if type_name != "select" || !props.get("open")?.as_bool()? {
         return None;
     }
+    // A windowed popup always keeps its highlight visible. Reveal the
+    // trigger in enclosing scroll areas without scrolling an imaginary list.
+    if tree
+        .presentation::<mikui_style::element::ChoiceField>(id)
+        .is_some()
+    {
+        return Some(rect);
+    }
+    in_flow_highlight_rect(props, rect)
+}
+
+fn in_flow_highlight_rect(props: &serde_json::Value, mut rect: Rect) -> Option<Rect> {
     let highlight = props
         .get("highlighted")
         .and_then(|v| v.as_u64())
@@ -3152,8 +3225,21 @@ fn apply_paint_offsets(
     tree: &AppTree,
     layout: &mut mikui_layout::LayoutResult,
     viewports: &mut HashMap<NodeId, crate::components::ScrollAreaViewport>,
+    raised: &mut std::collections::HashSet<NodeId>,
 ) {
     for node in tree.nodes() {
+        if tree
+            .presentation::<mikui_style::element::Raised>(node.id)
+            .is_some_and(|r| r.0)
+        {
+            let mut cursor = Some(node.id);
+            while let Some(id) = cursor {
+                if !raised.insert(id) {
+                    break;
+                }
+                cursor = tree.get(id).and_then(|n| n.parent);
+            }
+        }
         let Some(motion) = tree.presentation::<mikui_style::element::PaintMotion>(node.id) else {
             continue;
         };
@@ -3380,7 +3466,12 @@ fn walk_app_tree_inner_with_snapshot(
     }
     // A fixed panel can also materialize rows, retiring the old focus.
     let tree = source.tree();
-    apply_paint_offsets(tree, &mut layout_result, &mut scroll_viewports);
+    apply_paint_offsets(
+        tree,
+        &mut layout_result,
+        &mut scroll_viewports,
+        &mut stats.raised,
+    );
     if let Some(end) = options.armed_node.and_then(|id| {
         let NodeKind::Button(button) = &tree.get(id)?.kind else {
             return None;
@@ -3798,7 +3889,31 @@ fn walk_children(
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let mut flow_cursor_y = ctx.cursor_y;
-    for child_id in children {
+    // Keep fallback positions in document order even when a branch is
+    // raised for painting. Ordinary frames need no extra allocation.
+    let mut ordered = Vec::new();
+    if children.len() > 1
+        && !stats.raised.is_empty()
+        && children.iter().any(|id| stats.raised.contains(id))
+    {
+        let mut fallback = flow_cursor_y;
+        for id in children {
+            ordered.push((id, Some(fallback)));
+            if let Some(r) = node_rect(layout.geometry, *id) {
+                fallback = r.height_end();
+            }
+        }
+        ordered.sort_by_key(|(id, _)| stats.raised.contains(id));
+    }
+    let in_order = children
+        .iter()
+        .take(if ordered.is_empty() {
+            children.len()
+        } else {
+            0
+        })
+        .map(|id| (id, None));
+    for (child_id, fallback) in in_order.chain(ordered) {
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
@@ -3837,7 +3952,9 @@ fn walk_children(
         // Overlays and descendants recursed into without a container layout
         // use the parent content edge and running flow position.
         ctx.content_x = rect.map(|r| r.origin.x).unwrap_or(container_content_x);
-        ctx.cursor_y = rect.map(|r| r.origin.y).unwrap_or(flow_cursor_y);
+        ctx.cursor_y = rect
+            .map(|r| r.origin.y)
+            .unwrap_or_else(|| fallback.unwrap_or(flow_cursor_y));
         // #580/#598 review follow-up: the same `rect`'s own `size`, for a
         // custom renderer (`SliderRenderer`) that needs its real allocated
         // width/height — already honoring a class like `w-80` via
@@ -8842,7 +8959,14 @@ mod tests {
         let row_h = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
         let bounds = Rect::new(Point::new(10.0, 100.0), Size::new(200.0, 300.0));
 
-        // Grouped: rows are [heading, A, B]; option 1 ("B") paints at row 2.
+        // The native popup scrolls its own window, so keep its trigger in view.
+        let mut core =
+            CoreMikui::new().child(Select::native("Fruit").item(SelectOption::new("a", "A")));
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        open(core.tree_mut(), id);
+        assert_eq!(select_highlight_rect(core.tree(), id, bounds), Some(bounds));
+
+        // Group headings in a native popup also leave the trigger in place.
         let mut core = CoreMikui::new().child(
             Select::new()
                 .group(
@@ -8854,13 +8978,19 @@ mod tests {
         let id = core.tree().get(core.tree().root()).unwrap().children[0];
         open(core.tree_mut(), id);
         let r = select_highlight_rect(core.tree(), id, bounds).unwrap();
+        assert_eq!(r, bounds);
+
+        let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+            unreachable!()
+        };
+        let r = in_flow_highlight_rect(props, bounds).unwrap();
         assert_eq!(
             r.origin.y,
             100.0 + crate::components::SELECT_TRIGGER_HEIGHT_PX + 2.0 * row_h
         );
         assert_eq!(r.size.height, row_h);
 
-        // Small: trigger is 32px, not the default constant.
+        // Embedded controls retain their small in-flow geometry.
         let mut core = CoreMikui::new().child(
             Select::new()
                 .option("A")
@@ -8870,7 +9000,11 @@ mod tests {
         );
         let id = core.tree().get(core.tree().root()).unwrap().children[0];
         open(core.tree_mut(), id);
-        let r = select_highlight_rect(core.tree(), id, bounds).unwrap();
+        assert_eq!(select_highlight_rect(core.tree(), id, bounds), Some(bounds));
+        let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+            unreachable!()
+        };
+        let r = in_flow_highlight_rect(props, bounds).unwrap();
         assert_eq!(r.origin.y, 100.0 + 32.0 + row_h);
     }
 

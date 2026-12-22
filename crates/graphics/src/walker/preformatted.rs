@@ -4,7 +4,7 @@ use super::{
 };
 use mikui_style::element::{Paint, PreformattedText, TextRow};
 
-pub(super) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
+pub(crate) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
     let tokens = &theme.tokens;
     let dark = tokens.surface.r < tokens.surface_foreground.r;
     match paint {

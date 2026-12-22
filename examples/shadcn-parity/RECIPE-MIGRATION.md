@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all eleven Message Scroller rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all five Native Select rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -118,3 +118,11 @@ Keep `Paint::PrimaryTone` with the shared palette operations. The lightness and 
 Keep `TurnSequence`, `AnchorRole`, roving keyboard focus and the measured anchor policy in Headless. Move `crates/core/src/components/message_scroller/turns.rs` to Basic with the scroller. The selector, empty icon sizing and footer values in the Message Scroller recipe move to Kit. Keep the existing Empty, Marker, Message, Bubble and Button paths shared. The scroll reserve uses an ordinary sized view and visible item bounds. Verify its height shrinks as replies arrive and clears on reset. The DOM input adapter applies initial managed visibility before measuring, including when a flex utility would otherwise display hidden content.
 
 The reusable binding in `crates/core/src/components/scroll_projection.rs` exchanges measured bounds and offsets with `crates/web/src/render/scroll_projection.rs` and `crates/web/src/canvas.rs`. Keep browser event handling and geometry sampling in those adapters. The generic `CenterInline` modifier on edge overlays belongs with ordinary layout properties. Recheck keyboard jumps, current outline selection, scrolling, RTL, resize and narrow panels with [the interaction test](verify-message-scroller.mjs).
+
+## Native Select
+
+The five examples in `examples/shadcn-parity/src/viewer_native_select.rs` use the shared Select builder. The viewer carries the selected status across locale navigation. It supplies option values and translated labels. The existing branded call sites above are unchanged.
+
+- Keep disabled group semantics, selection and prefix matching in `crates/core/src/headless/select.rs`. Keep the native field, groups, options and callbacks in shared composition when moving `crates/core/src/components/select.rs` to Basic. Preserve Calendar's embedded field sizing.
+- Extract `crates/style/src/native_select.rs` into Kit. Keep `ChoiceField`, `LabelBox` and paint order in neutral element presentation. The existing DOM and Graphics Select adapters project these values. The intrinsic sizing hook in Layout has no field names or recipe values.
+- Test the platform picker and the canvas popup independently. Verify long lists, nested clipping and assistive technology before claiming platform parity.

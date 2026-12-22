@@ -222,17 +222,38 @@ enum PressTarget {
     Inert,
 }
 
-fn select_target(props: &serde_json::Value, rect: Rect, cursor: Point) -> PressTarget {
+fn select_target(
+    props: &serde_json::Value,
+    rect: Rect,
+    cursor: Point,
+    native_row_height: Option<f32>,
+) -> PressTarget {
     use mikui_core::components::select::{self, Row};
     if props["disabled"] == true {
         return PressTarget::Inert;
     }
-    let top = rect.origin.y + crate::components::select::trigger_height(props);
-    if cursor.y < top {
-        return PressTarget::Trigger;
-    }
-    let row = ((cursor.y - top) / crate::components::SELECT_OPTION_ROW_HEIGHT_PX) as usize;
-    match select::visible_rows(props).nth(row) {
+    let (top, row_height, capacity) = if let Some(height) = native_row_height {
+        if props["open"] != true || cursor.y < rect.origin.y || cursor.y >= rect.height_end() {
+            return PressTarget::Trigger;
+        }
+        (
+            rect.origin.y,
+            height,
+            (rect.size.height / height).round() as usize,
+        )
+    } else {
+        let top = rect.origin.y + crate::components::select::trigger_height(props);
+        if cursor.y < top {
+            return PressTarget::Trigger;
+        }
+        (
+            top,
+            crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            usize::MAX,
+        )
+    };
+    let row = ((cursor.y - top) / row_height) as usize;
+    match select::limited_rows(props, capacity).nth(row) {
         Some(Row::Option {
             index,
             disabled: false,
@@ -248,9 +269,13 @@ fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTa
         .and_then(|tree| tree.get(hit.node))
         .map(|node| &node.kind)
     {
-        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
-            select_target(props, hit.rect, cursor)
-        }
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => select_target(
+            props,
+            hit.value_rect.unwrap_or(hit.rect),
+            cursor,
+            tree.and_then(|t| t.presentation::<mikui_style::element::ChoiceField>(hit.node))
+                .map(|field| field.row_height),
+        ),
         Some(NodeKind::Custom { type_name, props })
             if type_name == "chart" && hit.value_rect.is_some() =>
         {
@@ -671,7 +696,10 @@ pub fn dispatch_custom_click(
             let NodeKind::Custom { props, .. } = &tree.get(node)?.kind else {
                 return None;
             };
-            match select_target(props, hit_rect, cursor) {
+            let height = tree
+                .presentation::<mikui_style::element::ChoiceField>(node)
+                .map(|field| field.row_height);
+            match select_target(props, hit_rect, cursor, height) {
                 PressTarget::Trigger => select::toggle(tree, node),
                 PressTarget::Option(index) => select::select(tree, node, index),
                 _ => None,

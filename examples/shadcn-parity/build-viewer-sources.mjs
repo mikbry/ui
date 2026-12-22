@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -496,7 +496,7 @@ export function collectSources() {
         rust['Bubble recipe'] = excerpt('crates/style/src/message_content.rs', /^pub fn bubble/, /^}/);
         if (id === 'group-chat') {
           rust['DOM paints'] = excerpt('crates/web/src/render/element_presentation.rs', /^pub\(super\) fn paint/, /^}/);
-          rust['WebGPU paints'] = excerpt('crates/graphics/src/walker/preformatted.rs', /^pub\(super\) fn color/, /^}/);
+          rust['WebGPU paints'] = fn('crates/graphics/src/walker/preformatted.rs', 'color');
         }
         ref['Reference frame'] = tsx('message-scroller-examples');
         const upstream = 'vendor/shadcn-react/message-scroller';
@@ -635,6 +635,30 @@ export function collectSources() {
           rust.Revert = fn(module, 'revert');
           rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
         }
+      }
+      if (component === 'native-select') {
+        if (['demo', 'rtl'].includes(id)) {
+          rust['Status options'] = excerpt(module, /^const STATUS_VALUES/, /^}$/);
+        }
+        if (['disabled', 'invalid'].includes(id)) rust['Fruit options'] = fn(module, 'fruits');
+        if (id === 'rtl') {
+          rust['Locale state'] = excerpt(module, /^fn status_index/, /^fn rtl\(/, -2);
+          rust['Language changes'] = excerpt(rtl, /^fn language_index/, /^pub\(super\) fn localized_with_query/,-2);
+          rust['Language selection'] = fn(rtl, 'localized_with_query');
+          rust['English example'] = fn(module, 'demo');
+        }
+        rust['Field appearance'] = excerpt('crates/style/src/element.rs', /^pub struct ChoiceField /, /^}$/);
+        rust['WebGPU measurement'] = excerpt('crates/graphics/src/walker.rs', /^    fn measure_custom_leaf\(/, /^    }$/);
+        rust['WebGPU placement'] = excerpt('crates/graphics/src/bridge.rs', /^    impl WgpuRenderable for SelectRenderer /, /^    }$/);
+        rust['WebGPU pointer'] = fn('crates/graphics/src/pointer.rs', 'select_target');
+        rust['WebGPU keyboard'] = fn('crates/web/src/canvas.rs', 'apply_focused_custom_control_key');
+        rust['Select API and parts'] = excerpt('crates/core/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Headless selection'] = excerpt('crates/core/src/headless/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Select recipe'] = excerpt('crates/style/src/native_select.rs');
+        rust['DOM native select'] = fn('crates/web/src/render.rs', 'render_select');
+        rust['DOM styles'] = excerpt('crates/web/styles.css', /^  :where\(\[data-slot="native-select-wrapper"\]\)/, /^  :where\(\.combobox\)/, -2);
+        rust['WebGPU select'] = excerpt('crates/graphics/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        ref['Reference frame'] = tsx('native-select-examples');
       }
       if (component === 'label') {
         rust.Label = excerpt('crates/core/src/components/label.rs', /^pub struct Label /, /^#\[cfg\(test\)\]/, -2);
