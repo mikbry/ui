@@ -547,7 +547,11 @@ impl CanvasApp {
             clock.last_pointer,
             previous,
         )
-        .or(focused.filter(|&id| overlay::preview_on_focus(tree, id)));
+        // A pointer-only trigger must not open on Tab. A link inside an
+        // already open panel still retains that panel while keyboard-focused.
+        .or(focused.filter(|&trigger| {
+            self.focused_node != Some(trigger) || overlay::preview_on_focus(tree, trigger)
+        }));
         // Deliver leave before enter. A pending close still needs wakeups
         // while its layer remains visible. No full tree scan on redraw.
         let mut triggers = Vec::new();
@@ -944,7 +948,13 @@ impl CanvasApp {
         blocked
     }
 
-    pub(super) fn begin_overlay_gesture(&mut self, point: Point, pointer: i32, touch: bool) {
+    pub(super) fn begin_overlay_gesture(
+        &mut self,
+        point: Point,
+        pointer: i32,
+        touch: bool,
+        capture: &web_sys::Element,
+    ) {
         if touch {
             if let Some(popup) =
                 mikui_graphics::pointer::ChoiceScroll::at(self.core.tree(), &self.hit_tests, point)
@@ -958,7 +968,7 @@ impl CanvasApp {
                         axis: PanAxis::Pending,
                     }),
                 });
-                let _ = self.canvas.set_pointer_capture(pointer);
+                let _ = capture.set_pointer_capture(pointer);
                 return;
             }
         }
@@ -997,10 +1007,11 @@ impl CanvasApp {
             return;
         };
         self.overlay.gesture = Some(Gesture { pointer, press });
-        let _ = self.canvas.set_pointer_capture(pointer);
+        let _ = capture.set_pointer_capture(pointer);
     }
 
-    fn overlay_scroll_area_at(&self, point: Point) -> Option<NodeId> {
+    pub(super) fn overlay_scroll_area_at(&self, point: Point) -> Option<NodeId> {
+        self.overlay.at(point)?;
         let tree = self.core.tree();
         let candidates = self.scroll_areas.iter().rev().filter_map(|&(id, _)| {
             let viewport = self.scroll_viewports.get(&id)?;

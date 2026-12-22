@@ -219,16 +219,6 @@ pub fn update_preview(
         return (changed, wake);
     }
 
-    // Keep an enclosing timed surface alive when a descendant opens.
-    for other in hover_triggers(tree) {
-        if other != trigger
-            && parts(tree, other).is_some_and(|(owner, other_panel)| {
-                stack.get(owner).is_some() && !super::contains(tree, other_panel, trigger)
-            })
-        {
-            changed |= dismiss_hover_anchor(tree, other);
-        }
-    }
     changed |= super::open_control(tree, trigger, viewport).is_some();
     (changed, wake)
 }

@@ -404,7 +404,7 @@ impl LowerToTree for NavigationMenu {
                 tree.set_presentation(panel, style.elevation);
                 tree.set_presentation(panel, ViewGeometry::default());
                 tree.set_presentation(panel, AnchorIntrinsicHeight);
-                tree.set_presentation(panel, mikui_style::element::FlipAlignment);
+                tree.set_presentation(panel, mikui_style::element::FitAroundAnchor);
                 if let Some((min_viewport, width)) = style.wider {
                     tree.set_presentation(
                         panel,

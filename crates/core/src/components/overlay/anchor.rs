@@ -318,11 +318,10 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
         let x = if s.rtl { x - offset } else { x + offset };
         let overflow =
             |x: f32| (frame.x - x).max(0.) + (x + rect.width - (frame.x + frame.width)).max(0.);
-        let x = if overflow(x) > 0.
-            && tree
-                .presentation::<mikui_style::element::FlipAlignment>(layer.panel)
-                .is_some()
-        {
+        let fit = tree
+            .presentation::<mikui_style::element::FitAroundAnchor>(layer.panel)
+            .is_some();
+        let x = if fit && overflow(x) > 0. {
             let alternative = if s.end {
                 trigger.x
             } else {
@@ -345,7 +344,22 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
             down + rect.height > frame.y + frame.height
                 && trigger.y - frame.y > frame.y + frame.height - down
         };
-        (x, if above { up } else { down })
+        if fit {
+            let space = if above {
+                trigger.y - s.gap - frame.y
+            } else {
+                frame.y + frame.height - down
+            };
+            rect.height = rect.height.min(space.max(0.));
+        }
+        (
+            x,
+            if above {
+                trigger.y - rect.height - s.gap
+            } else {
+                down
+            },
+        )
     };
     rect.x = x.clamp(frame.x, frame.x + (frame.width - rect.width).max(0.));
     rect.y = y.clamp(frame.y, frame.y + (frame.height - rect.height).max(0.));

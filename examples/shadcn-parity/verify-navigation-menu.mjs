@@ -40,11 +40,11 @@ const targets = {
   icons: ['#', '#', '#'],
 };
 const languages = {he: 'Hebrew (עברית)', en: 'English'};
-const keys = {Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40};
+const keys = {Tab: 9, Home: 36, End: 35, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40};
 const normalize = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 const matches = (entry, name) => entry?.name === name || entry?.name.startsWith(name + ' ');
 
-async function verify(cdp, host, width) {
+async function verify(cdp, host, width, shortTouchOnly = false) {
   const gpu = host === 'gpu';
   const reference = host === 'reference';
   const context = `${host} ${width}px`;
@@ -80,6 +80,7 @@ async function verify(cdp, host, width) {
         x: item.x + origin.x - item.width / 2, y: item.y + origin.y - item.height / 2,
       }));
       return {
+        openLayers: scene.openLayers,
         panels: scene.layers.map(layer => ({...layer, x: layer.x + origin.x, y: layer.y + origin.y})),
         items: entries.filter(item => item.layer !== null),
         top: entries.filter(item => item.layer === null),
@@ -159,8 +160,8 @@ async function verify(cdp, host, width) {
     await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
   }
 
-  async function resize(newWidth) {
-    await cdp.send('Emulation.setDeviceMetricsOverride', {width: newWidth, height, deviceScaleFactor: 1, mobile: false});
+  async function resize(newWidth, newHeight = height) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width: newWidth, height: newHeight, deviceScaleFactor: 1, mobile: false});
     await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
   }
 
@@ -316,6 +317,107 @@ async function verify(cdp, host, width) {
     await tabToLanguage();
   }
 
+  async function hoverFocusRetention() {
+    const [first] = copy.en.triggers;
+    await move(outside);
+    await hover('demo', first);
+    await panel('intro', 'en', 'demo');
+    await key('Tab');
+    await focusedLink(copy.en.intro[0]);
+    await move(outside);
+    await delay(240);
+    const current = await state();
+    assert.equal(current.openLayers, 1, `${context} a hover-open panel stays open while a link has keyboard focus`);
+    assert.ok(current.items.some(item => item.name === copy.en.intro[0] && item.focused),
+      `${context} leaving with the pointer preserves the focused Introduction link`);
+    await key('Escape');
+    await closed();
+    await focused('demo', first);
+  }
+
+  async function exclusivePanels() {
+    const [english] = copy.en.triggers;
+    const [arabic] = copy.ar.triggers;
+    await press('rtl', arabic);
+    await panel('intro', 'ar', 'rtl');
+    await key('Escape');
+    await closed();
+    await focused('rtl', arabic);
+    await hover('demo', english);
+    await panel('intro', 'en', 'demo');
+    await focused('rtl', arabic);
+    await key('ArrowDown');
+    await wait(snapshot => snapshot.openLayers === 1 && snapshot.panels.length === 1 &&
+      top(snapshot, 'rtl').some(item => item.name === arabic && item.expanded) &&
+      top(snapshot, 'demo').every(item => !item.expanded), 'keyboard opening replaces the unrelated hover-open panel');
+    await panel('intro', 'ar', 'rtl');
+    await focusedLink(copy.ar.intro[0]);
+    await move(outside);
+    await key('Escape');
+    await closed();
+  }
+
+  async function touchScrollFromLink() {
+    const shortHeight = 380;
+    const trigger = copy.en.triggers[1];
+    const destination = targets.components.at(-1);
+    const viewport = () => canvas(`JSON.parse(m.debug_example_controls())
+      .find(item => item.example==='demo' && item.slot==='navigation-menu-viewport')`);
+    await move(outside);
+    await resize(width, shortHeight);
+    await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+    const before = await read('({url:location.href,y:scrollY})');
+    const triggerRect = await entry('demo', trigger);
+    await tap(center(triggerRect));
+    assert.equal(await read('location.href'), before.url, `${context} tapping Components only opens its panel`);
+    const opened = await wait(snapshot => snapshot.openLayers === 1 && snapshot.panels.length === 1 &&
+      top(snapshot, 'demo').some(item => item.name === trigger && item.expanded), 'touch opens Components in the short window');
+    const [bounds] = opened.panels;
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= shortHeight + 1 &&
+      (bounds.y + bounds.height <= triggerRect.y + 1 || bounds.y >= triggerRect.y + triggerRect.height - 1),
+      `${context} short popup fits without covering its trigger: ${JSON.stringify(bounds)}`);
+    const initial = await until(viewport, area => area?.height > 0, 'scrollable Components viewport');
+    const visibleLink = href => read(`(() => {
+      const link = Array.from(document.querySelectorAll('a[data-mikui-canvas-link][href]'))
+        .find(node => node.getAttribute('href') === ${JSON.stringify(href)});
+      if (!link) return null;
+      const rect = link.getBoundingClientRect();
+      const top = Math.max(rect.top, ${bounds.y});
+      const bottom = Math.min(rect.bottom, ${bounds.y + bounds.height});
+      if (bottom - top < 12) return null;
+      const point = {x: (rect.left + rect.right) / 2, y: (top + bottom) / 2};
+      return document.elementFromPoint(point.x, point.y)?.closest('a') === link ? point : null;
+    })()`);
+    assert.equal(await visibleLink(destination), null, `${context} final Components link is initially clipped`);
+    for (let swipe = 0; swipe < 3; swipe++) {
+      const candidates = (await Promise.all(targets.components.map(visibleLink))).filter(Boolean);
+      const start = candidates.sort((a, b) => b.y - a.y)[0];
+      assert.ok(start && start.y - bounds.y >= 55, `${context} visible link with room for an upward swipe`);
+      const {x, y} = start;
+      const maximum = Math.min(84, y - bounds.y - 3);
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+      for (const fraction of [0.2, 0.45, 0.7, 1]) {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x, y: y - maximum * fraction}]});
+        await delay(20);
+      }
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+      await until(viewport, area => area?.offset > initial.offset + 10, 'swipe starting on a link scrolls the panel');
+      assert.deepEqual(await read('({url:location.href,y:scrollY})'), before, `${context} swiping keeps the page and URL unchanged`);
+      assert.equal((await state()).openLayers, 1, `${context} scroll keeps Components open`);
+      const nowVisible = await visibleLink(destination);
+      if (nowVisible) {
+        await tap(nowVisible);
+        await until(() => read('location.pathname'), path => path === destination, 'a newly visible link still activates by touch');
+        return;
+      }
+    }
+    assert.fail(`${context} swiping exposes the final Components link`);
+  }
+
+  if (shortTouchOnly) {
+    await touchScrollFromLink();
+    return;
+  }
   await resize(width);
   await assertBar('demo', 'en');
   await assertBar('rtl', 'ar');
@@ -334,7 +436,20 @@ async function verify(cdp, host, width) {
   await focused('demo', intro);
   await delay(200);
   assert.ok(!(await state()).panels.length, `${context} keyboard-only focus does not open a panel`);
+  if (gpu) await hoverFocusRetention();
+  await key('End');
+  await focused('demo', intro);
+  for (const activation of ['Enter', ' ']) {
+    await key(activation);
+    await panel('intro', 'en', 'demo');
+    await focusedLink(copy.en.intro[0]);
+    await key('Escape');
+    await closed();
+    await focused('demo', intro);
+  }
   await key('ArrowRight');
+  await focused('demo', width >= 768 ? components : icons);
+  await key('Home');
   await focused('demo', width >= 768 ? components : icons);
   await closed();
   await key('ArrowLeft');
@@ -390,6 +505,7 @@ async function verify(cdp, host, width) {
   }
 
   const [arabicIntro, arabicComponents, arabicIcons] = copy.ar.triggers;
+  if (gpu) await exclusivePanels();
   await press('rtl', arabicIntro);
   await panel('intro', 'ar', 'rtl');
   await key('Escape');
@@ -424,6 +540,10 @@ try {
     for (const [width, theme] of [[840, 'light'], [320, 'dark']]) {
       const params = new URLSearchParams({component, theme});
       await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, width));
+    }
+    if (host === 'gpu') {
+      const params = new URLSearchParams({component, theme: 'light'});
+      await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, 840, true));
     }
     console.log('Verified Navigation Menu', host);
   }

@@ -150,7 +150,13 @@ fn route(
                 // The anchor owns activation and does not dismiss the panel.
                 return None;
             }
-            group.model.press(target)
+            if matches!(input, Input::Key(_)) {
+                group
+                    .model
+                    .key_visible(target, NavigationKey::Down, rtl, available)
+            } else {
+                group.model.press(target)
+            }
         }
         Input::Key(key) => {
             group
@@ -283,14 +289,99 @@ mod tests {
             overlay::route(tree, docs, Input::Key("ArrowLeft"), NARROW),
             Some(docs)
         );
-        assert_eq!(
-            overlay::route(tree, docs, Input::Key("Home"), NARROW),
-            Some(learn)
+        assert_eq!(overlay::route(tree, docs, Input::Key("Home"), NARROW), None);
+        assert_eq!(overlay::route(tree, learn, Input::Key("End"), NARROW), None);
+        for key in ["Enter", " "] {
+            assert_eq!(
+                overlay::route(tree, learn, Input::Key(key), NARROW),
+                Some(items[0].links[0])
+            );
+            overlay::dismiss(tree, false);
+        }
+    }
+
+    #[test]
+    fn keyboard_entry_replaces_an_unrelated_preview_under_a_parked_pointer() {
+        let bar = || {
+            Component::new("Site").group(
+                NavigationMenuGroup::new("Learn")
+                    .links([NavigationMenuLink::new("Intro", "#intro")]),
+            )
+        };
+        let mut app = Mikui::new().child(bar()).child(bar());
+        let tree = app.tree_mut();
+        let [first, second] = overlay::hover_triggers(tree)[..] else {
+            panic!("two bars")
+        };
+        overlay::update_hover_anchor(tree, first, true, Duration::ZERO, WIDE);
+        overlay::update_hover_anchor(tree, first, true, Duration::from_millis(100), WIDE);
+        assert!(overlay::expanded(tree, first));
+        assert!(overlay::route(tree, second, Input::Key("ArrowDown"), WIDE).is_some());
+        overlay::update_hover_anchor(tree, first, true, Duration::from_secs(1), WIDE);
+        assert!(!overlay::expanded(tree, first));
+        assert!(overlay::expanded(tree, second));
+    }
+
+    #[test]
+    fn disabled_items_links_and_responsive_placement_use_builder_options() {
+        let mut app = Mikui::new().child(
+            Component::new("Site")
+                .direction(Direction::Rtl)
+                .align_end(false)
+                .open_delay(Duration::ZERO)
+                .close_delay(Duration::ZERO)
+                .group(
+                    NavigationMenuGroup::new("Off")
+                        .disabled(true)
+                        .links([NavigationMenuLink::new("Hidden", "#hidden")]),
+                )
+                .group(
+                    NavigationMenuGroup::new("Catalogue")
+                        .layout(NavigationPanel::Grid)
+                        .links([NavigationMenuLink::new("Current", "/current")
+                            .current(true)
+                            .new_tab(true)]),
+                ),
         );
-        assert_eq!(
-            overlay::route(tree, learn, Input::Key("End"), NARROW),
-            Some(docs)
-        );
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let items = tree.binding::<Group>(root).unwrap().items.clone();
+        let [off, grid] = [items[0].control, items[1].control];
+        assert!(!overlay::hover_anchor(tree, off));
+        assert_eq!(overlay::route(tree, off, Input::Activate, WIDE), None);
+        let link = items[1].links[0];
+        assert!(tree.binding::<Link>(link).unwrap().new_tab);
+        assert!(tree
+            .presentation::<mikui_runtime::view_geometry::ElementAttributes>(link)
+            .unwrap()
+            .0
+            .iter()
+            .any(|(key, value)| *key == "aria-current" && value == "page"));
+        assert!(overlay::update_hover_anchor(tree, grid, true, Duration::ZERO, WIDE).0);
+        let desktop = Bounds {
+            width: 1200.,
+            ..WIDE
+        };
+        let mut layer = overlay::layers(tree, desktop)[0];
+        assert!(layer.rect.width > overlay::layers(tree, WIDE)[0].rect.width);
+        let trigger = Bounds {
+            x: 400.,
+            y: 30.,
+            width: 100.,
+            height: 36.,
+        };
+        overlay::place(tree, &mut layer, desktop, trigger);
+        assert_eq!(layer.rect.x, trigger.x);
+        let short = Bounds {
+            height: 380.,
+            ..WIDE
+        };
+        let trigger = Bounds { y: 198., ..trigger };
+        let mut layer = overlay::layers(tree, short)[0];
+        overlay::place(tree, &mut layer, short, trigger);
+        assert!(layer.rect.height > 0.);
+        assert!(layer.rect.y + layer.rect.height < trigger.y);
+        assert!(overlay::update_hover_anchor(tree, grid, false, Duration::ZERO, desktop).0);
     }
 
     #[test]

@@ -74,9 +74,10 @@ pub struct HoverFill(pub Paint);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExpandedFill(pub Paint);
 
-/// Try the opposite inline alignment before shifting a popup along the viewport edge.
+/// Prefer the inline edge with less overflow. Limit height to the space
+/// above or below the anchor so the popup cannot cover its own control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FlipAlignment;
+pub struct FitAroundAnchor;
 
 /// Override a floating element's preferred width at a wider breakpoint.
 #[derive(Clone, Copy, Debug, PartialEq)]

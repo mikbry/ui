@@ -411,10 +411,10 @@ pub(crate) fn open_control(
         return None;
     }
     let entry = layer(tree, root, viewport)?;
-    if !hover_anchor(tree, control) {
-        hover::dismiss_unrelated(tree, control);
-        stack = self::stack(tree);
-    }
+    // Press, keyboard entry and pointer dwell must all replace unrelated
+    // previews, including ones from a different group of controls.
+    hover::dismiss_unrelated(tree, control);
+    stack = self::stack(tree);
     let r = entry.rect;
     stack.push(OverlayEntry {
         node: root,

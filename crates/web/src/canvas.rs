@@ -1986,7 +1986,8 @@ impl CanvasApp {
         // admit this node kind) with no extra bookkeeping needed.
         self.place_textarea_caret(armed, cursor);
         if self.drag_pointer_id.is_none() {
-            self.begin_overlay_gesture(cursor, pointer_id, touch);
+            let canvas = self.canvas.clone();
+            self.begin_overlay_gesture(cursor, pointer_id, touch, canvas.as_ref());
         }
         self.rebuild_and_render();
     }

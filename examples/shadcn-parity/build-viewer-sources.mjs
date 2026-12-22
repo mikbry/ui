@@ -652,12 +652,14 @@ export function collectSources() {
         rust['Navigation recipe'] = excerpt('crates/style/src/navigation_menu.rs');
         rust['Placement'] = fn('crates/core/src/components/overlay/anchor.rs', 'place');
         rust['Hover and focus'] = fn('crates/core/src/components/overlay/hover.rs', 'update_preview');
+        rust['Open panel'] = fn('crates/core/src/components/overlay.rs', 'open_control');
         rust['Indicator visibility'] = fn('crates/core/src/components/overlay.rs', 'set_panel_visible');
         rust['Preview timing'] = excerpt('crates/core/src/headless/preview.rs', /^\/\/!/, /^#\[cfg\(test\)\]/,-2);
         rust['DOM preview'] = excerpt('crates/web/src/render/overlay.rs', /^    fn wire_hover\(/, /^    fn update_hover\(/,-2);
         rust['DOM focus'] = excerpt('crates/web/src/render/overlay.rs', /^    fn guard_focus\(/, /^    }/);
         rust['Canvas navigation'] = excerpt('crates/web/src/canvas_links.rs');
         rust['Canvas preview'] = excerpt('crates/web/src/canvas/overlay.rs', /^    fn refresh_timed_anchors\(/, /^    }/);
+        rust['Canvas touch scroll'] = excerpt('crates/web/src/canvas/overlay.rs', /fn begin_overlay_gesture\(/, /fn escape_overlay\(/,-2);
         rust['Canvas Tab'] = excerpt('crates/web/src/canvas/overlay.rs', /fn close_timed_overlay_on_tab\(/, /^    }/);
         rust['Canvas Escape'] = excerpt('crates/web/src/canvas/overlay.rs', /fn escape_overlay\(/, /^    }/);
         ref['Reference frame'] = tsx('navigation-menu-examples');

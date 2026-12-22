@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Event, HtmlAnchorElement, HtmlElement};
+use web_sys::{Event, HtmlAnchorElement, HtmlElement, PointerEvent};
 
 type Listener = Closure<dyn FnMut(Event)>;
 
@@ -20,6 +20,8 @@ pub(super) struct CanvasLinks {
     anchors: HashMap<NodeId, Anchor>,
     pub(super) hovered: Option<NodeId>,
     pressed: Option<(NodeId, i32)>,
+    touch_scroll: Option<(NodeId, i32)>,
+    suppress_touch_click: Option<(NodeId, i32)>,
 }
 
 struct Anchor {
@@ -107,6 +109,15 @@ impl CanvasApp {
             let Some(document) = self.canvas.owner_document() else {
                 continue;
             };
+            // The first hit is the painted silhouette. Subsequent hits of
+            // the same node are only the enlarged touch-target strips.
+            let hit = self
+                .hit_tests
+                .iter()
+                .find(|hit| hit.node == entry.node && hit.rect == entry.rect);
+            let visible = hit.and_then(|hit| visible_rect(hit, viewport));
+            let scroll_at_link =
+                visible.is_some_and(|rect| self.overlay_scroll_area_at(rect.center()).is_some());
             // The plane has no layout size. Sharing the canvas's DOM parent
             // lets it follow ordinary page scrolling without a scroll handler.
             let layer = if let Some(layer) = &self.links.layer {
@@ -135,31 +146,28 @@ impl CanvasApp {
                 }
             };
             anchor.update_metadata(link.href, link.name, link.new_tab);
-            // The first hit is the painted silhouette. Subsequent hits of
-            // the same node are only the enlarged touch-target strips.
-            let hit = self
-                .hit_tests
-                .iter()
-                .find(|hit| hit.node == entry.node && hit.rect == entry.rect);
             let style = if anchor.element.has_attribute("href") {
-                hit.and_then(|hit| {
+                hit.zip(visible).map(|(hit, visible)| {
                     let canvas = self.canvas.get_bounding_client_rect();
                     let origin = layer.get_bounding_client_rect();
-                    let visible = visible_rect(hit, viewport)?;
                     let actions = attachment_actions(tree, entry.node, &self.layouts);
                     let pointer_enabled = !self.dropdowns.covers_link(visible)
                         && self.overlay.allows_anchor(tree, entry.node, visible);
                     if pointer_enabled {
                         pointer_targets.insert(entry.node);
                     }
-                    Some(anchor_style(
+                    let mut style = anchor_style(
                         hit,
                         visible,
                         canvas.left() - origin.left(),
                         canvas.top() - origin.top(),
                         pointer_enabled,
                         &actions,
-                    ))
+                    );
+                    if pointer_enabled && scroll_at_link {
+                        style.push_str("touch-action:none;");
+                    }
+                    style
                 })
             } else {
                 None
@@ -188,6 +196,14 @@ impl CanvasApp {
             .is_some_and(|(id, _)| !pointer_targets.contains(&id))
         {
             self.links.pressed = None;
+        }
+        if let Some((_, pointer)) = self
+            .links
+            .touch_scroll
+            .filter(|(id, _)| !current.contains(id))
+        {
+            self.overlay.cancel(pointer);
+            self.links.touch_scroll = None;
         }
         // Removing a focused element can suppress its blur event.
         if had_link_focus
@@ -385,34 +401,70 @@ impl Anchor {
             "pointerenter",
             "pointerleave",
             "pointerdown",
+            "pointermove",
             "pointerup",
             "pointercancel",
+            "lostpointercapture",
         ] {
             anchor.listen(kind, owner, move |app, event| {
-                let Some(event) = event.dyn_ref::<web_sys::PointerEvent>() else {
+                let Some(event) = event.dyn_ref::<PointerEvent>() else {
                     return;
                 };
                 CanvasApp::update(app, |app| {
+                    let pointer = event.pointer_id();
+                    let contact = Some((node, pointer));
                     match kind {
                         "pointerenter" => app.links.hovered = Some(node),
                         "pointerdown" if event.button() == 0 => {
-                            let origin = app.canvas.get_bounding_client_rect();
-                            let point = Point::new(
-                                (f64::from(event.client_x()) - origin.left()) as f32,
-                                (f64::from(event.client_y()) - origin.top()) as f32,
-                            );
-                            if app.overlay_outside_press(point, event.pointer_id()) {
+                            let point = canvas_point(&app.canvas, event);
+                            if app.overlay_outside_press(point, pointer) {
                                 event.prevent_default();
                                 return;
                             }
-                            app.links.pressed = Some((node, event.pointer_id()));
+                            if app.links.suppress_touch_click == contact {
+                                app.links.suppress_touch_click = None;
+                            }
+                            app.links.pressed = contact;
+                            if event.pointer_type() == "touch"
+                                && app.links.touch_scroll.is_none()
+                                && app.overlay.accepts_press(pointer)
+                                && app.overlay_scroll_area_at(point).is_some()
+                            {
+                                if let Some(target) = event
+                                    .current_target()
+                                    .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                                {
+                                    // Keep release on the anchor, so a tap
+                                    // retains the browser's native click.
+                                    app.begin_overlay_gesture(point, pointer, true, &target);
+                                    if app.overlay.owns(pointer) {
+                                        app.links.touch_scroll = contact;
+                                    }
+                                }
+                            }
                         }
-                        "pointerleave" | "pointerup" | "pointercancel" => {
+                        "pointermove" if app.links.touch_scroll == contact => {
+                            app.move_overlay_scroll(canvas_point(&app.canvas, event), pointer);
+                        }
+                        "pointerleave" | "pointerup" | "pointercancel" | "lostpointercapture" => {
                             if kind != "pointerup" && app.links.hovered == Some(node) {
                                 app.links.hovered = None;
                             }
-                            if app.links.pressed == Some((node, event.pointer_id())) {
+                            if app.links.pressed == contact {
                                 app.links.pressed = None;
+                            }
+                            if kind != "pointerleave" && app.links.touch_scroll == contact {
+                                app.links.touch_scroll = None;
+                                if kind == "pointerup" {
+                                    if app.finish_overlay_gesture(
+                                        canvas_point(&app.canvas, event),
+                                        pointer,
+                                    ) {
+                                        app.links.suppress_touch_click = contact;
+                                    }
+                                } else {
+                                    app.overlay.cancel(pointer);
+                                }
                             }
                         }
                         _ => return,
@@ -421,6 +473,19 @@ impl Anchor {
                 });
             })?;
         }
+        anchor.listen("click", owner, move |app, event| {
+            let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
+                return;
+            };
+            if pointer.pointer_type() == "touch" {
+                let mut state = app.borrow_mut();
+                if state.links.suppress_touch_click == Some((node, pointer.pointer_id())) {
+                    state.links.suppress_touch_click = None;
+                    event.prevent_default();
+                    event.stop_propagation();
+                }
+            }
+        })?;
         anchor.listen("wheel", owner, |app, event| {
             let Some(event) = event.dyn_ref::<web_sys::WheelEvent>() else {
                 return;
@@ -471,6 +536,14 @@ impl Anchor {
         }
         set_attribute(&self.element, "aria-label", name);
     }
+}
+
+fn canvas_point(canvas: &web_sys::HtmlCanvasElement, event: &PointerEvent) -> Point {
+    let origin = canvas.get_bounding_client_rect();
+    Point::new(
+        (f64::from(event.client_x()) - origin.left()) as f32,
+        (f64::from(event.client_y()) - origin.top()) as f32,
+    )
 }
 
 impl Drop for Anchor {

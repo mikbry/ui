@@ -64,8 +64,6 @@ impl NavigationKey {
             "ArrowRight" => Self::Right,
             "ArrowUp" => Self::Up,
             "ArrowDown" => Self::Down,
-            "Home" => Self::Home,
-            "End" => Self::End,
             "Escape" => Self::Escape,
             _ => return None,
         })
