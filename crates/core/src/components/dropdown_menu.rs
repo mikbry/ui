@@ -102,6 +102,7 @@ impl MenuContent {
         root: NodeId,
         trigger: NodeId,
         recipe: &MenubarRecipe,
+        label: &str,
     ) -> Result<(), ClassParseError> {
         self.lower(
             tree,
@@ -112,6 +113,7 @@ impl MenuContent {
                 recipe: recipe.menu,
                 menubar: Some(recipe),
             },
+            Some(label),
         )
     }
 
@@ -122,6 +124,7 @@ impl MenuContent {
         root: NodeId,
         trigger: NodeId,
         style: MenuStyle<'_>,
+        name: Option<&str>,
     ) -> Result<(), ClassParseError> {
         let rtl = tree.direction(root) == Direction::Rtl;
         let mut build = Build {
@@ -137,6 +140,7 @@ impl MenuContent {
             &mut self.entries,
             self.width,
             self.end.unwrap_or(rtl),
+            name,
         )
     }
 }
@@ -289,13 +293,13 @@ struct Row {
     child: Option<NodeId>,
     danger: bool,
     inset: bool,
-    fixed_check: bool,
     action: Option<ActionId>,
     change: [Option<ActionId>; 2],
 }
 #[derive(Clone, Debug, PartialEq)]
 struct Level {
     model: Menu,
+    fixed_checks: Vec<bool>,
     rows: Vec<Row>,
     recipe: MenuRecipe,
     slots: Slots,
@@ -336,6 +340,7 @@ impl LowerToTree for DropdownMenu {
                     recipe: self.recipe,
                     menubar: None,
                 },
+                None,
             )
         });
         if result.is_err() {
@@ -359,6 +364,7 @@ impl Build<'_> {
         entries: &mut [MenuEntry],
         width: MenuWidth,
         end: bool,
+        name: Option<&str>,
     ) -> Result<(), ClassParseError> {
         let style = self.style.recipe;
         let panel = self
@@ -401,15 +407,17 @@ impl Build<'_> {
             }
             overlay::bind_route(self.tree, panel, root, input::handle);
         }
-        self.tree.set_presentation(
-            panel,
-            ElementAttributes(vec![
-                ("role", "menu".into()),
-                ("data-slot", slot.into()),
-                ("tabindex", "-1".into()),
-                ("dir", if self.rtl { "rtl" } else { "ltr" }.into()),
-            ]),
-        );
+        let mut attributes = vec![
+            ("role", "menu".into()),
+            ("data-slot", slot.into()),
+            ("tabindex", "-1".into()),
+            ("dir", if self.rtl { "rtl" } else { "ltr" }.into()),
+        ];
+        if let Some(name) = name {
+            attributes.push(("aria-label", name.into()));
+        }
+        self.tree
+            .set_presentation(panel, ElementAttributes(attributes));
         self.tree.set_presentation(
             panel,
             ViewGeometry {
@@ -429,6 +437,7 @@ impl Build<'_> {
         };
         let mut rows = Vec::new();
         let mut items = Vec::new();
+        let mut fixed_checks = Vec::new();
         let mut outputs = vec![trigger];
         let mut height = 2 * style.padding;
         for entry in entries {
@@ -475,11 +484,13 @@ impl Build<'_> {
                     outputs.extend(row.mark);
                     rows.push(row);
                     items.push(entry.item.clone());
+                    fixed_checks.push(entry.fixed_check && entry.item.kind.checked().is_some());
                     height += row_height;
                 }
             }
         }
-        let model = Menu::new(items, self.rtl);
+        let mut model = Menu::new(items, self.rtl);
+        model.normalize_radios(&fixed_checks);
         let spec = AnchorSpec {
             placement: None,
             nested,
@@ -505,6 +516,7 @@ impl Build<'_> {
             root,
             Level {
                 model,
+                fixed_checks,
                 rows,
                 recipe: style,
                 slots,
@@ -648,7 +660,14 @@ impl Build<'_> {
             )
             .size(style.icon_size)
             .lower_to_tree(self.tree, control, self.registry)?;
-            self.lower(child, control, &mut entry.children, entry.width, false)?;
+            self.lower(
+                child,
+                control,
+                &mut entry.children,
+                entry.width,
+                false,
+                menubar.map(|_| entry.item.label.as_str()),
+            )?;
         }
         let action = entry.action.clone().and_then(|f| {
             self.tree.register_node_action(control, move |ctx| {
@@ -670,7 +689,6 @@ impl Build<'_> {
             child: branch,
             danger: entry.danger,
             inset: entry.inset,
-            fixed_check: entry.fixed_check && checkable,
             action,
             change,
         })

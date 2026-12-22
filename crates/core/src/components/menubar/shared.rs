@@ -230,7 +230,7 @@ fn lower_panel(
     tree.set_binding(root, Owner(group));
     panel
         .content
-        .lower_in_bar(tree, registry, root, control, style)?;
+        .lower_in_bar(tree, registry, root, control, style, &panel.label)?;
     Ok(Trigger {
         root,
         control,
@@ -403,7 +403,7 @@ pub(in crate::components) fn switch_from_panel(
         root,
         group,
         index,
-        Destination::Menu(InitialFocus::First),
+        Destination::Menu(InitialFocus::Panel),
         viewport,
     )
 }
@@ -492,8 +492,11 @@ mod tests {
         assert_eq!(route(tree, panel, Input::Key("ArrowDown")), share);
         assert_eq!(route(tree, share, Input::Key("ArrowRight")), email);
         assert_eq!(overlay::layers(tree, FRAME).len(), 2);
-        assert_eq!(route(tree, email, Input::Key("ArrowLeft")), undo);
+        assert_eq!(route(tree, email, Input::Key("ArrowLeft")), share);
         assert_eq!(overlay::layers(tree, FRAME).len(), 1);
+        let panel = route(tree, share, Input::Key("ArrowLeft"));
+        assert_eq!(attribute(tree, panel, "role"), Some("menu"));
+        assert_eq!(route(tree, panel, Input::Key("ArrowDown")), undo);
         assert_eq!(route(tree, undo, Input::Key("Tab")), edit);
         assert!(overlay::layers(tree, FRAME).is_empty());
         assert_eq!(attribute(tree, edit, "tabindex"), Some("0"));
@@ -519,7 +522,9 @@ mod tests {
         assert_eq!(route(tree, edit, Input::Key("Home")), file);
         let empty = route(tree, file, Input::Key("ArrowDown"));
         assert_eq!(attribute(tree, empty, "role"), Some("menu"));
-        assert_eq!(route(tree, empty, Input::Key("ArrowLeft")), undo);
+        let panel = route(tree, empty, Input::Key("ArrowLeft"));
+        assert_eq!(attribute(tree, panel, "role"), Some("menu"));
+        assert_eq!(route(tree, panel, Input::Key("ArrowDown")), undo);
         assert_eq!(route(tree, undo, Input::Key("Escape")), edit);
         assert!(overlay::layers(tree, FRAME).is_empty());
 
@@ -533,6 +538,92 @@ mod tests {
         assert_eq!(attribute(tree, file, "tabindex"), Some("-1"));
         assert_eq!(attribute(tree, file, "aria-disabled"), Some("true"));
         assert_eq!(overlay::route(tree, file, Input::Activate, FRAME), None);
+    }
+
+    #[test]
+    fn menubar_names_each_popup_after_its_own_trigger() {
+        let mut app = Mikui::new().child(
+            Menubar::new("Commands").dropdown(
+                MenubarPanel::new("File").entries([MenuEntry::new("Share")
+                    .submenu([MenuEntry::new("Export").submenu([MenuEntry::new("Image")])])]),
+            ),
+        );
+        let tree = app.tree_mut();
+        let file = by_label(tree, "File");
+        let share = route(tree, file, Input::Key("ArrowDown"));
+        let export = route(tree, share, Input::Key("ArrowRight"));
+        route(tree, export, Input::Key("ArrowRight"));
+
+        let names = overlay::layers(tree, FRAME)
+            .iter()
+            .map(|layer| {
+                assert_eq!(attribute(tree, layer.panel, "role"), Some("menu"));
+                let name = attribute(tree, layer.panel, "aria-label");
+                assert_eq!(name, attribute(tree, layer.trigger, "aria-label"));
+                name.unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["File", "Share", "Export"]);
+    }
+
+    #[test]
+    fn menubar_keeps_fixed_radio_selection_and_only_reports_actual_changes() {
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let report = |item| {
+            let changes = Rc::clone(&changes);
+            move |value| changes.borrow_mut().push((item, value))
+        };
+        let mut app = Mikui::new().child(
+            Menubar::new("Commands").dropdown(
+                MenubarPanel::new("View").entries([
+                    MenuEntry::new("Initially checked").radio("locked", true),
+                    MenuEntry::new("Fixed")
+                        .radio("locked", true)
+                        .fixed_check()
+                        .on_checked_change(report("fixed")),
+                    MenuEntry::new("Blocked peer")
+                        .radio("locked", false)
+                        .on_checked_change(report("blocked")),
+                    MenuEntry::separator(),
+                    MenuEntry::new("Fixed unchecked")
+                        .radio("editable", false)
+                        .fixed_check(),
+                    MenuEntry::new("Initial option").radio("editable", true),
+                    MenuEntry::new("Editable peer")
+                        .radio("editable", false)
+                        .on_checked_change(report("editable")),
+                ]),
+            ),
+        );
+        let tree = app.tree_mut();
+        let view = by_label(tree, "View");
+        route(tree, view, Input::Activate);
+        let fixed = by_label(tree, "Fixed");
+        let blocked = by_label(tree, "Blocked peer");
+        assert_eq!(
+            attribute(tree, by_label(tree, "Initially checked"), "aria-checked"),
+            Some("false")
+        );
+        assert_eq!(route(tree, blocked, Input::Activate), blocked);
+        assert_eq!(route(tree, blocked, Input::Key("Enter")), blocked);
+        assert_eq!(route(tree, fixed, Input::Activate), fixed);
+        assert_eq!(attribute(tree, fixed, "aria-checked"), Some("true"));
+        assert_eq!(attribute(tree, blocked, "aria-checked"), Some("false"));
+        assert!(changes.borrow().is_empty());
+
+        let editable = by_label(tree, "Editable peer");
+        assert_eq!(route(tree, editable, Input::Activate), editable);
+        assert_eq!(route(tree, editable, Input::Key(" ")), editable);
+        assert_eq!(attribute(tree, editable, "aria-checked"), Some("true"));
+        assert_eq!(
+            attribute(tree, by_label(tree, "Initial option"), "aria-checked"),
+            Some("false")
+        );
+        assert_eq!(
+            attribute(tree, by_label(tree, "Fixed unchecked"), "aria-checked"),
+            Some("false")
+        );
+        assert_eq!(*changes.borrow(), [("editable", true)]);
     }
 
     #[test]

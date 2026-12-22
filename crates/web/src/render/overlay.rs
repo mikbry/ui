@@ -105,6 +105,7 @@ fn overlay_style(document: &Document) -> Result<Element, JsValue> {
         "background:var(--popover,var(--card,var(--background,Canvas)));color:var(--popover-foreground,var(--card-foreground,var(--foreground,CanvasText)));",
         "overflow:auto;overscroll-behavior:contain;",
         "}",
+        ":where(dialog[data-mikui-fixed-popup]){z-index:1}",
         ":where(dialog[data-mikui-floating-view])::backdrop{",
         "background:rgb(0 0 0 / var(--mikui-overlay-backdrop,0));",
         "}",
@@ -145,7 +146,11 @@ fn visible_anchor(element: &Element, frame: Bounds) -> Option<Bounds> {
     let mut current = element.clone();
     // A native top-layer panel escapes its DOM ancestors' overflow, but
     // its descendants are still clipped by any scrollports inside it.
-    while right > left && bottom > top && !current.matches(":popover-open, :modal").ok()? {
+    while right > left
+        && bottom > top
+        && !current.matches(":popover-open").unwrap_or(false)
+        && !current.matches(":modal").unwrap_or(false)
+    {
         let parent = current.parent_element().or_else(|| {
             current
                 .get_root_node()
@@ -490,6 +495,14 @@ impl Panel {
         if modal {
             self.element.show_modal()
         } else {
+            // Older browsers can still position non-modal dialogs. Set open
+            // directly so the host retains the same explicit focus policy.
+            if !js_sys::Reflect::get(self.element.as_ref(), &"showPopover".into())
+                .is_ok_and(|method| method.is_function())
+            {
+                self.element.set_attribute("data-mikui-fixed-popup", "")?;
+                return self.element.set_attribute("open", "");
+            }
             self.element.set_attribute("popover", "manual")?;
             // A dialog shown as a popover still runs native autofocus.
             // Timed panels must leave the current focus alone on opening.
@@ -510,9 +523,12 @@ impl Panel {
             hover.over_panel.set(false);
         }
         super::set_hidden_display(self.element.as_ref(), true)?;
-        if self.element.open() {
+        if self.element.has_attribute("data-mikui-fixed-popup") {
+            self.element.remove_attribute("open")?;
+            self.element.remove_attribute("data-mikui-fixed-popup")?;
+        } else if self.element.open() {
             self.element.close();
-        } else if self.element.matches(":popover-open")? {
+        } else if self.element.matches(":popover-open").unwrap_or(false) {
             self.element.hide_popover()?;
         }
         self.element.style().remove_property("translate")?;
@@ -636,6 +652,27 @@ impl Mount {
             }),
         )?;
         if !mount.outputs.is_empty() {
+            // A disabled routed element can still be programmatically focusable
+            // (tabindex=-1). Don't let a press steal the current keyboard target.
+            let weak = Rc::downgrade(&mount);
+            listen_for_element(
+                &mount.root,
+                mount.root.as_ref(),
+                "mousedown",
+                true,
+                Closure::<dyn Fn(Event)>::new(move |event: Event| {
+                    let Some(mount) = weak.upgrade() else { return };
+                    if mount
+                        .control(&event)
+                        .and_then(|id| mount.elements.get(&id))
+                        .is_some_and(|el| {
+                            el.get_attribute("aria-disabled").as_deref() == Some("true")
+                        })
+                    {
+                        event.prevent_default();
+                    }
+                }),
+            )?;
             let weak = Rc::downgrade(&mount);
             listen_for_element(
                 &mount.root,

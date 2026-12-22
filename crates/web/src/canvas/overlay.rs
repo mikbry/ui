@@ -726,6 +726,18 @@ impl CanvasApp {
         }
     }
 
+    /// Inert regions (including disabled actions) do not arm a click. A
+    /// release inside a popup should keep its current keyboard destination.
+    pub(super) fn inside_focused_anchor(&self, point: Point) -> bool {
+        let tree = self.core.tree();
+        let Some(focus) = self.focused_node else {
+            return false;
+        };
+        self.overlay.anchored_branch(tree).iter().any(|&layer| {
+            contains_point(layer, point) && overlay::contains(tree, layer.panel, focus)
+        })
+    }
+
     pub(super) fn overlay_modal_open(&self) -> bool {
         self.overlay.modal().is_some()
     }

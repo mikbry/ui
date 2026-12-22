@@ -109,6 +109,43 @@ fn keydown(element: &HtmlElement, key: &str, repeat: bool) -> KeyboardEvent {
 }
 
 #[wasm_bindgen_test]
+fn fixed_popup_preserves_focus_and_dismissal_without_the_popover_api() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(DropdownMenu::new(Button::new("Options")).entries([MenuEntry::new("Save")]))
+        .mount()
+        .unwrap();
+    let trigger = element(&mount, TRIGGER);
+    let menu = element(&mount, MENU);
+    // Shadow the platform method on this one instance only.
+    assert!(js_sys::Reflect::set(
+        menu.as_ref(),
+        &"showPopover".into(),
+        &wasm_bindgen::JsValue::UNDEFINED
+    )
+    .unwrap());
+    for _ in 0..2 {
+        trigger.click();
+        assert!(menu.has_attribute("open"));
+        assert!(!menu.has_attribute("popover"));
+        assert!(menu.get_bounding_client_rect().height() > 0.);
+        let item = element(&mount, ITEM);
+        assert_eq!(
+            document().active_element().unwrap(),
+            Element::from(item.clone())
+        );
+        keydown(&item, "Escape", false);
+        assert!(!menu.has_attribute("open"));
+        assert_eq!(
+            document().active_element().unwrap(),
+            Element::from(trigger.clone())
+        );
+    }
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn held_activation_does_not_open_or_toggle_menu_again() {
     let (host, app) = host_app();
     let mount = app

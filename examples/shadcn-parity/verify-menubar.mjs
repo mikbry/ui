@@ -117,6 +117,14 @@ async function verify(cdp, host, language) {
   const checked = (name, expected) =>
     until(snapshot => findItem(snapshot, name)?.checked === expected, `${name} checked = ${expected}`);
 
+  async function assertMenuNames(expected) {
+    if (host !== 'dom') return;
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    const names = nodes.filter(node => !node.ignored && node.role?.value === 'menu')
+      .map(node => node.name?.value ?? '');
+    assert.deepEqual(names.sort(), [...expected].sort(), context + ' accessible popup names');
+  }
+
   async function key(value) {
     for (const type of ['keyDown', 'keyUp']) {
       await cdp.send('Input.dispatchKeyEvent', {
@@ -198,13 +206,17 @@ async function verify(cdp, host, language) {
     await focusedItem('Undo');
     await key('ArrowRight');
     await until(state => findTrigger(state, 'demo', 'View')?.expanded, 'Right switches open menu');
-    await depth(1);
+    const switched = await depth(1);
+    assert.ok(level(switched).every(row => !row.focused), context + ' keyboard switches to panel');
+    await key('ArrowDown');
+    await focusedItem('Bookmarks Bar');
     await escape();
     await focusedTrigger('demo', 'View');
     await key('Tab');
     await focusedTrigger('checkbox', 'View');
 
     snapshot = await open('demo', 'File');
+    await assertMenuNames(['File']);
     assert.deepEqual(names(snapshot), ['New Tab', 'New Window', 'New Incognito Window', 'Share', 'Print...']);
     assert.equal((await item('New Incognito Window')).disabled, true, context + ' disabled action');
     assert.ok(Math.abs(snapshot.layers[0].width - 144) <= 1, context + ' File menu fits its trigger minimum');
@@ -218,6 +230,12 @@ async function verify(cdp, host, language) {
     context + ' menu actions do not overlap');
     await point(await item('New Incognito Window'));
     await depth(1);
+    await key('ArrowDown');
+    await focusedItem('New Tab');
+    await key('Tab');
+    await depth(0);
+    await focusedTrigger('checkbox', 'View');
+    await open('demo', 'File');
     snapshot = await switchTo('demo', 'Edit');
     assert.deepEqual(names(snapshot), ['Undo', 'Redo', 'Find', 'Cut', 'Copy', 'Paste']);
     await point(await item('Find'), false);
@@ -281,6 +299,13 @@ async function verify(cdp, host, language) {
     await key('ArrowRight');
     snapshot = await depth(2);
     assert.deepEqual(names(snapshot, 1), ['Email link', 'Messages', 'Notes']);
+    await assertMenuNames(['File', 'Share']);
+    await focusedItem('Email link', 1);
+    await key('ArrowLeft');
+    await depth(1);
+    await focusedItem('Share');
+    await key('ArrowRight');
+    await depth(2);
     await point(await item('Notes', 1));
     await depth(0);
     await open('submenu', 'Edit');

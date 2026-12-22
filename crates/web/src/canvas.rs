@@ -2215,7 +2215,9 @@ impl CanvasApp {
             });
         let focus_target =
             text_field_release_focus_target(gesture_node.or(drag_node), editor.or(pressed_node));
-        if focus_target.is_none() && self.overlay_modal_open() {
+        if focus_target.is_none()
+            && (self.overlay_modal_open() || self.inside_focused_anchor(cursor))
+        {
             self.rebuild_and_render();
             return None;
         }

@@ -63,7 +63,9 @@ fn sync_check(tree: &mut AppTree, root: NodeId, key: &str, value: bool) {
     let Some(mut level) = tree.binding::<Level>(root).cloned() else {
         return;
     };
-    level.model.sync_check(key, value);
+    level
+        .model
+        .sync_check_with_policy(key, value, &level.fixed_checks);
     for child in level.rows.iter().filter_map(|row| row.child) {
         sync_check(tree, child, key, value);
     }
@@ -135,6 +137,11 @@ pub(super) fn handle(
         if let Input::Key(key @ ("ArrowLeft" | "ArrowRight")) = event {
             let backwards = (key == "ArrowLeft") != level.model.rtl;
             let opens_submenu = index.is_some_and(|i| level.rows[i].child.is_some());
+            // Back leaves a nested popup on its parent action. Only a
+            // top-level Back moves to the previous trigger.
+            if backwards && root != level.top {
+                return overlay::dismiss(tree, false);
+            }
             if backwards || !opens_submenu {
                 if let Some(focus) =
                     crate::components::menubar::switch_from_panel(tree, level.top, key, viewport)
@@ -158,16 +165,16 @@ pub(super) fn handle(
         }
     }
     let index = index?;
-    let outcome = match event {
-        Input::Hover => level.model.point(index)?,
-        Input::Activate | Input::Key("Enter" | " ") => level
-            .model
-            .select_with_checks(index, !level.rows[index].fixed_check)?,
+    let (outcome, checked_change) = match event {
+        Input::Hover => (level.model.point(index)?, None),
+        Input::Activate | Input::Key("Enter" | " ") => {
+            level.model.select_with_checks(index, &level.fixed_checks)?
+        }
         Input::Key(key) => {
             if level.model.current != Some(index) {
                 level.model.point(index)?;
             }
-            level.model.key(key)?
+            (level.model.key(key)?, None)
         }
     };
     let current = level.model.current?;
@@ -204,14 +211,10 @@ pub(super) fn handle(
         Outcome::Focus => Some(row.control),
         Outcome::Open => open(tree, row.child?, initial, viewport),
         Outcome::Select { close } => {
-            if let Kind::Checkbox {
-                key: Some(key),
-                checked,
-            } = &kind
-            {
-                sync_check(tree, top, key, *checked);
-            }
-            if let Some(value) = kind.checked().filter(|_| !row.fixed_check) {
+            if let Some(value) = checked_change {
+                if let Kind::Checkbox { key: Some(key), .. } = &kind {
+                    sync_check(tree, top, key, value);
+                }
                 actions.extend(row.change[usize::from(value)]);
             }
             actions.extend(row.action);

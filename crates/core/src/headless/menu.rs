@@ -1,5 +1,7 @@
 //! Selection and navigation for a single level of an action menu.
 //! A branch delegates to another level. Only actions normally dismiss the chain.
+
+use std::collections::HashMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Action,
@@ -46,6 +48,10 @@ pub enum Outcome {
     Dismiss,
 }
 
+fn is_fixed(fixed: &[bool], index: usize) -> bool {
+    fixed.get(index).copied().unwrap_or(false)
+}
+
 impl Menu {
     pub fn new(items: Vec<Item>, rtl: bool) -> Self {
         let current = items.iter().position(|i| !i.disabled);
@@ -55,6 +61,29 @@ impl Menu {
             rtl,
         }
     }
+    /// Start each radio group with at most one checked value. A fixed checked
+    /// row takes precedence over mutable rows, then source order breaks ties.
+    pub(crate) fn normalize_radios(&mut self, fixed: &[bool]) {
+        let mut selected = HashMap::new();
+        for (index, item) in self.items.iter().enumerate() {
+            if let Kind::Radio {
+                group,
+                checked: true,
+            } = &item.kind
+            {
+                let selected = selected.entry(group.clone()).or_insert(index);
+                if is_fixed(fixed, index) && !is_fixed(fixed, *selected) {
+                    *selected = index;
+                }
+            }
+        }
+        for (index, item) in self.items.iter_mut().enumerate() {
+            if let Kind::Radio { group, checked } = &mut item.kind {
+                *checked = selected.get(group) == Some(&index);
+            }
+        }
+    }
+
     pub fn edge(&mut self, last: bool) {
         self.current = if last {
             self.items.iter().rposition(|i| !i.disabled)
@@ -75,29 +104,52 @@ impl Menu {
         })
     }
     pub fn select(&mut self, index: usize) -> Option<Outcome> {
-        self.select_with_checks(index, true)
+        self.select_with_checks(index, &[])
+            .map(|(outcome, _)| outcome)
     }
-    pub(crate) fn select_with_checks(&mut self, index: usize, update: bool) -> Option<Outcome> {
-        self.point(index)?;
-        let item = &mut self.items[index];
-        let close = item.close_on_click;
-        match &mut item.kind {
-            Kind::Branch => return Some(Outcome::Open),
-            _ if !update => {}
-            Kind::Action => {}
+
+    /// Apply checked-state policy and report the activated row's actual change.
+    pub(crate) fn select_with_checks(
+        &mut self,
+        index: usize,
+        fixed: &[bool],
+    ) -> Option<(Outcome, Option<bool>)> {
+        if self.point(index)? == Outcome::Open {
+            return Some((Outcome::Open, None));
+        }
+        let item = &self.items[index];
+        let outcome = Outcome::Select {
+            close: item.close_on_click,
+        };
+        let before = item.kind.checked();
+        if is_fixed(fixed, index) {
+            return Some((outcome, None));
+        }
+        match &mut self.items[index].kind {
             Kind::Checkbox { checked, .. } => *checked = !*checked,
             Kind::Radio { group, .. } => {
                 let group = group.clone();
-                for (i, item) in self.items.iter_mut().enumerate() {
-                    if let Kind::Radio { group: g, checked } = &mut item.kind {
-                        if *g == group {
-                            *checked = i == index;
+                let fixed_selection = self.items.iter().enumerate().any(|(i, item)| {
+                    is_fixed(fixed, i)
+                        && matches!(&item.kind, Kind::Radio { group: g, checked: true } if *g == group)
+                });
+                if !fixed_selection {
+                    for (i, item) in self.items.iter_mut().enumerate() {
+                        if let Kind::Radio { group: g, checked } = &mut item.kind {
+                            if *g == group {
+                                *checked = i == index;
+                            }
                         }
                     }
                 }
             }
+            _ => {}
         }
-        Some(Outcome::Select { close })
+        let changed = self.items[index]
+            .kind
+            .checked()
+            .filter(|&value| Some(value) != before);
+        Some((outcome, changed))
     }
     /// Start roving focus after a pointer-opened menu has focused its panel.
     pub(crate) fn focus_from_panel(&mut self, key: &str) -> Option<usize> {
@@ -152,13 +204,17 @@ impl Menu {
         Some(Outcome::Focus)
     }
     pub fn sync_check(&mut self, name: &str, value: bool) {
-        for item in &mut self.items {
+        self.sync_check_with_policy(name, value, &[]);
+    }
+
+    pub(crate) fn sync_check_with_policy(&mut self, name: &str, value: bool, fixed: &[bool]) {
+        for (index, item) in self.items.iter_mut().enumerate() {
             if let Kind::Checkbox {
                 key: Some(key),
                 checked,
             } = &mut item.kind
             {
-                if key == name {
+                if key == name && !is_fixed(fixed, index) {
                     *checked = value;
                 }
             }
