@@ -351,8 +351,19 @@ async function verify(cdp, host, language) {
   assert.deepEqual(names(nested, 1), locale.shared, context + ' localized submenu');
   assert.ok(nested.layers.every(panel => panel.x >= -1 && panel.x + panel.width <= 321),
     context + ' nested panels fit 320px');
+  if (host === 'fixed') {
+    // An outside press also closes the popup. Record the actual click target
+    // and verify the focus restoration that follows a command selection.
+    await read(`document.addEventListener('click', event => {
+      window.clickedAction = event.target.closest('[role=menuitem]')?.getAttribute('aria-label');
+    }, {capture: true, once: true})`);
+  }
   await point(await item(locale.shared[0], 1));
   await depth(0);
+  if (host === 'fixed') {
+    assert.equal(await read('window.clickedAction'), locale.shared[0]);
+    await focusedTrigger('rtl', file);
+  }
   await open('rtl', profiles);
   await checked('Benoit', true);
   await point(await item('Andy'));

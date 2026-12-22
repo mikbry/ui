@@ -150,8 +150,13 @@ mod tests {
         app.handle_resize((80, 24));
         let trigger = app.selectables[0].id();
         app.activate_selected();
-        let labels = app
-            .selectables
+        // The navigation layout starts at the panel's children. Also walk
+        // the named container itself, as a child in a popup projection.
+        let tree = app.core.tree();
+        let panel = overlay::navigation_panel(tree).unwrap();
+        let mut controls = Vec::new();
+        crate::components::popover_rows(tree, panel, 80, &mut controls);
+        let labels = controls
             .iter()
             .filter_map(|row| match row {
                 crate::components::Selectable::Button(button) => Some(button.label.as_str()),
