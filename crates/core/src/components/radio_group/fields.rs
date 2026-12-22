@@ -2,7 +2,9 @@
 use super::{HeadlessRadioGroup as Model, RadioGroup};
 use crate::components::{
     view::set_visible,
-    view_input::{InlineElement, PreservePointerFocus, ViewEvent, ViewInput, ViewResponse},
+    view_input::{
+        InlineElement, Passive, PreservePointerFocus, ViewEvent, ViewInput, ViewResponse,
+    },
     Component, LowerToTree, LoweringRegistry,
 };
 use mikui_runtime::{
@@ -354,14 +356,13 @@ impl LowerToTree for RadioFields {
             .collect();
         let focus = group.project(tree);
         if !interactive.is_empty() {
-            let controls = group.parts.iter().map(|p| p.control).collect();
             tree.set_binding(root, ViewResponse::default());
             tree.set_binding(root, Binding(Rc::new(RefCell::new(group))));
             tree.set_binding(
                 root,
                 ViewInput {
+                    controls: interactive.clone(),
                     interactive,
-                    controls,
                     focus,
                     outputs,
                     interval: None,
@@ -418,6 +419,7 @@ impl Group {
             if semantics.disabled {
                 tree.set_presentation(p.control, style::disabled());
                 tree.set_presentation(p.control, PreservePointerFocus);
+                tree.set_presentation(p.control, Passive);
             }
             if self.cards {
                 tree.set_presentation(p.control, style::card(checked));

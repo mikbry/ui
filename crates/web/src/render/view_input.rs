@@ -21,6 +21,8 @@ struct Projection {
     outputs: Rc<Vec<Output>>,
     root: Element,
     start: Cell<Option<(i32, i32, i32)>>,
+    notifying: Cell<bool>,
+    notifications: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>,
 }
 
 impl Projection {
@@ -53,15 +55,22 @@ impl Projection {
         let changed =
             ViewInput::dispatch(&mut self.owner.borrow_mut(), self.id, action, width as f32);
         if changed {
-            self.schedule_tick(&self.owner.borrow());
-            if let Err(err) = self.sync(&self.owner.borrow()) {
-                web_sys::console::error_1(&err);
-            }
+            // Focusing a projected control can synchronously dispatch another
+            // change. Save each notification before touching the DOM, then
+            // drain in selection order after the outer focus call returns.
             let response = self
                 .owner
                 .borrow()
                 .binding::<ViewResponse>(self.id)
                 .cloned();
+            let outer = !self.notifying.replace(true);
+            if let Some(notify) = response.as_ref().and_then(ViewResponse::take_notification) {
+                self.notifications.borrow_mut().push_back(notify);
+            }
+            self.schedule_tick(&self.owner.borrow());
+            if let Err(err) = self.sync(&self.owner.borrow()) {
+                web_sys::console::error_1(&err);
+            }
             if response
                 .as_ref()
                 .is_some_and(ViewResponse::take_overlay_change)
@@ -92,8 +101,14 @@ impl Projection {
                     }
                 }
             }
-            if let Some(notify) = response.as_ref().and_then(ViewResponse::take_notification) {
-                notify();
+            if outer {
+                loop {
+                    let Some(notify) = self.notifications.borrow_mut().pop_front() else {
+                        break;
+                    };
+                    notify();
+                }
+                self.notifying.set(false);
             }
         }
         changed
@@ -221,6 +236,22 @@ pub(super) fn wire(
     owner: &Rc<RefCell<AppTree>>,
     id: NodeId,
 ) -> Result<(), JsValue> {
+    // An unavailable member of a roving group must not displace its
+    // current keyboard focus on the browser's default mouse press.
+    if tree
+        .presentation::<mikui_core::components::view_input::PreservePointerFocus>(id)
+        .is_some()
+    {
+        let target = root.clone();
+        let down = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
+            if event.button() == 0
+                && target.get_attribute("aria-disabled").as_deref() == Some("true")
+            {
+                event.prevent_default();
+            }
+        });
+        listen_for_element(root, root, "mousedown", false, down)?;
+    }
     let Some(input) = tree.binding::<ViewInput>(id) else {
         return super::live_view::wire(root, tree, owner, id, None);
     };
@@ -264,6 +295,8 @@ pub(super) fn wire(
         id,
         outputs,
         start: Cell::new(None),
+        notifying: Cell::new(false),
+        notifications: RefCell::default(),
     });
     // A view can request a one-shot update as part of lowering.
     p.schedule_tick(tree);
@@ -292,22 +325,6 @@ pub(super) fn wire(
     let drag = input.drag_surface.map(find).transpose()?;
     for &control in &input.controls {
         let element = find(control)?;
-        // An unavailable member of a roving group must not displace its
-        // current keyboard focus on the browser's default mouse press.
-        if tree
-            .presentation::<mikui_core::components::view_input::PreservePointerFocus>(control)
-            .is_some()
-        {
-            let target = element.clone();
-            let down = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
-                if event.button() == 0
-                    && target.get_attribute("aria-disabled").as_deref() == Some("true")
-                {
-                    event.prevent_default();
-                }
-            });
-            listen_for_element(root, &element, "mousedown", false, down)?;
-        }
         let drags = drag
             .as_ref()
             .is_some_and(|track| track.contains(Some(&element)));
