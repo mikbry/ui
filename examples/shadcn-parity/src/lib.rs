@@ -134,6 +134,8 @@ mod viewer_separator;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_sheet;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_sidebar;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually
@@ -1422,6 +1424,8 @@ mod web {
                 super::viewer_resizable::mount_splits()?;
             } else if id == "sheet" {
                 super::viewer_sheet::mount_sheets()?;
+            } else if id == "sidebar" {
+                super::viewer_sidebar::mount_sidebar()?;
             } else if id == "breadcrumb" {
                 super::viewer_breadcrumb::mount_menus()?;
             }

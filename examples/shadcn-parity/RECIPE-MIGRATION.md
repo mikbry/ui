@@ -197,3 +197,9 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 - Open state, sides, extent and dismissal stay in `crates/core/src/headless/sheet.rs`, with the DOM projection in `crates/web/src/sheet.rs`.
 - The [four scenes](src/viewer_sheet.rs) author plain views and hand them to `WebSheet`. The footer button calls its public `close`. They add no recipe and no branded method.
 - A responsive Sheet recipe with header, title, description and footer parts, a browser canvas mount, an optional corner button and a close part are open library work.
+
+## Sidebar
+
+- Mode and open state stay in `crates/core/src/headless/sidebar.rs`, with the DOM projection in `crates/web/src/sidebar.rs`.
+- The [scene](src/viewer_sidebar.rs) composes Button, Collapsible, Dropdown Menu and Avatar and hands them to `WebSidebar`. It adds no recipe and no branded method.
+- Sidebar parts, an icon rail, an entry selection callback and a browser canvas mount are open library work.

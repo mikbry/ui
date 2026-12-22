@@ -751,3 +751,15 @@ test('Sheet shows the shared model, DOM host and missing canvas host', () => {
     assert.ok(sources[ref.Component].path.endsWith('/ui/sheet.tsx'));
   }
 });
+
+test('Sidebar shows the shared model, DOM host, icons and missing canvas host', () => {
+  assert.deepEqual(readJson('./viewer-sidebar-rows.json').map(({id}) => id), ['demo']);
+  const {sources, examples} = collectSources();
+  const {rust, ref} = examples['sidebar/demo'];
+  assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/sidebar.rs');
+  assert.match(sources[rust['DOM mount']].code, /WebSidebar::new/);
+  assert.match(sources[rust.Icons].code, /PANEL_LEFT/);
+  assert.match(sources[rust['Missing WebGPU host']].code, /no Sidebar mount/);
+  assert.ok(sources[ref.Example].path.endsWith('/examples/sidebar-demo.tsx'));
+  assert.ok(sources[ref.Component].path.endsWith('/ui/sidebar.tsx'));
+});

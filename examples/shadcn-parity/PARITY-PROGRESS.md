@@ -155,6 +155,15 @@ All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each 
 - Typed values stay while a Sheet is closed. The pinned reference remounts its fields and starts over.
 - #1243 covers dialog focus return and #1244 a fixed popup inside a Sheet. Focus returned to each trigger here, and no pinned Sheet example holds a popup, so neither was reproduced.
 
+### Sidebar
+
+The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the authored navigation to the shared `WebSidebar`. [Chrome checks](verify-sidebar.mjs) cover the trigger, the Ctrl+B shortcut, a section by click and Enter, the team menu with Escape, the narrow modal with focus return, 320 and 840 px and both themes.
+
+- **WebGPU is missing.** The browser canvas host has no Sidebar mount. That pane reports the gap.
+- There are no public Sidebar header, footer, group, menu button, sub menu or action parts. Items are plain ghost Buttons on one line: no team plan or user email subtitle, trailing chevrons, sub menu guide line, footer pinned to the bottom, hover-only actions or link semantics.
+- Collapsing hides the panel. Upstream collapses to an icon rail with tooltips and has a draggable rail. No tooltip is shown here, so #1246 was not reproduced.
+- Choosing a team does not change the switcher label, because menu entries report no selection. #1243 was therefore not exercised.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

@@ -458,3 +458,10 @@ The five rows use the Base Nova Separator recipe with the pinned examples.
 The four rows use the Base registry wrapper with the Nova classes expanded
 and the pinned examples. The close icon placeholder resolves to Lucide.
 [Sheet docs](https://ui.shadcn.com/docs/components/base/sheet)
+
+## Sidebar
+
+The row uses the Base registry wrapper with the Nova classes expanded and the
+pinned block. The trigger icon placeholder resolves to Lucide, the avatar uses
+the local copy, and the existing mobile hook keeps the upstream breakpoint.
+[Sidebar docs](https://ui.shadcn.com/docs/components/base/sidebar)

@@ -73,6 +73,7 @@ fn content(id: &str) -> View {
         "select" => return super::viewer_select::examples(),
         "separator" => return super::viewer_separator::examples(),
         "sheet" => return super::viewer_sheet::examples(),
+        "sidebar" => return super::viewer_sidebar::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
