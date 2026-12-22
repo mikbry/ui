@@ -24,16 +24,19 @@ What exists today:
   Radix; its reference page mounts only Checkbox with Radix, the rest mostly as
   static markup. It writes `mikui-parity-result/1`
   (`examples/shadcn-parity/compare-lib.mjs`).
-- No Base UI reference is on main. The open pull request
-  [#1280](https://github.com/mikbry/ui/pull/1280) adds a second set of
-  references: shadcn/ui at another revision, mostly in its Base Nova style,
-  which uses Base UI 1.6.0.
+- The component viewer ([#1280](https://github.com/mikbry/ui/pull/1280)) uses
+  a second set of references: shadcn/ui at revision
+  `b37b8de86abf8da35698ac8a0249118959330ed6`, mostly in its Base Nova style and
+  partly in Base Rhea, built on Base UI 1.6.0. A `pass` there means that a
+  preview mounted. No reference uses the parts of Base UI directly, without
+  shadcn/ui around them.
 - A report carries its source, build and tooling identity and is `current`,
   `stale` or `unknown` (`evidenceStatus`). That check covers source, served
   files and tooling. The browser version is recorded in `reference.browser` but
   not compared; operating system and graphics adapter are not recorded.
-- The source digest misses `examples/showcase-common/src/progress.rs`, which
-  the fixture compiles.
+- The source digest covers `crates/`, the fixture and the workspace build
+  files. It misses `examples/showcase-common`, which the fixture's browser
+  build compiles.
 - The [register of deferred acceptances](../acceptance-register.md) found that
   entries meeting level 2, keyboard and state tests, still differed from
   shadcn/ui: a tested component is not a matching one. It also records that ADR
@@ -165,7 +168,7 @@ A result is current while everything it recorded and depends on is unchanged.
   same content, or a commit that changes only documents outside the digested
   directories, does not make it stale. The digest must cover all crates, the
   fixture, every file the build compiles and the workspace build files; today's
-  misses the file named in the Context. A narrower set may be used only if a
+  misses the crate named in the Context. A narrower set may be used only if a
   tool computes it from the dependency graph; it is never chosen by hand.
 - **Reference:** a changed pin, served file or adaptation makes the results
   against it stale.
@@ -205,10 +208,11 @@ make different claims.
   reference. They are shown as not applicable, not as reached.
 - (proposed) Levels are cumulative in the summary: it names the highest level
   reached with every lower applicable level also met, and always names the
-  implementation and, from level 3 up, the `shadcn-ui` pin. Levels 3 and 4
-  combine only when both were reached against that same pin. The status of each
-  level stays visible. This settles the question the acceptance register left
-  open.
+  implementation. When it credits Kit's level 3 or 4 it also names the
+  `shadcn-ui` pin, and the two combine only when both were reached against that
+  same pin. A summary for Basic names no `shadcn-ui` pin, at level 5 either.
+  The status of each level stays visible. This settles the question the
+  acceptance register left open.
 - Kit's levels are measured with no adapter installed. A run with an adapter is
   labelled with its stack and enters no shadcn/ui count.
 - Automated semantics, visual inspection and a real screen-reader run are three
@@ -243,13 +247,19 @@ make different claims.
   are recomputed from the rows, because the report's `summary` counts missing
   rows as measured. An `unverified` entry is not measured, unless its reason is
   one of the two valid for not comparable.
-- A `/1` report belongs to `shadcn-ui` at the revision, style and reference
-  font it names, with no adapter. The font matters: the same revision is
-  measured with a normalized Lato and with the reference's own Geist, and these
-  are two pins. A report whose font cannot be identified is credited to
-  neither. Environment fields other than the browser and fonts are unknown.
-  Existing reports are neither rewritten nor converted, and keep the crediting
-  of ADR 0021 for their own pin until a version 2 result covers the same cell.
+- A `/1` report belongs to `shadcn-ui`, with no adapter, and to the one pin
+  that agrees with everything the report recorded about its reference:
+  revision, style, reference font, and the digests of the served reference and
+  font files, in which the adaptations show. The names alone are not enough,
+  because the fixture can change under the same revision. The font matters too:
+  the same revision is measured with a normalized Lato and with the reference's
+  own Geist, and these are two pins. Rows are credited only when the font
+  observed on the reference confirms the one the report declares (for Geist,
+  `font.shadcn.pinFaithful` is true; for Lato, `font.shadcn.normalized`). A
+  report that fits no pin, or more than one, is credited to none.
+  Environment fields other than the browser and fonts are unknown. Existing
+  reports are neither rewritten nor converted, and keep the crediting of ADR
+  0021 for their own pin until a version 2 result covers the same cell.
 - Authored data (the registry) and generated data (results) stay in separate
   files. A generated list with an unknown entry or scenario, or one older than
   its source, fails a check.
@@ -296,8 +306,9 @@ with a style recipe.
 - **Kit-only composition: Card.** `direct` to shadcn/ui and, once Base UI is
   pinned, `no-equivalent` there, as it has no card. Its `base-ui` cells are not
   comparable and listed; its style and bounds count under `shadcn-ui`.
-- **Reference not available: any Basic entry today.** No Base UI reference is
-  pinned on main, so its mapping is `pending`. Its cells are applicable and not
+- **Reference not available: any Basic entry today.** No `base-ui` reference is
+  pinned, and the viewer's shadcn/ui references built on Base UI do not count
+  as one, so its mapping is `pending`. Its cells are applicable and not
   measured, not excluded. The same holds when a pinned reference fails to load:
   runner error, not measured.
 - **Platform fallback: a toolbar with Apple rules.** On a system without the
