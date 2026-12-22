@@ -232,7 +232,9 @@ impl MessageScroller {
                     .icon(ButtonIconPosition::Start, glyph(false))
                     .accessible_name("Open transcript outline")
                     .on_press(|| {});
-                let mut preview = HoverCard::with_trigger(trigger).side(HoverCardSide::Left);
+                let mut preview = HoverCard::with_trigger(trigger)
+                    .side(HoverCardSide::Left)
+                    .open_on_press(true);
                 for (label, jump) in choices {
                     preview = preview.child(
                         View::new().class(recipe::ITEM).child(

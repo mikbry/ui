@@ -345,10 +345,7 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
 /// Returns the requested focus target if this button participates in a transition.
 pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
     if hover_anchor(tree, control) {
-        if dismiss_on_press(tree, control) {
-            dismiss_hover_anchor(tree, control);
-        }
-        return None;
+        return hover::activate(tree, control, viewport);
     }
     if routed(tree, control) {
         return route(tree, control, Input::Activate, viewport);

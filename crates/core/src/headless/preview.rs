@@ -7,6 +7,8 @@ pub(crate) struct Timing {
     open_delay: Duration,
     pub(crate) immediate_focus: bool,
     pub(crate) dismiss_on_press: bool,
+    pub(crate) open_on_press: bool,
+    pinned: bool,
     close_delay: Duration,
     since: Duration,
     active: bool,
@@ -38,6 +40,10 @@ impl Timing {
         focused: bool,
         now: Duration,
     ) -> (bool, Option<Duration>) {
+        if self.pinned && currently_open {
+            return (true, None);
+        }
+        self.pinned = false;
         if self.active != active {
             self.since = now;
             self.active = active;
@@ -63,7 +69,13 @@ impl Timing {
         )
     }
 
+    pub(crate) fn pin(&mut self) {
+        self.pinned = true;
+        self.suppressed = false;
+    }
+
     pub(crate) fn suppress(&mut self) {
+        self.pinned = false;
         self.suppressed = self.active;
     }
 }

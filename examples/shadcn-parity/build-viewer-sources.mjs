@@ -491,7 +491,7 @@ export function collectSources() {
         rust['Scroller recipe'] = excerpt('crates/style/src/message_scroller.rs');
         rust['Scroll projection'] = excerpt('crates/core/src/components/scroll_projection.rs');
         rust['DOM scrolling'] = excerpt('crates/web/src/render/scroll_projection.rs');
-        rust['WebGPU scrolling'] = excerpt('crates/web/src/canvas.rs', /if measure && !output.scroll_viewports/, /self.hit_tests = output.hit_tests/, -1);
+        rust['WebGPU scrolling'] = excerpt('crates/web/src/canvas.rs', /if remaining > 0 && !output\.scroll_viewports/, /self.hit_tests = output.hit_tests/, -1);
         rust['Bubble composition'] = excerpt('crates/core/src/components/conversation/content.rs', /^impl Bubble /, /^}/);
         rust['Bubble recipe'] = excerpt('crates/style/src/message_content.rs', /^pub fn bubble/, /^}/);
         ref['Reference frame'] = tsx('message-scroller-examples');

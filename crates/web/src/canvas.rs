@@ -931,10 +931,10 @@ impl CanvasApp {
     }
 
     fn rebuild_scene(&mut self) -> Option<(Scene, CanvasRenderMode)> {
-        self.layout_scene(true)
+        self.layout_scene(2)
     }
 
-    fn layout_scene(&mut self, measure: bool) -> Option<(Scene, CanvasRenderMode)> {
+    fn layout_scene(&mut self, remaining: u8) -> Option<(Scene, CanvasRenderMode)> {
         self.dropdowns.sync_contexts(self.core.tree());
         for &root in &self.live_views {
             mikui_core::components::ViewUpdate::refresh(self.core.tree_mut(), root);
@@ -1153,9 +1153,9 @@ impl CanvasApp {
         };
         let blend_space = options.blend_space;
         if self.project_overlay_panel_bounds(&output.layouts) {
-            return self.layout_scene(measure);
+            return self.layout_scene(remaining);
         }
-        if measure && !output.scroll_viewports.is_empty() {
+        if remaining > 0 && !output.scroll_viewports.is_empty() {
             use mikui_core::components::scroll_projection::{ScrollProjection, ScrollSample};
             let mut dirty = false;
             for &root in &self.live_views {
@@ -1200,9 +1200,10 @@ impl CanvasApp {
                     dirty = true;
                 }
             }
-            // At most one extra layout, even if a projection changes geometry.
+            // A changed output may resize the viewport. Measure its new
+            // geometry once before committing the corrected offset.
             if dirty {
-                return self.layout_scene(false);
+                return self.layout_scene(remaining - 1);
             }
         }
         self.hit_tests = output.hit_tests;

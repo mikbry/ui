@@ -132,6 +132,7 @@ pub struct MessageScroller {
     rows: Vec<Row>,
     reader: Option<Reader>,
     last_offset: Option<f32>,
+    last_viewport: f32,
     margin: f32,
     previous_item_peek: f32,
     edge_threshold: f32,
@@ -160,6 +161,7 @@ impl MessageScroller {
             rows: Vec::new(),
             reader: None,
             last_offset: None,
+            last_viewport: 0.,
             margin: 0.0,
             previous_item_peek: PREVIOUS_ITEM_PEEK,
             edge_threshold: EDGE_THRESHOLD,
@@ -280,6 +282,7 @@ impl MessageScroller {
         } else {
             at
         };
+        self.last_viewport = viewport;
         self.last_offset = Some(desired);
         self.remember_rows(items);
         self.publish(desired, metrics, items);
@@ -370,7 +373,14 @@ impl MessageScroller {
             }
             self.mode = Mode::Free;
         }
-        if self.mode == Mode::Following {
+        // An edge caption can wrap after reaching the end. Preserve that
+        // edge during viewport reflow, without following newly appended
+        // content or overriding a move away from the edge.
+        let resized_at_end = !moved
+            && self.scrollable == (true, false)
+            && self.spacer == 0.
+            && changed(self.last_viewport, metrics.viewport);
+        if self.mode == Mode::Following || resized_at_end {
             return self.place(metrics.end(0.0), metrics, false);
         }
         // A released spacer never forces movement while the reader is above
@@ -703,6 +713,22 @@ mod tests {
         }
         assert_eq!(model.observe(200., 400., 300., &rows), Some(0.));
         assert_eq!(model.scrollable(), (false, false));
+    }
+
+    #[test]
+    fn wrapping_edge_feedback_keeps_end_visible_until_the_reader_moves() {
+        let rows = [item("first", 0., 500., true)];
+        let mut model = MessageScroller::new(Position::Start);
+        model.observe(0., 200., 500., &rows);
+        model.scroll_to_end();
+        assert_eq!(model.observe(100., 200., 500., &rows), Some(300.));
+        assert_eq!(model.observe(300., 180., 500., &rows), Some(320.));
+        assert_eq!(model.scrollable(), (true, false));
+        assert_eq!(model.observe(320., 180., 550., &rows), None);
+        assert_eq!(model.scrollable(), (true, true));
+        model.observe(370., 180., 550., &rows);
+        assert_eq!(model.observe(250., 160., 550., &rows), None);
+        assert_eq!(model.scrollable(), (true, true));
     }
 
     #[test]

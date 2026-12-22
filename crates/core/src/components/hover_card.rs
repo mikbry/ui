@@ -34,6 +34,7 @@ pub struct HoverCard {
     direction: Option<Direction>,
     class: String,
     disabled: bool,
+    open_on_press: bool,
     open_delay: Duration,
     close_delay: Duration,
     retired: mikui_runtime::tree::Retired,
@@ -54,6 +55,7 @@ impl HoverCard {
             direction: None,
             class: String::new(),
             disabled: false,
+            open_on_press: false,
             open_delay: Duration::from_millis(DEFAULT_OPEN_DELAY_MS),
             close_delay: Duration::from_millis(DEFAULT_CLOSE_DELAY_MS),
             retired: Default::default(),
@@ -122,6 +124,13 @@ impl HoverCard {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Allow a button to open an interactive preview by tap or key press.
+    /// The preview remains open until dismissed or activated again.
+    pub fn open_on_press(mut self, enabled: bool) -> Self {
+        self.open_on_press = enabled;
         self
     }
 
@@ -299,7 +308,9 @@ impl HoverCard {
                         }),
                     },
                 );
-                overlay::bind_hover_anchor(draft, control, crate::headless::preview::Timing::new(self.open_delay, self.close_delay));
+                let mut timing = crate::headless::preview::Timing::new(self.open_delay, self.close_delay);
+                timing.open_on_press = self.open_on_press;
+                overlay::bind_hover_anchor(draft, control, timing);
                 Ok(root)
             })();
             draft.retire((trigger, children));
@@ -550,6 +561,29 @@ mod tests {
         width: 1000.0,
         height: 600.0,
     };
+
+    #[test]
+    fn interactive_preview_stays_open_after_tap_until_dismissed() {
+        let mut app = Mikui::new().child(
+            HoverCard::with_trigger(Button::new("Show outline").on_press(|| {}))
+                .open_on_press(true)
+                .child(Button::new("Turn")),
+        );
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(tree, root).unwrap();
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(panel));
+        assert_eq!(
+            overlay::update_hover_anchor(tree, trigger, false, Duration::from_secs(2), VIEWPORT),
+            (false, None)
+        );
+        assert!(overlay::expanded(tree, trigger));
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(trigger));
+        assert!(!overlay::expanded(tree, trigger));
+        assert_eq!(overlay::activate(tree, trigger, VIEWPORT), Some(panel));
+        assert_eq!(overlay::dismiss(tree, true), Some(trigger));
+        assert!(!overlay::expanded(tree, trigger));
+    }
 
     #[test]
     fn rich_preview_waits_for_dwell_survives_panel_entry_and_dismisses_until_leave() {

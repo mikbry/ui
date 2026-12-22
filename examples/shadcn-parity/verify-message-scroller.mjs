@@ -153,6 +153,13 @@ async function verify(cdp, host, dir) {
 
   assert.equal(await read('document.documentElement.dataset.component'), 'message-scroller');
   await size(840);
+  // Keep the command menu outside the transform. The target row is
+  // measured in visual coordinates while the native scrollTop is local.
+  const scaled = host === 'dom' && dir === 'rtl';
+  if (scaled) {
+    await read(`Object.assign(document.querySelector('[data-slot=message-scroller-viewport]').style,
+      {transformOrigin:'top center', transform:'scale(0.5)'}); true`);
+  }
   const commands = await until('commands', s => s.viewport.offset > 0 && !active(s.end?.active), 'opens at the end');
   await input(commands.trigger);
   const menu = await until('commands', s => s.choices.length === commandLabels.length, 'opens command menu');
@@ -167,6 +174,10 @@ async function verify(cdp, host, dir) {
       && target.y >= s.viewport.y - 2 && target.y <= s.viewport.y + 90;
   }, 'jumps to the selected comparison turn');
   assert.equal(normalize(jumped.end.label), 'Scroll to end', `${host} return button name`);
+  if (scaled) {
+    const target = jumped.items.find(row => row.id === 'command-compare');
+    assert.ok(Math.abs(target.y - jumped.viewport.y - 10) <= 2, 'scaled jump respects local content padding');
+  }
   await input(jumped.end);
   await until('commands', s => !active(s.end?.active) && s.viewport.offset > jumped.viewport.offset + 20,
     'returns to the latest messages');
@@ -209,10 +220,35 @@ async function verify(cdp, host, dir) {
     await until('visibility', s => s.outline.length === outlineLabels.length, 'opens narrow outline');
     await mouse('mouseMoved', 2, 2);
     await until('visibility', s => !s.outline.length, 'closes narrow outline');
+    await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true, maxTouchPoints:1});
+    const tap = async ({x,y,width,height}) => {
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x:x+width/2,y:y+height/2,id:1}]});
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    };
+    await tap(trigger);
+    const opened = await until('visibility', s => s.outline.length === outlineLabels.length, 'opens outline with touch');
+    await delay(410);
+    await tap(opened.outline[0]);
+    await until('visibility', s => s.current === 'vis-brief', 'touch selects the first turn');
+    await tap({x:1,y:1,width:2,height:2});
+    await until('visibility', s => !s.outline.length, 'touch outside closes outline');
+    await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
   }
   const narrow = await status('top');
   await input(narrow.viewport, 'wheel', 160);
-  await status('middle');
+  const midway = await status('middle');
+  if (host !== 'reference') {
+    // At 320 px the bottom caption wraps to two lines. Wait for reflow
+    // and verify that the final message is still fully readable.
+    await input(midway.end);
+    await status('bottom');
+    await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+    const settled = await status('bottom');
+    const last = settled.items.find(item => item.id === 'scrollable-12');
+    assert.ok(last && last.y + last.height <= settled.viewport.y + settled.viewport.height + 1,
+      host + ' narrow footer keeps the final row visible');
+    assert.ok(!active(settled.end?.active), host + ' narrow end stays inactive');
+  }
 }
 
 try {

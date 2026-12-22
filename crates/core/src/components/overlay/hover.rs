@@ -9,6 +9,23 @@ pub(crate) fn bind_hover_anchor(tree: &mut AppTree, trigger: NodeId, timing: Tim
     tree.set_binding(trigger, timing);
 }
 
+pub(super) fn activate(tree: &mut AppTree, trigger: NodeId, viewport: Bounds) -> Option<NodeId> {
+    let mut timing = *tree.binding::<Timing>(trigger)?;
+    if timing.dismiss_on_press {
+        dismiss_hover_anchor(tree, trigger);
+    }
+    if !timing.open_on_press {
+        return None;
+    }
+    if super::expanded(tree, trigger) {
+        return dismiss_hover_anchor(tree, trigger).then_some(trigger);
+    }
+    let focus = super::open_control(tree, trigger, viewport)?;
+    timing.pin();
+    tree.set_binding(trigger, timing);
+    Some(focus)
+}
+
 /// A trigger whose overlay opens after continuous hover or focus.
 pub fn hover_anchor(tree: &AppTree, trigger: NodeId) -> bool {
     parts(tree, trigger).is_some()

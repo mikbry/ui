@@ -42,7 +42,15 @@ pub(super) fn wire(
                 return;
             }
             let offset = area.scroll_top() as f32;
-            let top = area.get_bounding_client_rect().top() as f32 + area.client_top() as f32;
+            // Client rects include ancestor transforms. Scroll metrics stay
+            // in local CSS pixels, so undo the vertical scale before combining them.
+            let frame = area.get_bounding_client_rect();
+            let height = area.unchecked_ref::<web_sys::HtmlElement>().offset_height();
+            if frame.height() <= 0. || height <= 0 {
+                return;
+            }
+            let scale = frame.height() / f64::from(height);
+            let top = frame.top() + f64::from(area.client_top()) * scale;
             let sample = ScrollSample {
                 offset,
                 viewport: area.client_height() as f32,
@@ -51,7 +59,10 @@ pub(super) fn wire(
                     .iter()
                     .map(|item| {
                         let rect = item.get_bounding_client_rect();
-                        (rect.top() as f32 - top + offset, rect.height() as f32)
+                        (
+                            ((rect.top() - top) / scale) as f32 + offset,
+                            (rect.height() / scale) as f32,
+                        )
                     })
                     .collect(),
             };
