@@ -95,12 +95,12 @@ and the records below.
   — Proposed native AppKit interface, separate renderer dependency boundary,
   winit upgrade/fork comparison, and migration gates for public #676.
 - [ADR 0018 — Vocabulary and layers: elements, headless, components](0018-vocabulary-and-layers.md)
-  — One term per concept (element, headless, component, block, registry,
-  renderer, backend, primitive, scene, application, window, platform,
-  surface, recipe). Three layers: elements, headless, components. A
-  component's headless state and named parts are in `mikui-core`
-  (colourless), its recipe in `mikui-style`; the component lowers into
-  elements. Renderers implement elements only and no renderer realizes a
+  — One term per concept (element, headless, component, Basic, Kit, recipe,
+  design adapter, block, registry, renderer, backend, primitive, scene,
+  application, window, platform, surface). Three layers: elements, headless,
+  components. A component's headless state and named parts are in `mikui-core`
+  (colourless); Basic builds the unstyled control and Kit adds the shadcn/ui
+  recipe; the component lowers into elements. Renderers implement elements only and no renderer realizes a
   component; what the operating system draws is a platform service.
 - [ADR 0019 — Own the stack: the rule and its exceptions](0019-own-the-stack.md)
   — mikui writes its stack; a new external dependency in a library crate
@@ -118,9 +118,10 @@ and the records below.
 - [ADR 0021 — Catalogue registry: the fields of an entry](0021-catalogue-registry.md)
   — One data registry replaces the hand-kept lists (catalogue entries,
   showcase recipes, parity table, parity targets). An entry names its parts,
-  its recipe in `mikui-style`, props, states, preview, snippets, shadcn/ui
-  reference and acceptance; the pages, check inventory and parity index are
-  generated from it (proposed, awaiting the maintainer).
+  implementations, recipe, props, states, scenarios, preview, snippets,
+  references and adapters; the pages, check inventory and parity index are
+  generated from it, and results are kept apart (proposed, awaiting the
+  maintainer).
 - [ADR 0022 — Application core: application, window, platform](0022-application-core.md)
   — One application per process (per mount on a browser page) owns the
   event loop and the renderer state shared by its windows; each window owns
@@ -128,7 +129,8 @@ and the records below.
   environment, replaces `PlatformHost`; `Application` and `Window` replace
   the public `Mikui`, `app()` and `run!`. Views, the retained tree and the
   scene are three registers; accessibility belongs to the platform
-  (accepted).
+  (accepted). An amendment of 2026-12-22 adds the design system, adapters and
+  platform capabilities (proposed, awaiting the maintainer).
 - [ADR 0023 — Component ownership: Core, Style, Basic and Kit](0023-component-ownership.md)
   — `mikui-core` owns state and actions, a new `mikui-basic` builds unstyled
   controls, `mikui-style` holds shared values and no component recipes, and a

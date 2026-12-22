@@ -4,6 +4,15 @@
 
 Accepted (2026-11-20).
 
+Amended by [ADR 0023](0023-component-ownership.md) (proposed, 2026-12-22) for
+future promotions; the completed cases below stay as they happened. A component
+is promoted to an element only when it needs something that no element offers.
+Once `mikui-basic` and `mikui-kit` exist, its builder goes to Basic, not to
+`mkui-core` (step 4), and its look to one Kit recipe, not to each renderer's
+theme or recipe (steps 3 and 6). A new component names its state owner in Core,
+its parts, its Basic lowering, its Kit recipe, its references ([ADR
+0021](0021-catalogue-registry.md)) and its tests on the three renderers.
+
 ## Context
 
 ADR 0013 defined the bar: a component is "done" only when it exists in
