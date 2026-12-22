@@ -18,6 +18,8 @@ use mikui_core::components::{input_group, Component, InputOtpKey};
 use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole, NodeId, NodeKind, TextFieldProps};
 
+use std::panic::{self, AssertUnwindSafe};
+
 use crate::app::ConsoleApp;
 use crate::components::resizable::{self, ConsoleResizable, ResizeKey, ResizeRow};
 use crate::components::retained_layout::RetainedLayout;
@@ -29,12 +31,14 @@ use crate::components::{
     ScrollWindow, Selectable,
 };
 use crate::renderer::frame::{FrameOutput, StyledFrame};
-use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
+use crate::renderer::{ConsoleRenderer, PanicScreen, RetainedPresenter, TerminalSession};
 use crate::terminal_text::{clip_to_columns, cluster_width, column_width, grapheme_indices};
 
 mod combobox;
 mod context_menu;
 mod menubar;
+#[cfg(test)]
+mod nested_scroll_tests;
 mod overlay;
 mod popover;
 #[cfg(test)]
@@ -52,20 +56,20 @@ pub struct Mikui {
     /// `Vec`, so Up/Down/Enter navigate and activate whichever kind of
     /// control the cursor currently lands on (#189 round 3).
     selectables: Vec<Selectable>,
-    /// Whether the last `build_layout()` walked at least one top-level
+    /// Whether the last `build_layout()` walked at least one paged
     /// `ScrollArea` — see `has_scroll_area()`'s own doc for why this is a
-    /// stored field read directly from `ScrollStats::scroll_area_count`
+    /// stored field read directly from `ScrollStats::total_pages_per_area`
     /// (#337 review follow-up) rather than re-derived from `self.layout`'s
     /// `Line`s on demand.
     has_scroll_area: bool,
     has_resizable: bool,
-    /// How many top-level `ScrollArea`s the last `build_layout()` walked
+    /// How many paged `ScrollArea`s the last `build_layout()` walked
     /// (#345) — `has_scroll_area` alone can't tell "one" from "several,"
     /// but Tab/Shift-Tab (scroll-focus cycling) and the footer's own hint
     /// for them only make sense once there is more than one to switch
     /// between.
     scroll_area_count: usize,
-    /// Every top-level `ScrollArea`'s own `NodeId`, in the same
+    /// Every paged `ScrollArea`'s own `NodeId`, in the same
     /// tree-walk order `scroll_area_count` counts in (#345 review
     /// follow-up) — what Tab/Shift-Tab (`ConsoleApp::focus_next_scroll_
     /// area`/`focus_prev_scroll_area`) and `clamp_focused_scroll_area`
@@ -233,8 +237,20 @@ impl Mikui {
 
         // Each session gets its own history. Cleanup also runs after errors.
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let result = self.run_session(presenter, navigation, &mut terminal);
-        result.and(terminal.finish())
+        let screen = PanicScreen::install(&terminal);
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            self.run_session(presenter, navigation, &mut terminal, &screen)
+        }));
+        screen.remove();
+        match result {
+            Ok(result) => result.and(terminal.finish()),
+            Err(payload) => {
+                // The panic goes on to the caller; an I/O error here has no
+                // way out.
+                let _ = terminal.abandon();
+                panic::resume_unwind(payload)
+            }
+        }
     }
 
     fn run_session(
@@ -242,6 +258,7 @@ impl Mikui {
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
         mut navigation: Option<menubar::NavigationReceiver>,
         terminal: &mut TerminalSession,
+        screen: &PanicScreen,
     ) -> std::io::Result<()> {
         loop {
             // An action can mount a clipped field or bar. Subscribe
@@ -265,6 +282,13 @@ impl Mikui {
             }
 
             self.toast.expire();
+            // A callback panicked and caught it: repaint from nothing.
+            if screen.take_interrupted() {
+                terminal.resume()?;
+                if let Some(presenter) = presenter.as_mut() {
+                    presenter.invalidate();
+                }
+            }
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {
@@ -1510,7 +1534,7 @@ impl Mikui {
     /// matched. A text-only scroll area faded to, say, `0.5` made `run()`
     /// think there was no scroll area at all, render only the first page,
     /// and exit — every later page became unreachable. Reading
-    /// [`crate::components::ScrollStats::scroll_area_count`] straight from
+    /// [`crate::components::ScrollStats::total_pages_per_area`] straight from
     /// `walk_tree`'s own return value (stored here by `build_layout`,
     /// below) instead of pattern-matching a `Line` variant is immune to
     /// however many layers of wrapping a future review might add on top of
@@ -1652,9 +1676,9 @@ impl Mikui {
         self.toast.mount(self.core.tree(), stats.toast_viewport);
         self.layout = layout;
         self.selectables = selectables;
-        self.has_scroll_area = stats.scroll_area_count > 0;
+        self.has_scroll_area = !area_ids.is_empty();
         self.has_resizable = stats.has_resizable;
-        self.scroll_area_count = stats.scroll_area_count;
+        self.scroll_area_count = area_ids.len();
         self.scroll_area_ids = area_ids;
     }
 
@@ -2483,30 +2507,58 @@ fn build_layout_for_height(
         .saturating_sub(probe_stats.scroll_area_count);
     let page_lines = scroll_window_lines(height, non_scroll_lines, probe_stats.scroll_area_count);
 
-    let mut layout = Vec::new();
-    let mut selectables = Vec::new();
     let scroll = ScrollWindow {
         page: 0,
         page_lines,
         pages: scroll_pages,
     };
+    // A split below a scroll area can be shorter in the real walk than in
+    // the probe. So the areas in split panes are mounted from a real walk,
+    // whose placeholders hold their lines, and the frame is walked again.
     let mut retired = mikui_runtime::tree::Retired::default();
-    if let Err(error) = materialize_windowed_areas(&mut retired.scope(tree), &scroll, &probe_stats)
+    let mut mount = |tree: &mut mikui_runtime::AppTree,
+                     stats: &crate::components::ScrollStats,
+                     in_pane: bool| {
+        let include = |area| {
+            let pane = stats
+                .nested_page_rows
+                .iter()
+                .any(|(id, rows)| *id == area && rows.is_some());
+            pane == in_pane
+        };
+        if let Err(error) =
+            materialize_windowed_areas(&mut retired.scope(tree), &scroll, stats, include)
+        {
+            eprintln!("mikui-console: could not build collection rows: {error}");
+        }
+        if tree.has_windowed_rows() {
+            view_input::resize(tree);
+        }
+    };
+    let walk = |tree: &mikui_runtime::AppTree| {
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        let stats = walk_tree_with_size(
+            tree,
+            &mut layout,
+            &mut selectables,
+            scroll,
+            table_width,
+            content_rows,
+            resize_focus,
+        );
+        (layout, selectables, stats)
+    };
+    mount(tree, &probe_stats, false);
+    let (mut layout, mut selectables, mut stats) = walk(tree);
+    if stats
+        .nested_page_rows
+        .iter()
+        .any(|(_, rows)| rows.is_some())
     {
-        eprintln!("mikui-console: could not build collection rows: {error}");
+        mount(tree, &stats, true);
+        (layout, selectables, stats) = walk(tree);
     }
-    if tree.has_windowed_rows() {
-        view_input::resize(tree);
-    }
-    let stats = walk_tree_with_size(
-        tree,
-        &mut layout,
-        &mut selectables,
-        scroll,
-        table_width,
-        content_rows,
-        resize_focus,
-    );
     if stats.has_resizable {
         clip_resize_rows(&mut layout, &mut selectables, content_rows);
     }

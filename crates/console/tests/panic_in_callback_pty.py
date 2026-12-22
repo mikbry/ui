@@ -3,7 +3,8 @@
 Usage: python3 panic_in_callback_pty.py <path to panic_in_callback example>
 
 Expected behaviour: the process exits with status 101, the terminal is
-restored, and the panic message is still visible on the screen afterwards.
+restored, and the panic message is on the screen afterwards, whole and
+starting on its own line. A normal exit and a caught panic keep working.
 """
 
 import os
@@ -86,44 +87,102 @@ def control(binary):
         session.close()
 
 
-def panic(binary):
-    session = Session(binary)
+MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h", b"\x1b[?1000l"
+
+
+def panic(binary, *flags):
+    session = Session(binary, *flags)
+    label = " ".join(flags) or "default"
     try:
         session.expect("Trigger")
+        if "--mouse" in flags:
+            deadline = time.monotonic() + 5
+            while MOUSE_ON not in session.transcript and time.monotonic() < deadline:
+                session.read()
+            assert MOUSE_ON in session.transcript, "mouse capture was not turned on"
         os.write(session.master, b"\r")
         status = wait_for_exit(session)
-        exit_ok = status == 101
-        restored = termios.tcgetattr(session.slave) == session.original
+        assert status == 101, f"{label}: exit status {status}, expected 101"
+        assert termios.tcgetattr(session.slave) == session.original, f"{label}: termios"
         data = bytes(session.transcript)
-        size = (session.columns, session.rows)
-        end = data.rfind(b"mikui-panic-probe")
-        clear = data.rfind(b"\x1b[2J")
-        clear = clear if end >= 0 and clear > end else -1
-        kept = data[:clear] + data[clear + 4:] if clear >= 0 else data
-        control_ok = "mikui-panic-probe" in replay(kept, *size)
-        final = replay(data, *size)
-        on_screen = "mikui-panic-probe" in final
-        print(f"(a) exit status 101: {'yes' if exit_ok else 'NO'} (got {status})")
-        print(f"(b) termios restored: {'yes' if restored else 'NO'}")
-        print(f"    message in transcript: {'yes' if end >= 0 else 'no'}; clear after it: {'yes' if clear >= 0 else 'no'}")
-        print(f"(control) message visible with the last clear removed: {'yes' if control_ok else 'NO'}")
-        print(f"(c) message visible on screen after exit: {'yes' if on_screen else 'NO'}")
-        if not on_screen:
-            print("final replayed screen:\n" + final)
-        assert exit_ok, f"exit status {status}, expected 101"
-        assert restored, "termios was not restored"
-        assert control_ok, "screen model cannot see the message even without the clear: test is broken"
-        assert on_screen, "panic message is not visible on the screen after exit"
+        final = replay(data, session.columns, session.rows)
+        lines = final.split("\n")
+        # The default report is a header line, then the message on its own.
+        heads = [i for i, line in enumerate(lines) if re.match(r"thread '.*panicked at ", line)]
+        assert heads, f"{label}: no report starting at column 0:\n{final}"
+        assert "mikui-panic-probe" in lines[heads[0] :], f"{label}: message:\n{final}"
+        assert "Trigger" not in final, f"{label}: the frame is still there:\n{final}"
+        message = data.rindex(b"mikui-panic-probe")
+        assert data.rfind(b"\x1b[?25h", 0, message) > data.rfind(b"\x1b[?25l"), (
+            f"{label}: cursor still hidden"
+        )
+        for mode in (b"\x1b[?1000", b"\x1b[?1004"):
+            on, off = data.count(mode + b"h"), data.count(mode + b"l")
+            assert on == off, f"{label}: {mode} enabled {on}, disabled {off}"
+        if "--app-hook" in flags:
+            assert data.count(b"application-hook") == 1, f"{label}: application hook"
+            assert "application-hook" in lines, f"{label}: application hook:\n{final}"
+        print(f"panic ({label}): message on screen, terminal restored")
+    finally:
+        session.close()
+
+
+def caught(binary, *flags):
+    session = Session(binary, "--caught", *flags)
+    try:
+        session.expect("Trigger")
+        start = len(session.transcript)
+        os.write(session.master, b"\r")
+        # The next frame covers the report, with the session's modes back on.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            session.read()
+            after = bytes(session.transcript[start:])
+            report = after.rfind(b"mikui-panic-probe")
+            if report >= 0 and b"Trigger" in after[report:] and b"Quit" in after[report:]:
+                break
+        else:
+            raise AssertionError(f"no repaint after a caught panic: {after!r}")
+        assert termios.tcgetattr(session.slave) != session.original, "raw mode not back"
+        if "--mouse" in flags:
+            while session.read(timeout=0.2):
+                pass
+            assert MOUSE_OFF not in session.transcript[start:], "mouse capture was lost"
+        screen = replay(bytes(session.transcript), session.columns, session.rows)
+        assert "mikui-panic-probe" not in screen, f"report left over the frame:\n{screen}"
+        os.write(session.master, b"q")
+        status = wait_for_exit(session)
+        assert status == 0, f"caught: exit status {status}"
+        assert termios.tcgetattr(session.slave) == session.original
+        print(f"caught panic ({' '.join(flags) or 'default'}): session goes on")
+    finally:
+        session.close()
+
+
+def app_hook_after_normal_exit(binary):
+    session = Session(binary, "--no-panic", "--app-hook")
+    try:
+        session.expect("Trigger")
+        os.write(session.master, b"q")
+        status = wait_for_exit(session)
+        assert status == 101, f"after-run: exit status {status}"
+        data = bytes(session.transcript)
+        assert data.count(b"application-hook") == 1, "application hook not in place"
+        # The session's hook is gone: nothing clears after the session ended.
+        end = data.rindex(b"\x1b[0m")
+        assert b"\x1b[2J" not in data[end:], "the session's hook still ran"
+        assert data.index(b"application-hook") > end
+        print("normal exit: the application's hook is back in place")
     finally:
         session.close()
 
 
 if __name__ == "__main__":
-    # Confirmed defect: the session clears the screen after the panic message.
-    if os.environ.get("MIKUI_RUN_CONFIRMED") != "1":
-        print("skipped: confirmed, fixed by a later change")
-        sys.exit(0)
     binary = os.path.abspath(sys.argv[1])
     control(binary)
-    panic(binary)
+    for flags in ([], ["--mouse"], ["--retained"], ["--app-hook"]):
+        panic(binary, *flags)
+    for flags in ([], ["--mouse"], ["--retained"]):
+        caught(binary, *flags)
+    app_hook_after_normal_exit(binary)
     print("PASS: panic in callback")

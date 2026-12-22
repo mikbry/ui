@@ -1,5 +1,5 @@
-//! Tests for a reported nested windowed ScrollArea defect; each is either a
-//! regression test or marked confirmed.
+//! Regression tests for a windowed ScrollArea nested in another ScrollArea or
+//! in a Resizable pane.
 
 use std::num::NonZeroU32;
 
@@ -41,7 +41,6 @@ fn top_level_windowed_scroll_area_renders_rows() {
 }
 
 #[test]
-#[ignore = "confirmed, fixed by a later change"]
 fn windowed_scroll_area_inside_scroll_area_renders_rows() {
     let out = render(app().child(ScrollArea::new().child(windowed())));
     assert!(
@@ -52,7 +51,6 @@ fn windowed_scroll_area_inside_scroll_area_renders_rows() {
 }
 
 #[test]
-#[ignore = "confirmed, fixed by a later change"]
 fn windowed_scroll_area_inside_resizable_pane_renders_rows() {
     let model = Resizable::new(
         ResizableOrientation::Horizontal,
