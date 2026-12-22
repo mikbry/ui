@@ -1,0 +1,147 @@
+use super::{RadioGroup, RadioItem};
+use crate::components::{
+    view_input::{ViewEvent, ViewInput},
+    Mikui, View,
+};
+use mikui_runtime::{
+    tree_access_semantics, view_geometry::ElementAttributes, AccessRole, AppTree, Direction,
+    NodeId, NodeKind,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn attr<'a>(tree: &'a AppTree, id: NodeId, name: &str) -> Option<&'a str> {
+    tree.presentation::<ElementAttributes>(id)?
+        .0
+        .iter()
+        .find(|(k, _)| *k == name)
+        .map(|(_, value)| value.as_str())
+}
+fn group(tree: &AppTree) -> NodeId {
+    tree.nodes()
+        .find(|node| attr(tree, node.id, "role") == Some("radiogroup"))
+        .unwrap()
+        .id
+}
+fn checked(tree: &AppTree, id: NodeId) -> bool {
+    tree_access_semantics(tree, tree.get(id).unwrap()).role == AccessRole::Radio(true)
+}
+#[test]
+fn value_selection_roves_and_notifies_only_on_change() {
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let mut app = Mikui::new().child(
+        View::new().direction(Direction::Rtl).child(
+            RadioGroup::fields("Density")
+                .fieldset("Pick one")
+                .required(true)
+                .item(
+                    RadioItem::new("one", "First")
+                        .id("a")
+                        .description("Optional"),
+                )
+                .item(RadioItem::new("two", "Second").disabled(true))
+                .item(RadioItem::new("three", "Third").invalid(true))
+                .on_change(move |value| log.borrow_mut().push(value.to_owned())),
+        ),
+    );
+    let tree = app.tree_mut();
+    let root = group(tree);
+    let [a, b, c] = tree.get(root).unwrap().children[..] else {
+        panic!()
+    };
+    assert!(tree
+        .nodes()
+        .all(|n| !matches!(n.kind, NodeKind::Custom { .. })));
+    assert_eq!(attr(tree, root, "aria-required"), Some("true"));
+    assert_eq!(attr(tree, root, "aria-description"), Some("Pick one"));
+    assert_eq!(attr(tree, a, "aria-description"), Some("Optional"));
+    assert_eq!(attr(tree, a, "id"), Some("a"));
+    assert_eq!(attr(tree, c, "aria-invalid"), Some("true"));
+    assert!(![a, b, c].into_iter().any(|id| checked(tree, id)));
+    assert_eq!(attr(tree, a, "tabindex"), Some("0"));
+    assert!(!ViewInput::interactive(tree, b));
+    assert!(!ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Activate(b),
+        320.
+    ));
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Key(a, " "),
+        320.
+    ));
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Activate(a),
+        320.
+    ));
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Key(a, "ArrowLeft"),
+        320.
+    ));
+    assert_eq!(ViewInput::focus_target(tree, a), Some(c));
+    assert!(checked(tree, c));
+    assert_eq!(attr(tree, c, "tabindex"), Some("0"));
+    assert_eq!(attr(tree, a, "tabindex"), Some("-1"));
+    for key in ["Home", "End", "Enter"] {
+        assert!(!ViewInput::dispatch(
+            tree,
+            root,
+            ViewEvent::Key(c, key),
+            320.
+        ));
+    }
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Activate(a),
+        320.
+    ));
+    assert_eq!(&*changes.borrow(), &["one", "three", "one"]);
+    tree.remove_node(a);
+    ViewInput::resize_all(tree, 320.);
+    assert_eq!(ViewInput::focus_target(tree, c), Some(c));
+    assert!(!checked(tree, c));
+    assert!(ViewInput::dispatch(
+        tree,
+        root,
+        ViewEvent::Key(c, "ArrowDown"),
+        320.
+    ));
+    assert!(checked(tree, c));
+    assert_eq!(&*changes.borrow(), &["one", "three", "one", "three"]);
+}
+#[test]
+fn checked_disabled_item_keeps_selection_without_the_tab_stop() {
+    for disabled in [true, false] {
+        let mut app = Mikui::new().child(
+            RadioGroup::fields("Days")
+                .item(RadioItem::new("m", "Monday").disabled(true))
+                .item(RadioItem::new("t", "Tuesday"))
+                .default_value("m")
+                .disabled(disabled),
+        );
+        let tree = app.tree_mut();
+        let root = group(tree);
+        let [m, t] = tree.get(root).unwrap().children[..] else {
+            panic!()
+        };
+        assert!(checked(tree, m));
+        assert_eq!(attr(tree, m, "tabindex"), Some("-1"));
+        assert_eq!(
+            attr(tree, t, "tabindex"),
+            Some(if disabled { "-1" } else { "0" })
+        );
+        assert_eq!(
+            ViewInput::dispatch(tree, root, ViewEvent::Activate(t), 320.),
+            !disabled
+        );
+        assert_eq!(checked(tree, t), !disabled);
+    }
+}

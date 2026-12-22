@@ -87,6 +87,8 @@ import { progressExamples } from "./progress-examples"
 import progressRows from "../viewer-progress-rows.json"
 import { questionnaireExamples } from "./questionnaire-examples"
 import questionnaireRows from "../viewer-questionnaire-rows.json"
+import { radioGroupExamples } from "./radio-group-examples"
+import radioGroupRows from "../viewer-radio-group-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -287,6 +289,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["popover", { rows: popoverRows, examples: popoverExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["progress", { rows: progressRows, examples: progressExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["questionnaire", { rows: questionnaireRows, examples: questionnaireExamples }],
+  ["radio-group", { rows: radioGroupRows, examples: radioGroupExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],

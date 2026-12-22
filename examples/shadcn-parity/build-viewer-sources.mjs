@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -684,7 +684,7 @@ export function collectSources() {
         ref.Button = tsx('ui/button');
         ref['Reference frame'] = tsx('questionnaire-examples');
         ref['Toast host'] = excerpt(reference + 'reference.tsx', /questionnaire.*<Toaster /, /questionnaire.*<Toaster /);
-        ref['Reference provenance'] = excerpt(reference + 'README.md', /^## Questionnaire$/);
+        ref['Reference provenance'] = excerpt(reference + 'README.md', /^## Questionnaire$/, /^## Radio Group$/, -2);
         const upstream = reference + 'vendor/shadcn-react/questionnaire/';
         ref['Questionnaire exports'] = excerpt(upstream + 'index.ts');
         ref['Questionnaire parts'] = excerpt(upstream + 'components.tsx');
@@ -709,6 +709,31 @@ export function collectSources() {
           rust['DOM overlay'] = excerpt('crates/web/src/render/overlay.rs');
           rust['WebGPU overlay'] = excerpt('crates/web/src/canvas/overlay.rs');
           ref.Dialog = tsx('ui/dialog');
+        }
+      }
+      if (component === 'radio-group') {
+        rust['Radio Group parts'] = excerpt('crates/core/src/components/radio_group/fields.rs');
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/radio_group.rs');
+        rust['Radio Group recipe'] = excerpt('crates/style/src/radio_group.rs');
+        rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
+        rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control/, /^    }$/);
+        ref['Reference frame'] = tsx('radio-group-examples');
+        ref['Reference provenance'] = excerpt(reference + 'README.md', /^## Radio Group$/);
+        if (id === 'demo') {
+          rust['Standalone label recipe'] = excerpt('crates/style/src/label.rs');
+          ref.Label = tsx('ui/label');
+        } else {
+          ref.Field = tsx(id === 'rtl' ? 'ui/field-rtl' : 'ui/field');
+        }
+        if (id === 'description' || id === 'rtl') {
+          rust['Spacing examples'] = fn(module, 'spacing');
+          rust['Spacing labels'] = excerpt(module, /^const SPACING\s*:/, /^fn spacing\(/, -2);
+        }
+        if (id === 'rtl') {
+          rust['Saved spacing'] = fn(module, 'saved_spacing');
+          rust['Preserve spacing on language change'] = fn(module, 'query_with_spacing');
+          rust['Language changes'] = fn(rtl, 'select_language_with_query');
+          ref['Direction provider'] = excerpt(reference + 'reference.tsx', /^function LanguagePreview\(/, /^const buttonExamples/, -2);
         }
       }
       if (component === 'popover') {
@@ -1156,7 +1181,7 @@ export function collectSources() {
       }
       if (id === 'rtl') {
         rust['Language selector'] = fn(rtl, 'selector');
-        rust['Language direction'] = fn(rtl, 'localized');
+        rust['Language direction'] = fn(rtl, component === 'radio-group' ? 'localized_with_query' : 'localized');
         rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
         ref['Language selector'] = tsx('language-selector');
       }

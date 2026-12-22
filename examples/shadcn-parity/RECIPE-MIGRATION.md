@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all 14 Questionnaire rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all seven Radio Group rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -158,3 +158,11 @@ The five examples in `examples/shadcn-parity/src/viewer_native_select.rs` use th
 - Move the named form, question, choice, input, actions and dialog composition in `crates/core/src/components/questionnaire.rs` and `components/questionnaire/{parts,input}.rs` to Basic. Keep the application prompts and callbacks in the example. The inspector includes both the definitions and the actual recipe and input paths.
 - Move `crates/style/src/questionnaire.rs` to Kit. This increment leaves the 17 existing branded calls across seven viewer files unchanged. The flex layout and DOM adapter consume generic geometry on buttons and editors. Neither needs a form-specific layout path.
 - Keep the generic view response in Core. Both web adapters project focus and invoke the queued notification after releasing the host borrow. WebGPU captures callbacks at dispatch so retiring a windowed row cannot lose them. Negative-tabindex groups mark a navigation position without becoming permanent Tab stops. The DOM shares the live output cache between native input and view events, and synchronizes initialized outputs before opening a retained overlay. Check clearing fixed choices during freeform input, disabled activation, owner veto, cancel/reopen, submit and trigger focus in regression runs. Native Graphics still needs a corresponding focus and notification check.
+
+## Radio Group
+
+Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in [the viewer](src/viewer_radio_group.rs) stable. The RTL picker saves the current value for a pane reload. It has no styling or keyboard policy.
+
+- Headless selection, disabled choices, wrapping, direction, roving Tab and semantics live in `crates/core/src/headless/radio_group.rs`. Group-level legacy navigation retains Home and End. Focused field navigation follows the pinned keyboard behavior.
+- The future Basic composition can take `RadioGroup::fields`, `RadioFields` and `RadioItem` from `crates/core/src/components/radio_group/fields.rs`. These lower the legend, labels, descriptions, cards and indicators to ordinary elements. The existing `RadioGroup::new` fixture and `RadioCards` callers retain their APIs. Check these callers separately before migrating them.
+- Keep the recipe in `crates/style/src/radio_group.rs` with the shared standalone Label recipe in `crates/style/src/label.rs`. Reuse the generic view input adapters. This increment adds no branded methods or calls.

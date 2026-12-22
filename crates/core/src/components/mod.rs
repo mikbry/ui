@@ -197,7 +197,7 @@ pub use popover::{Popover, PopoverAlign, PopoverContent};
 pub use progress::{ControlledProgress, Progress};
 pub use questionnaire::{Questionnaire, QuestionnaireLayout};
 pub use radio_cards::RadioCards;
-pub use radio_group::RadioGroup;
+pub use radio_group::{RadioFields, RadioGroup, RadioItem};
 pub use scroll_area::*;
 pub use segmented_select::*;
 pub use select::{Select, SelectOption};
@@ -352,6 +352,7 @@ impl LoweringRegistry {
         reg.register::<RangeSlider>();
         reg.register::<SegmentedSelect>();
         reg.register::<RadioCards>();
+        reg.register::<RadioFields>();
         reg.register::<RadioGroup>();
         reg.register::<Separator>();
         reg.register::<Item>();

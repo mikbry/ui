@@ -417,3 +417,12 @@ The examples use the real form, controlled state and navigation, plus the
 existing Zod validation and Sonner toast dependencies. Their source changes
 are local import paths. The shared viewer rows reserve the documented
 minimum preview height plus room for the headings.
+
+## Radio Group
+
+The seven examples reuse the pinned [Base Radio Group template](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui/radio-group.tsx)
+and Nova utilities under the upstream [MIT license](LICENSE.md).
+The examples use the original Field, Fieldset and Label compositions,
+including the checked, disabled and invalid states. Both directions use
+the same radio recipe with its centered indicator. The language selector
+passes the selected direction to Base UI for keyboard navigation.

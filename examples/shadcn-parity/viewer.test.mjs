@@ -58,6 +58,15 @@ test('unrecognised URL settings fall back to Button in light desktop mode', () =
   });
 });
 
+test('Radio Group uses the documented route in all three panes', () => {
+  assert.ok(documented.includes('radio-group'));
+  assert.deepEqual(paneUrls({component: 'radio-group', theme: 'dark'}), [
+    './mikui.html?component=radio-group&theme=dark',
+    './viewer-reference/index.html?component=radio-group&theme=dark',
+    './webgpu.html?component=radio-group&theme=dark',
+  ]);
+});
+
 test('Button rows are unique and have room for the shared title inset', () => {
   const rows = readJson('./viewer-button-rows.json');
   assert.equal(rows.length, 15);
@@ -232,6 +241,41 @@ test('Questionnaire exposes all pinned forms, shared control behavior and notifi
       assert.ok(sources[ref.Dialog].path.endsWith('/ui/dialog.tsx'));
       assert.ok(sources[rust['DOM overlay']].path.endsWith('/render/overlay.rs'));
       assert.ok(sources[rust['WebGPU overlay']].path.endsWith('/canvas/overlay.rs'));
+    }
+  }
+});
+
+test('Radio Group exposes the live parts, recipe and shared locale examples', () => {
+  const rows = readJson('./viewer-radio-group-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'description', 'choice-card', 'fieldset', 'disabled', 'invalid', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['radio-group/' + id];
+    assert.match(sources[rust.Example].code, new RegExp('fn ' + id.replaceAll('-', '_') + '\\('));
+    assert.equal(sources[rust['Radio Group parts']].path, 'crates/core/src/components/radio_group/fields.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/radio_group.rs');
+    assert.equal(sources[rust['Radio Group recipe']].path, 'crates/style/src/radio_group.rs');
+    assert.equal(sources[rust['DOM input']].path, 'crates/web/src/render/view_input.rs');
+    assert.equal(sources[rust['WebGPU input']].path, 'crates/web/src/canvas/view_input.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/radio-group-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/radio-group.tsx'));
+    if (id === 'demo') {
+      assert.ok(sources[ref.Label].path.endsWith('/ui/label.tsx'));
+    } else {
+      assert.ok(sources[ref.Field].path.endsWith(id === 'rtl' ? '/ui/field-rtl.tsx' : '/ui/field.tsx'));
+    }
+    if (id === 'description' || id === 'rtl') {
+      assert.match(sources[rust['Spacing labels']].code, /const SPACING/);
+      assert.match(sources[rust['Spacing labels']].code, /const ENGLISH/);
+      assert.match(sources[rust['Spacing examples']].code, /fn spacing\(/);
+    } else {
+      assert.equal(rust['Spacing labels'], undefined);
+      assert.equal(rust['Spacing examples'], undefined);
+    }
+    if (id === 'rtl') {
+      assert.match(sources[rust['Language direction']].code, /fn localized_with_query/);
+      assert.match(sources[rust['Preserve spacing on language change']].code, /fn query_with_spacing/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
     }
   }
 });

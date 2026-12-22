@@ -75,6 +75,7 @@ pub mod popover;
 pub mod popover_layout;
 pub mod progress;
 pub mod questionnaire;
+pub mod radio_group;
 pub mod recipe;
 pub mod slider;
 pub mod textarea;

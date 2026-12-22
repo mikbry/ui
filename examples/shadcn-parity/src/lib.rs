@@ -118,6 +118,8 @@ mod viewer_progress;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_questionnaire;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_radio_group;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1789,7 +1791,7 @@ mod canvas_demo {
                                 mikui_runtime::AccessRole::Button=>Some("button"),
                                 _=>None,
                             }));
-                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label").or_else(||access.and_then(|s|s.name.as_deref())),"value":attr("aria-valuenow"),"checked":attr("aria-checked"),"pressed":attr("aria-pressed").map(|v|v=="true"),"selected":attr("aria-selected").map(|v|v=="true"),"active":attr("data-active")}))
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label").or_else(||access.and_then(|s|s.name.as_deref())),"value":attr("aria-valuenow").or_else(||attr("data-value")),"invalid":attr("aria-invalid").map(|v|v=="true"),"checked":attr("aria-checked"),"pressed":attr("aria-pressed").map(|v|v=="true"),"selected":attr("aria-selected").map(|v|v=="true"),"active":attr("data-active")}))
                         }
                         _=>return None,
                     };
@@ -2339,6 +2341,7 @@ mod canvas_demo {
                     | "popover"
                     | "progress"
                     | "questionnaire"
+                    | "radio-group"
                     | "data-table"
                     | "command"
                     | "combobox"
