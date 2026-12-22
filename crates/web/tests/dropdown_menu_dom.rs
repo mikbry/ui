@@ -146,6 +146,65 @@ fn fixed_popup_preserves_focus_and_dismissal_without_the_popover_api() {
 }
 
 #[wasm_bindgen_test]
+fn fixed_submenu_click_and_enter_run_the_selected_action_exactly_once() {
+    use mikui_core::components::{Menubar, MenubarPanel};
+    let (host, app) = host_app();
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().head().unwrap().append_child(&style).unwrap();
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    let mount = app
+        .child(
+            Menubar::new("Commands").dropdown(MenubarPanel::new("File").entries([
+                MenuEntry::new("Share").submenu([
+                    MenuEntry::new("Email link").on_select(move || count.set(count.get() + 1)),
+                    MenuEntry::new("Messages"),
+                ]),
+            ])),
+        )
+        .mount()
+        .unwrap();
+    let trigger = element(&mount, "[data-slot=menubar-trigger]");
+    let panel = element(&mount, "[data-slot=menubar-content]");
+    let branch = element(&mount, "[data-slot=menubar-sub-trigger]");
+    let submenu = element(&mount, "[data-slot=menubar-sub-content]");
+    let action = element(&mount, "[aria-label='Email link']");
+    for popup in [&panel, &submenu] {
+        assert!(js_sys::Reflect::set(
+            popup.as_ref(),
+            &"showPopover".into(),
+            &wasm_bindgen::JsValue::UNDEFINED
+        )
+        .unwrap());
+    }
+    for expected in [1, 2] {
+        keydown(&trigger, "ArrowDown", false);
+        keydown(&branch, "ArrowRight", false);
+        assert!(panel.has_attribute("open") && submenu.has_attribute("open"));
+        assert_eq!(
+            document().active_element().unwrap(),
+            Element::from(action.clone())
+        );
+        assert_eq!(calls.get(), expected - 1);
+        if expected == 1 {
+            action.click();
+        } else {
+            assert!(keydown(&action, "Enter", false).default_prevented());
+        }
+        assert_eq!(calls.get(), expected);
+        assert!(!panel.has_attribute("open") && !submenu.has_attribute("open"));
+        assert_eq!(
+            document().active_element().unwrap(),
+            Element::from(trigger.clone())
+        );
+    }
+    drop(mount);
+    style.remove();
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn held_activation_does_not_open_or_toggle_menu_again() {
     let (host, app) = host_app();
     let mount = app
