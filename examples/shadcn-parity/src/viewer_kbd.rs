@@ -30,7 +30,7 @@ fn group() -> KbdGroup {
 }
 
 fn accept() -> Button {
-    button("Accept", Outline, ButtonSize::Default).shortcut(Kbd::new("⏎"))
+    button("Accept", Outline, ButtonSize::Default).shortcut(Kbd::new("⏎").accessible_name("Return"))
 }
 
 fn tooltip() -> ButtonGroup {

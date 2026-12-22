@@ -1083,7 +1083,12 @@ fn render_node(
             {
                 let content = render_node(tree, end.child, document, registry, owner, tables)?;
                 // Keep the action name stable while exposing the passive hint.
-                if let Some(name) = content.text_content().filter(|s| !s.trim().is_empty()) {
+                if let Some(name) = tree
+                    .presentation::<mikui_runtime::AccessSemantics>(end.child)
+                    .and_then(|semantics| semantics.name.clone())
+                    .or_else(|| content.text_content())
+                    .filter(|s| !s.trim().is_empty())
+                {
                     button.set_attribute("aria-description", &name)?;
                 }
                 content.set_attribute("aria-hidden", "true")?;

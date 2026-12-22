@@ -18,7 +18,7 @@ pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorPlacement, 
 pub(crate) use hover::bind_hover_anchor;
 pub use hover::{
     dismiss_hover_anchor, dismiss_on_press, hover_anchor, hover_panel, hover_trigger_for,
-    hover_triggers, update_hover_anchor, update_preview,
+    hover_triggers, immediate_focus, update_hover_anchor, update_preview,
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]

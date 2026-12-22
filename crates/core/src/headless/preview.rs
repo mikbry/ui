@@ -5,7 +5,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Timing {
     open_delay: Duration,
-    immediate_focus: bool,
+    pub(crate) immediate_focus: bool,
     pub(crate) dismiss_on_press: bool,
     close_delay: Duration,
     since: Duration,

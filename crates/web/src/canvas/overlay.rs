@@ -506,13 +506,18 @@ impl CanvasApp {
         let hit = cursor
             .and_then(|pos| hit_test(&self.hit_tests, pos))
             .map(|hit| hit.node);
-        let target = self
-            .overlay
-            .timed_target(tree, self.links.hovered, cursor, hit)
+        // Tabbing across descriptions must supersede a mouse parked over
+        // another trigger. A hover preview still allows pointer exploration.
+        let focused = self
+            .focused_node
+            .and_then(|id| overlay::hover_trigger_for(tree, id));
+        let target = focused
+            .filter(|&id| overlay::immediate_focus(tree, id))
             .or_else(|| {
-                self.focused_node
-                    .and_then(|id| overlay::hover_trigger_for(tree, id))
-            });
+                self.overlay
+                    .timed_target(tree, self.links.hovered, cursor, hit)
+            })
+            .or(focused);
         // Deliver leave before enter. A pending close still needs wakeups
         // while its layer remains visible. No full tree scan on redraw.
         let mut triggers = Vec::new();

@@ -789,8 +789,15 @@ impl Mount {
                 panel.trigger.as_ref(),
                 "click",
                 false,
-                Closure::<dyn Fn(web_sys::Event)>::new(move |_| {
+                Closure::<dyn Fn(MouseEvent)>::new(move |event: MouseEvent| {
                     if let Some(mount) = weak.upgrade() {
+                        // Clicking an already focused trigger need not fire blur.
+                        // A pointer press ends the keyboard activation in that case.
+                        if event.detail() > 0 {
+                            if let Some(hover) = &mount.panels[&id].hover {
+                                hover.focused.set(false);
+                            }
+                        }
                         log_error(mount.dismiss_hover(id));
                     }
                 }),

@@ -14,6 +14,12 @@ pub fn hover_anchor(tree: &AppTree, trigger: NodeId) -> bool {
     parts(tree, trigger).is_some()
 }
 
+/// Whether keyboard navigation takes precedence over pointer dwell.
+pub fn immediate_focus(tree: &AppTree, trigger: NodeId) -> bool {
+    tree.binding::<Timing>(trigger)
+        .is_some_and(|timing| timing.immediate_focus)
+}
+
 /// Whether pressing a control should cancel its pending or visible preview.
 pub fn dismiss_on_press(tree: &AppTree, trigger: NodeId) -> bool {
     tree.binding::<Timing>(trigger)

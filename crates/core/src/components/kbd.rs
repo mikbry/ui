@@ -15,6 +15,7 @@ use super::{
 /// A single keycap, such as `Kbd::new("Enter")`.
 pub struct Kbd {
     label: String,
+    accessible_name: Option<String>,
     class: String,
     inline: bool,
     inverted: bool,
@@ -24,10 +25,17 @@ impl Kbd {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
+            accessible_name: None,
             class: String::new(),
             inline: false,
             inverted: false,
         }
+    }
+
+    /// Supply a spoken name for a symbol, localized by the caller.
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
     }
 
     /// Compose an inline keyboard label from ordinary elements.
@@ -58,12 +66,24 @@ impl LowerToTree for Kbd {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let name = self
+            .accessible_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(&self.label);
         if self.inline {
-            return lower_cap(tree, parent, &self.label, &self.class, &kbd(self.inverted));
+            return lower_cap(
+                tree,
+                parent,
+                &self.label,
+                name,
+                &self.class,
+                &kbd(self.inverted),
+            );
         }
         let props = json!({
             "label": self.label,
-            "a11y": {"role": "static_text", "name": self.label},
+            "a11y": {"role": "static_text", "name": name},
         });
         tree.push_custom(parent, "kbd", props, std::mem::take(&mut self.class))
     }
@@ -204,7 +224,7 @@ impl KbdGroup {
             if let Some(separator) = separator.filter(|_| index > 0) {
                 inline_text(tree, chord, separator, recipe.separator)?;
             }
-            lower_cap(tree, chord, label, "", &recipe)?;
+            lower_cap(tree, chord, label, label, "", &recipe)?;
         }
         if let Some((_, trailing)) = self
             .surrounding
@@ -221,12 +241,13 @@ fn lower_cap(
     tree: &mut AppTree,
     parent: NodeId,
     label: &str,
+    name: &str,
     class: &str,
     recipe: &KbdRecipe,
 ) -> Result<NodeId, ClassParseError> {
     let authored = StyleClass::from_str(class).parse()?;
     let cap = tree.push_view(parent, format!("{} {class}", recipe.cap))?;
-    keyboard_part(tree, cap, "kbd", label.to_owned());
+    keyboard_part(tree, cap, "kbd", name.to_owned());
     tree.set_presentation(cap, recipe.surface);
     tree.set_presentation(
         cap,

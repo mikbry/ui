@@ -192,7 +192,7 @@ async function verify(cdp, host) {
     const {nodes} = await cdp.send('Accessibility.getPartialAXTree', {nodeId, fetchRelatives: false});
     const action = nodes.find(node => node.role?.value === 'button');
     assert.match(action?.name?.value, /Accept/);
-    assert.match([action.name?.value, action.description?.value].join(' '), /⏎/, 'Return is exposed to assistive technology');
+    assert.match([action.name?.value, action.description?.value].join(' '), host === 'dom' ? /Return/ : /⏎/, 'Return is exposed to assistive technology');
   }
 
   await click(cap(page.button)[0], true);
@@ -206,12 +206,29 @@ async function verify(cdp, host) {
       'focused wrapper paints above its neighbour');
   }
   await tooltip('Save Changes', ['S']);
+  // A pointer click while keyboard focus is still on the same trigger may
+  // produce no blur. Leaving and re-entering must start a fresh dwell.
+  await click(save);
+  await noTooltip();
+  await move({x: 2, y: 2});
+  await move(center(save));
+  await tooltip('Save Changes', ['S'], save);
+  await move({x: 2, y: 2});
+  await noTooltip();
+  await click(cap(page.button)[0], true);
+  if (gpu) await key('Tab', 9);
+  await focus('Accept');
+  await key('Tab', 9);
+  await focus('Save');
+  await tooltip('Save Changes', ['S']);
+  await move(center(save));
   await key('Escape', 27);
   await noTooltip();
   await focus('Save');
   await key('Tab', 9);
   await focus('Print');
   await tooltip('Print Document', ['Ctrl', 'P']);
+  await move({x: 2, y: 2});
   await key('Tab', 9);
   await focus('Search...', 'TextField');
   await noTooltip();
