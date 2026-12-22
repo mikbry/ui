@@ -48,11 +48,11 @@ Generic -
             Generic -
             Generic -
           Generic -
-            Generic -
-            Generic -
-            Generic -
+            ToggleButton(false) "Off" focus=8 actions=[press]
+            ToggleButton(true) "On" focus=9 actions=[press]
+            ToggleButton(false) "Disabled" disabled
           Generic -
-            Slider - focus=8
+            Slider - focus=10
             Slider - disabled
           Generic -
             Generic -
@@ -101,12 +101,12 @@ Generic -
                 Cell -
                   StaticText "3 members"
           Generic -
-            Checkbox(Unchecked) - focus=9 actions=[press]
-            Checkbox(Checked) - focus=10 actions=[press]
-            Checkbox(Mixed) - focus=11 actions=[press]
+            Checkbox(Unchecked) - focus=11 actions=[press]
+            Checkbox(Checked) - focus=12 actions=[press]
+            Checkbox(Mixed) - focus=13 actions=[press]
             Checkbox(Unchecked) - disabled
           Generic -
-            RadioGroup - focus=12
+            RadioGroup - focus=14
             RadioGroup - disabled
           Generic -
             Generic -
@@ -114,8 +114,8 @@ Generic -
             StaticText "Email"
             StaticText "Username"
           Generic -
-            Textarea - focus=13
-            Textarea "Type your message here." focus=14
+            Textarea - focus=15
+            Textarea "Type your message here." focus=16
             Textarea - disabled
           Generic -
             Generic -
@@ -127,7 +127,7 @@ Generic -
               Generic -
                 StaticText "Make changes to your account here."
           Generic -
-            ComboBox - focus=15
+            ComboBox - focus=17
             ComboBox - disabled
           Generic -
             Generic -
@@ -188,7 +188,7 @@ Generic -
           Generic -
             Generic -
               Generic -
-        ScrollView - focus=16
+        ScrollView - focus=18
           Generic -
         Group -
           Generic -
@@ -213,8 +213,8 @@ Generic -
               Generic -
                 StaticText "Personal workspace"
                 Generic -
-                  Button "New project" focus=17 actions=[press]
-                  Button "Import" focus=18 actions=[press]
+                  Button "New project" focus=19 actions=[press]
+                  Button "Import" focus=20 actions=[press]
         Generic -
           StaticText "Progress"
           Generic -
@@ -229,21 +229,21 @@ Generic -
               ProgressBar "Download" desc="40%" disabled
         Generic -
           Group "History"
-            Button "Undo" focus=19 actions=[press]
+            Button "Undo" focus=21 actions=[press]
             Button "Redo" disabled
-            Button "Reset" focus=20 actions=[press]
+            Button "Reset" focus=22 actions=[press]
           Group "Zoom"
-            Button "Zoom in" focus=21 actions=[press]
-            Button "Zoom out" focus=22 actions=[press]
+            Button "Zoom in" focus=23 actions=[press]
+            Button "Zoom out" focus=24 actions=[press]
           Group "Delivery"
-            Button "Send" focus=23 actions=[press]
+            Button "Send" focus=25 actions=[press]
             Generic -
-            Button "Schedule" focus=24 actions=[press]
+            Button "Schedule" focus=26 actions=[press]
         Group -
           Generic -
             Heading(2) "Popover"
             Generic -
-              Button "Open popover" focus=25 actions=[press]
+              Button "Open popover" focus=27 actions=[press]
         Group -
           Heading(2) "Context Menu"
           Generic -
@@ -253,20 +253,20 @@ Generic -
         Generic -
           StaticText "Toggle"
           Generic -
-            ToggleButton(false) "Bold" focus=26 actions=[press]
+            ToggleButton(false) "Bold" focus=28 actions=[press]
             ToggleButton(true) "Italic" disabled
           StaticText "Toggle Group"
           Generic -
             StaticText "Single"
             Group "Alignment"
-              Radio(true) "Align left" focus=27 actions=[press]
+              Radio(true) "Align left" focus=29 actions=[press]
               Radio(false) "Align center" disabled
-              Radio(false) "Align right" focus=28 actions=[press]
+              Radio(false) "Align right" focus=30 actions=[press]
             StaticText "Multiple"
             Group "Formatting"
-              ToggleButton(true) "Bold" focus=29 actions=[press]
-              ToggleButton(false) "Italic" focus=30 actions=[press]
-              ToggleButton(false) "Underline" focus=31 actions=[press]
+              ToggleButton(true) "Bold" focus=31 actions=[press]
+              ToggleButton(false) "Italic" focus=32 actions=[press]
+              ToggleButton(false) "Underline" focus=33 actions=[press]
         Generic -
           StaticText "Conversation"
           Generic -
@@ -290,9 +290,9 @@ Generic -
                       Generic -
                         StaticText "Route.pdf"
                         StaticText "2 pages"
-                      Button "Open Route.pdf" focus=32 actions=[press]
+                      Button "Open Route.pdf" focus=34 actions=[press]
                       Generic -
-                        Button "Save" focus=33 actions=[press]
+                        Button "Save" focus=35 actions=[press]
                     Generic -
                       Image -
                       Generic -
@@ -340,4 +340,4 @@ Generic -
               Generic -
                 StaticText "End of conversation"
       Generic -
-        Button "Toggle theme" focus=34 actions=[press]
+        Button "Toggle theme" focus=36 actions=[press]
