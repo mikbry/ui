@@ -309,6 +309,10 @@ async function verify(cdp, host, width, theme) {
   assertAlignment(preview.panel, preview.anchor, 'center', 'Preview');
   editorDefaults(preview.panel, 'demo');
   await focusInput('Width');
+  await key('Tab', 8);
+  await focusTrigger('demo', demo);
+  await key('Tab');
+  await focusInput('Width');
   await key('End');
   await key('Backspace');
   await key('p');

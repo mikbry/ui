@@ -95,22 +95,24 @@ pub(crate) fn descendants(
     })
 }
 
-/// Pick the first available editor. The panel itself is still closed, so
-/// check visibility below its root.
-pub(crate) fn initial_editor(tree: &AppTree, panel: NodeId, width: f32) -> Option<NodeId> {
+/// Choose the first sequential focus stop below the closed panel. A nested
+/// surface contributes its trigger, while its panel owns a separate order.
+pub(crate) fn initial_focus(tree: &AppTree, panel: NodeId, width: f32) -> Option<NodeId> {
+    use mikui_runtime::view_geometry::ElementAttributes;
     descendants(tree, panel, Some(width)).find(|&id| {
         let Some(node) = tree.get(id) else {
             return false;
         };
+        let excluded = tree
+            .presentation::<ElementAttributes>(id)
+            .is_some_and(|attrs| {
+                attrs.0.iter().any(|(name, value)| match *name {
+                    "tabindex" => value.trim().parse::<i32>().is_ok_and(|index| index < 0),
+                    "aria-disabled" | "aria-hidden" => value == "true",
+                    _ => false,
+                })
+            });
         let semantics = mikui_runtime::tree_access_semantics(tree, node);
-        matches!(semantics.role, AccessRole::TextField | AccessRole::Textarea)
-            && semantics.focusable
-            && !semantics.disabled
-            && !tree.inherits_disabled(id)
-            && !node
-                .class
-                .raw()
-                .split_whitespace()
-                .any(|token| token == "readonly")
+        !excluded && semantics.focusable && !semantics.disabled && !tree.inherits_disabled(id)
     })
 }

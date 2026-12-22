@@ -197,13 +197,18 @@ impl LowerToTree for PopoverContent {
             draft.set_direction(root, direction);
             part(draft, root, "popover");
             let trigger = trigger.lower_to_tree(draft, root, registry)?;
-            draft.set_presentation(
-                trigger,
-                ElementAttributes(vec![
-                    ("data-slot", "popover-trigger".into()),
-                    ("aria-haspopup", "dialog".into()),
-                ]),
-            );
+            let mut attributes = draft
+                .presentation::<ElementAttributes>(trigger)
+                .cloned()
+                .unwrap_or_default();
+            attributes
+                .0
+                .retain(|(name, _)| !matches!(*name, "data-slot" | "aria-haspopup"));
+            attributes.0.extend([
+                ("data-slot", "popover-trigger".into()),
+                ("aria-haspopup", "dialog".into()),
+            ]);
+            draft.set_presentation(trigger, attributes);
             let name = accessible_name
                 .or(title)
                 .map(str::to_owned)
@@ -232,7 +237,16 @@ impl LowerToTree for PopoverContent {
             draft.set_presentation(panel, popover::semantics(&name, description));
             let viewport = draft.push_scroll_area(panel, recipe.viewport)?;
             draft.set_presentation(viewport, Frameless);
-            part(draft, viewport, "popover-viewport");
+            // The scroll container groups the panel controls. Reverse Tab from
+            // the first editor must reach the trigger in one step.
+            draft.set_presentation(viewport, Passive);
+            draft.set_presentation(
+                viewport,
+                ElementAttributes(vec![
+                    ("data-slot", "popover-viewport".into()),
+                    ("tabindex", "-1".into()),
+                ]),
+            );
             let body = draft.push_view(viewport, recipe.body)?;
             draft.set_presentation(
                 body,
@@ -349,8 +363,8 @@ fn trigger_input(
     let focus = match popover::toggle(key, overlay::expanded(tree, trigger), disabled)? {
         popover::Toggle::Close => overlay::close_anchor(tree, root),
         popover::Toggle::Open => {
-            let editor = popover::initial_editor(tree, panel, viewport.width);
-            overlay::set_anchor_focus(tree, panel, editor);
+            let target = popover::initial_focus(tree, panel, viewport.width);
+            overlay::set_anchor_focus(tree, panel, target);
             let focus = overlay::open_control(tree, trigger, viewport);
             if focus.is_some() {
                 if let Some(defaults) = tree.binding::<popover::EditorDefaults>(panel).cloned() {
@@ -500,6 +514,21 @@ mod tests {
             matches!(&tree.get(field).unwrap().kind, NodeKind::TextField(field) if field.value == "100%")
         );
         assert_eq!(callbacks.get(), 2);
+    }
+
+    #[test]
+    fn preserves_trigger_title_and_focuses_first_enabled_action_before_an_editor() {
+        let (mut tree, _, trigger, panel) = mount(
+            Popover::with_trigger(Button::new("Open").title("More options"))
+                .child(Button::new("Disabled").disabled(true).on_press(|| {}))
+                .child(Button::new("Apply").on_press(|| {}))
+                .child(TextField::new("Value")),
+        );
+        assert_eq!(attr(&tree, trigger, "title"), Some("More options"));
+        let apply = popover::descendants(&tree, panel, None)
+            .find(|&id| matches!(&tree.get(id).unwrap().kind, NodeKind::Button(b) if b.label == "Apply"))
+            .unwrap();
+        assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(apply));
     }
 
     #[test]

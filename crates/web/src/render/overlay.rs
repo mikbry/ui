@@ -1771,17 +1771,23 @@ impl Router {
     }
 
     fn guard_focus(&self, event: &Event) {
-        if let Some((owner, layer)) = self.top() {
+        // A single focus move may leave several nested scopes. Recheck the
+        // new top after each close and stop at the scope containing the target.
+        while let Some((owner, layer)) = self.top() {
             let scope = owner
                 .owner
                 .try_borrow()
                 .ok()
                 .and_then(|tree| overlay::focus_scope(&tree, layer.trigger))
                 .and_then(|id| owner.elements.get(&id));
-            if !owner.projecting.get()
-                && scope.is_some_and(|scope| self.accepts(event, scope) && !path_has(event, scope))
+            if owner.projecting.get()
+                || !scope.is_some_and(|scope| self.accepts(event, scope) && !path_has(event, scope))
             {
-                log_error(owner.dismiss(false, false));
+                break;
+            }
+            log_error(owner.dismiss(false, false));
+            if self.is_top(&owner, layer.panel) {
+                break;
             }
         }
         let Some((owner, modal)) = self.top_matching(|layer| layer.modal) else {
