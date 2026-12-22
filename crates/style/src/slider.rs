@@ -23,18 +23,34 @@ pub fn thumb() -> Surface {
     }
 }
 
-/// A single-thumb slider paired with its current value on the same line.
-/// Reserve room for the largest value and its unit. Keep the same rail
-/// travel when the current value gains or loses a digit during a drag.
-pub fn inline_widths(largest: u32) -> (&'static str, &'static str) {
-    match largest {
-        0..=999 => ("flex items-center gap-2 w-28 shrink-0", "w-10 shrink-0"),
-        1000..=999_999 => ("flex items-center gap-2 w-36 shrink-0", "w-18 shrink-0"),
-        _ => ("flex items-center gap-2 w-44 shrink-0", "w-26 shrink-0"),
+/// Keep the action row width stable across ranges. A long readout sits
+/// above the track so the rail and adjacent controls stay usable.
+pub struct InlineSlider {
+    pub group: &'static str,
+    pub readout: &'static str,
+    pub track: &'static str,
+    pub fill_track: bool,
+}
+
+pub fn inline_slider(largest: u32) -> InlineSlider {
+    if largest > 999 {
+        InlineSlider {
+            group: "flex flex-col items-center w-28 shrink-0",
+            readout: "w-full h-4 shrink-0",
+            track: "flex items-center w-full h-4 shrink-0",
+            fill_track: false,
+        }
+    } else {
+        InlineSlider {
+            group: "flex items-center gap-2 w-28 shrink-0",
+            readout: "w-10 shrink-0",
+            track: "flex items-center h-4",
+            fill_track: true,
+        }
     }
 }
+
 pub const INLINE_VALUE: &str = "text-xs text-muted-foreground";
-pub const INLINE_TRACK: &str = "flex items-center h-4";
 pub const INLINE_THUMB: &str = "w-4 h-4 shrink-0";
 
 pub fn inline_bar(active: bool) -> Surface {

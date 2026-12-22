@@ -175,6 +175,7 @@ fn wide_peek_leaves_space_for_its_readout_and_rail() {
     let host = doc.create_element("div").unwrap();
     host.set_id("app");
     host.set_class_name("wide-peek");
+    host.set_attribute("style", "width:230px").unwrap();
     doc.body().unwrap().append_child(&host).unwrap();
     let app = mikui_web::prelude::Mikui::new().unwrap();
     host.remove_attribute("id").unwrap();
@@ -183,7 +184,7 @@ fn wide_peek_leaves_space_for_its_readout_and_rail() {
             MessageScroller::new("Chat", "Context")
                 .scripted_chat("Reset", "Done", false, 35)
                 .exchange("one", "Question", "Answer")
-                .previous_context("Peek", 64, 999_999, 999_999),
+                .previous_context("Peek", 64, 1_000_000, 999_999),
         )
         .mount()
         .unwrap();
@@ -191,8 +192,8 @@ fn wide_peek_leaves_space_for_its_readout_and_rail() {
     let style = doc.create_element("style").unwrap();
     style.set_text_content(Some(concat!(
         ".wide-peek .flex{display:flex}.wide-peek .gap-2{gap:8px}",
-        ".wide-peek .w-10{width:40px}.wide-peek .w-18{width:72px}",
-        ".wide-peek .w-28{width:112px}.wide-peek .w-36{width:144px}",
+        ".wide-peek .flex-col{flex-direction:column}.wide-peek .w-full{width:100%}",
+        ".wide-peek .w-28{width:112px}.wide-peek .h-4{height:16px}",
         ".wide-peek .shrink-0{flex-shrink:0}.wide-peek .text-xs{font-size:12px}",
     )));
     host.append_child(&style).unwrap();
@@ -208,8 +209,18 @@ fn wide_peek_leaves_space_for_its_readout_and_rail() {
         .unwrap();
     assert_eq!(text.text_content().as_deref(), Some("999999px"));
     let rail = track.get_bounding_client_rect();
-    assert!(text.get_bounding_client_rect().right() <= rail.left());
-    assert!(rail.width() >= 60., "rail width {}", rail.width());
+    let label = text.get_bounding_client_rect();
+    assert!(label.bottom() <= rail.top() && label.right() <= rail.right());
+    assert_eq!(rail.width(), 112.);
+    let send = mount
+        .root()
+        .query_selector("[data-slot=message-scroller-send]")
+        .unwrap()
+        .unwrap();
+    let bounds = send.get_bounding_client_rect();
+    assert!(
+        bounds.left() >= rail.right() && bounds.right() <= host.get_bounding_client_rect().right()
+    );
     drop(mount);
     host.remove();
 }

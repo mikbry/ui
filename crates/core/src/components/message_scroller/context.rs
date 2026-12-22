@@ -46,10 +46,10 @@ impl Peek {
         max: u32,
         default: u32,
     ) -> Result<Self, ClassParseError> {
-        let (group, readout_slot) = style::inline_widths(min.max(max));
-        let root = tree.push_view(actions, group)?;
+        let recipe = style::inline_slider(min.max(max));
+        let root = tree.push_view(actions, recipe.group)?;
         tree.set_presentation(root, ViewGeometry::default());
-        let slot = tree.push_view(root, readout_slot)?;
+        let slot = tree.push_view(root, recipe.readout)?;
         tree.set_presentation(slot, ViewGeometry::default());
         let readout = tree.push_text(slot, "", TextVariant::Body, style::INLINE_VALUE)?;
         tree.set_presentation(readout, InlineElement::Span);
@@ -58,11 +58,11 @@ impl Peek {
             readout,
             ElementAttributes(vec![("aria-hidden", "true".into())]),
         );
-        let track = tree.push_view(root, style::INLINE_TRACK)?;
+        let track = tree.push_view(root, recipe.track)?;
         tree.set_presentation(
             track,
             ViewGeometry {
-                fill: true,
+                fill: recipe.fill_track,
                 ..Default::default()
             },
         );
