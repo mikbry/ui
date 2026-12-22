@@ -1021,8 +1021,10 @@ examples/shadcn-parity/build.sh
 
 The first build runs `npm ci` with development dependencies in
 `examples/web-showcase`, `reference/`, and `viewer-reference/` as needed.
-Later builds reuse each install while its direct dependencies and required
-executables are present. Set `TAILWIND_NODE_MODULES` to an existing
+Later builds reuse each install while its dependency tree and required
+executables are present. If an incomplete `node_modules` is a symlink,
+the build stops so you can repair the shared install or unlink it safely.
+Set `TAILWIND_NODE_MODULES` to an existing
 `node_modules` directory to use its Tailwind CLI and skip the web-showcase
 install. The script leaves that directory untouched.
 

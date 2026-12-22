@@ -7,18 +7,23 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
-# npm checks direct dependencies, but missing executable links need a separate check.
+# npm checks the dependency tree, but missing executable links need a separate check.
 dependencies_ready() {
   local project="$1" tool
   shift
   for tool in "$@"; do
     [ -x "$project/node_modules/.bin/$tool" ] || return 1
   done
-  npm ls --prefix "$project" --depth=0 --include=dev >/dev/null 2>&1
+  npm ls --prefix "$project" --all --include=dev >/dev/null 2>&1
 }
 
 ensure_dependencies() {
   if ! dependencies_ready "$@"; then
+    # npm ci clears node_modules, including the contents of a linked directory.
+    if [ -L "$1/node_modules" ]; then
+      echo "Cannot repair linked $1/node_modules automatically. Repair the shared install or unlink it and retry." >&2
+      exit 1
+    fi
     echo "Installing locked dependencies in $1..."
     npm ci --prefix "$1" --include=dev --bin-links
   fi
@@ -26,17 +31,17 @@ ensure_dependencies() {
 
 if [ -n "${TAILWIND_NODE_MODULES:-}" ]; then
   modules="$TAILWIND_NODE_MODULES"
-  # The symlink below must also work when the override is relative to the caller.
-  [[ "$modules" = /* ]] || modules="$PWD/$modules"
 else
   ensure_dependencies "$root/examples/web-showcase" tailwindcss
   modules="$root/examples/web-showcase/node_modules"
 fi
-cli="$modules/@tailwindcss/cli/dist/index.mjs"
-if [ ! -f "$cli" ]; then
-  echo "Missing Tailwind CLI at $cli. Check TAILWIND_NODE_MODULES or unset it to use the locked install." >&2
+if [ ! -f "$modules/@tailwindcss/cli/dist/index.mjs" ]; then
+  echo "Missing Tailwind CLI in $modules. Check TAILWIND_NODE_MODULES or unset it to use the locked install." >&2
   exit 1
 fi
+# The override may be relative or point to the fixture's own node_modules link.
+modules="$(CDPATH='' cd -- "$modules" && pwd -P)"
+cli="$modules/@tailwindcss/cli/dist/index.mjs"
 
 ensure_dependencies "$here/reference" esbuild
 ensure_dependencies "$here/viewer-reference" esbuild tailwindcss
