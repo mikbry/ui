@@ -4566,16 +4566,6 @@ impl CanvasApp {
     /// cursor_logical(...)` read) only as the lowest-priority fallback
     /// [`scroll_area_for_key`] itself applies.
     fn scroll_area_for_key(&self) -> Option<(NodeId, Rect)> {
-        // Modal focus can be on a choice or action inside a viewport that
-        // has no Tab stop. Page keys must work without hovering the modal.
-        if self.overlay_modal_open() {
-            if let Some(viewport) = self
-                .focused_node
-                .and_then(|id| self.ancestor_scroll_areas(id).into_iter().next())
-            {
-                return Some(viewport);
-            }
-        }
         let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
         scroll_area_for_key(
             self.core.tree(),
@@ -4606,9 +4596,23 @@ impl CanvasApp {
     /// anyway — the same #513 review round 8 bug the native walker fixed,
     /// never ported to this consumer.
     fn apply_key_to_scroll_area(&mut self, key: &Key) -> bool {
-        let Some((scroll_id, outer_rect)) = self.scroll_area_for_key() else {
-            return false;
-        };
+        // A modal can focus a choice inside a viewport without its own Tab
+        // stop. Chain through its ancestors when an inner area cannot move.
+        // Leave the normal pointer fallback available at the boundary.
+        if self.overlay_modal_open() {
+            if let Some(id) = self.focused_node {
+                for (area, rect) in self.ancestor_scroll_areas(id) {
+                    if self.scroll_by_key(key, area, rect) {
+                        return true;
+                    }
+                }
+            }
+        }
+        self.scroll_area_for_key()
+            .is_some_and(|(area, rect)| self.scroll_by_key(key, area, rect))
+    }
+
+    fn scroll_by_key(&mut self, key: &Key, scroll_id: NodeId, outer_rect: Rect) -> bool {
         let viewport_rect = self
             .scroll_viewports
             .get(&scroll_id)
