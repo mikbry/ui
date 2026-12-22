@@ -5,16 +5,24 @@
 //! ```sh
 //! # Slug on (the default `slug` cargo feature)
 //! cargo run -p wgpu-screenshot --release --features offscreen \
-//!     --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-on
+//!     --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-on \
+//!     --manifest docs/rendering-paths/captures/manifest.json
 //! # Slug off
 //! cargo run -p wgpu-screenshot --release --no-default-features --features offscreen \
-//!     --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-off
+//!     --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-off \
+//!     --manifest docs/rendering-paths/captures/manifest.json
 //! ```
 //!
 //! "Slug on/off" is the `slug` cargo feature of `mikui-graphics`. The
 //! binary reads its own build setting, writes eight PNGs and a `run.json`
-//! (adapter, backend, file list) into `--out`, and changes no rendering
-//! behaviour. See `docs/rendering-paths/README.md`.
+//! into `--out`, and changes no rendering behaviour. `run.json` records the
+//! source revision and `crates` tree this binary was built from (the
+//! `MIKUI_BUILD_*` stamp of `build.rs`), the count of uncommitted build
+//! paths, the adapter, the backend and the file list. With `--manifest`,
+//! the binary then rewrites that manifest from the `run.json` of every
+//! Slug setting found next to `--out`, so a regenerated PNG is never
+//! attributed to another run's commit or GPU. See
+//! `docs/rendering-paths/README.md`.
 //!
 //! The clipping, borders and shadows scenes go through
 //! `mikui_graphics::capture_scene_rgba`. Glass (`Primitive::Backdrop`) is
@@ -42,26 +50,52 @@ mod capture {
     };
     use mikui_text::BitmapTextSystem;
 
-    /// One cell of the grid: 140 x 80 logical px. The shape inside it is
-    /// 120 x 60 at (10, 10) for whole bounds, and 120.5 x 60.5 at
-    /// (10.5, 10.25) for fractional bounds.
-    const CELL_W: f32 = 140.0;
-    const CELL_H: f32 = 80.0;
-
-    pub fn bounds(fractional: bool, col: u32, row: u32) -> Rect {
-        let (x, y, w, h) = if fractional {
-            (10.5, 10.25, 120.5, 60.5)
-        } else {
-            (10.0, 10.0, 120.0, 60.0)
-        };
-        Rect::new(
-            Point::new(x + col as f32 * CELL_W, y + row as f32 * CELL_H),
-            Size::new(w, h),
-        )
+    /// One cell layout of a capture grid. The shape inside each cell is
+    /// 120 x 60 at (`inset`, `inset`) for whole bounds, and 120.5 x 60.5 at
+    /// (`inset` + 0.5, `inset` + 0.25) for fractional bounds.
+    #[derive(Clone, Copy)]
+    pub struct Layout {
+        pub cell_w: f32,
+        pub cell_h: f32,
+        pub inset: f32,
     }
 
-    fn viewport(cols: u32, rows: u32) -> Size {
-        Size::new(cols as f32 * CELL_W, rows as f32 * CELL_H)
+    /// Clipping and borders: nothing is drawn outside the shape.
+    pub const COMPACT: Layout = Layout {
+        cell_w: 140.0,
+        cell_h: 80.0,
+        inset: 10.0,
+    };
+
+    /// Shadows and translucent panels: room for the whole shadow halo on
+    /// every side. The largest halo is the glass panel's theme shadow (blur
+    /// 24, so 16.8 px of blur extent plus the shadow quad's margin); the
+    /// drop shadow below reaches 11.2 px plus its 4 px offset.
+    pub const PADDED: Layout = Layout {
+        cell_w: 180.0,
+        cell_h: 120.0,
+        inset: 30.0,
+    };
+
+    impl Layout {
+        pub fn bounds(self, fractional: bool, col: u32, row: u32) -> Rect {
+            let (dx, dy, w, h) = if fractional {
+                (0.5, 0.25, 120.5, 60.5)
+            } else {
+                (0.0, 0.0, 120.0, 60.0)
+            };
+            Rect::new(
+                Point::new(
+                    self.inset + dx + col as f32 * self.cell_w,
+                    self.inset + dy + row as f32 * self.cell_h,
+                ),
+                Size::new(w, h),
+            )
+        }
+
+        pub fn viewport(self, cols: u32, rows: u32) -> Size {
+            Size::new(cols as f32 * self.cell_w, rows as f32 * self.cell_h)
+        }
     }
 
     fn grow(rect: Rect, by: f32) -> Rect {
@@ -74,8 +108,8 @@ mod capture {
     /// Clipping: a filled quad larger than its clip. Left cell is a
     /// rounded clip, right cell is a rectangular clip.
     pub fn clipping(fractional: bool) -> Scene {
-        let mut scene = Scene::new(viewport(2, 1));
-        let rounded = bounds(fractional, 0, 0);
+        let mut scene = Scene::new(COMPACT.viewport(2, 1));
+        let rounded = COMPACT.bounds(fractional, 0, 0);
         scene.push_clip_rounded(rounded, CornerRadii::all(16.0));
         scene.quad(Quad {
             rect: grow(rounded, 8.0),
@@ -84,7 +118,7 @@ mod capture {
             stroke: None,
         });
         scene.push(Primitive::PopClip);
-        let plain = bounds(fractional, 1, 0);
+        let plain = COMPACT.bounds(fractional, 1, 0);
         scene.push_clip(plain);
         scene.quad(Quad {
             rect: grow(plain, 8.0),
@@ -114,10 +148,10 @@ mod capture {
     pub fn borders(fractional: bool) -> Scene {
         let theme = WgpuTheme::default();
         let style = opaque_border_style(&theme);
-        let mut scene = Scene::new(viewport(2, 1));
-        panel(&mut scene, bounds(fractional, 0, 0), style);
+        let mut scene = Scene::new(COMPACT.viewport(2, 1));
+        panel(&mut scene, COMPACT.bounds(fractional, 0, 0), style);
         scene.quad(Quad {
-            rect: bounds(fractional, 1, 0),
+            rect: COMPACT.bounds(fractional, 1, 0),
             fill: style.fill,
             corner_radii: CornerRadii::all(style.corner_radius),
             stroke: Some(style.stroke),
@@ -140,8 +174,8 @@ mod capture {
     pub fn shadows(fractional: bool) -> Scene {
         let theme = WgpuTheme::default();
         let shadow = drop_shadow(&theme);
-        let mut scene = Scene::new(viewport(2, 1));
-        let rect = bounds(fractional, 0, 0);
+        let mut scene = Scene::new(PADDED.viewport(2, 1));
+        let rect = PADDED.bounds(fractional, 0, 0);
         scene.push(Primitive::Shadow(Shadow {
             rect,
             blur_radius: shadow.blur_radius,
@@ -159,13 +193,13 @@ mod capture {
         });
         let mut style = opaque_border_style(&theme);
         style.shadow = shadow;
-        panel(&mut scene, bounds(fractional, 1, 0), style);
+        panel(&mut scene, PADDED.bounds(fractional, 1, 0), style);
         scene
     }
 
     /// Contrasting opaque stripes under the translucent shapes.
     fn stripes() -> Scene {
-        let vp = viewport(2, 2);
+        let vp = PADDED.viewport(2, 2);
         let mut scene = Scene::new(vp);
         let mut x = 0.0;
         let mut dark = true;
@@ -192,9 +226,9 @@ mod capture {
     /// `Quad`.
     fn translucent_items(fractional: bool) -> Scene {
         let theme = WgpuTheme::default();
-        let mut scene = Scene::new(viewport(2, 2));
+        let mut scene = Scene::new(PADDED.viewport(2, 2));
         scene.quad(Quad {
-            rect: bounds(fractional, 0, 0),
+            rect: PADDED.bounds(fractional, 0, 0),
             fill: Color::rgba(0.2, 0.4, 1.0, 0.5),
             corner_radii: CornerRadii::all(12.0),
             stroke: Some(Stroke {
@@ -204,15 +238,15 @@ mod capture {
         });
         let mut style = opaque_border_style(&theme);
         style.fill = Color::rgba(1.0, 1.0, 1.0, 0.5);
-        panel(&mut scene, bounds(fractional, 1, 0), style);
+        panel(&mut scene, PADDED.bounds(fractional, 1, 0), style);
         glass_panel(
             &mut scene,
-            bounds(fractional, 0, 1),
+            PADDED.bounds(fractional, 0, 1),
             theme.glass_panel_style(),
             GlassMode::Blur,
         );
         scene.quad(Quad {
-            rect: bounds(fractional, 1, 1),
+            rect: PADDED.bounds(fractional, 1, 1),
             fill: Color::rgba(0.9, 0.2, 0.2, 0.5),
             corner_radii: CornerRadii::all(12.0),
             stroke: None,
@@ -322,6 +356,7 @@ mod capture {
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header()?;
         writer.write_image_data(rgba)?;
+        writer.finish()?;
         Ok(())
     }
 
@@ -329,12 +364,70 @@ mod capture {
         s.replace('\\', "\\\\").replace('"', "\\\"")
     }
 
+    /// A `build.rs` stamp, or `unknown` when git could not answer.
+    fn stamp(value: &str) -> &str {
+        if value.is_empty() {
+            "unknown"
+        } else {
+            value
+        }
+    }
+
+    /// The Slug setting directories, in manifest order.
+    const RUN_DIRS: [&str; 2] = ["slug-on", "slug-off"];
+
+    /// Rewrite `manifest` from the `run.json` of every Slug setting in the
+    /// manifest's directory. Each run keeps its own commit, tree, dirty
+    /// count and adapter, so regenerating one setting never relabels the
+    /// other.
+    fn write_manifest(manifest: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = manifest.parent().ok_or("manifest path has no directory")?;
+        let mut runs = Vec::new();
+        for run_dir in RUN_DIRS {
+            let path = dir.join(run_dir).join("run.json");
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let indented = text
+                    .trim_end()
+                    .lines()
+                    .map(|line| format!("    {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                runs.push(indented);
+            }
+        }
+        if runs.is_empty() {
+            return Err("no run.json next to the manifest".into());
+        }
+        let layout = |l: Layout, cases: &str| {
+            format!(
+                "{{\"cases\": [{cases}], \"cell\": \"{} x {}\", \"whole\": \"x={} y={} w=120 h=60\", \"fractional\": \"x={} y={} w=120.5 h=60.5\"}}",
+                l.cell_w,
+                l.cell_h,
+                l.inset,
+                l.inset,
+                l.inset + 0.5,
+                l.inset + 0.25,
+            )
+        };
+        let json = format!(
+            "{{\n  \"generatedBy\": \"rendering-paths-screenshot --manifest\",\n  \"boundsAreRelativeToEachCell\": true,\n  \"layouts\": {{\n    \"compact\": {},\n    \"padded\": {}\n  }},\n  \"runs\": [\n{}\n  ]\n}}\n",
+            layout(COMPACT, "\"clipping\", \"borders\""),
+            layout(PADDED, "\"shadows\", \"translucent\""),
+            runs.join(",\n"),
+        );
+        std::fs::write(manifest, json)?;
+        println!("wrote {}", manifest.display());
+        Ok(())
+    }
+
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut args = std::env::args().skip(1);
         let mut out = None;
+        let mut manifest = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--out" => out = args.next(),
+                "--manifest" => manifest = args.next(),
                 other => return Err(format!("unknown argument {other}").into()),
             }
         }
@@ -342,19 +435,29 @@ mod capture {
         std::fs::create_dir_all(&out)?;
 
         let slug = cfg!(feature = "slug");
+        let run_dir = if slug { RUN_DIRS[0] } else { RUN_DIRS[1] };
+        let features = if slug {
+            "--features offscreen"
+        } else {
+            "--no-default-features --features offscreen"
+        };
+        let command = format!(
+            "cargo run -p wgpu-screenshot --release {features} --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/{run_dir} --manifest docs/rendering-paths/captures/manifest.json"
+        );
         let text_system = BitmapTextSystem;
         let mut files: Vec<String> = Vec::new();
         let mut adapter = None;
 
-        // (name, columns, rows)
-        let cases: [(&str, u32, u32); 4] = [
-            ("clipping", 2, 1),
-            ("borders", 2, 1),
-            ("shadows", 2, 1),
-            ("translucent", 2, 2),
+        // (name, layout, columns, rows)
+        let cases: [(&str, Layout, u32, u32); 4] = [
+            ("clipping", COMPACT, 2, 1),
+            ("borders", COMPACT, 2, 1),
+            ("shadows", PADDED, 2, 1),
+            ("translucent", PADDED, 2, 2),
         ];
-        for (name, cols, rows) in cases {
-            let (w, h) = ((cols as f32 * CELL_W) as u32, (rows as f32 * CELL_H) as u32);
+        for (name, layout, cols, rows) in cases {
+            let size = layout.viewport(cols, rows);
+            let (w, h) = (size.width as u32, size.height as u32);
             let offscreen = OffscreenRenderer::with_backends(wgpu::Backends::PRIMARY, w, h)?;
             if adapter.is_none() {
                 let info = offscreen.adapter_info();
@@ -407,13 +510,24 @@ mod capture {
             .map(|f| format!("\"{f}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        // Source identity baked by `build.rs`: the HEAD revision, the git
+        // tree of `crates` at HEAD, and the count of uncommitted paths
+        // under `crates`, this package and the other build inputs.
         let json = format!(
-            "{{\n  \"slug\": {slug},\n  \"adapter\": \"{}\",\n  \"backend\": \"{}\",\n  \"deviceType\": \"{}\",\n  \"files\": [{list}]\n}}\n",
+            "{{\n  \"slug\": {slug},\n  \"dir\": \"{run_dir}\",\n  \"commit\": \"{}\",\n  \"cratesTree\": \"{}\",\n  \"dirtyPaths\": \"{}\",\n  \"adapter\": \"{}\",\n  \"backend\": \"{}\",\n  \"deviceType\": \"{}\",\n  \"command\": \"{}\",\n  \"files\": [{list}]\n}}\n",
+            escape(stamp(env!("MIKUI_BUILD_HEAD"))),
+            escape(stamp(env!("MIKUI_BUILD_PRODUCTION_TREE"))),
+            escape(stamp(env!("MIKUI_BUILD_DIRTY_PATHS"))),
             escape(&name),
             escape(&backend),
             escape(&device_type),
+            escape(&command),
         );
         std::fs::write(out.join("run.json"), json)?;
+        println!("wrote {}", out.join("run.json").display());
+        if let Some(manifest) = manifest {
+            write_manifest(std::path::Path::new(&manifest))?;
+        }
         Ok(())
     }
 }

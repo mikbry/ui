@@ -1,0 +1,12 @@
+{
+  "slug": false,
+  "dir": "slug-off",
+  "commit": "1e6a769240e4b10edb87d204ca71956ce6bb728a",
+  "cratesTree": "0358bd5bc79585f3706d042e0956330119a3a94a",
+  "dirtyPaths": "1",
+  "adapter": "Apple M4 Max",
+  "backend": "Metal",
+  "deviceType": "IntegratedGpu",
+  "command": "cargo run -p wgpu-screenshot --release --no-default-features --features offscreen --bin rendering-paths-screenshot -- --out docs/rendering-paths/captures/slug-off --manifest docs/rendering-paths/captures/manifest.json",
+  "files": ["clipping-whole.png", "clipping-fractional.png", "borders-whole.png", "borders-fractional.png", "shadows-whole.png", "shadows-fractional.png", "translucent-whole.png", "translucent-fractional.png"]
+}
