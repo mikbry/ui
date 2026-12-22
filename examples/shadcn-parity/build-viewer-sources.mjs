@@ -715,6 +715,8 @@ export function collectSources() {
         rust['Headless behavior'] = excerpt('crates/core/src/headless/resizable.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['DOM host'] = excerpt('crates/web/src/resizable.rs');
         rust['DOM mount'] = fn(module, 'mount_splits');
+        rust['Split configuration'] = fn(module, 'split_config');
+        rust['Authored class value'] = fn(module, 'authored');
         rust['Missing WebGPU host'] = excerpt(fixture + 'viewer-pane.mjs', /^const noCanvasHost/, /^]\);/);
         ref['Reference frame'] = tsx('resizable-examples');
         ref['Reference provenance'] = excerpt(reference + 'README.md', /^## Resizable$/);
@@ -746,6 +748,7 @@ export function collectSources() {
         rust['Headless behavior'] = excerpt('crates/core/src/headless/sheet.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['DOM host'] = excerpt('crates/web/src/sheet.rs');
         rust['DOM mount'] = fn(module, 'mount_sheets');
+        rust['Panel configuration'] = fn(module, 'panel_config');
         rust['Missing WebGPU host'] = excerpt(fixture + 'viewer-pane.mjs', /^const noCanvasHost/, /^]\);/);
         ref['Reference frame'] = tsx('sheet-examples');
         ref.Button = tsx('ui/button');

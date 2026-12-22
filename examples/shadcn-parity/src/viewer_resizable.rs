@@ -95,6 +95,36 @@ pub(super) fn examples() -> View {
         .finish()
 }
 
+/// The one value `prefix` introduces. A missing or repeated token is an error.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "webgpu-canvas"))))]
+fn authored<'a>(classes: &'a str, prefix: &str) -> Result<&'a str, String> {
+    let mut values = classes
+        .split_whitespace()
+        .filter_map(|class| class.strip_prefix(prefix));
+    match (values.next(), values.next()) {
+        (Some(value), None) => Ok(value),
+        _ => Err(format!("a split needs one {prefix}* class: {classes}")),
+    }
+}
+
+/// The axis and first pane's percentage that `split` wrote.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "webgpu-canvas"))))]
+fn split_config(classes: &str) -> Result<(ResizableOrientation, f64), String> {
+    let has = |name: &str| classes.split_whitespace().any(|class| class == name);
+    let orientation = match (has("resizable-horizontal"), has("resizable-vertical")) {
+        (true, false) => ResizableOrientation::Horizontal,
+        (false, true) => ResizableOrientation::Vertical,
+        _ => return Err(format!("a split needs one axis class: {classes}")),
+    };
+    let value = authored(classes, "resizable-at-")?;
+    let primary = value
+        .parse::<u8>()
+        .ok()
+        .filter(|percent| *percent <= 100)
+        .ok_or_else(|| format!("invalid split percentage: {value}"))?;
+    Ok((orientation, f64::from(primary)))
+}
+
 /// Replace each authored split with a `WebResizable` around its two panes.
 /// Inner splits come later in document order, so mount in reverse.
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
@@ -118,13 +148,8 @@ pub(super) fn mount_splits() -> Result<(), wasm_bindgen::JsValue> {
                 .ok_or_else(|| JsValue::from_str("Missing split"))?,
         )?;
         let classes = authored.class_name();
-        let has = |name: &str| classes.split_whitespace().any(|class| class == name);
-        let orientation = if has("resizable-vertical") {
-            ResizableOrientation::Vertical
-        } else {
-            ResizableOrientation::Horizontal
-        };
-        let primary = if has("resizable-at-25") { 25.0 } else { 50.0 };
+        let (orientation, primary) =
+            split_config(&classes).map_err(|error| JsValue::from_str(&error))?;
         let model = Resizable::new(
             orientation,
             primary,
@@ -152,6 +177,30 @@ pub(super) fn mount_splits() -> Result<(), wasm_bindgen::JsValue> {
 mod tests {
     use super::*;
     use mikui_core::components::Mikui;
+
+    #[test]
+    fn split_configuration_is_read_in_full_or_rejected() {
+        use ResizableOrientation::{Horizontal, Vertical};
+        assert_eq!(
+            split_config("resizable-split resizable-vertical resizable-at-37 flex"),
+            Ok((Vertical, 37.0))
+        );
+        assert_eq!(
+            split_config("resizable-horizontal resizable-at-0"),
+            Ok((Horizontal, 0.0))
+        );
+        for bad in [
+            "resizable-horizontal",
+            "resizable-at-25",
+            "resizable-horizontal resizable-vertical resizable-at-25",
+            "resizable-horizontal resizable-at-25 resizable-at-50",
+            "resizable-horizontal resizable-at-101",
+            "resizable-horizontal resizable-at-half",
+            "resizable-horizontal resizable-at-",
+        ] {
+            assert!(split_config(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn six_splits_each_hold_two_panes() {

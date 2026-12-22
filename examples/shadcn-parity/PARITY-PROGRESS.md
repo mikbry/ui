@@ -149,7 +149,8 @@ All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each 
 
 - **WebGPU is missing.** The browser canvas host has no Sheet mount. That pane reports the gap.
 - `WebSheet` always adds a text `Close` button at the top left. The No Close Button example therefore still has one, and it takes initial focus where upstream focuses the first field.
-- The panel adds 24px padding, keeps the footer under the content instead of at the bottom edge, and has no backdrop blur or slide transition.
+- Panels use the `WebSheet` defaults: a 320-unit extent clamped to the viewport, on every edge. Upstream is three quarters of the width up to 384px, and its Side example limits top and bottom panels to half the height. At a 320px viewport a left or right panel covers the whole screen, so no backdrop is left to press.
+- There are no public header, title, description or footer parts. Those elements carry no styling here: no header or footer padding, muted description or full-width footer buttons. The panel adds its own 24px padding, keeps the footer under the content, and has no backdrop blur or slide transition.
 - The DOM pane does not apply `capitalize`, so the side triggers read in lower case.
 - Typed values stay while a Sheet is closed. The pinned reference remounts its fields and starts over.
 - #1243 covers dialog focus return and #1244 a fixed popup inside a Sheet. Focus returned to each trigger here, and no pinned Sheet example holds a popup, so neither was reproduced.

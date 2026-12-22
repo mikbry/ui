@@ -685,6 +685,8 @@ test('Resizable shows the shared model, DOM host and missing canvas host', () =>
     assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/resizable.rs');
     assert.equal(sources[rust['DOM host']].path, 'crates/web/src/resizable.rs');
     assert.match(sources[rust['DOM mount']].code, /WebResizable::new/);
+    assert.match(sources[rust['Split configuration']].code, /fn split_config/);
+    assert.match(sources[rust['Authored class value']].code, /fn authored/);
     assert.match(sources[rust['Missing WebGPU host']].code, /no Resizable mount/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/resizable-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/resizable.tsx'));
@@ -741,6 +743,9 @@ test('Sheet shows the shared model, DOM host and missing canvas host', () => {
     const {rust, ref} = examples['sheet/' + id];
     assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/sheet.rs');
     assert.match(sources[rust['DOM mount']].code, /WebSheet::new/);
+    assert.match(sources[rust['Panel configuration']].code, /fn panel_config/);
+    // Panels use production sizing and authored layout only.
+    assert.doesNotMatch(sources[rust['DOM mount']].code, /extent|inner_width|inner_height/);
     assert.match(sources[rust['Missing WebGPU host']].code, /no Sheet mount/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/sheet-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/sheet.tsx'));
