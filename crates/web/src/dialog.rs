@@ -859,7 +859,14 @@ impl Projection {
                 .foreign_native_modal(None, Some(self.dialog.as_ref())))
         .then(|| {
             self.controls
-                .first()
+                .iter()
+                .find(|(_, element)| element.has_attribute("autofocus"))
+                .or_else(|| {
+                    self.controls
+                        .iter()
+                        .find(|(_, element)| element.tab_index() >= 0)
+                })
+                .or_else(|| self.controls.first())
                 .map(|(_, e)| e.clone())
                 .unwrap_or_else(|| self.dialog.clone().unchecked_into())
         })

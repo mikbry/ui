@@ -4,6 +4,16 @@ use crate::walker::HitTestEntry;
 use mikui_core::components::chart::model;
 use mikui_core::headless::ChartKind;
 
+mod compact;
+pub(crate) use compact::ChartTooltipRenderer;
+
+pub(crate) fn measure_tooltip(
+    props: &serde_json::Value,
+    available: Option<f32>,
+) -> mikui_layout::Measured {
+    compact::measure_tooltip(props, available)
+}
+
 pub(crate) struct ChartRenderer;
 
 pub(crate) fn measure(
@@ -16,7 +26,16 @@ pub(crate) fn measure(
         .unwrap_or(width)
         .min(width);
     let series = props["series"].as_array().map_or(0, Vec::len);
-    let height = (width * 0.45).clamp(106., 200.) + 66. + 18. * series as f32;
+    let height = if props["display"].is_object() {
+        (width * 0.5625).max(200.0)
+            + if props["display"]["summary"].is_string() {
+                124.0
+            } else {
+                0.0
+            }
+    } else {
+        (width * 0.45).clamp(106., 200.) + 66. + 18. * series as f32
+    };
     mikui_layout::Measured::new(
         width,
         mikui_layout::explicit_height_px(style).unwrap_or(height),
@@ -65,6 +84,17 @@ impl WgpuRenderable for ChartRenderer {
             return Ok(WgpuRenderOutcome::ChildrenHandled);
         };
         let bounds = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size);
+        if let Some(display) = &chart.display {
+            compact::paint(
+                ctx,
+                node,
+                bounds,
+                &chart,
+                display,
+                props["tooltip_dismissed"] == true,
+            );
+            return Ok(WgpuRenderOutcome::ChildrenHandled);
+        }
         let data = &chart.data;
         let x = bounds.origin.x + 5.;
         let y = bounds.origin.y + 4.;
@@ -265,7 +295,7 @@ fn curve(scene: &mut Scene, _plot: Rect, points: &[Point], color: Color, baselin
     }
 }
 
-pub(crate) fn point_at(
+pub fn point_at(
     tree: &mut mikui_runtime::AppTree,
     id: mikui_runtime::NodeId,
     plot: Rect,
@@ -283,10 +313,16 @@ pub(crate) fn point_at(
     let Some(chart) = model(props) else {
         return false;
     };
-    let Some(row) = chart.data.hit((point.x - plot.origin.x) / plot.size.width) else {
+    if point.y < plot.origin.y || point.y > plot.height_end() {
+        return false;
+    }
+    let rtl = chart.display.is_some() && tree.direction(id) == mikui_runtime::Direction::Rtl;
+    let Some(row) = chart.row_at((point.x - plot.origin.x) / plot.size.width, rtl) else {
         return false;
     };
-    row != chart.selected && select(tree, id, ChartSelection::Row(row)).is_some()
+    let changed = row != chart.selected && select(tree, id, ChartSelection::Row(row)).is_some();
+    let revived = mikui_core::components::chart::dismiss_tooltip(tree, id, false);
+    changed || revived
 }
 
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]

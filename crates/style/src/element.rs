@@ -1,0 +1,289 @@
+//! Render-neutral presentation values carried by ordinary elements.
+
+/// A theme token or a palette value with a light and dark form.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Paint {
+    /// Resolve shared recipe tokens against the active theme at paint time.
+    Themed {
+        light: crate::recipe::Color,
+        dark: crate::recipe::Color,
+    },
+    Primary,
+    /// Relative OKLCH color retaining the primary token's hue and opacity.
+    PrimaryTone {
+        light: f32,
+        dark: f32,
+        chroma_scale: f32,
+    },
+    PrimaryForeground,
+    Secondary,
+    SecondaryForeground,
+    Background,
+    Foreground,
+    MutedForeground,
+    Muted,
+    MutedTint(f32),
+    InputTint(f32),
+    Border,
+    Destructive,
+    ForegroundTint(f32),
+    BackgroundTint {
+        light: f32,
+        dark: f32,
+    },
+    DestructiveTint {
+        light: f32,
+        dark: f32,
+    },
+    Srgb {
+        light: [u8; 3],
+        dark: [u8; 3],
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    pub fill: Paint,
+    pub radius: f32,
+    pub stroke: Option<(Paint, f32)>,
+}
+
+/// Inherited text color on an ordinary element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foreground(pub Paint);
+
+/// Alternate text color inherited by an element's contents on hover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverForeground(pub Paint);
+
+/// Underline offset in logical pixels relative to the text baseline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Underline(pub u32);
+
+/// An animated highlight across the glyphs of a text element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shimmer;
+
+impl Shimmer {
+    pub const DURATION_SECONDS: f32 = 2.0;
+    pub const MIN_ALPHA: f32 = 0.2;
+    pub const SPREAD_PX: f32 = 40.;
+    pub const SPREAD_CH: f32 = 3.;
+}
+
+/// Alternate surface fill when the pointer is over the element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverFill(pub Paint);
+
+/// Alternate fill for the trigger of an expanded surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExpandedFill(pub Paint);
+
+/// Prefer the inline edge with less overflow. Limit height to the space
+/// above or below the anchor so the popup cannot cover its own control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FitAroundAnchor;
+
+/// Override a floating element's preferred width at a wider breakpoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorWidth {
+    pub min_viewport: f32,
+    pub width: f32,
+}
+
+/// Measure the panel's height at its resolved width before constraining the viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchorIntrinsicHeight;
+
+/// Align a popup along its cross axis (logical inline for a vertical placement,
+/// downward for a horizontal placement).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorAlignmentOffset(pub f32);
+
+/// Size a popup from its trigger or its contents within the available width and configured cap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorIntrinsicWidth {
+    pub min: f32,
+    pub match_trigger: bool,
+}
+
+/// Independent inline edges on a joined surface, in logical order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InlineRadii {
+    pub start: f32,
+    pub end: f32,
+}
+
+/// An outer ring that does not change the layout bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    pub color: Paint,
+    pub width: f32,
+}
+
+/// A corner radius override that keeps the element's existing fill and stroke.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CornerRadius(pub f32);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextRun {
+    pub text: String,
+    pub color: Paint,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextRow {
+    pub runs: Vec<TextRun>,
+    pub gutter: Vec<TextRun>,
+    pub fill: Option<Paint>,
+    pub label: Option<usize>,
+}
+
+/// Presentation for a Text element with fixed cells and optional overflow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreformattedText {
+    pub rows: Vec<TextRow>,
+    pub row_part: Option<&'static str>,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub cell: f32,
+    pub padding: f32,
+    pub padding_top: f32,
+    pub padding_bottom: f32,
+    pub gutter: f32,
+    pub wrap: bool,
+    pub max_height: Option<f32>,
+    pub vertical_scroll: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelRecipe {
+    pub inset: f32,
+    pub breakpoint: f32,
+    pub side_breakpoint: f32,
+    pub side_width: f32,
+    pub narrow_side_fraction: f32,
+    pub max_vertical_gap: f32,
+    pub height: f32,
+    pub center_width: f32,
+    pub center_margin: f32,
+    pub backdrop_alpha: f32,
+    pub radius: f32,
+    pub stack_offset: f32,
+}
+
+/// Exterior decoration for a floating surface, outside its content clip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Elevation {
+    pub ring_width: f32,
+    pub ring_alpha: f32,
+    pub shadows: [crate::ShadowLayer; 2],
+}
+
+/// An inset, decorative dashed stroke. Does not change layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DashedBorder {
+    pub color: Paint,
+    pub width: f32,
+    pub radius: f32,
+}
+
+/// An intrinsic inline size for surfaces without measurable content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntrinsicWidth(pub u32);
+
+/// Base width used by the default stylesheet when no explicit width is
+/// resolved, including before a responsive utility becomes active.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FallbackWidth(pub u32);
+
+/// Preferred paragraph rhythm and wrapping on hosts with a text layout engine.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paragraph {
+    pub line_height_em: f32,
+    pub balance: bool,
+}
+
+/// Maximum visible lines of plain, wrapping text. Keep the full accessible string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineClamp(pub std::num::NonZeroU16);
+
+/// Intrinsic leaf sizing from the widest of its possible labels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelBox {
+    pub labels: Vec<String>,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub inline_inset: f32,
+    pub height: f32,
+}
+
+/// Paint this element above the other elements in its current layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Raised(pub bool);
+
+/// A transient paint effect, applied after measuring the element. The
+/// origin is a fraction of the element's box on each axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaintMotion {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub opacity: f32,
+    pub blur: f32,
+    pub origin: [f32; 2],
+}
+
+impl Default for PaintMotion {
+    fn default() -> Self {
+        Self {
+            x: 0.,
+            y: 0.,
+            scale: 1.,
+            opacity: 1.,
+            blur: 0.,
+            origin: [0.5; 2],
+        }
+    }
+}
+
+/// Appearance and popup metrics for a single-line choice field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChoiceField {
+    pub row_height: f32,
+    pub height: f32,
+    pub radius: f32,
+    pub padding_start: f32,
+    pub padding_end: f32,
+    pub border_width: f32,
+    pub border: Paint,
+    /// A transparent trigger in light mode. Dark mode tints the input.
+    pub dark_fill: Paint,
+    pub dark_hover_fill: Paint,
+    pub text: Paint,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub icon: Paint,
+    pub icon_size: f32,
+    pub icon_inset: f32,
+    pub group_indent: f32,
+    pub focus_ring_width: f32,
+    pub focus_ring_opacity: f32,
+    pub invalid_ring: Option<Outline>,
+    pub disabled_opacity: f32,
+}
+
+/// Reflect an icon's artwork in an RTL direction scope without changing its layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MirrorInRtl;
+
+/// Shared logical pixel inset and gap for a stack of related sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionSpacing(pub u32);
+
+/// Which edges use the inherited section spacing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionInset {
+    Inline,
+    All,
+}

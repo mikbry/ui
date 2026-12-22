@@ -1,0 +1,9 @@
+[
+  { "id": "demo", "label": "Preview", "height": 416 },
+  { "id": "size", "label": "Sizes", "height": 284 },
+  { "id": "spacing", "label": "Spacing", "height": 284 },
+  { "id": "orientation", "label": "Orientation", "height": 448 },
+  { "id": "api", "label": "API", "height": 460 },
+  { "id": "plugin", "label": "Plugins", "height": 416 },
+  { "id": "rtl", "label": "RTL", "height": 468 }
+]

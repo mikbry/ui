@@ -29,6 +29,7 @@ pub enum ParagraphDirection {
 pub enum PlanScript {
     Latin,
     Arabic,
+    Hebrew,
     /// Directional formatting/marks and paragraph separators; no ink/advance.
     Invisible,
 }
@@ -105,13 +106,40 @@ pub fn plan_bidi_text(
     candidates: &[FontId],
     direction: ParagraphDirection,
 ) -> Result<BidiPlan, ShapeError> {
+    plan_bidi_text_inner(system, source, size_px, candidates, direction, false)
+}
+
+pub(super) fn plan_bidi_label(
+    system: &CompositeTextSystem,
+    source: &str,
+    size_px: f32,
+    candidates: &[FontId],
+) -> Result<BidiPlan, ShapeError> {
+    plan_bidi_text_inner(
+        system,
+        source,
+        size_px,
+        candidates,
+        ParagraphDirection::Auto,
+        true,
+    )
+}
+
+fn plan_bidi_text_inner(
+    system: &CompositeTextSystem,
+    source: &str,
+    size_px: f32,
+    candidates: &[FontId],
+    direction: ParagraphDirection,
+    allow_hebrew: bool,
+) -> Result<BidiPlan, ShapeError> {
     if source.len() > MAX_SOURCE_BYTES || candidates.len() > MAX_CANDIDATES {
         return Err(ShapeError::Limit);
     }
     if !size_px.is_finite() || !(0.0..=4096.0).contains(&size_px) || size_px == 0.0 {
         return Err(ShapeError::Size);
     }
-    validate_source(source)?;
+    validate_scripts(source, allow_hebrew)?;
     let base = match direction {
         ParagraphDirection::Auto => BaseDirection::Auto,
         ParagraphDirection::Ltr => BaseDirection::Ltr,
@@ -231,6 +259,7 @@ pub(super) fn shape_items(
                 direction,
                 match item.script {
                     PlanScript::Arabic => Script::ARABIC,
+                    PlanScript::Hebrew => Script::HEBREW,
                     _ => Script::LATIN,
                 },
             )?;
@@ -319,11 +348,17 @@ fn arabic_letter(ch: char) -> bool {
     matches!(ch, '\u{0621}'..='\u{063a}' | '\u{0640}'..='\u{064a}')
 }
 
+fn hebrew_letter(ch: char) -> bool {
+    matches!(ch, '\u{05d0}'..='\u{05ea}')
+}
+
 fn script(ch: char) -> Option<PlanScript> {
     if invisible(ch) {
         Some(PlanScript::Invisible)
     } else if arabic_letter(ch) || arabic_mark(ch) || matches!(ch, '\u{0660}'..='\u{0669}') {
         Some(PlanScript::Arabic)
+    } else if hebrew_letter(ch) {
+        Some(PlanScript::Hebrew)
     } else if ch.is_alphabetic() || ('\u{0300}'..='\u{036f}').contains(&ch) {
         Some(PlanScript::Latin)
     } else {
@@ -331,7 +366,7 @@ fn script(ch: char) -> Option<PlanScript> {
     }
 }
 
-pub(super) fn validate_source(source: &str) -> Result<(), ShapeError> {
+pub(super) fn validate_scripts(source: &str, allow_hebrew: bool) -> Result<(), ShapeError> {
     let mut base = None;
     let mut opens = 0;
     let mut arabic_before_control = false;
@@ -374,6 +409,8 @@ pub(super) fn validate_source(source: &str) -> Result<(), ShapeError> {
             }
         } else if arabic_letter(ch) {
             base = Some(PlanScript::Arabic);
+        } else if allow_hebrew && hebrew_letter(ch) {
+            base = Some(PlanScript::Hebrew);
         } else if (' '..='~').contains(&ch)
             || (('\u{a0}'..='\u{24f}').contains(&ch) && ch != '\u{ad}')
         {

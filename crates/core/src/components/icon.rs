@@ -67,6 +67,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// Icons by name need a bundled set and are not part of this element: the
 /// vector data is always supplied by the caller (the status icons excepted,
 /// which are built from paths in this crate's dependencies).
+#[derive(Clone)]
 pub struct Icon {
     class: String,
     props: Option<IconProps>,
@@ -178,14 +179,8 @@ impl LowerToTree for Icon {
     }
 }
 
-/// The one tree the three renderers' acceptance tests share (#1199): a text
-/// label, a named check icon that follows the text colour, and a decorative
-/// cross icon painted with the destructive token.
-#[doc(hidden)]
-pub mod fixture {
-    use super::{Icon, IconLabel, IconStatus};
-    use crate::components::{Mikui, Text, View};
-    use mikui_runtime::ColorRole;
+/// Reusable stroke geometry shared by components and acceptance fixtures.
+pub mod glyph {
     use mikui_vector::{
         Affine2, Bounds, Document, FillRule, LineCap, LineJoin, Paint, PathCommand, Shape, Stroke,
         Vec2, VectorPath, ViewBox,
@@ -261,6 +256,26 @@ pub mod fixture {
             &[&[(18.0, 6.0), (6.0, 18.0)], &[(6.0, 6.0), (18.0, 18.0)]],
         )
     }
+
+    pub fn chevron_document(left: bool) -> Document {
+        let path = if left {
+            [(15., 18.), (9., 12.), (15., 6.)]
+        } else {
+            [(9., 18.), (15., 12.), (9., 6.)]
+        };
+        stroked_document(24., 2., &[&path])
+    }
+}
+
+/// The one tree the three renderers' acceptance tests share (#1199): a text
+/// label, a named check icon that follows the text colour, and a decorative
+/// cross icon painted with the destructive token.
+#[doc(hidden)]
+pub mod fixture {
+    pub use super::glyph::{check_document, cross_document, stroked_document};
+    use super::{Icon, IconLabel, IconStatus};
+    use crate::components::{Mikui, Text, View};
+    use mikui_runtime::ColorRole;
 
     /// The accessible name of the fixture's named icon.
     pub const NAMED: &str = "Saved";

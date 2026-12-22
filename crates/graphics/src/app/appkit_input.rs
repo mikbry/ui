@@ -141,6 +141,9 @@ impl WgpuApp {
         if self.route_overlay_key(key, true, repeat, false).is_some() {
             return None;
         }
+        if self.route_anchored_key(key, text, repeat) {
+            return None;
+        }
         // The enabled F6 theme toggle, ahead of control keys as in winit.
         if self.theme_toggle_enabled && key == PhysicalKey::Code(KeyCode::F6) {
             if !repeat {
@@ -189,6 +192,7 @@ impl WgpuApp {
                         || self.apply_navigation_key(key)
                         || self.apply_focused_disclosure_key(key, repeat)
                         || self.apply_focused_textarea_key(key, text)
+                        || self.apply_focused_view_input_key(key, repeat)
                         || self.apply_custom_control_key_down(key, repeat)
                         || self.apply_key_to_scroll_area(key);
                     self.shift_held = previous;

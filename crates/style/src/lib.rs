@@ -1,19 +1,11 @@
 #![forbid(unsafe_code)]
-//! # mikui-style — shared color-token catalog
+//! # mikui-style — shared tokens and component recipes
 //!
-//! `mikui-core` deliberately stays colorless by design (see
-//! `crates/core/src/theme.rs`'s own doc comment): it describes themes as
-//! abstract values (`ThemeMode`, `ColorTheme`), leaving the translation into
-//! platform-specific colors to each backend. Today that leaves no shared
-//! layer between that abstract enum and each color-capable renderer's own
-//! from-scratch palette — `mikui-graphics` has its own `WgpuTheme` token table,
-//! `mikui-web` has its own CSS variables, and a future `mikui-metal` (or any
-//! other GPU backend) would have to invent a third copy, or wrongly depend
-//! on `mikui-graphics` just to reuse its numbers.
-//!
-//! `mikui-style` is that shared layer, sitting conceptually between
-//! `mikui-core`'s abstract enums and each color-capable renderer — not a
-//! dependency of either, so a future `mikui-metal` can depend on it alone.
+//! Component lowering uses recipes here. Headless logic stays independent
+//! of them. A recipe resolves a component's appearance into plain data for
+//! its elements. Renderers translate these values into their own primitives
+//! or platform properties. This crate has no dependency on core, the runtime
+//! or a renderer.
 //! It owns these shared style values:
 //!
 //! - [`Oklch`] (defined in `mikui-color`, re-exported here) + [`ColorTokens`] — the literal oklch numbers from shadcn/ui's
@@ -47,10 +39,49 @@
 //!   (Liquid Glass, native `Dialog`/`Menu` chrome) — a separate, later
 //!   initiative; [`SurfaceMaterial`] only reserves the slot.
 
+pub mod accordion;
+pub mod alert;
+pub mod avatar;
+pub mod badge;
+pub mod button;
 mod card;
+pub mod carousel;
+pub mod choice;
+pub mod code_block;
+pub mod collapsible;
 mod contrast;
+pub mod data_table;
+pub mod dialog;
+pub mod drawer;
+pub mod dropdown_menu;
+pub mod element;
+pub mod empty;
+pub mod field;
+pub mod hover_card;
+pub mod input_group;
+pub mod input_otp;
+pub mod item;
+pub mod kbd;
+pub mod label;
+pub mod marker;
 mod material;
+pub mod menubar;
+pub mod message;
+pub mod message_content;
+pub mod message_scroller;
+pub mod native_select;
+pub mod navigation_menu;
+pub mod pagination;
+pub mod popover;
+pub mod popover_layout;
+pub mod progress;
+pub mod questionnaire;
+pub mod radio_group;
+pub mod recipe;
+pub mod slider;
+pub mod textarea;
 mod tokens;
+pub mod tooltip;
 
 pub use card::{card, CardRecipe, ShadowLayer};
 pub use contrast::HIGH_CONTRAST_COLORS;

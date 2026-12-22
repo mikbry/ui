@@ -1,8 +1,15 @@
-use mikui_runtime::{AccessRole, AppTree, ClassParseError, NodeId};
+use std::time::Duration;
+
+use mikui_runtime::{AccessRole, AppTree, ClassParseError, Direction, NodeId};
 use serde_json::{json, Value};
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{Component, LowerToTree, LoweringRegistry, View};
 use crate::headless::{progress_name, ProgressState};
+
+mod composed;
+mod controlled;
+pub use composed::{outputs, set_value};
+pub use controlled::ControlledProgress;
 
 /// Named, non-interactive task status. Starts indeterminate. Set a value
 /// for determinate progress, e.g. `Progress::new("Upload").value(3.0).max(4.0)`.
@@ -12,6 +19,7 @@ pub struct Progress {
     max: f32,
     disabled: bool,
     class: String,
+    composed: Option<composed::Options>,
 }
 
 impl Progress {
@@ -22,6 +30,7 @@ impl Progress {
             max: 100.0,
             disabled: false,
             class: String::new(),
+            composed: None,
         }
     }
 
@@ -31,10 +40,85 @@ impl Progress {
         self
     }
 
-    /// Defaults to 100 for non-positive or non-finite maxima.
+    /// Use the default 0–100 range if the supplied bounds are invalid.
     pub fn max(mut self, max: f32) -> Self {
         self.max = max;
         self
+    }
+
+    /// Use the shared progress landmark, track and indicator.
+    pub fn composed(mut self) -> Self {
+        self.options();
+        self
+    }
+
+    fn options(&mut self) -> &mut composed::Options {
+        self.composed.get_or_insert_with(Default::default)
+    }
+
+    pub fn min(mut self, min: f32) -> Self {
+        self.options().min = min;
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.options().label = Some(label.into());
+        self
+    }
+
+    pub fn show_value(mut self, show: bool) -> Self {
+        self.options().show_value = show;
+        self
+    }
+
+    pub fn direction(mut self, direction: Direction) -> Self {
+        self.options().direction = Some(direction);
+        self
+    }
+
+    pub fn arabic_digits(mut self, enabled: bool) -> Self {
+        self.options().arabic_digits = enabled;
+        self
+    }
+
+    /// Center the bar at the given percentage of the available width.
+    pub fn width_percent(mut self, percent: u8) -> Self {
+        self.options().width_percent = percent.min(100);
+        self
+    }
+
+    /// Use the recipe's compact percentage width.
+    pub fn compact(self) -> Self {
+        self.width_percent(mikui_style::progress::progress().compact_percent)
+    }
+
+    pub fn max_width_sm(mut self) -> Self {
+        self.options().max_width = Some(mikui_style::progress::progress().max_width);
+        self
+    }
+
+    /// Schedule one progress update on platforms supporting retained view timers.
+    pub fn value_after(mut self, delay: Duration, value: impl Into<Option<f32>>) -> Self {
+        self.options().delayed = Some((delay, value.into()));
+        self
+    }
+
+    pub(crate) fn controlled_range(mut self, value: f32, min: f32, max: f32) -> Self {
+        self.value = Some(value);
+        self.max = max;
+        let options = self.options();
+        options.min = min;
+        options.delayed = None;
+        self
+    }
+
+    /// Stack a bar above its control with the recipe's shared spacing and width.
+    fn controlled_layout(mut progress: Progress, slider: impl Component + 'static) -> View {
+        let mut layout = View::new().class(mikui_style::progress::progress().controls);
+        if let Some(direction) = progress.options().direction.take() {
+            layout = layout.direction(direction);
+        }
+        layout.child(progress).child(slider)
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -57,6 +141,9 @@ impl LowerToTree for Progress {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        if let Some(options) = self.composed.as_ref() {
+            return composed::lower(tree, parent, self, options);
+        }
         let state = ProgressState::new(self.value, self.max);
         let props = json!({
             "value": state.value(),

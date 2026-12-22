@@ -509,7 +509,11 @@ fn expand_text_primitive(
                 .map(|g| run.origin_x_px + g.x_px + g.x_advance_px)
         })
         .fold(0.0_f32, f32::max);
-    if total_width > text.rect.size.width {
+    // Alignment can round the final pen fractionally past the stored width.
+    // In particular, RTL lines aligned at the right edge must not switch to
+    // bitmap because the renderer sums the last advance in a different order.
+    let width_tolerance = 2.0 * f32::EPSILON * text.rect.size.width.max(1.0);
+    if total_width > text.rect.size.width + width_tolerance {
         return vec![Primitive::Text(text.clone())];
     }
 

@@ -72,6 +72,26 @@ fn read_disclosure_state(tree: &AppTree, id: NodeId) -> Option<DisclosureState> 
     })
 }
 
+/// The active label, shared by preview, Collapsible and Accordion renderers.
+pub fn active_label(props: &serde_json::Value) -> &str {
+    if props["open"] == true {
+        if let Some(label) = props["preview"]["expanded_label"].as_str() {
+            return label;
+        }
+    }
+    props["label"].as_str().unwrap_or("")
+}
+
+/// The preceding retained text for a preview disclosure.
+pub fn preview_text(props: &serde_json::Value) -> Option<&str> {
+    props["preview"][if props["open"] == true {
+        "full"
+    } else {
+        "short"
+    }]
+    .as_str()
+}
+
 fn write_disclosure_open(tree: &mut AppTree, id: NodeId, open: bool) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
@@ -81,17 +101,57 @@ fn write_disclosure_open(tree: &mut AppTree, id: NodeId, open: bool) -> bool {
     };
     let mut new_props = props.clone();
     new_props["open"] = json!(open);
+    if let Some(text) = preview_text(&new_props) {
+        let preceding = tree
+            .get(id)
+            .and_then(|node| node.parent)
+            .and_then(|parent| tree.get(parent))
+            .and_then(|parent| {
+                parent
+                    .children
+                    .iter()
+                    .position(|&child| child == id)
+                    .and_then(|index| index.checked_sub(1))
+                    .and_then(|index| parent.children.get(index).copied())
+            });
+        if let Some(preceding) = preceding {
+            tree.set_text(preceding, text);
+        }
+    }
     tree.set_custom_props(id, &new_props)
 }
 
 /// `trigger_id`'s content `View` — its only sibling, pushed right after it
-/// by [`push_disclosure_trigger`]. Same fixed-adjacency shape as
+/// by `push_disclosure_trigger`. Same fixed-adjacency shape as
 /// [`super::context_menu`]'s own `content_id_of`.
-fn content_id_of(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
+pub fn content_id_of(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
+    if let NodeKind::Custom { props, .. } = &tree.get(trigger_id)?.kind {
+        if props["composed"] == true {
+            let id = serde_json::from_value(props["panel"].clone()).ok()?;
+            return tree.get(id).map(|node| node.id);
+        }
+    }
     let wrapper_id = tree.get(trigger_id)?.parent?;
     let children = tree.get(wrapper_id)?.children.clone();
     let trigger_index = children.iter().position(|&c| c == trigger_id)?;
     children.get(trigger_index + 1).copied()
+}
+
+/// A composed disclosure paints with its supplied Button presentation.
+pub fn button_presentation(props: &serde_json::Value) -> Option<mikui_runtime::ButtonProps> {
+    let active = if props["open"] == true && props["expanded_button"].is_object() {
+        &props["expanded_button"]
+    } else {
+        &props["button"]
+    };
+    let mut button: mikui_runtime::ButtonProps = serde_json::from_value(active.clone()).ok()?;
+    button.disabled = props["disabled"] == true;
+    Some(button)
+}
+
+pub fn leading_indicator(props: &serde_json::Value) -> Option<mikui_runtime::IconDocument> {
+    let index = usize::from(props["open"] == true);
+    serde_json::from_value(props["indicator"][index].clone()).ok()
 }
 
 /// Every `"disclosure_trigger"` directly under `wrapper_id`, in
@@ -157,49 +217,68 @@ fn layout_axis_tokens(class: &str) -> String {
         .join(" ")
 }
 
-/// Push one trigger + its (always-present) content `View` under
-/// `wrapper_id` — the one shape [`super::Collapsible`] and each
-/// [`super::AccordionItem`] both lower to. Returns `(trigger_id,
-/// content_id)`.
+pub(crate) struct AccordionAppearance {
+    pub divider: bool,
+    pub inset: bool,
+}
+
+pub(crate) struct Trigger {
+    pub label: String,
+    pub open: bool,
+    pub disabled: bool,
+    pub multiple: bool,
+    pub on_toggle_action: Option<ActionId>,
+    pub accordion: Option<AccordionAppearance>,
+}
+
+/// The trigger and its panel are adjacent siblings, both retained when closed.
+/// Accordion adds its presentation to the same pair Collapsible uses.
 pub(crate) fn push_disclosure_trigger(
     tree: &mut AppTree,
     wrapper_id: NodeId,
-    label: String,
-    open: bool,
-    disabled: bool,
-    multiple: bool,
-    on_toggle_action: Option<ActionId>,
+    trigger: Trigger,
 ) -> Result<(NodeId, NodeId), ClassParseError> {
-    let props = json!({
-        "label": label,
-        "open": open,
-        "disabled": disabled,
-        "multiple": multiple,
-        "on_toggle_action": on_toggle_action,
+    let mut props = json!({
+        "label": trigger.label,
+        "open": trigger.open,
+        "disabled": trigger.disabled,
+        "multiple": trigger.multiple,
+        "on_toggle_action": trigger.on_toggle_action,
     });
-    let trigger_id = tree.push_custom(
-        wrapper_id,
-        "disclosure_trigger",
-        props,
-        "disclosure-trigger",
-    )?;
-
-    tree.own_actions(trigger_id, on_toggle_action);
-
     let layout_tokens = tree
         .get(wrapper_id)
         .map(|n| layout_axis_tokens(n.class.raw()))
         .unwrap_or_default();
-    let content_class = match (layout_tokens.is_empty(), open) {
-        (true, true) => String::new(),
-        (true, false) => "hidden".to_string(),
-        (false, true) => layout_tokens,
-        (false, false) => format!("{layout_tokens} hidden"),
-    };
-    let content_style = StyleClass::from_str(content_class);
+    let mut trigger_tokens = vec!["disclosure-trigger"];
+    let mut content_tokens = Vec::new();
+    if !layout_tokens.is_empty() {
+        content_tokens.push(layout_tokens.as_str());
+    }
+    if let Some(appearance) = trigger.accordion {
+        props["accordion"] = json!(true);
+        props["accordion_divider"] = json!(appearance.divider);
+        props["accordion_inset"] = json!(appearance.inset);
+        trigger_tokens.push("accordion-trigger");
+        content_tokens.push(mikui_style::accordion::accordion(appearance.inset).panel);
+        if appearance.divider {
+            trigger_tokens.push("accordion-divider");
+            content_tokens.push("accordion-divider");
+        }
+    }
+    if !trigger.open {
+        content_tokens.push("hidden");
+    }
+    let trigger_id = tree.push_custom(
+        wrapper_id,
+        "disclosure_trigger",
+        props,
+        trigger_tokens.join(" "),
+    )?;
+    tree.own_actions(trigger_id, trigger.on_toggle_action);
+
+    let content_style = StyleClass::from_str(content_tokens.join(" "));
     let _ = content_style.parse()?;
     let content_id = tree.push_view_unchecked(wrapper_id, content_style);
-
     Ok((trigger_id, content_id))
 }
 
@@ -227,18 +306,8 @@ pub fn disclosure_label(label: &str, open: bool) -> String {
 /// class with `""`/`"hidden"`, which would silently wipe the
 /// [`layout_axis_tokens`] [`push_disclosure_trigger`] seeds it with on
 /// the very first toggle).
-fn set_disclosure_content_open(tree: &mut AppTree, content_id: NodeId, open: bool) {
-    let Some(current) = tree.get(content_id).map(|n| n.class.raw().to_string()) else {
-        return;
-    };
-    let mut tokens: Vec<&str> = current
-        .split_whitespace()
-        .filter(|&t| t != "hidden")
-        .collect();
-    if !open {
-        tokens.push("hidden");
-    }
-    let _ = tree.set_class(content_id, &tokens.join(" "));
+pub(crate) fn set_disclosure_content_open(tree: &mut AppTree, content_id: NodeId, open: bool) {
+    super::view::set_visible(tree, content_id, open);
 }
 
 /// Native/console/canvas/web entry point for every disclosure trigger
@@ -258,6 +327,26 @@ pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<Action
     let state = read_disclosure_state(tree, id)?;
     if state.disabled {
         return None;
+    }
+
+    if let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) {
+        if props["composed"] == true {
+            let panel = content_id_of(tree, id)?;
+            let highlight = serde_json::from_value::<NodeId>(props["highlight_root"].clone()).ok();
+            let appearance = highlight.and_then(|root| {
+                let current = tree.get(root)?.class.raw();
+                Some((
+                    root,
+                    mikui_style::collapsible::set_highlight(current, !state.open),
+                ))
+            });
+            write_disclosure_open(tree, id, !state.open);
+            set_disclosure_content_open(tree, panel, !state.open);
+            if let Some((root, class)) = appearance {
+                let _ = tree.set_class(root, &class);
+            }
+            return Some(state.on_toggle_action);
+        }
     }
 
     let wrapper_id = tree.get(id)?.parent?;

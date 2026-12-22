@@ -49,8 +49,8 @@ use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    tree_access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot,
-    IconLabel, Node, NodeId, NodeKind, TextVariant,
+    explicit_accessible_name, tree_access_semantics, AccessAction, AccessRole, AccessSemantics,
+    AppTree, FieldSlot, IconLabel, Node, NodeId, NodeKind, TextVariant,
 };
 
 pub mod native;
@@ -267,6 +267,9 @@ fn associate_labels(tree: &AppTree, access: &mut AccessTree) {
         return;
     }
     for node in access.nodes.values_mut() {
+        if explicit_accessible_name(tree, node.id).is_some() {
+            continue;
+        }
         let token = match (node.role, tree.get(node.id).map(|node| &node.kind)) {
             (AccessRole::Checkbox(_), Some(NodeKind::Custom { props, .. }))
                 if node.name.is_none() =>
@@ -331,7 +334,7 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
     out.nodes.get_mut(&root).unwrap().name = name.clone();
     let target = control.unwrap_or(root);
     let node = out.nodes.get_mut(&target).unwrap();
-    if name.is_some() {
+    if name.is_some() && explicit_accessible_name(tree, target).is_none() {
         node.name = name;
     }
     if !text.is_empty() {
@@ -1017,6 +1020,39 @@ mod tests {
         assert_eq!(name(&tree).as_deref(), Some("Hint"));
         tree.set_text_field_state(field, "different", 0, None, "", true);
         assert_eq!(name(&tree), None);
+    }
+
+    #[test]
+    fn explicit_editor_name_takes_precedence_over_the_associated_label() {
+        use mikui_runtime::view_geometry::ElementAttributes;
+
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let field = tree
+            .push_text_field(
+                root,
+                "typed",
+                "Hint",
+                "",
+                false,
+                false,
+                Some("editor".into()),
+            )
+            .unwrap();
+        tree.push_text_with_for_id_unchecked(
+            root,
+            "Caption",
+            TextVariant::Label,
+            Default::default(),
+            Some("editor".into()),
+        );
+        tree.set_presentation(
+            field,
+            ElementAttributes(vec![("aria-label", "Editor".into())]),
+        );
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(access.get(field).unwrap().name.as_deref(), Some("Editor"));
     }
 
     #[test]

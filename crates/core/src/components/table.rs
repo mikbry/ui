@@ -133,6 +133,7 @@ impl LowerToTree for Table {
         self.rows.clear();
         self.footer = None;
 
+        super::checkbox::sync_table_selection(tree, table_id);
         Ok(table_id)
     }
 }
@@ -194,6 +195,14 @@ impl TableRow {
 
     pub fn cell(mut self, cell: TableCell) -> Self {
         self.cells.push(cell);
+        self
+    }
+
+    /// Apply default cell padding while keeping explicit per-cell overrides.
+    pub fn padded(mut self) -> Self {
+        for cell in &mut self.cells {
+            cell.class = format!("p-2 {}", cell.class);
+        }
         self
     }
 

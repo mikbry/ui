@@ -12,6 +12,13 @@ if [ ! -x "$here/reference/node_modules/.bin/esbuild" ]; then
   exit 1
 fi
 
+if [ ! -x "$here/viewer-reference/node_modules/.bin/esbuild" ]; then
+  echo "Install the locked Button reference with 'npm ci --prefix examples/shadcn-parity/viewer-reference'." >&2
+  exit 1
+fi
+
+npm run build --prefix "$here/viewer-reference"
+
 echo "Building the mikui-web pane (wasm)..."
 wasm-pack build "$here" --target web --dev --no-opt --out-dir pkg
 
@@ -37,6 +44,9 @@ fi
 ln -sfn "$modules" "$here/node_modules"
 mkdir -p "$here/dist"
 node "$cli" -i "$here/shadcn-source.css" -o "$here/dist/shadcn.css" --minify
+
+node "$cli" -i "$here/viewer-layout.css" -o "$here/dist/viewer-layout.css"
+node "$here/build-viewer-sources.mjs"
 
 # Real React/Radix Checkbox reference; install its lockfile with npm ci first.
 "$here/reference/node_modules/.bin/esbuild" "$here/reference/checkbox-entry.tsx" --bundle --format=esm --alias:cn="$here/reference/cn.ts" --outfile="$here/dist/checkbox-reference.js"

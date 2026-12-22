@@ -1,6 +1,9 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
+use mikui_runtime::{view_geometry::ViewGeometry, AppTree, ClassParseError, NodeId, NodeKind};
 
-use super::{Button, Component, LowerToTree, LoweringRegistry, Separator, SeparatorOrientation};
+use super::{
+    field::FieldTarget, Button, Component, LowerToTree, LoweringRegistry, Separator,
+    SeparatorOrientation, TextField,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonGroupOrientation {
@@ -26,8 +29,49 @@ pub struct ButtonGroup {
     label: String,
     class: String,
     orientation: ButtonGroupOrientation,
-    buttons: Vec<(Button, bool)>,
+    members: Vec<(Member, bool)>,
     pending_separator: bool,
+}
+
+enum Member {
+    Button(Box<Button>),
+    Input(TextField),
+    Tooltip(Box<super::tooltip::ShortcutTooltip>),
+}
+
+/// A connected Button Group with one text input and independent actions.
+pub struct InputButtonGroup(ButtonGroup);
+
+impl InputButtonGroup {
+    pub fn child(mut self, button: Button) -> Self {
+        self.0 = self.0.child(button);
+        self
+    }
+
+    pub fn separator(mut self) -> Self {
+        self.0 = self.0.separator();
+        self
+    }
+}
+
+impl Component for InputButtonGroup {
+    fn id(&self) -> Option<&str> {
+        self.0.members.iter().find_map(|(member, _)| match member {
+            Member::Input(input) => input.id(),
+            Member::Button(_) | Member::Tooltip(_) => None,
+        })
+    }
+}
+
+impl LowerToTree for InputButtonGroup {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        self.0.lower_to_tree(tree, parent, registry)
+    }
 }
 
 impl ButtonGroup {
@@ -50,16 +94,33 @@ impl ButtonGroup {
         self
     }
 
-    pub fn child(mut self, button: Button) -> Self {
-        self.buttons.push((button, self.pending_separator));
+    /// Join the tooltip's trigger to its adjacent actions.
+    pub fn tooltip(mut self, tooltip: super::tooltip::ShortcutTooltip) -> Self {
+        self.members
+            .push((Member::Tooltip(Box::new(tooltip)), self.pending_separator));
         self.pending_separator = false;
         self
     }
 
-    /// Insert one decorative divider before the next button, perpendicular
+    pub fn child(mut self, button: Button) -> Self {
+        self.members
+            .push((Member::Button(Box::new(button)), self.pending_separator));
+        self.pending_separator = false;
+        self
+    }
+
+    /// Append the group's one text input at its current position.
+    pub fn input(mut self, input: TextField) -> InputButtonGroup {
+        self.members
+            .push((Member::Input(input), self.pending_separator));
+        self.pending_separator = false;
+        InputButtonGroup(self)
+    }
+
+    /// Insert one decorative divider before the next member, perpendicular
     /// to the group. Leading, repeated and trailing dividers are ignored.
     pub fn separator(mut self) -> Self {
-        self.pending_separator = !self.buttons.is_empty();
+        self.pending_separator = !self.members.is_empty();
         self
     }
 }
@@ -87,13 +148,31 @@ impl LowerToTree for ButtonGroup {
             unreachable!("push_view creates a View")
         };
         props.button_group = Some(std::mem::take(&mut self.label));
-        for (mut button, separated) in self.buttons.drain(..) {
+        for (member, separated) in self.members.drain(..) {
             if separated {
                 Separator::new()
                     .orientation(divider)
                     .lower_to_tree(tree, group, registry)?;
             }
-            button.lower_to_tree(tree, group, registry)?;
+            match member {
+                Member::Button(mut button) => {
+                    button.lower_to_tree(tree, group, registry)?;
+                }
+                Member::Tooltip(mut tooltip) => {
+                    tooltip.lower_to_tree(tree, group, registry)?;
+                }
+                Member::Input(mut input) => {
+                    let editor = input.lower_to_tree(tree, group, registry)?;
+                    tree.set_binding(group, FieldTarget(editor));
+                    tree.set_presentation(
+                        editor,
+                        ViewGeometry {
+                            fill: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
         }
         Ok(group)
     }

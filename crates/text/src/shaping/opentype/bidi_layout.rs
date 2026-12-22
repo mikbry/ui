@@ -1,11 +1,17 @@
 //! One bounded paragraph converted to the existing retained-run contract.
 
+use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
-use super::bidi::{plan_bidi_text, BidiPlan, ParagraphDirection};
+use super::bidi::{plan_bidi_label, plan_bidi_text, BidiPlan, ParagraphDirection};
+use super::bidi_wrap::wrap_bidi_label;
 use super::layout::{metrics_template, validate_spec};
-use super::{LatinLayoutError, ShapeError};
-use crate::{CompositeTextSystem, GlyphFormat, LayoutGlyph, LayoutSpec, TextLayout};
+use super::{LatinLayoutError, ShapeError, MAX_CANDIDATES, MAX_SOURCE_BYTES};
+use crate::{
+    CompositeTextSystem, FontId, GlyphFormat, LayoutGlyph, LayoutRun, LayoutSpec, TextAlign,
+    TextLayout,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BidiLayoutError {
@@ -63,6 +69,217 @@ pub fn layout_bidi_line(
 ) -> Result<BidiLayout, BidiLayoutError> {
     validate_spec(spec, max_width_px)?;
     let plan = plan_bidi_text(system, source, spec.font_size_px, candidates, direction)?;
+    layout_plan(system, source, spec, plan)
+}
+
+const LABEL_CACHE_CAPACITY: usize = 32;
+const MAX_CACHED_LABEL_BYTES: usize = 512;
+
+struct CachedLabel {
+    source: Box<str>,
+    font: FontId,
+    size: u32,
+    line_height: u32,
+    width: Option<u32>,
+    layout: Option<Arc<TextLayout>>,
+}
+
+impl CachedLabel {
+    fn matches(&self, source: &str, spec: &LayoutSpec, width: Option<u32>) -> bool {
+        self.source.as_ref() == source
+            && self.font == spec.font_id
+            && self.size == spec.font_size_px.to_bits()
+            && self.line_height == spec.line_height_px.to_bits()
+            && self.width == width
+    }
+}
+
+/// The renderer measures labels without a width, then paints the same glyphs
+/// into bounded boxes. Cache their intrinsic geometry so width, alignment and
+/// repaint frequency do not re-run the shaper. Font registry changes clear it.
+#[derive(Default)]
+pub(crate) struct BidiLabelCache {
+    entries: Mutex<VecDeque<CachedLabel>>,
+}
+
+impl BidiLabelCache {
+    pub(crate) fn clear(&mut self) {
+        self.entries
+            .get_mut()
+            .expect("bidi label cache poisoned")
+            .clear();
+    }
+
+    pub(crate) fn layout(
+        &self,
+        system: &CompositeTextSystem,
+        source: &str,
+        spec: &LayoutSpec,
+        width: Option<f32>,
+    ) -> Option<Vec<LayoutRun>> {
+        if source.len() > MAX_SOURCE_BYTES
+            || !source
+                .chars()
+                .any(|ch| matches!(ch, '\u{0590}'..='\u{06ff}'))
+            || source.contains(['\n', '\r', '\u{2029}'])
+        {
+            return None;
+        }
+        let intrinsic = LayoutSpec {
+            align: TextAlign::Start,
+            max_lines: None,
+            ..spec.clone()
+        };
+        validate_spec(&intrinsic, None).ok()?;
+        let mut measured = self.intrinsic(system, source, &intrinsic)?;
+        let width = width.filter(|width| width.is_finite() && *width > 0.0);
+        if let Some(width) = width.filter(|width| *width < measured.logical_width_px) {
+            if spec.max_lines == Some(1) {
+                return None;
+            }
+            // Intrinsic shaping already found a face that covers the paragraph.
+            let font_id = measured.runs.first()?.font_id;
+            measured = self.cached(source, &intrinsic, Some(width.to_bits()), || {
+                let shaped_spec = LayoutSpec {
+                    font_id,
+                    ..intrinsic.clone()
+                };
+                layout_wrapped(system, source, &shaped_spec, width).map(Arc::new)
+            })?;
+        }
+        if spec
+            .max_lines
+            .is_some_and(|limit| measured.lines.len() > limit)
+        {
+            return None;
+        }
+        let mut runs = measured.runs.clone();
+        if let Some(width) = width {
+            for (run, line) in runs.iter_mut().zip(&measured.lines) {
+                let spare = (width - line.width_px).max(0.0);
+                run.origin_x_px += match spec.align {
+                    TextAlign::Start => 0.0,
+                    TextAlign::Center => spare * 0.5,
+                    TextAlign::End => spare,
+                };
+            }
+        }
+        Some(runs)
+    }
+
+    fn intrinsic(
+        &self,
+        system: &CompositeTextSystem,
+        source: &str,
+        spec: &LayoutSpec,
+    ) -> Option<Arc<TextLayout>> {
+        self.cached(source, spec, None, || {
+            let candidates: Vec<_> = std::iter::once(spec.font_id)
+                .chain(system.fallback.chain(spec.font_id).iter().copied())
+                .take(MAX_CANDIDATES)
+                .collect();
+            let plan = plan_bidi_label(system, source, spec.font_size_px, &candidates).ok()?;
+            let layout = layout_plan(system, source, spec, plan).ok()?;
+            Some(Arc::new(layout.measured))
+        })
+    }
+
+    fn cached(
+        &self,
+        source: &str,
+        spec: &LayoutSpec,
+        width: Option<u32>,
+        shape: impl FnOnce() -> Option<Arc<TextLayout>>,
+    ) -> Option<Arc<TextLayout>> {
+        if source.len() > MAX_CACHED_LABEL_BYTES {
+            return shape();
+        }
+        let mut entries = self.entries.lock().expect("bidi label cache poisoned");
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.matches(source, spec, width))
+        {
+            return entry.layout.clone();
+        }
+        // `layout_plan` only asks the provider for space metrics. That call
+        // has no RTL text, so it leaves this path before acquiring the lock.
+        let layout = shape();
+        if entries.len() == LABEL_CACHE_CAPACITY {
+            entries.pop_front();
+        }
+        entries.push_back(CachedLabel {
+            source: source.into(),
+            font: spec.font_id,
+            size: spec.font_size_px.to_bits(),
+            line_height: spec.line_height_px.to_bits(),
+            width,
+            layout: layout.clone(),
+        });
+        layout
+    }
+}
+
+fn layout_wrapped(
+    system: &CompositeTextSystem,
+    source: &str,
+    spec: &LayoutSpec,
+    width: f32,
+) -> Option<TextLayout> {
+    let plan = wrap_bidi_label(system, source, spec.font_size_px, spec.font_id, width).ok()?;
+    let template = metrics_template(system, spec).ok()?;
+    let mut runs = Vec::new();
+    // LayoutRun::cluster uses scalar indices, whereas the planner records UTF-8 bytes.
+    let mut scalars = vec![0; source.len()];
+    for (index, (byte, _)) in source.char_indices().enumerate() {
+        scalars[byte] = index as u32;
+    }
+    for (index, line) in plan.lines().iter().enumerate() {
+        let bytes = line.bytes();
+        let visible_end = bytes.start + source[bytes.clone()].trim_end().len();
+        let mut run = template.clone();
+        run.glyphs.clear();
+        run.line_y_baseline_px += index as f32 * spec.line_height_px;
+        let mut line_start = None;
+        for placed in line.place() {
+            let source = line.cluster_bytes(placed.logical_index);
+            let cluster = &line.clusters()[placed.logical_index];
+            // Hanging whitespace can precede the visible glyphs in RTL.
+            if source.start >= visible_end || cluster.glyphs.is_empty() {
+                continue;
+            }
+            let mut pen = placed.left_px - *line_start.get_or_insert(placed.left_px);
+            for glyph in &cluster.glyphs {
+                run.glyphs
+                    .push(layout_glyph(glyph, pen, scalars[source.start]));
+                pen += glyph.advance_px;
+            }
+        }
+        runs.push(run);
+    }
+    Some(TextLayout::from_runs(runs, spec))
+}
+
+fn layout_glyph(glyph: &crate::shaping::ClusterGlyph, pen: f32, cluster: u32) -> LayoutGlyph {
+    LayoutGlyph {
+        glyph_id: glyph.glyph_id,
+        x_px: pen,
+        y_px: 0.0,
+        x_advance_px: glyph.advance_px,
+        x_offset_px: glyph.offset_x_px,
+        y_offset_px: -glyph.offset_y_px,
+        cluster,
+        subpixel_variant: 0,
+        format: GlyphFormat::Alpha,
+        fallback_char: None,
+    }
+}
+
+fn layout_plan(
+    system: &CompositeTextSystem,
+    source: &str,
+    spec: &LayoutSpec,
+    plan: BidiPlan,
+) -> Result<BidiLayout, BidiLayoutError> {
     if plan.paragraphs().len() != 1 || source.contains(['\n', '\r', '\u{2029}']) {
         return Err(BidiLayoutError::Paragraph);
     }
@@ -90,18 +307,11 @@ pub fn layout_bidi_line(
         }
         let mut pen = placed.left_px;
         for glyph in &cluster.glyphs {
-            run.glyphs.push(LayoutGlyph {
-                glyph_id: glyph.glyph_id,
-                x_px: pen,
-                y_px: 0.0,
-                x_advance_px: glyph.advance_px,
-                x_offset_px: glyph.offset_x_px,
-                y_offset_px: -glyph.offset_y_px,
-                cluster: ranges[placed.logical_index].1.start as u32,
-                subpixel_variant: 0,
-                format: GlyphFormat::Alpha,
-                fallback_char: None,
-            });
+            run.glyphs.push(layout_glyph(
+                glyph,
+                pen,
+                ranges[placed.logical_index].1.start as u32,
+            ));
             pen += glyph.advance_px;
         }
     }
@@ -114,4 +324,105 @@ pub fn layout_bidi_line(
         ranges,
         measured,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TextSystem;
+
+    fn fonts() -> (CompositeTextSystem, LayoutSpec, FontId) {
+        let mut system = CompositeTextSystem::new();
+        let font_id = system
+            .register_sfnt_face(
+                Arc::from(&include_bytes!("../../../tests/fixtures/lato/Lato-Regular.ttf")[..]),
+                0,
+            )
+            .unwrap();
+        let arabic = system
+            .register_sfnt_face(
+                Arc::from(&include_bytes!("../../../tests/fixtures/amiri/Amiri-Regular.ttf")[..]),
+                0,
+            )
+            .unwrap();
+        let spec = LayoutSpec {
+            font_id,
+            font_size_px: 14.0,
+            line_height_px: 20.0,
+            ..LayoutSpec::default()
+        };
+        (system, spec, arabic)
+    }
+
+    #[test]
+    fn intrinsic_cache_reuses_glyphs_across_widths_and_alignment() {
+        let (mut system, spec, arabic) = fonts();
+        system.set_fallback_chain(spec.font_id, &[arabic]).unwrap();
+        let cache = BidiLabelCache::default();
+        let label = "العربية";
+        let before = cache.intrinsic(&system, label, &spec).unwrap();
+        // The second planned range records scalar indices, not UTF-8 bytes.
+        let clusters: Vec<_> = before.runs[0].glyphs.iter().map(|g| g.cluster).collect();
+        assert!(clusters
+            .iter()
+            .all(|&index| (index as usize) < label.chars().count()));
+        assert!(clusters.iter().any(|&index| index % 2 == 1));
+        let width = before.logical_width_px + 20.0;
+        let centered = cache
+            .layout(
+                &system,
+                label,
+                &LayoutSpec {
+                    align: TextAlign::Center,
+                    max_lines: Some(1),
+                    ..spec.clone()
+                },
+                Some(width),
+            )
+            .unwrap();
+        assert_eq!(centered[0].glyphs, before.runs[0].glyphs);
+        assert_eq!(centered[0].origin_x_px, 10.0);
+        assert!(cache
+            .layout(
+                &system,
+                label,
+                &LayoutSpec {
+                    max_lines: Some(1),
+                    ..spec.clone()
+                },
+                Some(1.0)
+            )
+            .is_none());
+        let after = cache.intrinsic(&system, label, &spec).unwrap();
+        assert!(Arc::ptr_eq(&before, &after));
+        assert_eq!(cache.entries.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn single_line_label_cache_evicts_its_oldest_entry_at_capacity() {
+        let (system, spec, _) = fonts();
+        let cache = BidiLabelCache::default();
+        // Missing Hebrew glyphs are cached as refusals as well. If a face
+        // is installed later, the text-system registry invalidation clears them.
+        for index in 0..=LABEL_CACHE_CAPACITY {
+            cache.layout(&system, &format!("כפתור {index}"), &spec, None);
+        }
+        let entries = cache.entries.lock().unwrap();
+        assert_eq!(entries.len(), LABEL_CACHE_CAPACITY);
+        assert!(!entries
+            .iter()
+            .any(|entry| entry.matches("כפתור 0", &spec, None)));
+    }
+
+    #[test]
+    fn fallback_registry_changes_invalidate_cached_refusals_and_layouts() {
+        let (mut system, spec, arabic) = fonts();
+        let label = "إرسال";
+        system.enable_bidi_labels();
+        assert_ne!(system.layout(label, &spec, None)[0].font_id, arabic);
+        system.set_fallback_chain(spec.font_id, &[arabic]).unwrap();
+        assert_eq!(system.layout(label, &spec, None)[0].font_id, arabic);
+        system.set_fallback_chain(spec.font_id, &[]).unwrap();
+        assert_ne!(system.layout(label, &spec, None)[0].font_id, arabic);
+    }
 }

@@ -23,7 +23,8 @@
 //! gets `role="img"` and `aria-label`. The `<svg>` itself is always hidden
 //! from assistive technology, so the wrapper is the only node exposed.
 
-use mikui_runtime::{ColorRole, IconColor, IconLabel, IconProps, Node};
+use mikui_runtime::{AppTree, ColorRole, IconColor, IconLabel, IconProps, Node};
+use mikui_style::element::MirrorInRtl;
 use mikui_vector::{
     Document as VectorDocument, FillRule, LineCap, LineJoin, Paint, PathCommand, VectorPath,
 };
@@ -50,6 +51,7 @@ fn color_attribute(role: ColorRole) -> &'static str {
 }
 
 pub(super) fn render_icon(
+    tree: &AppTree,
     node: &Node,
     icon: &IconProps,
     document: &Document,
@@ -79,11 +81,30 @@ pub(super) fn render_icon(
         }
     }
     let svg = build_svg(document, icon.size, &icon.image.to_document())?;
+    if tree.presentation::<MirrorInRtl>(node.id).is_some() {
+        wrapper.set_attribute("data-mikui-mirror-rtl", "")?;
+        install_directional_icon_style(document, &svg)?;
+    }
     wrapper.append_child(&svg)?;
     Ok(wrapper)
 }
 
-fn build_svg(document: &Document, size: u32, parsed: &VectorDocument) -> Result<Element, JsValue> {
+// Keep the rule with the SVG. A document-level stylesheet cannot reach
+// icons mounted in a shadow tree or moved between roots after rendering.
+fn install_directional_icon_style(document: &Document, svg: &Element) -> Result<(), JsValue> {
+    let style = document.create_element_ns(Some(SVG_NS), "style")?;
+    style.set_text_content(Some(
+        "@layer mikui-defaults { :where([data-mikui-mirror-rtl]:dir(rtl) > svg) { scale: -1 1; transform-origin: center; } }",
+    ));
+    svg.append_child(&style)?;
+    Ok(())
+}
+
+pub(crate) fn build_svg(
+    document: &Document,
+    size: u32,
+    parsed: &VectorDocument,
+) -> Result<Element, JsValue> {
     let svg = document.create_element_ns(Some(SVG_NS), "svg")?;
     svg.set_attribute("width", &size.to_string())?;
     svg.set_attribute("height", &size.to_string())?;

@@ -82,7 +82,11 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
             backdrop: ctx.current_background,
         },
     );
-    let radius = ctx.theme.tokens.spacing.radius_card;
+    let radius = ctx
+        .tree
+        .presentation::<mikui_style::element::CornerRadius>(group.id)
+        .map_or(ctx.theme.tokens.spacing.radius_card, |radius| radius.0)
+        .clamp(0.0, rect.size.width.min(rect.size.height) / 2.0);
     ctx.scene.quad(Quad {
         rect,
         fill: style.fill,
@@ -98,7 +102,7 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
         } else {
             ctx.focus_ring_fade_delta
         };
-        editor_ring(ctx, rect, radius, invalid, delta);
+        editor_ring(ctx, rect, CornerRadii::all(radius), invalid, delta);
     }
     Some(composite_over(
         style.fill,
@@ -110,7 +114,7 @@ pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> O
 pub(super) fn editor_ring(
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
-    radius: f32,
+    radii: CornerRadii,
     invalid: bool,
     delta: f32,
 ) {
@@ -120,10 +124,10 @@ pub(super) fn editor_ring(
     } else {
         (tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
     };
-    emit_focus_ring(
+    crate::components::emit_focus_ring_with_radii(
         ctx.scene,
         rect,
-        radius,
+        radii,
         color.multiply_alpha(alpha).multiply_alpha(delta),
     );
 }

@@ -1,0 +1,9 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 408},
+  {"id": "outline", "label": "Outline", "frame": "inset", "height": 408},
+  {"id": "background", "label": "Background", "frame": "fill", "height": 408},
+  {"id": "avatar", "label": "Avatar", "frame": "center", "height": 408},
+  {"id": "avatar-group", "label": "Avatar Group", "frame": "center", "height": 408},
+  {"id": "input-group", "label": "Input Group", "frame": "center", "height": 408},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 344}
+]

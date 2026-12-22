@@ -9,6 +9,7 @@ license.workspace = true
 mikui-a11y = { path = "../a11y" }
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
+mikui-style = { path = "../style" }
 # `render::icon` builds an inline `<svg>` from the vector data of an `Icon`
 # element (#1199, #1250); there is no SVG text in the tree to reach a browser parser.
 mikui-vector = { path = "../vector" }
@@ -137,9 +138,3 @@ web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range", "ShadowR
 # A unit test of `render::icon` parses a source the way an application does;
 # the renderer itself parses nothing (#1250).
 mikui-svg = { path = "../svg" }
-# Drift test only (#550): proves `styles.css`'s baked-in `var(--token,
-# fallback)` values match `mikui-style`'s shared light-mode catalog instead
-# of an independently hand-picked copy. Not a runtime dependency — the CSS
-# itself stays a plain `include_str!`'d static file, same as `mikui-core`'s
-# dev-dependency on `mikui-runtime` for its own cross-crate parity tests.
-mikui-style = { path = "../style" }

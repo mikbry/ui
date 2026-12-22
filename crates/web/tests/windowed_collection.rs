@@ -7,8 +7,8 @@ use std::{
 };
 
 use mikui_core::components::{
-    Accordion, AccordionItem, AlertDialog, Button, Collapsible, HoverCard, Mikui, RadioGroup,
-    ScrollArea, Table, TableCell, TableRow, Text, View,
+    Accordion, AccordionItem, AlertDialog, Button, Collapsible, Drawer, HoverCard, Mikui,
+    RadioGroup, ScrollArea, Table, TableCell, TableRow, Text, View,
 };
 use mikui_web::render::{
     dispose_windowed_collections, refresh_windowed_collections, render_tree, WebRendererRegistry,
@@ -643,6 +643,140 @@ fn issue_275_common_controls_release_rows_on_eviction_disposal_and_remount() {
         assert!(weak.upgrade().is_none());
         wrapper.remove();
     }
+}
+
+#[wasm_bindgen_test]
+fn issue_1279_windowed_drawer_registers_on_mount_and_releases_on_eviction() {
+    use mikui_core::components::overlay::{self, Bounds};
+
+    let (wrapper, owner) = mount_windowed(Mikui::new().child(ScrollArea::windowed(
+        80,
+        NonZeroU32::new(48).unwrap(),
+        |index| {
+            Drawer::new(
+                Button::new(format!("Open {index}")),
+                format!("Details {index}"),
+            )
+            .modal(index == 0)
+            .close(Button::new("Close"))
+        },
+    )));
+    let area = wrapper.first_element_child().unwrap();
+    let scroll = |offset| {
+        area.unchecked_ref::<HtmlElement>().set_scroll_top(offset);
+        area.dispatch_event(&Event::new("scroll").unwrap()).unwrap();
+    };
+    let trigger = |label: &str| {
+        let nodes = area
+            .query_selector_all("[data-slot=drawer-trigger]")
+            .unwrap();
+        (0..nodes.length())
+            .filter_map(|index| nodes.item(index)?.dyn_into::<HtmlElement>().ok())
+            .find(|element| element.text_content().as_deref() == Some(label))
+    };
+
+    assert!(trigger("Open 79").is_none());
+    scroll(i32::MAX);
+    let original = trigger("Open 79").unwrap();
+    original.click();
+    let popup = area.query_selector("dialog:popover-open").unwrap().unwrap();
+    assert_eq!(
+        popup.get_attribute("aria-label").as_deref(),
+        Some("Details 79")
+    );
+
+    scroll(0);
+    assert!(!original.is_connected());
+    assert!(!popup.matches(":popover-open").unwrap());
+    assert!(!overlay::reconcile(
+        &mut owner.borrow_mut(),
+        Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0
+        },
+    ));
+
+    let first = trigger("Open 0").unwrap();
+    first.click();
+    let modal = area.query_selector("dialog:modal").unwrap().unwrap();
+    scroll(i32::MAX);
+    assert!(first.is_connected());
+    assert!(modal.contains(document().active_element().as_ref().map(AsRef::as_ref)));
+    modal
+        .query_selector("button")
+        .unwrap()
+        .unwrap()
+        .unchecked_ref::<HtmlElement>()
+        .click();
+    assert_eq!(document().active_element().as_ref(), Some(first.as_ref()));
+
+    scroll(i32::MAX);
+    let remounted = trigger("Open 79").unwrap();
+    assert!(!remounted.is_same_node(Some(&original)));
+    remounted.click();
+    assert!(area
+        .query_selector("dialog:popover-open")
+        .unwrap()
+        .is_some());
+    let weak = Rc::downgrade(&owner);
+    drop(owner);
+    dispose_windowed_collections(&wrapper);
+    assert!(weak.upgrade().is_none());
+    assert!(area
+        .query_selector("dialog:popover-open")
+        .unwrap()
+        .is_none());
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn issue_1279_viewport_refresh_closes_a_hidden_modal_and_restores_visible_focus() {
+    let core = Mikui::new()
+        .child(
+            View::new().child(Drawer::new(Button::new("Open"), "Details").dismiss_outside(false)),
+        )
+        .child(Button::new("Continue").on_press(|| {}));
+    let (tree, _) = core.into_parts();
+    let group = tree.get(tree.root()).unwrap().children[0];
+    let owner = Rc::new(RefCell::new(tree));
+    let document = document();
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &document,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    document.body().unwrap().append_child(&wrapper).unwrap();
+
+    let group_element = wrapper.first_element_child().unwrap();
+    group_element
+        .query_selector("button")
+        .unwrap()
+        .unwrap()
+        .unchecked_ref::<HtmlElement>()
+        .click();
+    assert!(wrapper.query_selector("dialog:modal").unwrap().is_some());
+
+    owner.borrow_mut().set_class(group, "hidden").unwrap();
+    group_element.set_attribute("hidden", "").unwrap();
+    window()
+        .dispatch_event(&Event::new("resize").unwrap())
+        .unwrap();
+    assert!(wrapper.query_selector("dialog:modal").unwrap().is_none());
+    assert_eq!(document.active_element(), wrapper.last_element_child());
+
+    owner.borrow_mut().set_class(group, "").unwrap();
+    group_element.remove_attribute("hidden").unwrap();
+    window()
+        .dispatch_event(&Event::new("resize").unwrap())
+        .unwrap();
+    assert!(wrapper.query_selector("dialog:modal").unwrap().is_none());
+    dispose_windowed_collections(&wrapper);
+    wrapper.remove();
 }
 
 #[wasm_bindgen_test]

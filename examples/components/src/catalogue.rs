@@ -1558,8 +1558,8 @@ mod tests {
             matches!(&core.tree().get(hit.node).unwrap().kind, NodeKind::Custom { type_name, props } if type_name == "select" && props["option_meta"].is_array())
         }).collect();
         assert_eq!(hits.iter().filter(|h| !h.disabled).count(), 2);
-        assert_eq!(hits[0].rect.size.height, 36.0);
-        assert_eq!(hits[1].rect.size.height, 32.0);
+        assert_eq!(hits[0].rect.size.height, 32.0);
+        assert_eq!(hits[1].rect.size.height, 28.0);
     }
 
     #[test]
@@ -2214,13 +2214,19 @@ mod tests {
 
     #[test]
     fn conversation_focus_reveals_both_controls_and_replacing_the_preview_retires_them() {
+        for width in [520, 720] {
+            check_conversation_focus(width);
+        }
+    }
+
+    fn check_conversation_focus(width: u32) {
         use mikui_runtime::conversation::ConversationSlot;
         use mikui_runtime::interact::{press, Selector};
         let event = Rc::new(Cell::new(None));
         let sent = event.clone();
         let (core, mut catalogue) = Catalogue::build(move |e| sent.set(Some(e))).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
-        app.set_surface_size(520, 200, 1.0);
+        app.set_surface_size(width, 200, 1.0);
         let core = app.core().unwrap().clone();
         catalogue
             .select(&mut app, find("combobox").unwrap())
@@ -2292,9 +2298,21 @@ mod tests {
                 })
                 .collect();
             assert_eq!(rings, [hit.rect.expand(3.0)]);
-            let point = hit.rect.center();
+            // The menu stacks below sm. The whole-file trigger can be taller
+            // than the remaining viewport, so activate its visible portion.
+            let visible = hit.rect.intersect(hit.clip_rect.expect("preview clip"));
             assert!(
-                point.x > 224.0 && point.x < 520.0 && point.y >= 0.0 && point.y < 200.0,
+                visible.size.width > 0.0 && visible.size.height > 0.0,
+                "{hit:?}"
+            );
+            let point = visible.center();
+            let (left, top) = if width < 640 {
+                (0.0, 128.0)
+            } else {
+                (224.0, 0.0)
+            };
+            assert!(
+                point.x > left && point.x < width as f32 && point.y >= top && point.y < 200.0,
                 "{point:?}"
             );
             assert_eq!(

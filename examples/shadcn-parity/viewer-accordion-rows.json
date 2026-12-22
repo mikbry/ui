@@ -1,0 +1,9 @@
+[
+  { "id": "demo", "label": "Preview", "height": 280 },
+  { "id": "basic", "label": "Basic", "height": 300 },
+  { "id": "multiple", "label": "Multiple", "height": 520 },
+  { "id": "disabled", "label": "Disabled", "height": 300 },
+  { "id": "borders", "label": "Borders", "height": 340 },
+  { "id": "card", "label": "Card", "height": 480 },
+  { "id": "rtl", "label": "RTL", "height": 360 }
+]

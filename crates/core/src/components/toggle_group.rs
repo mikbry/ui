@@ -257,8 +257,16 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<Option<ActionId>> {
             .iter()
             .position(|&child| child == id)?;
         let mut state = model(tree, parent, Some(index))?;
+        let card_picker = props(tree, parent, "toggle_group")
+            .is_some_and(|group| group.get("card_target").is_some());
+        if card_picker && state.items().get(index)?.pressed {
+            return Some(None);
+        }
         let pressed = state.activate(index)?;
         write_group(tree, parent, &state)?;
+        if card_picker {
+            super::card::apply_spacing_choice(tree, parent);
+        }
         pressed
     } else {
         let mut p = props(tree, id, "toggle_button")?.clone();

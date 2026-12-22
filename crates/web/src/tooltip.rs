@@ -243,7 +243,12 @@ impl TooltipBinding {
                     };
                     if key.as_deref() == Some("Escape") && dismiss {
                         interaction.state.dismiss();
-                        event.stop_immediate_propagation();
+                        // Hover may leave the tooltip visible while another
+                        // control owns the keyboard event (for example a
+                        // popover dialog). Let that control handle Escape too.
+                        if interaction.state.is_focused() {
+                            event.stop_immediate_propagation();
+                        }
                     }
                 }
                 "pointerdown" => {

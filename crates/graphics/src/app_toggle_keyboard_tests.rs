@@ -250,6 +250,7 @@ fn toggle_keyboard_does_not_transfer_to_reallocated_generation_or_button() {
                     variant: mikui_runtime::ButtonVariant::Primary,
                     on_press: Some(action),
                     disabled: false,
+                    details: None,
                 });
                 id
             } else {

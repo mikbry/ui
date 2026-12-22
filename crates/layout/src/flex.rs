@@ -108,7 +108,9 @@
 //!   registry to recurse into an opaque extension node's children safely.
 
 mod input_group;
+mod measured_row;
 
+use mikui_runtime::view_geometry as geometry;
 use std::collections::{HashMap, HashSet};
 
 use mikui_runtime::conversation::{
@@ -261,6 +263,106 @@ impl LayoutResult {
         self.order.splice(parent_index + 1..parent_index + 1, ids);
     }
 
+    /// Lay out an out-of-flow View at absolute, definite bounds.
+    ///
+    /// The caller supplies and clips those bounds. Descendant layout, including
+    /// direction, padding, and flex distribution, uses the ordinary elements.
+    pub fn insert_fixed(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        id: NodeId,
+        bounds: Rect,
+    ) {
+        self.insert_fixed_subtree(
+            LayoutTree::Read(tree),
+            measure,
+            viewport_width,
+            id,
+            bounds,
+            true,
+        )
+        .expect("read-only layout cannot build rows");
+    }
+
+    /// Insert a fixed View and materialize the visible rows of nested collections.
+    pub fn insert_windowed_fixed(
+        &mut self,
+        tree: &mut AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        offsets: &HashMap<NodeId, f32>,
+        id: NodeId,
+        bounds: Rect,
+    ) -> Result<(), mikui_runtime::ClassParseError> {
+        self.insert_fixed_subtree(
+            LayoutTree::Write(tree, offsets),
+            measure,
+            viewport_width,
+            id,
+            bounds,
+            true,
+        )
+    }
+
+    fn insert_fixed_subtree(
+        &mut self,
+        mut source: LayoutTree<'_>,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        id: NodeId,
+        bounds: Rect,
+        marked: bool,
+    ) -> Result<(), mikui_runtime::ClassParseError> {
+        let tree = source.tree();
+        if self.rects.contains_key(&id)
+            || tree.get(id).is_none()
+            || (marked
+                && (!is_out_of_flow(tree, id) || tree.is_hidden_at_viewport(id, viewport_width)))
+            || ![
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height,
+            ]
+            .iter()
+            .all(|coordinate| coordinate.is_finite())
+            || bounds.size.width <= 0.0
+            || bounds.size.height <= 0.0
+        {
+            return Ok(());
+        }
+        let mut computed = layout_subtree_inner(
+            tree,
+            measure,
+            viewport_width,
+            id,
+            bounds.size.width,
+            Some(bounds.size.height),
+            true,
+            true,
+        );
+        // Fixed roots reserve the requested border box even when intrinsic
+        // width or max-height is set on the element.
+        if marked {
+            computed.size = bounds.size;
+        }
+        if tree.has_windowed_rows() {
+            expand_windows(&mut source, measure, viewport_width, id, &mut computed)?;
+        }
+        let tree = source.tree();
+        flatten(
+            tree,
+            id,
+            &computed,
+            bounds.origin,
+            tree.direction(id) == mikui_runtime::Direction::Rtl,
+            self,
+        );
+        Ok(())
+    }
+
     /// Measure a single-child overlay outside page flow. Record the panel's
     /// visible bounds as well as its body so accessibility can walk the same
     /// subtree. The trigger immediately precedes the panel in source order.
@@ -298,6 +400,224 @@ impl LayoutResult {
         self.order[index + 1..].rotate_left(start - index - 1);
     }
 
+    /// Place a modal Alert Dialog out of flow, retaining its real title,
+    /// description and control geometry for paint and input. Returns panel
+    /// bounds and the footer's top edge in scene coordinates.
+    pub fn insert_alert_dialog(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        panel: NodeId,
+        visible: Rect,
+    ) -> Option<(Rect, f32)> {
+        let panel_node = tree.get(panel)?;
+        let [title, description, cancel, action, extra @ ..] = panel_node.children.as_slice()
+        else {
+            return None;
+        };
+        let small = tree.presentation::<geometry::EqualActions>(panel).is_some();
+        let wide = !small && viewport_width >= 640.0;
+        let width = visible.size.width.min(if wide { 384.0 } else { 320.0 });
+        let inset = 16.0;
+        let inner = (width - 2.0 * inset).max(0.0);
+        let measure_node =
+            |id, width| layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
+        let title_node = measure_node(*title, inner);
+        let description_node = measure_node(*description, inner);
+        let mut y = inset;
+        let mut children = Vec::new();
+        for &id in extra {
+            if tree.presentation::<geometry::CenterInline>(id).is_some() {
+                let icon = measure_node(id, 40.0);
+                children.push((id, Point::new((width - icon.size.width) * 0.5, y), icon));
+                y += 54.0;
+            }
+        }
+        y += title_node.size.height + 6.0;
+        children.push((
+            *title,
+            Point::new(inset, y - title_node.size.height - 6.0),
+            title_node,
+        ));
+        children.push((*description, Point::new(inset, y), description_node));
+        y += children.last()?.2.size.height;
+        let footer = y + 16.0;
+        let button_y = footer + inset + 1.0;
+        let gap = 8.0;
+        let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        let button_width = if small {
+            (inner - gap).max(0.0) * 0.5
+        } else {
+            inner
+        };
+        let mut cancel_node = measure_node(*cancel, button_width);
+        let mut action_node = measure_node(*action, button_width);
+        let height = if small || wide {
+            if small {
+                cancel_node.size.width = button_width;
+                action_node.size.width = button_width;
+            }
+            let buttons_width = cancel_node.size.width + action_node.size.width + gap;
+            let offset = if wide {
+                width - inset - buttons_width
+            } else {
+                inset
+            };
+            let cancel_x = offset;
+            let action_x = offset + cancel_node.size.width + gap;
+            let height = cancel_node.size.height.max(action_node.size.height);
+            children.push((*cancel, Point::new(cancel_x, button_y), cancel_node));
+            children.push((*action, Point::new(action_x, button_y), action_node));
+            height
+        } else {
+            cancel_node.size.width = inner;
+            action_node.size.width = inner;
+            let cancel_y = button_y + action_node.size.height + gap;
+            let height = cancel_node.size.height + action_node.size.height + gap;
+            children.push((*cancel, Point::new(inset, cancel_y), cancel_node));
+            children.push((*action, Point::new(inset, button_y), action_node));
+            height
+        };
+        let height = button_y + height + inset;
+        let origin = Point::new(
+            visible.origin.x + (visible.size.width - width).max(0.0) * 0.5,
+            visible.origin.y + (visible.size.height - height).max(0.0) * 0.5,
+        );
+        // Flatten in tree order even where the responsive footer reverses its visual order.
+        children.sort_by_key(|(id, _, _)| panel_node.children.iter().position(|child| child == id));
+        let computed = ComputedNode {
+            size: Size::new(width, height),
+            children,
+            text_content_width: None,
+            custom_content_offset: None,
+        };
+        flatten(tree, panel, &computed, origin, rtl, self);
+        Some((Rect::new(origin, computed.size), origin.y + footer))
+    }
+
+    /// Lay out a retained generic modal against the host's visible region.
+    /// A ScrollArea body receives a definite height while footer controls
+    /// keep their ordinary size and stay outside that viewport.
+    pub fn insert_dialog(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        panel: NodeId,
+        visible: Rect,
+    ) -> Option<(Rect, Option<f32>)> {
+        let node = tree.get(panel)?;
+        let [title, description, body, footer, tail @ ..] = node.children.as_slice() else {
+            return None;
+        };
+        let inset = 16.0;
+        let width_limit = tree
+            .presentation::<geometry::InlineLimit>(panel)
+            .map_or(512., |limit| limit.0 as f32);
+        let width = (visible.size.width - 2.0 * inset).max(0.0).min(width_limit);
+        let inner = (width - 2.0 * inset).max(0.0);
+        let max_height = (visible.size.height - 2.0 * inset).max(0.0);
+        if inner <= 0.0 || max_height <= 0.0 {
+            return None;
+        }
+        let forced_width =
+            |id, width| layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
+        let mut y = inset;
+        let mut children = Vec::new();
+        let heading = forced_width(
+            *title,
+            (inner - if tail.is_empty() { 0.0 } else { 24.0 }).max(0.0),
+        );
+        let heading_height = heading.size.height;
+        children.push((*title, Point::new(inset, y), heading));
+        y += heading_height;
+        if !tree.get(*description)?.resolved.hidden {
+            y += 6.0;
+            let description_layout = forced_width(*description, inner);
+            let height = description_layout.size.height;
+            children.push((*description, Point::new(inset, y), description_layout));
+            y += height;
+        }
+        let footer_node = tree.get(*footer)?;
+        let mut footer_children = Vec::new();
+        let wide = viewport_width >= 640.0;
+        let gap = 8.0;
+        for &button in &footer_node.children {
+            let computed = forced_width(button, inner);
+            footer_children.push((button, Point::new(0.0, 0.0), computed));
+        }
+        let footer_height = if wide {
+            let total = footer_children
+                .iter()
+                .map(|(_, _, child)| child.size.width)
+                .sum::<f32>()
+                + gap * footer_children.len().saturating_sub(1) as f32;
+            let mut x = if tree.presentation::<geometry::AlignStart>(*footer).is_some() {
+                0.0
+            } else {
+                (inner - total).max(0.0)
+            };
+            for (_, position, child) in &mut footer_children {
+                position.x = x;
+                x += child.size.width + gap;
+            }
+            footer_children
+                .iter()
+                .map(|(_, _, child)| child.size.height)
+                .fold(0.0, f32::max)
+        } else {
+            let mut height = 0.0;
+            for (_, position, child) in footer_children.iter_mut().rev() {
+                position.y = height;
+                child.size.width = inner;
+                height += child.size.height + gap;
+            }
+            (height - gap).max(0.0)
+        };
+        if !tree.get(*body)?.children.is_empty() {
+            y += 16.0;
+            let body_layout = if matches!(tree.get(*body)?.kind, NodeKind::ScrollArea(_)) {
+                let remaining = (max_height - y - footer_height - 48.0).max(0.0);
+                let height = remaining.min(visible.size.height * 0.5);
+                layout_subtree_forced_height(tree, measure, viewport_width, *body, inner, height)
+            } else {
+                forced_width(*body, inner)
+            };
+            let height = body_layout.size.height;
+            children.push((*body, Point::new(inset, y), body_layout));
+            y += height;
+        }
+        let footer_top = if footer_children.is_empty() {
+            None
+        } else {
+            let top = y + 16.0;
+            let mut computed = ComputedNode::leaf(Size::new(inner, footer_height));
+            computed.children = footer_children;
+            let buttons_y = top + inset + 1.0;
+            children.push((*footer, Point::new(inset, buttons_y), computed));
+            y = buttons_y + footer_height;
+            Some(top)
+        };
+        if let Some(&close) = tail.first() {
+            let computed = forced_width(close, 24.0);
+            children.push((close, Point::new(width - 36.0, 10.0), computed));
+        }
+        let height = (y + inset).min(max_height);
+        let origin = Point::new(
+            visible.origin.x + (visible.size.width - width) * 0.5,
+            visible.origin.y + (visible.size.height - height) * 0.5,
+        );
+        let mut computed = ComputedNode::leaf(Size::new(width, height));
+        computed.children = children;
+        let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        flatten(tree, panel, &computed, origin, rtl, self);
+        Some((
+            Rect::new(origin, computed.size),
+            footer_top.map(|footer| origin.y + footer),
+        ))
+    }
+
     /// Shift `id`'s already-computed rect by `offset`, if it has one.
     /// `compute_layout` itself has no notion of scroll offset — a
     /// `ScrollArea`'s live offset is host-side view state (#328), applied
@@ -326,6 +646,39 @@ impl LayoutResult {
 /// `innerWidth`; see [`compute_layout_with_viewport`] for that case.
 pub fn compute_layout(tree: &AppTree, viewport: Size, measure: &dyn LeafMeasure) -> LayoutResult {
     compute_layout_with_viewport(tree, viewport, viewport.width, measure)
+}
+
+/// Intrinsic inline size used to shrink-wrap an out-of-flow subtree.
+pub fn measure_fixed_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    root: NodeId,
+) -> f32 {
+    natural_width(tree, measure, viewport_width, root)
+}
+
+/// Intrinsic height of a fixed subtree at a definite width. A caller can use
+/// this before supplying its final, viewport-constrained rectangle.
+pub fn measure_fixed_height(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    root: NodeId,
+    width: f32,
+) -> f32 {
+    layout_subtree_inner(
+        tree,
+        measure,
+        viewport_width,
+        root,
+        width,
+        None,
+        true,
+        false,
+    )
+    .size
+    .height
 }
 
 /// Same as [`compute_layout`], except the root's own available width
@@ -427,27 +780,7 @@ fn layout_tree(
         flatten(source.tree(), *child_id, child, *origin, false, &mut result);
     }
     if let Some((id, rect)) = overlay {
-        let mut computed = layout_subtree_inner(
-            source.tree(),
-            measure,
-            viewport_width,
-            id,
-            rect.size.width,
-            Some(rect.size.height),
-            true,
-            true,
-        );
-        if source.tree().has_windowed_rows() {
-            expand_windows(&mut source, measure, viewport_width, id, &mut computed)?;
-        }
-        flatten(
-            source.tree(),
-            id,
-            &computed,
-            rect.origin,
-            source.tree().direction(id) == mikui_runtime::Direction::Rtl,
-            &mut result,
-        );
+        result.insert_fixed_subtree(source, measure, viewport_width, id, rect, false)?;
     }
     Ok(result)
 }
@@ -661,7 +994,12 @@ fn gap_px(style: &ResolvedStyle, dir: Direction) -> f32 {
             Direction::Column => style.space_y,
         })
         .unwrap_or(0);
-    (units as f32 + if style.gap_half { 0.5 } else { 0.0 }) * TAILWIND_UNIT_PX
+    let distance = (units as f32 + if style.gap_half { 0.5 } else { 0.0 }) * TAILWIND_UNIT_PX;
+    if dir == Direction::Row && style.gap.is_none() && style.space_x_negative {
+        -distance
+    } else {
+        distance
+    }
 }
 
 /// Gap between in-flow children of a column, in logical pixels.
@@ -714,17 +1052,42 @@ fn scroll_area_inset_px(node: &Node, measure: &dyn LeafMeasure) -> f32 {
 }
 
 fn intrinsic_horizontal_padding_px(
+    tree: &AppTree,
     node: &Node,
     style: &ResolvedStyle,
     measure: &dyn LeafMeasure,
     custom_insets: Option<Insets>,
 ) -> f32 {
-    if matches!(node.kind, NodeKind::TableCell(_)) && style.padding_x.or(style.padding).is_none() {
-        return measure.table_cell_padding() * 2.0;
-    }
-    let padding = padding_x_px(style) + scroll_area_inset_px(node, measure);
+    let (start, end) = if let Some(edges) =
+        tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
+    {
+        (edges.start as f32, edges.end as f32)
+    } else {
+        let geometry = view_geometry::for_node(tree, node.id);
+        let padding = match geometry.padding_inline.or(geometry.padding) {
+            Some(px) => px as f32,
+            None if matches!(node.kind, NodeKind::TableCell(_))
+                && style.padding_x.or(style.padding).is_none() =>
+            {
+                measure.table_cell_padding()
+            }
+            None => padding_x_px(style),
+        };
+        (padding, padding)
+    };
+    let border = scroll_area_inset_px(node, measure);
     let insets = custom_insets.unwrap_or_default();
-    (padding + insets.left) + (padding + insets.right)
+    let extra = tree
+        .presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id)
+        .map_or(0., |insets| insets.inline);
+    (start + border + insets.left + extra) + (end + border + insets.right + extra)
+}
+
+fn container_cap(tree: &AppTree, id: NodeId, style: &ResolvedStyle) -> Option<f32> {
+    view_geometry::for_node(tree, id)
+        .max_width
+        .map(|px| px as f32)
+        .or_else(|| max_width_px(style))
 }
 
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
@@ -766,7 +1129,7 @@ pub fn explicit_width_px(style: &ResolvedStyle) -> Option<f32> {
 /// The effective max-width clamp (#380): the smaller of the named
 /// `max-w-4xl` literal and the generic numeric `max-w-*` scale, when either
 /// (or both) are set on `style`. `None` when neither is present.
-fn max_width_px(style: &ResolvedStyle) -> Option<f32> {
+pub fn max_width_px(style: &ResolvedStyle) -> Option<f32> {
     let named = style.max_w_4xl.then_some(MAX_W_4XL_PX);
     let scale = style.max_width.map(|n| n as f32 * TAILWIND_UNIT_PX);
     match (named, scale) {
@@ -810,9 +1173,13 @@ fn is_scroll_area(tree: &AppTree, id: NodeId) -> bool {
     matches!(tree.get(id).map(|n| &n.kind), Some(NodeKind::ScrollArea(_)))
 }
 
-/// Whether `id` participates in layout at all. `false` for a hidden node or
-/// an overlay `Custom` node — neither gets a [`ComputedNode`], a rect, gap,
-/// or flex-basis contribution; it is as if it were not in the tree.
+fn is_out_of_flow(tree: &AppTree, id: NodeId) -> bool {
+    tree.presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
+        .is_some()
+}
+
+/// Whether `id` participates in normal flow. Hidden nodes and overlays
+/// make no contribution to the box, gap, or flex basis.
 ///
 /// `viewport_width` (#473) resolves `node.resolved.hidden` against any
 /// `sm:`/`md:` override (see [`ResolvedStyle::at_viewport`]) — a node
@@ -824,7 +1191,13 @@ fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id
     let Some(node) = tree.get(id) else {
         return false;
     };
-    if node.resolved.at_viewport(viewport_width).hidden {
+    if is_out_of_flow(tree, id)
+        || node.resolved.at_viewport(viewport_width).hidden
+        || mikui_runtime::view_geometry::FollowChildVisibility::source(tree, id)
+            .is_some_and(|child| child.at_viewport(viewport_width).hidden)
+        || node.class.conversation()
+            == Some(mikui_runtime::conversation::ConversationSlot::AttachmentTrigger)
+    {
         return false;
     }
     if let NodeKind::Custom { type_name, props } = &node.kind {
@@ -863,7 +1236,7 @@ fn measure_node_text(
 ) -> crate::Measured {
     match tree.rich_text(id) {
         Some(rich) => measure.measure_rich_text(rich, text.variant, style, width),
-        None => measure.measure_text_node(id, text, style, width),
+        None => measure.measure_text_leaf(tree, id, text, style, width),
     }
 }
 
@@ -956,7 +1329,15 @@ fn natural_width(
     // intrinsic width (notably in a flex row).
     if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
         let width = explicit_width_px(&node.resolved).unwrap_or(0.0);
-        return max_width_px(&node.resolved).map_or(width, |max| width.min(max));
+        return container_cap(tree, id, &node.resolved).map_or(width, |max| width.min(max));
+    }
+    if let Some(side) = square_side(tree, node) {
+        return side;
+    }
+    if tree.presentation::<geometry::LayeredBox>(node.id).is_some()
+        && matches!(node.kind, NodeKind::View(_))
+    {
+        return layer_size(node).width;
     }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
@@ -967,7 +1348,7 @@ fn natural_width(
         NodeKind::Table(_) => table_natural_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             measure
-                .measure_custom(type_name, props, &node.resolved, None)
+                .measure_custom_leaf(tree, node.id, type_name, props, &node.resolved, None)
                 .size
                 .width
         }
@@ -979,12 +1360,13 @@ fn natural_width(
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
         | NodeKind::Custom { .. } => {
-            let style = &node.resolved;
+            let resolved = node.resolved.at_viewport(viewport_width);
+            let style = resolved.as_ref();
             // An explicit `w-*` (#380) is this box's basis outright — same
             // as an explicit `h-*` on the column/height axis, it replaces
             // the content-derived sum below rather than feeding into it.
             if let Some(w) = explicit_width_px(style) {
-                return match max_width_px(style) {
+                return match container_cap(tree, id, style) {
                     Some(max) => w.min(max),
                     None => w,
                 };
@@ -995,7 +1377,9 @@ fn natural_width(
             // ScrollArea's intrinsic contribution to a Row parent stays at
             // its children's un-inset width, and the border clips into
             // content final layout correctly left room for.
-            let padding = intrinsic_horizontal_padding_px(node, style, measure, custom_insets);
+            let geometry = view_geometry::for_node(tree, id);
+            let padding =
+                intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
@@ -1006,7 +1390,9 @@ fn natural_width(
             );
             let inner = match dir {
                 Direction::Row => {
-                    let gap = gap_px(style, Direction::Row);
+                    let gap = geometry
+                        .gap
+                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
                     let sum: f32 = kids
                         .iter()
                         .map(|id| natural_width(tree, measure, viewport_width, *id))
@@ -1022,7 +1408,7 @@ fn natural_width(
             if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
                 width = width.max(160.0);
             }
-            if let Some(max) = max_width_px(style) {
+            if let Some(max) = container_cap(tree, id, style) {
                 width = width.min(max);
             }
             width
@@ -1040,10 +1426,7 @@ fn natural_width(
                 + pad_x * 2.0
         }
         NodeKind::Button(b) => {
-            measure
-                .measure_button(&b.label, b.variant, &node.resolved, None)
-                .size
-                .width
+            button_layout_size(tree, node, b, measure, viewport_width, None).width
         }
         NodeKind::TextField(f) => {
             measure
@@ -1076,9 +1459,10 @@ fn column_child_min_width_contribution(
     id: NodeId,
 ) -> f32 {
     if let Some(node) = tree.get(id).filter(|node| is_container(node, measure)) {
-        let style = &node.resolved;
+        let resolved = node.resolved.at_viewport(viewport_width);
+        let style = resolved.as_ref();
         if let Some(w) = explicit_width_px(style) {
-            return match max_width_px(style) {
+            return match container_cap(tree, id, style) {
                 Some(max) => w.min(max),
                 None => w,
             };
@@ -1168,7 +1552,7 @@ fn min_content_width(
         NodeKind::Table(_) => table_min_content_width(tree, measure, viewport_width, node),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
             measure
-                .measure_custom(type_name, props, &node.resolved, None)
+                .measure_custom_leaf(tree, node.id, type_name, props, &node.resolved, None)
                 .size
                 .width
         }
@@ -1180,11 +1564,13 @@ fn min_content_width(
         | NodeKind::TableRow(_)
         | NodeKind::TableCell(_)
         | NodeKind::Custom { .. } => {
-            let style = &node.resolved;
+            let resolved = node.resolved.at_viewport(viewport_width);
+            let style = resolved.as_ref();
             // #513 review round 11: same ScrollArea border-inset widening
             // as `natural_width`'s matching arm — a ScrollArea's shrink
             // floor must leave room for its own border too.
-            let padding = intrinsic_horizontal_padding_px(node, style, measure, custom_insets);
+            let padding =
+                intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: resolve direction against `viewport_width` — see
             // `natural_width`'s matching comment.
@@ -1211,7 +1597,9 @@ fn min_content_width(
                     .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
                     .fold(0.0_f32, f32::max),
                 Direction::Row => {
-                    let gap = gap_px(style, Direction::Row);
+                    let gap = view_geometry::for_node(tree, id)
+                        .gap
+                        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
                     let sum: f32 = kids
                         .iter()
                         .map(|id| {
@@ -1256,7 +1644,7 @@ fn min_content_width(
             if let Some(w) = explicit_width_px(style) {
                 width = width.min(w);
             }
-            if let Some(max) = max_width_px(style) {
+            if let Some(max) = container_cap(tree, id, style) {
                 width = width.min(max);
             }
             width
@@ -1284,10 +1672,7 @@ fn min_content_width(
                 + pad_x * 2.0
         }
         NodeKind::Button(b) => {
-            measure
-                .measure_button(&b.label, b.variant, &node.resolved, None)
-                .size
-                .width
+            button_layout_size(tree, node, b, measure, viewport_width, None).width
         }
         // See `TEXT_FIELD_MIN_WIDTH_PX`'s doc comment: a text field fills
         // whatever width it's given, so its floor is a small fixed
@@ -1374,6 +1759,21 @@ fn layout_subtree_forced_width(
     )
 }
 
+fn text_content_height(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+    width: f32,
+) -> Option<f32> {
+    let style = tree.presentation::<mikui_runtime::view_geometry::TextContentHeight>(node.id)?;
+    if explicit_height_px(&node.resolved).is_some() {
+        return None;
+    }
+    let content = measure.measure_text_content_height(tree, node, viewport_width, width);
+    Some(content.unwrap_or_default().max(style.minimum as f32))
+}
+
 #[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; every argument is load-bearing layout state, same escape hatch `mikui-graphics`'s `pointer::text_field_caret_hit` (#437) already uses for the same reason.
 fn layout_subtree_inner(
     tree: &AppTree,
@@ -1388,23 +1788,45 @@ fn layout_subtree_inner(
     let Some(node) = tree.get(id) else {
         return ComputedNode::leaf(Size::ZERO);
     };
+    let avail_width = if matches!(node.kind, NodeKind::Table(_))
+        && node
+            .parent
+            .and_then(|id| tree.get(id))
+            .is_some_and(|parent| parent.class.scrolls_horizontally())
+    {
+        avail_width.max(table_natural_width(tree, measure, viewport_width, node))
+    } else {
+        avail_width
+    };
     if matches!(
         node.class.conversation(),
         Some(Slot::AttachmentMedia { .. })
     ) {
         let side = media_size(tree, node).min(avail_width.max(0.0));
         let mut tile = ComputedNode::leaf(Size::new(side, side));
-        // An icon tile centres its icon at the icon's own size.
         if let Some(&child) = node.children.first() {
-            if let Some(NodeKind::Icon(icon)) = tree.get(child).map(|n| &n.kind) {
-                let size = measure.measure_icon(icon.size, icon.fallback);
-                let at = Point::new((side - size.width) / 2.0, (side - size.height) / 2.0);
-                tile.children.push((child, at, ComputedNode::leaf(size)));
-            }
+            let item = layout_subtree(tree, measure, viewport_width, child, side, None);
+            let at = Point::new(
+                (side - item.size.width) / 2.0,
+                (side - item.size.height) / 2.0,
+            );
+            tile.children.push((child, at, item));
         }
         return tile;
     }
+    if tree.presentation::<geometry::LayeredBox>(node.id).is_some()
+        && matches!(node.kind, NodeKind::View(_))
+    {
+        return layout_layers(tree, measure, node);
+    }
     let custom_insets = custom_container_insets(node, measure);
+    let fill_width = || {
+        let geometry = view_geometry::for_node(tree, id);
+        geometry.full_width.then(|| {
+            let limit = geometry.max_width.map_or(f32::INFINITY, |px| px as f32);
+            avail_width.clamp(0.0, limit)
+        })
+    };
     match &node.kind {
         // #274 review round 3: a `Table`'s cells need their column widths
         // negotiated *once*, across every row, not independently per row
@@ -1428,17 +1850,27 @@ fn layout_subtree_inner(
             force_height,
         ),
         NodeKind::Custom { type_name, props } if custom_insets.is_none() => {
-            let m = measure.measure_custom(
+            let fill = fill_width();
+            let m = measure.measure_custom_leaf(
+                tree,
+                node.id,
                 type_name,
                 props,
                 &node.resolved,
-                Some(avail_width.max(0.0)),
+                Some(fill.unwrap_or_else(|| avail_width.max(0.0))),
             );
             // Field controls can have a preferred width wider than their
             // column. Constrain both paint and hit-testing to the allocation.
             let mut size = m.size;
-            if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
+            if let Some(width) = fill {
+                size.width = width;
+            } else if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
                 size.width = size.width.min(avail_width.max(0.0));
+            }
+            if let Some(height) =
+                text_content_height(tree, measure, viewport_width, node, size.width)
+            {
+                size.height = height;
             }
             ComputedNode::leaf(size)
         }
@@ -1502,10 +1934,21 @@ fn layout_subtree_inner(
         NodeKind::Text(t) => {
             let style = &node.resolved;
             let (pad_x, pad_y) = leaf_padding_px(style);
-            let inner_avail_width =
-                (avail_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
+            let inner_avail_width = (square_side(tree, node).unwrap_or(avail_width) - pad_x * 2.0
+                + WIDTH_RECOVERY_EPSILON_PX)
+                .max(0.0);
             let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
-            let mut size = Size::new(m.size.width + pad_x * 2.0, m.size.height + pad_y * 2.0);
+            let height = if matches!(
+                node.class.conversation(),
+                Some(Slot::AttachmentTitle | Slot::AttachmentDescription)
+            ) {
+                measure_node_text(tree, id, measure, t, style, None)
+                    .size
+                    .height
+            } else {
+                m.size.height
+            };
+            let mut size = Size::new(m.size.width + pad_x * 2.0, height + pad_y * 2.0);
             if node.class.conversation().is_some() {
                 size.width = size.width.min(avail_width.max(0.0));
                 if node.class.conversation() == Some(Slot::MessageAvatar) {
@@ -1515,30 +1958,92 @@ fn layout_subtree_inner(
             ComputedNode::text_leaf(size, inner_avail_width)
         }
         NodeKind::Button(b) => {
-            let m = measure.measure_button(
-                &b.label,
-                b.variant,
-                &node.resolved,
+            let intrinsic = button_layout_size(
+                tree,
+                node,
+                b,
+                measure,
+                viewport_width,
                 Some(avail_width.max(0.0)),
             );
+            let mut size = intrinsic;
             if node.class.conversation().is_some() {
-                return ComputedNode::leaf(Size::new(
-                    m.size.width.min(avail_width.max(0.0)),
-                    m.size.height,
-                ));
+                size.width = size.width.min(avail_width.max(0.0));
             }
-            ComputedNode::leaf(m.size)
+            if view_geometry::for_node(tree, id).full_width || class_has_token(node, "w-full") {
+                size.width = avail_width.max(0.0);
+            }
+            let mut button = ComputedNode::leaf(size);
+            let end_content = button_end_content(tree, node, measure, viewport_width);
+            if let Some(avatar) = button_layer(tree, node) {
+                let content = layout_layers(tree, measure, avatar);
+                let trailing_width = end_content.map_or(0.0, |(end, width)| {
+                    width + end.gap as f32 - end.padding_reduction as f32
+                });
+                let origin = Point::new(
+                    (size.width - trailing_width - content.size.width) / 2.0,
+                    (size.height - content.size.height) / 2.0,
+                );
+                button.children.push((avatar.id, origin, content));
+            }
+            if let Some((end, width)) = end_content {
+                let content = layout_subtree_inner(
+                    tree,
+                    measure,
+                    viewport_width,
+                    end.child,
+                    width,
+                    None,
+                    true,
+                    false,
+                );
+                let free = size.width - intrinsic.width;
+                let offset = if node.resolved.justify_between {
+                    0.0
+                } else if class_has_token(node, "justify-start") {
+                    free
+                } else {
+                    free / 2.0
+                };
+                let origin = Point::new(
+                    size.width - (end.padding + end.border) as f32 - content.size.width - offset,
+                    (size.height - content.size.height) / 2.0,
+                );
+                button.children.push((end.child, origin, content));
+            }
+            button
         }
         NodeKind::TextField(f) => {
+            let fill = fill_width();
             let m = measure.measure_text_field(
                 &f.value,
                 &f.placeholder,
                 &node.resolved,
-                Some(avail_width.max(0.0)),
+                Some(fill.unwrap_or_else(|| avail_width.max(0.0))),
             );
-            ComputedNode::leaf(m.size)
+            ComputedNode::leaf(Size::new(
+                fill.unwrap_or(m.size.width),
+                view_geometry::for_node(tree, id)
+                    .height
+                    .map(|h| h as f32)
+                    .or_else(|| explicit_height_px(&node.resolved))
+                    .unwrap_or(m.size.height),
+            ))
         }
         NodeKind::Image(img) => {
+            // A direct image in an AspectRatio occupies the same forced
+            // rectangle as the overlaid View, independent of intrinsic size.
+            if force_width
+                && force_height
+                && node.parent.and_then(|id| tree.get(id)).is_some_and(
+                    |p| matches!(&p.kind, NodeKind::View(v) if v.aspect_ratio.is_some()),
+                )
+            {
+                return ComputedNode::leaf(Size::new(
+                    avail_width,
+                    avail_height.unwrap_or_default(),
+                ));
+            }
             let width = image_width(measure, img, &node.resolved, Some(avail_width));
             let height = explicit_height_px(&node.resolved).unwrap_or(img.height as f32);
             ComputedNode::leaf(Size::new(width, height))
@@ -1547,6 +2052,127 @@ fn layout_subtree_inner(
         // where a box of `size` px is not what it draws (Console: one cell).
         NodeKind::Icon(icon) => ComputedNode::leaf(measure.measure_icon(icon.size, icon.fallback)),
     }
+}
+
+fn class_has_token(node: &Node, token: &str) -> bool {
+    node.class
+        .raw()
+        .split_whitespace()
+        .any(|class| class == token)
+}
+
+fn button_layer<'a>(tree: &'a AppTree, node: &Node) -> Option<&'a Node> {
+    tree.get(*node.children.first()?).filter(|child| {
+        tree.presentation::<geometry::LayeredBox>(child.id)
+            .is_some()
+    })
+}
+
+fn layer_size(node: &Node) -> Size {
+    let width = explicit_width_px(&node.resolved).unwrap_or(32.0);
+    let height = explicit_height_px(&node.resolved).unwrap_or(width);
+    Size::new(width, height)
+}
+
+fn square_side(tree: &AppTree, node: &Node) -> Option<f32> {
+    tree.presentation::<geometry::Square>(node.id)
+        .map(|size| size.0 as f32)
+}
+
+fn button_end_content<'a>(
+    tree: &'a AppTree,
+    node: &Node,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+) -> Option<(&'a mikui_runtime::view_geometry::InlineEndContent, f32)> {
+    let end = tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(node.id)?;
+    if tree.get(end.child)?.parent != Some(node.id)
+        || tree.is_hidden_at_viewport(end.child, viewport_width)
+    {
+        return None;
+    }
+    let width = natural_width(tree, measure, viewport_width, end.child);
+    Some((end, width))
+}
+
+fn button_layout_size(
+    tree: &AppTree,
+    node: &Node,
+    button: &mikui_runtime::ButtonProps,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    width: Option<f32>,
+) -> Size {
+    if let Some(side) = square_side(tree, node) {
+        return Size::new(side, side);
+    }
+    let mut size = measure
+        .measure_button_node(button, &node.resolved, width)
+        .size;
+    if let Some(height) = view_geometry::for_node(tree, node.id).height {
+        size.height = height as f32;
+    }
+    if let Some(avatar) = button_layer(tree, node).map(layer_size) {
+        size.width = size.width.max(avatar.width);
+        size.height = size.height.max(avatar.height);
+    }
+    if let Some((end, content)) = button_end_content(tree, node, measure, viewport_width) {
+        size.width =
+            (size.width + content + end.gap as f32 - end.padding_reduction as f32).max(0.0);
+    }
+    size
+}
+
+fn centered_icon(
+    size: Size,
+    icon: &mikui_runtime::IconProps,
+    measure: &dyn LeafMeasure,
+) -> (Point, ComputedNode) {
+    let icon_box = measure.measure_icon(icon.size, icon.fallback);
+    (
+        Point::new(
+            (size.width - icon_box.width) / 2.0,
+            (size.height - icon_box.height) / 2.0,
+        ),
+        ComputedNode::leaf(icon_box),
+    )
+}
+
+fn layout_layers(tree: &AppTree, measure: &dyn LeafMeasure, avatar: &Node) -> ComputedNode {
+    let size = layer_size(avatar);
+    let mut layout = ComputedNode::leaf(size);
+    for child in avatar.children.iter().filter_map(|&id| tree.get(id)) {
+        let (origin, face) = match (
+            &child.kind,
+            tree.presentation::<geometry::CornerAdornment>(child.id),
+        ) {
+            (NodeKind::View(_), Some(corner)) => {
+                let side = corner.0 as f32;
+                let badge_size = Size::new(side, side);
+                let mut badge = ComputedNode::leaf(badge_size);
+                if let Some(icon_node) = child.children.first().and_then(|&id| tree.get(id)) {
+                    if let NodeKind::Icon(icon) = &icon_node.kind {
+                        let (origin, computed) = centered_icon(badge_size, icon, measure);
+                        badge.children.push((icon_node.id, origin, computed));
+                    }
+                }
+                let x = if tree.direction(avatar.id) == mikui_runtime::Direction::Rtl {
+                    0.0
+                } else {
+                    size.width - side
+                };
+                (Point::new(x, size.height - side), badge)
+            }
+            (NodeKind::Icon(icon), _) => centered_icon(size, icon, measure),
+            (NodeKind::Text(_), _) => (
+                Point::new(0.0, 0.0),
+                ComputedNode::text_leaf(size, size.width),
+            ),
+            _ => (Point::new(0.0, 0.0), ComputedNode::leaf(size)),
+        };
+        layout.children.push((child.id, origin, face));
+    }
+    layout
 }
 
 #[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; see `layout_subtree_inner`'s matching allow.
@@ -1561,34 +2187,64 @@ fn layout_container(
     force_height: bool,
     custom_insets: Option<Insets>,
 ) -> ComputedNode {
-    let style = &node.resolved;
+    let resolved = node.resolved.at_viewport(viewport_width);
+    let style = resolved.as_ref();
+    let fixed = force_width && force_height && is_out_of_flow(tree, node.id);
+    let geometry = view_geometry::for_node(tree, node.id);
     let scroll_area_inset = scroll_area_inset_px(node, measure);
-    let mut pad_x = padding_x_px(style) + scroll_area_inset;
+    let mut pad_x = geometry
+        .padding_inline
+        .or(geometry.padding)
+        .map_or_else(|| padding_x_px(style), |px| px as f32)
+        + scroll_area_inset;
     if node.class.conversation().is_some() {
         pad_x = pad_x.min(avail_width.max(0.0) / 2.0);
     }
-    let pad_y = padding_y_px(style) + scroll_area_inset;
-    let insets = custom_insets.unwrap_or_default();
-    let content_offset = Point::new(pad_x + insets.left, pad_y + insets.top);
-    let horizontal_padding = content_offset.x + (pad_x + insets.right);
-    let vertical_padding = content_offset.y + (pad_y + insets.bottom);
+    let block_padding = |explicit: Option<u32>| {
+        explicit.map_or_else(
+            || {
+                geometry
+                    .padding
+                    .map_or_else(|| padding_y_px(style), |px| px as f32)
+            },
+            |value| value as f32 * TAILWIND_UNIT_PX,
+        ) + scroll_area_inset
+    };
+    let padding_top = block_padding(style.padding_top);
+    let padding_bottom = block_padding(style.padding_bottom);
+    let mut insets = custom_insets.unwrap_or_default();
+    if let Some(extra) = tree.presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id) {
+        insets.left += extra.inline;
+        insets.right += extra.inline;
+        insets.top += extra.top;
+        insets.bottom += extra.bottom;
+    }
+    let (start, end) = tree
+        .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
+        .map_or((pad_x, pad_x), |edges| {
+            (
+                edges.start as f32 + scroll_area_inset,
+                edges.end as f32 + scroll_area_inset,
+            )
+        });
+    let content_offset = Point::new(start + insets.left, padding_top + insets.top);
+    let horizontal_padding = content_offset.x + (end + insets.right);
+    let vertical_padding = content_offset.y + (padding_bottom + insets.bottom);
 
     // Width's own definite-size precedence (#380) mirrors height's below:
     // an explicit `w-*` wins outright over whatever `avail_width` merely
     // offers (e.g. a Column's stretch alignment handing every child its
-    // own full `inner_width`); `force_width` is the one exception — only
-    // `layout_row_children` sets it, for the same reason `force_height`
-    // exists on the column axis: by that point `avail_width` is not an
-    // ambient offer but the row's own flex algorithm's already-final
-    // decision for this child's main size, which must win over the
-    // child's own class instead of the other way around.
+    // own full `inner_width`). When `force_width` is set, the caller has
+    // already resolved the width using flex allocation or a sizing cap.
     let mut box_width = if force_width {
         avail_width.max(0.0)
     } else {
         explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
     };
-    if let Some(max) = max_width_px(style) {
-        box_width = box_width.min(max);
+    if !fixed {
+        if let Some(max) = container_cap(tree, node.id, style) {
+            box_width = box_width.min(max);
+        }
     }
     let inner_width = (box_width - horizontal_padding).max(0.0);
 
@@ -1637,7 +2293,10 @@ fn layout_container(
     // `avail_height` must win outright over `explicit` instead of the
     // other way around; everything downstream (the budget this box hands
     // its own children below) then derives from that forced size too.
-    let explicit = explicit_height_px(style);
+    let explicit = geometry
+        .height
+        .map(|px| px as f32)
+        .or_else(|| explicit_height_px(style));
     let definite_target = if force_height {
         avail_height
     } else {
@@ -1648,16 +2307,22 @@ fn layout_container(
         })
     };
 
-    // A responsive Field follows its allocated width, even in a narrow
-    // preview pane within a much wider viewport.
-    let dir = if matches!(
-        tree.field_slot(node.id),
-        Some(mikui_runtime::FieldSlot::Field {
-            orientation: mikui_runtime::FieldOrientation::Responsive,
-            ..
-        })
-    ) {
-        if inner_width >= 448.0 {
+    // Older Field snapshots can retain the slot without the layout presentation.
+    let responsive_width = tree
+        .presentation::<mikui_runtime::view_geometry::ResponsiveRow>(node.id)
+        .map(|responsive| responsive.min_width as f32)
+        .or_else(|| {
+            matches!(
+                tree.field_slot(node.id),
+                Some(mikui_runtime::FieldSlot::Field {
+                    orientation: mikui_runtime::FieldOrientation::Responsive,
+                    ..
+                })
+            )
+            .then_some(448.0)
+        });
+    let dir = if let Some(min_width) = responsive_width {
+        if inner_width >= min_width {
             Direction::Row
         } else {
             Direction::Column
@@ -1672,60 +2337,107 @@ fn layout_container(
         Some(Slot::Message(_) | Slot::Marker(_)) if inner_width < 80.0 => Direction::Column,
         _ => dir,
     };
-    let (mut children, mut content_height) = match dir {
-        Direction::Row => {
-            // An explicit `h-*` is a definite cross size for a *single*
-            // wrapped line — align-items (stretch or center) resolves
-            // against it instead of the content-derived line height, which
-            // is what makes `items-center` on an `h-16` row actually center
-            // within the full 64px band. Distributing an explicit height
-            // across several wrapped lines (`align-content`) is not
-            // implemented (untested by the showcase token set, which never
-            // combines `h-*` with `flex-wrap`); with more than one line
-            // this falls back to content-derived per-line heights.
-            //
-            // `force_height` (#341 round 3) is the same exception as
-            // `definite_target` above, applied here too: when
-            // `layout_column_children`'s re-resolve pass has already
-            // decided this row-direction box's own final height (e.g. a
-            // row-flex `ScrollArea.h-16` shrunk to 36px by a sibling), the
-            // forced `avail_height` must win over `explicit` for the
-            // row's own cross-axis stretch budget too — otherwise a
-            // `flex-1` child inside it stretches against the stale 64px
-            // even though the row's own box correctly shrank to 36px
-            // (`definite_target`, used below for `own_height`, already
-            // gets this right; only this children-facing override didn't).
-            let cross_override = if force_height {
-                avail_height.map(|h| (h - vertical_padding).max(0.0))
-            } else {
-                explicit.map(|h| (h - vertical_padding).max(0.0))
-            };
-            let (children, size) = layout_row_children(
-                tree,
-                measure,
-                viewport_width,
-                node,
-                inner_width,
-                cross_override,
-            );
-            (children, size.height)
-        }
-        Direction::Column => {
-            let budget = definite_target.map(|h| (h - vertical_padding).max(0.0));
-            let (children, size) =
-                layout_column_children(tree, measure, viewport_width, node, inner_width, budget);
-            (children, size.height)
+    let attachment_actions = if matches!(
+        node.class.conversation(),
+        Some(Slot::Attachment(_, _, AttachmentOrientation::Vertical))
+    ) && node.children.iter().any(|id| {
+        tree.get(*id).is_some_and(|node| {
+            matches!(
+                node.class.conversation(),
+                Some(Slot::AttachmentMedia { .. })
+            )
+        })
+    }) {
+        node.children.iter().copied().find(|id| {
+            tree.get(*id)
+                .is_some_and(|node| node.class.conversation() == Some(Slot::AttachmentActions))
+        })
+    } else {
+        None
+    };
+    let (mut children, mut content_height) = if geometry.equal_children {
+        view_geometry::equal_children(
+            tree,
+            measure,
+            viewport_width,
+            node,
+            dir,
+            inner_width,
+            definite_target.map(|h| (h - vertical_padding).max(0.0)),
+        )
+    } else {
+        match dir {
+            Direction::Row => {
+                // An explicit `h-*` is a definite cross size for a *single*
+                // wrapped line — align-items (stretch or center) resolves
+                // against it instead of the content-derived line height, which
+                // is what makes `items-center` on an `h-16` row actually center
+                // within the full 64px band. Distributing an explicit height
+                // across several wrapped lines (`align-content`) is not
+                // implemented (untested by the showcase token set, which never
+                // combines `h-*` with `flex-wrap`); with more than one line
+                // this falls back to content-derived per-line heights.
+                //
+                // `force_height` (#341 round 3) is the same exception as
+                // `definite_target` above, applied here too: when
+                // `layout_column_children`'s re-resolve pass has already
+                // decided this row-direction box's own final height (e.g. a
+                // row-flex `ScrollArea.h-16` shrunk to 36px by a sibling), the
+                // forced `avail_height` must win over `explicit` for the
+                // row's own cross-axis stretch budget too — otherwise a
+                // `flex-1` child inside it stretches against the stale 64px
+                // even though the row's own box correctly shrank to 36px
+                // (`definite_target`, used below for `own_height`, already
+                // gets this right; only this children-facing override didn't).
+                let cross_override = if force_height {
+                    avail_height.map(|h| (h - vertical_padding).max(0.0))
+                } else {
+                    explicit.map(|h| (h - vertical_padding).max(0.0))
+                };
+                let (children, size) = layout_row_children(
+                    tree,
+                    measure,
+                    viewport_width,
+                    node,
+                    inner_width,
+                    cross_override,
+                );
+                (children, size.height)
+            }
+            Direction::Column => {
+                let budget = definite_target.map(|h| (h - vertical_padding).max(0.0));
+                let (children, size) = layout_column_children(
+                    tree,
+                    measure,
+                    viewport_width,
+                    node,
+                    inner_width,
+                    budget,
+                    attachment_actions,
+                );
+                (children, size.height)
+            }
         }
     };
 
-    // A connected group fits its buttons. Stretch leaves on the cross
-    // axis, ignoring the standalone Separator's placeholder length.
+    if let Some(id) = attachment_actions {
+        let width = natural_width(tree, measure, viewport_width, id).min(inner_width);
+        let actions = layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
+        let x = (inner_width - width - 4.0).max(0.0);
+        children.push((id, Point::new(x, 4.0), actions));
+    }
+
+    // Fit connected controls, including wrapped controls, on the cross
+    // axis. Ignore the standalone separator's placeholder length.
     if matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some()) {
         let vertical = dir == Direction::Column;
         let cross = children
             .iter()
             .filter(|(id, _, _)| {
-                matches!(tree.get(*id).map(|n| &n.kind), Some(NodeKind::Button(_)))
+                matches!(
+                    tree.get(*id).map(|n| &n.kind),
+                    Some(NodeKind::Button(_) | NodeKind::View(_))
+                )
             })
             .map(|(_, _, child)| {
                 if vertical {
@@ -1764,7 +2476,31 @@ fn layout_container(
         *origin = *origin + content_offset;
     }
 
-    let own_height = definite_target.unwrap_or(content_height + vertical_padding);
+    let height = definite_target.unwrap_or(content_height + vertical_padding);
+    let own_height = if fixed {
+        height
+    } else {
+        style
+            .max_height
+            .map_or(height, |limit| height.min(limit as f32 * TAILWIND_UNIT_PX))
+    };
+
+    // A whole-file trigger is out of flow but needs a real layout frame
+    // for focus, hit testing and accessibility, including inside scroll areas.
+    if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
+        for &id in &node.children {
+            if tree.get(id).is_some_and(|child| {
+                child.class.conversation() == Some(Slot::AttachmentTrigger)
+                    && !child.resolved.at_viewport(viewport_width).hidden
+            }) {
+                children.push((
+                    id,
+                    Point::new(0.0, 0.0),
+                    ComputedNode::leaf(Size::new(box_width, own_height)),
+                ));
+            }
+        }
+    }
 
     ComputedNode {
         size: Size::new(box_width, own_height),
@@ -2246,7 +2982,7 @@ fn resolve_table_column_widths(
                 is_view: true,
                 shrink_to_zero: false,
                 shrink_0: false,
-                flex_grow: plan.grow[j],
+                grow: u16::from(plan.grow[j]),
                 mt_auto: false,
                 mx_auto: false,
             }
@@ -2485,7 +3221,7 @@ struct ChildPlan {
     /// `layout_row_children`'s `line_min` computation checks this flag
     /// ahead of `shrink_to_zero` rather than folding it into that one bool.
     shrink_0: bool,
-    flex_grow: bool,
+    grow: u16,
     mt_auto: bool,
     mx_auto: bool,
 }
@@ -2501,12 +3237,26 @@ fn plan_children(
         .map(|id| {
             let child = tree.get(id).expect("visible child must exist");
             let style = &child.resolved;
+            let attachment_item = node.class.conversation() == Some(Slot::AttachmentGroup);
+            let attachment_content = child.class.conversation() == Some(Slot::AttachmentContent);
             ChildPlan {
                 id,
                 is_view: is_container(child, measure),
-                shrink_to_zero: is_scroll_area(tree, id) && !style.shrink_0,
-                shrink_0: style.shrink_0,
-                flex_grow: style.flex_grow,
+                shrink_to_zero: (attachment_content || is_scroll_area(tree, id)) && !style.shrink_0,
+                shrink_0: style.shrink_0
+                    || attachment_item
+                    || matches!(
+                        child.class.conversation(),
+                        Some(Slot::AttachmentMedia { .. } | Slot::AttachmentActions)
+                    ),
+                grow: {
+                    let geometry = view_geometry::for_node(tree, id);
+                    if geometry.fill {
+                        geometry.grow.unwrap_or(1)
+                    } else {
+                        u16::from(style.flex_grow)
+                    }
+                },
                 mt_auto: style.mt_auto,
                 mx_auto: style.mx_auto,
             }
@@ -2516,7 +3266,7 @@ fn plan_children(
 
 /// Distribute `free` pixels of main-axis space across `basis`, growing
 /// (positive `free`) or shrinking (negative `free`) in place. Growth splits
-/// evenly across every `flex-grow` child, never raising `basis[i]` above the
+/// by each child’s grow weight, never raising `basis[i]` above the
 /// matching `max[i]` — the row (width) axis's `max-w-*` clamp (#380 review
 /// follow-up; the column/height axis has no max-height scale, so its caller
 /// passes `f32::INFINITY` for every child, making this a no-op there).
@@ -2538,13 +3288,12 @@ fn plan_children(
 /// rather than overlap.
 ///
 /// Both directions iterate the same way: each round splits the *remaining*
-/// free space proportionally (shrink) or evenly (grow) across children that
+/// free space by basis (shrink) or weight (grow) across children that
 /// still have room, clamps any child that would cross its floor/ceiling, and
 /// feeds whatever that clamping couldn't place into the next round across
 /// the children still with room. This is the standard CSS flex algorithm's
 /// clamping loop, simplified for this engine's single-pass-per-line usage
-/// (no `flex-shrink`/`flex-grow` weights beyond basis size for shrink, equal
-/// weight for grow). Growth clamped by `max` and redistributed to the
+/// (shrink weights follow basis size). Growth clamped by `max` and redistributed to the
 /// remaining growers this way is what keeps a `flex-1 max-w-*` sibling's
 /// unused space from becoming a dead gap next to it (#380 review
 /// follow-up) — the caller's own positioning pass trusts `basis` as each
@@ -2566,7 +3315,7 @@ fn distribute_main_axis(
         let growers: Vec<usize> = children
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.flex_grow)
+            .filter(|(_, c)| c.grow > 0)
             .map(|(i, _)| i)
             .collect();
         if growers.is_empty() {
@@ -2583,11 +3332,13 @@ fn distribute_main_axis(
             if active.is_empty() || remaining <= 0.0 {
                 break;
             }
-            let share = remaining / active.len() as f32;
+            let total: f32 = active.iter().map(|&i| f32::from(children[i].grow)).sum();
+            let unit = remaining / total;
             let mut used_this_round = 0.0_f32;
             let mut any_clamped = false;
             for &i in &active {
                 let available = max[i] - basis[i];
+                let share = unit * f32::from(children[i].grow);
                 let growth = share.min(available);
                 basis[i] += growth;
                 used_this_round += growth;
@@ -2659,11 +3410,17 @@ fn layout_column_children(
     node: &Node,
     inner_width: f32,
     budget: Option<f32>,
+    overlay: Option<NodeId>,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
-    let gap = column_gap_px(style);
+    let gap = view_geometry::for_node(tree, node.id)
+        .gap
+        .map_or_else(|| column_gap_px(style), |px| px as f32);
     let align_mode = align(style);
-    let plans = plan_children(tree, measure, viewport_width, node);
+    let mut plans = plan_children(tree, measure, viewport_width, node);
+    if let Some(overlay) = overlay {
+        plans.retain(|plan| plan.id != overlay);
+    }
 
     if plans.is_empty() {
         return (Vec::new(), Size::new(inner_width, 0.0));
@@ -2671,12 +3428,27 @@ fn layout_column_children(
 
     // Basis pass: each child's cross-axis (width) slot per `align`, then its
     // natural (auto) height at that width.
-    let child_widths: Vec<f32> = plans
+    let child_widths: Vec<(f32, bool)> = plans
         .iter()
         .map(|p| {
             let child = tree.get(p.id).expect("visible child");
-            if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
-                return inner_width;
+            let stretch = matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
+                || view_geometry::for_node(tree, p.id).full_width
+                || class_has_token(child, "w-full");
+            if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(p.id) {
+                let cap = inner_width * f32::from(fit.max_percent.min(100)) / 100.;
+                let resolved = child.resolved.at_viewport(viewport_width);
+                let preferred = explicit_width_px(&resolved).unwrap_or_else(|| {
+                    if stretch {
+                        inner_width
+                    } else {
+                        natural_width(tree, measure, viewport_width, p.id)
+                    }
+                });
+                return (preferred.min(cap), true);
+            }
+            if stretch {
+                return (inner_width, false);
             }
             let limit = match child.class.conversation() {
                 Some(Slot::Bubble(variant, _)) if variant != BubbleVariant::Ghost => {
@@ -2692,16 +3464,68 @@ fn layout_column_children(
                     | Slot::AttachmentTrigger,
                 ) => inner_width,
                 _ if align_mode == Align::Center => inner_width,
-                _ => return inner_width,
+                _ => return (inner_width, false),
             };
-            natural_width(tree, measure, viewport_width, p.id).min(limit)
+            (
+                natural_width(tree, measure, viewport_width, p.id).min(limit),
+                false,
+            )
         })
         .collect();
+    // FitContent resolves the final cross-axis width, including its cap.
+    // Preserve it when computing descendants and when heights change.
+    let layout_child = |id, (width, force_width), height: Option<f32>| {
+        layout_subtree_inner(
+            tree,
+            measure,
+            viewport_width,
+            id,
+            width,
+            height,
+            force_width,
+            height.is_some(),
+        )
+    };
     let mut computed: Vec<ComputedNode> = plans
         .iter()
         .zip(&child_widths)
-        .map(|(p, &w)| layout_subtree(tree, measure, viewport_width, p.id, w, None))
+        .map(|(p, &width)| layout_child(p.id, width, None))
         .collect();
+
+    if let ([_, _], [body, decoration], Some(edge)) = (
+        node.children.as_slice(),
+        plans.as_slice(),
+        tree.presentation::<mikui_runtime::view_geometry::EdgeOverlay>(node.id),
+    ) {
+        let mut computed = computed.into_iter();
+        let body_layout = computed.next().unwrap();
+        let decoration_layout = computed.next().unwrap();
+        let height = body_layout.size.height;
+        let space = (inner_width - decoration_layout.size.width).max(0.);
+        let inset = edge.inset.clamp(0., space);
+        let x = if tree
+            .presentation::<mikui_runtime::view_geometry::CenterInline>(decoration.id)
+            .is_some()
+        {
+            space / 2.
+        } else if edge.inline_end {
+            space - inset
+        } else {
+            inset
+        };
+        let y = if edge.block_start {
+            -edge.outside * decoration_layout.size.height
+        } else {
+            height - (1. - edge.outside) * decoration_layout.size.height
+        };
+        return (
+            vec![
+                (body.id, Point::new(0., 0.), body_layout),
+                (decoration.id, Point::new(x, y), decoration_layout),
+            ],
+            Size::new(inner_width, height),
+        );
+    }
 
     let margins: Vec<(f32, f32)> = plans
         .iter()
@@ -2753,9 +3577,9 @@ fn layout_column_children(
         // parent merely offers" from "the parent's flex algorithm already
         // decided this exact size") would otherwise report — not just for
         // the child's own box, but for whatever budget that box in turn
-        // hands its own descendants (`layout_subtree_forced_height`,
-        // #341). A `ScrollArea.h-16` shrunk to 36px by the column above
-        // (because a sibling needed the rest of the viewport) must
+        // hands its own descendants (#341). A `ScrollArea.h-16` shrunk to
+        // 36px by the column above (because a sibling needed the rest of
+        // the viewport) must
         // actually resolve its own box, and any `flex-1` descendant
         // inside it, against 36px — re-deriving only the outer box's
         // `.size.height` left a `flex-1` child inside still sized against
@@ -2765,16 +3589,9 @@ fn layout_column_children(
         // its own natural height, so `heights[i]` never actually changes
         // for it), and ordinary growth with no explicit height already
         // has the child agree with `heights[i]` on its own.
-        for (i, (plan, &w)) in plans.iter().zip(&child_widths).enumerate() {
+        for (i, (plan, &width)) in plans.iter().zip(&child_widths).enumerate() {
             if (heights[i] - computed[i].size.height).abs() > f32::EPSILON {
-                computed[i] = layout_subtree_forced_height(
-                    tree,
-                    measure,
-                    viewport_width,
-                    plan.id,
-                    w,
-                    heights[i],
-                );
+                computed[i] = layout_child(plan.id, width, Some(heights[i]));
             }
         }
     }
@@ -2813,7 +3630,12 @@ fn layout_column_children(
     let mut cursor_y = leading_offset;
     for (i, plan) in plans.iter().enumerate() {
         cursor_y += auto_margin_before[i] + margins[i].0;
+        let fit = tree.presentation::<mikui_runtime::view_geometry::FitContent>(plan.id);
         let x = match align_mode {
+            _ if fit.is_some_and(|fit| fit.inline_end) => {
+                (inner_width - computed[i].size.width).max(0.)
+            }
+            _ if fit.is_some() => 0.,
             _ if end_aligned(tree, node, tree.get(plan.id).unwrap()) => {
                 (inner_width - computed[i].size.width).max(0.0)
             }
@@ -2857,7 +3679,10 @@ fn layout_row_children(
     cross_override: Option<f32>,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
-    let gap = gap_px(style, Direction::Row);
+    let geometry = view_geometry::for_node(tree, node.id);
+    let gap = geometry
+        .gap
+        .map_or_else(|| gap_px(style, Direction::Row), |px| px as f32);
     let align_mode = align(style);
     let plans = plan_children(tree, measure, viewport_width, node);
 
@@ -2868,6 +3693,9 @@ fn layout_row_children(
     let basis: Vec<f32> = plans
         .iter()
         .map(|p| {
+            if view_geometry::for_node(tree, p.id).fill {
+                return 0.0;
+            }
             let child = tree.get(p.id).expect("visible child");
             if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
                 // Radix's wrapper has width:100%, including as a row item.
@@ -2877,6 +3705,7 @@ fn layout_row_children(
             // Ordinary leaves are atomic in this flex engine. Bound the
             // breakable marker and wrapped control before line packing.
             match child.class.conversation() {
+                Some(Slot::AttachmentContent) => 0.0,
                 Some(Slot::MarkerIcon) => 16.0,
                 Some(Slot::MarkerContent) if plans.len() > 1 => {
                     width.min((inner_width - gap - 16.0).max(0.0))
@@ -2894,12 +3723,7 @@ fn layout_row_children(
     // module docs); without it every child is one line regardless of
     // overflow, matching ordinary `flex-nowrap` overflow behaviour.
     let mut lines: Vec<Vec<usize>> = Vec::new();
-    if style.flex_wrap
-        || matches!(
-            node.class.conversation(),
-            Some(Slot::AttachmentGroup | Slot::Attachment(..))
-        )
-    {
+    if style.flex_wrap || matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
         let mut current: Vec<usize> = Vec::new();
         let mut current_width = 0.0_f32;
         for (i, &w) in basis.iter().enumerate() {
@@ -2990,7 +3814,7 @@ fn layout_row_children(
                     .get(plan.id)
                     .expect("visible child must exist")
                     .resolved;
-                max_width_px(style).unwrap_or(f32::INFINITY)
+                container_cap(tree, plan.id, style).unwrap_or(f32::INFINITY)
             })
             .collect();
         distribute_main_axis(&line_plans, &mut line_basis, &line_min, &line_max, free);
@@ -3061,7 +3885,10 @@ fn layout_row_children(
                 Align::Stretch => 0.0,
                 Align::Center => (line_height - h) / 2.0,
             };
-            let x = if node.class.conversation() == Some(Slot::Message(MessageAlign::End)) {
+            let x = if tree
+                .presentation::<mikui_runtime::view_geometry::ReverseRow>(node.id)
+                .is_some()
+            {
                 (inner_width - cursor_x - w).max(0.0)
             } else {
                 cursor_x
@@ -3090,3 +3917,6 @@ fn layout_row_children(
 
     (out, Size::new(inner_width, line_top))
 }
+
+#[path = "flex_view_geometry.rs"]
+mod view_geometry;

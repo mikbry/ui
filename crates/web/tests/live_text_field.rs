@@ -55,6 +55,27 @@ fn dispatch_input(input: &HtmlInputElement) {
     input.dispatch_event(&Event::new("input").unwrap()).unwrap();
 }
 
+#[wasm_bindgen_test]
+fn live_text_field_update_keeps_a_disabled_input_group_locked() {
+    use mikui_core::components::InputGroup;
+
+    let (_host, app) = host_app();
+    let mount = app
+        .child(InputGroup::new(TextField::new("Before")).disabled(true))
+        .mount()
+        .unwrap();
+    let editor = input(&mount);
+    let id = field_id(&mount);
+    assert!(editor.disabled());
+    assert!(mount
+        .set_text_field_state(id, "After", "Updated", false)
+        .unwrap());
+    assert_eq!(editor.value(), "After");
+    assert_eq!(editor.placeholder(), "Updated");
+    assert!(editor.disabled());
+    assert!(props(&mount, id).disabled);
+}
+
 fn selection(input: &HtmlInputElement) -> (u32, u32, String) {
     (
         input.selection_start().unwrap().unwrap(),

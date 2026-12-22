@@ -1,0 +1,17 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 184},
+  {"id": "basic", "label": "Basic", "frame": "center", "height": 136},
+  {"id": "field", "label": "Field", "frame": "center", "height": 184},
+  {"id": "fieldgroup", "label": "Field Group", "frame": "center", "height": 288},
+  {"id": "disabled", "label": "Disabled", "frame": "center", "height": 184},
+  {"id": "invalid", "label": "Invalid", "frame": "center", "height": 184},
+  {"id": "file", "label": "File", "frame": "center", "height": 184},
+  {"id": "inline", "label": "Inline", "frame": "center", "height": 136},
+  {"id": "grid", "label": "Grid", "frame": "center", "height": 168},
+  {"id": "required", "label": "Required", "frame": "center", "height": 184},
+  {"id": "badge", "label": "Badge", "frame": "center", "height": 168},
+  {"id": "input-group", "label": "Input Group", "frame": "center", "height": 168},
+  {"id": "button-group", "label": "Button Group", "frame": "center", "height": 168},
+  {"id": "form", "label": "Form", "frame": "center", "height": 536},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 216}
+]

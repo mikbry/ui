@@ -327,6 +327,8 @@ fn invalid_keys_ids_anchors_and_busy_guards_are_write_free() {
 
 #[wasm_bindgen_test]
 fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_leaking() {
+    use mikui_core::components::RadioCards;
+
     struct Unknown;
     impl mikui_core::components::Component for Unknown {}
     let (host, app) = host_app();
@@ -347,6 +349,7 @@ fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_
     reject!(AspectRatio::new().child(Text::new("ratio")));
     reject!(ScrollArea::new());
     reject!(View::new().child(Unknown));
+    reject!(View::new().child(RadioCards::new("Plan").option("Free", "For one person")));
     let payload = Rc::new(());
     let weak = Rc::downgrade(&payload);
     reject!(View::new()
@@ -372,6 +375,259 @@ fn closed_insertion_set_rejects_nested_unsupported_shapes_without_allocating_or_
     }
     let id = mount.insert_child(root, None, bounded).unwrap();
     assert_eq!(children(&mount, id).len(), 255);
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn passive_item_title_remains_editable_when_an_action_prevents_its_link() {
+    use mikui_core::components::{Item, ItemGroup};
+    let (host, app) = host_app();
+    let mount = app
+        .child(ItemGroup::new().item(Item::new("Old").link("#x").action(Button::new("Edit"))))
+        .mount()
+        .unwrap();
+    let title = mount
+        .tree()
+        .nodes()
+        .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content=="Old"))
+        .unwrap()
+        .id;
+    assert!(mount.set_text(title, "New").unwrap());
+    assert_eq!(
+        mount
+            .root()
+            .query_selector("[data-slot=item-title]")
+            .unwrap()
+            .unwrap()
+            .text_content()
+            .as_deref(),
+        Some("New")
+    );
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn structural_link_wrappers_follow_the_child_across_viewport_bands() {
+    use mikui_core::components::{Item, ItemGroup};
+    let (host, app) = host_app();
+    let mount = app
+        .child(
+            ItemGroup::new()
+                .columns(3)
+                .item(Item::new("Always hidden").link("#a").class("hidden"))
+                .item(
+                    Item::new("Small only")
+                        .link("#b")
+                        .class("hidden sm:block md:hidden"),
+                )
+                .item(Item::new("Before small").link("#c").class("sm:hidden")),
+        )
+        .mount()
+        .unwrap();
+    let group = elements(mount.root()).remove(0);
+    let columns = elements(&elements(&group)[0]);
+    assert!(columns[0].has_attribute("hidden"));
+    let width = web_sys::window()
+        .unwrap()
+        .inner_width()
+        .unwrap()
+        .as_f64()
+        .unwrap();
+    let band = usize::from(width >= 640.) + usize::from(width >= 768.);
+    let root = mount.tree().root();
+    let group_id = children(&mount, root)[0];
+    let row_id = children(&mount, group_id)[0];
+    let wrappers = children(&mount, row_id);
+    for (column, expected) in [(1, [true, false, true]), (2, [false, true, true])] {
+        let wrapper = &columns[column];
+        let id = wrappers[column];
+        assert_eq!(
+            wrapper
+                .unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value("box-sizing")
+                .unwrap(),
+            "border-box"
+        );
+        assert!(
+            matches!(mount.insert_child(id, None, Text::new("extra")), Err(DomUpdateError::UnsupportedScope(node)) if node == id)
+        );
+        assert_eq!(wrapper.child_element_count(), 1);
+        assert_eq!(wrapper.has_attribute("hidden"), expected[band]);
+        assert_eq!(
+            wrapper
+                .unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value("display")
+                .unwrap()
+                == "none",
+            expected[band]
+        );
+        let link = wrapper.query_selector("a").unwrap().unwrap();
+        assert!(!link.has_attribute("hidden"));
+        assert_eq!(
+            link.unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value("display")
+                .unwrap(),
+            "flex"
+        );
+    }
+    columns[1].set_attribute("data-resize-probe", "").unwrap();
+    let states = js_sys::eval(
+        r#"(() => {
+        const node = document.querySelector('[data-resize-probe]');
+        const rules = document.createElement('style');
+        rules.textContent = '[data-resize-probe] {display:flex;width:100%;padding-inline:12px} [data-resize-probe][data-host-hidden] {display:none}';
+        document.head.appendChild(rules);
+        const saved = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+        try {
+            return [320, 640, 767, 768, 700, 768, 640].map(width => {
+                node.toggleAttribute('data-host-hidden', width === 700);
+                Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+                window.dispatchEvent(new Event('resize'));
+                if (node.getBoundingClientRect().width > node.parentElement.clientWidth + 1) return 'overflow';
+                return getComputedStyle(node).display;
+            }).join(',');
+        } finally {
+            rules.remove();
+            node.removeAttribute('data-host-hidden');
+            if (saved) Object.defineProperty(window, 'innerWidth', saved);
+            else delete window.innerWidth;
+            window.dispatchEvent(new Event('resize'));
+        }
+    })()"#,
+    )
+    .unwrap();
+    assert_eq!(
+        states.as_string().as_deref(),
+        Some("none,flex,flex,none,none,none,flex")
+    );
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn inserted_shortcuts_retain_their_surface_and_reject_unbound_popups() {
+    use mikui_core::components::{Kbd, KbdGroup, Tooltip};
+    let (host, app) = host_app();
+    let mount = app
+        .child(Kbd::new("⏎").accessible_name("Return"))
+        .mount()
+        .unwrap();
+    let root = mount.tree().root();
+    mount
+        .insert_child(root, None, Kbd::new("⏎").accessible_name("Return"))
+        .unwrap();
+    let caps = elements(mount.root());
+    assert_eq!(caps.len(), 2);
+    for cap in caps {
+        assert_eq!(cap.tag_name(), "KBD");
+        assert_eq!(cap.get_attribute("role").as_deref(), Some("img"));
+        assert_eq!(cap.get_attribute("aria-label").as_deref(), Some("Return"));
+        assert_eq!(cap.get_attribute("data-slot").as_deref(), Some("kbd"));
+        assert!(!cap.has_attribute("tabindex"));
+        let style = cap.unchecked_ref::<HtmlElement>().style();
+        assert!(!style.get_property_value("background").unwrap().is_empty());
+        assert!(!style
+            .get_property_value("border-radius")
+            .unwrap()
+            .is_empty());
+    }
+    let before = state(&mount);
+    let hint = Tooltip::shortcut(
+        Button::new("Save"),
+        "Save changes",
+        KbdGroup::new().key("S"),
+    );
+    assert!(matches!(
+        mount.insert_child(root, None, hint),
+        Err(DomUpdateError::UnsupportedInsertion)
+    ));
+    assert_eq!(state(&mount), before);
+    drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn inserted_item_group_keeps_passive_part_semantics_and_presentation() {
+    use mikui_core::components::item::{Item, ItemGroup, ItemSize, ItemVariant, ItemWidth};
+    use mikui_runtime::view_geometry::{ContentInsets, ViewGeometry};
+
+    let group = || {
+        ItemGroup::new().width(ItemWidth::Md).item(
+            Item::new("Backup")
+                .description("Saved locally.")
+                .variant(ItemVariant::Outline)
+                .size(ItemSize::Sm),
+        )
+    };
+    let (host, app) = host_app();
+    let mount = app.child(group()).mount().unwrap();
+    let root = mount.tree().root();
+    let original = children(&mount, root)[0];
+    let inserted = mount.insert_child(root, None, group()).unwrap();
+
+    {
+        let tree = mount.tree();
+        let original_item = tree.get(original).unwrap().children[0];
+        let inserted_item = tree.get(inserted).unwrap().children[0];
+        assert_eq!(
+            tree.presentation::<ViewGeometry>(inserted),
+            tree.presentation::<ViewGeometry>(original)
+        );
+        assert_eq!(
+            tree.presentation::<ContentInsets>(inserted_item),
+            tree.presentation::<ContentInsets>(original_item)
+        );
+    }
+    for group in elements(mount.root()) {
+        assert_eq!(group.get_attribute("role").as_deref(), Some("list"));
+        assert_eq!(
+            group.get_attribute("data-slot").as_deref(),
+            Some("item-group")
+        );
+        let item = group.query_selector("[data-slot=item]").unwrap().unwrap();
+        assert_eq!(item.get_attribute("role").as_deref(), Some("listitem"));
+        assert_eq!(item.get_attribute("data-size").as_deref(), Some("sm"));
+        assert_eq!(
+            item.get_attribute("data-variant").as_deref(),
+            Some("outline")
+        );
+        let content = item
+            .query_selector("[data-slot=item-content]")
+            .unwrap()
+            .unwrap();
+        let title = content
+            .query_selector("[data-slot=item-title]")
+            .unwrap()
+            .unwrap();
+        let description = content
+            .query_selector("[data-slot=item-description]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(title.tag_name(), "DIV");
+        assert_eq!(title.text_content().as_deref(), Some("Backup"));
+        assert_eq!(
+            description.text_content().as_deref(),
+            Some("Saved locally.")
+        );
+        for part in [&group, &item, &content, &title, &description] {
+            assert!(!part.has_attribute("tabindex"), "{}", part.outer_html());
+        }
+        let style = |element: &Element, property| {
+            element
+                .unchecked_ref::<HtmlElement>()
+                .style()
+                .get_property_value(property)
+                .unwrap()
+        };
+        assert_eq!(style(&group, "max-width"), "448px");
+        assert!(!style(&item, "border-radius").is_empty());
+        assert_eq!(style(&description, "-webkit-line-clamp"), "2");
+    }
     drop(mount);
     host.remove();
 }

@@ -1,9 +1,110 @@
+use super::view::Structure;
 use std::rc::Rc;
 
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId};
 use serde_json::json;
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{
+    Button, ButtonSize, Component, Icon, IconColor, LowerToTree, LoweringRegistry, Text, View,
+};
+use mikui_runtime::{ButtonVariant, ColorRole};
+
+/// A composed navigation trail. Links use native navigation, and a menu
+/// trigger stays a normal Button with its own keyboard and pointer behavior.
+pub struct BreadcrumbList(View);
+
+impl BreadcrumbList {
+    pub fn link(self, label: impl Into<String>, href: impl Into<String>) -> Self {
+        self.control(
+            Button::new(label)
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Inline)
+                .link(href),
+        )
+    }
+
+    /// Insert a menu trigger or another interactive item.
+    pub fn control(self, button: Button) -> Self {
+        Self(
+            self.0.child(
+                View::new()
+                    .structure(Structure::ListItem, &[("data-slot", "breadcrumb-item")])
+                    .class("breadcrumb-item flex items-center")
+                    .child(button),
+            ),
+        )
+    }
+
+    pub fn separator(self, icon: Icon) -> Self {
+        Self(
+            self.0.child(
+                View::new()
+                    .structure(
+                        Structure::ListItem,
+                        &[
+                            ("data-slot", "breadcrumb-separator"),
+                            ("role", "presentation"),
+                            ("aria-hidden", "true"),
+                        ],
+                    )
+                    .class("breadcrumb-separator flex items-center")
+                    .child(
+                        icon.size(14)
+                            .color(IconColor::Role(ColorRole::MutedForeground)),
+                    ),
+            ),
+        )
+    }
+
+    pub fn ellipsis(self, icon: Icon) -> Self {
+        Self(
+            self.0.child(
+                View::new()
+                    .structure(
+                        Structure::ListItem,
+                        &[
+                            ("data-slot", "breadcrumb-ellipsis"),
+                            ("role", "presentation"),
+                            ("aria-hidden", "true"),
+                        ],
+                    )
+                    .class("breadcrumb-ellipsis flex items-center justify-center w-5 h-5")
+                    .child(
+                        icon.size(16)
+                            .color(IconColor::Role(ColorRole::MutedForeground)),
+                    ),
+            ),
+        )
+    }
+
+    /// Finish the trail with the current page. It never has a click target.
+    pub fn page(self, label: impl Into<String>) -> View {
+        let page = View::new()
+            .structure(Structure::ListItem, &[("data-slot", "breadcrumb-item")])
+            .class("breadcrumb-item flex items-center")
+            .child(
+                View::new()
+                    .structure(
+                        Structure::Span,
+                        &[
+                            ("data-slot", "breadcrumb-page"),
+                            ("role", "link"),
+                            ("aria-current", "page"),
+                            ("aria-disabled", "true"),
+                        ],
+                    )
+                    .class("breadcrumb-page")
+                    .child(Text::new(label).class("text-sm")),
+            );
+        View::new()
+            .structure(
+                Structure::Navigation,
+                &[("data-slot", "breadcrumb"), ("aria-label", "breadcrumb")],
+            )
+            .class("breadcrumb-nav")
+            .child(self.0.child(page))
+    }
+}
 
 /// Cross-platform `Breadcrumb` (#582) — a trail of items with the last one
 /// marked as the current page (shadcn's `breadcrumb.tsx`: every item but
@@ -22,6 +123,15 @@ pub struct Breadcrumb {
 }
 
 impl Breadcrumb {
+    /// Build a trail with arbitrary separators, controls and linked items.
+    pub fn list() -> BreadcrumbList {
+        BreadcrumbList(
+            View::new()
+                .structure(Structure::OrderedList, &[("data-slot", "breadcrumb-list")])
+                .class("breadcrumb-trail flex flex-wrap items-center gap-1"),
+        )
+    }
+
     pub fn new() -> Self {
         Self {
             items: Vec::new(),
@@ -97,6 +207,9 @@ impl LowerToTree for Breadcrumb {
             "item_actions": item_actions,
         });
         let id = tree.push_custom(parent, "breadcrumb", props, class)?;
+        if last > 0 {
+            tree.set_presentation(id, super::view_input::ContainsLink);
+        }
         tree.own_actions(id, item_actions.into_iter().flatten());
         Ok(id)
     }

@@ -1,6 +1,9 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass, TextVariant};
+use mikui_runtime::{
+    tree_access_semantics, view_geometry::ElementAttributes, AccessRole, AppTree, ClassParseError,
+    Node, NodeId, NodeKind, StyleClass, TextVariant,
+};
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{view_input::Passive, Component, LowerToTree, LoweringRegistry};
 
 /// Cross-platform `Label` — a caption for a form control (#581).
 ///
@@ -38,6 +41,7 @@ pub struct Label {
     content: String,
     class: String,
     for_id: Option<String>,
+    standalone: bool,
 }
 
 impl Label {
@@ -46,6 +50,7 @@ impl Label {
             content: content.into(),
             class: String::new(),
             for_id: None,
+            standalone: false,
         }
     }
 
@@ -60,6 +65,12 @@ impl Label {
         self.for_id = Some(for_id.into());
         self
     }
+
+    /// Use the standalone label recipe beside a separate control.
+    pub fn standalone(mut self) -> Self {
+        self.standalone = true;
+        self
+    }
 }
 
 impl Component for Label {}
@@ -72,27 +83,84 @@ impl LowerToTree for Label {
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let content = std::mem::take(&mut self.content);
-        let class = std::mem::take(&mut self.class);
+        let authored = std::mem::take(&mut self.class);
+        let class = if self.standalone {
+            let recipe = mikui_style::label::label().class;
+            format!("{recipe} {authored}").trim_end().to_owned()
+        } else {
+            authored
+        };
         let for_id = self.for_id.take();
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(
-            tree.push_text_with_for_id_unchecked(
-                parent,
-                content,
-                TextVariant::Label,
-                style,
-                for_id,
-            ),
-        )
+        let id = tree.push_text_with_for_id_unchecked(
+            parent,
+            content,
+            TextVariant::Label,
+            style,
+            for_id,
+        );
+        if self.standalone {
+            tree.set_presentation(id, Passive);
+            tree.set_presentation(id, ElementAttributes(vec![("data-slot", "label".into())]));
+        }
+        Ok(id)
     }
+}
+
+/// Resolve the label's named control in tree order, including disabled controls.
+/// Like a native label, the first matching ID determines the association.
+pub fn associated_control(tree: &AppTree, label: NodeId) -> Option<NodeId> {
+    let NodeKind::Text(text) = &tree.get(label)?.kind else {
+        return None;
+    };
+    if text.variant != TextVariant::Label {
+        return None;
+    }
+    let token = text.for_id.as_deref().filter(|token| !token.is_empty())?;
+    let mut pending = vec![tree.root()];
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.get(id) else { continue };
+        if element_id(tree, node) == Some(token) {
+            return matches!(
+                tree_access_semantics(tree, node).role,
+                AccessRole::Button
+                    | AccessRole::Checkbox(_)
+                    | AccessRole::ComboBox
+                    | AccessRole::Radio(_)
+                    | AccessRole::Slider
+                    | AccessRole::Textarea
+                    | AccessRole::TextField
+                    | AccessRole::ToggleButton(_)
+            )
+            .then_some(id);
+        }
+        pending.extend(node.children.iter().rev().copied());
+    }
+    None
+}
+
+fn element_id<'a>(tree: &'a AppTree, node: &'a Node) -> Option<&'a str> {
+    let explicit = tree
+        .presentation::<ElementAttributes>(node.id)
+        .and_then(|attributes| {
+            attributes
+                .0
+                .iter()
+                .rev()
+                .find_map(|(name, value)| (*name == "id").then_some(value.as_str()))
+        });
+    explicit.or_else(|| match &node.kind {
+        NodeKind::TextField(field) => field.id.as_deref(),
+        NodeKind::Custom { props, .. } => props["id"].as_str(),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::Mikui;
-    use mikui_runtime::NodeKind;
+    use crate::components::{Checkbox, Mikui, TextField, View};
 
     #[test]
     fn label_lowers_to_a_text_node_with_the_label_variant() {
@@ -105,6 +173,21 @@ mod tests {
         assert_eq!(text.content, "Email");
         assert_eq!(text.variant, TextVariant::Label);
         assert_eq!(text.for_id, None, "no for_id was set");
+        assert!(node.class.raw().is_empty());
+    }
+
+    #[test]
+    fn standalone_label_lowers_recipe_and_keeps_native_semantics() {
+        let app = Mikui::new().child(Label::new("Terms").for_id("terms").standalone());
+        let tree = app.tree();
+        let node = tree
+            .get(tree.get(tree.root()).unwrap().children[0])
+            .unwrap();
+        assert!(node.resolved.font_medium);
+        assert!(node.resolved.leading_none);
+        assert!(tree.presentation::<Passive>(node.id).is_some());
+        assert!(matches!(&node.kind, NodeKind::Text(text)
+            if text.variant == TextVariant::Label && text.for_id.as_deref() == Some("terms")));
     }
 
     /// #581 review round 9: `for_id` must reach the lowered `TextProps`
@@ -118,5 +201,38 @@ mod tests {
             panic!("expected a Text node")
         };
         assert_eq!(text.for_id, Some("email-alerts".to_string()));
+    }
+
+    #[test]
+    fn associated_control_uses_document_order_and_keeps_disabled_first_matches() {
+        let mut app = Mikui::new()
+            .child(View::new().child(Checkbox::new().id("contact").disabled(true)))
+            .child(Label::new("Contact").for_id("contact"))
+            .child(TextField::new("").id("contact"));
+        let tree = app.tree_mut();
+        let root = tree.root();
+        let children = tree.get(root).unwrap().children.clone();
+        let disabled = tree.get(children[0]).unwrap().children[0];
+        let label = children[1];
+        let editor = children[2];
+        assert_eq!(associated_control(tree, label), Some(disabled));
+        tree.reorder_children(root, &[editor, children[0], label]);
+        assert_eq!(associated_control(tree, label), Some(editor));
+        tree.remove_node(editor);
+        assert_eq!(associated_control(tree, label), Some(disabled));
+        tree.remove_node(disabled);
+        assert_eq!(associated_control(tree, label), None);
+    }
+
+    #[test]
+    fn an_unlabelable_first_id_does_not_redirect_to_a_later_control() {
+        let mut app = Mikui::new()
+            .child(View::new())
+            .child(Checkbox::new().id("terms"))
+            .child(Label::new("Terms").for_id("terms"));
+        let tree = app.tree_mut();
+        let children = tree.get(tree.root()).unwrap().children.clone();
+        tree.set_presentation(children[0], ElementAttributes(vec![("id", "terms".into())]));
+        assert_eq!(associated_control(tree, children[2]), None);
     }
 }

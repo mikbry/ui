@@ -1,0 +1,1053 @@
+//! Retained calendar composition backed by a civil-date model. Navigation
+//! mutates existing cells so keyboard focus need not outlive a removed node.
+use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind};
+use serde_json::{json, Value};
+
+use crate::headless::{CalendarDate, CalendarLocale, CalendarRange};
+
+use super::{
+    Button, ButtonIconPosition, ButtonSize, Component, LowerToTree, LoweringRegistry, Select, Text,
+    View,
+};
+
+const STATE: &str = "calendar_state";
+const ROOT: &str = "calendar-root";
+const MONTH: &str = "calendar-month";
+const ROW: &str = "calendar-week";
+pub const DAY: &str = "calendar-day";
+const PREVIOUS: &str = "calendar-previous-month";
+const NEXT: &str = "calendar-next-month";
+const YEAR_PICKER: &str = "calendar-year-picker";
+const MONTH_PICKER: &str = "calendar-month-picker";
+const CAPTION: &str = "calendar-caption";
+const PRESET: &str = "calendar-preset";
+const WEEK_NUMBER: &str = "calendar-week-number";
+
+pub struct Calendar {
+    state: Value,
+    class: String,
+    presets: Vec<(String, CalendarDate)>,
+}
+
+impl Calendar {
+    /// A calendar begins on the supplied day, without an implicit selection.
+    pub fn new(today: CalendarDate) -> Self {
+        Self {
+            state: json!({"today": date_number(today), "view": date_number(today), "active": date_number(today),
+              "start": date_number(CalendarDate::new(1900, 1, 1).unwrap()), "end": date_number(CalendarDate::MAX),
+              "months": 1, "cell": 28}),
+            class: String::new(),
+            presets: Vec::new(),
+        }
+    }
+
+    pub fn month(mut self, date: CalendarDate) -> Self {
+        self.state["view"] = json!(date_number(date));
+        self.state["active"] = json!(date_number(date));
+        self
+    }
+
+    pub fn selected(mut self, date: CalendarDate) -> Self {
+        self.state["selected"] = json!(date_number(date));
+        self
+    }
+
+    pub fn range_mode(mut self, selected: Option<CalendarRange>) -> Self {
+        self.state["range_mode"] = json!(true);
+        if let Some(selected) = selected {
+            self.state["selected"] = json!(date_number(selected.start()));
+            self.state["selected_end"] = json!(date_number(selected.end()));
+        }
+        self
+    }
+
+    pub fn caption_dropdown(mut self, years: CalendarRange) -> Self {
+        self.state["dropdown"] = json!(true);
+        self.state["start"] = json!(date_number(years.start()));
+        self.state["end"] = json!(date_number(years.end()));
+        self
+    }
+
+    pub fn long_month_names(mut self, long: bool) -> Self {
+        self.state["long_month_names"] = json!(long);
+        self
+    }
+
+    pub fn months(mut self, months: u8) -> Self {
+        self.state["months"] = json!(months.clamp(1, 2));
+        self
+    }
+
+    pub fn cell_size(mut self, pixels: u32) -> Self {
+        self.state["cell"] = json!(pixels.clamp(20, 64));
+        self
+    }
+
+    pub fn padding(mut self, pixels: u32) -> Self {
+        self.state["padding"] = json!(pixels.min(32) / 4);
+        self
+    }
+
+    pub fn fixed_weeks(mut self, fixed: bool) -> Self {
+        self.state["fixed_weeks"] = json!(fixed);
+        self
+    }
+
+    pub fn bordered(mut self, bordered: bool) -> Self {
+        self.state["bordered"] = json!(bordered);
+        self
+    }
+
+    pub fn week_numbers(mut self, show: bool) -> Self {
+        self.state["week_numbers"] = json!(show);
+        self
+    }
+
+    pub fn locale(mut self, locale: CalendarLocale) -> Self {
+        self.state["locale"] = json!(locale.code());
+        self
+    }
+
+    /// Disable individual dates and draw a line through them.
+    pub fn unavailable(mut self, dates: impl IntoIterator<Item = CalendarDate>) -> Self {
+        self.state["unavailable"] = json!(dates.into_iter().map(date_number).collect::<Vec<_>>());
+        self
+    }
+
+    /// Add a secondary label per weekday, ordered Monday through Sunday.
+    pub fn weekday_annotations(mut self, labels: [&str; 7]) -> Self {
+        self.state["annotations"] = json!(labels);
+        self
+    }
+
+    /// Add a button that sets selection and navigates to the preset date.
+    pub fn preset(mut self, label: impl Into<String>, date: CalendarDate) -> Self {
+        self.presets.push((label.into(), date));
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+fn date_number(date: CalendarDate) -> u32 {
+    u32::from(date.year()) * 10000 + u32::from(date.month()) * 100 + u32::from(date.day())
+}
+
+fn date(value: &Value) -> Option<CalendarDate> {
+    let value = value.as_u64()?;
+    CalendarDate::new(
+        (value / 10000).try_into().ok()?,
+        (value / 100 % 100) as u8,
+        (value % 100) as u8,
+    )
+}
+
+fn locale(state: &Value) -> CalendarLocale {
+    CalendarLocale::from_code(state["locale"].as_str().unwrap_or("en"))
+}
+
+fn side(state: &Value) -> u32 {
+    state["cell"].as_u64().unwrap_or(28) as u32
+}
+
+fn month_count(state: &Value) -> usize {
+    state["months"].as_u64().unwrap_or(1) as usize
+}
+
+fn bounds(state: &Value) -> (CalendarDate, CalendarDate) {
+    (
+        date(&state["start"]).unwrap_or(CalendarDate::MIN),
+        date(&state["end"]).unwrap_or(CalendarDate::MAX),
+    )
+}
+
+fn selectable(state: &Value, day: CalendarDate) -> bool {
+    let (start, end) = bounds(state);
+    (start..=end).contains(&day)
+        && !state["unavailable"]
+            .as_array()
+            .is_some_and(|dates| dates.contains(&json!(date_number(day))))
+}
+
+fn month_end(locale: CalendarLocale, first: CalendarDate) -> CalendarDate {
+    locale
+        .offset_month(first, 1)
+        .and_then(|next| next.checked_add_days(-1))
+        .unwrap_or(CalendarDate::MAX)
+}
+
+fn month_days(first: CalendarDate, last: CalendarDate) -> impl Iterator<Item = CalendarDate> {
+    std::iter::successors(Some(first), move |&day| {
+        (day < last).then(|| day.checked_add_days(1)).flatten()
+    })
+}
+
+fn sync_active_date(state: &mut Value) {
+    let Some(view) = date(&state["view"]) else {
+        return;
+    };
+    let locale = locale(state);
+    let months =
+        (0..month_count(state)).filter_map(|index| locale.offset_month(view, index as i32));
+    let active = date(&state["active"])
+        .filter(|&day| {
+            selectable(state, day)
+                && months
+                    .clone()
+                    .any(|first| locale.offset_month(day, 0) == Some(first))
+        })
+        .or_else(|| {
+            months
+                .flat_map(|first| month_days(first, month_end(locale, first)))
+                .find(|&day| selectable(state, day))
+        });
+    state["active"] = json!(active.map(date_number));
+}
+
+pub fn has_token(node: &mikui_runtime::Node, class: &str) -> bool {
+    node.class
+        .raw()
+        .split_whitespace()
+        .any(|token| token == class)
+}
+
+pub fn cell_width(node: &mikui_runtime::Node) -> Option<f32> {
+    node.class
+        .raw()
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("calendar-cell-")?.parse().ok())
+}
+
+pub fn is_root(node: &mikui_runtime::Node) -> bool {
+    has_token(node, ROOT)
+}
+
+pub fn narrow_width(tree: &AppTree, root: NodeId) -> Option<u32> {
+    let (_, state) = state_for(tree, root)?;
+    Some(grid_width(&state) + 2 * padding(&state))
+}
+
+pub fn padding_width(tree: &AppTree, root: NodeId) -> Option<u32> {
+    state_for(tree, root).map(|(_, state)| padding(&state))
+}
+
+fn padding(state: &Value) -> u32 {
+    4 * state["padding"].as_u64().unwrap_or(2) as u32
+}
+
+fn grid_width(state: &Value) -> u32 {
+    side(state) * if state["week_numbers"] == true { 8 } else { 7 }
+}
+
+pub fn is_button(node: &mikui_runtime::Node) -> bool {
+    [DAY, PREVIOUS, NEXT, PRESET]
+        .into_iter()
+        .any(|class| has_token(node, class))
+}
+
+pub fn is_picker(node: &mikui_runtime::Node) -> bool {
+    has_token(node, YEAR_PICKER) || has_token(node, MONTH_PICKER)
+}
+
+pub fn is_tab_stop(node: &mikui_runtime::Node) -> bool {
+    // Only native action buttons participate in the grid's roving focus.
+    // Link buttons render as anchors and keep their own sequential stop.
+    let mikui_runtime::NodeKind::Button(button) = &node.kind else {
+        return true;
+    };
+    button
+        .details
+        .as_ref()
+        .is_some_and(|details| details.href.is_some())
+        || !has_token(node, DAY)
+        || has_token(node, "calendar-active")
+}
+
+pub fn day_date(node: &mikui_runtime::Node) -> Option<CalendarDate> {
+    node.class.raw().split_whitespace().find_map(|token| {
+        let value: u64 = token.strip_prefix("calendar-date-")?.parse().ok()?;
+        date(&json!(value))
+    })
+}
+
+fn ancestor(tree: &AppTree, id: NodeId, class: &str) -> Option<NodeId> {
+    let mut node = tree.get(id)?;
+    while !has_token(node, class) {
+        node = tree.get(node.parent?)?;
+    }
+    Some(node.id)
+}
+
+fn state_for(tree: &AppTree, root: NodeId) -> Option<(NodeId, Value)> {
+    let id = *tree.get(root)?.children.first()?;
+    match &tree.get(id)?.kind {
+        NodeKind::Custom { type_name, props } if type_name == STATE => Some((id, props.clone())),
+        _ => None,
+    }
+}
+
+fn descendant_ids(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
+    let mut pending = vec![root];
+    let mut result = Vec::new();
+    while let Some(id) = pending.pop() {
+        if let Some(node) = tree.get(id) {
+            result.push(id);
+            pending.extend(node.children.iter().rev());
+        }
+    }
+    result
+}
+
+pub fn control_slot(node: &mikui_runtime::Node) -> Option<&'static str> {
+    [
+        ROOT,
+        MONTH,
+        ROW,
+        DAY,
+        PREVIOUS,
+        NEXT,
+        PRESET,
+        WEEK_NUMBER,
+        "calendar-weekday",
+        CAPTION,
+        MONTH_PICKER,
+        YEAR_PICKER,
+    ]
+    .into_iter()
+    .find(|class| has_token(node, class))
+}
+
+impl Component for Calendar {}
+
+impl LowerToTree for Calendar {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        sync_active_date(&mut self.state);
+        let state = &self.state;
+        let locale = locale(state);
+        let pad = state["padding"].as_u64().unwrap_or(2);
+        let frame = if state["bordered"] == true {
+            "calendar-bordered border rounded-lg"
+        } else {
+            ""
+        };
+        let width = grid_width(state) + 8 * pad as u32;
+        let layout = if month_count(state) > 1 {
+            "calendar-multimonth md:flex-row"
+        } else {
+            ""
+        };
+        let class = format!(
+            "{ROOT} flex flex-col gap-4 p-{pad} w-{} {layout} {frame} {}",
+            width.div_ceil(4),
+            self.class
+        );
+        let root = View::new()
+            .class(class)
+            .direction(locale.direction())
+            .lower_to_tree(tree, parent, registry)?;
+        tree.push_custom(root, STATE, state.clone(), "hidden")?;
+        let unit = side(state).div_ceil(4);
+        let week_numbers = state["week_numbers"] == true;
+        let columns = if week_numbers { 8 } else { 7 };
+        for month_index in 0..month_count(state) {
+            let month_class = format!(
+                "{MONTH} flex flex-col gap-2 w-{}",
+                (side(state) * columns).div_ceil(4)
+            );
+            let month = View::new()
+                .class(month_class)
+                .lower_to_tree(tree, root, registry)?;
+            let caption = View::new()
+                .class("calendar-header mb-2 flex items-center justify-between w-full")
+                .lower_to_tree(tree, month, registry)?;
+            if month_index == 0 {
+                let rtl = locale.direction() == mikui_runtime::Direction::Rtl;
+                action_button("", PREVIOUS, unit)
+                    .icon(ButtonIconPosition::Start, chevron(rtl))
+                    .accessible_name("Previous month")
+                    .lower_to_tree(tree, caption, registry)?;
+                lower_caption(tree, caption, registry, state)?;
+                action_button("", NEXT, unit)
+                    .icon(ButtonIconPosition::Start, chevron(!rtl))
+                    .accessible_name("Next month")
+                    .lower_to_tree(tree, caption, registry)?;
+            } else {
+                Text::new("")
+                    .class(format!(
+                        "{CAPTION} text-sm text-center font-medium w-full h-{unit}"
+                    ))
+                    .lower_to_tree(tree, caption, registry)?;
+            }
+            let mut headings = View::new().class("flex items-center");
+            if week_numbers {
+                headings = headings.child(weekday_text("", unit, side(state)));
+            }
+            for day in locale.weekdays() {
+                headings = headings.child(weekday_text(day, unit, side(state)));
+            }
+            headings.lower_to_tree(tree, month, registry)?;
+            for _ in 0..6 {
+                let row = View::new()
+                    .class(format!("{ROW} flex items-center"))
+                    .lower_to_tree(tree, month, registry)?;
+                if week_numbers {
+                    Text::new("")
+                        .class(format!(
+                            "{WEEK_NUMBER} calendar-cell-{} text-xs text-muted-foreground text-center w-{unit}", side(state)
+                        ))
+                        .lower_to_tree(tree, row, registry)?;
+                }
+                for _ in 0..7 {
+                    action_button("", DAY, unit).lower_to_tree(tree, row, registry)?;
+                }
+            }
+        }
+        if !self.presets.is_empty() {
+            let actions = View::new()
+                .class("calendar-presets flex flex-wrap w-full gap-2")
+                .lower_to_tree(tree, root, registry)?;
+            for (label, date) in &self.presets {
+                Button::new(label)
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .class(format!("{PRESET} calendar-date-{}", date_number(*date)))
+                    .on_press(|| {})
+                    .lower_to_tree(tree, actions, registry)?;
+            }
+        }
+        sync(tree, root, state);
+        for id in descendant_ids(tree, root) {
+            if tree.get(id).and_then(cell_width).is_some() {
+                tree.set_presentation(id, mikui_runtime::view_geometry::Square(side(state)));
+            }
+        }
+        Ok(root)
+    }
+}
+
+fn action_button(label: &str, class: &str, unit: u32) -> Button {
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::IconSm)
+        .class(format!("{class} w-{unit} h-{unit} shrink-0"))
+        .on_press(|| {})
+}
+
+fn chevron(points_right: bool) -> mikui_vector::Document {
+    use mikui_vector::{
+        Affine2, Bounds, Document, FillRule, Paint, PathCommand, Shape, Stroke, Vec2, VectorPath,
+        ViewBox,
+    };
+    let (ends, tip) = if points_right {
+        (9.0, 15.0)
+    } else {
+        (15.0, 9.0)
+    };
+    let path = VectorPath {
+        commands: vec![
+            PathCommand::MoveTo(Vec2::new(ends, -18.0)),
+            PathCommand::LineTo(Vec2::new(tip, -12.0)),
+            PathCommand::LineTo(Vec2::new(ends, -6.0)),
+        ],
+        fill: FillRule::NonZero,
+        transform: Affine2::IDENTITY,
+        bounds: Bounds::new(Vec2::new(9.0, -18.0), Vec2::new(15.0, -6.0)),
+    };
+    Document {
+        width: Some(24.0),
+        height: Some(24.0),
+        view_box: Some(ViewBox {
+            min_x: 0.0,
+            min_y: 0.0,
+            width: 24.0,
+            height: 24.0,
+        }),
+        shapes: vec![Shape {
+            path,
+            fill: None,
+            fill_path: None,
+            stroke: Some((Stroke::new(2.0), Paint::CurrentColor { opacity: 1.0 })),
+        }],
+    }
+}
+
+fn weekday_text(day: &str, unit: u32, side: u32) -> Text {
+    Text::new(day).class(format!(
+        "calendar-weekday calendar-cell-{side} text-xs text-muted-foreground text-center w-{unit}"
+    ))
+}
+
+fn lower_caption(
+    tree: &mut AppTree,
+    header: NodeId,
+    registry: &LoweringRegistry,
+    state: &Value,
+) -> Result<(), ClassParseError> {
+    if state["dropdown"] != true {
+        Text::new("")
+            .class(format!("{CAPTION} text-sm text-center font-medium"))
+            .lower_to_tree(tree, header, registry)?;
+        return Ok(());
+    }
+    let wrapper = View::new()
+        .class("calendar-pickers flex items-center gap-1")
+        .lower_to_tree(tree, header, registry)?;
+    let locale = locale(state);
+    let mut months = (1..=12).fold(
+        Select::native("Choose the month")
+            .legacy_geometry()
+            .small(true)
+            .class(format!(
+                "{MONTH_PICKER} w-{}",
+                if state["long_month_names"] == true {
+                    26
+                } else {
+                    18
+                }
+            )),
+        |select, month| select.option(locale.month_name(month, state["long_month_names"] != true)),
+    );
+    let months = months.lower_to_tree(tree, wrapper, registry)?;
+    compact_picker(tree, months);
+    let (start, end) = bounds(state);
+    let mut years = (locale.parts(start).0..=locale.parts(end).0).rev().fold(
+        Select::native("Choose the year")
+            .legacy_geometry()
+            .small(true)
+            .class(format!("{YEAR_PICKER} w-16")),
+        |select, year| select.option(locale.number(year)),
+    );
+    let years = years.lower_to_tree(tree, wrapper, registry)?;
+    compact_picker(tree, years);
+    Ok(())
+}
+
+fn compact_picker(tree: &mut AppTree, id: NodeId) {
+    if let Some(NodeKind::Custom { props, .. }) = tree.get_mut(id).map(|node| &mut node.kind) {
+        props["visible_rows"] = json!(6);
+        props["trigger_height"] = json!(26);
+    }
+}
+
+fn sync(tree: &mut AppTree, root: NodeId, state: &Value) {
+    let locale = locale(state);
+    let side = side(state);
+    let unit = side.div_ceil(4);
+    let view = date(&state["view"]).expect("Calendar always has a view");
+    let selected = date(&state["selected"]);
+    let end = date(&state["selected_end"]);
+    let active = date(&state["active"]);
+    let today = date(&state["today"]);
+    let (start, limit) = bounds(state);
+    let months: Vec<_> = descendant_ids(tree, root)
+        .into_iter()
+        .filter(|&id| tree.get(id).is_some_and(|node| has_token(node, MONTH)))
+        .collect();
+    for (index, id) in months.into_iter().enumerate() {
+        let Some(month) = locale.offset_month(view, index as i32) else {
+            continue;
+        };
+        let (year, number, _) = locale.parts(month);
+        let caption = format!(
+            "{} {}",
+            locale.month_name(number, false),
+            locale.number(year)
+        );
+        let cells = locale.grid(month, state["fixed_weeks"] == true);
+        let mut row = 0;
+        for child in descendant_ids(tree, id).into_iter().skip(1) {
+            let Some(node) = tree.get(child) else {
+                continue;
+            };
+            match control_slot(node) {
+                Some(CAPTION) => {
+                    tree.set_text(child, &caption);
+                }
+                Some(PREVIOUS) => update_nav(
+                    tree,
+                    child,
+                    PREVIOUS,
+                    unit,
+                    side,
+                    locale
+                        .offset_month(view, -1)
+                        .is_none_or(|last| locale.parts(last).0 < locale.parts(start).0),
+                ),
+                Some(NEXT) => update_nav(
+                    tree,
+                    child,
+                    NEXT,
+                    unit,
+                    side,
+                    locale
+                        .offset_month(view, month_count(state) as i32)
+                        .is_none_or(|next| next > limit),
+                ),
+                Some(MONTH_PICKER) => update_picker(tree, child, usize::from(number - 1)),
+                Some(YEAR_PICKER) => {
+                    update_picker(tree, child, (locale.parts(limit).0 - year).max(0) as usize)
+                }
+                Some(ROW) => {
+                    let week = &cells[row * 7..row * 7 + 7];
+                    row += 1;
+                    let children = node.children.clone();
+                    let shown = week.iter().any(Option::is_some);
+                    let _ = tree.set_class(
+                        child,
+                        if shown {
+                            "calendar-week flex items-center"
+                        } else {
+                            "calendar-week hidden"
+                        },
+                    );
+                    let dates = children.iter().rev().take(7).rev().copied();
+                    if children.len() == 8 {
+                        let number = week
+                            .iter()
+                            .flatten()
+                            .next()
+                            .map(|&day| locale.number(locale.week_number(day)))
+                            .unwrap_or_default();
+                        tree.set_text(children[0], &number);
+                    }
+                    for (id, day) in dates.zip(week) {
+                        let mut class =
+                            format!("{DAY} calendar-cell-{side} w-{unit} h-{unit} shrink-0");
+                        let mut label = String::new();
+                        let mut full = String::new();
+                        let mut disabled = true;
+                        let mut variant = ButtonVariant::Ghost;
+                        if let Some(day) = *day {
+                            let (_, _, day_of_month) = locale.parts(day);
+                            let outside = locale.offset_month(day, 0) != Some(month);
+                            class.push_str(&format!(" calendar-date-{}", date_number(day)));
+                            label = locale.number(day_of_month);
+                            full = day.to_string();
+                            disabled = !selectable(state, day);
+                            if state["unavailable"]
+                                .as_array()
+                                .is_some_and(|dates| dates.contains(&json!(date_number(day))))
+                            {
+                                class.push_str(" calendar-unavailable");
+                            }
+                            if !outside {
+                                if day_of_month > 0 {
+                                    if let Some(annotation) =
+                                        state["annotations"][usize::from(day.weekday())].as_str()
+                                    {
+                                        label.push('\n');
+                                        label.push_str(annotation);
+                                    }
+                                }
+                            } else {
+                                class.push_str(" calendar-outside");
+                            }
+                            if !outside && !disabled && active == Some(day) {
+                                class.push_str(" calendar-active");
+                            }
+                            if today == Some(day) {
+                                class.push_str(" calendar-today");
+                            }
+                            if selected == Some(day) || end == Some(day) {
+                                variant = ButtonVariant::Primary;
+                                class.push_str(" calendar-selected");
+                            } else if selected.is_some_and(|start| start < day)
+                                && end.is_some_and(|end| day < end)
+                            {
+                                variant = ButtonVariant::Secondary;
+                                class.push_str(" calendar-range-middle");
+                            }
+                        }
+                        set_day(tree, id, label, full, disabled, variant, &class);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn set_day(
+    tree: &mut AppTree,
+    id: NodeId,
+    label: String,
+    name: String,
+    disabled: bool,
+    variant: ButtonVariant,
+    class: &str,
+) {
+    let Some(NodeKind::Button(props)) = tree.get_mut(id).map(|node| &mut node.kind) else {
+        return;
+    };
+    if let Some(details) = &mut props.details {
+        details.accessible_name = Some(name);
+    }
+    let action = props.on_press;
+    tree.set_button_props(id, &label, variant, action);
+    tree.set_button_state(id, &label, disabled);
+    let _ = tree.set_class(id, class);
+}
+
+fn update_nav(tree: &mut AppTree, id: NodeId, class: &str, unit: u32, side: u32, disabled: bool) {
+    let Some(NodeKind::Button(button)) = tree.get(id).map(|node| &node.kind) else {
+        return;
+    };
+    let label = button.label.clone();
+    tree.set_button_state(id, &label, disabled);
+    let _ = tree.set_class(
+        id,
+        &format!("{class} calendar-cell-{side} w-{unit} h-{unit} shrink-0"),
+    );
+}
+
+fn update_picker(tree: &mut AppTree, id: NodeId, index: usize) {
+    let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) else {
+        return;
+    };
+    let mut props = props.clone();
+    props["selected"] = json!(index);
+    if props["open"] != true {
+        props["highlighted"] = json!(index);
+    }
+    tree.set_custom_props(id, &props);
+}
+
+fn set_view(state: &mut Value, day: CalendarDate) {
+    state["view"] = json!(date_number(day));
+    state["active"] = json!(date_number(day));
+    sync_active_date(state);
+}
+
+/// Current selected start and end dates of a retained Calendar.
+pub fn selection(tree: &AppTree, root: NodeId) -> Option<(CalendarDate, Option<CalendarDate>)> {
+    let (_, state) = state_for(tree, root)?;
+    Some((date(&state["selected"])?, date(&state["selected_end"])))
+}
+
+/// Reflect a date typed into a companion field in the retained Calendar.
+pub fn set_date(tree: &mut AppTree, root: NodeId, selected: CalendarDate) -> bool {
+    let Some((id, mut state)) = state_for(tree, root) else {
+        return false;
+    };
+    if !selectable(&state, selected) {
+        return false;
+    }
+    set_view(&mut state, selected);
+    state["selected"] = json!(date_number(selected));
+    state["selected_end"] = Value::Null;
+    tree.set_custom_props(id, &state);
+    sync(tree, root, &state);
+    true
+}
+
+pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<NodeId> {
+    let node = tree.get(id)?;
+    let NodeKind::Button(button) = &node.kind else {
+        return None;
+    };
+    if button.disabled || !is_button(node) {
+        return None;
+    }
+    let root = ancestor(tree, id, ROOT)?;
+    let (state_id, mut state) = state_for(tree, root)?;
+    let locale = locale(&state);
+    let view = date(&state["view"])?;
+    let delta = if has_token(node, PREVIOUS) {
+        -1
+    } else if has_token(node, NEXT) {
+        1
+    } else {
+        0
+    };
+    if delta != 0 {
+        set_view(&mut state, locale.offset_month(view, delta)?);
+    } else {
+        let day = day_date(node)?;
+        if !selectable(&state, day) {
+            return None;
+        }
+        let preset = has_token(node, PRESET);
+        let visible = (0..month_count(&state))
+            .any(|offset| locale.offset_month(view, offset as i32) == locale.offset_month(day, 0));
+        if preset || !visible {
+            set_view(&mut state, day);
+        }
+        state["active"] = json!(date_number(day));
+        if state["range_mode"] == true {
+            let current = date(&state["selected"]).zip(date(&state["selected_end"]));
+            let selected = match current {
+                None => Some((day, day)),
+                Some((start, end)) if day == start && start == end => None,
+                Some((start, end)) if day == start || day == end => Some((day, day)),
+                Some((start, end)) if day < start => Some((day, end)),
+                Some((start, _)) => Some((start, day)),
+            };
+            state["selected"] = json!(selected.map(|(start, _)| date_number(start)));
+            state["selected_end"] = json!(selected.map(|(_, end)| date_number(end)));
+        } else if date(&state["selected"]) == Some(day) && !preset {
+            state["selected"] = Value::Null;
+        } else {
+            state["selected"] = json!(date_number(day));
+            state["selected_end"] = Value::Null;
+        }
+    }
+    tree.set_custom_props(state_id, &state);
+    sync(tree, root, &state);
+    Some(root)
+}
+
+pub fn change_caption(tree: &mut AppTree, id: NodeId, selection: usize) -> Option<NodeId> {
+    let node = tree.get(id)?;
+    if !is_picker(node) {
+        return None;
+    }
+    let root = ancestor(tree, id, ROOT)?;
+    let (state_id, mut state) = state_for(tree, root)?;
+    let locale = locale(&state);
+    let (mut year, mut month, _) = locale.parts(date(&state["view"])?);
+    if has_token(node, MONTH_PICKER) {
+        month = (selection + 1).try_into().ok()?;
+    } else {
+        year = locale.parts(bounds(&state).1).0 - i32::try_from(selection).ok()?;
+    }
+    let period = locale.month_start(year, month)?;
+    set_view(&mut state, period);
+    tree.set_custom_props(state_id, &state);
+    sync(tree, root, &state);
+    Some(root)
+}
+
+fn page_target(
+    state: &Value,
+    locale: CalendarLocale,
+    day: CalendarDate,
+    step: i32,
+) -> Option<CalendarDate> {
+    let first = locale.offset_month(day, step)?;
+    let last = month_end(locale, first);
+    let preferred = i32::from(locale.parts(day).2.min(locale.parts(last).2));
+    month_days(first, last)
+        .filter(|&candidate| selectable(state, candidate))
+        .min_by_key(|&candidate| {
+            let day = i32::from(locale.parts(candidate).2);
+            ((day - preferred).abs(), -step * day)
+        })
+}
+
+pub fn navigate(tree: &mut AppTree, id: NodeId, key: &str) -> Option<(NodeId, NodeId)> {
+    let node = tree.get(id)?;
+    if !has_token(node, DAY) {
+        return None;
+    }
+    let root = ancestor(tree, id, ROOT)?;
+    let (state_id, mut state) = state_for(tree, root)?;
+    let locale = locale(&state);
+    let day = day_date(node)?;
+    let horizontal = if locale.direction() == mikui_runtime::Direction::Rtl {
+        -1
+    } else {
+        1
+    };
+    let week_offset = i32::from((day.weekday() + 7 - locale.week_start()) % 7);
+    let delta = match key {
+        "ArrowLeft" => -horizontal,
+        "ArrowRight" => horizontal,
+        "ArrowUp" => -7,
+        "ArrowDown" => 7,
+        "Home" => -week_offset,
+        "End" => 6 - week_offset,
+        "PageUp" | "PageDown" => 0,
+        _ => return None,
+    };
+    let step = if delta < 0 || key == "PageUp" { -1 } else { 1 };
+    let target = if matches!(key, "PageUp" | "PageDown") {
+        let Some(target) = page_target(&state, locale, day, step) else {
+            return Some((root, id));
+        };
+        target
+    } else {
+        let mut target = day.checked_add_days(delta)?;
+        let (start, end) = bounds(&state);
+        while (start..=end).contains(&target) && !selectable(&state, target) {
+            target = target.checked_add_days(step)?;
+        }
+        if !(start..=end).contains(&target) {
+            return Some((root, id));
+        }
+        target
+    };
+    let view = date(&state["view"])?;
+    let showing = (0..month_count(&state))
+        .any(|offset| locale.offset_month(view, offset as i32) == locale.offset_month(target, 0));
+    if showing {
+        state["active"] = json!(date_number(target));
+    } else {
+        set_view(&mut state, target);
+    }
+    tree.set_custom_props(state_id, &state);
+    sync(tree, root, &state);
+    let focused = descendant_ids(tree, root).into_iter().find(|&id| {
+        tree.get(id)
+            .is_some_and(|node| has_token(node, "calendar-active"))
+    })?;
+    Some((root, focused))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::Mikui;
+
+    fn day(day: u8) -> CalendarDate {
+        CalendarDate::new(2026, 1, day).unwrap()
+    }
+
+    fn control(tree: &AppTree, token: &str) -> NodeId {
+        tree.nodes().find(|node| has_token(node, token)).unwrap().id
+    }
+
+    fn date_control(tree: &AppTree, date: CalendarDate) -> NodeId {
+        tree.nodes()
+            .find(|node| {
+                day_date(node) == Some(date)
+                    && has_token(node, DAY)
+                    && !has_token(node, "calendar-outside")
+            })
+            .unwrap()
+            .id
+    }
+
+    fn active_date(tree: &AppTree) -> Option<CalendarDate> {
+        let mut stops = tree.nodes().filter(|node| {
+            has_token(node, DAY)
+                && is_tab_stop(node)
+                && matches!(&node.kind, NodeKind::Button(button) if !button.disabled)
+        });
+        let active = stops.next().and_then(day_date);
+        assert!(
+            stops.next().is_none(),
+            "the grid must have at most one Tab stop"
+        );
+        active
+    }
+
+    #[test]
+    fn selecting_endpoints_updates_retained_range_and_skips_unavailable_dates() {
+        let mut app = Mikui::new().child(
+            Calendar::new(day(1))
+                .range_mode(None)
+                .unavailable([day(12)]),
+        );
+        let tree = app.tree_mut();
+        let start = date_control(tree, day(10));
+        let blocked = date_control(tree, day(12));
+        let end = date_control(tree, day(14));
+        assert!(activate(tree, blocked).is_none());
+        activate(tree, start).unwrap();
+        activate(tree, end).unwrap();
+        assert!(has_token(tree.get(start).unwrap(), "calendar-selected"));
+        assert!(has_token(tree.get(end).unwrap(), "calendar-selected"));
+        let before = date_control(tree, day(11));
+        let (_, target) = navigate(tree, before, "ArrowRight").unwrap();
+        assert_eq!(day_date(tree.get(target).unwrap()), Some(day(13)));
+        assert!(has_token(tree.get(target).unwrap(), "calendar-active"));
+    }
+
+    #[test]
+    fn dropdown_commit_updates_the_grid_and_retains_caption_controls() {
+        let range = CalendarRange::new(day(1), CalendarDate::new(2026, 12, 31).unwrap()).unwrap();
+        let mut app = Mikui::new().child(Calendar::new(day(16)).caption_dropdown(range));
+        let tree = app.tree_mut();
+        let picker = control(tree, MONTH_PICKER);
+        super::super::select::select(tree, picker, 1);
+        let february = CalendarDate::new(2026, 2, 1).unwrap();
+        assert_eq!(control(tree, MONTH_PICKER), picker);
+        assert!(has_token(
+            tree.get(date_control(tree, february)).unwrap(),
+            "calendar-active"
+        ));
+    }
+
+    #[test]
+    fn initial_month_navigation_and_caption_use_an_enabled_grid_stop() {
+        let february = CalendarDate::new(2026, 2, 1).unwrap();
+        let march = CalendarDate::new(2026, 3, 1).unwrap();
+        let range = CalendarRange::new(day(1), CalendarDate::new(2026, 12, 31).unwrap()).unwrap();
+        let mut app =
+            Mikui::new().child(Calendar::new(day(1)).caption_dropdown(range).unavailable([
+                day(1),
+                february,
+                march,
+            ]));
+        let tree = app.tree_mut();
+        assert_eq!(active_date(tree), Some(day(2)));
+        let next = control(tree, NEXT);
+        activate(tree, next).unwrap();
+        assert_eq!(active_date(tree), february.checked_add_days(1));
+        let picker = control(tree, MONTH_PICKER);
+        super::super::select::select(tree, picker, 2);
+        assert_eq!(active_date(tree), march.checked_add_days(1));
+    }
+
+    #[test]
+    fn a_fully_unavailable_first_month_uses_the_second_displayed_month() {
+        let unavailable = (1..=31).map(day);
+        let app = Mikui::new().child(Calendar::new(day(12)).months(2).unavailable(unavailable));
+        assert_eq!(active_date(app.tree()), CalendarDate::new(2026, 2, 1));
+    }
+
+    #[test]
+    fn page_navigation_clamps_january_and_march_to_short_february() {
+        for (year, end) in [(2026, 28), (2028, 29)] {
+            for (month, key) in [(1, "PageDown"), (3, "PageUp")] {
+                let start = CalendarDate::new(year, month, 31).unwrap();
+                let mut app = Mikui::new().child(Calendar::new(start));
+                let tree = app.tree_mut();
+                let id = date_control(tree, start);
+                let (_, focus) = navigate(tree, id, key).unwrap();
+                let expected = CalendarDate::new(year, 2, end);
+                assert_eq!(day_date(tree.get(focus).unwrap()), expected);
+                assert_eq!(active_date(tree), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn paging_never_skips_an_entire_month_when_its_clamped_day_is_disabled() {
+        let blocked = CalendarDate::new(2026, 2, 28).unwrap();
+        let mut app = Mikui::new().child(Calendar::new(day(31)).unavailable([blocked]));
+        let tree = app.tree_mut();
+        let id = date_control(tree, day(31));
+        let (_, target) = navigate(tree, id, "PageDown").unwrap();
+        assert_eq!(
+            day_date(tree.get(target).unwrap()),
+            CalendarDate::new(2026, 2, 27)
+        );
+        assert_eq!(active_date(tree), CalendarDate::new(2026, 2, 27));
+    }
+
+    #[test]
+    fn page_navigation_clamps_using_the_persian_month_length() {
+        let locale = CalendarLocale::Persian;
+        let start = locale
+            .month_start(1404, 11)
+            .unwrap()
+            .checked_add_days(29)
+            .unwrap();
+        let mut app = Mikui::new().child(Calendar::new(start).locale(locale));
+        let tree = app.tree_mut();
+        let id = date_control(tree, start);
+        let (_, target) = navigate(tree, id, "PageDown").unwrap();
+        let date = day_date(tree.get(target).unwrap()).unwrap();
+        assert_eq!(locale.parts(date), (1404, 12, 29));
+        assert_eq!(active_date(tree), Some(date));
+    }
+}

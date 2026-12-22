@@ -1,7 +1,7 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
+use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 
 use super::disclosure;
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{Button, Component, LowerToTree, LoweringRegistry, View};
 
 /// Cross-platform `Collapsible` (#582) — a trigger that shows/hides its
 /// content.
@@ -38,6 +38,9 @@ pub struct Collapsible {
     class: String,
     retired: mikui_runtime::tree::Retired,
     content: Vec<Box<dyn Component>>,
+    preview: Option<(String, usize, String)>,
+    layout: Option<Box<dyn Component>>,
+    highlight_open: bool,
     on_toggle: Option<std::rc::Rc<dyn Fn()>>,
 }
 
@@ -50,8 +53,37 @@ impl Collapsible {
             class: String::new(),
             retired: Default::default(),
             content: Vec::new(),
+            preview: None,
+            layout: None,
+            highlight_open: false,
             on_toggle: None,
         }
+    }
+
+    /// Lay out one [`CollapsibleTrigger`] and one [`CollapsibleContent`]
+    /// alongside other content. The slots can live in different containers.
+    pub fn composed(layout: impl Component + 'static) -> Self {
+        let mut collapsible = Self::new("");
+        collapsible.layout = Some(Box::new(layout));
+        collapsible
+    }
+
+    /// Give an expanded composition the theme's muted background.
+    pub fn highlight_open(mut self, highlight: bool) -> Self {
+        self.highlight_open = highlight;
+        self
+    }
+
+    /// Display a retained text preview before the trigger. When expanded it
+    /// shows the full text and uses `expanded_label` for the same trigger.
+    pub fn text_preview(
+        mut self,
+        text: impl Into<String>,
+        max_chars: usize,
+        expanded_label: impl Into<String>,
+    ) -> Self {
+        self.preview = Some((text.into(), max_chars, expanded_label.into()));
+        self
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -98,6 +130,9 @@ impl LowerToTree for Collapsible {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
+        if let Some(layout) = self.layout.take() {
+            return self.lower_composition(tree, parent, registry, layout, &class);
+        }
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
@@ -109,19 +144,233 @@ impl LowerToTree for Collapsible {
             })
         });
 
-        let (_, content_id) = disclosure::push_disclosure_trigger(
+        let preview = self
+            .preview
+            .take()
+            .map(|(full, max_chars, expanded_label)| {
+                let short = full
+                    .char_indices()
+                    .nth(max_chars)
+                    .map(|(byte, _)| format!("{}...", &full[..byte]));
+                (full, short, expanded_label)
+            });
+        if let Some((full, None, _)) = preview.as_ref().filter(|_| self.content.is_empty()) {
+            super::Text::new(full)
+                .class("text-sm")
+                .lower_to_tree(tree, wrapper_id, registry)?;
+            return Ok(wrapper_id);
+        }
+        let preview = preview.map(|(full, short, label)| {
+            let short = short.unwrap_or_else(|| full.clone());
+            (full, short, label)
+        });
+        if let Some((full, short, _)) = &preview {
+            super::Text::new(if self.open { full } else { short })
+                .class("text-sm")
+                .lower_to_tree(tree, wrapper_id, registry)?;
+        }
+
+        let (trigger_id, content_id) = disclosure::push_disclosure_trigger(
             tree,
             wrapper_id,
-            std::mem::take(&mut self.trigger_label),
-            self.open,
-            self.disabled,
-            true,
-            on_toggle_action,
+            disclosure::Trigger {
+                label: std::mem::take(&mut self.trigger_label),
+                open: self.open,
+                disabled: self.disabled,
+                multiple: true,
+                on_toggle_action,
+                accordion: None,
+            },
         )?;
 
+        if let Some((full, short, expanded_label)) = preview {
+            let Some(NodeKind::Custom { props, .. }) = tree.get(trigger_id).map(|node| &node.kind)
+            else {
+                unreachable!("disclosure trigger was just created");
+            };
+            let mut props = props.clone();
+            props["preview"] =
+                serde_json::json!({"full": full, "short": short, "expanded_label": expanded_label});
+            tree.set_custom_props(trigger_id, &props);
+            tree.set_class(trigger_id, "disclosure-trigger disclosure-preview-trigger")?;
+        }
         registry.lower_children(&mut self.content, &mut self.retired.scope(tree), content_id)?;
 
         Ok(wrapper_id)
+    }
+}
+
+impl Collapsible {
+    fn lower_composition(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+        layout: Box<dyn Component>,
+        class: &str,
+    ) -> Result<NodeId, ClassParseError> {
+        let root = tree.push_view(
+            parent,
+            mikui_style::collapsible::collapsible(self.highlight_open, self.open, class),
+        )?;
+        registry.lower_boxed(layout, &mut self.retired.scope(tree), root)?;
+        let mut pending = tree.get(root).expect("new disclosure").children.clone();
+        let mut trigger = None;
+        let mut panel = None;
+        while let Some(id) = pending.pop() {
+            let Some(node) = tree.get(id) else { continue };
+            if node
+                .class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "collapsible-composed")
+            {
+                continue;
+            }
+            if let NodeKind::Custom { type_name, props } = &node.kind {
+                if type_name == "disclosure_trigger" && props["composed"] == true {
+                    trigger = Some((id, props.clone()));
+                }
+            }
+            if node
+                .class
+                .raw()
+                .split_whitespace()
+                .any(|token| token == "collapsible-panel")
+            {
+                panel = Some(id);
+            }
+            pending.extend(node.children.iter());
+        }
+        if let (Some((trigger, mut props)), Some(panel)) = (trigger, panel) {
+            let action = self.on_toggle.take().map(|handler| {
+                tree.register_node_action(trigger, move |ctx| {
+                    handler();
+                    ctx.mark_dirty();
+                })
+            });
+            props["disabled"] = serde_json::json!(self.disabled || props["disabled"] == true);
+            props["open"] = serde_json::json!(self.open);
+            props["panel"] = serde_json::json!(panel);
+            if self.highlight_open {
+                props["highlight_root"] = serde_json::json!(root);
+            }
+            props["on_toggle_action"] = serde_json::json!(action);
+            tree.set_custom_props(trigger, &props);
+            disclosure::set_disclosure_content_open(tree, panel, self.open);
+            registry.lower_children(&mut self.content, &mut self.retired.scope(tree), panel)?;
+        }
+        Ok(root)
+    }
+}
+
+/// A disclosure button for a [composed Collapsible](Collapsible::composed).
+/// Its Button supplies chrome, icons and name. Activation belongs to Collapsible.
+pub struct CollapsibleTrigger {
+    button: Option<Button>,
+    expanded: Option<Button>,
+    indicator: Option<(mikui_runtime::IconDocument, mikui_runtime::IconDocument)>,
+}
+
+impl CollapsibleTrigger {
+    pub fn new(button: Button) -> Self {
+        Self {
+            button: Some(button),
+            expanded: None,
+            indicator: None,
+        }
+    }
+
+    pub fn expanded(mut self, button: Button) -> Self {
+        self.expanded = Some(button);
+        self
+    }
+
+    /// Add dedicated leading indicators for the closed and open states.
+    pub fn indicator(
+        mut self,
+        closed: mikui_vector::Document,
+        open: mikui_vector::Document,
+    ) -> Self {
+        self.indicator = Some((closed.into(), open.into()));
+        self
+    }
+}
+
+impl Component for CollapsibleTrigger {}
+
+impl LowerToTree for CollapsibleTrigger {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let (button, class) = self
+            .button
+            .take()
+            .unwrap_or_else(|| Button::new(""))
+            .into_presentation();
+        let expanded = self
+            .expanded
+            .take()
+            .map(|button| button.into_presentation().0);
+        let props = serde_json::json!({
+            "label": button.label,
+            "disabled": button.disabled,
+            "composed": true,
+            "full_width": class.split_whitespace().any(|class| class == "w-full"),
+            "open": false,
+            "button": button,
+            "expanded_button": expanded,
+            "indicator": self.indicator.take(),
+        });
+        tree.push_custom(
+            parent,
+            "disclosure_trigger",
+            props,
+            format!("collapsible-trigger {class}"),
+        )
+    }
+}
+
+/// A retained content slot for a [composed Collapsible](Collapsible::composed).
+#[derive(Default)]
+pub struct CollapsibleContent {
+    class: String,
+    children: Vec<Box<dyn Component>>,
+}
+
+impl CollapsibleContent {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    pub fn child(mut self, child: impl Component + 'static) -> Self {
+        self.children.push(Box::new(child));
+        self
+    }
+}
+
+impl Component for CollapsibleContent {}
+
+impl LowerToTree for CollapsibleContent {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let panel = View::new()
+            .class(format!("collapsible-panel hidden {}", self.class))
+            .lower_to_tree(tree, parent, registry)?;
+        registry.lower_children(&mut self.children, tree, panel)?;
+        Ok(panel)
     }
 }
 
@@ -174,6 +423,46 @@ mod tests {
             app.tree().get(content.children[0]).unwrap().kind,
             NodeKind::Text(_)
         ));
+    }
+
+    #[test]
+    fn short_preview_keeps_the_trigger_and_expands_its_content() {
+        let mut app = Mikui::new().child(
+            Collapsible::new("More")
+                .text_preview("Short", 100, "Less")
+                .child(Text::new("Additional details")),
+        );
+        let tree = app.tree_mut();
+        let wrapper = tree.get(tree.root()).unwrap().children[0];
+        let [preview, trigger, panel] = tree.get(wrapper).unwrap().children[..] else {
+            panic!("expected preview, trigger, and retained panel");
+        };
+        assert!(tree.get(panel).unwrap().resolved.hidden);
+        assert_eq!(tree.get(panel).unwrap().children.len(), 1);
+        for (opening, label) in [(true, "Less"), (false, "More")] {
+            assert!(disclosure::toggle_disclosure(tree, trigger).is_some());
+            let NodeKind::Custom { props, .. } = &tree.get(trigger).unwrap().kind else {
+                panic!("expected disclosure trigger");
+            };
+            assert_eq!(disclosure::active_label(props), label);
+            assert_eq!(tree.get(panel).unwrap().resolved.hidden, !opening);
+            assert!(
+                matches!(&tree.get(preview).unwrap().kind, NodeKind::Text(text) if text.content == "Short")
+            );
+        }
+    }
+
+    #[test]
+    fn short_preview_without_children_stays_text_only() {
+        let app = Mikui::new().child(Collapsible::new("More").text_preview("Short", 100, "Less"));
+        let tree = app.tree();
+        let wrapper = tree.get(tree.root()).unwrap().children[0];
+        let [preview] = tree.get(wrapper).unwrap().children[..] else {
+            panic!("expected only the preview");
+        };
+        assert!(
+            matches!(&tree.get(preview).unwrap().kind, NodeKind::Text(text) if text.content == "Short")
+        );
     }
 
     #[test]

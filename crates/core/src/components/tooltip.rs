@@ -3,7 +3,7 @@
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{overlay, Button, Component, KbdGroup, LowerToTree, LoweringRegistry};
 use crate::geometry::{Point, Rect, Size};
 use crate::headless::TooltipState;
 use crate::overlay::{place_anchored, Anchor, Side};
@@ -14,14 +14,152 @@ use crate::overlay::{place_anchored, Anchor, Side};
 pub struct Tooltip {
     props: Value,
     class: String,
+    trigger: Option<Button>,
+}
+
+/// A keyboard hint attached to a focusable control.
+pub struct ShortcutTooltip {
+    trigger: Button,
+    caption: String,
+    keys: Option<KbdGroup>,
+}
+
+impl Component for ShortcutTooltip {}
+
+impl LowerToTree for ShortcutTooltip {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        use mikui_runtime::view_geometry::{ElementAttributes, ViewGeometry};
+
+        let recipe = mikui_style::tooltip::tooltip();
+        let root = tree.push_view(parent, recipe.root)?;
+        let result = (|| {
+            tree.set_presentation(
+                root,
+                ElementAttributes(vec![
+                    ("data-slot", "tooltip".into()),
+                    ("data-group-member", String::new()),
+                ]),
+            );
+            let control = self.trigger.lower_to_tree(tree, root, registry)?;
+            let mut attrs = tree
+                .presentation::<ElementAttributes>(control)
+                .cloned()
+                .unwrap_or_default()
+                .0;
+            attrs.retain(|(key, _)| !matches!(*key, "data-slot" | "tabindex"));
+            attrs.push(("data-slot", "tooltip-trigger".into()));
+            if matches!(tree.get(control).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled)
+            {
+                attrs.push(("tabindex", "0".into()));
+            }
+            tree.set_presentation(control, ElementAttributes(attrs));
+            let panel = tree.push_view(root, format!("hidden {}", recipe.panel))?;
+            tree.set_presentation(
+                panel,
+                ElementAttributes(vec![
+                    ("data-slot", "tooltip-content".into()),
+                    ("role", "tooltip".into()),
+                ]),
+            );
+            tree.set_presentation(panel, recipe.surface);
+            tree.set_presentation(panel, recipe.foreground);
+            tree.set_presentation(
+                panel,
+                ViewGeometry {
+                    padding: Some(recipe.padding),
+                    gap: Some(recipe.gap),
+                    ..Default::default()
+                },
+            );
+            tree.push_text(
+                panel,
+                &self.caption,
+                mikui_runtime::TextVariant::Body,
+                recipe.caption,
+            )?;
+            if let Some(keys) = self.keys.as_mut() {
+                keys.lower_to_tree(tree, panel, registry)?;
+            }
+            overlay::bind_anchor(
+                tree,
+                root,
+                control,
+                panel,
+                overlay::AnchorSpec {
+                    nested: false,
+                    end: false,
+                    rtl: false,
+                    width: recipe.max_width,
+                    height: f32::INFINITY,
+                    gap: recipe.offset,
+                    inset: recipe.inset,
+                    radius: recipe.surface.radius,
+                    focus: None,
+                    outputs: vec![control, panel],
+                    placement: Some(overlay::AnchorPlacement {
+                        side: overlay::AnchorSide::Top,
+                        align_offset: 0.0,
+                        auto_height: true,
+                        auto_width: true,
+                    }),
+                },
+            );
+            overlay::bind_hover_anchor(
+                tree,
+                control,
+                crate::headless::preview::Timing::description(),
+            );
+            Ok(root)
+        })();
+        if result.is_err() {
+            tree.remove_node(root);
+        }
+        result
+    }
 }
 
 impl Tooltip {
+    /// Compose an anchored description with a shortcut on an inverse surface.
+    pub fn shortcut(
+        trigger: Button,
+        caption: impl Into<String>,
+        keys: KbdGroup,
+    ) -> ShortcutTooltip {
+        ShortcutTooltip {
+            trigger,
+            caption: caption.into(),
+            keys: Some(keys.inverted()),
+        }
+    }
+
+    /// A timed description for a button with no keyboard shortcut.
+    pub fn description(trigger: Button, caption: impl Into<String>) -> ShortcutTooltip {
+        ShortcutTooltip {
+            trigger,
+            caption: caption.into(),
+            keys: None,
+        }
+    }
+
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             props: json!({"content": content.into(), "visible": false}),
             class: String::new(),
+            trigger: None,
         }
+    }
+
+    /// Attach this description to a button, using ordinary pointer and
+    /// keyboard focus for tooltip visibility.
+    pub fn trigger(mut self, button: Button) -> Self {
+        self.trigger = Some(button);
+        self.props["automatic"] = json!(true);
+        self
     }
 
     pub fn visible(mut self, visible: bool) -> Self {
@@ -68,8 +206,25 @@ impl LowerToTree for Tooltip {
         &mut self,
         tree: &mut AppTree,
         parent: NodeId,
-        _: &LoweringRegistry,
+        registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        if let Some(mut trigger) = self.trigger.take() {
+            let root = tree.push_view(parent, "flex flex-col")?;
+            let result = (|| {
+                trigger.lower_to_tree(tree, root, registry)?;
+                tree.push_custom(
+                    root,
+                    "tooltip",
+                    self.props.clone(),
+                    std::mem::take(&mut self.class),
+                )?;
+                Ok(root)
+            })();
+            if result.is_err() {
+                tree.remove_node(root);
+            }
+            return result;
+        }
         tree.push_custom(
             parent,
             "tooltip",
@@ -97,7 +252,27 @@ pub fn update(tree: &mut AppTree, id: NodeId, state: &TooltipState, anchor: Rect
     tree.set_custom_props(id, &props)
 }
 
-fn write_anchor(props: &mut Value, anchor: Rect) {
+/// The automatic description associated with a wrapper's button and bubble.
+pub fn automatic(tree: &AppTree, wrapper: NodeId) -> Option<(NodeId, NodeId, &Value)> {
+    let &[trigger, tooltip] = tree.get(wrapper)?.children.as_slice() else {
+        return None;
+    };
+    if !matches!(&tree.get(trigger)?.kind, NodeKind::Button(props) if !props.disabled) {
+        return None;
+    }
+    let NodeKind::Custom { type_name, props } = &tree.get(tooltip)?.kind else {
+        return None;
+    };
+    (type_name == "tooltip" && props["automatic"] == true).then_some((trigger, tooltip, props))
+}
+
+/// Resolve the automatic description for a focused or hovered control.
+pub fn for_trigger(tree: &AppTree, trigger: NodeId) -> Option<&Value> {
+    let (owned_trigger, _, props) = automatic(tree, tree.get(trigger)?.parent?)?;
+    (owned_trigger == trigger).then_some(props)
+}
+
+pub fn write_anchor(props: &mut Value, anchor: Rect) {
     props["anchor_x"] = json!(anchor.origin.x);
     props["anchor_y"] = json!(anchor.origin.y);
     props["anchor_width"] = json!(anchor.size.width);

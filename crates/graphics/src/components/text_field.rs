@@ -31,7 +31,7 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 
 use super::label;
 
-fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
+fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle, corner_radii: CornerRadii) {
     if style.stroke_width == 0.0 && style.fill.a == 0.0 {
         return;
     }
@@ -40,7 +40,7 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
         Quad {
             rect,
             fill: style.fill,
-            corner_radii: CornerRadii::all(style.corner_radius),
+            corner_radii,
             stroke: Some(Stroke {
                 color: style.stroke,
                 width: style.stroke_width,
@@ -259,6 +259,11 @@ pub fn caret_for_x(
     let offsets = glyph_offsets(text_system, text, font_id, &text_style);
     let relative_x = x - text_rect.origin.x;
 
+    byte_index_for_char(text, nearest_caret_column(&offsets, relative_x))
+}
+
+/// Resolve a point on one line to its closest source-character boundary.
+pub(crate) fn nearest_caret_column(offsets: &[f32], relative_x: f32) -> usize {
     let mut best_char_idx = 0;
     let mut best_distance = f32::INFINITY;
     for (char_idx, &offset) in offsets.iter().enumerate() {
@@ -268,7 +273,17 @@ pub fn caret_for_x(
             best_char_idx = char_idx;
         }
     }
-    byte_index_for_char(text, best_char_idx)
+    // Trailing zero-width characters can share the final caret position.
+    // Only collapse a contiguous suffix. A shaper can omit a mark and
+    // leave a zero offset at the end unrelated to the leading boundary.
+    if relative_x > 0.0
+        && offsets[best_char_idx..]
+            .iter()
+            .all(|&x| x == offsets[best_char_idx])
+    {
+        return offsets.len().saturating_sub(1);
+    }
+    best_char_idx
 }
 
 /// Pixel-x → the clicked glyph's own byte offset (#571) — as opposed to
@@ -357,7 +372,7 @@ pub fn word_range_at(value: &str, at: usize) -> (usize, usize) {
 /// Text input chrome. Draws the input box and right-aligned value text;
 /// focus / editing state is supplied by the caller each frame.
 pub fn text_field(scene: &mut Scene, rect: Rect, value: impl Into<String>, style: InputStyle) {
-    input_box(scene, rect, &style);
+    input_box(scene, rect, &style, CornerRadii::all(style.corner_radius));
     let text_rect = rect.inset(style.padding);
     let text_style = TextStyle {
         align: TextAlign::End,
@@ -391,7 +406,36 @@ pub fn text_field_editable(
     font_id: FontId,
     caret_visible: bool,
 ) -> Rect {
-    input_box(scene, rect, &style);
+    text_field_with_edges(
+        scene,
+        rect,
+        state,
+        style,
+        text_system,
+        font_id,
+        caret_visible,
+        (rect, CornerRadii::all(style.corner_radius)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn text_field_with_edges(
+    scene: &mut Scene,
+    rect: Rect,
+    state: &TextEditState,
+    style: InputStyle,
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    caret_visible: bool,
+    (chrome, radii): (Rect, CornerRadii),
+) -> Rect {
+    if chrome != rect {
+        scene.push_clip(rect);
+    }
+    input_box(scene, chrome, &style, radii);
+    if chrome != rect {
+        scene.pop_clip();
+    }
     let text_rect = rect.inset(style.padding);
     let text_style = TextStyle {
         align: TextAlign::Start,
@@ -606,6 +650,54 @@ mod tests {
     /// sliver of what a real field's selection actually covers.
     fn editable_rect() -> Rect {
         Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 36.0))
+    }
+
+    #[cfg(feature = "opentype-shaping")]
+    #[test]
+    fn omitted_bidi_mark_does_not_move_a_leading_click_to_the_end() {
+        let mut system = mikui_text::CompositeTextSystem::new();
+        let amiri = include_bytes!("../../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
+        let font = system
+            .register_sfnt_face(std::sync::Arc::from(&amiri[..]), 0)
+            .unwrap();
+        system.enable_bidi_labels();
+        let style = WgpuTheme::default().input(true);
+        let rect = editable_rect();
+        let text = "AB\u{061c}";
+        let offsets = glyph_offsets(&system, text, font, &style.text_style);
+        assert!(offsets[1] > 0.);
+        let x = rect.inset(style.padding).origin.x + offsets[1] / 4.;
+        assert_eq!(caret_for_x(&system, text, font, style, rect, x), 0);
+    }
+
+    #[test]
+    fn bitmap_direction_marks_keep_the_caret_at_the_source_boundary() {
+        let style = WgpuTheme::default().input(true);
+        let system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let offsets = |text| glyph_offsets(&system, text, FontId::BITMAP, &style.text_style);
+        let plain = offsets("AB");
+        let text = "A\u{061c}B";
+        assert_eq!(offsets(text), [0., plain[1], plain[1], plain[2]]);
+        assert_eq!(
+            caret_for_x(
+                &system,
+                text,
+                FontId::BITMAP,
+                style,
+                rect,
+                rect.inset(style.padding).origin.x + plain[2]
+            ),
+            text.len()
+        );
+        let trailing = "AB\u{200f}";
+        assert_eq!(offsets(trailing), [0., plain[1], plain[2], plain[2]]);
+        let hit = |text, x| caret_for_x(&system, text, FontId::BITMAP, style, rect, x);
+        let start = rect.inset(style.padding).origin.x;
+        for value in [trailing, "AB\u{200f}\u{061c}", "\u{200e}"] {
+            assert_eq!(hit(value, start - 1.), 0);
+            assert_eq!(hit(value, start + plain[2] + 1.), value.len());
+        }
     }
 
     #[test]

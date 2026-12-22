@@ -1,3 +1,4 @@
+pub use mikui_runtime::TextFieldKind;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
 
 use super::{Component, LowerToTree, LoweringRegistry};
@@ -22,7 +23,11 @@ pub struct TextField {
     class: String,
     disabled: bool,
     invalid: bool,
+    kind: TextFieldKind,
+    required: bool,
+    read_only: bool,
     id: Option<String>,
+    accessible_name: Option<String>,
 }
 
 impl TextField {
@@ -33,7 +38,11 @@ impl TextField {
             class: String::new(),
             disabled: false,
             invalid: false,
+            kind: TextFieldKind::Text,
+            required: false,
+            read_only: false,
             id: None,
+            accessible_name: None,
         }
     }
 
@@ -54,8 +63,20 @@ impl TextField {
         self
     }
 
+    /// Name the editor for assistive technology when it has no visible label.
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
+    }
+
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// Keep the value selectable while suppressing user edits.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 
@@ -72,6 +93,16 @@ impl TextField {
     /// `mikui-graphics`/`mikui-console` give it their own documented visual cue.
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
+        self
+    }
+
+    pub fn kind(mut self, kind: TextFieldKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
         self
     }
 
@@ -111,23 +142,44 @@ impl LowerToTree for TextField {
     ) -> Result<NodeId, ClassParseError> {
         let value = std::mem::take(&mut self.value);
         let placeholder = std::mem::take(&mut self.placeholder);
-        let class = std::mem::take(&mut self.class);
+        let mut class = std::mem::take(&mut self.class);
+        if self.read_only && !class.split_whitespace().any(|token| token == "readonly") {
+            if !class.is_empty() {
+                class.push(' ');
+            }
+            class.push_str("readonly");
+        }
         let disabled = self.disabled;
         let invalid = self.invalid;
         let id = self.id.take();
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(
-            tree.push_text_field_unchecked(
-                parent,
-                value,
-                placeholder,
-                style,
-                disabled,
-                invalid,
-                id,
-            ),
-        )
+        let node = tree.push_text_field_unchecked(
+            parent,
+            value,
+            placeholder,
+            style,
+            disabled,
+            invalid,
+            id,
+        );
+        if let Some(mikui_runtime::NodeKind::TextField(props)) =
+            tree.get_mut(node).map(|node| &mut node.kind)
+        {
+            props.kind = self.kind;
+            props.required = self.required;
+        }
+        if let Some(name) = self
+            .accessible_name
+            .take()
+            .filter(|name| !name.trim().is_empty())
+        {
+            tree.set_presentation(
+                node,
+                mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", name)]),
+            );
+        }
+        Ok(node)
     }
 }
 
@@ -138,6 +190,29 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
+    fn password_display_preserves_utf8_selection_boundaries() {
+        let app = Mikui::new().child(
+            TextField::new("a🦀é")
+                .kind(TextFieldKind::Password)
+                .required(true),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find_map(|node| match &node.kind {
+                NodeKind::TextField(field) => Some(field),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(field.display_value(), "•••");
+        assert_eq!(field.display_offset(5), 6);
+        assert_eq!(field.source_offset(6), 5);
+        assert_eq!(field.source_offset(9), 7);
+        assert_eq!(field.value, "a🦀é");
+        assert!(field.required);
+    }
+
+    #[test]
     fn text_field_id_defaults_to_none() {
         let app = Mikui::new().child(TextField::new("hi"));
         let root = app.tree().get(app.tree().root()).unwrap();
@@ -146,6 +221,16 @@ mod tests {
             panic!("expected a TextField node")
         };
         assert_eq!(props.id, None);
+    }
+
+    #[test]
+    fn read_only_field_accepts_selection_after_setting_classes() {
+        let mut app = Mikui::new().child(TextField::new("share").read_only(true).class("w-full"));
+        let tree = app.tree_mut();
+        let field = tree.get(tree.root()).unwrap().children[0];
+
+        assert!(tree.set_text_field_value(field, "share", 2, Some(0)));
+        assert!(!tree.set_text_field_value(field, "edit", 4, None));
     }
 
     #[test]

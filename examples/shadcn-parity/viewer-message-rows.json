@@ -1,0 +1,8 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 544},
+  {"id": "avatar", "label": "Avatar", "frame": "center", "height": 488},
+  {"id": "group", "label": "Group", "frame": "center", "height": 312},
+  {"id": "header-footer", "label": "Header and Footer", "frame": "center", "height": 352},
+  {"id": "actions", "label": "Actions", "frame": "center", "height": 396},
+  {"id": "attachment", "label": "Attachment", "frame": "center", "height": 560}
+]

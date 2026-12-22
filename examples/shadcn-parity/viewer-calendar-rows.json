@@ -1,0 +1,13 @@
+[
+  { "id": "demo", "label": "Preview", "height": 344 },
+  { "id": "hijri", "label": "Persian / Hijri / Jalali Calendar", "height": 380 },
+  { "id": "basic", "label": "Basic", "height": 344 },
+  { "id": "range", "label": "Range Calendar", "height": 628 },
+  { "id": "caption", "label": "Month and Year Selector", "height": 344 },
+  { "id": "presets", "label": "Presets", "height": 468 },
+  { "id": "time", "label": "Date and Time Picker", "height": 480 },
+  { "id": "booked-dates", "label": "Booked dates", "height": 344 },
+  { "id": "custom-days", "label": "Custom Cell Size", "height": 424 },
+  { "id": "week-numbers", "label": "Week Numbers", "height": 344 },
+  { "id": "rtl", "label": "RTL", "height": 424 }
+]

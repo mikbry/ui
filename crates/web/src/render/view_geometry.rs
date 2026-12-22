@@ -1,0 +1,522 @@
+use mikui_runtime::{
+    view_geometry::{
+        ElementAttributes, FollowChildVisibility, ReverseRow, TextContentHeight, ViewGeometry,
+    },
+    AppTree, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
+use wasm_bindgen::{closure::Closure, JsValue};
+use web_sys::Element;
+
+const LAYOUT_HIDDEN: &str = "data-mikui-layout-hidden";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LayoutFrame {
+    hidden: bool,
+    direction: Option<&'static str>,
+}
+
+#[derive(Clone)]
+struct ViewportLayout {
+    frames: [LayoutFrame; 3],
+    display: String,
+}
+
+struct ResizeBinding {
+    key: u32,
+    element: Element,
+}
+
+impl ResizeBinding {
+    fn apply(&self, window: &web_sys::Window) {
+        let layout = RESIZE_LAYOUTS.with_borrow(|layouts| layouts.get(&self.key).cloned());
+        if let Some(layout) = layout {
+            let _ = layout.apply(&self.element, super::viewport_width_px(Some(window)));
+        }
+    }
+}
+
+impl Drop for ResizeBinding {
+    fn drop(&mut self) {
+        RESIZE_KEYS.with(|keys| keys.delete(&self.element));
+        RESIZE_LAYOUTS.with_borrow_mut(|layouts| layouts.remove(&self.key));
+    }
+}
+
+thread_local! {
+    static RESIZE_KEYS: js_sys::WeakMap<Element, JsValue> = js_sys::WeakMap::new_typed();
+    static RESIZE_LAYOUTS: RefCell<HashMap<u32, ViewportLayout>> = RefCell::new(HashMap::new());
+    static NEXT_RESIZE_KEY: Cell<u32> = const { Cell::new(0) };
+}
+
+impl ViewportLayout {
+    fn apply(&self, element: &Element, width: f32) -> Result<(), JsValue> {
+        let frame = self.frames
+            [usize::from(width >= BREAKPOINT_SM_PX) + usize::from(width >= BREAKPOINT_MD_PX)];
+        let style = super::table_element_style(element)?;
+        if let Some(direction) = frame.direction {
+            style.set_property("flex-direction", direction)?;
+        }
+        let managed_hidden = element.has_attribute(LAYOUT_HIDDEN);
+        // A structural wrapper only owns the visibility it added. Allow a
+        // surrounding host to hide it independently.
+        if frame.direction.is_none() && element.has_attribute("hidden") && !managed_hidden {
+            return Ok(());
+        }
+        if frame.hidden {
+            element.set_attribute(LAYOUT_HIDDEN, "")?;
+            element.set_attribute("hidden", "")?;
+            style.set_property("display", "none")?;
+        } else if managed_hidden || frame.direction.is_some() {
+            element.remove_attribute(LAYOUT_HIDDEN)?;
+            element.remove_attribute("hidden")?;
+            if frame.direction.is_some() {
+                style.set_property("display", "flex")?;
+            } else if self.display.is_empty() {
+                style.remove_property("display")?;
+            } else {
+                style.set_property("display", &self.display)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn project_viewport(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
+    let node = tree.get(id).expect("projection uses a live node");
+    let geometry =
+        matches!(node.kind, NodeKind::View(_)) && tree.presentation::<ViewGeometry>(id).is_some();
+    let followed = FollowChildVisibility::source(tree, id);
+    if !geometry && followed.is_none() {
+        return Ok(());
+    }
+    let delegated = node
+        .parent
+        .is_some_and(|parent| FollowChildVisibility::source(tree, parent).is_some());
+    let reverse = tree.presentation::<ReverseRow>(id).is_some();
+    let frames = [0., BREAKPOINT_SM_PX, BREAKPOINT_MD_PX].map(|width| {
+        let style = node.resolved.at_viewport(width);
+        let direction = geometry.then_some(if style.flex_column {
+            "column"
+        } else if reverse {
+            "row-reverse"
+        } else {
+            "row"
+        });
+        LayoutFrame {
+            hidden: (!delegated && style.hidden)
+                || followed.is_some_and(|child| child.at_viewport(width).hidden),
+            direction,
+        }
+    });
+    let style = super::table_element_style(element)?;
+    if followed.is_some() {
+        style.set_property("box-sizing", "border-box")?;
+    }
+    let key = RESIZE_KEYS
+        .with(|keys| keys.get_checked(element))
+        .and_then(|key| key.as_f64())
+        .map(|key| key as u32);
+    let saved_display = key.and_then(|key| {
+        RESIZE_LAYOUTS.with_borrow(|layouts| layouts.get(&key).map(|layout| layout.display.clone()))
+    });
+    let layout = ViewportLayout {
+        frames,
+        display: match saved_display {
+            Some(display) => display,
+            None => style.get_property_value("display")?,
+        },
+    };
+    let window = element.owner_document().and_then(|doc| doc.default_view());
+    layout.apply(element, super::viewport_width_px(window.as_ref()))?;
+    if let Some(key) = key {
+        RESIZE_LAYOUTS.with_borrow_mut(|layouts| layouts.insert(key, layout));
+    } else if let Some(window) =
+        window.filter(|_| followed.is_some() || frames[0] != frames[1] || frames[1] != frames[2])
+    {
+        install_resize(element, &window, layout)?;
+    }
+    Ok(())
+}
+
+fn install_resize(
+    element: &Element,
+    window: &web_sys::Window,
+    layout: ViewportLayout,
+) -> Result<(), JsValue> {
+    let key = NEXT_RESIZE_KEY.with(|next| {
+        let key = next.get();
+        next.set(key.wrapping_add(1));
+        key
+    });
+    let register = || {
+        let binding = ResizeBinding {
+            key,
+            element: element.clone(),
+        };
+        let window_for_resize = window.clone();
+        let resize = Closure::<dyn FnMut()>::new(move || binding.apply(&window_for_resize));
+        super::windowed::listen_for_element(element, window, "resize", false, resize)
+    };
+    if element.is_connected() {
+        // A retained output can first acquire responsive rules after mount.
+        // Attach it to a render scope so removal still disposes its handler.
+        super::windowed::render_scope(|| {
+            register()?;
+            Ok(element.clone())
+        })?;
+    } else {
+        register()?;
+    }
+    RESIZE_KEYS.with(|keys| keys.set(element, &key.into()));
+    RESIZE_LAYOUTS.with_borrow_mut(|layouts| layouts.insert(key, layout));
+    Ok(())
+}
+
+/// Apply geometry and semantics at the ordinary element boundary.
+pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
+    if tree
+        .presentation::<mikui_core::components::view_input::PointerTransparent>(id)
+        .is_some()
+    {
+        super::table_element_style(element)?.set_property("pointer-events", "none")?;
+    }
+    if let Some(attributes) = tree.presentation::<ElementAttributes>(id) {
+        for (name, value) in &attributes.0 {
+            element.set_attribute(name, value)?;
+        }
+    }
+    if let Some(frame) = tree.presentation::<mikui_style::element::PaintMotion>(id) {
+        let style = super::table_element_style(element)?;
+        let base = tree.get(id).map_or(1., |node| node.transform.opacity);
+        style.set_property("opacity", &(base * frame.opacity).to_string())?;
+        if *frame == Default::default() {
+            for prop in ["translate", "scale", "transform-origin", "filter"] {
+                style.remove_property(prop)?;
+            }
+        } else {
+            style.set_property("translate", &format!("{}px {}px", frame.x, frame.y))?;
+            style.set_property("scale", &frame.scale.to_string())?;
+            style.set_property(
+                "transform-origin",
+                &format!("{}% {}%", frame.origin[0] * 100., frame.origin[1] * 100.),
+            )?;
+            if frame.blur > 0. {
+                style.set_property("filter", &format!("blur({}px)", frame.blur))?;
+            } else {
+                style.remove_property("filter")?;
+            }
+        }
+    }
+    if let Some(radii) = tree.presentation::<mikui_style::element::InlineRadii>(id) {
+        let style = super::table_element_style(element)?;
+        for (edge, radius) in [("start", radii.start), ("end", radii.end)] {
+            for side in ["start", "end"] {
+                style.set_property(
+                    &format!("border-{side}-{edge}-radius"),
+                    &format!("{radius}px"),
+                )?;
+            }
+        }
+    }
+    if let Some(outline) = tree.presentation::<mikui_style::element::Outline>(id) {
+        let color = super::element_presentation::paint(outline.color);
+        super::table_element_style(element)?
+            .set_property("outline", &format!("{}px solid {color}", outline.width))?;
+    }
+    if let Some(sizing) = tree.presentation::<TextContentHeight>(id) {
+        let explicit = tree
+            .get(id)
+            .is_some_and(|node| mikui_layout::explicit_height_px(&node.resolved).is_some());
+        if !explicit {
+            let style = super::table_element_style(element)?;
+            style.set_property("field-sizing", "content")?;
+            style.set_property("min-height", &format!("{}px", sizing.minimum))?;
+            style.set_property("box-sizing", "border-box")?;
+        }
+    }
+    if tree
+        .presentation::<mikui_runtime::view_geometry::Frameless>(id)
+        .is_some()
+    {
+        let style = super::table_element_style(element)?;
+        style.set_property("border", "0")?;
+        style.set_property("background", "transparent")?;
+        style.set_property("min-height", "0")?;
+        style.set_property("flex", "1 1 auto")?;
+        style.set_property("overflow-y", "auto")?;
+    }
+    apply_geometry(tree, id, element)?;
+    if let Some(edges) = tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(id) {
+        let style = super::table_element_style(element)?;
+        style.set_property(
+            "padding-inline",
+            &format!("{}px {}px", edges.start, edges.end),
+        )?;
+        style.set_property("box-sizing", "border-box")?;
+    }
+    if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(id) {
+        let node = tree.get(id).expect("FitContent belongs to a live node");
+        let css = super::table_element_style(element)?;
+        let inline_width = css.get_property_value("width")?;
+        let width = if let Some(px) = mikui_layout::explicit_width_px(&node.resolved) {
+            format!("{px}px")
+        } else if !inline_width.is_empty() {
+            inline_width
+        } else if super::class_has_token(node.class.raw(), "w-full") {
+            "100%".to_owned()
+        } else {
+            "fit-content".to_owned()
+        };
+        let responsive_width = [&node.resolved.sm, &node.resolved.md]
+            .into_iter()
+            .any(|value| value.as_ref().is_some_and(|value| value.width.is_some()));
+        if responsive_width {
+            // The component layer provides the default width while responsive utilities
+            // remain free to select a different preferred width.
+            css.remove_property("width")?;
+            element.set_attribute("data-mikui-view-width", "")?;
+            css.set_property("--mikui-view-width", &width)?;
+        } else {
+            css.set_property("width", &width)?;
+        }
+        let cap = fit.max_percent.min(100);
+        let max_width = tree
+            .presentation::<ViewGeometry>(id)
+            .and_then(|geometry| geometry.max_width)
+            .map(|px| px as f32)
+            .or_else(|| mikui_layout::flex::max_width_px(&node.resolved))
+            .map_or_else(|| format!("{cap}%"), |px| format!("min({cap}%, {px}px)"));
+        css.set_property("max-width", &max_width)?;
+        css.set_property("box-sizing", "border-box")?;
+        css.set_property(
+            "align-self",
+            if fit.inline_end {
+                "flex-end"
+            } else {
+                "flex-start"
+            },
+        )?;
+    }
+    if tree
+        .presentation::<mikui_runtime::view_geometry::EdgeOverlay>(id)
+        .is_some()
+        && tree.get(id).is_some_and(|node| node.children.len() == 2)
+    {
+        super::table_element_style(element)?.set_property("position", "relative")?;
+    }
+    if let Some(edge) = tree
+        .get(id)
+        .and_then(|node| node.parent)
+        .and_then(|parent| {
+            let [_, child] = tree.get(parent)?.children.as_slice() else {
+                return None;
+            };
+            if *child != id {
+                return None;
+            }
+            tree.presentation::<mikui_runtime::view_geometry::EdgeOverlay>(parent)
+        })
+    {
+        let css = super::table_element_style(element)?;
+        css.set_property("position", "absolute")?;
+        let centered = tree
+            .presentation::<mikui_runtime::view_geometry::CenterInline>(id)
+            .is_some();
+        if centered {
+            css.set_property("left", "50%")?;
+        } else {
+            css.set_property(
+                if edge.inline_end {
+                    "inset-inline-end"
+                } else {
+                    "inset-inline-start"
+                },
+                &format!("{}px", edge.inset),
+            )?;
+        }
+        css.set_property(if edge.block_start { "top" } else { "bottom" }, "0")?;
+        css.set_property(
+            "translate",
+            &format!(
+                "{} {}%",
+                if centered { "-50%" } else { "0" },
+                if edge.block_start { -100. } else { 100. } * edge.outside
+            ),
+        )?;
+    }
+    project_viewport(tree, id, element)
+}
+
+fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
+    let Some(geometry) = tree.presentation::<ViewGeometry>(id) else {
+        return Ok(());
+    };
+    let Some(node) = tree.get(id) else {
+        return Ok(());
+    };
+    let style = super::table_element_style(element)?;
+    if geometry.fill {
+        style.set_property("flex", &format!("{} 1 0px", geometry.grow.unwrap_or(1)))?;
+        style.set_property("min-width", "var(--mikui-flex-min, 0px)")?;
+    }
+    if !matches!(node.kind, mikui_runtime::NodeKind::View(_)) {
+        if let Some(height) = geometry.height {
+            style.set_property("height", &format!("{height}px"))?;
+        }
+        if geometry.full_width {
+            style.set_property("width", "100%")?;
+        }
+        return Ok(());
+    }
+    for (property, value) in [
+        ("max-width", geometry.max_width),
+        ("height", geometry.height),
+        ("gap", geometry.gap),
+        ("padding", geometry.padding),
+        ("padding-inline", geometry.padding_inline),
+    ] {
+        if let Some(px) = value {
+            style.set_property(property, &format!("{px}px"))?;
+        }
+    }
+    style.set_property("box-sizing", "border-box")?;
+    if node.resolved.items_center {
+        style.set_property("align-items", "center")?;
+    }
+    if node.resolved.justify_between {
+        style.set_property("justify-content", "space-between")?;
+    }
+    if geometry.full_width {
+        style.set_property("width", "100%")?;
+    }
+    if let Some(width) = tree.presentation::<mikui_style::element::IntrinsicWidth>(id) {
+        // Empty surfaces cannot be measured from text. Keep their intrinsic
+        // width available even to hosts without the optional stylesheet.
+        style.set_property("width", &format!("{}px", width.0))?;
+    } else if !geometry.full_width && !geometry.fill {
+        let width = mikui_layout::explicit_width_px(&node.resolved).or_else(|| {
+            tree.presentation::<mikui_style::element::FallbackWidth>(id)
+                .map(|fallback| fallback.0 as f32)
+        });
+        let fallback = width.map(|px| format!("{px}px")).or_else(|| {
+            super::class_has_token(node.class.raw(), "w-full").then(|| "100%".to_owned())
+        });
+        if let Some(fallback) = fallback {
+            // The component layer supplies the base width even without the
+            // utility stylesheet. Breakpoint utilities can still override it.
+            element.set_attribute("data-mikui-view-width", "")?;
+            style.set_property("--mikui-view-width", &fallback)?;
+        }
+    }
+    if geometry.equal_children {
+        element.set_attribute("data-equal-children", "")?;
+    }
+    if geometry.clip {
+        style.set_property("overflow", "hidden")?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use super::*;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_test::wasm_bindgen_test;
+    use web_sys::{Event, HtmlIFrameElement};
+
+    #[wasm_bindgen_test]
+    fn responsive_geometry_uses_one_listener_and_the_latest_retained_rules() {
+        // The shared library suite also runs under Node. This case needs
+        // the browser runner (WASM_BINDGEN_USE_BROWSER=1).
+        if web_sys::window().is_none() {
+            return;
+        }
+        let doc = crate::utils::document();
+        let iframe = doc
+            .create_element("iframe")
+            .unwrap()
+            .dyn_into::<HtmlIFrameElement>()
+            .unwrap();
+        iframe.set_width("320");
+        doc.body().unwrap().append_child(&iframe).unwrap();
+        let inner = iframe.content_document().unwrap();
+        let window = inner.default_view().unwrap();
+        let element = inner.create_element("div").unwrap();
+        inner.body().unwrap().append_child(&element).unwrap();
+        let mut tree = AppTree::new();
+        let node = tree
+            .push_view(tree.root(), "hidden md:flex flex-col md:flex-row")
+            .unwrap();
+        tree.set_presentation(node, ViewGeometry::default());
+        project(&tree, node, &element).unwrap();
+
+        let assert_layout = |display, direction| {
+            let style = window.get_computed_style(&element).unwrap().unwrap();
+            assert_eq!(style.get_property_value("display").unwrap(), display);
+            assert_eq!(
+                style.get_property_value("flex-direction").unwrap(),
+                direction
+            );
+            assert_eq!(element.has_attribute("hidden"), display == "none");
+        };
+        let resize = |width: &str| {
+            iframe.set_width(width);
+            assert_eq!(window.inner_width().unwrap().as_f64(), width.parse().ok());
+            window
+                .dispatch_event(&Event::new("resize").unwrap())
+                .unwrap();
+        };
+        assert_layout("none", "column");
+        resize("840");
+        assert_layout("flex", "row");
+        let after_mount = NEXT_RESIZE_KEY.with(Cell::get);
+        tree.set_class(node, "flex flex-col sm:flex-row md:flex-col md:hidden")
+            .unwrap();
+        for _ in 0..3 {
+            project(&tree, node, &element).unwrap();
+        }
+        assert_eq!(NEXT_RESIZE_KEY.with(Cell::get), after_mount);
+        assert_layout("none", "column");
+        resize("720");
+        assert_layout("flex", "row");
+        resize("320");
+        assert_layout("flex", "column");
+        let key = RESIZE_KEYS.with(|keys| keys.get_checked(&element)).unwrap();
+        super::super::windowed::dispose_windowed_collections(&element);
+        assert!(!RESIZE_KEYS.with(|keys| keys.has(&element)));
+        assert!(!RESIZE_LAYOUTS
+            .with_borrow(|layouts| layouts.contains_key(&(key.as_f64().unwrap() as u32))));
+        resize("840");
+        assert_layout("flex", "column");
+        iframe.remove();
+    }
+
+    #[wasm_bindgen_test]
+    fn clearing_blur_preserves_other_motion() {
+        // The shared library suite also runs under Node. This case needs
+        // the browser runner (WASM_BINDGEN_USE_BROWSER=1).
+        if web_sys::window().is_none() {
+            return;
+        }
+        let element = crate::utils::document().create_element("div").unwrap();
+        let mut tree = AppTree::new();
+        let id = tree.push_view(tree.root(), "").unwrap();
+        let frame = mikui_style::element::PaintMotion {
+            x: 5.,
+            blur: 4.,
+            ..Default::default()
+        };
+        tree.set_presentation(id, frame);
+        project(&tree, id, &element).unwrap();
+        let style = super::super::table_element_style(&element).unwrap();
+        assert_eq!(style.get_property_value("filter").unwrap(), "blur(4px)");
+        tree.set_presentation(id, mikui_style::element::PaintMotion { blur: 0., ..frame });
+        project(&tree, id, &element).unwrap();
+        assert!(style.get_property_value("filter").unwrap().is_empty());
+        assert_eq!(style.get_property_value("translate").unwrap(), "5px");
+    }
+}

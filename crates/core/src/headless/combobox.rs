@@ -142,6 +142,15 @@ impl Combobox {
         true
     }
 
+    /// Remove the active highlight while retaining the visible filter.
+    pub(crate) fn clear_highlight(&mut self) {
+        self.menu.clear_selection();
+    }
+
+    pub(crate) fn clear_value(&mut self) {
+        self.value = None;
+    }
+
     pub fn value(&self) -> Option<usize> {
         self.value
     }

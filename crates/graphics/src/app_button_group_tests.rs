@@ -187,3 +187,45 @@ fn button_group_mirrors_physical_edges_and_hits_on_inherited_direction_change() 
         }
     }
 }
+
+#[test]
+fn button_group_joins_the_input_and_action_without_crossing_the_seam() {
+    use mikui_core::components::{TextField, View};
+    use mikui_runtime::Direction::{Ltr, Rtl};
+
+    for direction in [Ltr, Rtl] {
+        let core = Mikui::new().child(
+            View::new().direction(direction).child(
+                ButtonGroup::new().input(TextField::new("query")).child(
+                    Button::new("Search")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|| {}),
+                ),
+            ),
+        );
+        let tree = core.tree();
+        let scope = tree.get(tree.root()).unwrap().children[0];
+        let group = tree.get(scope).unwrap().children[0];
+        let [input, action] = tree.get(group).unwrap().children[..] else {
+            panic!()
+        };
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert_eq!(app.focus_order(), [input, action]);
+        let hits = app.hit_test_entries();
+        let physical = if direction == Rtl {
+            [action, input]
+        } else {
+            [input, action]
+        };
+        let [left, right] = physical.map(|id| hits.iter().find(|h| h.node == id).unwrap());
+        assert_eq!(left.rect.width_end(), right.rect.origin.x);
+        assert!(left.corner_radii.top_left > 0.0 && right.corner_radii.top_right > 0.0);
+        assert_eq!(left.corner_radii.top_right, 0.0);
+        assert_eq!(right.corner_radii.top_left, 0.0);
+        for (entry, dx) in [(left, -0.5), (right, 0.5)] {
+            let at = Point::new(right.rect.origin.x + dx, entry.rect.origin.y + 0.5);
+            assert_eq!(hit_test(hits, at).unwrap().node, entry.node);
+        }
+    }
+}

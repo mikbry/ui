@@ -1,96 +1,61 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<title>Mik/ui (DOM) vs. shadcn/ui vs. Mik/ui (WebGPU) canvas — Card, Button, Input &amp; Scroll Area parity (#277, #278, #353)</title>
-<link rel="stylesheet" href="./tokens.css">
-<style>
-  body { padding: 16px 24px 32px; }
-  h1 { font-size: 1.125rem; margin: 0 0 4px; }
-  p.lede { margin: 0 0 16px; color: var(--muted-foreground); font-size: 0.875rem; }
-  .controls { display: flex; gap: 0.75rem; margin-bottom: 16px; flex-wrap: wrap; }
-  .controls button {
-    font: inherit; font-size: 0.8125rem; padding: 0.375rem 0.75rem;
-    border-radius: 0.375rem; border: 1px solid var(--border);
-    background: var(--background); color: var(--foreground); cursor: pointer;
-  }
-  .controls button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
-  .panes { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
-  .pane { border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden; }
-  .pane h2 {
-    margin: 0; padding: 8px 12px; font-size: 0.8125rem; font-weight: 600;
-    background: var(--secondary); color: var(--secondary-foreground);
-    border-bottom: 1px solid var(--border);
-  }
-  .pane iframe { display: block; border: none; height: 760px; }
-</style>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Component parity · Mik/ui</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./viewer.css">
+  <script type="module" src="./viewer.mjs"></script>
+</head>
 <body>
-  <h1>Mik/ui (DOM) vs. shadcn/ui vs. Mik/ui (WebGPU) canvas — Card, Button, Input &amp; Scroll Area parity (#277, #278, #353)</h1>
-  <p class="lede">
-    Left: the production <code>mikui-web</code> DOM renderer. Middle: a pinned
-    shadcn/ui reference (new-york-v4, neutral). Right: the opt-in
-    <code>mikui-graphics</code> WebGPU canvas path
-    (<a href="https://github.com/mikbry/ui/issues/277">#277</a>) rendering the
-    same shared component tree — falls back to a message if your browser has
-    no WebGPU. See
-    <a href="https://github.com/mikbry/ui/blob/main/examples/shadcn-parity/README.md">README.md</a>
-    for the run command, screenshot workflow, and the behavior/accessibility
-    comparison.
-  </p>
-  <div class="controls" role="group" aria-label="Theme">
-    <button type="button" data-theme="light" aria-pressed="true">Light</button>
-    <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
-  </div>
-  <div class="controls" role="group" aria-label="Viewport">
-    <button type="button" data-width="1280" aria-pressed="true">Desktop (1280px)</button>
-    <button type="button" data-width="500" aria-pressed="false">Narrow (500px)</button>
-  </div>
-  <div class="panes">
-    <div class="pane">
-      <h2>Mik/ui (DOM renderer)</h2>
-      <iframe id="mikui-frame" src="./mikui.html?theme=light" width="1280"></iframe>
+  <header class="top-bar">
+    <h1><span>Mik/ui</span> Component parity</h1>
+    <div class="settings">
+      <div class="setting" role="group" aria-label="Theme">
+        <button type="button" data-theme="light" aria-pressed="true">Light</button>
+        <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+      </div>
+      <div class="setting" role="group" aria-label="Viewport">
+        <button type="button" data-viewport="desktop" aria-pressed="true">Desktop</button>
+        <button type="button" data-viewport="narrow" aria-pressed="false" title="320px per pane">Narrow</button>
+      </div>
     </div>
-    <div class="pane">
-      <h2>shadcn/ui reference (pinned)</h2>
-      <iframe id="shadcn-frame" src="./shadcn.html?theme=light" width="1280"></iframe>
-    </div>
-    <div class="pane">
-      <h2>Mik/ui (WebGPU canvas, opt-in — #277)</h2>
-      <iframe id="webgpu-frame" src="./webgpu.html?theme=light" width="1280"></iframe>
-    </div>
+  </header>
+  <div class="workspace">
+    <nav class="catalogue" aria-labelledby="catalogue-title">
+      <h2 id="catalogue-title">Components</h2>
+      <ul class="catalogue-entries"></ul>
+    </nav>
+    <main class="workspace-main" aria-labelledby="component-title">
+      <header class="component-header">
+        <h2 id="component-title" aria-live="polite">Button</h2>
+        <div class="documentation" aria-label="Upstream documentation"></div>
+      </header>
+      <p class="viewer-error" role="alert" hidden></p>
+      <div class="comparison-scroll" tabindex="0" role="region" aria-label="Renderer comparison">
+        <div class="comparison-board">
+          <h3 class="pane-title">Mik/ui DOM</h3>
+          <h3 class="pane-title">shadcn/ui</h3>
+          <h3 class="pane-title">Mik/ui WebGPU</h3>
+          <div class="frame-cell" data-renderer="Mik/ui DOM"><iframe id="mikui-frame" title="Mik/ui DOM"></iframe></div>
+          <div class="frame-cell" data-renderer="shadcn/ui"><iframe id="shadcn-frame" title="shadcn/ui"></iframe></div>
+          <div class="frame-cell" data-renderer="Mik/ui WebGPU"><iframe id="webgpu-frame" title="Mik/ui WebGPU"></iframe></div>
+          <div class="row-headings"></div>
+        </div>
+      </div>
+      <noscript><p>Enable JavaScript to compare components.</p></noscript>
+    </main>
   </div>
-  <script type="module">
-    const frames = [
-      document.querySelector('#mikui-frame'),
-      document.querySelector('#shadcn-frame'),
-      document.querySelector('#webgpu-frame'),
-    ];
-
-    function setPressed(group, value, attr) {
-      for (const button of document.querySelectorAll(`[data-${attr}]`)) {
-        if (button.closest('.controls') !== group) continue;
-        button.setAttribute('aria-pressed', String(button.dataset[attr] === value));
-      }
-    }
-
-    for (const button of document.querySelectorAll('[data-theme]')) {
-      button.addEventListener('click', () => {
-        const value = button.dataset.theme;
-        setPressed(button.closest('.controls'), value, 'theme');
-        for (const frame of frames) {
-          frame.contentWindow.postMessage({ type: 'theme', value }, '*');
-        }
-      });
-    }
-
-    for (const button of document.querySelectorAll('[data-width]')) {
-      button.addEventListener('click', () => {
-        const value = button.dataset.width;
-        setPressed(button.closest('.controls'), value, 'width');
-        for (const frame of frames) {
-          frame.width = value;
-        }
-      });
-    }
-  </script>
+  <dialog id="source-dialog" aria-labelledby="source-title">
+    <header>
+      <div>
+        <h2 id="source-title"></h2>
+        <p></p>
+      </div>
+      <form method="dialog"><button autofocus aria-label="Close code">Close</button></form>
+    </header>
+    <div class="source-columns"></div>
+  </dialog>
 </body>
 </html>

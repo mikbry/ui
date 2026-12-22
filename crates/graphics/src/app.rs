@@ -101,6 +101,8 @@ pub(crate) mod combobox;
 #[cfg(not(target_arch = "wasm32"))]
 mod navigation_menu;
 #[cfg(not(target_arch = "wasm32"))]
+mod overlays;
+#[cfg(not(target_arch = "wasm32"))]
 mod sidebar;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab;
@@ -1946,8 +1948,15 @@ impl WgpuApp {
         }
         self.sync_sidebar();
         if let Some(core) = &self.core {
+            // The retained tree can acquire responsive views between resizes.
+            // Project the current width before reconciling visibility and layout.
+            mikui_core::components::view_input::ViewInput::resize_all(
+                core.borrow_mut().tree_mut(),
+                self.scene.viewport.width,
+            );
             self.popovers.reconcile(core.borrow().tree());
         }
+        self.reconcile_overlays();
         // #473 review follow-up: a resize (or any other rebuild) can cross
         // an `sm:`/`md:` breakpoint and hide the currently-focused
         // `TextField` — directly, or via a `hidden sm:block` ancestor —
@@ -2220,9 +2229,12 @@ impl WgpuApp {
                             }
                         },
                         WalkPaint {
+                            text_offsets: None,
                             preedit,
                             menubars,
                             popovers: Some(&self.popovers),
+                            modal_viewport: None,
+                            dismissed_tooltip: None,
                         },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     );
@@ -2361,7 +2373,7 @@ impl WgpuApp {
             }) {
                 self.cancel_pending_gestures();
             }
-            let focus_repaint = self.clear_retired_focus();
+            let focus_repaint = self.clear_retired_focus() | self.reconcile_anchored_layout();
             self.paint_combobox();
             // Toast input is routed first, so its presented rows paint last.
             let core = self.core.as_ref().expect("checked Some above");
@@ -2700,7 +2712,9 @@ impl WgpuApp {
                 self.update_slider_drag(cursor);
                 self.extend_text_field_drag_selection(cursor.x);
                 self.update_navigation_hover();
+                let previous = self.hovered_node;
                 self.update_hovered_node();
+                self.route_anchored_hover(previous);
                 self.update_chart_hover();
                 self.update_cursor_icon();
             }
@@ -3224,12 +3238,8 @@ impl WgpuApp {
                 core_mut.tree().get(click_hit.node).map(|n| &n.kind),
                 Some(NodeKind::Custom { type_name, .. }) if type_name == "select"
             );
-            let dispatch_result = crate::pointer::dispatch_custom_click(
-                core_mut.tree_mut(),
-                click_hit.node,
-                click_hit.value_rect.unwrap_or(click_hit.rect),
-                cursor,
-            );
+            let dispatch_result =
+                crate::pointer::dispatch_custom_hit(core_mut.tree_mut(), click_hit, cursor);
             (dispatch_result, clicked_a_select)
         };
         let action_id = match dispatch_result {
@@ -3336,7 +3346,10 @@ impl WgpuApp {
         self.scroll_areas
             .iter()
             .copied()
-            .filter(|(_, rect)| crate::types::rect_contains(*rect, cursor))
+            .filter(|(id, rect)| {
+                crate::types::rect_contains(*rect, cursor)
+                    && self.overlay_allows_scroll_at(*id, cursor)
+            })
             .min_by(|(_, a), (_, b)| {
                 (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
             })
@@ -3397,6 +3410,14 @@ impl WgpuApp {
         }
         if let Some(changed) = self.menubars.wheel(cursor, wheel_delta) {
             return changed;
+        }
+        if let Some(core) = &self.core {
+            let popup =
+                crate::pointer::ChoiceScroll::at(core.borrow().tree(), &self.hit_tests, cursor);
+            if let Some(popup) = popup {
+                popup.wheel(core.borrow_mut().tree_mut(), wheel_delta);
+                return true;
+            }
         }
         let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
             return false;
@@ -3531,6 +3552,9 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
         for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
+            if !self.overlay_allows_scroll_at(scroll_id, cursor) {
+                continue;
+            }
             // #513 review round 8: `viewport` is the walk's *one*
             // computation of the border-inset content space
             // (`walker::apply_scroll_offsets`), published through
@@ -3687,7 +3711,8 @@ impl WgpuApp {
                 }
             }
             matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
-                || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger")
+                || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger" || type_name == "chart")
+                || mikui_core::components::overlay::routed(core_ref.tree(), id)
                 || node.resolved.hover.is_some()
         });
         if filtered_hover == self.hovered_node {
@@ -3822,6 +3847,7 @@ impl WgpuApp {
         };
         let core_ref = core.borrow();
         let tree = core_ref.tree();
+        let panel = mikui_core::components::overlay::modal_panel(tree);
         // #672 round 2: while an `AlertDialog` is open, Tab is trapped
         // to its own two buttons — a real modal dialog's focus never
         // reaches the rest of the page at all. Reusing this same
@@ -3833,7 +3859,11 @@ impl WgpuApp {
             .into_iter()
             .next()
         {
+            if mikui_core::components::dialog::is_dialog(tree, trigger_id) {
+                return mikui_core::components::dialog::focus_stops(tree, trigger_id);
+            }
             return [
+                mikui_core::components::alert_dialog::description_link_id(tree, trigger_id),
                 mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id),
                 mikui_core::components::alert_dialog::action_button_id(tree, trigger_id),
             ]
@@ -3870,7 +3900,12 @@ impl WgpuApp {
             if collection.is_some_and(|spec| spec.count == 0) {
                 return;
             }
-            if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
+            let interactive_view = matches!(node.kind, NodeKind::View(_))
+                && mikui_core::components::view_input::ViewInput::focus_target(tree, id)
+                    == Some(id);
+            if walked.contains(&id)
+                && (interactive_view || crate::walker::is_keyboard_focusable(node))
+            {
                 out.push(id);
             }
             if let Some(spec) = collection {
@@ -3906,11 +3941,16 @@ impl WgpuApp {
         let mut order = Vec::new();
         visit(
             tree,
-            self.sidebar_modal().unwrap_or_else(|| tree.root()),
+            panel
+                .or_else(|| self.sidebar_modal())
+                .unwrap_or_else(|| tree.root()),
             self.scene.viewport.width,
             &walked,
             &mut order,
         );
+        if order.is_empty() {
+            order.extend(panel.filter(|id| walked.contains(id)));
+        }
         order
     }
 
@@ -3927,8 +3967,14 @@ impl WgpuApp {
     /// release must not run click-miss handling against the new focus.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_pending_gestures(&mut self) -> bool {
+        let scroll_ended = self.end_scroll_thumb_drag();
+        self.cancel_gestures_except_scroll_drag() || scroll_ended
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cancel_gestures_except_scroll_drag(&mut self) -> bool {
         self.cancel_context_press();
-        if self.left_press == LeftPress::Active {
+        if self.left_press == LeftPress::Active && self.scroll_drag.is_none() {
             self.left_press = LeftPress::Cancelled;
         }
         self.comboboxes.press = None;
@@ -3936,9 +3982,8 @@ impl WgpuApp {
         self.text_field_drag = None;
         self.text_field_click_gesture = None;
         self.key_pressed_button = None;
-        let scroll_ended = self.end_scroll_thumb_drag();
         let slider_ended = self.end_slider_drag();
-        self.update_armed_node() || scroll_ended || slider_ended
+        self.update_armed_node() || slider_ended
     }
 
     /// Apply a real `Escape` `KeyDown` — user-driven cancel. Clears the
@@ -3970,6 +4015,12 @@ impl WgpuApp {
                 return true;
             }
             return self.close_popover();
+        }
+        if !self.has_open_alert_dialog()
+            && self.has_fixed_overlay()
+            && (self.close_focused_open_select() || self.dismiss_overlay(false))
+        {
+            return true;
         }
         if self.sidebar_modal().is_some() && !self.has_open_alert_dialog() {
             // Only a focused disclosure inside this drawer can consume its
@@ -4115,9 +4166,23 @@ impl WgpuApp {
             self.retire_hover_cards_for_modal();
             let cancel_id = {
                 let core_ref = core.borrow();
-                mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)
+                if mikui_core::components::dialog::is_dialog(core_ref.tree(), node_id) {
+                    mikui_core::components::dialog::focus_stops(core_ref.tree(), node_id)
+                        .first()
+                        .copied()
+                } else {
+                    mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)
+                }
             };
             self.restore_modal_focus(cancel_id.or(Some(node_id)));
+            if let Some(id) = cancel_id {
+                if matches!(
+                    core.borrow().tree().get(id).map(|node| &node.kind),
+                    Some(NodeKind::TextField(_))
+                ) {
+                    core.borrow_mut().tree_mut().focus_text_field(id);
+                }
+            }
         }
         opened
     }
@@ -4143,15 +4208,11 @@ impl WgpuApp {
         let Some(trigger_id) = trigger_id else {
             return false;
         };
-        let is_own_button = {
-            let core_ref = core.borrow();
-            let tree = core_ref.tree();
-            mikui_core::components::alert_dialog::cancel_button_id(tree, trigger_id)
-                == Some(button_id)
-                || mikui_core::components::alert_dialog::action_button_id(tree, trigger_id)
-                    == Some(button_id)
-        };
-        if !is_own_button {
+        if !mikui_core::components::alert_dialog::should_close_after_button(
+            core.borrow().tree(),
+            trigger_id,
+            button_id,
+        ) {
             return false;
         }
         let closed = mikui_core::components::alert_dialog::close_alert_dialog(
@@ -4489,6 +4550,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn apply_tab_press(&mut self, shift: bool) -> bool {
         self.menubars.cancel_press();
+        let closed_anchor = self.dismiss_anchored_on_tab();
         // #588: Tab explicitly moves focus — cancel any in-flight keyboard
         // Enter/Space activation press the same way Escape already cancels
         // a mouse press ([`crate::pointer::PointerState::cancel`]), rather
@@ -4507,7 +4569,7 @@ impl WgpuApp {
             }
             None => self.clear_tab_focus(),
         };
-        changed || previous != self.focused_node || armed_changed || edited
+        closed_anchor || changed || previous != self.focused_node || armed_changed || edited
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -4580,7 +4642,9 @@ impl WgpuApp {
         {
             return None;
         }
-        KeyboardActivation::is_actionable(tree, id, self.scene.viewport.width).then_some(id)
+        (self.overlay_allows(tree, id)
+            && KeyboardActivation::is_actionable(tree, id, self.scene.viewport.width))
+        .then_some(id)
     }
 
     /// Cancel on eligibility/kind/generation or focus loss observed by the
@@ -4649,10 +4713,13 @@ impl WgpuApp {
             let Some(action) = outcome else {
                 return armed_changed;
             };
+            let before = self.tree_identity();
             if let Some(action) = action {
                 self.fire_action_id(action);
             }
-            self.finish_button_activation(id);
+            if self.same_tree(&before) {
+                self.finish_button_activation(id);
+            }
             // A Toggle can mutate even without a handler or a visual arm
             // change (for example while the pointer holds the same target).
             true
@@ -4670,6 +4737,7 @@ impl WgpuApp {
         self.close_alert_dialog_if_button_is_its_own(id);
         self.activate_sidebar(id);
         self.activate_popover(id);
+        self.activate_overlay(id);
     }
 
     /// The identity of the current tree, to tell whether a handler replaced it.
@@ -4828,7 +4896,10 @@ impl WgpuApp {
         let mut areas = Vec::new();
         let mut id = id;
         while let Some(node) = tree.get(id) {
-            if matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == mikui_core::components::popover::TYPE_NAME)
+            if tree
+                .presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
+                .is_some()
+                || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == mikui_core::components::popover::TYPE_NAME)
             {
                 break;
             }
@@ -5078,6 +5149,7 @@ impl WgpuApp {
                         crate::walker::is_keyboard_focusable(node)
                     }
                     NodeKind::TextField(f) => !f.disabled,
+                    NodeKind::View(_) => self.view_input_owner(core_ref.tree(), id).is_some(),
                     NodeKind::Custom { type_name, props } => {
                         is_keyboard_focusable_custom(type_name, props)
                     }
@@ -5120,21 +5192,20 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_chart_key(&mut self, key: PhysicalKey) -> bool {
-        use mikui_core::headless::ChartSelection;
-        let step = match key {
-            PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => ChartSelection::Next,
-            PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => ChartSelection::Previous,
-            PhysicalKey::Code(KeyCode::Home) => ChartSelection::First,
-            PhysicalKey::Code(KeyCode::End) => ChartSelection::Last,
+        let key = match key {
+            PhysicalKey::Code(KeyCode::ArrowRight) => "ArrowRight",
+            PhysicalKey::Code(KeyCode::ArrowDown) => "ArrowDown",
+            PhysicalKey::Code(KeyCode::ArrowLeft) => "ArrowLeft",
+            PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
+            PhysicalKey::Code(KeyCode::Home) => "Home",
+            PhysicalKey::Code(KeyCode::End) => "End",
+            PhysicalKey::Code(KeyCode::Escape) => "Escape",
             _ => return false,
         };
         let (Some(core), Some(focused)) = (&self.core, self.focused_node) else {
             return false;
         };
-        // select validates the focused source, including its type and data.
-        if mikui_core::components::chart::select(core.borrow_mut().tree_mut(), focused, step)
-            .is_none()
-        {
+        if !mikui_core::components::chart::select_key(core.borrow_mut().tree_mut(), focused, key) {
             return false;
         }
         self.scroll_into_view(focused);
@@ -5159,7 +5230,8 @@ impl WgpuApp {
         let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
             return false;
         };
-        if !matches!(core.borrow().tree().get(hit.node).map(|node| &node.kind),
+        if hit.value_rect.is_some()
+            || !matches!(core.borrow().tree().get(hit.node).map(|node| &node.kind),
             Some(NodeKind::Custom { type_name, .. }) if type_name == "chart")
             || !self.mouse_input_allowed_given_open_alert_dialog(cursor)
         {
@@ -5324,10 +5396,12 @@ impl WgpuApp {
             let tree = core_ref.tree();
 
             if let Some(focused) = self.focused_node {
-                if matches!(
-                    tree.get(focused).map(|node| &node.kind),
-                    Some(NodeKind::ScrollArea(_))
-                ) {
+                if self.overlay_allows(tree, focused)
+                    && matches!(
+                        tree.get(focused).map(|node| &node.kind),
+                        Some(NodeKind::ScrollArea(_))
+                    )
+                {
                     if let Some(hit) = self.scroll_areas.iter().find(|&&(sid, _)| sid == focused) {
                         return Some(*hit);
                     }
@@ -5336,7 +5410,14 @@ impl WgpuApp {
 
             if let Some(mut id) = tree.focused_text_field() {
                 while let Some(node) = tree.get(id) {
-                    if matches!(node.kind, NodeKind::ScrollArea(_)) {
+                    if tree
+                        .presentation::<mikui_runtime::view_geometry::OutOfFlow>(id)
+                        .is_some()
+                    {
+                        break;
+                    }
+                    if matches!(node.kind, NodeKind::ScrollArea(_)) && self.overlay_allows(tree, id)
+                    {
                         if let Some(hit) = self.scroll_areas.iter().find(|&&(sid, _)| sid == id) {
                             return Some(*hit);
                         }
@@ -5349,6 +5430,86 @@ impl WgpuApp {
         }
         let cursor = self.pointer.cursor_logical(self.cursor_scale_factor())?;
         self.scroll_area_at(cursor)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_view_input_key(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
+        use mikui_core::components::view_input::ViewEvent;
+        if self.alt_held || self.ctrl_held || self.cmd_held {
+            return false;
+        }
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowRight) => "ArrowRight",
+            PhysicalKey::Code(KeyCode::ArrowLeft) => "ArrowLeft",
+            PhysicalKey::Code(KeyCode::ArrowDown) => "ArrowDown",
+            PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
+            PhysicalKey::Code(KeyCode::Home) => "Home",
+            PhysicalKey::Code(KeyCode::End) => "End",
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !repeat => "Enter",
+            PhysicalKey::Code(KeyCode::Space) if !repeat => " ",
+            _ => return false,
+        };
+        self.focused_node
+            .is_some_and(|id| self.dispatch_view_input(id, ViewEvent::Key(id, key)))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn view_input_owner(&self, tree: &mikui_runtime::AppTree, id: NodeId) -> Option<NodeId> {
+        if !self.overlay_allows(tree, id)
+            || crate::walker::view_disabled(tree, id)
+            || tree.is_hidden_at_viewport(id, self.scene.viewport.width)
+        {
+            return None;
+        }
+        crate::walker::view_input_owner(tree, id)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dispatch_view_input(
+        &mut self,
+        id: NodeId,
+        event: mikui_core::components::view_input::ViewEvent<'_>,
+    ) -> bool {
+        use mikui_core::components::view_input::{ViewInput, ViewResponse};
+
+        let Some(core) = &self.core else { return false };
+        let (next, overlay_changed, notify) = {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let Some(root) = self.view_input_owner(tree, id) else {
+                return false;
+            };
+            let response = tree.binding::<ViewResponse>(root).cloned();
+            if !ViewInput::dispatch(tree, root, event, self.scene.viewport.width) {
+                return false;
+            }
+            let target = response
+                .as_ref()
+                .and_then(ViewResponse::take_focus)
+                .or_else(|| ViewInput::focus_target(tree, id));
+            let next = target.filter(|&target| {
+                self.overlay_allows(tree, target)
+                    && !tree.is_hidden_at_viewport(target, self.scene.viewport.width)
+                    && !crate::walker::view_disabled(tree, target)
+            });
+            (
+                next,
+                response
+                    .as_ref()
+                    .is_some_and(ViewResponse::take_overlay_change),
+                response.and_then(|response| response.take_notification()),
+            )
+        };
+        if overlay_changed {
+            self.rebuild_scene_from_tree();
+        }
+        if let Some(next) = next.filter(|&next| Some(next) != self.focused_node) {
+            self.focus_tab_stop(next);
+        }
+        if let Some(notify) = notify {
+            notify();
+        }
+        true
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -6114,6 +6275,15 @@ impl WgpuApp {
         if let Some(changed) = self.route_menubar_press(cursor) {
             return changed || needs_redraw;
         }
+        let needs_redraw = match self.overlay_outside_press(cursor) {
+            std::ops::ControlFlow::Break(changed) => return changed || needs_redraw,
+            std::ops::ControlFlow::Continue(changed) => {
+                if changed {
+                    self.left_press = LeftPress::Active;
+                }
+                changed || needs_redraw
+            }
+        };
         if self.sidebar_outside(cursor) && self.popovers.top().is_none() {
             return self.close_sidebar_modal() || needs_redraw;
         }
@@ -6272,6 +6442,9 @@ impl WgpuApp {
             self.pointer.cancel();
             return self.update_armed_node();
         }
+        if !self.overlay_allows_point(cursor) {
+            return self.cancel_pending_gestures();
+        }
         if self.combobox_release(cursor) {
             return true;
         }
@@ -6360,6 +6533,22 @@ impl WgpuApp {
         // `sync_focused_node_on_click`'s own doc for why a Button click
         // still clears a stale Tab-focus ring even though it changes
         // nothing `handle_text_field_focus_click` cares about.
+        if focus_target.is_none()
+            && crate::pointer::hit_entry(&self.hit_tests, cursor).is_some_and(|hit| {
+                hit.disabled
+                    && self.core.as_ref().is_some_and(|core| {
+                        use mikui_core::components::view_input::PreservePointerFocus;
+                        let core = core.borrow();
+                        self.overlay_allows(core.tree(), hit.node)
+                            && core
+                                .tree()
+                                .presentation::<PreservePointerFocus>(hit.node)
+                                .is_some()
+                    })
+            })
+        {
+            return armed_changed || context_menu_closed;
+        }
         let keyboard_focus_changed = self.sync_focused_node_on_click(focus_target);
         let focus_changed = self.handle_text_field_focus_click(focus_target);
         let Some(click) = click else {
@@ -6380,8 +6569,13 @@ impl WgpuApp {
             .then(|| self.trigger_of_menu_item(click.node))
             .flatten()
             .map(|trigger| (trigger, self.tree_identity()));
+        let before = self.tree_identity();
         let fired = self.open_combobox(click.node)
             || self.activate_navigation_control(click.node)
+            || self.dispatch_view_input(
+                click.node,
+                mikui_core::components::view_input::ViewEvent::Activate(click.node),
+            )
             || self.fire_action(click, cursor);
         // #672 round 2: a click on a (closed) `AlertDialog` trigger
         // opens it; a click on an open dialog's own Cancel/Action
@@ -6397,6 +6591,7 @@ impl WgpuApp {
         let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
         let sidebar_toggled = self.activate_sidebar(click.node);
         let popover_toggled = self.activate_popover(click.node);
+        let overlay_changed = self.same_tree(&before) && self.activate_overlay(click.node);
         // The click already closed the menu above, before this item's action
         // ran. Like Enter and a native Press, it hands focus back to the trigger.
         let menu_focus_restored = match menu_trigger {
@@ -6416,6 +6611,7 @@ impl WgpuApp {
             || disclosure_toggled
             || sidebar_toggled
             || popover_toggled
+            || overlay_changed
             || menu_focus_restored
     }
 
@@ -7461,7 +7657,13 @@ impl WgpuApp {
             }
         }
 
-        core.borrow().tree().focused_text_field()?;
+        let focused = core.borrow().tree().focused_text_field()?;
+        if (ch.eq_ignore_ascii_case("c") || ch.eq_ignore_ascii_case("x"))
+            && matches!(core.borrow().tree().get(focused).map(|node| &node.kind),
+                Some(NodeKind::TextField(field)) if field.kind == mikui_runtime::TextFieldKind::Password)
+        {
+            return Some(false);
+        }
         if ch.eq_ignore_ascii_case("c") {
             if let Some(text) = self.copy_focused_editable_selection() {
                 let _ = platform_host.copy_to_clipboard(&text);
@@ -8219,8 +8421,11 @@ impl ApplicationHandler for WgpuApp {
                 // every other cursor motion. Independent of the M2 bridge
                 // above: this must redraw on every platform, not just
                 // macOS during an active resize.
+                let previous = self.hovered_node;
+                let hovered = self.update_hovered_node();
                 if self.update_navigation_hover()
-                    | self.update_hovered_node()
+                    | hovered
+                    | self.route_anchored_hover(previous)
                     | self.update_chart_hover()
                 {
                     self.rebuild_scene_from_tree();
@@ -8302,6 +8507,19 @@ impl ApplicationHandler for WgpuApp {
                     && self.apply_sidebar_shortcut(&event.logical_key, event.repeat, is_synthetic)
                 {
                     self.rebuild_scene_from_tree();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                    return;
+                }
+                if !is_synthetic
+                    && event.state == ElementState::Pressed
+                    && self.route_anchored_key(
+                        event.physical_key,
+                        event.text.as_deref(),
+                        event.repeat,
+                    )
+                {
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
                     }
@@ -8426,6 +8644,7 @@ impl ApplicationHandler for WgpuApp {
                             event.text.as_deref(),
                         )
                         || (!is_synthetic && self.apply_slider_key(event.physical_key))
+                        || self.apply_focused_view_input_key(event.physical_key, event.repeat)
                         || self.apply_custom_control_key_down(event.physical_key, event.repeat)
                         || self.apply_key_to_scroll_area(event.physical_key);
                     if changed {
@@ -11003,6 +11222,101 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn native_select_popup_windows_long_lists_without_moving_siblings() {
+        use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = seen.clone();
+        let core = CoreMikui::new()
+            .child(
+                Select::native("Number")
+                    .group(
+                        "Numbers",
+                        (0..20).map(|i| SelectOption::new(i.to_string(), i.to_string())),
+                    )
+                    .on_change(move |i| record.borrow_mut().push(i)),
+            )
+            .child(Select::native("Sibling").item(SelectOption::new("a", "A")));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(crate::types::Size::new(320., 120.));
+        let id = app.focus_order()[0];
+        let sibling = app.focus_order()[1];
+        let pos = |app: &WgpuApp| app.layouts.iter().find(|l| l.node == sibling).unwrap().rect;
+        let before = pos(&app);
+        assert!(app.apply_tab_press(false));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        let list = |app: &WgpuApp| {
+            app.hit_tests
+                .iter()
+                .filter(|h| h.node == id)
+                .find_map(|h| h.value_rect)
+                .unwrap()
+        };
+        let popup = list(&app);
+        assert!(app.apply_wheel_at(popup.center(), crate::WheelDelta::Lines(24.)));
+        app.rebuild_scene_from_tree();
+        assert!(seen.borrow().is_empty());
+        assert_eq!(pos(&app), before);
+        let popup = list(&app);
+        assert!(popup.height_end() <= 120.);
+        assert_eq!(popup.size.height, 3. * 28.);
+        let last = crate::types::Point::new(popup.center().x, popup.height_end() - 14.);
+        app.handle_mouse_press(last, std::time::Instant::now());
+        app.handle_mouse_release(last);
+        assert_eq!(*seen.borrow(), [19]);
+        assert_eq!(pos(&app), before);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_trigger_exposed_under_a_rounded_list_closes_without_selecting() {
+        use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = seen.clone();
+        let core = CoreMikui::new().child(
+            Select::native("Fruit")
+                .small(true)
+                .placeholder("Choose")
+                .item(SelectOption::new("a", "Apple"))
+                .on_change(move |i| record.borrow_mut().push(i)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(crate::types::Size::new(320., 40.));
+        let id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        let popup = app
+            .hit_tests
+            .iter()
+            .filter(|hit| hit.node == id)
+            .find_map(|hit| hit.value_rect)
+            .unwrap();
+        let point = |x, y| crate::types::Point::new(popup.origin.x + x, popup.origin.y + y);
+        let edge = point(1.5, 1.5);
+        let trigger = crate::pointer::hit_test(&app.hit_tests, edge).unwrap();
+        assert_eq!(trigger.node, id);
+        assert!(trigger.value_rect.is_none());
+        let option = point(5., 5.);
+        assert_eq!(
+            crate::pointer::hit_test(&app.hit_tests, option)
+                .unwrap()
+                .value_rect,
+            Some(popup)
+        );
+        app.handle_mouse_press(edge, std::time::Instant::now());
+        app.handle_mouse_release(option);
+        assert!(app.select_is_open(id));
+        app.handle_mouse_press(edge, std::time::Instant::now());
+        app.handle_mouse_release(edge);
+        assert!(!app.select_is_open(id));
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn native_select_requires_matching_enabled_pointer_targets() {
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
         use winit::keyboard::{KeyCode, PhysicalKey};
@@ -11036,15 +11350,25 @@ mod tests {
         assert_eq!(app.focused_node, Some(id));
         assert!(seen.borrow().is_empty());
         key(&mut app, KeyCode::ArrowDown);
-        let rect = app
-            .hit_tests
-            .iter()
-            .find(|hit| hit.node == id)
-            .unwrap()
-            .rect;
-        assert_eq!(rect.size.height, 32.0 + 5.0 * 32.0);
+        let mut hits = app.hit_tests.iter().filter(|hit| hit.node == id);
+        let trigger_hit = hits.next().unwrap();
+        let popup = hits.next().unwrap();
+        let rect = trigger_hit.rect;
+        assert_eq!(rect.size.height, 28.);
+        assert_eq!(popup.rect.size.height, 5. * 28.);
+        assert_eq!(popup.rect.origin.y, rect.height_end());
+        assert_eq!(trigger_hit.value_rect, None);
+        assert_eq!(popup.value_rect, Some(popup.rect));
+        assert_eq!(
+            popup.corner_radii,
+            crate::types::CornerRadii::all(app.theme.select_list().corner_radius)
+        );
+        let at_corner =
+            |x, y| crate::types::Point::new(popup.rect.origin.x + x, popup.rect.origin.y + y);
+        assert!(crate::pointer::hit_test(&app.hit_tests, at_corner(2., 3.)).is_some());
+        assert!(crate::pointer::hit_test(&app.hit_tests, at_corner(0.5, 0.5)).is_none());
         let band = |i: i32| {
-            crate::types::Point::new(rect.center().x, rect.origin.y + 16.0 + i as f32 * 32.0)
+            crate::types::Point::new(rect.center().x, rect.origin.y + 14.0 + i as f32 * 28.0)
         };
         let trigger = band(0);
         let apple = band(2);
@@ -14136,6 +14460,141 @@ mod tests {
         assert!(
             app.handle_render_outcome_for_redraw(RenderOutcome::NeedsReconfigure),
             "a reconfigured surface must drive another frame even post-first-paint"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn responsive_views_receive_initial_and_updated_viewport_widths() {
+        use mikui_core::components::{carousel::parts, Button, Carousel, Mikui, Text};
+        let carousel = Carousel::new(Button::new("Prev"), Button::new("Next"))
+            .visible(1, 3)
+            .slide(Text::new("A"))
+            .slide(Text::new("B"))
+            .slide(Text::new("C"));
+        let core = Mikui::new().child(carousel);
+        let tree = core.tree();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let slides = tree
+            .get(parts(tree, root).unwrap().track)
+            .unwrap()
+            .children
+            .clone();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let visible = |app: &WgpuApp| {
+            app.layouts
+                .iter()
+                .filter(|l| slides.contains(&l.node))
+                .count()
+        };
+        app.rebuild_scene_from_tree();
+        assert_eq!(visible(&app), 3);
+        app.resize_scene_viewport(Size::new(320., 600.));
+        assert_eq!(visible(&app), 1);
+        app.queue_viewport_resize(Size::new(1200., 600.));
+        app.rebuild_scene_from_tree();
+        assert_eq!(visible(&app), 3);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn responsive_views_mounted_after_resize_use_current_width() {
+        use mikui_core::components::{
+            carousel::parts, Button, Carousel, LoweringRegistry, Mikui, Text,
+        };
+        let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(1200., 600.));
+        let (slides, next) = {
+            let mut core = app.core().unwrap().borrow_mut();
+            let tree = core.tree_mut();
+            let parent = tree.root();
+            let carousel = Carousel::new(Button::new("Prev"), Button::new("Next"))
+                .visible(1, 3)
+                .slide(Text::new("A"))
+                .slide(Text::new("B"))
+                .slide(Text::new("C"))
+                .slide(Text::new("D"));
+            let root = LoweringRegistry::with_defaults()
+                .lower_boxed(Box::new(carousel), tree, parent)
+                .unwrap();
+            let controls = parts(tree, root).unwrap();
+            (
+                tree.get(controls.track).unwrap().children.clone(),
+                controls.next,
+            )
+        };
+        assert!(app.update_frame());
+        assert_eq!(
+            app.layouts
+                .iter()
+                .filter(|l| slides.contains(&l.node))
+                .count(),
+            3
+        );
+        assert!(!app.update_frame(), "viewport projection must settle");
+        let core = app.core().unwrap().clone();
+        assert!(core
+            .borrow_mut()
+            .tree_mut()
+            .set_button_state(next, "Next", true));
+        assert!(app.update_frame());
+        assert!(
+            matches!(&core.borrow().tree().get(next).unwrap().kind,
+                mikui_runtime::NodeKind::Button(button) if button.disabled
+            ),
+            "an unrelated rebuild must not replay the resize handler"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn responsive_views_reproject_when_a_visible_child_is_removed() {
+        use mikui_core::components::{carousel::parts, Button, Carousel, Mikui, Text};
+        let carousel = Carousel::new(Button::new("Prev"), Button::new("Next"))
+            .slide(Text::new("A"))
+            .slide(Text::new("B"));
+        let core = Mikui::new().child(carousel);
+        let tree = core.tree();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let slides = tree
+            .get(parts(tree, root).unwrap().track)
+            .unwrap()
+            .children
+            .clone();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.rebuild_scene_from_tree();
+        assert!(app.layouts.iter().any(|l| l.node == slides[0]));
+        assert!(!app.layouts.iter().any(|l| l.node == slides[1]));
+        app.core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .remove_node(slides[0]);
+        assert!(app.update_frame());
+        assert!(app.layouts.iter().any(|l| l.node == slides[1]));
+        assert!(!app.update_frame());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn long_code_title_leaves_room_for_actions_on_narrow_viewports() {
+        use mikui_core::components::{code_block::CodeAction, Button, CodeBlock, Mikui};
+        let block = CodeBlock::new("hello")
+            .title("x".repeat(90))
+            .action(CodeAction::Copy, Button::new("Copy"));
+        let core = Mikui::new().child(block);
+        let action = core
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
+            .unwrap()
+            .id;
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(320., 600.));
+        let rect = app.layouts.iter().find(|l| l.node == action).unwrap().rect;
+        assert!(
+            rect.origin.x >= 0. && rect.size.width > 0. && rect.origin.x + rect.size.width <= 320.,
+            "{rect:?}"
         );
     }
 

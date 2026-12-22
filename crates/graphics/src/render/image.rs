@@ -9,7 +9,7 @@
 //! inside the same open UI render pass as everything else, just with its
 //! own pipeline bound for the duration of each draw call.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -191,7 +191,7 @@ pub(crate) fn image_sampler(device: &wgpu::Device) -> wgpu::Sampler {
         address_mode_w: wgpu::AddressMode::ClampToEdge,
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     })
 }
@@ -336,36 +336,109 @@ pub(crate) fn upload_rgba8_srgb(
         height: height.max(1),
         depth_or_array_layers: 1,
     };
+    let mip_level_count = u32::BITS - size.width.max(size.height).leading_zeros();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("mikui-graphics Image Texture"),
         size,
-        mip_level_count: 1,
+        mip_level_count,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4 * width.max(1)),
-            rows_per_image: Some(height.max(1)),
-        },
-        size,
-    );
+    let mut pixels = Cow::Borrowed(rgba);
+    let mut level_size = size;
+    let linear = std::array::from_fn(|value| mikui_color::srgb_to_linear(value as f32 / 255.0));
+    for level in 0..mip_level_count {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * level_size.width),
+                rows_per_image: Some(level_size.height),
+            },
+            level_size,
+        );
+        if level + 1 < mip_level_count {
+            pixels = Cow::Owned(reduce_image(
+                &pixels,
+                level_size.width,
+                level_size.height,
+                &linear,
+            ));
+            level_size.width = (level_size.width / 2).max(1);
+            level_size.height = (level_size.height / 2).max(1);
+        }
+    }
     // The local `texture` binding is dropped at the end of this function;
     // the returned `TextureView` keeps the underlying resource alive via
     // its own internal reference, the same pattern
     // `render::create_intermediate_view` already relies on.
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Downsample in linear light with alpha-weighted colors so transparent
+/// texels do not tint the mip. Include fractional samples at odd edges.
+fn reduce_image(rgba: &[u8], width: u32, height: u32, linear: &[f32; 256]) -> Vec<u8> {
+    let next_width = (width / 2).max(1);
+    let next_height = (height / 2).max(1);
+    let step_x = width as f32 / next_width as f32;
+    let step_y = height as f32 / next_height as f32;
+    let mut next = Vec::with_capacity((4 * next_width * next_height) as usize);
+    for y in 0..next_height {
+        let top = y as f32 * step_y;
+        let bottom = ((y + 1) as f32 * step_y).min(height as f32);
+        for x in 0..next_width {
+            let left = x as f32 * step_x;
+            let right = ((x + 1) as f32 * step_x).min(width as f32);
+            let mut rgb = [0.0; 3];
+            let mut alpha = 0.0;
+            for sy in top.floor() as u32..bottom.ceil() as u32 {
+                let dy = bottom.min((sy + 1) as f32) - top.max(sy as f32);
+                for sx in left.floor() as u32..right.ceil() as u32 {
+                    let dx = right.min((sx + 1) as f32) - left.max(sx as f32);
+                    let offset = (4 * (sy * width + sx)) as usize;
+                    let weight = dx * dy * f32::from(rgba[offset + 3]);
+                    for c in 0..3 {
+                        rgb[c] += linear[usize::from(rgba[offset + c])] * weight;
+                    }
+                    alpha += weight;
+                }
+            }
+            if alpha > 0.0 {
+                next.extend(rgb.map(|color| {
+                    (255.0 * mikui_color::linear_to_srgb(color / alpha)).round() as u8
+                }));
+            } else {
+                next.extend([0; 3]);
+            }
+            next.push((alpha / ((right - left) * (bottom - top))).round() as u8);
+        }
+    }
+    next
+}
+
+#[cfg(test)]
+#[test]
+fn image_mip_filters_in_linear_light_and_preserves_partial_alpha() {
+    let linear = std::array::from_fn(|value| mikui_color::srgb_to_linear(value as f32 / 255.0));
+    let black_white = [0, 0, 0, 255, 255, 255, 255, 255];
+    assert_eq!(
+        reduce_image(&black_white, 2, 1, &linear),
+        [188, 188, 188, 255]
+    );
+    let red_with_two_transparent_texels = [0, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 255];
+    assert_eq!(
+        reduce_image(&red_with_two_transparent_texels, 3, 1, &linear),
+        [255, 0, 0, 85]
+    );
 }
 
 /// Decode `bytes` (as `encoding`) and upload the result to a texture,

@@ -55,8 +55,9 @@ pub mod measure;
 
 pub use flex::{
     compute_layout, compute_layout_with_viewport, compute_windowed_layout, explicit_height_px,
-    explicit_width_px, leaf_padding_px, table_column_widths, table_outer_width,
-    windowed_content_height, LayoutResult, WIDTH_RECOVERY_EPSILON_PX,
+    explicit_width_px, leaf_padding_px, measure_fixed_height, measure_fixed_width,
+    table_column_widths, table_outer_width, windowed_content_height, LayoutResult,
+    WIDTH_RECOVERY_EPSILON_PX,
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
@@ -69,6 +70,464 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn component_class_names_do_not_change_plain_view_layout() {
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "flex w-40").unwrap();
+        for class in ["alert-dialog-panel", "calendar-cell-62", "avatar-shaped"] {
+            let item = tree.push_view(row, class).unwrap();
+            let child = tree.push_view(item, "w-4 h-6").unwrap();
+            let layout = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+            assert_eq!(
+                layout.get(item).unwrap().size,
+                Size::new(16., 24.),
+                "{class}"
+            );
+            assert_eq!(
+                layout.get(child).unwrap().size,
+                Size::new(16., 24.),
+                "{class}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_padding_counts_both_edges_and_mirrors_once() {
+        use mikui_runtime::{view_geometry::InlinePadding, Direction};
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let mut tree = AppTree::new();
+            let row = tree.push_view(tree.root(), "flex w-40").unwrap();
+            let item = tree.push_view(row, "flex px-5").unwrap();
+            tree.set_direction(item, Some(direction));
+            tree.set_presentation(item, InlinePadding { start: 5, end: 12 });
+            let child = tree.push_view(item, "w-4 h-4").unwrap();
+            let layout = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+            let item = layout.get(item).unwrap();
+            assert_eq!(item.size.width, 33.);
+            let offset = layout.get(child).unwrap().origin.x - item.origin.x;
+            assert_eq!(offset, if direction == Direction::Ltr { 5. } else { 12. });
+        }
+    }
+
+    #[test]
+    fn retained_geometry_uses_the_same_insets_gap_and_cap_during_allocation() {
+        use mikui_runtime::view_geometry::{ContentInsets, ViewGeometry};
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "flex").unwrap();
+        let child = tree.push_view(row, "flex").unwrap();
+        tree.set_presentation(
+            child,
+            ViewGeometry {
+                gap: Some(16),
+                ..Default::default()
+            },
+        );
+        tree.set_presentation(
+            child,
+            ContentInsets {
+                inline: 1.,
+                top: 0.,
+                bottom: 0.,
+            },
+        );
+        tree.push_view(child, "w-4 h-4 shrink-0").unwrap();
+        let last = tree.push_view(child, "w-4 h-4 shrink-0").unwrap();
+        let sibling = tree.push_view(row, "w-8 shrink-0").unwrap();
+        for width in [60., 320.] {
+            let layout = compute_layout(&tree, Size::new(width, 120.), &FakeMeasure::new());
+            assert_eq!(layout.get(child).unwrap().size.width, 50.);
+            let end = layout.get(last).unwrap();
+            assert_eq!(
+                layout.get(sibling).unwrap().origin.x,
+                end.origin.x + end.size.width + 1.
+            );
+        }
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "flex").unwrap();
+        let a = tree.push_view(row, "flex-1 h-4").unwrap();
+        let b = tree.push_view(row, "flex-1 h-4").unwrap();
+        tree.set_presentation(
+            a,
+            ViewGeometry {
+                fill: true,
+                max_width: Some(100),
+                ..Default::default()
+            },
+        );
+        tree.set_presentation(
+            b,
+            ViewGeometry {
+                fill: true,
+                ..Default::default()
+            },
+        );
+        let layout = compute_layout(&tree, Size::new(320., 120.), &FakeMeasure::new());
+        assert_eq!(layout.get(a).unwrap().size.width, 100.);
+        assert_eq!(layout.get(b).unwrap().size.width, 220.);
+    }
+
+    #[test]
+    fn row_shrink_keeps_the_child_and_inline_padding_clear_of_its_sibling() {
+        use mikui_runtime::view_geometry::{InlinePadding, ViewGeometry};
+
+        for padding in [Some(InlinePadding { start: 20, end: 12 }), None] {
+            let mut tree = AppTree::new();
+            let row = tree.push_view(tree.root(), "flex").unwrap();
+            let item = tree.push_view(row, "flex px-2").unwrap();
+            tree.set_presentation(
+                item,
+                ViewGeometry {
+                    padding_inline: Some(16),
+                    ..ViewGeometry::default()
+                },
+            );
+            if let Some(padding) = padding {
+                tree.set_presentation(item, padding);
+            }
+            let child = tree.push_view(item, "w-4 h-4 shrink-0").unwrap();
+            let sibling = tree.push_view(row, "w-8 h-4 shrink-0").unwrap();
+
+            let result = compute_layout(&tree, Size::new(60., 120.), &FakeMeasure::new());
+            let item = result.get(item).unwrap();
+            let child = result.get(child).unwrap();
+            let sibling = result.get(sibling).unwrap();
+            let start = padding.map_or(16., |edges| edges.start as f32);
+            let end = padding.map_or(16., |edges| edges.end as f32);
+
+            assert_eq!(item.size.width, 48.);
+            assert_eq!(child.origin.x - item.origin.x, start);
+            assert_eq!(sibling.origin.x - (child.origin.x + child.size.width), end);
+        }
+    }
+
+    #[test]
+    fn intrinsic_column_children_cap_width_and_anchor_decoration_on_logical_edges() {
+        use mikui_runtime::{
+            view_geometry::{EdgeOverlay, FitContent},
+            Direction,
+        };
+        for rtl in [false, true] {
+            for end in [false, true] {
+                let mut tree = AppTree::new();
+                let column = tree
+                    .push_view(tree.root(), "flex flex-col items-center w-40")
+                    .unwrap();
+                tree.set_direction(
+                    column,
+                    Some(if rtl { Direction::Rtl } else { Direction::Ltr }),
+                );
+                let item = tree.push_view(column, "flex flex-col").unwrap();
+                tree.set_presentation(
+                    item,
+                    FitContent {
+                        max_percent: 75,
+                        inline_end: end,
+                    },
+                );
+                tree.set_presentation(
+                    item,
+                    EdgeOverlay {
+                        inline_end: end,
+                        block_start: end,
+                        inset: 4.,
+                        outside: 0.75,
+                    },
+                );
+                tree.push_view(item, "w-48 h-10").unwrap();
+                let badge = tree.push_view(item, "w-4 h-4").unwrap();
+                let next = tree.push_view(column, "h-2").unwrap();
+                let layout = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+                let item = layout.get(item).unwrap();
+                let badge = layout.get(badge).unwrap();
+                assert_eq!(item.size, Size::new(120., 40.));
+                assert_eq!(item.origin.x, if end != rtl { 40. } else { 0. });
+                assert_eq!(
+                    badge.origin.x - item.origin.x,
+                    if end != rtl { 100. } else { 4. }
+                );
+                assert_eq!(badge.origin.y, if end { -12. } else { 36. });
+                assert_eq!(layout.get(next).unwrap().origin.y, 40.);
+            }
+        }
+    }
+
+    #[test]
+    fn fit_content_caps_fixed_responsive_and_full_width_children() {
+        use mikui_runtime::view_geometry::FitContent;
+
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "flex flex-col w-40 h-24")
+            .unwrap();
+        let fixed = tree.push_view(column, "flex flex-col flex-1 w-48").unwrap();
+        let content = tree.push_view(fixed, "h-4").unwrap();
+        let full = tree.push_view(column, "w-full h-4").unwrap();
+        let responsive = tree.push_view(column, "w-16 sm:w-48 h-4").unwrap();
+        let max_width = tree.push_view(column, "w-48 max-w-20 h-4").unwrap();
+        for id in [fixed, full, responsive, max_width] {
+            tree.set_presentation(
+                id,
+                FitContent {
+                    max_percent: 75,
+                    inline_end: true,
+                },
+            );
+        }
+
+        for (viewport, responsive_width) in [(320., 64.), (640., 120.)] {
+            let layout = compute_layout(&tree, Size::new(viewport, 120.), &FakeMeasure::new());
+            assert_eq!(layout.get(fixed).unwrap().size, Size::new(120., 48.));
+            assert_eq!(layout.get(fixed).unwrap().origin.x, 40.);
+            assert_eq!(layout.get(content).unwrap().size.width, 120.);
+            assert_eq!(layout.get(full).unwrap().size.width, 120.);
+            assert_eq!(layout.get(responsive).unwrap().size.width, responsive_width);
+            assert_eq!(layout.get(max_width).unwrap().size.width, 80.);
+        }
+    }
+
+    #[test]
+    fn centered_overlay_tracks_its_container_and_reserves_no_flow_height() {
+        use mikui_runtime::view_geometry::{CenterInline, EdgeOverlay};
+        let mut tree = AppTree::new();
+        let column = tree.push_view(tree.root(), "flex flex-col w-full").unwrap();
+        tree.set_presentation(
+            column,
+            EdgeOverlay {
+                inline_end: true,
+                block_start: false,
+                inset: 4.,
+                outside: -0.5,
+            },
+        );
+        tree.push_view(column, "h-20").unwrap();
+        let control = tree.push_view(column, "w-4 h-4").unwrap();
+        tree.set_presentation(control, CenterInline);
+        for width in [120., 320.] {
+            let layout = compute_layout(&tree, Size::new(width, 120.), &FakeMeasure::new());
+            assert_eq!(
+                layout.get(control).unwrap().origin,
+                Point::new((width - 16.) / 2., 56.)
+            );
+            assert_eq!(layout.get(column).unwrap().size.height, 80.);
+        }
+    }
+
+    #[test]
+    fn edge_overlay_keeps_three_actual_children_in_flow_with_a_hidden_middle() {
+        use mikui_runtime::view_geometry::EdgeOverlay;
+
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "flex flex-col gap-2 w-40")
+            .unwrap();
+        tree.set_presentation(
+            column,
+            EdgeOverlay {
+                inline_end: true,
+                block_start: true,
+                inset: 4.,
+                outside: 0.75,
+            },
+        );
+        tree.push_view(column, "h-10").unwrap();
+        let middle = tree.push_view(column, "hidden sm:block h-3").unwrap();
+        let last = tree.push_view(column, "w-4 h-4").unwrap();
+
+        let layout = compute_layout(&tree, Size::new(320., 120.), &FakeMeasure::new());
+        assert!(layout.get(middle).is_none());
+        assert_eq!(layout.get(last).unwrap().origin, Point::new(0., 48.));
+        assert_eq!(layout.get(column).unwrap().size.height, 64.);
+
+        let layout = compute_layout(&tree, Size::new(640., 120.), &FakeMeasure::new());
+        assert_eq!(layout.get(middle).unwrap().origin.y, 48.);
+        assert_eq!(layout.get(last).unwrap().origin, Point::new(0., 68.));
+    }
+
+    #[test]
+    fn filling_views_split_remaining_space_by_weight_after_fixed_children() {
+        use mikui_runtime::view_geometry::ViewGeometry;
+        let mut tree = AppTree::new();
+        let row = tree.push_view(tree.root(), "w-80 flex").unwrap();
+        let fixed = tree.push_view(row, "w-4 shrink-0").unwrap();
+        let ids = [0, 1, 3].map(|weight| {
+            let id = tree.push_view(row, "h-2").unwrap();
+            tree.set_presentation(
+                id,
+                ViewGeometry {
+                    fill: true,
+                    grow: Some(weight),
+                    ..Default::default()
+                },
+            );
+            id
+        });
+        let layout = compute_layout(&tree, Size::new(360., 100.), &FakeMeasure::new());
+        assert_eq!(layout.get(fixed).unwrap().size.width, 16.);
+        assert_eq!(
+            ids.map(|id| layout.get(id).unwrap().size.width),
+            [0., 76., 228.]
+        );
+    }
+
+    #[test]
+    fn responsive_width_stretches_until_the_first_matching_breakpoint() {
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "w-96 flex flex-col items-center")
+            .unwrap();
+        let child = tree.push_view(column, "w-full sm:w-64 md:w-72").unwrap();
+        for (viewport, width) in [(480., 384.), (640., 256.), (800., 288.)] {
+            let layout = compute_layout(&tree, Size::new(viewport, 200.), &FakeMeasure::new());
+            assert_eq!(layout.get(child).unwrap().size.width, width);
+        }
+    }
+
+    #[test]
+    fn full_width_button_uses_the_columns_inner_width() {
+        use mikui_runtime::view_geometry::ViewGeometry;
+
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "w-48 p-4 flex flex-col items-center")
+            .unwrap();
+        let wide = tree
+            .push_button(column, "Apply", ButtonVariant::Outline, "", None)
+            .unwrap();
+        let natural = tree
+            .push_button(column, "Apply", ButtonVariant::Outline, "", None)
+            .unwrap();
+        tree.set_presentation(
+            wide,
+            ViewGeometry {
+                full_width: true,
+                ..ViewGeometry::default()
+            },
+        );
+
+        let layout = compute_layout(&tree, Size::new(360.0, 100.0), &FakeMeasure::new());
+        let wide = layout.get(wide).unwrap();
+        let natural = layout.get(natural).unwrap();
+        assert_eq!(wide.origin.x, 16.0);
+        assert_eq!(wide.size.width, 160.0);
+        assert_eq!(wide.size.height, natural.size.height);
+        assert!(natural.size.width < wide.size.width);
+    }
+
+    #[test]
+    fn responsive_row_uses_its_own_width_and_children_can_fill_their_slots() {
+        use mikui_runtime::view_geometry::{ResponsiveRow, ViewGeometry};
+
+        let mut tree = AppTree::new();
+        let group = tree.push_view(tree.root(), "flex w-80").unwrap();
+        let label = tree.push_view(group, "h-5").unwrap();
+        let leaf = tree
+            .push_custom(group, "measured", serde_json::Value::Null, "")
+            .unwrap();
+        tree.set_presentation(group, ResponsiveRow { min_width: 400 });
+        tree.set_presentation(
+            label,
+            ViewGeometry {
+                fill: true,
+                grow: Some(2),
+                ..ViewGeometry::default()
+            },
+        );
+        tree.set_presentation(
+            leaf,
+            ViewGeometry {
+                fill: true,
+                full_width: true,
+                ..ViewGeometry::default()
+            },
+        );
+
+        let measure = FakeMeasure::new();
+        let viewport = Size::new(720.0, 100.0);
+        let narrow = compute_layout(&tree, viewport, &measure);
+        assert_eq!(narrow.get(leaf).unwrap().origin, Point::new(0.0, 20.0));
+        assert_eq!(narrow.get(leaf).unwrap().size.width, 320.0);
+
+        tree.set_class(group, "flex w-120").unwrap();
+        let wide = compute_layout(&tree, viewport, &measure);
+        assert_eq!(wide.get(leaf).unwrap().origin, Point::new(320.0, 0.0));
+        assert_eq!(wide.get(leaf).unwrap().size.width, 160.0);
+    }
+
+    #[test]
+    fn fixed_overlay_keeps_flow_and_definite_scroll_space_separate() {
+        use mikui_runtime::view_geometry::OutOfFlow;
+
+        let mut tree = AppTree::new();
+        let group = tree.push_view(tree.root(), "flex flex-col gap-2").unwrap();
+        let trigger = tree.push_view(group, "h-4").unwrap();
+        let panel = tree
+            .push_view(group, "flex flex-col gap-2 p-2 max-w-24")
+            .unwrap();
+        let header = tree.push_view(panel, "h-5").unwrap();
+        let area = tree.push_scroll_area(panel, "flex-1").unwrap();
+        let content = tree.push_view(area, "h-96").unwrap();
+        let footer = tree.push_view(panel, "h-5").unwrap();
+        let sibling = tree.push_view(group, "h-4").unwrap();
+        tree.set_presentation(panel, OutOfFlow);
+
+        let viewport = Size::new(340.0, 400.0);
+        let measure = FakeMeasure::new();
+        let mut result = compute_layout(&tree, viewport, &measure);
+        assert!(result.get(panel).is_none());
+        assert!(result.get(content).is_none());
+        assert_eq!(result.get(trigger).unwrap().origin.y, 0.0);
+        assert_eq!(result.get(sibling).unwrap().origin.y, 24.0);
+
+        let bounds = Rect::new(Point::new(19.0, 110.0), Size::new(211.0, 125.0));
+        result.insert_fixed(&tree, &measure, viewport.width, panel, bounds);
+        result.insert_fixed(&tree, &measure, viewport.width, panel, bounds);
+        assert_eq!(result.get(panel), Some(bounds));
+        assert_eq!(result.get(header).unwrap().origin, Point::new(27.0, 118.0));
+        assert_eq!(result.get(area).unwrap().size, Size::new(195.0, 53.0));
+        assert_eq!(result.get(content).unwrap().size.height, 384.0);
+        assert_eq!(result.get(footer).unwrap().bottom(), 227.0);
+        assert_eq!(result.get(sibling).unwrap().origin.y, 24.0);
+        assert_eq!(result.iter().filter(|(id, _)| *id == panel).count(), 1);
+    }
+
+    #[test]
+    fn fixed_overlay_materializes_windowed_rows_after_placing_its_scroll_area() {
+        use mikui_runtime::{view_geometry::OutOfFlow, WindowedRows};
+        use std::{collections::HashMap, num::NonZeroU32};
+
+        let mut tree = AppTree::new();
+        let panel = tree.push_view(tree.root(), "flex flex-col p-2").unwrap();
+        tree.set_presentation(panel, OutOfFlow);
+        let area = tree.push_scroll_area(panel, "flex-1").unwrap();
+        tree.install_windowed_rows(
+            area,
+            WindowedRows {
+                count: 100,
+                row_height: NonZeroU32::new(20).unwrap(),
+            },
+            |tree, row, index| {
+                tree.push_text(row, index.to_string(), TextVariant::Body, "")?;
+                Ok(())
+            },
+        );
+        let viewport = Size::new(320.0, 490.0);
+        let bounds = Rect::new(Point::new(20.0, 160.0), Size::new(240.0, 96.0));
+        let offsets = HashMap::from([(area, 620.0)]);
+        let measure = FakeMeasure::new();
+        let mut result = compute_windowed_layout(&mut tree, viewport, &measure, &offsets).unwrap();
+        assert!(tree.mounted_windowed_rows(area).is_empty());
+        result
+            .insert_windowed_fixed(&mut tree, &measure, viewport.width, &offsets, panel, bounds)
+            .unwrap();
+        assert_eq!(result.get(area).unwrap().size.height, 80.0);
+        let (_, row) = tree
+            .mounted_windowed_rows(area)
+            .iter()
+            .find(|(index, _)| *index == 31)
+            .unwrap();
+        assert_eq!(result.get(*row).unwrap().origin, Point::new(28.0, 788.0));
+    }
 
     #[test]
     fn fixed_item_media_and_half_step_gap_drive_wrapping() {
@@ -2947,6 +3406,28 @@ mod tests {
     }
 
     #[test]
+    fn passive_fixed_leaves_keep_the_flexible_editor_measurable() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let field = tree
+            .push_text_field(row, "", "Search", "flex-1", false, false, None)
+            .unwrap();
+        let key = tree
+            .push_custom(row, "hint", serde_json::json!({}), "shrink-0 w-5 h-5")
+            .unwrap();
+        let result = compute_layout(&tree, Size::new(280., 120.), &FakeMeasure::new());
+        let editor = result.get(field).unwrap();
+        assert!(editor.size.width > 160.);
+        assert_eq!(editor.size.height, 36.);
+        assert!(result.get(key).unwrap().origin.x >= editor.origin.x + editor.size.width);
+    }
+
+    #[test]
     fn input_group_block_rows_pad_toward_the_editor() {
         let mut tree = AppTree::new();
         let group = tree
@@ -2995,6 +3476,85 @@ mod tests {
         let result = compute_layout(&tree, Size::new(300.0, 200.0), &FakeMeasure::new());
         let (text, action) = (result.get(text).unwrap(), result.get(action).unwrap());
         assert!((action.origin.x - (text.origin.x + text.size.width + 12.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn input_group_spacers_keep_editor_width_and_follow_wrapped_actions() {
+        use mikui_runtime::view_geometry::ViewGeometry;
+
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let editor = tree
+            .push_text_field(row, "", "Search", "flex-1", false, false, None)
+            .unwrap();
+        let inline_spacer = tree.push_view(row, "").unwrap();
+        let go = tree
+            .push_button(row, "Go", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        let footer = tree
+            .push_view(group, "input-group-end flex items-center gap-2")
+            .unwrap();
+        let label = tree
+            .push_text(
+                footer,
+                "A long footer label with help text",
+                TextVariant::Body,
+                "",
+            )
+            .unwrap();
+        let footer_spacer = tree.push_view(footer, "").unwrap();
+        let send = tree
+            .push_button(footer, "Send", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        for spacer in [inline_spacer, footer_spacer] {
+            tree.set_presentation(
+                spacer,
+                ViewGeometry {
+                    fill: true,
+                    ..Default::default()
+                },
+            );
+        }
+
+        let measure = FakeMeasure::new();
+        for (rtl, width) in [(false, 600.0), (false, 218.0), (true, 218.0)] {
+            tree.set_direction(
+                group,
+                Some(if rtl {
+                    mikui_runtime::Direction::Rtl
+                } else {
+                    mikui_runtime::Direction::Ltr
+                }),
+            );
+            let layout = compute_layout(&tree, Size::new(width, 300.0), &measure);
+            let editor = layout.get(editor).unwrap();
+            let go = layout.get(go).unwrap();
+            assert!(editor.size.width > go.size.width);
+            assert_eq!(layout.get(inline_spacer).unwrap().size.width, 0.0);
+            assert!(if rtl {
+                go.right() <= editor.origin.x
+            } else {
+                editor.right() <= go.origin.x
+            });
+
+            let label = layout.get(label).unwrap();
+            let send = layout.get(send).unwrap();
+            assert_eq!(send.origin.y >= label.bottom(), width < 300.0);
+            let end_gap = if rtl {
+                send.origin.x
+            } else {
+                width - send.right()
+            };
+            assert!(
+                (end_gap - 13.0).abs() < 0.01,
+                "action aligns at the inline end"
+            );
+        }
     }
 
     #[test]

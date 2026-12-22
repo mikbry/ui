@@ -1,6 +1,10 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId, TextVariant};
+use mikui_runtime::{
+    view_geometry::{ContentInsets, ElementAttributes, ViewGeometry},
+    AppTree, ButtonVariant, ClassParseError, NodeId, TextVariant,
+};
+use mikui_style::empty::empty;
 
-use super::{Button, Component, Icon, LowerToTree, LoweringRegistry, Text, View};
+use super::{Button, ButtonSize, Component, Icon, LowerToTree, LoweringRegistry, Text, View};
 
 /// A centered empty state with an optional illustration, description and controls.
 ///
@@ -24,23 +28,38 @@ use super::{Button, Component, Icon, LowerToTree, LoweringRegistry, Text, View};
 /// let app = Mikui::new().child(projects);
 /// ```
 pub struct Empty {
+    recipe: mikui_style::empty::EmptyRecipe,
     title: String,
     description: Option<String>,
-    media: Option<View>,
+    media: Option<(View, &'static str)>,
     content: View,
     actions: View,
+    footer: Option<View>,
+    support: Option<View>,
+    outline: bool,
+    muted: bool,
     class: String,
     retired: mikui_runtime::tree::Retired,
 }
 
 impl Empty {
     pub fn new(title: impl Into<String>) -> Self {
+        Self::with_recipe(title, empty())
+    }
+
+    /// Build the same named parts using the enclosing composition's recipe.
+    pub fn with_recipe(title: impl Into<String>, recipe: mikui_style::empty::EmptyRecipe) -> Self {
         Self {
+            recipe,
             title: title.into(),
             description: None,
             media: None,
-            content: View::new().class("flex flex-col items-center gap-4 max-w-96"),
-            actions: View::new().class("flex flex-wrap items-center justify-center gap-2"),
+            content: View::new().class(recipe.content),
+            actions: View::new().class(recipe.actions),
+            footer: None,
+            support: None,
+            outline: false,
+            muted: false,
             class: String::new(),
             retired: Default::default(),
         }
@@ -48,11 +67,7 @@ impl Empty {
 
     /// Show a component above the title, replacing any previous media or icon.
     pub fn media(mut self, media: impl Component) -> Self {
-        self.media = Some(
-            View::new()
-                .class("flex items-center justify-center shrink-0 mb-2")
-                .child(media),
-        );
+        self.media = Some((View::new().class(self.recipe.media).child(media), "default"));
         self
     }
 
@@ -60,11 +75,7 @@ impl Empty {
     /// previous media or icon. The icon follows the tile's text colour unless
     /// it sets its own.
     pub fn icon(mut self, icon: Icon) -> Self {
-        self.media = Some(
-            View::new()
-                .class("flex items-center justify-center shrink-0 mb-2 w-10 h-10 rounded-lg bg-accent text-accent-foreground")
-                .child(icon),
-        );
+        self.media = Some((View::new().class(self.recipe.icon).child(icon), "icon"));
         self
     }
 
@@ -85,6 +96,57 @@ impl Empty {
         self
     }
 
+    /// Draw a dashed outline around the whole empty state.
+    pub fn outline(mut self) -> Self {
+        self.outline = true;
+        self
+    }
+
+    /// Fill the empty state with a muted surface.
+    pub fn muted(mut self) -> Self {
+        self.muted = true;
+        self
+    }
+
+    /// Place a component below the content and action row, replacing the footer.
+    pub fn footer(mut self, component: impl Component) -> Self {
+        self.footer = Some(View::new().class(self.recipe.footer).child(component));
+        self
+    }
+
+    /// Present a link created with `Button::link` in the footer.
+    pub fn footer_link(self, button: Button) -> Self {
+        let class = format!("{} {}", button.class_name(), self.recipe.footer_link);
+        self.footer(
+            button
+                .class(class)
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Link),
+        )
+    }
+
+    /// Add explanatory text and a browser link below the main content.
+    pub fn support_link(
+        mut self,
+        prefix: impl Into<String>,
+        label: impl Into<String>,
+        href: impl Into<String>,
+    ) -> Self {
+        let recipe = self.recipe;
+        self.support = Some(
+            View::new()
+                .class(recipe.support)
+                .child(Text::new(prefix).class(recipe.description))
+                .child(
+                    Button::new(label)
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Inline)
+                        .link(href),
+                ),
+        );
+        self
+    }
+
     /// Add classes to the outer view.
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
@@ -101,46 +163,131 @@ impl LowerToTree for Empty {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let mut header = View::new().class("flex flex-col items-center gap-2 max-w-96");
-        if let Some(media) = self.media.take() {
-            header = header.child(media);
-        }
-        header = header.child(
-            Text::new(std::mem::take(&mut self.title))
-                .variant(TextVariant::Heading3)
-                .class("text-xl font-medium tracking-tight text-foreground"),
-        );
-        if let Some(description) = self.description.take() {
-            header = header.child(
-                Text::new(description)
-                    .variant(TextVariant::Caption)
-                    .class("text-sm text-muted-foreground"),
-            );
-        }
-
-        let mut class = String::from(
-            "flex flex-1 flex-col items-center justify-center gap-6 rounded-lg p-6 text-center",
-        );
-        if !self.class.is_empty() {
-            class.push(' ');
-            class.push_str(&self.class);
-        }
-        let mut root = View::new().class(class).child(header);
+        let recipe = self.recipe;
+        let title = std::mem::take(&mut self.title);
+        let description = self.description.take();
+        let mut media = self.media.take();
         let mut content = std::mem::take(&mut self.content);
-        if self.actions.children_len() > 0 {
-            content = content.child(std::mem::take(&mut self.actions));
-        }
-        if content.children_len() > 0 {
-            root = root.child(content);
-        }
-        // A later child can fail after media or content registered handlers,
-        // including custom controls whose actions aren't owned by a Button.
+        let mut actions = std::mem::take(&mut self.actions);
+        let mut support = self.support.take();
+        let mut footer = self.footer.take();
+        let (outline, muted) = (self.outline, self.muted);
+        // An inline width would win over the caller's width utility on DOM.
+        let use_default_width = !self.class.split_whitespace().any(|token| {
+            token
+                .rsplit(':')
+                .next()
+                .is_some_and(|utility| utility.starts_with("w-"))
+        });
+        // Keep the unprefixed utility in the cascade when the caller
+        // changes width only at a breakpoint.
+        let has_base_width = self
+            .class
+            .split_whitespace()
+            .any(|token| token.starts_with("w-"));
+        let class = if !use_default_width && !has_base_width {
+            format!("{} {} {}", recipe.root, recipe.stretch, self.class)
+        } else {
+            format!("{} {}", recipe.root, self.class)
+        };
+
+        // A later child can fail after media or content registered handlers.
         self.retired.edit(tree, |draft| {
-            let result = root.lower_to_tree(draft, parent, registry);
-            draft.retire(root);
+            let result = (|| {
+                let root = draft.push_view(parent, class)?;
+                part(draft, root, "empty");
+                draft.set_presentation(
+                    root,
+                    ViewGeometry {
+                        fill: muted,
+                        full_width: use_default_width,
+                        ..ViewGeometry::default()
+                    },
+                );
+                if muted {
+                    draft.set_presentation(root, recipe.muted);
+                }
+                if outline {
+                    draft.set_presentation(root, recipe.outline);
+                    draft.set_presentation(
+                        root,
+                        ContentInsets {
+                            inline: recipe.outline.width,
+                            top: recipe.outline.width,
+                            bottom: recipe.outline.width,
+                        },
+                    );
+                }
+
+                let mut header_class = recipe.header.to_owned();
+                if muted {
+                    header_class.push(' ');
+                    header_class.push_str(recipe.muted_header);
+                }
+                let header = draft.push_view(root, header_class)?;
+                part(draft, header, "empty-header");
+                if let Some((view, variant)) = &mut media {
+                    let id = view.lower_to_tree(draft, header, registry)?;
+                    if *variant == "icon" {
+                        draft.set_presentation(id, recipe.icon_surface);
+                    }
+                    draft.set_presentation(
+                        id,
+                        ElementAttributes(vec![
+                            ("data-slot", "empty-icon".into()),
+                            ("data-variant", (*variant).into()),
+                        ]),
+                    );
+                }
+                let title = draft.push_text(header, title, TextVariant::Heading3, recipe.title)?;
+                part(draft, title, "empty-title");
+                if let Some(description) = description {
+                    let id = draft.push_text(
+                        header,
+                        description,
+                        TextVariant::Caption,
+                        recipe.description,
+                    )?;
+                    draft.set_presentation(id, recipe.paragraph);
+                    part(draft, id, "empty-description");
+                }
+
+                if content.children_len() > 0 || actions.children_len() > 0 || support.is_some() {
+                    let body = content.lower_to_tree(draft, root, registry)?;
+                    part(draft, body, "empty-content");
+                    draft.set_presentation(
+                        body,
+                        ViewGeometry {
+                            full_width: true,
+                            gap: Some(recipe.content_gap),
+                            ..ViewGeometry::default()
+                        },
+                    );
+                    if let Some(support) = &mut support {
+                        let id = support.lower_to_tree(draft, body, registry)?;
+                        part(draft, id, "empty-description");
+                    }
+                    if actions.children_len() > 0 {
+                        let id = actions.lower_to_tree(draft, body, registry)?;
+                        part(draft, id, "empty-actions");
+                    }
+                }
+                if let Some(footer) = &mut footer {
+                    let id = footer.lower_to_tree(draft, root, registry)?;
+                    part(draft, id, "empty-footer");
+                }
+                Ok(root)
+            })();
+            // The unvisited children can also own callbacks. Retire on both
+            // paths so their destructors never run inside the live tree borrow.
+            draft.retire((media, content, actions, support, footer));
             result
         })
     }
+}
+
+fn part(tree: &mut AppTree, id: NodeId, name: &'static str) {
+    tree.set_presentation(id, ElementAttributes(vec![("data-slot", name.into())]));
 }
 
 #[cfg(test)]
@@ -161,6 +308,27 @@ mod tests {
 
     fn decorative_icon() -> Icon {
         Icon::from_document(dot(), IconLabel::Decorative)
+    }
+
+    #[test]
+    fn caller_width_takes_precedence_over_the_default_stretch() {
+        let app = Mikui::new()
+            .child(Empty::new("No files").class("w-64"))
+            .child(Empty::new("No files"));
+        let tree = app.tree();
+        let children = &tree.get(tree.root()).unwrap().children;
+        assert_eq!(tree.get(children[0]).unwrap().resolved.width, Some(64));
+        assert!(
+            !tree
+                .presentation::<ViewGeometry>(children[0])
+                .unwrap()
+                .full_width
+        );
+        assert!(
+            tree.presentation::<ViewGeometry>(children[1])
+                .unwrap()
+                .full_width
+        );
     }
 
     #[test]
@@ -189,7 +357,11 @@ mod tests {
         let header = child(tree, root, 0);
         assert_eq!(header.children.len(), 3);
         let media = child(tree, header, 0);
-        assert_eq!(media.resolved.background, Some(ColorRole::Accent));
+        let tile = tree
+            .presentation::<mikui_style::element::Surface>(media.id)
+            .unwrap();
+        assert_eq!(tile.fill, mikui_style::element::Paint::Muted);
+        assert_eq!(*tile, empty().icon_surface);
         assert_eq!(media.children.len(), 1);
         assert!(
             matches!(&child(tree, media, 0).kind, NodeKind::Icon(i) if i.image == mikui_runtime::IconImage::Document(dot().into())),
@@ -205,6 +377,51 @@ mod tests {
             Some(ColorRole::MutedForeground)
         );
         assert!(tree.nodes().all(|n| n.resolved.unknown_count == 0));
+    }
+
+    #[test]
+    fn surface_parts_and_support_links_use_ordinary_element_presentations() {
+        use mikui_style::element::{DashedBorder, Paint, Surface};
+
+        let app = Mikui::new().child(
+            Empty::new("No files")
+                .outline()
+                .muted()
+                .support_link("Need help?", "Contact support", "#support")
+                .footer_link(Button::new("Learn more").link("#learn")),
+        );
+        let tree = app.tree();
+        let root = child(tree, tree.get(tree.root()).unwrap(), 0);
+        let slots = |id| &tree.presentation::<ElementAttributes>(id).unwrap().0;
+        assert_eq!(slots(root.id), &[("data-slot", "empty".into())]);
+        assert_eq!(
+            tree.presentation::<Surface>(root.id).unwrap().fill,
+            Paint::MutedTint(0.3)
+        );
+        assert_eq!(
+            tree.presentation::<DashedBorder>(root.id).unwrap().color,
+            Paint::Border
+        );
+        let content = child(tree, root, 1);
+        assert_eq!(
+            tree.presentation::<ViewGeometry>(content.id).unwrap().gap,
+            Some(10)
+        );
+        let support = child(tree, content, 0);
+        assert_eq!(
+            slots(support.id),
+            &[("data-slot", "empty-description".into())]
+        );
+        let footer = child(tree, root, 2);
+        for (link, href, size) in [
+            (child(tree, support, 1), "#support", ButtonSize::Inline),
+            (child(tree, footer, 0), "#learn", ButtonSize::Sm),
+        ] {
+            assert!(matches!(&link.kind, NodeKind::Button(props)
+                if props.variant == ButtonVariant::Link
+                && props.details.as_ref().is_some_and(|details| details.href.as_deref() == Some(href)
+                    && details.size == Some(size))));
+        }
     }
 
     #[test]

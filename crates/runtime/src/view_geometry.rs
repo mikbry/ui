@@ -1,0 +1,143 @@
+//! Optional sizing and flex geometry for ordinary View nodes.
+
+/// Pixel values for layouts that cannot be expressed by the class scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewGeometry {
+    pub max_width: Option<u32>,
+    pub height: Option<u32>,
+    pub gap: Option<u32>,
+    pub padding: Option<u32>,
+    /// Override horizontal padding without changing the block axis.
+    pub padding_inline: Option<u32>,
+    /// Allocate the available main axis evenly among visible children.
+    pub equal_children: bool,
+    /// Grow within a flex parent from a zero main-axis basis.
+    pub fill: bool,
+    /// Relative share of spare main-axis space for a filling view. Defaults to one.
+    pub grow: Option<u16>,
+    /// Use the available inline width up to the maximum width.
+    pub full_width: bool,
+    /// Clip content to the view bounds independently of input handling.
+    pub clip: bool,
+}
+
+/// Independent inline padding for a View, overriding symmetric padding.
+/// The layout engine resolves logical order before mirroring RTL children.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InlinePadding {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Place a row's children from logical end to start while preserving source order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReverseRow;
+
+/// Intrinsic cross-axis sizing in a column, capped by the available width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FitContent {
+    pub max_percent: u8,
+    pub inline_end: bool,
+}
+
+/// The second child of a two-child column overlaps the first child's edge.
+/// Offsets are measured in logical pixels and fractions of the second child's height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeOverlay {
+    pub inline_end: bool,
+    pub block_start: bool,
+    pub inset: f32,
+    pub outside: f32,
+}
+
+/// Center an overlapping child horizontally within its containing block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CenterInline;
+
+/// A passive child sharing the inline flow of an element's own content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineEndContent {
+    pub child: crate::NodeId,
+    pub gap: u32,
+    pub padding: u32,
+    pub border: u32,
+    pub padding_reduction: u32,
+}
+
+/// Lay out the children as a row once the allocated inner width reaches the threshold.
+/// Narrower allocations stack the children in source order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResponsiveRow {
+    pub min_width: u32,
+}
+
+/// Let an editable element grow to fit the height of its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextContentHeight {
+    pub minimum: u32,
+}
+
+/// Semantic and part attributes projected with the element that owns them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ElementAttributes(pub Vec<(&'static str, String)>);
+
+/// Prevent descendants from becoming interactive through local state updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisabledScope;
+
+/// Extra space occupied by borders or other decorations inside a View.
+/// Layout adds this to the element's normal padding before sizing children.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContentInsets {
+    pub inline: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// A View whose bounds are supplied by a separate layout pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutOfFlow;
+
+/// Omit the Graphics frame of a scrolling View while retaining its viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Frameless;
+
+/// A single-child structural wrapper occupies space only when its child does.
+/// Read the child's current style at layout time so a class change or a new
+/// viewport cannot leave a stale visibility override on the parent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FollowChildVisibility;
+
+impl FollowChildVisibility {
+    pub fn source(tree: &crate::AppTree, id: crate::NodeId) -> Option<&crate::ResolvedStyle> {
+        tree.presentation::<Self>(id)?;
+        let [child] = tree.get(id)?.children.as_slice() else {
+            return None;
+        };
+        Some(&tree.get(*child)?.resolved)
+    }
+}
+
+/// Maximum inline extent of a separately positioned panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineLimit(pub u32);
+
+/// Align items to the logical start of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlignStart;
+
+/// Divide the action row into equal columns even in narrow layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EqualActions;
+
+/// Center overlapping content inside an explicitly sized box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayeredBox;
+
+/// Square at the block and inline end of a layered box, sized in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CornerAdornment(pub u32);
+
+/// Exact side length for a square cell in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Square(pub u32);

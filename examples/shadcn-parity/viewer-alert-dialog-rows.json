@@ -1,0 +1,9 @@
+[
+  { "id": "demo", "label": "Preview", "height": 100 },
+  { "id": "basic", "label": "Basic", "height": 100 },
+  { "id": "small", "label": "Small", "height": 100 },
+  { "id": "media", "label": "Media", "height": 100 },
+  { "id": "small-with-media", "label": "Small with Media", "height": 100 },
+  { "id": "destructive", "label": "Destructive", "height": 100 },
+  { "id": "rtl", "label": "RTL", "height": 160 }
+]

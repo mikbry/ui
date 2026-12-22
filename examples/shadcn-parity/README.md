@@ -1,5 +1,110 @@
 # shadcn/ui parity fixture (#277, #278, #353)
 
+## Component viewer (#1279)
+
+[Build the example](#build), then serve it from the repository root.
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory examples/shadcn-parity
+```
+
+Open [Button](http://127.0.0.1:8000/?component=button) or
+[dark, narrow Button](http://127.0.0.1:8000/?component=button&theme=dark&viewport=narrow).
+Choose a component in the sidebar with a click, or move with the arrow
+keys, Home or End and press Enter. The URL keeps the component, theme
+and viewport. The three previews share a scroll position. Narrow mode
+sets each pane to 320 CSS pixels.
+
+The sidebar lists the [shadcn/ui components](https://ui.shadcn.com/docs/components)
+alphabetically. The checked-in [catalogue](viewer-catalogue.json) keeps builds
+offline. Button Group appears in the Button page, including for bookmarks
+using `?component=button-group`. The native Components example keeps its grouped
+catalogue. The viewer maps Conversation bookmarks to Message.
+
+Run `node examples/shadcn-parity/generate-viewer-catalogue.mjs --check`
+to compare with the live index. Omit `--check` to refresh the snapshot.
+
+Button covers the [15 Base UI examples](https://ui.shadcn.com/docs/components/base/button)
+in documentation order. The middle pane uses [pinned Base Nova recipes](viewer-reference/README.md).
+Mik/ui uses one [shared Button example](src/viewer_button.rs) for DOM and WebGPU.
+Try More Options, the Label As submenu, and the RTL language picker.
+In WebGPU, the ellipsis opens a canvas-rendered command menu. Choose
+Label As with the arrow keys or pointer. Escape returns to the parent menu
+or closes the popup. The canvas draws Login and a browser anchor tracks its
+bounds for keyboard navigation and native link actions. Arabic and Hebrew
+labels use the opt-in single-line OpenType text layout.
+
+### Example coverage
+
+The [pinned example inventory](viewer-examples.json) records every embed in
+documentation order. The [viewer](viewer.mjs) lists pages with individual
+example rows in `documented`. Each uses one Rust component tree for DOM
+and WebGPU and a local React reference. Try
+[Accordion](http://127.0.0.1:8000/?component=accordion) for single and
+multiple selection, disabled triggers, borders, a card and RTL,
+[Alert Dialog](http://127.0.0.1:8000/?component=alert-dialog) for modal
+focus and dismissal, or [Breadcrumb](http://127.0.0.1:8000/?component=breadcrumb)
+for native links, dropdowns and separators. Other entries still have
+a single preview or a gap. The attachment preview uses the browser's
+accessible dialog host for the canvas trigger.
+
+Run `node examples/shadcn-parity/generate-viewer-examples.mjs --check`
+against the pinned source. A page needs the shared row descriptor,
+a real Rust function per example, and the matching vendored reference.
+`viewer.test.mjs` checks the reference names and their order. A source
+match establishes example coverage only. Browser tests separately check
+behavior, including keyboard handling and RTL.
+
+The [interaction runner](verify-documented.mjs) starts a separate Chrome session
+for each component test. Static comparison checks live in [verify-viewer.mjs](verify-viewer.mjs).
+Set `VIEWER_OUT` to retain screenshots and `coverage.json`. Its `missingExamples`
+records which pinned example names still need a separate comparison row.
+A passing load status means the renderer mounted successfully.
+
+The standalone pages without a `component` parameter keep the original
+new-york-v4 capture fixture and measurements.
+
+### Inspect the examples
+
+Choose **Code** beside an example row or in the header of a single preview. The dialog shows the exact Rust call and the local reference used
+by the browser, with repository paths, line ranges and a copy action.
+Expand the source sections to inspect shared helpers, size metrics,
+DOM styles, WebGPU rendering, layout and theme. A missing reference has no
+source pane content. The [source collector](build-viewer-sources.mjs)
+extracts these sections at build time. Rebuild after changing source files.
+
+The interactive viewer disables the old capture classes and never loads
+`mikui.css`. It uses Mik/ui’s production CSS and WebGPU renderer. The
+[viewer stylesheet](viewer-layout.css) enables layout utilities. Row heights,
+sample content, icon paths and spacing are example inputs. Both browser
+panes share theme tokens and Lato. For RTL, the browser resolves fallback
+fonts while WebGPU loads Amiri and Noto Sans Hebrew explicitly.
+
+Buttons request a size, including Default. In Mik/ui explicit sizes, icons
+and loading spinners select the sized Button appearance. Plain unsized
+controls keep the older appearance. The trailing Downloading spinner uses
+the public End position. The pinned TSX labels its trailing icon inline-start,
+so its horizontal padding can differ.
+
+Run the catalogue check and Chrome verification after building.
+
+```sh
+node --test examples/shadcn-parity/viewer.test.mjs
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
+# Requires a WebGPU adapter
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
+cargo test --locked -p shadcn-parity --features webgpu-canvas --lib viewer_
+```
+
+The Chrome run visits every selection, exercises menus and filtering,
+checks table data, and records Button in both themes and widths. The
+output directory also contains an open menu, Table and `coverage.json`.
+The GPU check records the open submenu, Login focus and both RTL languages.
+A pane marked `pass` mounted a preview. A `gap` identifies an unavailable preview and
+`unsupported` means the browser could not start WebGPU.
+
+## Capture fixture
+
 A runnable, side-by-side comparison of the production `mikui-web` DOM
 renderer against a pinned public shadcn/ui reference, starting with `Card`
 and `Button` (#278), then `Input` and `Scroll Area` (#353), and expanded
@@ -913,6 +1018,7 @@ cover.
 ```sh
 npm ci --prefix examples/web-showcase   # once, for the locked Tailwind 4 CLI
 npm ci --prefix examples/shadcn-parity/reference # locked real Checkbox runtime
+npm ci --prefix examples/shadcn-parity/viewer-reference # locked Base UI Button examples
 examples/shadcn-parity/build.sh
 ```
 
@@ -1931,14 +2037,14 @@ stay on the shared scalar: those are sub-pixel cosmetic nudges (at most
 them would mean changing `mikui-vector2d-wgpu`'s public API for no
 correctness gain.
 
-**Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
-`Image` primitive lane yet (#250). `#mikui-canvas`'s own `touch-action:
-none` (webgpu.html) blocks touch panning over the whole canvas now that
-it covers the whole page (#374 review round 5's wheel fix only covers
-mouse wheel input) — not evaluated here since #180 already defers
-real-device mobile acceptance criteria to a separate prerequisite; a
-narrower `touch-action: pan-y` is the likely fix if/when that's picked
-up. None of this affects the DOM or shadcn/ui panes.
+**Known gaps** include the missing `Backdrop` blur and `Image` primitive
+lane (#250). In `webgpu.html`, `#mikui-canvas` uses `touch-action: pinch-zoom`.
+The browser handles pinch zoom and the canvas handles one-finger input.
+Native one-finger page panning remains limited over the canvas. The wheel
+fix in #374 covers mouse wheel input. The [Navigation Menu browser test](verify-navigation-menu.mjs)
+checks two-finger zoom over both links and canvas gaps, and one-finger
+scrolling within a clipped menu. Real-device mobile testing remains
+separate (#180). The DOM and shadcn/ui panes use their own touch handling.
 
 ### Browser smoke test
 

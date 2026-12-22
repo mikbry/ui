@@ -1,0 +1,12 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 112},
+  {"id": "pattern", "label": "Pattern", "frame": "center", "height": 124},
+  {"id": "separator", "label": "Separator", "frame": "center", "height": 112},
+  {"id": "disabled", "label": "Disabled", "frame": "center", "height": 112},
+  {"id": "controlled", "label": "Controlled", "frame": "center", "height": 124},
+  {"id": "invalid", "label": "Invalid", "frame": "center", "height": 112},
+  {"id": "four-digits", "label": "Four Digits", "frame": "center", "height": 112},
+  {"id": "alphanumeric", "label": "Alphanumeric", "frame": "center", "height": 112},
+  {"id": "form", "label": "Form", "frame": "center", "height": 504},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 180}
+]

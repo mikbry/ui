@@ -1,3 +1,5 @@
+mod fields;
+pub use fields::{RadioFields, RadioItem};
 use std::rc::Rc;
 
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
@@ -396,3 +398,6 @@ mod tests {
         assert!(select_next(app.tree_mut(), id).is_none());
     }
 }
+
+#[cfg(test)]
+mod field_tests;

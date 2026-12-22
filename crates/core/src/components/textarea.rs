@@ -27,8 +27,10 @@ pub struct Textarea {
     value: String,
     placeholder: String,
     rows: u32,
+    autosize: bool,
     disabled: bool,
     html_id: Option<String>,
+    accessible_name: Option<String>,
     class: String,
 }
 
@@ -38,8 +40,10 @@ impl Textarea {
             value: value.into(),
             placeholder: String::new(),
             rows: 3,
+            autosize: false,
             disabled: false,
             html_id: None,
+            accessible_name: None,
             class: String::new(),
         }
     }
@@ -58,9 +62,22 @@ impl Textarea {
         self
     }
 
+    /// Grow with the text, starting at the recipe's minimum height.
+    /// An explicit height class takes precedence.
+    pub fn autosize(mut self, autosize: bool) -> Self {
+        self.autosize = autosize;
+        self
+    }
+
     /// Stable DOM id for the textarea.
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.html_id = Some(id.into());
+        self
+    }
+
+    /// Name the editor for assistive technology when it has no visible label.
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = Some(name.into());
         self
     }
 
@@ -111,7 +128,26 @@ impl LowerToTree for Textarea {
         if let Some(id) = self.html_id.take() {
             props["id"] = id.into();
         }
-        tree.push_custom(parent, "textarea", props, class)
+        let id = tree.push_custom(parent, "textarea", props, class)?;
+        if self.autosize {
+            tree.set_presentation(
+                id,
+                mikui_runtime::view_geometry::TextContentHeight {
+                    minimum: mikui_style::textarea::textarea().min_autosized_height,
+                },
+            );
+        }
+        if let Some(name) = self
+            .accessible_name
+            .take()
+            .filter(|name| !name.trim().is_empty())
+        {
+            tree.set_presentation(
+                id,
+                mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", name)]),
+            );
+        }
+        Ok(id)
     }
 }
 
@@ -202,6 +238,30 @@ mod tests {
         assert_eq!(props["disabled"], json!(false));
         assert_eq!(props["caret"], json!("hello\nworld".len()));
         assert_eq!(props["anchor"], json!(null));
+    }
+
+    #[test]
+    fn autosize_is_presentation_and_survives_editor_changes() {
+        use mikui_runtime::view_geometry::TextContentHeight;
+
+        let mut app = Mikui::new().child(Textarea::new("").autosize(true));
+        let id = app.tree().get(app.tree().root()).unwrap().children[0];
+        assert_eq!(
+            app.tree()
+                .presentation::<TextContentHeight>(id)
+                .unwrap()
+                .minimum,
+            64
+        );
+        assert!(edit(app.tree_mut(), id, |state| state.insert_newline()));
+        assert_eq!(
+            app.tree()
+                .presentation::<TextContentHeight>(id)
+                .unwrap()
+                .minimum,
+            64
+        );
+        assert!(props_of(app.tree(), id).get("autosize").is_none());
     }
 
     #[test]

@@ -9,6 +9,7 @@ repository.workspace = true
 description = "Shared color-token catalog (shadcn-sourced oklch spec data) for mikui's color-capable backends, refinement-based like Zed's ThemeColorsRefinement"
 
 [dependencies]
+serde = { workspace = true }
 # `Oklch` and its conversion live there (#1242); re-exported here.
 mikui-color = { path = "../color" }
 

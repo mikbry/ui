@@ -9,7 +9,13 @@
 
 use crate::render::{NativeCheckbox, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
+use mikui_core::components::{
+    view_input::{BlockText, EditorProjection, Passive, ViewInput},
+    ViewUpdate,
+};
+use mikui_runtime::view_geometry::{ContentInsets, ElementAttributes, ViewGeometry};
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, FieldSlot, NodeId, NodeKind};
+use mikui_style::element::{CornerRadius, LineClamp};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -101,18 +107,24 @@ fn check_native_control_ancestry(tree: &AppTree, target: NodeId) -> Result<(), D
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
         // Most Custom siblings can project into following Views. Checkboxes
         // and Toast viewports only manage their own elements.
-        if !matches!(
+        // An ordinary scroll viewport keeps one DOM child per tree child.
+        // Windowed collections recycle rows and own their bindings separately.
+        let stable_parent = matches!(
             &node.kind,
             NodeKind::Root
                 | NodeKind::View(mikui_runtime::ViewProps {
                     aspect_ratio: None,
                     ..
                 })
-        ) || node.children.iter().any(|child| {
-            matches!(tree.get(*child).map(|node| &node.kind),
+        ) || matches!(&node.kind, NodeKind::ScrollArea(_))
+            && tree.windowed_rows(id).is_none();
+        if !stable_parent
+            || node.children.iter().any(|child| {
+                matches!(tree.get(*child).map(|node| &node.kind),
                     Some(NodeKind::Custom { type_name, .. })
                         if type_name != "checkbox" && type_name != ToastViewport::TYPE_NAME)
-        }) {
+            })
+        {
             return Err(DomUpdateError::UnsupportedScope(id));
         }
         current = node.parent;
@@ -155,7 +167,12 @@ pub(crate) fn record_plain_text(
     id: NodeId,
     element: &Element,
 ) {
-    if tree.get(id).is_some_and(|node| node.children.is_empty()) && tree.rich_text(id).is_none() {
+    if tree.get(id).is_some_and(|node| node.children.is_empty())
+        && tree.rich_text(id).is_none()
+        && tree
+            .presentation::<mikui_style::element::PreformattedText>(id)
+            .is_none()
+    {
         DOM_TARGETS.with_borrow_mut(|targets| {
             if let Some(capture) = targets {
                 if Rc::ptr_eq(&capture.owner, owner) {
@@ -528,6 +545,7 @@ impl DomMount {
             })
             .ok_or_else(|| JsValue::from_str("Text update target is no longer mounted"))?;
         self.dom.check_surface(tree.root())?;
+        check_unprojected(&tree, id)?;
         check_plain_payload(element, &text.content, id)?;
         let changed = tree.set_text(id, content);
         if changed {
@@ -559,6 +577,7 @@ impl DomMount {
         if !node.children.is_empty() || tree.rich_text(id).is_some() {
             return Err(DomUpdateError::UnsupportedScope(id));
         }
+        check_unprojected(&tree, id)?;
         if crate::render::class_has_token(node.class.raw(), "hidden")
             != crate::render::class_has_token(class, "hidden")
         {
@@ -587,7 +606,8 @@ impl DomMount {
 
     /// Change the label and disabled state of a mounted leaf Button in place.
     ///
-    /// Supports the original native binding under ordinary Root/View ancestry.
+    /// Supports the original native binding under the Root, ordinary Views and
+    /// non-windowed ScrollAreas.
     /// Equal state still validates the binding and returns `false` without
     /// writing the DOM or advancing revisions. The Button keeps its variant,
     /// class, and action. Focus stays on an enabled Button across label changes.
@@ -607,6 +627,14 @@ impl DomMount {
         let NodeKind::Button(props) = &node.kind else {
             return Err(DomUpdateError::UnsupportedScope(id));
         };
+        if !node.children.is_empty()
+            || props
+                .details
+                .as_ref()
+                .is_some_and(|d| d.has_start() || d.has_end() || d.href.is_some())
+        {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
         let button = self.dom.check_button_binding(&tree, id, props)?;
         let label_changed = props.label != label;
         let disabled_changed = props.disabled != disabled;
@@ -664,11 +692,14 @@ impl DomMount {
     /// Retained updates and edit listeners share the native input operations
     /// captured at render, bypassing instance and later prototype overrides.
     /// Disabling releases native focus, and re-enabling keeps the original
-    /// editing listeners. Only ordinary Root/View ancestry is supported.
+    /// editing listeners. Ancestors may be the Root, ordinary Views and
+    /// non-windowed ScrollAreas.
     /// Attribute writes are verified before the tree commits.
     /// A rejected write restores identifiable focus when possible, including
     /// through the field's shadow ancestry and other accessible roots. If
     /// focus moves during recovery, the tree reflects the final native focus.
+    /// A projected editor must be edited through its own input, so it
+    /// rejects ordinary leaf writes before changing its native value.
     /// The browser owns active composition. Host value replacements and
     /// disabling may interrupt it.
     /// Release any `tree()` read guard before calling.
@@ -687,6 +718,7 @@ impl DomMount {
         let NodeKind::TextField(props) = &node.kind else {
             return Err(DomUpdateError::UnsupportedScope(id));
         };
+        check_unprojected(&tree, id)?;
         let (input, native) = self.dom.check_text_field_binding(&tree, id, props)?;
         let normalized;
         let value = if value.contains(['\r', '\n']) {
@@ -848,8 +880,9 @@ impl DomMount {
     /// Pass its complete Custom props object (e.g. cloned from `tree()`). Only
     /// boolean `checked`, `indeterminate` and `disabled` may differ. The HTML
     /// id, actions, extra props, class and shape retain their original contract.
-    /// This supports ordinary Root/View ancestry. Custom siblings other than
-    /// Checkbox and ToastViewport are treated as potential projections.
+    /// Ancestors may be the Root, ordinary Views and non-windowed ScrollAreas.
+    /// Custom siblings other than Checkbox and ToastViewport are treated as
+    /// potential projections.
     /// Original bindings validate even for equal state.
     ///
     /// An enclosing disabled Field or FieldSet keeps the input disabled.
@@ -960,8 +993,10 @@ impl DomMount {
     /// append with `None`. Uses the normal component lowering and DOM builder.
     ///
     /// The closed set is ordinary View, plain leaf Text (including Label),
-    /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. Other
-    /// shapes return `UnsupportedInsertion`. Parent/anchor generations, the
+    /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. Form
+    /// scopes and components with retained view projections belong to the
+    /// initial mount. Other shapes return `UnsupportedInsertion`.
+    /// Parent/anchor generations, the
     /// original mount surface and all live scope bindings validate first.
     /// No surviving element moves. Failed construction/attachment leaves the
     /// tree, keys, targets, registrations and listener ownership unchanged.
@@ -1368,6 +1403,14 @@ impl DomMount {
 
     fn preflight(&self, tree: &AppTree, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
         self.dom.check_surface(tree.root())?;
+        check_unprojected(tree, parent)?;
+        // Only structural edits to the wrapper itself can break its single-child contract.
+        if tree
+            .presentation::<mikui_runtime::view_geometry::FollowChildVisibility>(parent)
+            .is_some()
+        {
+            return Err(DomUpdateError::UnsupportedScope(parent));
+        }
         let targets = self.dom.targets.borrow();
         let node = tree
             .get(parent)
@@ -1507,7 +1550,10 @@ impl DomBindings {
             .nodes
             .get(&id)
             .and_then(|element| element.dyn_ref::<HtmlButtonElement>())
-            .filter(|button| button.type_() == "button" && button.disabled() == props.disabled)
+            .filter(|button| {
+                button.type_() == crate::render::button_type(tree, id)
+                    && button.disabled() == props.disabled
+            })
             .ok_or(DomUpdateError::StaleBinding(id))?;
         check_plain_payload(button, &props.label, id)?;
         self.check_native_control_path(tree, id)?;
@@ -1623,14 +1669,17 @@ impl DomBindings {
                     })
             );
             let controls_only = node.children.iter().all(|child| {
-                !matches!(
-                    tree.get(*child).map(|node| &node.kind),
-                    Some(NodeKind::Custom { type_name, .. })
-                        if !matches!(
-                            type_name.as_str(),
-                            "checkbox" | "radio_group" | "select" | "textarea"
-                        ) && type_name != ToastViewport::TYPE_NAME
-                )
+                // Lowered field controls each have one registered DOM root,
+                // even when a native control is inside a wrapper.
+                tree.field_slot(*child) == Some(FieldSlot::Control)
+                    || !matches!(
+                        tree.get(*child).map(|node| &node.kind),
+                        Some(NodeKind::Custom { type_name, .. })
+                            if !matches!(
+                                type_name.as_str(),
+                                "checkbox" | "radio_group" | "select" | "textarea"
+                            ) && type_name != ToastViewport::TYPE_NAME
+                    )
             });
             if !ordinary || !controls_only {
                 return Err(DomUpdateError::UnsupportedScope(current));
@@ -1782,7 +1831,7 @@ fn write_field_update(
         }
     }
     let control = field
-        .query_selector("[data-slot=field-control]")
+        .query_selector("[data-slot=field-control],[data-field-control]")
         .map_err(DomUpdateError::Dom)?;
     let label = field
         .query_selector("[data-slot=field-label]")
@@ -1864,7 +1913,28 @@ fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), Do
     Ok(())
 }
 
+// Projected editors and container links own their child text and its semantics.
+// Ordinary leaf and list writes cannot update either half independently.
+fn check_unprojected(tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
+    let mut current = Some(id);
+    while let Some(node) = current {
+        if tree.binding::<EditorProjection>(node).is_some()
+            || tree
+                .binding::<mikui_core::headless::button::PressAction>(node)
+                .is_some()
+            || tree
+                .binding::<mikui_core::headless::link::Link>(node)
+                .is_some()
+        {
+            return Err(DomUpdateError::UnsupportedScope(node));
+        }
+        current = tree.get(node).and_then(|n| n.parent);
+    }
+    Ok(())
+}
+
 fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
+    use mikui_core::headless::form::{self, Role};
     let mut pending = vec![(root, 1)];
     let mut count = 0;
     while let Some((id, depth)) = pending.pop() {
@@ -1876,7 +1946,24 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
             NodeKind::Button(_) | NodeKind::TextField(_) => node.children.is_empty(),
             _ => false,
         };
-        if !supported || count > 256 || depth > 32 {
+        if !supported
+            // A staged copy cannot transfer live overlay routes or their timers.
+            || mikui_core::components::overlay::parts(tree, id).is_some()
+            || tree.binding::<EditorProjection>(id).is_some()
+            || tree.binding::<ViewInput>(id).is_some()
+            || tree.binding::<ViewUpdate>(id).is_some()
+            || tree.binding::<mikui_core::components::view_input::DelayedTick>(id).is_some()
+            // These payloads retain a relationship that the new tree must bind.
+            || tree.presentation::<mikui_runtime::view_geometry::InlineEndContent>(id).is_some()
+            || tree.presentation::<mikui_runtime::view_geometry::OutOfFlow>(id).is_some()
+            || tree.binding::<mikui_core::headless::button::PressAction>(id).is_some()
+            || tree
+                .binding::<mikui_core::headless::link::Link>(id)
+                .is_some()
+            || matches!(form::role(tree, id), Some(Role::Scope(_)))
+            || count > 256
+            || depth > 32
+        {
             return Err(DomUpdateError::UnsupportedInsertion);
         }
         pending.extend(node.children.iter().map(|id| (*id, depth + 1)));
@@ -1896,6 +1983,8 @@ fn copy_insertion(
     parent: NodeId,
     mut automatic_field: Option<NodeId>,
 ) -> NodeId {
+    use mikui_core::headless::form::{self, Role};
+    use mikui_runtime::view_geometry::DisabledScope;
     let node = source.get(id).expect("validated insertion");
     let new_id = target.push_view_unchecked(parent, node.class.clone());
     // Local direction lives in the arena, not in the cloned node. Copy it
@@ -1927,8 +2016,17 @@ fn copy_insertion(
     }
     if let NodeKind::TextField(input) = &mut copied.kind {
         input.disabled |= target.inherits_disabled(new_id);
+        // The direct accessible name contains no element references. ARIA
+        // relations need their own owner-aware rebinding, like Field slots.
+        if let Some(name) = mikui_runtime::explicit_accessible_name(source, id) {
+            target.set_presentation(
+                new_id,
+                ElementAttributes(vec![("aria-label", name.to_owned())]),
+            );
+        }
     }
     if let NodeKind::Button(props) = &mut copied.kind {
+        props.disabled |= target.inherits_disabled(new_id);
         props.on_press = props.on_press.map(|id| {
             target.actions_mut().register_local_action(
                 source
@@ -1940,10 +2038,127 @@ fn copy_insertion(
         });
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
+    copy_insertion_presentation(source, id, target, new_id);
+    if matches!(&node.kind, NodeKind::View(_)) && source.presentation::<DisabledScope>(id).is_some()
+    {
+        target.set_presentation(new_id, DisabledScope);
+    }
+    if matches!(&node.kind, NodeKind::Button(_)) {
+        if form::role(source, id) == Some(Role::Submit) {
+            target.set_binding(new_id, Role::Submit);
+        }
+        mikui_core::components::element_command::rebind_button_command(source, id, target, new_id);
+    }
     for child in &node.children {
         copy_insertion(source, *child, target, new_id, automatic_field);
     }
     new_id
+}
+
+// These presentation values contain no node identities or handler state.
+// In particular, keep passive DOM structure without importing an ARIA
+// relationship or focus behavior from the temporary owner.
+fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTree, new_id: NodeId) {
+    fn copy<T: Clone + PartialEq + 'static>(
+        source: &AppTree,
+        id: NodeId,
+        target: &mut AppTree,
+        new_id: NodeId,
+    ) {
+        if let Some(value) = source.presentation::<T>(id) {
+            target.set_presentation(new_id, value.clone());
+        }
+    }
+
+    use mikui_runtime::view_geometry::{
+        AlignStart, CenterInline, CornerAdornment, EdgeOverlay, EqualActions, FitContent,
+        FollowChildVisibility, Frameless, InlineLimit, InlinePadding, LayeredBox, ResponsiveRow,
+        ReverseRow, Square, TextContentHeight,
+    };
+    use mikui_style::element::{
+        DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill, HoverForeground,
+        InlineRadii, IntrinsicWidth, Outline, PaintMotion, Paragraph, PreformattedText,
+        SectionSpacing, Shimmer, Surface, Underline,
+    };
+    copy::<FollowChildVisibility>(source, id, target, new_id);
+    copy::<ViewGeometry>(source, id, target, new_id);
+    copy::<ContentInsets>(source, id, target, new_id);
+    copy::<FitContent>(source, id, target, new_id);
+    copy::<InlinePadding>(source, id, target, new_id);
+    copy::<ReverseRow>(source, id, target, new_id);
+    copy::<CenterInline>(source, id, target, new_id);
+    copy::<EdgeOverlay>(source, id, target, new_id);
+    copy::<AlignStart>(source, id, target, new_id);
+    copy::<EqualActions>(source, id, target, new_id);
+    copy::<LayeredBox>(source, id, target, new_id);
+    copy::<InlineLimit>(source, id, target, new_id);
+    copy::<CornerAdornment>(source, id, target, new_id);
+    copy::<Square>(source, id, target, new_id);
+    copy::<Frameless>(source, id, target, new_id);
+    copy::<ResponsiveRow>(source, id, target, new_id);
+    copy::<TextContentHeight>(source, id, target, new_id);
+    copy::<CornerRadius>(source, id, target, new_id);
+    copy::<DashedBorder>(source, id, target, new_id);
+    copy::<InlineRadii>(source, id, target, new_id);
+    copy::<Surface>(source, id, target, new_id);
+    copy::<Foreground>(source, id, target, new_id);
+    copy::<Outline>(source, id, target, new_id);
+    copy::<IntrinsicWidth>(source, id, target, new_id);
+    copy::<FallbackWidth>(source, id, target, new_id);
+    copy::<LineClamp>(source, id, target, new_id);
+    copy::<Paragraph>(source, id, target, new_id);
+    copy::<PreformattedText>(source, id, target, new_id);
+    copy::<Underline>(source, id, target, new_id);
+    copy::<PaintMotion>(source, id, target, new_id);
+    copy::<Shimmer>(source, id, target, new_id);
+    copy::<HoverForeground>(source, id, target, new_id);
+    copy::<HoverFill>(source, id, target, new_id);
+    copy::<ExpandedFill>(source, id, target, new_id);
+    copy::<mikui_style::element::SectionInset>(source, id, target, new_id);
+    copy::<SectionSpacing>(source, id, target, new_id);
+    copy::<mikui_style::avatar::GroupRecipe>(source, id, target, new_id);
+    copy::<mikui_style::accordion::AccordionRecipe>(source, id, target, new_id);
+    copy::<mikui_core::components::view::Structure>(source, id, target, new_id);
+    copy::<mikui_core::components::view_input::PointerTransparent>(source, id, target, new_id);
+    copy::<mikui_core::components::view_input::PreservePointerFocus>(source, id, target, new_id);
+    copy::<mikui_core::components::view_input::InlineElement>(source, id, target, new_id);
+    copy::<BlockText>(source, id, target, new_id);
+    let semantics = source
+        .presentation::<mikui_runtime::AccessSemantics>(id)
+        .filter(|semantics| !semantics.focusable && semantics.actions.is_empty());
+    if let Some(semantics) = semantics {
+        target.set_presentation(new_id, semantics.clone());
+    }
+    if source.presentation::<Passive>(id).is_some() {
+        target.set_presentation(new_id, Passive);
+        if let Some(attributes) = source.presentation::<ElementAttributes>(id) {
+            // Passive elements bypass generated ARIA, so keep authored roles
+            // that agree with the transferable semantics.
+            let semantic_role = semantics
+                .and_then(|semantics| mikui_a11y::aria_attributes_for_semantics(semantics).role);
+            let attributes = attributes
+                .0
+                .iter()
+                .filter(|(name, value)| match *name {
+                    "data-slot" | "data-size" | "data-variant" | "aria-label" | "aria-hidden" => {
+                        true
+                    }
+                    "role" => {
+                        semantic_role == Some(value.as_str())
+                            || matches!(
+                                value.as_str(),
+                                "list" | "listitem" | "separator" | "presentation" | "img"
+                            )
+                    }
+                    "aria-disabled" | "aria-valuemin" | "aria-valuemax" | "aria-valuenow"
+                    | "aria-valuetext" => semantic_role.is_some(),
+                    _ => false,
+                })
+                .cloned()
+                .collect();
+            target.set_presentation(new_id, ElementAttributes(attributes));
+        }
+    }
 }
 
 // A plain payload has either no child (empty content) or one Text node.
@@ -2160,5 +2375,166 @@ impl SelectionEndpoints {
                 .map_err(DomUpdateError::Dom)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod insertion_presentation_tests {
+    use super::*;
+    use mikui_runtime::{
+        view_geometry::{FitContent, InlineEndContent, InlinePadding, ReverseRow},
+        TextVariant,
+    };
+    use mikui_style::element::{
+        DashedBorder, ExpandedFill, FallbackWidth, HoverFill, IntrinsicWidth, Outline, Paint,
+        PreformattedText, TextRow, TextRun,
+    };
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn insertion_matches_initial_render_with_preformatted_text_and_element_styles() {
+        let mut source = AppTree::new();
+        let view = source.push_view(source.root(), "flex").unwrap();
+        let text = source
+            .push_text(view, "a  b", TextVariant::Body, "")
+            .unwrap();
+        source.set_presentation(view, ViewGeometry::default());
+        source.set_presentation(
+            view,
+            FitContent {
+                max_percent: 75,
+                inline_end: true,
+            },
+        );
+        source.set_presentation(view, InlinePadding { start: 5, end: 9 });
+        source.set_presentation(view, ReverseRow);
+        source.set_presentation(
+            view,
+            DashedBorder {
+                color: Paint::Primary,
+                width: 1.,
+                radius: 5.,
+            },
+        );
+        source.set_presentation(view, HoverFill(Paint::Muted));
+        source.set_presentation(view, ExpandedFill(Paint::Primary));
+        source.set_presentation(
+            view,
+            Outline {
+                color: Paint::Primary,
+                width: 2.,
+            },
+        );
+        source.set_presentation(view, IntrinsicWidth(123));
+        source.set_presentation(view, FallbackWidth(150));
+        source.set_presentation(
+            text,
+            PreformattedText {
+                rows: vec![TextRow {
+                    runs: vec![TextRun {
+                        text: "a  b".into(),
+                        color: Paint::Primary,
+                    }],
+                    gutter: vec![],
+                    fill: None,
+                    label: None,
+                }],
+                row_part: Some("example-line"),
+                font_size: 14.,
+                line_height: 20.,
+                cell: 8.,
+                padding: 5.,
+                padding_top: 3.,
+                padding_bottom: 7.,
+                gutter: 0.,
+                wrap: false,
+                max_height: Some(40.),
+                vertical_scroll: true,
+            },
+        );
+        check_insertion(&source, view).unwrap();
+        let source = Rc::new(RefCell::new(source));
+        let mut target = AppTree::new();
+        let parent = target.root();
+        target.push_view(parent, "").unwrap();
+        let inserted = copy_insertion(&source.borrow(), view, &mut target, parent, None);
+        assert_ne!(inserted, view);
+        assert_eq!(
+            target.presentation::<FallbackWidth>(inserted),
+            Some(&FallbackWidth(150))
+        );
+        assert_eq!(
+            target.presentation::<HoverFill>(inserted),
+            Some(&HoverFill(Paint::Muted))
+        );
+        assert_eq!(
+            target.presentation::<ExpandedFill>(inserted),
+            Some(&ExpandedFill(Paint::Primary))
+        );
+        assert!(target.presentation::<DashedBorder>(inserted).is_some());
+        // The copy checks run under Node too. Compare actual elements in Chrome.
+        if web_sys::window().is_none() {
+            return;
+        }
+        let target = Rc::new(RefCell::new(target));
+        let document = crate::utils::document();
+        let baseline =
+            crate::render::render_ordinary_child(&source.borrow(), view, &document, &source)
+                .unwrap();
+        let copy =
+            crate::render::render_ordinary_child(&target.borrow(), inserted, &document, &target)
+                .unwrap();
+        assert_eq!(copy.get_attribute("style"), baseline.get_attribute("style"));
+        let style = copy.unchecked_ref::<web_sys::HtmlElement>().style();
+        assert_eq!(
+            style.get_property_value("flex-direction").unwrap(),
+            "row-reverse"
+        );
+        assert_eq!(
+            style.get_property_value("padding-inline").unwrap(),
+            "5px 9px"
+        );
+        let baseline = baseline.first_element_child().unwrap();
+        let block = copy.first_element_child().unwrap();
+        assert_eq!(block.tag_name(), "PRE");
+        assert_ne!(block.id(), baseline.id());
+        assert_eq!(
+            block.get_attribute("style"),
+            baseline.get_attribute("style")
+        );
+        assert_eq!(
+            block
+                .query_selector("[data-slot=example-line]")
+                .unwrap()
+                .unwrap()
+                .text_content()
+                .as_deref(),
+            Some("a  b")
+        );
+        crate::render::dispose_windowed_collections(&copy);
+        crate::render::dispose_windowed_collections(&baseline.parent_element().unwrap());
+    }
+
+    #[wasm_bindgen_test]
+    fn insertion_rejects_an_inline_adornment_with_a_source_node_identity() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "").unwrap();
+        let child = tree
+            .push_text(view, "Adornment", TextVariant::Body, "")
+            .unwrap();
+        tree.set_presentation(
+            view,
+            InlineEndContent {
+                child,
+                gap: 1,
+                padding: 0,
+                border: 0,
+                padding_reduction: 0,
+            },
+        );
+        assert!(matches!(
+            check_insertion(&tree, view),
+            Err(DomUpdateError::UnsupportedInsertion)
+        ));
     }
 }

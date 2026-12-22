@@ -565,7 +565,7 @@ impl KeyboardInteractable for TextEditState {
 /// breaks arriving via paste, typed input, or IME commit/preedit are
 /// flattened onto one line rather than silently producing a caret model the
 /// renderer can't place.
-fn strip_line_breaks(s: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn strip_line_breaks(s: &str) -> std::borrow::Cow<'_, str> {
     if s.contains(['\r', '\n']) {
         std::borrow::Cow::Owned(s.chars().filter(|c| *c != '\r' && *c != '\n').collect())
     } else {

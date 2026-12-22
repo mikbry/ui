@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-component="button">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>shadcn/ui Base Nova reference</title>
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="./dist/reference.css">
+    <script>
+      const theme = new URLSearchParams(location.search).get("theme")
+      document.documentElement.classList.toggle("dark", theme === "dark")
+      document.documentElement.style.colorScheme = theme === "dark" ? "dark" : "light"
+    </script>
+    <script type="module" src="./dist/reference.js"></script>
+  </head>
+  <body>
+    <main data-viewer-content>
+      <p>Build the reference with <code>npm ci &amp;&amp; npm run build</code> in <code>viewer-reference</code>.</p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 120},
+  {"id": "checkbox", "label": "Checkbox", "frame": "center", "height": 120},
+  {"id": "radio", "label": "Radio", "frame": "center", "height": 120},
+  {"id": "submenu", "label": "Submenu", "frame": "center", "height": 120},
+  {"id": "icons", "label": "With Icons", "frame": "center", "height": 120},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 156}
+]

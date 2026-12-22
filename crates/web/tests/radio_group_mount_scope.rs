@@ -133,3 +133,72 @@ fn two_mounts_with_colliding_group_names_select_independently() {
         "clicking B's first option must select it in B's own tree"
     );
 }
+
+#[wasm_bindgen_test]
+fn radio_fields_deliver_reentrant_changes_in_order_and_protect_focus() {
+    use mikui_core::components::{RadioItem, View};
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let owner = Rc::new(RefCell::new(
+        None::<std::rc::Weak<RefCell<mikui_runtime::AppTree>>>,
+    ));
+    let probe = owner.clone();
+    let group = RadioGroup::fields("Choices")
+        .default_value("a")
+        .item(RadioItem::new("a", "A"))
+        .item(RadioItem::new("b", "B"))
+        .item(RadioItem::new("c", "C"))
+        .on_change(move |value| {
+            let tree = probe.borrow().as_ref().unwrap().upgrade().unwrap();
+            assert!(tree.try_borrow().is_ok());
+            log.borrow_mut().push(value.to_owned());
+        });
+    let disabled = RadioGroup::fields("Unavailable")
+        .disabled(true)
+        .item(RadioItem::new("d", "D"));
+    let core = CoreMikui::new().child(View::new().child(group).child(disabled));
+    let (tree, _) = core.into_parts();
+    let tree = Rc::new(RefCell::new(tree));
+    owner.replace(Some(Rc::downgrade(&tree)));
+    let doc = document();
+    let wrapper = render_tree(
+        &tree.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &tree,
+    )
+    .unwrap();
+    doc.body().unwrap().append_child(&wrapper).unwrap();
+    let choice = |value: &str| {
+        wrapper
+            .query_selector(&format!("[data-value='{value}']"))
+            .unwrap()
+            .unwrap()
+            .dyn_into::<web_sys::HtmlElement>()
+            .unwrap()
+    };
+    let a = choice("a");
+    let b = choice("b");
+    let c = choice("c");
+    let d = choice("d");
+    a.focus().unwrap();
+    let nested = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || c.click());
+    b.add_event_listener_with_callback("focus", nested.as_ref().unchecked_ref())
+        .unwrap();
+    b.click();
+    assert_eq!(&*changes.borrow(), &["b", "c"]);
+    assert_eq!(
+        choice("c").get_attribute("aria-checked").as_deref(),
+        Some("true")
+    );
+    let init = web_sys::MouseEventInit::new();
+    init.set_cancelable(true);
+    init.set_bubbles(true);
+    let press = web_sys::MouseEvent::new_with_mouse_event_init_dict("mousedown", &init).unwrap();
+    assert!(!d.dispatch_event(&press).unwrap());
+    assert!(!d.has_attribute("tabindex"));
+    b.remove_event_listener_with_callback("focus", nested.as_ref().unchecked_ref())
+        .unwrap();
+    wrapper.remove();
+}

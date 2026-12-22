@@ -66,6 +66,8 @@ mod tests {
             data,
             selected: 2,
             nonpositive_bar_color: None,
+            active_series: 0,
+            display: None,
         };
         for width in [0, 1, 2, 6, 9, 16, 24, 40, usize::MAX] {
             let text = series_row(&chart, 0, width);

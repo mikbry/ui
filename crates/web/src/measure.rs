@@ -176,6 +176,19 @@ impl LeafMeasure for WebMeasure {
                     .sum::<f32>();
                 Measured::new(width, if width > 0.0 { 20.0 * scale } else { 0.0 })
             }
+            "badge" if props["nova"] == true => {
+                let label = props["label"].as_str().unwrap_or("badge");
+                let details = serde_json::from_value::<mikui_runtime::ButtonDetails>(
+                    props["details"].clone(),
+                )
+                .unwrap_or_default();
+                let scale = self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX;
+                let adornments = usize::from(details.has_start()) + usize::from(details.has_end());
+                Measured::new(
+                    (estimate_width_px(label, 12.0) + 18.0 + 14.0 * adornments as f32) * scale,
+                    20.0 * scale,
+                )
+            }
             // Mirrors `render_badge`'s `<span>` + `label` text.
             "badge" => {
                 let label = props

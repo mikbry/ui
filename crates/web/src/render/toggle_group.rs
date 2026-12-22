@@ -88,6 +88,7 @@ pub(super) fn render(
             button.set_attribute("data-slot", "toggle-group-item")?;
             button.set_attribute("data-spacing", "0")?;
             parent.append_child(&button)?;
+            super::overlay::record(owner, id, button.as_ref());
         } else {
             button.set_attribute("data-slot", "toggle")?;
             root = Some(button.clone().into());
@@ -104,6 +105,27 @@ pub(super) fn render(
             Closure::wrap(Box::new(move |_: web_sys::Event| {
                 let action = toggle_group::activate(&mut owner.borrow_mut(), id);
                 let _ = sync(&owner.borrow(), &buttons, group);
+                if let Some((card, spacing)) = group.and_then(|group| {
+                    mikui_core::components::card::spacing_choice(&owner.borrow(), group)
+                }) {
+                    if let Some(picker) = buttons
+                        .first()
+                        .and_then(|(_, weak)| weak.deref())
+                        .and_then(|button| button.closest(".card-spacing-picker").ok().flatten())
+                    {
+                        let selector =
+                            format!("[data-card-node='{}-{}']", card.index(), card.generation());
+                        if let Ok(Some(card)) = picker.query_selector(&selector) {
+                            if let Some(card) = card.dyn_ref::<web_sys::HtmlElement>() {
+                                let _ = card.style().set_property(
+                                    "--mikui-card-spacing",
+                                    &format!("{}px", u16::from(spacing) * 4),
+                                );
+                            }
+                        }
+                    }
+                }
+
                 if let Some(Some(action)) = action {
                     fire_action(&owner, action.index(), action.generation());
                 }

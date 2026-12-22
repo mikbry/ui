@@ -1,0 +1,14 @@
+[
+  { "id": "demo", "label": "Preview", "height": 116 },
+  { "id": "basic", "label": "Basic", "height": 116 },
+  { "id": "multiple", "label": "Multiple", "height": 116 },
+  { "id": "clear", "label": "Clear Button", "height": 116 },
+  { "id": "groups", "label": "Groups", "height": 116 },
+  { "id": "custom", "label": "Custom Items", "height": 116 },
+  { "id": "invalid", "label": "Invalid", "height": 116 },
+  { "id": "disabled", "label": "Disabled", "height": 116 },
+  { "id": "auto-highlight", "label": "Auto Highlight", "height": 116 },
+  { "id": "popup", "label": "Popup", "height": 116 },
+  { "id": "input-group", "label": "Input Group", "height": 116 },
+  { "id": "rtl", "label": "RTL", "height": 208 }
+]

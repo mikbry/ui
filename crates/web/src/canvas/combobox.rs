@@ -1,0 +1,985 @@
+//! The browser Canvas projection of the retained Combobox editor and popup.
+use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
+use mikui_core::{
+    geometry as geo,
+    overlay::{place_anchored, Anchor, Side},
+};
+use mikui_graphics::types::{
+    rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
+};
+use mikui_graphics::walker::RoundedClipChain;
+use mikui_graphics::{HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
+use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Option(usize),
+    Remove(usize),
+    Toggle,
+    Backdrop,
+}
+
+#[derive(Clone)]
+struct Control {
+    editor: NodeId,
+    target: Target,
+    rect: Rect,
+    rounded_clip: Option<RoundedClipChain>,
+}
+
+impl Control {
+    fn contains(&self, point: Point) -> bool {
+        mikui_graphics::rect_contains(self.rect, point)
+            && self.rounded_clip.as_ref().is_none_or(|clips| {
+                clips
+                    .iter()
+                    .all(|&(clip, radii)| rect_contains_rounded(clip, radii, point))
+            })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Comboboxes {
+    projected: Option<(NodeId, String)>,
+    controls: Vec<Control>,
+    popup: Option<(NodeId, Rect)>,
+    press: Option<(i32, NodeId, Target)>,
+    scroll_index: usize,
+    reveal: bool,
+}
+
+pub(super) struct Paint<'a> {
+    pub scene: &'a mut Scene,
+    pub theme: &'a WgpuTheme,
+    pub system: &'a dyn mikui_text::TextSystem,
+    pub font: mikui_text::FontId,
+    pub caret: Option<(NodeId, usize)>,
+}
+
+impl Paint<'_> {
+    fn text_width(&self, content: &str, size: f32) -> f32 {
+        let spec = mikui_text::LayoutSpec {
+            font_id: self.font,
+            font_size_px: size,
+            ..Default::default()
+        };
+        self.system
+            .layout(content, &spec, None)
+            .iter()
+            .flat_map(|run| {
+                run.glyphs
+                    .iter()
+                    .map(|glyph| run.origin_x_px + glyph.x_px + glyph.x_advance_px)
+            })
+            .fold(0.0, f32::max)
+    }
+
+    fn query(&mut self, editor: NodeId, bounds: Rect, value: &str, placeholder: &str, rtl: bool) {
+        let theme = self.theme;
+        let color = if value.is_empty() {
+            theme.tokens.muted_foreground
+        } else {
+            theme.tokens.body_foreground
+        };
+        let text = if value.is_empty() { placeholder } else { value };
+        self.scene.push_clip(bounds);
+        label(self.scene, theme, bounds, text, color, 14.0, rtl);
+        if let Some((_, position)) = self.caret.filter(|(focus, _)| *focus == editor) {
+            if let Some(prefix) = value.get(..position.min(value.len())) {
+                let offset = self
+                    .text_width(prefix, 14.0)
+                    .min((bounds.size.width - 1.0).max(0.0));
+                let x = if rtl {
+                    bounds.width_end() - 1.0 - offset
+                } else {
+                    bounds.origin.x + offset
+                };
+                box_fill(
+                    self.scene,
+                    rect(
+                        x,
+                        bounds.origin.y + 3.0,
+                        1.0,
+                        (bounds.size.height - 6.0).max(0.0),
+                    ),
+                    theme.tokens.body_foreground,
+                    0.0,
+                    None,
+                );
+            }
+        }
+        self.scene.pop_clip();
+    }
+}
+
+fn editor_parent(tree: &AppTree, editor: NodeId) -> Option<(NodeId, &serde_json::Value)> {
+    let node = tree.get(editor)?;
+    if !matches!(node.kind, NodeKind::TextField(_)) {
+        return None;
+    }
+    let parent = tree.get(node.parent?)?;
+    let NodeKind::Custom { type_name, props } = &parent.kind else {
+        return None;
+    };
+    (type_name == TYPE_NAME).then_some((parent.id, props))
+}
+
+pub(super) fn is_editor(tree: &AppTree, editor: NodeId) -> bool {
+    editor_parent(tree, editor).is_some()
+}
+
+fn owner(tree: &AppTree, editor: NodeId) -> Option<(NodeId, Snapshot)> {
+    let (parent, props) = editor_parent(tree, editor)?;
+    Some((parent, Snapshot::from_props(props)?))
+}
+
+fn project(tree: &mut AppTree, editor: NodeId, state: &Snapshot, select: bool) {
+    let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
+        return;
+    };
+    let value = state.display();
+    let (caret, anchor) = if select {
+        (value.len(), Some(0))
+    } else if field.value == value {
+        (field.caret, field.anchor)
+    } else {
+        (value.len(), None)
+    };
+    tree.set_text_field_state(
+        editor,
+        value,
+        caret,
+        anchor,
+        &state.placeholder,
+        state.disabled,
+    );
+    tree.set_text_field_invalid(editor, state.appearance.invalid);
+}
+
+impl Comboboxes {
+    pub(super) fn prepare(&mut self, tree: &mut AppTree, focused: Option<NodeId>) {
+        let combos: Vec<_> = tree
+            .nodes()
+            .filter_map(|node| {
+                let NodeKind::Custom { type_name, props } = &node.kind else {
+                    return None;
+                };
+                if type_name != TYPE_NAME {
+                    return None;
+                }
+                Some((node.id, Snapshot::from_props(props)?))
+            })
+            .collect();
+        let prior = self.projected.take();
+        for (id, mut state) in combos {
+            let editor = match tree.get(id).map(|node| node.children.as_slice()) {
+                Some([editor]) => *editor,
+                Some([]) => tree
+                    .push_text_field(id, "", "", "w-full h-8", false, false, None)
+                    .expect("combobox editor"),
+                _ => continue,
+            };
+            let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
+                continue;
+            };
+            let previous = prior.as_ref().filter(|(node, _)| *node == editor);
+            let current = focused == Some(editor) && !state.disabled;
+            if current && previous.is_some_and(|(_, projected)| projected != &field.value) {
+                let value = field.value.clone();
+                if let Some((filtered, _)) =
+                    combobox::interact(tree, id, Interaction::Filter(&value))
+                {
+                    state = filtered;
+                    self.reveal = true;
+                }
+            } else if !current && state.model.is_open() {
+                if let Some((closed, _)) = combobox::interact(tree, id, Interaction::Dismiss) {
+                    state = closed;
+                }
+            }
+            project(
+                tree,
+                editor,
+                &state,
+                current && previous.is_none() && !state.model.is_open(),
+            );
+            if current {
+                self.projected = Some((editor, state.display().to_owned()));
+            }
+        }
+    }
+
+    fn act(&mut self, tree: &mut AppTree, editor: NodeId, interaction: Interaction<'_>) -> bool {
+        let Some((id, _)) = owner(tree, editor) else {
+            return false;
+        };
+        let Some((state, action)) = combobox::interact(tree, id, interaction) else {
+            return false;
+        };
+        project(tree, editor, &state, !state.model.is_open());
+        self.projected = Some((editor, state.display().to_owned()));
+        self.reveal = true;
+        if let Some(action) = action {
+            tree.fire_action(action);
+        }
+        true
+    }
+
+    pub(super) fn open(&mut self, tree: &mut AppTree, editor: NodeId) -> bool {
+        self.act(tree, editor, Interaction::Open)
+    }
+
+    pub(super) fn key(&mut self, tree: &mut AppTree, editor: NodeId, key: &str) -> bool {
+        let Some((_, state)) = owner(tree, editor) else {
+            return false;
+        };
+        let interaction = match key {
+            "ArrowDown" => Interaction::Next,
+            "ArrowUp" => Interaction::Previous,
+            "Enter" if state.model.is_open() => Interaction::Confirm,
+            "Enter" if state.appearance.popup => Interaction::Open,
+            "Escape" if state.model.is_open() => Interaction::Dismiss,
+            "Backspace" if state.appearance.multiple && state.display().is_empty() => {
+                let Some(&last) = state.values.last() else {
+                    return false;
+                };
+                Interaction::Remove(last)
+            }
+            _ => return false,
+        };
+        self.act(tree, editor, interaction)
+    }
+
+    fn control_at(&self, point: Point) -> Option<Control> {
+        let popup = self
+            .popup
+            .filter(|(_, rect)| mikui_graphics::rect_contains(*rect, point));
+        self.controls
+            .iter()
+            .rev()
+            .find(|control| {
+                control.contains(point)
+                    && popup.is_none_or(|(editor, _)| {
+                        editor == control.editor && matches!(control.target, Target::Option(_))
+                    })
+            })
+            .cloned()
+            .or_else(|| {
+                popup.map(|(editor, rect)| Control {
+                    editor,
+                    rect,
+                    target: Target::Backdrop,
+                    rounded_clip: None,
+                })
+            })
+    }
+
+    pub(super) fn press(&mut self, cursor: Point, pointer: i32) -> bool {
+        if self.press.is_some() {
+            return true;
+        }
+        let Some(control) = self.control_at(cursor) else {
+            return false;
+        };
+        self.press = Some((pointer, control.editor, control.target));
+        true
+    }
+
+    pub(super) fn release(
+        &mut self,
+        tree: &mut AppTree,
+        cursor: Point,
+        pointer: i32,
+    ) -> Option<Option<NodeId>> {
+        let (pressed_pointer, editor, target) = self.press?;
+        if pressed_pointer != pointer {
+            return Some(None);
+        }
+        self.press = None;
+        let current = self
+            .control_at(cursor)
+            .is_some_and(|control| control.target == target && control.editor == editor);
+        if !current {
+            return Some(None);
+        }
+        let Some((_, state)) = owner(tree, editor) else {
+            return Some(None);
+        };
+        let interaction = match target {
+            Target::Option(index) => Interaction::Choose(index),
+            Target::Remove(index) => Interaction::Remove(index),
+            Target::Toggle if state.appearance.clearable && state.model.value().is_some() => {
+                Interaction::Clear
+            }
+            Target::Toggle if state.model.is_open() => Interaction::Dismiss,
+            Target::Toggle => Interaction::Open,
+            Target::Backdrop => return Some(None),
+        };
+        self.act(tree, editor, interaction);
+        Some(Some(editor))
+    }
+
+    pub(super) fn cancel(&mut self, pointer: i32) {
+        if self.press.is_some_and(|(active, _, _)| active == pointer) {
+            self.press = None;
+        }
+    }
+
+    pub(super) fn wheel(&mut self, cursor: Point, delta: f32) -> bool {
+        if !self
+            .popup
+            .is_some_and(|(_, rect)| mikui_graphics::rect_contains(rect, cursor))
+        {
+            return false;
+        }
+        let rows = (delta.abs() / 30.0).ceil().max(1.0) as usize;
+        self.scroll_index = if delta > 0.0 {
+            self.scroll_index.saturating_add(rows)
+        } else {
+            self.scroll_index.saturating_sub(rows)
+        };
+        true
+    }
+
+    pub(super) fn paint(
+        &mut self,
+        tree: &AppTree,
+        hits: &[&HitTestEntry],
+        focus: Option<NodeId>,
+        paint: &mut Paint<'_>,
+        viewport: Rect,
+        unobscured: impl Fn(NodeId, Rect) -> bool,
+    ) {
+        self.controls.clear();
+        self.popup = None;
+        let mut popup = None;
+        for &hit in hits {
+            let Some((_, state)) = owner(tree, hit.node) else {
+                continue;
+            };
+            let clip = editor_clip(hit);
+            if !nonempty(clip) || !unobscured(hit.node, clip) {
+                continue;
+            }
+            let rtl = tree.direction(hit.node) == Direction::Rtl;
+            if state.appearance.nova {
+                paint.scene.push_clip(clip);
+                let rounded = hit.rounded_clip.as_deref().map_or(&[][..], Vec::as_slice);
+                for &(rect, radii) in rounded {
+                    paint.scene.push_clip_rounded(rect, radii);
+                }
+                self.paint_controls(paint, hit, &state, rtl, focus == Some(hit.node));
+                for _ in 0..=rounded.len() {
+                    paint.scene.pop_clip();
+                }
+            }
+            let anchor = clip.intersect(viewport);
+            if focus == Some(hit.node) && state.model.is_open() && nonempty(anchor) {
+                popup = Some((
+                    NodeLayout {
+                        node: hit.node,
+                        rect: anchor,
+                    },
+                    state,
+                    rtl,
+                ));
+            }
+        }
+        if let Some((anchor, state, rtl)) = popup {
+            self.paint_popup(paint, anchor, &state, rtl, viewport, unobscured);
+        }
+    }
+
+    pub(super) fn debug(&self, tree: &AppTree, layouts: &[NodeLayout]) -> String {
+        let rects = |rect: Rect| serde_json::json!({"x": rect.origin.x,"y":rect.origin.y,"width":rect.size.width,"height":rect.size.height});
+        let data: Vec<_> = layouts.iter().filter_map(|layout| {
+            let (_, state) = owner(tree, layout.node)?;
+            let rows: Vec<_> = self.controls.iter().filter_map(|control| {
+                if control.editor != layout.node { return None; }
+                let Target::Option(index) = control.target else { return None; };
+                Some(serde_json::json!({"title":state.model.items()[index].label(),"bounds":rects(control.rect),
+                    "group":state.group(index),"description":state.description(index)}))
+            }).collect();
+            Some(serde_json::json!({"bounds":rects(layout.rect),"rows":rows,"open":state.model.is_open(),
+                "input":state.display(),"query":state.model.query(),"values":state.values,
+                "active":state.model.selected_index(),"value":state.model.value(),"disabled":state.disabled,
+                "rtl":tree.direction(layout.node)==Direction::Rtl,
+                "selectedTitle":state.model.value().map(|index|state.model.items()[index].label())}))
+        }).collect();
+        serde_json::to_string(&data).unwrap_or_default()
+    }
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect::new(Point::new(x, y), Size::new(width, height))
+}
+
+fn nonempty(rect: Rect) -> bool {
+    rect.size.width > 0.0 && rect.size.height > 0.0
+}
+
+fn editor_clip(hit: &HitTestEntry) -> Rect {
+    hit.rect.intersect(hit.clip_rect.unwrap_or(hit.rect))
+}
+
+fn box_fill(scene: &mut Scene, bounds: Rect, fill: Color, radius: f32, stroke: Option<Color>) {
+    scene.quad(Quad {
+        rect: bounds,
+        fill,
+        corner_radii: CornerRadii::all(radius),
+        stroke: stroke.map(|color| Stroke { color, width: 1.0 }),
+    });
+}
+
+fn label(
+    scene: &mut Scene,
+    theme: &WgpuTheme,
+    bounds: Rect,
+    content: &str,
+    color: Color,
+    font_size_px: f32,
+    rtl: bool,
+) {
+    scene.text(Text {
+        rect: bounds,
+        content: content.to_owned(),
+        style: mikui_graphics::types::TextStyle {
+            font_size_px,
+            line_height_px: bounds.size.height,
+            align: if rtl {
+                TextAlign::End
+            } else {
+                TextAlign::Start
+            },
+            weight: FontWeight::Regular,
+            color,
+            ..theme.body_style()
+        },
+    });
+}
+
+impl Comboboxes {
+    fn register_chrome(&mut self, hit: &HitTestEntry, rect: Rect, target: Target) {
+        let rect = rect.intersect(editor_clip(hit));
+        if nonempty(rect) && !hit.disabled {
+            self.controls.push(Control {
+                editor: hit.node,
+                rect,
+                target,
+                rounded_clip: hit.rounded_clip.clone(),
+            });
+        }
+    }
+
+    fn paint_controls(
+        &mut self,
+        paint: &mut Paint<'_>,
+        hit: &HitTestEntry,
+        state: &Snapshot,
+        rtl: bool,
+        focused: bool,
+    ) {
+        let editor = hit.node;
+        let bounds = hit.rect;
+        let theme = paint.theme;
+        let inset = 4.0;
+        let text_top = bounds.origin.y + 5.0;
+        let panel = theme.tokens.surface;
+        let ink = theme.tokens.body_foreground;
+        let muted = theme.tokens.muted_foreground;
+        let inner = rect(
+            bounds.origin.x + 2.0,
+            bounds.origin.y + 2.0,
+            (bounds.size.width - 4.0).max(0.0),
+            (bounds.size.height - 4.0).max(0.0),
+        );
+        if state.appearance.multiple
+            || state.appearance.popup
+            || state.appearance.leading_icon.is_some()
+        {
+            box_fill(paint.scene, inner, panel, 5.0, None);
+        }
+        if state.appearance.multiple {
+            let mut used = inset;
+            for &index in &state.values {
+                let Some(item) = state.model.items().get(index) else {
+                    continue;
+                };
+                let width =
+                    (paint.text_width(item.label(), 12.0) + 24.0).min(bounds.size.width - used);
+                if width < 26.0 {
+                    break;
+                }
+                let left = if rtl {
+                    bounds.width_end() - used - width
+                } else {
+                    bounds.origin.x + used
+                };
+                box_fill(
+                    paint.scene,
+                    rect(left, text_top, width, 22.0),
+                    theme.tokens.muted,
+                    4.0,
+                    None,
+                );
+                let text_x = if rtl { left + 18.0 } else { left + 6.0 };
+                label(
+                    paint.scene,
+                    theme,
+                    rect(text_x, text_top, width - 22.0, 22.0),
+                    item.label(),
+                    ink,
+                    12.0,
+                    rtl,
+                );
+                let x = if rtl { left + 4.0 } else { left + width - 14.0 };
+                let remove = rect(x, text_top, 14.0, 22.0);
+                label(paint.scene, theme, remove, "×", muted, 13.0, rtl);
+                self.register_chrome(hit, remove, Target::Remove(index));
+                used += width + 4.0;
+            }
+            let x = if rtl {
+                bounds.origin.x + inset
+            } else {
+                bounds.origin.x + used
+            };
+            paint.query(
+                editor,
+                rect(
+                    x,
+                    text_top,
+                    (bounds.size.width - used - inset).max(0.0),
+                    22.0,
+                ),
+                state.display(),
+                &state.placeholder,
+                rtl,
+            );
+            return;
+        }
+        let x = if rtl {
+            bounds.origin.x + 2.0
+        } else {
+            bounds.width_end() - 26.0
+        };
+        let button = if state.appearance.popup {
+            bounds
+        } else {
+            rect(x, bounds.origin.y + 2.0, 24.0, bounds.size.height - 4.0)
+        };
+        if !state.disabled {
+            self.register_chrome(hit, button, Target::Toggle);
+        }
+        if state.appearance.popup || state.appearance.leading_icon.is_some() {
+            let value = if state.appearance.popup {
+                state.model.value().map_or(state.label.as_str(), |index| {
+                    state.model.items()[index].label()
+                })
+            } else if state.display().is_empty() {
+                state.placeholder.as_str()
+            } else {
+                state.display()
+            };
+            let start = if state.appearance.leading_icon.is_some() {
+                27.0
+            } else {
+                10.0
+            };
+            let left = if rtl {
+                bounds.origin.x + 26.0
+            } else {
+                bounds.origin.x + start
+            };
+            label(
+                paint.scene,
+                theme,
+                rect(
+                    left,
+                    text_top,
+                    (bounds.size.width - start - 28.0).max(0.0),
+                    22.0,
+                ),
+                value,
+                if state.display().is_empty() && !state.appearance.popup {
+                    muted
+                } else {
+                    ink
+                },
+                14.0,
+                rtl,
+            );
+        }
+        if let Some(icon) = &state.appearance.leading_icon {
+            let left = if rtl {
+                bounds.width_end() - 22.0
+            } else {
+                bounds.origin.x + 8.0
+            };
+            mikui_graphics::paint_icon_document(
+                icon,
+                paint.scene,
+                rect(left, text_top + 3.0, 16.0, 16.0),
+                muted,
+            );
+        }
+        if !state.appearance.popup {
+            box_fill(
+                paint.scene,
+                rect(x, bounds.origin.y + 4.0, 22.0, bounds.size.height - 8.0),
+                panel,
+                3.0,
+                None,
+            );
+        }
+        let glyph_color = if state.disabled {
+            muted.multiply_alpha(0.45)
+        } else {
+            muted
+        };
+        if state.appearance.clearable && state.model.value().is_some() {
+            label(
+                paint.scene,
+                theme,
+                rect(x + 6.0, text_top, 14.0, 22.0),
+                "×",
+                glyph_color,
+                14.0,
+                false,
+            );
+        } else {
+            mikui_graphics::paint_disclosure_chevron(
+                paint.scene,
+                Point::new(x + 11.0, text_top + 11.0),
+                state.model.is_open(),
+                glyph_color,
+            );
+        }
+        if focused && state.appearance.popup {
+            box_fill(
+                paint.scene,
+                bounds,
+                Color::TRANSPARENT,
+                6.0,
+                Some(theme.tokens.primary_ring),
+            );
+        }
+    }
+
+    fn paint_popup(
+        &mut self,
+        paint: &mut Paint<'_>,
+        anchor: NodeLayout,
+        state: &Snapshot,
+        rtl: bool,
+        viewport: Rect,
+        unobscured: impl FnOnce(NodeId, Rect) -> bool,
+    ) {
+        let editor = anchor.node;
+        let anchor = anchor.rect;
+        let theme = paint.theme;
+        let visible: Vec<_> = (0..state.model.len())
+            .filter(|&index| state.model.is_item_visible(index))
+            .collect();
+        let rich = visible
+            .iter()
+            .any(|&index| state.description(index).is_some());
+        let row_height = if rich { 43.0 } else { 29.0 };
+        let search = if state.appearance.popup { 33.0 } else { 0.0 };
+        let available =
+            (anchor.origin.y - viewport.origin.y).max(viewport.height_end() - anchor.height_end());
+        let capacity = (((available - search - 28.0) / row_height) as usize).clamp(1, 6);
+        let count = visible.len().max(1).min(capacity);
+        if self.reveal {
+            self.scroll_index = visible
+                .iter()
+                .position(|&index| state.model.is_selected(index))
+                .map_or(0, |index| index.saturating_sub(count - 1));
+            self.reveal = false;
+        }
+        self.scroll_index = self.scroll_index.min(visible.len().saturating_sub(count));
+        let window: Vec<_> = visible
+            .iter()
+            .skip(self.scroll_index)
+            .take(count)
+            .copied()
+            .collect();
+        let mut last_group = None;
+        let groups = window
+            .iter()
+            .filter(|&&index| {
+                let group = state.group(index);
+                let changed = group.is_some() && group != last_group;
+                last_group = group;
+                changed
+            })
+            .count();
+        let height = 8.0 + search + count as f32 * row_height + groups as f32 * 19.0;
+        let placed = place_anchored(
+            Anchor::Element(geo::Rect::new(
+                geo::Point::new(
+                    anchor.origin.x - viewport.origin.x,
+                    anchor.origin.y - viewport.origin.y,
+                ),
+                geo::Size::new(anchor.size.width, anchor.size.height),
+            )),
+            geo::Size::new(
+                anchor.size.width.min(viewport.size.width),
+                height.min(viewport.size.height),
+            ),
+            Side::Bottom,
+            6.0,
+            geo::Size::new(viewport.size.width, viewport.size.height),
+        );
+        let bounds = rect(
+            placed.origin.x + viewport.origin.x,
+            placed.origin.y + viewport.origin.y,
+            placed.size.width,
+            placed.size.height,
+        );
+        if !nonempty(bounds) || !unobscured(editor, bounds) {
+            return;
+        }
+        self.popup = Some((editor, bounds));
+        box_fill(
+            paint.scene,
+            bounds,
+            theme.tokens.surface,
+            8.0,
+            Some(theme.tokens.border),
+        );
+        paint.scene.push_clip(bounds);
+        let mut y = bounds.origin.y + 4.0;
+        let x = bounds.origin.x + 8.0;
+        let width = (bounds.size.width - 16.0).max(0.0);
+        let muted = theme.tokens.muted_foreground;
+        let ink = theme.tokens.body_foreground;
+        if search > 0.0 {
+            paint.query(
+                editor,
+                rect(x, y, width, 28.0),
+                state.model.query(),
+                &state.placeholder,
+                rtl,
+            );
+            box_fill(
+                paint.scene,
+                rect(x, y + 29.0, width, 1.0),
+                theme.tokens.border,
+                0.0,
+                None,
+            );
+            y += search;
+        }
+        let mut previous = None;
+        for index in window {
+            if let Some(group) = state.group(index).filter(|group| Some(*group) != previous) {
+                label(
+                    paint.scene,
+                    theme,
+                    rect(x, y, width, 19.0),
+                    group,
+                    muted,
+                    12.0,
+                    rtl,
+                );
+                y += 19.0;
+            }
+            previous = state.group(index);
+            let option = rect(
+                bounds.origin.x + 4.0,
+                y,
+                bounds.size.width - 8.0,
+                row_height,
+            );
+            if state.model.is_selected(index) {
+                box_fill(paint.scene, option, theme.tokens.accent, 5.0, None);
+            }
+            let disabled = state.model.is_item_disabled(index);
+            let item = &state.model.items()[index];
+            let line = if rich { 22.0 } else { row_height };
+            label(
+                paint.scene,
+                theme,
+                rect(
+                    x + if rtl { 15.0 } else { 0.0 },
+                    y,
+                    (width - 15.0).max(0.0),
+                    line,
+                ),
+                item.label(),
+                if disabled { muted } else { ink },
+                14.0,
+                rtl,
+            );
+            if let Some(description) = state.description(index) {
+                label(
+                    paint.scene,
+                    theme,
+                    rect(x, y + line, width, 16.0),
+                    description,
+                    muted,
+                    12.0,
+                    rtl,
+                );
+            }
+            if state.is_value(index) {
+                label(
+                    paint.scene,
+                    theme,
+                    rect(if rtl { x } else { x + width - 14.0 }, y, 14.0, line),
+                    "✓",
+                    ink,
+                    13.0,
+                    rtl,
+                );
+            }
+            if !disabled && option.height_end() <= bounds.height_end() {
+                self.controls.push(Control {
+                    editor,
+                    rect: option,
+                    target: Target::Option(index),
+                    rounded_clip: None,
+                });
+            }
+            y += row_height;
+        }
+        if visible.is_empty() {
+            label(
+                paint.scene,
+                theme,
+                rect(x, y, width, row_height),
+                &state.empty_message,
+                muted,
+                13.0,
+                rtl,
+            );
+        }
+        paint.scene.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_core::components::{combobox::ComboboxAppearance, Combobox, Mikui};
+    use mikui_graphics::types::Primitive;
+    use std::sync::Arc;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn chrome_uses_the_editors_visible_rect_and_rounded_scroll_clip() {
+        let mut core = Mikui::new().child(Combobox::new("Language").item("Rust").appearance(
+            ComboboxAppearance {
+                nova: true,
+                popup: true,
+                ..Default::default()
+            },
+        ));
+        let mut boxes = Comboboxes::default();
+        boxes.prepare(core.tree_mut(), None);
+        let parent = core.tree().get(core.tree().root()).unwrap().children[0];
+        let editor = core.tree().get(parent).unwrap().children[0];
+        let clipping = rect(0., 30., 120., 60.);
+        let radii = CornerRadii::all(12.);
+        let mut hit = HitTestEntry {
+            node: editor,
+            rect: rect(0., 10., 120., 42.),
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(4.),
+            clip_rect: Some(clipping),
+            rounded_clip: Some(Arc::new(vec![(clipping, radii)])),
+            value_rect: None,
+            transform: None,
+        };
+        let viewport = rect(0., 0., 240., 180.);
+        let mut scene = Scene::new(viewport.size);
+        let mut paint = Paint {
+            scene: &mut scene,
+            theme: &WgpuTheme::default(),
+            system: &mikui_text::BitmapTextSystem::new(),
+            font: mikui_text::FontId::BITMAP,
+            caret: None,
+        };
+        boxes.paint(core.tree(), &[&hit], None, &mut paint, viewport, |_, _| {
+            true
+        });
+        assert_eq!(boxes.controls.len(), 1);
+        assert_eq!(boxes.controls[0].rect, rect(0., 30., 120., 22.));
+        assert!(
+            matches!(paint.scene.primitives[0], Primitive::PushClip(clip) if clip == boxes.controls[0].rect)
+        );
+        assert!(
+            matches!(paint.scene.primitives[1], Primitive::PushClipRounded(clip, _) if clip == clipping)
+        );
+        assert!(!boxes.press(Point::new(60., 22.), 1));
+        assert!(!boxes.press(Point::new(1., 31.), 1));
+        assert!(boxes.press(Point::new(60., 38.), 1));
+        boxes.cancel(1);
+
+        paint.scene.primitives.clear();
+        hit.rect = rect(0., 0., 120., 20.);
+        boxes.paint(core.tree(), &[&hit], None, &mut paint, viewport, |_, _| {
+            true
+        });
+        assert!(boxes.controls.is_empty());
+        assert!(paint.scene.primitives.is_empty());
+    }
+
+    #[wasm_bindgen_test]
+    fn foreground_surface_occlusion_removes_combobox_chrome_and_popup_hits() {
+        let mut core = Mikui::new().child(Combobox::new("Language").item("Rust").appearance(
+            ComboboxAppearance {
+                nova: true,
+                ..Default::default()
+            },
+        ));
+        let mut boxes = Comboboxes::default();
+        boxes.prepare(core.tree_mut(), None);
+        let parent = core.tree().get(core.tree().root()).unwrap().children[0];
+        let editor = core.tree().get(parent).unwrap().children[0];
+        boxes.open(core.tree_mut(), editor);
+        let hit = HitTestEntry {
+            node: editor,
+            rect: rect(0., 0., 120., 36.),
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(4.),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+            transform: None,
+        };
+        let viewport = rect(0., 0., 240., 180.);
+        let mut scene = Scene::new(viewport.size);
+        let mut paint = Paint {
+            scene: &mut scene,
+            theme: &WgpuTheme::default(),
+            system: &mikui_text::BitmapTextSystem::new(),
+            font: mikui_text::FontId::BITMAP,
+            caret: None,
+        };
+        boxes.paint(
+            core.tree(),
+            &[&hit],
+            Some(editor),
+            &mut paint,
+            viewport,
+            |_, _| true,
+        );
+        assert!(boxes.popup.is_some());
+        assert!(!boxes.controls.is_empty());
+        paint.scene.primitives.clear();
+        boxes.paint(
+            core.tree(),
+            &[&hit],
+            Some(editor),
+            &mut paint,
+            viewport,
+            |_, _| false,
+        );
+        assert!(boxes.popup.is_none());
+        assert!(!boxes.press(Point::new(105., 18.), 1));
+        assert!(paint.scene.primitives.is_empty());
+    }
+}

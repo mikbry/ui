@@ -295,3 +295,64 @@ fn direction_updates_keep_the_focused_button_and_nested_scope() {
     assert_eq!(mount.tree().direction_scope(id), None);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn pagination_chevrons_follow_live_inherited_direction() {
+    use mikui_core::components::PaginationLinks;
+    use mikui_core::layout::Direction::{Ltr, Rtl};
+
+    let (host, app) = host_app();
+    let mount = app
+        .child(
+            View::new().direction(Ltr).child(
+                PaginationLinks::new()
+                    .previous("#previous", "Previous")
+                    .page("2", "#page-2", true)
+                    .next("#next", "Next"),
+            ),
+        )
+        .mount()
+        .unwrap();
+    let container = {
+        let tree = mount.tree();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    let icon = |direction| {
+        mount
+            .root()
+            .query_selector(&format!(
+                "[data-direction={direction}] [data-slot=pagination-chevron] svg"
+            ))
+            .unwrap()
+            .unwrap()
+    };
+    let icons = [icon("previous"), icon("next")];
+    let scale = |element: &web_sys::Element| {
+        mikui_web::utils::window()
+            .get_computed_style(element)
+            .unwrap()
+            .unwrap()
+            .get_property_value("scale")
+            .unwrap()
+    };
+    assert!(icons.iter().all(|icon| scale(icon) == "none"));
+    assert!(mount.set_direction(container, Some(Rtl)).unwrap());
+    assert!(icons.iter().all(|icon| scale(icon) == "-1 1"));
+    assert_eq!([icon("previous"), icon("next")], icons);
+    let shadow_host = document().create_element("div").unwrap();
+    document()
+        .body()
+        .unwrap()
+        .append_child(&shadow_host)
+        .unwrap();
+    let shadow = shadow_host
+        .attach_shadow(&web_sys::ShadowRootInit::new(
+            web_sys::ShadowRootMode::Closed,
+        ))
+        .unwrap();
+    shadow.append_child(&host).unwrap();
+    assert!(icons.iter().all(|icon| scale(icon) == "-1 1"));
+    assert!(mount.set_direction(container, Some(Ltr)).unwrap());
+    assert!(icons.iter().all(|icon| scale(icon) == "none"));
+    shadow_host.remove();
+}

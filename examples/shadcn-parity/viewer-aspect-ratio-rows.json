@@ -1,0 +1,6 @@
+[
+  { "id": "demo", "label": "Preview", "height": 272 },
+  { "id": "square", "label": "Square", "height": 248 },
+  { "id": "portrait", "label": "Portrait", "height": 336 },
+  { "id": "rtl", "label": "RTL", "height": 340 }
+]

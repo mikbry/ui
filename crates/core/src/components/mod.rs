@@ -47,18 +47,28 @@ pub mod badge;
 pub mod breadcrumb;
 pub mod button;
 pub mod button_group;
+pub mod calendar;
 pub mod card;
+pub mod carousel;
 pub mod chart;
 pub mod checkbox;
+pub mod code_block;
 pub mod collapsible;
 pub mod combobox;
 pub mod command;
 pub mod context_menu;
 pub mod conversation;
+pub mod data_table;
+pub mod dialog;
 pub mod direction;
 pub mod disclosure;
+pub mod drawer;
+pub mod dropdown_menu;
+#[doc(hidden)]
+pub mod element_command;
 pub mod empty;
 pub mod field;
+pub mod form;
 pub mod hover_card;
 pub mod icon;
 pub mod image;
@@ -67,13 +77,20 @@ pub mod input_otp;
 pub mod item;
 pub mod kbd;
 pub mod label;
+pub mod marker;
 pub mod menu_list;
 pub mod menubar;
+pub mod message_scroller;
+pub mod navigation_menu;
+pub mod overlay;
 pub mod pagination;
 pub mod popover;
 pub mod progress;
+pub mod questionnaire;
+pub mod radio_cards;
 pub mod radio_group;
 pub mod scroll_area;
+pub mod scroll_projection;
 pub mod segmented_select;
 pub mod select;
 pub mod separator;
@@ -90,6 +107,7 @@ pub mod toggle;
 pub mod toggle_group;
 pub mod tooltip;
 pub mod view;
+pub mod view_input;
 
 pub use accordion::*;
 pub use alert::*;
@@ -100,14 +118,18 @@ pub use alert::*;
 // generic enough to risk a future collision too. Every backend calls
 // these through the fully-qualified `mikui_core::components::
 // alert_dialog::` path.
-pub use alert_dialog::AlertDialog;
+pub use alert_dialog::{AlertDialog, AlertDialogSize};
 pub use aspect_ratio::AspectRatio;
 pub use avatar::*;
 pub use badge::*;
 pub use breadcrumb::*;
 pub use button::*;
 pub use button_group::*;
+pub use calendar::Calendar;
 pub use card::*;
+pub use carousel::Carousel;
+pub use code_block::CodeBlock;
+pub use data_table::DataTableView;
 pub use direction::DirectionProvider;
 // `checkbox`/`toggle` both name their write-back helper `activate`, and
 // `radio_group`/`segmented_select`/`select`/`tabs` all name theirs
@@ -124,6 +146,9 @@ pub use collapsible::*;
 pub use combobox::Combobox;
 pub use command::*;
 pub use conversation::*;
+pub use dialog::{Dialog, DialogWidth};
+pub use drawer::Drawer;
+pub use dropdown_menu::{DropdownMenu, MenuEntry, MenuWidth};
 // Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
 // share their names with `command`'s own (by design — both are the
 // backend-facing half of the shared `highlighted_button_id` dispatcher,
@@ -152,6 +177,7 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use empty::Empty;
 pub use field::*;
+pub use form::Form;
 pub use icon::{Icon, IconColor, IconLabel, IconStatus};
 pub use image::*;
 pub use input_group::{InputGroup, InputGroupAlign};
@@ -159,12 +185,19 @@ pub use input_otp::*;
 pub use item::*;
 pub use kbd::{Kbd, KbdGroup};
 pub use label::*;
+pub use marker::MarkerGroup;
 pub use menu_list::*;
-pub use menubar::{Menubar, MenubarMenu, MenubarSelection};
+pub use menubar::{Menubar, MenubarMenu, MenubarPanel, MenubarSelection};
+pub use message_scroller::MessageScroller;
+pub use navigation_menu::{
+    NavigationMenu, NavigationMenuGroup, NavigationMenuLink, NavigationPanel,
+};
 pub use pagination::*;
-pub use popover::Popover;
-pub use progress::Progress;
-pub use radio_group::RadioGroup;
+pub use popover::{Popover, PopoverAlign, PopoverContent};
+pub use progress::{ControlledProgress, Progress};
+pub use questionnaire::{Questionnaire, QuestionnaireLayout};
+pub use radio_cards::RadioCards;
+pub use radio_group::{RadioFields, RadioGroup, RadioItem};
 pub use scroll_area::*;
 pub use segmented_select::*;
 pub use select::{Select, SelectOption};
@@ -172,7 +205,7 @@ pub use separator::*;
 pub use skeleton::*;
 pub use slider::{
     decrement, increment, jump_to_max, jump_to_min, page_decrement, page_increment, set_fraction,
-    set_value, Slider,
+    set_value, RangeSlider, Slider,
 };
 pub use spinner::Spinner;
 pub use table::*;
@@ -272,8 +305,11 @@ impl LoweringRegistry {
         reg.register::<Bubble>();
         reg.register::<BubbleGroup>();
         reg.register::<Marker>();
+        reg.register::<MarkerGroup>();
         reg.register::<Message>();
         reg.register::<MessageGroup>();
+        reg.register::<MessageThread>();
+        reg.register::<MessageScroller>();
         reg.register::<AspectRatio>();
         reg.register::<Empty>();
         reg.register::<DirectionProvider>();
@@ -282,9 +318,15 @@ impl LoweringRegistry {
         reg.register::<Field>();
         reg.register::<FieldGroup>();
         reg.register::<FieldSet>();
+        reg.register::<Form>();
         reg.register::<Button>();
         reg.register::<ButtonGroup>();
+        reg.register::<InputButtonGroup>();
         reg.register::<Card>();
+        reg.register::<Calendar>();
+        reg.register::<Carousel>();
+        reg.register::<CodeBlock>();
+        reg.register::<DataTableView>();
         reg.register::<ScrollArea>();
         reg.register::<TextField>();
         reg.register::<InputGroup>();
@@ -292,18 +334,25 @@ impl LoweringRegistry {
         reg.register::<Image>();
         reg.register::<MenuList>();
         reg.register::<Menubar>();
+        reg.register::<NavigationMenu>();
         reg.register::<Popover>();
+        reg.register::<PopoverContent>();
         reg.register::<Badge>();
         reg.register::<Kbd>();
         reg.register::<KbdGroup>();
         reg.register::<Toggle>();
         reg.register::<ToggleGroup>();
         reg.register::<Tooltip>();
+        reg.register::<tooltip::ShortcutTooltip>();
         reg.register::<ToastViewport>();
         reg.register::<Chart>();
+        reg.register::<chart::ChartTooltip>();
         reg.register::<Checkbox>();
         reg.register::<Slider>();
+        reg.register::<RangeSlider>();
         reg.register::<SegmentedSelect>();
+        reg.register::<RadioCards>();
+        reg.register::<RadioFields>();
         reg.register::<RadioGroup>();
         reg.register::<Separator>();
         reg.register::<Item>();
@@ -315,18 +364,27 @@ impl LoweringRegistry {
         reg.register::<Table>();
         reg.register::<Alert>();
         reg.register::<Progress>();
+        reg.register::<ControlledProgress>();
+        reg.register::<Questionnaire>();
         reg.register::<Skeleton>();
         reg.register::<Spinner>();
         reg.register::<Breadcrumb>();
         reg.register::<Avatar>();
+        reg.register::<AvatarGroup>();
         reg.register::<Collapsible>();
+        reg.register::<CollapsibleTrigger>();
+        reg.register::<CollapsibleContent>();
         reg.register::<Accordion>();
         reg.register::<Pagination>();
+        reg.register::<PaginationLinks>();
         reg.register::<InputOtp>();
         reg.register::<Command>();
         reg.register::<ContextMenu>();
         reg.register::<HoverCard>();
         reg.register::<AlertDialog>();
+        reg.register::<Dialog>();
+        reg.register::<Drawer>();
+        reg.register::<DropdownMenu>();
         reg
     }
 

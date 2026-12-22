@@ -22,6 +22,77 @@ pub enum SelectEvent {
 
 impl Event for SelectEvent {}
 
+/// Semantic metadata independent of a native Select's rendering.
+#[derive(Default, PartialEq)]
+pub(crate) struct SelectSemantics {
+    pub(crate) invalid: bool,
+    pub(crate) disabled_groups: Vec<usize>,
+}
+
+/// A pointer-scrolled popup retains partial rows until a keyboard or
+/// selection transition asks to reveal the highlight again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RowWindow(Option<f32>);
+
+impl RowWindow {
+    pub(crate) fn offset(
+        self,
+        total: usize,
+        limit: usize,
+        highlighted: impl FnOnce() -> usize,
+    ) -> f32 {
+        if limit == 0 || total <= limit {
+            return 0.;
+        }
+        self.0
+            .unwrap_or_else(|| highlighted().saturating_sub(limit / 2) as f32)
+            .clamp(0., (total - limit) as f32)
+    }
+
+    pub(crate) fn scrolled(offset: f32, total: usize, limit: usize) -> Self {
+        Self(Some(offset.clamp(0., total.saturating_sub(limit) as f32)))
+    }
+}
+
+/// The typed prefix and the search fallback that collapses initial repeats.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Typeahead {
+    prefix: String,
+    typed: String,
+    last_ms: Option<f64>,
+}
+
+impl Typeahead {
+    const TIMEOUT_MS: f64 = 500.0;
+
+    /// Add a character and return whether the search should advance past
+    /// the current match instead of refining it.
+    fn push(&mut self, character: char, now_ms: f64) -> Option<bool> {
+        if character.is_control() || !now_ms.is_finite() {
+            return None;
+        }
+        if !self
+            .last_ms
+            .is_some_and(|last| (0.0..Self::TIMEOUT_MS).contains(&(now_ms - last)))
+        {
+            self.prefix.clear();
+            self.typed.clear();
+        }
+        if self.prefix.is_empty() && character.is_whitespace() {
+            return None;
+        }
+        let character: String = character.to_lowercase().collect();
+        let repeated = self.prefix == character;
+        let advance = self.prefix.is_empty() || repeated;
+        self.typed.push_str(&character);
+        if !repeated {
+            self.prefix.push_str(&character);
+        }
+        self.last_ms = Some(now_ms);
+        Some(advance)
+    }
+}
+
 /// Headless state for a single-value select (#271) — the same overlay
 /// shape as [`super::dropdown::Dropdown`], but its options are a
 /// persisted value rather than one-shot actions: `Select` remembers which
@@ -177,7 +248,7 @@ impl Select {
 
     pub fn highlight_first(&mut self) {
         if self.is_open() && !self.is_disabled() {
-            if let Some(index) = self.items().iter().position(|item| !item.is_disabled()) {
+            if let Some(index) = self.boundary_index(false) {
                 self.menu.select_index(index);
             }
         }
@@ -185,9 +256,73 @@ impl Select {
 
     pub fn highlight_last(&mut self) {
         if self.is_open() && !self.is_disabled() {
-            if let Some(index) = self.items().iter().rposition(|item| !item.is_disabled()) {
+            if let Some(index) = self.boundary_index(true) {
                 self.menu.select_index(index);
             }
+        }
+    }
+
+    /// Search by label. The open list only previews the match, while a
+    /// closed native trigger commits it without opening the list.
+    pub(crate) fn typeahead(
+        &mut self,
+        state: &mut Typeahead,
+        character: char,
+        now_ms: f64,
+    ) -> bool {
+        if self.is_disabled() || self.is_empty() {
+            return false;
+        }
+        let Some(advance) = state.push(character, now_ms) else {
+            return false;
+        };
+        let open = self.is_open();
+        let current = if open {
+            self.menu.selected_index()
+        } else {
+            self.value()
+        };
+        let first = current.map_or(0, |index| index + usize::from(advance));
+        let search = |prefix: &str| {
+            (first..self.len()).chain(0..first).find(|&index| {
+                let item = &self.items()[index];
+                !item.is_disabled() && item.label().trim_start().to_lowercase().starts_with(prefix)
+            })
+        };
+        // A run of one key cycles; another character can make that run the
+        // literal prefix of a label. Prefer the literal match once refining.
+        let literal = if !advance && state.typed != state.prefix {
+            search(&state.typed)
+        } else {
+            None
+        };
+        let found = literal.or_else(|| search(&state.prefix));
+        if let Some(index) = found {
+            if open {
+                self.menu.select_index(index);
+            } else {
+                self.select(index);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn native_key_down(&mut self, key: &str) {
+        if !self.is_open() && matches!(key, "Home" | "End") {
+            if let Some(index) = self.boundary_index(key == "End") {
+                self.select(index);
+            }
+        } else {
+            self.handle_key_down(key);
+        }
+    }
+
+    fn boundary_index(&self, last: bool) -> Option<usize> {
+        let enabled = |item: &MenuListItem| !item.is_disabled();
+        if last {
+            self.items().iter().rposition(enabled)
+        } else {
+            self.items().iter().position(enabled)
         }
     }
 
@@ -481,6 +616,82 @@ impl Default for SelectBuilder {
 mod tests {
     use super::*;
     use crate::input::Key;
+
+    #[test]
+    fn prefix_search_cycles_enabled_unicode_matches_and_expires() {
+        let mut select = Select::builder()
+            .trigger()
+            .item("Choose")
+            .item("Éclair")
+            .item_disabled("Érable")
+            .item("Étoile")
+            .item("Étain")
+            .item("Zinc")
+            .value(0)
+            .build();
+        let mut state = Typeahead::default();
+        for (c, now, value) in [
+            ('É', 0., 1),
+            ('é', 60., 3),
+            ('t', 80., 3),
+            ('a', 100., 4),
+            ('é', 700., 1),
+        ] {
+            assert!(select.typeahead(&mut state, c, now));
+            assert_eq!(select.value(), Some(value));
+            assert!(!select.is_open());
+        }
+        assert!(!select.typeahead(&mut state, ' ', 1300.));
+        assert!(!select.typeahead(&mut state, '\n', 1310.));
+    }
+
+    #[test]
+    fn a_repeated_initial_letter_is_kept_when_the_search_refines() {
+        for open in [false, true] {
+            let mut select = Select::builder()
+                .trigger()
+                .items(["Aaron", "Arthur"])
+                .value(1)
+                .build();
+            let mut state = Typeahead::default();
+            if open {
+                select.open();
+            }
+            for (step, (character, index)) in [('a', 0), ('a', 1), ('r', 0)].into_iter().enumerate()
+            {
+                assert!(select.typeahead(&mut state, character, step as f64 * 40.));
+                if open {
+                    assert_eq!(select.highlighted(), index);
+                    assert_eq!(select.value(), Some(1));
+                } else {
+                    assert_eq!(select.value(), Some(index));
+                }
+            }
+            if open {
+                select.confirm();
+                assert_eq!(select.value(), Some(0));
+            }
+        }
+    }
+
+    #[test]
+    fn open_prefix_search_refines_multiword_labels_without_committing() {
+        let mut select = Select::builder()
+            .trigger()
+            .items(["Red tea", "Red oak"])
+            .value(0)
+            .build();
+        let mut state = Typeahead::default();
+        select.open();
+        for (index, c) in "red o".chars().enumerate() {
+            assert!(select.typeahead(&mut state, c, index as f64 * 40.));
+            assert_eq!(select.value(), Some(0));
+            assert_eq!(select.highlighted(), 1);
+        }
+        select.confirm();
+        assert!(!select.is_open());
+        assert_eq!(select.value(), Some(1));
+    }
 
     #[test]
     fn starts_closed_with_no_value() {

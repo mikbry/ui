@@ -3,6 +3,10 @@ use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, StyleClass}
 use super::{Button, Component, LowerToTree, LoweringRegistry, Text};
 use crate::headless::{pagination_items, PaginationItem};
 
+mod links;
+mod page_size;
+pub use links::{PaginationLink, PaginationLinks};
+
 /// Cross-platform `Pagination` (#582).
 ///
 /// Pure composition over [`super::View`]/[`Button`]/[`super::Text`] — same

@@ -405,9 +405,28 @@ impl TableCellProps {
 /// an edit (the new `value`/`caret`/`anchor`) crosses into the shared
 /// contract. `NodeKind` derives `Eq`, ruling out a raw float the same way
 /// `CardProps`/`ButtonProps` already do — nothing here needs one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFieldKind {
+    #[default]
+    Text,
+    Email,
+    Password,
+    Time,
+    Search,
+    Url,
+    Tel,
+    /// Selection is owned by a platform picker. Hosts must never assign a file path.
+    File,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextFieldProps {
     pub value: String,
+    #[serde(default)]
+    pub kind: TextFieldKind,
+    #[serde(default)]
+    pub required: bool,
     #[serde(default)]
     pub placeholder: String,
     pub caret: usize,
@@ -431,6 +450,40 @@ pub struct TextFieldProps {
 }
 
 impl TextFieldProps {
+    /// Value suitable for presentation without disclosing password glyphs.
+    pub fn display_value(&self) -> std::borrow::Cow<'_, str> {
+        if self.kind == TextFieldKind::Password {
+            "•".repeat(self.value.chars().count()).into()
+        } else {
+            self.value.as_str().into()
+        }
+    }
+
+    /// Convert a byte offset in the actual field value to its visual offset.
+    pub fn display_offset(&self, byte: usize) -> usize {
+        if self.kind == TextFieldKind::Password {
+            self.value
+                .char_indices()
+                .take_while(|(at, _)| *at < byte)
+                .count()
+                * '•'.len_utf8()
+        } else {
+            byte
+        }
+    }
+
+    /// Convert a byte offset in the displayed value back to the field value.
+    pub fn source_offset(&self, byte: usize) -> usize {
+        if self.kind == TextFieldKind::Password {
+            self.value
+                .char_indices()
+                .nth(byte / '•'.len_utf8())
+                .map_or(self.value.len(), |(at, _)| at)
+        } else {
+            byte
+        }
+    }
+
     /// New props with `value`'s caret at its end (byte length) and no
     /// selection — mirrors `TextEditState::new`'s default, and strips line
     /// breaks the same way (#312 is a single-line field).
@@ -439,6 +492,8 @@ impl TextFieldProps {
         let caret = value.len();
         Self {
             value,
+            kind: TextFieldKind::Text,
+            required: false,
             placeholder: String::new(),
             caret,
             anchor: None,
@@ -572,6 +627,8 @@ pub struct ButtonProps {
     pub on_press: Option<ActionId>,
     #[serde(default)]
     pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<crate::ButtonDetails>>,
 }
 
 /// Arena-backed scene graph. Every binding builds into this same shape.
@@ -616,11 +673,27 @@ pub struct AppTree {
     focused_text_field: Option<NodeId>,
 }
 
+// Keep local bindings and resolved presentation independent. Most elements
+// need neither. Values are shared across draft snapshots until replaced.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AttachmentKind {
+    Binding,
+    Presentation,
+}
+
+#[derive(Clone, Debug)]
+struct Attachment {
+    kind: AttachmentKind,
+    value: std::rc::Rc<dyn std::any::Any>,
+}
+
 #[derive(Clone, Debug)]
 struct Slot {
     generation: u32,
     node: Option<Node>,
     field: Option<FieldSlot>,
+    // Only nodes with local bindings or resolved element properties allocate.
+    attachments: Vec<Attachment>,
     // Keep scope metadata out of the exhaustive public ViewProps.
     direction: Option<Direction>,
     rich_text: Option<Box<crate::rich_text::RichText>>,
@@ -1032,6 +1105,68 @@ impl AppTree {
         slot.node.as_ref()
     }
 
+    /// Look up a local binding on a live node. Its type and behavior belong
+    /// to the lowering layer. Like local actions it is never serialized.
+    pub fn binding<T: 'static>(&self, id: NodeId) -> Option<&T> {
+        self.attachment(id, AttachmentKind::Binding)
+    }
+
+    /// Replace the lowering layer's binding of type T. Staged edits share
+    /// immutable values and replace them on write.
+    pub fn set_binding<T: PartialEq + 'static>(&mut self, id: NodeId, value: T) {
+        self.set_attachment(id, AttachmentKind::Binding, value);
+    }
+
+    /// Read resolved element properties independently of the local bindings.
+    pub fn presentation<T: 'static>(&self, id: NodeId) -> Option<&T> {
+        self.attachment(id, AttachmentKind::Presentation)
+    }
+
+    /// Replace this type of element properties, dirtying its subtree once
+    /// when the resolved value changes.
+    pub fn set_presentation<T: PartialEq + 'static>(&mut self, id: NodeId, value: T) {
+        self.set_attachment(id, AttachmentKind::Presentation, value);
+    }
+
+    fn attachment<T: 'static>(&self, id: NodeId, kind: AttachmentKind) -> Option<&T> {
+        self.get(id)?;
+        self.nodes[id.index as usize]
+            .attachments
+            .iter()
+            .filter(|item| item.kind == kind)
+            .find_map(|item| item.value.downcast_ref())
+    }
+
+    fn set_attachment<T: PartialEq + 'static>(
+        &mut self,
+        id: NodeId,
+        kind: AttachmentKind,
+        value: T,
+    ) {
+        if self.get(id).is_none() {
+            self.retire(value);
+            return;
+        }
+        let items = &mut self.nodes[id.index as usize].attachments;
+        if let Some(item) = items
+            .iter_mut()
+            .find(|item| item.kind == kind && item.value.is::<T>())
+        {
+            if item.value.downcast_ref() == Some(&value) {
+                self.retire(value);
+                return;
+            }
+            let old = std::mem::replace(&mut item.value, std::rc::Rc::new(value));
+            self.retire(old);
+        } else {
+            items.push(Attachment {
+                kind,
+                value: std::rc::Rc::new(value),
+            });
+        }
+        self.touch(id);
+    }
+
     /// Composition belongs to the allocation, outside the public node and snapshot schemas.
     pub fn field_slot(&self, id: NodeId) -> Option<FieldSlot> {
         self.get(id)?;
@@ -1046,14 +1181,20 @@ impl AppTree {
         }
     }
 
-    /// A live child update can change local state but cannot unlock its Field or FieldSet.
+    /// An inherited constraint keeps descendants disabled across local state updates.
     pub fn inherits_disabled(&self, id: NodeId) -> bool {
         let mut parent = self.get(id).and_then(|node| node.parent);
         while let Some(id) = parent {
-            if matches!(
-                self.field_slot(id),
-                Some(FieldSlot::Set { disabled: true } | FieldSlot::Field { disabled: true, .. })
-            ) {
+            if self
+                .presentation::<crate::view_geometry::DisabledScope>(id)
+                .is_some()
+                || matches!(
+                    self.field_slot(id),
+                    Some(
+                        FieldSlot::Set { disabled: true } | FieldSlot::Field { disabled: true, .. }
+                    )
+                )
+            {
                 return true;
             }
             parent = self.get(id).and_then(|node| node.parent);
@@ -1282,6 +1423,7 @@ impl AppTree {
             variant,
             on_press,
             disabled,
+            details: None,
         });
         self.alloc_and_attach(parent, kind, class)
     }
@@ -1617,6 +1759,7 @@ impl AppTree {
             let NodeKind::Button(button) = &mut node.kind else {
                 return false;
             };
+            let disabled = disabled || button.details.as_ref().is_some_and(|d| d.loading.is_some());
             if button.label == label && button.disabled == disabled {
                 false
             } else {
@@ -1751,6 +1894,16 @@ impl AppTree {
         caret: usize,
         anchor: Option<usize>,
     ) -> bool {
+        if self.get(id).is_some_and(|node| {
+            matches!(&node.kind, NodeKind::TextField(field) if field.value != value)
+                && node
+                    .class
+                    .raw()
+                    .split_whitespace()
+                    .any(|token| token == "readonly")
+        }) {
+            return false;
+        }
         self.update_text_field(id, value, caret, anchor, None)
     }
 
@@ -1773,7 +1926,7 @@ impl AppTree {
 
     /// Set a TextField's edit state, placeholder and disabled flag in one
     /// tracked mutation. Keeps its identity, HTML id and validation state.
-    /// An enclosing disabled Field or FieldSet keeps the input disabled.
+    /// An enclosing disabled scope keeps the input disabled.
     /// Text and selection use the same normalization as [Self::set_text_field_value].
     pub fn set_text_field_state(
         &mut self,
@@ -2121,10 +2274,14 @@ impl AppTree {
         slot.node = None;
         slot.rich_text = None;
         slot.field = None;
+        let attachments = std::mem::take(&mut slot.attachments);
         slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
+        if !attachments.is_empty() {
+            self.retire(attachments);
+        }
         Some(node)
     }
 
@@ -2155,6 +2312,7 @@ impl AppTree {
             self.nodes.push(Slot {
                 generation: 0,
                 field: None,
+                attachments: Vec::new(),
                 rich_text: None,
                 direction: None,
                 node: Some(Node {

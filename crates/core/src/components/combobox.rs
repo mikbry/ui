@@ -8,6 +8,18 @@ use crate::headless::Combobox as HeadlessCombobox;
 
 pub const TYPE_NAME: &str = "combobox";
 
+/// Presentation options shared by the DOM and Canvas projections.
+#[derive(Clone, Debug, Default)]
+pub struct ComboboxAppearance {
+    pub nova: bool,
+    pub clearable: bool,
+    pub invalid: bool,
+    pub auto_highlight: bool,
+    pub multiple: bool,
+    pub popup: bool,
+    pub leading_icon: Option<mikui_runtime::IconDocument>,
+}
+
 /// A searchable, single-select Combobox for DOM, native WGPU and Console.
 /// The AppTree stores the state and owns each enabled option's selection action.
 pub struct Combobox {
@@ -28,12 +40,16 @@ struct Props {
     open: bool,
     query: String,
     highlighted: Option<usize>,
+    values: Vec<usize>,
+    appearance: ComboboxAppearance,
 }
 
 struct OptionProps {
     label: String,
     disabled: bool,
     action: Option<ActionId>,
+    description: Option<String>,
+    group: Option<String>,
 }
 
 impl Combobox {
@@ -57,6 +73,8 @@ impl Combobox {
             label: label.into(),
             disabled: false,
             action: None,
+            description: None,
+            group: None,
         });
         self
     }
@@ -66,6 +84,44 @@ impl Combobox {
             label: label.into(),
             disabled: true,
             action: None,
+            description: None,
+            group: None,
+        });
+        self
+    }
+
+    pub fn appearance(mut self, appearance: ComboboxAppearance) -> Self {
+        self.props.appearance = appearance;
+        self
+    }
+
+    pub fn values(mut self, values: impl IntoIterator<Item = usize>) -> Self {
+        self.props.values = values.into_iter().collect();
+        self
+    }
+
+    pub fn grouped_item(mut self, group: impl Into<String>, label: impl Into<String>) -> Self {
+        self.props.options.push(OptionProps {
+            label: label.into(),
+            disabled: false,
+            action: None,
+            description: None,
+            group: Some(group.into()),
+        });
+        self
+    }
+
+    pub fn described_item(
+        mut self,
+        label: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        self.props.options.push(OptionProps {
+            label: label.into(),
+            disabled: false,
+            action: None,
+            description: Some(description.into()),
+            group: None,
         });
         self
     }
@@ -126,6 +182,15 @@ impl LowerToTree for Combobox {
                 }
             }
         }
+        let mut values = Vec::new();
+        for index in props.values.drain(..) {
+            if !values.contains(&index)
+                && props.options.get(index).is_some_and(|item| !item.disabled)
+            {
+                values.push(index);
+            }
+        }
+        props.values = values;
         let model = props.model();
         props.value = model.value();
         props.highlighted = model.selected_index();
@@ -133,7 +198,10 @@ impl LowerToTree for Combobox {
         let options: Vec<_> = props
             .options
             .iter()
-            .map(|option| json!({"label": option.label, "disabled": option.disabled, "action": option.action}))
+            .map(|option| {
+                json!({"label": option.label, "disabled": option.disabled, "action": option.action,
+                "description": option.description, "group": option.group})
+            })
             .collect();
         let config = json!({
             "options": options,
@@ -145,8 +213,28 @@ impl LowerToTree for Combobox {
             "open": props.open,
             "query": props.query,
             "highlighted": props.highlighted,
+            "values": props.values,
+            "nova": props.appearance.nova,
+            "clearable": props.appearance.clearable,
+            "invalid": props.appearance.invalid,
+            "auto_highlight": props.appearance.auto_highlight,
+            "multiple": props.appearance.multiple,
+            "popup": props.appearance.popup,
+            "leading_icon": props.appearance.leading_icon,
         });
         let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;
+        // Store the enabled capabilities. tree_access_semantics masks them
+        // using the live disabled flag and any inherited disabled scope.
+        tree.set_presentation(
+            id,
+            mikui_runtime::AccessSemantics {
+                role: mikui_runtime::AccessRole::ComboBox,
+                name: (!props.label.is_empty()).then_some(props.label),
+                focusable: true,
+                actions: vec![mikui_runtime::AccessAction::Press],
+                ..Default::default()
+            },
+        );
         tree.own_actions(id, actions);
         Ok(id)
     }
@@ -162,11 +250,25 @@ impl Props {
                     label: option["label"].as_str()?.to_owned(),
                     disabled: option["disabled"].as_bool()?,
                     action: serde_json::from_value(option["action"].clone()).ok()?,
+                    description: option["description"].as_str().map(str::to_owned),
+                    group: option["group"].as_str().map(str::to_owned),
                 })
             })
             .collect::<Option<_>>()?;
         Some(Self {
             options,
+            values: serde_json::from_value(props["values"].clone()).unwrap_or_default(),
+            appearance: ComboboxAppearance {
+                nova: props["nova"] == true,
+                clearable: props["clearable"] == true,
+                invalid: props["invalid"] == true,
+                auto_highlight: props["auto_highlight"] == true,
+                multiple: props["multiple"] == true,
+                popup: props["popup"] == true,
+                leading_icon: serde_json::from_value(props["leading_icon"].clone())
+                    .ok()
+                    .flatten(),
+            },
             label: props["label"].as_str()?.to_owned(),
             placeholder: props["placeholder"].as_str()?.to_owned(),
             empty_message: props["empty_message"].as_str()?.to_owned(),
@@ -201,6 +303,8 @@ impl Props {
         }
         if let Some(index) = self.highlighted {
             model.highlight(index);
+        } else if self.appearance.nova && !self.appearance.auto_highlight {
+            model.clear_highlight();
         }
         model
     }
@@ -212,6 +316,13 @@ impl Props {
             placeholder: self.placeholder,
             empty_message: self.empty_message,
             disabled: self.disabled,
+            appearance: self.appearance,
+            values: self.values,
+            metadata: self
+                .options
+                .into_iter()
+                .map(|option| (option.group, option.description))
+                .collect(),
         }
     }
 }
@@ -223,9 +334,40 @@ pub struct Snapshot {
     pub placeholder: String,
     pub empty_message: String,
     pub disabled: bool,
+    pub appearance: ComboboxAppearance,
+    pub values: Vec<usize>,
+    metadata: Vec<(Option<String>, Option<String>)>,
 }
 
 impl Snapshot {
+    pub fn is_value(&self, index: usize) -> bool {
+        if self.appearance.multiple {
+            self.values.contains(&index)
+        } else {
+            self.model.is_value(index)
+        }
+    }
+
+    pub fn group(&self, index: usize) -> Option<&str> {
+        self.metadata.get(index)?.0.as_deref()
+    }
+
+    pub fn description(&self, index: usize) -> Option<&str> {
+        self.metadata.get(index)?.1.as_deref()
+    }
+
+    pub fn display(&self) -> &str {
+        if self.model.is_open() {
+            self.model.query()
+        } else if self.appearance.multiple {
+            ""
+        } else {
+            self.model
+                .value()
+                .map_or("", |index| self.model.items()[index].label())
+        }
+    }
+
     pub fn from_props(props: &Value) -> Option<Self> {
         let props = Props::read(props)?;
         let model = props.model();
@@ -237,6 +379,8 @@ impl Snapshot {
 pub enum Interaction<'a> {
     Open,
     Dismiss,
+    Clear,
+    Remove(usize),
     Filter(&'a str),
     Previous,
     Next,
@@ -257,16 +401,32 @@ pub fn interact(
     if type_name != TYPE_NAME {
         return None;
     }
-    let config = Props::read(props)?;
+    let mut config = Props::read(props)?;
     if config.disabled {
         return None;
     }
-
     let mut model = config.model();
     let was_open = model.is_open();
+    let nova = config.appearance.nova;
+    let auto = !nova || config.appearance.auto_highlight;
     match interaction {
-        Interaction::Open if !was_open => model.open(),
+        Interaction::Open if !was_open => {
+            if nova {
+                model.set_query("");
+            }
+            model.open();
+            if !auto {
+                model.clear_highlight();
+            }
+        }
         Interaction::Dismiss => model.close(),
+        Interaction::Clear => {
+            config.values.clear();
+            model.clear_value();
+            model.set_query("");
+            model.close();
+        }
+        Interaction::Remove(index) => config.values.retain(|&value| value != index),
         Interaction::Filter(query) => {
             if !was_open {
                 model.open();
@@ -274,22 +434,52 @@ pub fn interact(
             if model.query() != query {
                 model.set_query(query);
             }
+            if !auto {
+                model.clear_highlight();
+            }
         }
         Interaction::Previous if was_open => model.move_up(),
         Interaction::Next if was_open => model.move_down(),
-        Interaction::Previous | Interaction::Next => model.open(),
+        Interaction::Previous | Interaction::Next => {
+            model.open();
+            if nova && model.selected_index().is_none() {
+                if matches!(interaction, Interaction::Next) {
+                    model.move_down();
+                } else {
+                    model.move_up();
+                }
+            }
+        }
         Interaction::Confirm if was_open => model.confirm(),
         Interaction::Choose(index) if was_open && model.highlight(index) => model.confirm(),
         _ => {}
     }
-    let action = if was_open && !model.is_open() && !matches!(interaction, Interaction::Dismiss) {
-        model.value().and_then(|index| config.options[index].action)
+    let committed = if was_open
+        && !model.is_open()
+        && matches!(interaction, Interaction::Confirm | Interaction::Choose(_))
+    {
+        model.value()
     } else {
         None
     };
-
+    if let Some(index) = committed {
+        if config.appearance.multiple {
+            if config.values.contains(&index) {
+                config.values.retain(|&value| value != index);
+            } else {
+                config.values.push(index);
+            }
+            model.clear_value();
+            model.set_query("");
+            model.open();
+        } else if nova {
+            model.set_query("");
+        }
+    }
+    let action = committed.and_then(|index| config.options[index].action);
     let mut updated = props.clone();
     updated["value"] = json!(model.value());
+    updated["values"] = json!(config.values);
     updated["open"] = json!(model.is_open());
     updated["query"] = json!(model.query());
     updated["highlighted"] = json!(model.selected_index());
@@ -486,6 +676,28 @@ mod tests {
         assert!(!tree.actions().contains(action));
         assert!(tree.actions().contains(unrelated));
         assert_eq!(Rc::strong_count(&captured), 1);
+    }
+
+    #[test]
+    fn disabled_combobox_loses_focus_and_actions_until_reenabled() {
+        let (mut tree, id) = mount(component().disabled(true));
+        for disabled in [true, false, true] {
+            let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                unreachable!()
+            };
+            let mut props = props.clone();
+            props["disabled"] = json!(disabled);
+            tree.set_custom_props(id, &props);
+            let semantic = mikui_runtime::tree_access_semantics(&tree, tree.get(id).unwrap());
+            assert_eq!(semantic.disabled, disabled);
+            assert_eq!(semantic.focusable, !disabled);
+            assert_eq!(
+                semantic
+                    .actions
+                    .contains(&mikui_runtime::AccessAction::Press),
+                !disabled
+            );
+        }
     }
 
     #[test]

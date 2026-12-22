@@ -1,26 +1,47 @@
 use std::rc::Rc;
 
-use mikui_runtime::{ActionId, AppTree, ButtonVariant, ClassParseError, NodeId, StyleClass};
+use mikui_runtime::view_geometry::{InlineEndContent, ViewGeometry};
+use mikui_runtime::{
+    ActionId, AppTree, ButtonDetails, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass,
+};
 
-use super::{Component, LowerToTree, LoweringRegistry};
+pub use mikui_runtime::{ButtonIconPosition, ButtonSize};
+
+use super::{element_command, Avatar, Component, Kbd, LowerToTree, LoweringRegistry};
 
 /// Cross-platform `Button` component.
 pub struct Button {
     content: String,
+    title: Option<String>,
+    avatar: Option<Avatar>,
+    shortcut: Option<Box<Kbd>>,
     class: String,
     variant: ButtonVariant,
     on_press: Option<Rc<dyn Fn()>>,
     disabled: bool,
+    full_width: bool,
+    submit: bool,
+    command: Option<element_command::ButtonCommand>,
+    feedback_icon: Option<(ButtonIconPosition, mikui_runtime::IconDocument)>,
+    details: Option<Box<ButtonDetails>>,
 }
 
 impl Button {
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
+            title: None,
+            avatar: None,
+            shortcut: None,
             class: String::new(),
             variant: ButtonVariant::Primary,
             on_press: None,
             disabled: false,
+            full_width: false,
+            submit: false,
+            command: None,
+            feedback_icon: None,
+            details: None,
         }
     }
 
@@ -31,6 +52,122 @@ impl Button {
 
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
+        self
+    }
+
+    fn details(&mut self) -> &mut ButtonDetails {
+        self.details.get_or_insert_with(Default::default)
+    }
+
+    /// Use explicit text or icon button dimensions.
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.details().size = Some(size);
+        self
+    }
+
+    /// Fill the available inline width while keeping the button's chosen size.
+    pub fn full_width(mut self, full_width: bool) -> Self {
+        self.full_width = full_width;
+        self
+    }
+
+    /// Make the corners fully rounded.
+    pub fn rounded(mut self, rounded: bool) -> Self {
+        self.set_rounded(rounded);
+        self
+    }
+
+    pub(crate) fn set_rounded(&mut self, rounded: bool) {
+        self.details().rounded = rounded;
+    }
+
+    /// Optional advisory text for hosts that support a native title.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Set an accessible name, for example on an icon-only button.
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.details().accessible_name = Some(name.into());
+        self
+    }
+
+    /// Paint a decorative vector icon in the button's foreground color.
+    /// Optional secondary text positioned at the button's inline end.
+    pub(crate) fn end_text(mut self, text: impl Into<String>) -> Self {
+        self.details().end_text = Some(text.into());
+        self
+    }
+
+    pub fn icon(mut self, position: ButtonIconPosition, document: mikui_vector::Document) -> Self {
+        let details = self.details();
+        match position {
+            ButtonIconPosition::Start => details.leading_icon = Some(document.into()),
+            ButtonIconPosition::End => details.trailing_icon = Some(document.into()),
+        }
+        self
+    }
+
+    /// Display a passive shortcut hint at the inline end of the button.
+    pub fn shortcut(mut self, key: Kbd) -> Self {
+        self.avatar = None;
+        self.shortcut = Some(Box::new(key.inline()));
+        self
+    }
+
+    /// Show a passive spinner and disable activation while loading.
+    pub fn loading(mut self, position: ButtonIconPosition) -> Self {
+        self.details().loading = Some(position);
+        self
+    }
+
+    /// Render this control as an ordinary link in the DOM, with button chrome.
+    /// A link uses native navigation, and its normal link keyboard behavior.
+    pub fn link(mut self, href: impl Into<String>) -> Self {
+        let details = self.details();
+        details.href = Some(href.into());
+        details.link_new_tab = false;
+        self
+    }
+
+    /// Open the link in a new browser tab, without an opener or referrer.
+    pub fn link_in_new_tab(mut self, href: impl Into<String>) -> Self {
+        let details = self.details();
+        details.href = Some(href.into());
+        details.link_new_tab = true;
+        self
+    }
+
+    pub(crate) fn has_href(&self) -> bool {
+        self.details
+            .as_ref()
+            .is_some_and(|details| details.href.is_some())
+    }
+
+    pub(crate) fn has_name(&self) -> bool {
+        !self.content.trim().is_empty()
+            || self
+                .details
+                .as_ref()
+                .and_then(|details| details.accessible_name.as_deref())
+                .is_some_and(|name| !name.trim().is_empty())
+    }
+
+    /// Use an Avatar as the button's visible content, preserving the label as
+    /// its accessible name. An empty label falls back to the Avatar's name.
+    pub fn avatar_content(mut self, avatar: Avatar) -> Self {
+        let label = std::mem::take(&mut self.content);
+        let name = if label.is_empty() {
+            avatar.name().to_owned()
+        } else {
+            label
+        };
+        let details = self.details();
+        details.accessible_name.get_or_insert(name);
+        details.size.get_or_insert(ButtonSize::Icon);
+        self.shortcut = None;
+        self.avatar = Some(avatar.button_content());
         self
     }
 
@@ -55,6 +192,35 @@ impl Button {
         self
     }
 
+    /// Make this the submit control for an enclosing [Form](super::Form).
+    /// A link retains navigation semantics.
+    pub fn submit(mut self) -> Self {
+        self.submit = true;
+        self
+    }
+
+    /// Request a platform clipboard write when the button is activated.
+    pub fn copy_text(mut self, text: impl Into<String>) -> Self {
+        self.command = Some(element_command::ButtonCommand::Copy(text.into()));
+        self
+    }
+
+    /// Toggle a persistent pressed state on each activation.
+    pub fn toggle_pressed(mut self, pressed: bool) -> Self {
+        self.command = Some(element_command::ButtonCommand::Toggle(pressed));
+        self
+    }
+
+    /// Replace the configured icon while pressed or after a successful copy.
+    pub fn feedback_icon(
+        mut self,
+        position: ButtonIconPosition,
+        document: mikui_vector::Document,
+    ) -> Self {
+        self.feedback_icon = Some((position, document.into()));
+        self
+    }
+
     pub fn content(&self) -> &str {
         &self.content
     }
@@ -72,7 +238,19 @@ impl Button {
     }
 
     pub fn is_disabled(&self) -> bool {
-        self.disabled
+        self.disabled || self.details.as_ref().is_some_and(|d| d.loading.is_some())
+    }
+
+    pub(super) fn into_presentation(self) -> (mikui_runtime::ButtonProps, String) {
+        let disabled = self.is_disabled();
+        let props = mikui_runtime::ButtonProps {
+            label: self.content,
+            variant: self.variant,
+            on_press: None,
+            disabled,
+            details: self.details,
+        };
+        (props, self.class)
     }
 }
 
@@ -83,37 +261,202 @@ impl LowerToTree for Button {
         &mut self,
         tree: &mut AppTree,
         parent: NodeId,
-        _registry: &LoweringRegistry,
+        registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        if self.shortcut.is_some() {
+            self.details().size.get_or_insert(ButtonSize::Default);
+        }
         let content = std::mem::take(&mut self.content);
         let class = std::mem::take(&mut self.class);
         let variant = self.variant;
         let on_press = self.on_press.take();
-        let disabled = self.disabled;
+        let disabled = self.is_disabled();
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        let action_id: Option<ActionId> = on_press.map(|handler| {
-            // Wrap the v0.4.1-style `Fn()` into the runtime's
-            // `FnMut(&mut RuntimeCtx)` shape. Every action marks the tree
-            // dirty + emits RequestRedraw — that's the contract from the
-            // issue's §7. Renderers observe the signal on the next frame.
-            tree.actions_mut().register_local(move |ctx| {
-                handler();
-                ctx.mark_dirty();
-            })
-        });
-        Ok(tree.push_button_with_disabled_unchecked(
+        let submit = self.submit && !self.has_href();
+        let command = self.command.take().filter(|_| !self.has_href());
+        let action_id: Option<ActionId> =
+            (submit || on_press.is_some() || command.is_some()).then(|| {
+                // Wrap the v0.4.1-style `Fn()` into the runtime's
+                // `FnMut(&mut RuntimeCtx)` shape. Every action marks the tree
+                // dirty + emits RequestRedraw — that's the contract from the
+                // issue's §7. Renderers observe the signal on the next frame.
+                tree.actions_mut().register_local(move |ctx| {
+                    if let Some(handler) = &on_press {
+                        handler();
+                    }
+                    ctx.mark_dirty();
+                })
+            });
+        let id = tree.push_button_with_disabled_unchecked(
             parent, content, variant, style, action_id, disabled,
-        ))
+        );
+        if let Some(title) = self.title.take() {
+            tree.set_presentation(
+                id,
+                mikui_runtime::view_geometry::ElementAttributes(vec![("title", title)]),
+            );
+        }
+        if self.full_width {
+            tree.set_presentation(
+                id,
+                ViewGeometry {
+                    full_width: true,
+                    ..Default::default()
+                },
+            );
+        }
+        if submit {
+            tree.set_binding(id, crate::headless::form::Role::Submit);
+        }
+        if let Some(details) = self.details.take() {
+            let NodeKind::Button(props) = &mut tree.get_mut(id).unwrap().kind else {
+                unreachable!("push_button creates a Button");
+            };
+            props.details = Some(details);
+        }
+        if let Some(mut avatar) = self.avatar.take() {
+            if let Err(error) = avatar.lower_to_tree(tree, id, registry) {
+                tree.remove_node(id);
+                return Err(error);
+            }
+        }
+        if let Some(mut shortcut) = self.shortcut.take() {
+            let child = match shortcut.lower_to_tree(tree, id, registry) {
+                Ok(child) => child,
+                Err(error) => {
+                    tree.remove_node(id);
+                    return Err(error);
+                }
+            };
+            let NodeKind::Button(props) = &tree.get(id).expect("new button").kind else {
+                unreachable!("push_button creates a Button");
+            };
+            let details = props.details.as_ref().expect("shortcut uses sized button");
+            let size = details.size.unwrap_or_default().as_str();
+            let metrics = mikui_style::button::button(size);
+            let gap = if props.label.is_empty() && !details.has_adornments() {
+                0
+            } else {
+                metrics.gap
+            };
+            tree.set_presentation(
+                id,
+                InlineEndContent {
+                    child,
+                    gap,
+                    padding: metrics.icon_padding,
+                    border: metrics.border,
+                    padding_reduction: metrics.padding_for(details.has_end())
+                        - metrics.icon_padding,
+                },
+            );
+        }
+        if let Some(command) = command {
+            element_command::bind_button(tree, id, command, self.feedback_icon.take());
+        }
+        Ok(id)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::Mikui;
+    use crate::components::{icon::glyph, Mikui};
     use mikui_runtime::NodeKind;
     use std::cell::Cell;
+
+    #[test]
+    fn shortcut_is_passive_and_does_not_replace_the_button_label() {
+        use crate::components::view_input::{InlineElement, Passive};
+        use mikui_runtime::{tree_access_semantics, AccessRole};
+
+        let app = Mikui::new().child(
+            Button::new("Accept")
+                .shortcut(Kbd::new("⏎"))
+                .on_press(|| {}),
+        );
+        let tree = app.tree();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        let button = tree.get(id).unwrap();
+        let content = tree.presentation::<InlineEndContent>(id).unwrap();
+        assert_eq!(button.children, [content.child]);
+        let semantics = tree_access_semantics(tree, button);
+        assert_eq!(semantics.role, AccessRole::Button);
+        assert_eq!(semantics.name.as_deref(), Some("Accept"));
+        assert!(semantics.focusable);
+        assert!(tree.presentation::<Passive>(content.child).is_some());
+        assert!(matches!(
+            tree.presentation::<InlineElement>(content.child),
+            Some(InlineElement::Keyboard)
+        ));
+        let cap = tree.get(content.child).unwrap();
+        assert!(!tree_access_semantics(tree, cap).focusable);
+        assert!(
+            matches!(&tree.get(cap.children[0]).unwrap().kind, NodeKind::Text(text) if text.content == "⏎")
+        );
+    }
+
+    #[test]
+    fn toggle_command_projects_button_semantics_and_the_feedback_icon() {
+        use element_command::{dispatch, ButtonState};
+        let idle: mikui_runtime::IconDocument = glyph::chevron_document(false).into();
+        let active: mikui_runtime::IconDocument = glyph::check_document().into();
+        let mut app = Mikui::new().child(
+            Button::new("Favorite")
+                .icon(ButtonIconPosition::Start, idle.document().clone())
+                .feedback_icon(ButtonIconPosition::Start, active.document().clone())
+                .toggle_pressed(false),
+        );
+        let tree = app.tree_mut();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        for (pressed, icon) in [(true, active), (false, idle)] {
+            assert_eq!(dispatch(tree, id).unwrap().changed, Some(id));
+            assert_eq!(
+                tree.presentation::<ButtonState>(id).unwrap().pressed,
+                Some(pressed)
+            );
+            let NodeKind::Button(props) = &tree.get(id).unwrap().kind else {
+                unreachable!()
+            };
+            assert_eq!(
+                props.details.as_ref().unwrap().leading_icon.as_ref(),
+                Some(&icon)
+            );
+        }
+        tree.set_button_state(id, "Favorite", true);
+        assert!(dispatch(tree, id).is_none());
+    }
+
+    #[test]
+    fn copy_feedback_expires_without_accepting_stale_requests() {
+        use element_command::{confirm_copy, dispatch, expire_copy, CopyState, Effect};
+        let mut app = Mikui::new().child(Button::new("Copy").copy_text("example"));
+        let tree = app.tree_mut();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        let request = |tree: &mut AppTree| {
+            let Effect::CopyWithFeedback { text, request } = dispatch(tree, id).unwrap().effect
+            else {
+                panic!("expected clipboard effect")
+            };
+            assert_eq!(text, "example");
+            request
+        };
+        let first = request(tree);
+        let second = request(tree);
+        assert!(!tree.presentation::<CopyState>(id).unwrap().copied);
+        assert!(!confirm_copy(tree, first));
+        assert!(confirm_copy(tree, second));
+        assert!(tree.presentation::<CopyState>(id).unwrap().copied);
+        let third = request(tree);
+        assert!(confirm_copy(tree, third));
+        assert!(!expire_copy(tree, second));
+        assert!(tree.presentation::<CopyState>(id).unwrap().copied);
+        assert!(expire_copy(tree, third));
+        assert!(!tree.presentation::<CopyState>(id).unwrap().copied);
+        tree.remove_node(id).unwrap();
+        assert!(!confirm_copy(tree, third));
+    }
 
     #[test]
     fn button_on_press_registers_an_action_that_marks_dirty() {
@@ -133,6 +476,35 @@ mod tests {
         let ctx = app.tree().actions().fire(action);
         assert!(pressed.get(), "user closure must fire");
         assert!(ctx.is_dirty(), "every action must mark dirty (§7)");
+    }
+
+    #[test]
+    fn named_loading_button_keeps_its_size_and_disables_activation() {
+        let icon = crate::components::icon::fixture::check_document();
+        let mut app = Mikui::new().child(
+            Button::new("")
+                .accessible_name("Submit")
+                .size(ButtonSize::IconXs)
+                .rounded(true)
+                .icon(ButtonIconPosition::Start, icon)
+                .loading(ButtonIconPosition::End)
+                .on_press(|| panic!("a loading button must not receive activation")),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        assert!(!app.tree_mut().set_button_state(id, "", false));
+        let node = app.tree().get(id).unwrap();
+        let NodeKind::Button(props) = &node.kind else {
+            panic!("expected a Button");
+        };
+        let details = props.details.as_ref().unwrap();
+        assert_eq!(details.size, Some(ButtonSize::IconXs));
+        assert!(details.rounded && details.has_start() && details.has_end());
+        let semantics = mikui_runtime::access_semantics(node);
+        assert_eq!(semantics.name.as_deref(), Some("Submit"));
+        assert!(semantics.disabled);
+        assert!(!semantics.focusable);
+        assert!(semantics.actions.is_empty());
     }
 
     #[test]

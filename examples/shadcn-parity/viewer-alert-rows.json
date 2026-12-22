@@ -1,0 +1,8 @@
+[
+  { "id": "demo", "label": "Preview", "height": 320 },
+  { "id": "basic", "label": "Basic", "height": 172 },
+  { "id": "destructive", "label": "Destructive", "height": 244 },
+  { "id": "action", "label": "Action", "height": 204 },
+  { "id": "custom-colors", "label": "Custom Colors", "height": 204 },
+  { "id": "rtl", "label": "RTL", "height": 380 }
+]

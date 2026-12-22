@@ -17,6 +17,115 @@
 #[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
 mod checkbox_paint;
 
+#[cfg(target_arch = "wasm32")]
+mod viewer;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_accordion;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_alert;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_alert_dialog;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_aspect_ratio;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_attachment;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_avatar;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_badge;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_breadcrumb;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_bubble;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_button;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_calendar;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_card;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_carousel;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_chart;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_checkbox;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_code_block;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_collapsible;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_combobox;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_command;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_context_menu;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_data_table;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_date_picker;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_dialog;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_direction;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_drawer;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_dropdown_menu;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_empty;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_empty_icons;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_field;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_hover_card;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_icons;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_input;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_input_group;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_input_otp;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_item;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_kbd;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_label;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_marker;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_marker_icons;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_menubar;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_menubar_icons;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_message;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_message_scroller;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_native_select;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_navigation_menu;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_pagination;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_popover;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_progress;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_questionnaire;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_radio_group;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_rows;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_rtl;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_toast;
+
 // The grouped showcases share the recipe without linking their mutually
 // exclusive backend features into this fixture.
 #[cfg(feature = "native-screenshot")]
@@ -1231,6 +1340,18 @@ fn canvas_root_with_checkbox_geometry(harness: bool, measured_geometry: bool) ->
         .child(alert_dialogs(harness))
 }
 
+// Both hosts can mount real browser controls, including the native file chooser.
+#[cfg(target_arch = "wasm32")]
+fn install_component_styles(document: &web_sys::Document) -> Result<(), wasm_bindgen::JsValue> {
+    let style = document.create_element("style")?;
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document
+        .head()
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("missing document head"))?
+        .append_child(&style)?;
+    Ok(())
+}
+
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
 // below: `#[wasm_bindgen(start)]` runs unconditionally on module init, so
 // building this crate with `webgpu-canvas` must not also compile this DOM
@@ -1248,10 +1369,50 @@ mod web {
 
     #[wasm_bindgen(start)]
     pub fn start() -> Result<(), JsValue> {
+        super::read_motion_preference();
         let document = web_sys::window().unwrap().document().unwrap();
-        let style = document.create_element("style")?;
-        style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
-        document.head().unwrap().append_child(&style)?;
+        super::install_component_styles(&document)?;
+        if let Some(id) = super::viewer::selected() {
+            if matches!(
+                id.as_str(),
+                "attachment"
+                    | "bubble"
+                    | "code-block"
+                    | "drawer"
+                    | "marker"
+                    | "message"
+                    | "message-scroller"
+            ) {
+                document
+                    .get_element_by_id("app")
+                    .ok_or_else(|| JsValue::from_str("Missing viewer mount"))?
+                    .set_attribute("data-mikui-accent", "blue")?;
+            }
+            mikui_web::Mikui::new()?
+                .child(super::viewer::scene(&id))
+                .run()?;
+            if matches!(
+                id.as_str(),
+                "bubble" | "drawer" | "marker" | "questionnaire"
+            ) {
+                super::viewer_toast::mount()?;
+            } else if id == "button" {
+                super::viewer_button::mount_group_menu()?;
+            } else if id == "attachment" {
+                super::viewer_attachment::mount_preview()?;
+            } else if id == "command" {
+                super::viewer_command::mount_dialogs()?;
+            } else if id == "date-picker" {
+                super::viewer_date_picker::mount_pickers()?;
+            } else if id == "avatar" {
+                super::viewer_avatar::mount_menu()?;
+            } else if id == "data-table" {
+                super::viewer_data_table::mount_menus()?;
+            } else if id == "breadcrumb" {
+                super::viewer_breadcrumb::mount_menus()?;
+            }
+            return Ok(());
+        }
         // #587: always harness mode — this DOM pane pairs with
         // `shadcn.html`'s own CSS (see `card()`'s own doc comment), so it
         // always needs the `parity-*` marker classes those selectors key
@@ -1358,6 +1519,21 @@ pub fn theme_for(value: Option<&str>) -> WgpuTheme {
 #[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
 fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     let mut theme = theme_for(value);
+    #[cfg(target_arch = "wasm32")]
+    if matches!(
+        viewer::selected().as_deref(),
+        Some(
+            "attachment"
+                | "bubble"
+                | "code-block"
+                | "drawer"
+                | "marker"
+                | "message"
+                | "message-scroller"
+        )
+    ) {
+        theme = theme.with_blue_accent(value == Some("dark"));
+    }
     // The parity pane owns an opaque page. Keep opacity on the Card
     // and its children, and normalize only the page clear color.
     theme.tokens.surface = theme.tokens.surface.with_alpha(1.0);
@@ -1514,6 +1690,348 @@ mod canvas_demo {
         })
     }
 
+    /// Actual canvas text, actions and fields, with post-layout hit coordinates.
+    #[wasm_bindgen]
+    pub fn debug_example_elements() -> String {
+        use mikui_runtime::NodeKind;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "[]".into();
+            };
+            canvas.inspect(|tree, layouts| {
+                let elements = layouts.iter().filter_map(|layout| {
+                    let node = tree.get(layout.node)?;
+                    let (kind, text) = match &node.kind {
+                        NodeKind::Text(t) => ("text", t.content.as_str()),
+                        NodeKind::TextField(f) => ("input", if matches!(f.kind,mikui_runtime::TextFieldKind::Password|mikui_runtime::TextFieldKind::File) { "" } else { f.value.as_str() }),
+                        NodeKind::Button(b) => ("button", b.label.as_str()),
+                        NodeKind::Image(_) => ("image", ""),
+                        _ => return None,
+                    };
+                    let r = layout.rect;
+                    Some(serde_json::json!({"kind":kind,"text":text,"x":r.origin.x,"y":r.origin.y,
+                        "width":r.size.width,"height":r.size.height}))
+                }).collect::<Vec<_>>();
+                serde_json::Value::Array(elements).to_string()
+            })
+        })
+    }
+
+    /// Live control state and measured hit targets for WebGPU input tests.
+    /// Keep password values out of the inspection output.
+    #[wasm_bindgen]
+    pub fn debug_example_controls() -> String {
+        use mikui_runtime::{view_geometry::ElementAttributes, NodeKind};
+        use serde_json::json;
+        fn text_length(tree: &mikui_runtime::AppTree, id: mikui_runtime::NodeId) -> usize {
+            let Some(node) = tree.get(id) else { return 0 };
+            if node.resolved.hidden {
+                return 0;
+            }
+            if let NodeKind::Text(text) = &node.kind {
+                return text.content.chars().count();
+            }
+            node.children.iter().map(|&id| text_length(tree, id)).sum()
+        }
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas)=slot.as_ref() else { return "[]".into() };
+            let focused = canvas.debug_focused_control_center();
+            canvas.inspect(|tree,layouts|{
+                let items=layouts.iter().filter_map(|layout|{
+                    let node=tree.get(layout.node)?;
+                    let (kind,mut data)=match &node.kind {
+                        NodeKind::Icon(_)=>("icon",json!({})),
+                        NodeKind::ScrollArea(_)=>("scroll-area",json!({"offset":canvas.debug_scroll_offset(node.id)})),
+                        NodeKind::Image(image)=>("image",json!({"label":image.alt})),
+                        NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder,"type":f.kind,"disabled":f.disabled,"required":f.required,"invalid":f.invalid,"focused":tree.focused_text_field()==Some(node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}})),
+                        NodeKind::Button(b)=>("button",json!({
+                            "label":b.details.as_ref().and_then(|d|d.accessible_name.as_deref()).unwrap_or(&b.label),
+                            "disabled":b.disabled,
+                            "copied":tree.presentation::<mikui_core::components::element_command::CopyState>(node.id).map(|s|s.copied),
+                            "pressed":tree.presentation::<mikui_core::components::element_command::ButtonState>(node.id).and_then(|s|s.pressed),
+                        })),
+                        NodeKind::Custom{type_name,props} if type_name=="select" => {
+                            use mikui_core::components::select::{self, Row};
+                            let options = select::rows(props).filter_map(|row| match row {
+                                Row::Group(_) => None,
+                                Row::Option{index,label,disabled}=>{
+                                    let meta=&props["option_meta"][index];
+                                    Some(json!({"label":label,"disabled":disabled,"value":meta["value"],"group":meta["group"]}))
+                                }
+                            }).collect::<Vec<_>>();
+                            let mut rows = vec![];
+                            if let (Some([x,top,width,height]),Some(field))=(canvas.debug_value_bounds(node.id),tree.presentation::<mikui_style::element::ChoiceField>(node.id)) {
+                                let step=field.row_height;
+                                let choices=select::popup_rows(tree,node.id,props,(height/step).round() as usize);
+                                for (i,row) in choices.enumerate() {
+                                    let (label,index,disabled)=match row{
+                                        Row::Group(label)=>(label,None,true),
+                                        Row::Option{label,index,disabled}=>(label,Some(index),disabled)
+                                    };
+                                    rows.push(json!({"label":label,"index":index,"disabled":disabled,"x":x,
+                                        "y":top+i as f32*step,"width":width,"height":step}));
+                                }
+                            }
+                            ("select",json!({"id":props["id"],"open":props["open"],"label":props["label"],
+                                "selected":select::selected_index(props),"value":select::selected_value(props),
+                                "highlighted":props["highlighted"],"disabled":props["disabled"],"options":options,"rows":rows,
+                                "invalid":select::is_invalid(tree,node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}}))
+                        }
+                        NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
+                            "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
+                            "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
+                        })),
+                        NodeKind::View(_) | NodeKind::Text(_)=>{
+                            let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
+                            let attr=|name|attributes.iter().find(|(k,_)|*k==name).map(|(_,v)|v.as_str());
+                            let access = tree.presentation::<mikui_runtime::AccessSemantics>(node.id);
+                            let role = attr("role").or_else(||access.and_then(|s|match s.role {
+                                mikui_runtime::AccessRole::Link=>Some("link"),
+                                mikui_runtime::AccessRole::Status=>Some("status"),
+                                mikui_runtime::AccessRole::Button=>Some("button"),
+                                _=>None,
+                            }));
+                            (attr("role").or_else(||attr("data-slot"))?,json!({"slot":attr("data-slot"),"align":attr("data-align"),"role":role,"variant":attr("data-variant"),"hidden":attr("aria-hidden")==Some("true"),"shimmer":tree.presentation::<mikui_style::element::Shimmer>(node.id).is_some(),"label":attr("aria-label").or_else(||access.and_then(|s|s.name.as_deref())),"value":attr("aria-valuenow").or_else(||attr("data-value")),"invalid":attr("aria-invalid").map(|v|v=="true"),"checked":attr("aria-checked"),"pressed":attr("aria-pressed").map(|v|v=="true"),"selected":attr("aria-selected").map(|v|v=="true"),"active":attr("data-active")}))
+                        }
+                        _=>return None,
+                    };
+                    let r=layout.rect;
+                    if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
+                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("aria-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant"),("aria-disabled","disabledState"),("aria-valuemax","max"),("aria-keyshortcuts","shortcut"),("data-status","status")] {
+                            if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
+                        }
+                        if attrs.0.iter().any(|(key,_)|*key=="data-message-id") {
+                            data["textLength"]=json!(text_length(tree,node.id));
+                            if let Some(preset)=tree.presentation::<mikui_core::headless::message_scroller::motion::Preset>(node.id) {
+                                use mikui_core::headless::message_scroller::motion::Preset;
+                                data["preset"]=json!(Preset::OPTIONS.iter().find(|p|&p.0==preset).map(|p|p.1));
+                            }
+                            if let Some(frame)=node.children.first().and_then(|id|tree.presentation::<mikui_style::element::PaintMotion>(*id)){
+                                data["opacity"]=json!(frame.opacity);
+                                data["translateX"]=json!(frame.x);
+                                data["translateY"]=json!(frame.y);
+                                data["scale"]=json!(frame.scale);
+                                data["blur"]=json!(frame.blur);
+                            }
+                        }
+                        if let Some(frame)=tree.presentation::<mikui_style::element::PaintMotion>(node.id) {
+                            data["opacity"]=json!(frame.opacity);
+                            data["translateY"]=json!(frame.y);
+                        }
+                        if let NodeKind::Text(text)=&node.kind{data["text"]=json!(text.content);}
+                        if let Some((_,value)) = attrs.0.iter().find(|(k,_)| *k=="title") {
+                            data["title"] = json!(value);
+                        }
+                    }
+                    if let Some(link)=tree.binding::<mikui_core::headless::link::Link>(node.id) {
+                        data["href"]=json!(link.href);
+                        data["label"]=json!(link.name);
+                        data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
+                        data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
+                    }
+                    if let NodeKind::Button(b)=&node.kind{data["text"]=json!(b.label);}
+                    if matches!(node.kind,NodeKind::View(_)) {
+                        data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
+                        data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
+                    }
+                    if kind=="slider" {data["disabled"]=json!(data["disabledState"]=="true");}
+                    let mut parent=node.parent;
+                    while let Some(ancestor)=parent.and_then(|id|tree.get(id)){
+                        if let Some(example)=ancestor.class.raw().split_whitespace().find_map(|s|s.strip_prefix("sample-id-")){
+                            data["example"]=json!(example);
+                            break;
+                        }
+                        parent=ancestor.parent;
+                    }
+                    data["kind"]=json!(kind);
+                    data["x"]=json!(r.origin.x);
+                    data["y"]=json!(r.origin.y);
+                    data["width"]=json!(r.size.width);
+                    data["height"]=json!(r.size.height);
+                    Some(data)
+                }).collect::<Vec<_>>();
+                json!(items).to_string()
+            })
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn debug_dropdown_menus() -> String {
+        debug_anchored_overlays()
+    }
+
+    #[wasm_bindgen]
+    pub fn debug_anchored_overlays() -> String {
+        use mikui_core::components::overlay::{self, Bounds};
+        use mikui_runtime::{view_geometry::ElementAttributes, NodeKind};
+        use serde_json::json;
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else { return "{}".into() };
+            let [x,y,width,height] = canvas.debug_overlay_viewport();
+            let focused = canvas.debug_focused_control_center();
+            canvas.inspect(|tree, layouts| {
+                let viewport = Bounds { x,y,width,height };
+                let layers = overlay::layers(tree,viewport);
+                let mut controls = Vec::new();
+                for layout in layouts {
+                    let id = layout.node;
+                    if !overlay::routed(tree,id) { continue; }
+                    let Some(node) = tree.get(id) else { continue };
+                    let attr = |name| tree.presentation::<ElementAttributes>(id)?
+                        .0.iter().find(|(k,_)| *k == name).map(|(_,value)|value.as_str());
+                    let name = match &node.kind {
+                        NodeKind::Button(props) => props.label.as_str(),
+                        _ => attr("aria-label").unwrap_or_default(),
+                    };
+                    let r = layout.rect;
+                    let x = r.origin.x + r.size.width / 2.;
+                    let y = r.origin.y + r.size.height / 2.;
+                    let layer = layers.iter().rposition(|l| overlay::contains(tree,l.panel,id));
+                    let example=std::iter::successors(node.parent,|id|tree.get(*id)?.parent)
+                        .filter_map(|id|tree.get(id)).find_map(|n|n.class.raw().split_whitespace().find_map(|t|t.strip_prefix("sample-id-")));
+                    let href=tree.binding::<mikui_core::headless::link::Link>(id).map(|link|link.href.as_str());
+                    let icon=node.children.iter().any(|id|tree.get(*id).is_some_and(|node|matches!(node.kind,NodeKind::Icon(_))));
+                    controls.push(json!({
+                        "example":example,"href":href,"icon":icon,
+                        "name":name,"x":x,"y":y,"width":r.size.width,"height":r.size.height,
+                        "slot":attr("data-slot"), "role":attr("role"), "variant":attr("data-variant"),
+                        "tabindex":attr("tabindex"), "expanded":overlay::expanded(tree,id),
+                        "layer":layer, "checked":attr("aria-checked").map(|v| v=="true"),
+                        "disabled":attr("aria-disabled")==Some("true"), "focused":focused==Some([x,y]),
+                    }));
+                }
+                let rects = layers.iter().filter_map(|l| {
+                    let r=layouts.iter().find(|layout| layout.node==l.panel)?.rect;
+                    Some(json!({"x":r.origin.x,"y":r.origin.y,"width":r.size.width,"height":r.size.height}))
+                }).collect::<Vec<_>>();
+                json!({"controls":controls,"layers":rects,"openLayers":layers.len()}).to_string()
+            })
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn debug_drawers() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "{}".into(), super::viewer_drawer::inspect)
+        })
+    }
+
+    /// Generic modal control state and measured input bounds for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_dialogs() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "[]".into(),
+                mikui_web::canvas::CanvasHandle::debug_dialogs,
+            )
+        })
+    }
+
+    /// Combobox control state and measured input bounds for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_comboboxes() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "[]".into(),
+                mikui_web::canvas::CanvasHandle::debug_comboboxes,
+            )
+        })
+    }
+
+    /// Chart control state and measured input bounds for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_charts() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "[]".into(),
+                mikui_web::canvas::CanvasHandle::debug_charts,
+            )
+        })
+    }
+
+    /// Overlay state for trusted Bubble browser interaction checks.
+    #[wasm_bindgen]
+    pub fn debug_overlay() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "null".into(),
+                mikui_web::canvas::CanvasHandle::debug_overlay,
+            )
+        })
+    }
+
+    /// The Button fixture exposes the menu hit geometry to the CDP checks.
+    #[wasm_bindgen]
+    pub fn debug_dropdown() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "null".into(),
+                mikui_web::canvas::CanvasHandle::debug_dropdown,
+            )
+        })
+    }
+
+    /// Data table state and control geometry for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_data_tables() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "[]".into(), super::viewer_data_table::debug_data_tables)
+        })
+    }
+
+    /// Code block state and control geometry for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_code_blocks() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "[]".into(), super::viewer_code_block::debug_canvas)
+        })
+    }
+
+    /// Carousel selection and control geometry for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_carousels() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref()
+                .map_or_else(|| "[]".into(), super::viewer_carousel::debug_carousels)
+        })
+    }
+
+    /// Accordion trigger state and measured hit geometry for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_disclosures() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "[]".into(),
+                mikui_web::canvas::CanvasHandle::debug_disclosures,
+            )
+        })
+    }
+
+    /// Alert Dialog trigger state and measured hit geometry for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_alert_dialogs() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            slot.as_ref().map_or_else(
+                || "[]".into(),
+                mikui_web::canvas::CanvasHandle::debug_alert_dialogs,
+            )
+        })
+    }
+
+    /// Calendar state and hit geometry for browser checks.
+    #[wasm_bindgen]
+    pub fn debug_calendars() -> String {
+        CANVAS_HANDLE.with(|slot| {
+            slot.borrow().as_ref().map_or_else(
+                || "[]".into(),
+                mikui_web::canvas::CanvasHandle::debug_calendars,
+            )
+        })
+    }
+
     /// Test/debug coordinates for hitting the focused control by pointer.
     #[wasm_bindgen]
     pub fn debug_focused_control_center() -> Vec<f32> {
@@ -1553,6 +2071,15 @@ mod canvas_demo {
         CANVAS_HANDLE.with(|cell| {
             if let Some(handle) = cell.borrow().as_ref() {
                 handle.set_theme(canvas_theme(value.as_deref()));
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn set_animation_time(seconds: Option<f32>) {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            if let Some(handle) = slot {
+                handle.set_animation_time(seconds);
             }
         });
     }
@@ -1688,6 +2215,7 @@ mod canvas_demo {
     /// `navigator.gpu` doesn't exist — lives in `webgpu.html` itself.
     #[wasm_bindgen]
     pub async fn canvas_start() -> Result<(), JsValue> {
+        super::read_motion_preference();
         let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
         let document = window
             .document()
@@ -1712,7 +2240,13 @@ mod canvas_demo {
         // #461: opt-in, small focus-capture scene. Reuse the real Input
         // row and its recipes/fonts while avoiding unrelated showcase work
         // during temporal capture. The default parity pane stays intact.
-        let root = if query_param("focusCapture").as_deref() == Some("1") {
+        let selected = super::viewer::selected();
+        if selected.is_some() {
+            super::install_component_styles(&document)?;
+        }
+        let root = if let Some(id) = selected.as_deref() {
+            super::viewer::scene(id)
+        } else if query_param("focusCapture").as_deref() == Some("1") {
             mikui_core::components::View::new()
                 .class("flex flex-col p-6")
                 .child(super::inputs(true))
@@ -1776,6 +2310,108 @@ mod canvas_demo {
             )
             .expect("Lato-Medium registers");
 
+        if matches!(
+            selected.as_deref(),
+            Some(
+                "button"
+                    | "accordion"
+                    | "alert"
+                    | "alert-dialog"
+                    | "aspect-ratio"
+                    | "date-picker"
+                    | "dialog"
+                    | "context-menu"
+                    | "direction"
+                    | "drawer"
+                    | "dropdown-menu"
+                    | "empty"
+                    | "field"
+                    | "hover-card"
+                    | "input"
+                    | "input-group"
+                    | "input-otp"
+                    | "item"
+                    | "kbd"
+                    | "label"
+                    | "marker"
+                    | "menubar"
+                    | "native-select"
+                    | "navigation-menu"
+                    | "pagination"
+                    | "popover"
+                    | "progress"
+                    | "questionnaire"
+                    | "radio-group"
+                    | "data-table"
+                    | "command"
+                    | "combobox"
+                    | "collapsible"
+                    | "code-block"
+                    | "checkbox"
+                    | "chart"
+                    | "carousel"
+                    | "calendar"
+                    | "card"
+                    | "avatar"
+                    | "breadcrumb"
+                    | "badge"
+            )
+        ) {
+            super::viewer_rtl::configure_bidi_labels(
+                &mut text_system,
+                &[lato_font_id, lato_medium_font_id, lato_bold_font_id],
+            )
+            .map_err(JsValue::from_str)?;
+        }
+        if matches!(selected.as_deref(), Some("bubble" | "message")) {
+            super::viewer_bubble::configure_emoji_labels(
+                &mut text_system,
+                &[lato_font_id, lato_medium_font_id, lato_bold_font_id],
+            )
+            .map_err(JsValue::from_str)?;
+        }
+        let group_trigger = if selected.as_deref() == Some("button") {
+            Some(
+                super::viewer_button::canvas_group_menu_trigger(&core)
+                    .ok_or_else(|| JsValue::from_str("More Options trigger is unavailable"))?,
+            )
+        } else {
+            None
+        };
+        let avatar_menu = if selected.as_deref() == Some("avatar") {
+            Some(
+                super::viewer_avatar::canvas_menu_trigger(&core)
+                    .ok_or_else(|| JsValue::from_str("Avatar menu trigger unavailable"))?,
+            )
+        } else {
+            None
+        };
+        let command_dialogs = if selected.as_deref() == Some("command") {
+            super::viewer_command::canvas_dialog_triggers(&core)
+        } else {
+            Vec::new()
+        };
+        let date_picker_targets = if selected.as_deref() == Some("date-picker") {
+            super::viewer_date_picker::canvas_picker_targets(&core)
+        } else {
+            Vec::new()
+        };
+
+        let attachment_preview = if selected.as_deref() == Some("attachment") {
+            Some(
+                super::viewer_attachment::canvas_preview_trigger(&core)
+                    .ok_or_else(|| JsValue::from_str("Attachment trigger unavailable"))?,
+            )
+        } else {
+            None
+        };
+        let row_menus = if selected.as_deref() == Some("data-table") {
+            super::viewer_data_table::canvas_menus(&core)
+        } else if selected.as_deref() == Some("breadcrumb") {
+            super::viewer_breadcrumb::canvas_menus(&core)
+        } else {
+            Vec::new()
+        };
         let initial_theme = canvas_theme(query_param("theme").as_deref());
         // Fixture-only lane probe for Checkbox captures. Keep the normal
         // registered-font path as the default; exercise actual bitmap GPU
@@ -1804,6 +2440,33 @@ mod canvas_demo {
         .await
         .map_err(JsValue::from)?;
 
+        if matches!(
+            selected.as_deref(),
+            Some("bubble" | "drawer" | "marker" | "questionnaire")
+        ) {
+            super::viewer_toast::mount()?;
+        }
+        if let Some(trigger) = avatar_menu {
+            super::viewer_avatar::canvas_menu(&handle, trigger)?;
+        }
+        if !command_dialogs.is_empty() {
+            super::viewer_command::mount_canvas_dialogs(&handle, command_dialogs)?;
+        }
+        if !date_picker_targets.is_empty() {
+            super::viewer_date_picker::mount_canvas_pickers(&handle, date_picker_targets)?;
+        }
+
+        if let Some(trigger) = attachment_preview {
+            super::viewer_attachment::mount_canvas_preview(&handle, trigger)?;
+        }
+        for menu in row_menus {
+            handle
+                .attach_dropdown(menu)
+                .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        }
+        if let Some(trigger) = group_trigger {
+            super::viewer_button::canvas_group_menu(&handle, trigger)?;
+        }
         CANVAS_HANDLE.with(|cell| *cell.borrow_mut() = Some(handle.clone()));
 
         let message_handle = handle;
@@ -3647,12 +4310,12 @@ mod tests {
             // above — pinned as a regression guard only.
             ("tabs-row", RowParity::KnownGap(128.0)),
             ("select-row", RowParity::KnownGap(36.0)),
-            ("alert-row", RowParity::KnownGap(136.0)),
+            ("alert-row", RowParity::KnownGap(140.0)),
             ("skeleton-row", RowParity::KnownGap(44.0)),
             ("breadcrumb-row", RowParity::KnownGap(20.0)),
             ("avatar-row", RowParity::KnownGap(20.0)),
             ("collapsible-row", RowParity::KnownGap(100.0)),
-            ("accordion-row", RowParity::KnownGap(92.0)),
+            ("accordion-row", RowParity::KnownGap(115.0)),
             ("pagination-row", RowParity::KnownGap(36.0)),
             ("input-otp-row", RowParity::KnownGap(40.0)),
             ("command-row", RowParity::KnownGap(144.0)),
@@ -3703,10 +4366,10 @@ mod tests {
         // own heights, + 2*24 margins = 212) bring the total to 1487 +
         // 212 = 1699. The #271 menu-triggers row adds 36px plus its
         // 24px top margin. The #274 Table adds its own 100px height and
-        // 24px top margin, and the #582 rows add 968px including their margins.
+        // 24px top margin, and the #582 rows add 995px including their margins.
         let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 2851.0).abs() < 0.5,
+            (natural_height - 2878.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"
@@ -3809,5 +4472,28 @@ mod tests {
              border-inset right edge ({box_right_edge}), not the full \
              canvas's — got track {track:?}"
         );
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_motion_preference() {
+    if let Some(query) = web_sys::window().and_then(|w| {
+        w.match_media("(prefers-reduced-motion: reduce)")
+            .ok()
+            .flatten()
+    }) {
+        use wasm_bindgen::{closure::Closure, JsCast};
+        mikui_runtime::animation::set_reduced_motion(query.matches());
+        // Each pane owns one media query for the lifetime of its document.
+        let current = query.clone();
+        let change = Closure::<dyn FnMut()>::new(move || {
+            mikui_runtime::animation::set_reduced_motion(current.matches());
+        });
+        if query
+            .add_event_listener_with_callback("change", change.as_ref().unchecked_ref())
+            .is_ok()
+        {
+            change.forget();
+        }
     }
 }

@@ -116,8 +116,13 @@ impl WgpuApp {
         };
         let width = self.scene.viewport.width;
         for mut gap in gaps {
-            if !self.sidebar_allows(core.borrow().tree(), gap.area) {
-                continue;
+            {
+                let core = core.borrow();
+                if !self.sidebar_allows(core.tree(), gap.area)
+                    || !self.overlay_allows(core.tree(), gap.area)
+                {
+                    continue;
+                }
             }
             let mut original_offsets = None;
             while let Some(target) = retirement.next(&mut gap, width) {

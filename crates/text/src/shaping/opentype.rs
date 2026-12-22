@@ -1,4 +1,4 @@
-//! Opt-in, CPU-only OpenType adapters. No legacy `TextSystem` calls them.
+//! Opt-in, CPU-only OpenType adapters. Legacy text layout bypasses them.
 //!
 //! `shape_latin_span` shapes an entire independent, unwrapped LTR span with default
 //! features, `latn`/`und`, static fonts and no synthesis. Candidates are explicit
@@ -24,6 +24,7 @@ mod layout;
 pub use layout::{layout_latin_span, LatinLayout, LatinLayoutError};
 pub mod bidi;
 mod bidi_layout;
+pub(crate) use bidi_layout::BidiLabelCache;
 mod bidi_wrap;
 pub use bidi_layout::{layout_bidi_line, BidiLayout, BidiLayoutError};
 pub use bidi_wrap::{plan_wrapped_bidi_text, WrappedBidiPlan, WrappedLine};

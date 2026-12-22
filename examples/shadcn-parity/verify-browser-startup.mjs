@@ -111,7 +111,33 @@ async function run(mode, expected, maxMs) {
   console.log(`PASS browser startup ${mode} (${Math.round(performance.now() - start)}ms)`);
 }
 
+// The old document can still report success when the picker starts navigation.
+async function checkReload() {
+  const { waitForPaneReload, closeServer } = await import(measure);
+  const old = { origin: 1, language: 'ar', smoke: 'pass' };
+  const next = { origin: 2, language: 'he' };
+  const responses = [old, new Error('Execution context was destroyed'), next, { ...next, smoke: 'pass' }];
+  const cdp = { async send(method) {
+    assert.equal(method, 'Runtime.evaluate');
+    assert.ok(responses.length, 'unexpected extra readiness probe');
+    const value = responses.shift();
+    if (value instanceof Error) throw value;
+    return { result: { value } };
+  } };
+  try {
+    await waitForPaneReload(cdp, old.origin, 'he');
+    assert.equal(responses.length, 0, 'wait for the replacement document to mount');
+    responses.push({ ...next, smoke: 'fail' });
+    await assert.rejects(waitForPaneReload(cdp, old.origin, 'he'), /Unexpected pane.*fail/);
+    responses.push({ ...next, language: 'en', smoke: 'pass' });
+    await assert.rejects(waitForPaneReload(cdp, old.origin, 'he'), /Unexpected pane.*en/);
+  } finally {
+    closeServer();
+  }
+}
+
 try {
+  await checkReload();
   await run('retained-stderr', [/Chrome exited before CDP was ready/, /exitCode=25/, /retained stderr sentinel/], 5000);
   await run('spawn', [/Chrome spawn failed:.*ENOENT/, /pid=\(none\)/, /stderr:\n\(empty\)/], 5000);
   await run('exit', [/Chrome exited before CDP was ready/, /exitCode=23/, /early exit sentinel/], 5000);

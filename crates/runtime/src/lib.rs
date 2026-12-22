@@ -67,6 +67,7 @@ pub mod rich_text;
 pub mod semantics;
 pub mod style;
 pub mod tree;
+pub mod view_geometry;
 
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
@@ -79,13 +80,13 @@ pub use animation::{
 pub use diff::{diff_keyed, DiffOp};
 pub use icon::{status_circles, status_document, IconDocument, IconImage};
 pub use props::{
-    ButtonVariant, ButtonVariantParseError, ImageFit, ImageFitParseError, ImageFormat,
-    TableCellKind, TableCellKindParseError, TableSectionKind, TableSectionKindParseError,
-    TextVariant, TextVariantParseError,
+    ButtonDetails, ButtonIconPosition, ButtonSize, ButtonVariant, ButtonVariantParseError,
+    ImageFit, ImageFitParseError, ImageFormat, TableCellKind, TableCellKindParseError,
+    TableSectionKind, TableSectionKindParseError, TextVariant, TextVariantParseError,
 };
 pub use semantics::{
-    access_semantics, custom_has_explicit_access_hint, tree_access_semantics, AccessAction,
-    AccessChecked, AccessRole, AccessSemantics,
+    access_semantics, custom_has_explicit_access_hint, explicit_accessible_name,
+    tree_access_semantics, AccessAction, AccessChecked, AccessRole, AccessSemantics,
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,
@@ -93,8 +94,8 @@ pub use style::{
 };
 pub use tree::{
     AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, IconColor,
-    IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId, NodeKind, TextFieldProps,
-    TextProps, TextureHandle, Transform, ViewProps,
+    IconLabel, IconProps, ImageProps, ImageSource, Node, NodeId, NodeKind, TextFieldKind,
+    TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
 };
 
 pub mod windowed;

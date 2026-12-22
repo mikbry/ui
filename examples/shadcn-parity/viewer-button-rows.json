@@ -1,0 +1,17 @@
+[
+  { "id": "demo", "label": "Preview", "height": 100 },
+  { "id": "size", "label": "Size", "height": 280 },
+  { "id": "default", "label": "Default", "height": 100 },
+  { "id": "outline", "label": "Outline", "height": 100 },
+  { "id": "secondary", "label": "Secondary", "height": 100 },
+  { "id": "ghost", "label": "Ghost", "height": 100 },
+  { "id": "destructive", "label": "Destructive", "height": 100 },
+  { "id": "link", "label": "Link", "height": 100 },
+  { "id": "icon", "label": "Icon", "height": 100 },
+  { "id": "with-icon", "label": "With Icon", "height": 100 },
+  { "id": "rounded", "label": "Rounded", "height": 100 },
+  { "id": "spinner", "label": "Spinner", "height": 100 },
+  { "id": "button-group", "label": "Button Group", "height": 100 },
+  { "id": "as-link", "label": "As Link", "height": 100 },
+  { "id": "rtl", "label": "RTL", "height": 180 }
+]

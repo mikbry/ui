@@ -1,3 +1,43 @@
+pub mod feedback;
+
+use mikui_runtime::{AccessAction, AccessRole, AccessSemantics, ActionId, AppTree, NodeId};
+
+/// A button whose contents are passive children of an ordinary view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PressAction(ActionId);
+
+impl PressAction {
+    pub(crate) fn bind(
+        tree: &mut AppTree,
+        id: NodeId,
+        name: &str,
+        callback: std::rc::Rc<dyn Fn()>,
+    ) {
+        let Some(action) = tree.register_node_action(id, move |ctx| {
+            callback();
+            ctx.mark_dirty();
+        }) else {
+            return;
+        };
+        tree.set_binding(id, Self(action));
+        tree.set_presentation(
+            id,
+            AccessSemantics {
+                role: AccessRole::Button,
+                name: Some(name.into()),
+                focusable: true,
+                actions: vec![AccessAction::Press],
+                ..Default::default()
+            },
+        );
+    }
+
+    pub fn enabled(tree: &AppTree, id: NodeId) -> Option<ActionId> {
+        let action = tree.binding::<Self>(id)?;
+        (!tree.inherits_disabled(id)).then_some(action.0)
+    }
+}
+
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::State;

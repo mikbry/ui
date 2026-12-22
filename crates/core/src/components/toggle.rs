@@ -147,6 +147,16 @@ impl LowerToTree for Toggle {
             "on_uncheck_action": on_uncheck_action,
         });
         let id = tree.push_custom(parent, "toggle", props, class)?;
+        tree.set_presentation(
+            id,
+            mikui_runtime::AccessSemantics {
+                role: mikui_runtime::AccessRole::ToggleButton(checked),
+                name: (!label.is_empty()).then_some(label),
+                focusable: true,
+                actions: vec![mikui_runtime::AccessAction::Press],
+                ..Default::default()
+            },
+        );
         tree.own_actions(id, on_check_action.into_iter().chain(on_uncheck_action));
         Ok(id)
     }
@@ -200,6 +210,13 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
     let mut new_props = props.clone();
     new_props["checked"] = json!(new_checked);
     tree.set_custom_props(id, &new_props);
+    if let Some(mut semantics) = tree
+        .presentation::<mikui_runtime::AccessSemantics>(id)
+        .cloned()
+    {
+        semantics.role = mikui_runtime::AccessRole::ToggleButton(new_checked);
+        tree.set_presentation(id, semantics);
+    }
 
     if new_checked {
         on_check

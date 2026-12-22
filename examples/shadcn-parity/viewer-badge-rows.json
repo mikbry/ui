@@ -1,0 +1,9 @@
+[
+  { "id": "demo", "label": "Preview", "height": 100 },
+  { "id": "variants", "label": "Variants", "height": 100 },
+  { "id": "icon", "label": "With Icon", "height": 100 },
+  { "id": "spinner", "label": "With Spinner", "height": 100 },
+  { "id": "link", "label": "Link", "height": 100 },
+  { "id": "colors", "label": "Custom Colors", "height": 100 },
+  { "id": "rtl", "label": "RTL", "height": 160 }
+]

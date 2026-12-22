@@ -88,6 +88,90 @@ impl DatePicker {
     }
 }
 
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// Format a date for a labelled picker and its companion input.
+pub fn format_picker_date(date: CalendarDate, short_month: bool, two_digit_day: bool) -> String {
+    let month = MONTHS[usize::from(date.month() - 1)];
+    let month = if short_month { &month[..3] } else { month };
+    let day = if two_digit_day {
+        format!("{:02}", date.day())
+    } else {
+        date.day().to_string()
+    };
+    format!("{month} {day}, {}", date.year())
+}
+
+/// Parse an ISO or English month date and common relative scheduling phrases.
+/// The application supplies the civil reference date, so parsing has no clock
+/// or time-zone dependency.
+pub fn parse_picker_date(value: &str, today: CalendarDate) -> Option<CalendarDate> {
+    let value = value.trim().to_ascii_lowercase();
+    let mut iso = value.split('-');
+    if let (Some(year), Some(month), Some(day), None) =
+        (iso.next(), iso.next(), iso.next(), iso.next())
+    {
+        return CalendarDate::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
+    }
+    let text = value.replace(',', " ");
+    let words: Vec<_> = text.split_whitespace().collect();
+    match words.as_slice() {
+        ["today"] => Some(today),
+        ["tomorrow"] => today.checked_add_days(1),
+        ["yesterday"] => today.checked_add_days(-1),
+        ["next", "week"] => today.checked_add_days(7),
+        ["next", "month"] => today.checked_add_months(1),
+        ["next", weekday] => {
+            let index = [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday",
+            ]
+            .iter()
+            .position(|name| name == weekday)? as i32;
+            let days = (index - i32::from(today.weekday()) - 1).rem_euclid(7) + 1;
+            today.checked_add_days(days)
+        }
+        ["in", amount, unit] => relative_date(today, amount.parse().ok()?, unit),
+        [amount, unit, "ago"] => {
+            relative_date(today, amount.parse::<i32>().ok()?.checked_neg()?, unit)
+        }
+        [month, day, year] => {
+            let month = MONTHS.iter().position(|name| {
+                name.eq_ignore_ascii_case(month) || name[..3].eq_ignore_ascii_case(month)
+            })?;
+            CalendarDate::new(year.parse().ok()?, month as u8 + 1, day.parse().ok()?)
+        }
+        _ => None,
+    }
+}
+
+fn relative_date(today: CalendarDate, amount: i32, unit: &str) -> Option<CalendarDate> {
+    match unit {
+        "day" | "days" => today.checked_add_days(amount),
+        "week" | "weeks" => today.checked_add_days(amount.checked_mul(7)?),
+        "month" | "months" => today.checked_add_months(amount),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +183,24 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
     fn d(day: u8) -> CalendarDate {
         CalendarDate::new(2024, 2, day).unwrap()
+    }
+    #[test]
+    fn picker_text_resolves_relative_and_absolute_civil_dates() {
+        let today = d(28);
+        for (text, expected) in [
+            (" Tomorrow ", d(29)),
+            ("in 2 days", CalendarDate::new(2024, 3, 1).unwrap()),
+            ("Next Wednesday", CalendarDate::new(2024, 3, 6).unwrap()),
+            ("1 week ago", d(21)),
+            ("February 29, 2024", d(29)),
+            ("2024-02-29", d(29)),
+        ] {
+            assert_eq!(parse_picker_date(text, today), Some(expected), "{text}");
+        }
+        assert_eq!(parse_picker_date("2023-02-29", today), None);
+        assert_eq!(parse_picker_date("in 2147483647 weeks", today), None);
+        assert_eq!(parse_picker_date("a while", today), None);
+        assert_eq!(format_picker_date(d(1), true, true), "Feb 01, 2024");
     }
     #[test]
     fn deterministic_selection_clear_dismiss_and_disabled_repair() {
