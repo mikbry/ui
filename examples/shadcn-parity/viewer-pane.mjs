@@ -69,6 +69,29 @@ export function isolateReference(id) {
   window.scrollTo(0, 0);
 }
 
+// The reference documents can link to headings outside their examples.
+// Supply those fragment targets at the same row boundaries in each pane.
+export async function installRowAnchors(component, canvas) {
+  if (component !== 'marker') return;
+  const rows = await (await fetch('./viewer-' + component + '-rows.json')).json();
+  let top = 0;
+  for (const {id, anchor, height} of rows) {
+    if (anchor) {
+      if (canvas) {
+        const target = document.createElement('span');
+        target.id = anchor;
+        target.style.position = 'absolute';
+        target.style.top = canvas.offsetTop + top + 'px';
+        target.setAttribute('aria-hidden', 'true');
+        canvas.before(target);
+      } else {
+        document.querySelector('[data-example="' + CSS.escape(id) + '"]').id = anchor;
+      }
+    }
+    top += height;
+  }
+}
+
 // A canvas repaint walks the whole tree. Run only while a loading row is
 // actually visible, even inside the comparison's scrolling iframe.
 export async function animateSpinners(canvas, component, setTime) {

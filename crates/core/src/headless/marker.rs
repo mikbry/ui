@@ -28,8 +28,10 @@ impl Message {
         Some(AccessSemantics {
             role: if self.status {
                 AccessRole::Status
+            } else if content.is_empty() {
+                AccessRole::Image
             } else {
-                AccessRole::StaticText
+                AccessRole::Group
             },
             name: (!name.is_empty()).then(|| name.to_owned()),
             ..Default::default()

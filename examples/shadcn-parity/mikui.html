@@ -73,6 +73,7 @@
           const key = [...row.classList].find(name => name.startsWith('button-sample-') && name !== 'button-sample-row');
           row.dataset.example = key.slice('button-sample-'.length);
         }
+        await (await import('./viewer-pane.mjs')).installRowAnchors(component);
         document.documentElement.dataset.smoke = 'pass';
         return;
       }

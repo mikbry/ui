@@ -427,6 +427,7 @@ export function collectSources() {
       if (component === 'marker') {
         rust['Marker parts'] = excerpt('crates/core/src/components/marker.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['Message semantics'] = excerpt('crates/core/src/headless/marker.rs');
+        rust['DOM text wrapping'] = excerpt('crates/web/styles.css', /^  :where\(a\.no-underline\)/, /^  :where\(\.wrap-break-word\)/);
         rust['Marker recipe'] = excerpt('crates/style/src/marker.rs');
         ref['Reference frame'] = tsx('marker-examples');
         ref.Theme = excerpt(reference + 'rhea-blue.css');
@@ -436,6 +437,9 @@ export function collectSources() {
         }
         if (['demo', 'shimmer', 'status'].includes(id)) {
           rust['Animation loop'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}$/);
+        }
+        if (['demo', 'shimmer', 'link-button'].includes(id)) {
+          rust['WebGPU text decorations'] = excerpt('crates/graphics/src/walker.rs', /^    let first_glyph = ctx.scene/, /^    if slot.is_some\(\)/, -1);
         }
         if (['demo', 'shimmer'].includes(id)) {
           rust['DOM shimmer'] = excerpt('crates/web/styles.css', /^  @keyframes mikui-shimmer/, /^  :where\(a\[data-mikui-hover-fill/, -1);
@@ -448,6 +452,7 @@ export function collectSources() {
           ref.Spinner = tsx('ui/rhea/spinner');
         }
         if (id === 'link-button') {
+          rust['Row anchors'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function installRowAnchors/, /^}$/);
           rust['Link semantics'] = excerpt('crates/core/src/headless/link.rs');
           rust['Button semantics'] = excerpt('crates/core/src/headless/button.rs', /^pub struct PressAction/, /^}$/);
           rust['Button parts'] = fn('crates/core/src/components/view_input.rs', 'button_view');

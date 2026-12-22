@@ -38,7 +38,6 @@ pub(super) fn paint(
             let mut glyph = primitive.clone();
             let color = match &mut glyph {
                 Primitive::PositionedText { color, .. } => color,
-                Primitive::Text(text) => &mut text.style.color,
                 Primitive::Quad(quad) => &mut quad.fill,
                 _ => continue,
             };

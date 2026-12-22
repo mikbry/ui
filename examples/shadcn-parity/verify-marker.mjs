@@ -157,7 +157,9 @@ async function verify(cdp, host, theme, direction) {
     assert.equal(red < 0.5, theme === 'dark', context + ' canvas background');
   }
   let action;
-  for (const width of [840, 320]) {
+  // The pinned separator refuses to wrap at 160px. Mik/ui should
+  // still keep its caption inside the row when side lines collapse.
+  for (const width of host === 'reference' ? [840, 320] : [840, 160, 320]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width, height: height + 32, deviceScaleFactor: 1, mobile: false,
     });
@@ -184,7 +186,7 @@ async function verify(cdp, host, theme, direction) {
         assert.equal(Boolean(marker.icon), Boolean(icon), details + ' named icon');
         assert.equal(marker.spinner, Boolean(spinner), details + ' spinner');
         assert.equal(marker.shimmer, Boolean(shimmer), details + ' shimmer');
-        if (variant === 'separator') {
+        if (variant === 'separator' && width >= 320) {
           assert.equal(marker.dividerCount, 2, details + ' both divider lines');
         }
         if (variant === 'border') {
@@ -216,6 +218,15 @@ async function verify(cdp, host, theme, direction) {
     assert.ok(noMotion.every(m=>!m.shimmer), context + ' reduced motion stops shimmer');
   }
 
+  if (host === 'dom') {
+    const decoration = await read(`(() => {
+      const link = document.querySelector('a[href="#links-and-buttons"]');
+      const caption = link.querySelector('[data-slot=marker-content]');
+      return [getComputedStyle(link).textDecorationLine, getComputedStyle(caption).textDecorationLine,
+        getComputedStyle(caption).textUnderlineOffset];
+    })()`);
+    assert.deepEqual(decoration, ['none', 'underline', '3px'], context + ' single caption underline');
+  }
   const anchorSelector = `a[href="${destination}"]`;
   const anchor = async () => read(`(() => {
     const a = document.querySelector(${JSON.stringify(anchorSelector)});
@@ -223,6 +234,8 @@ async function verify(cdp, host, theme, direction) {
     return {...a.getBoundingClientRect().toJSON(), name: a.getAttribute('aria-label') || a.textContent.trim(),
       target: a.target, focused: a === document.activeElement};
   })()`);
+  const destinationTop = await read(`document.getElementById(${JSON.stringify(destination.slice(1))})?.getBoundingClientRect().top`);
+  assert.equal(destinationTop, rows.get('link-button').top, context + ' destination matches the row');
   const nativeLink = await until(anchor, result => result?.width > 0, context + ' native fragment link');
   assert.equal(nativeLink.name, link, context + ' link name');
   assert.equal(nativeLink.target, '', context + ' same-page destination');
@@ -235,8 +248,12 @@ async function verify(cdp, host, theme, direction) {
   }
   await until(() => read('location.hash'), value => value === destination, context + ' fragment navigation');
 
+  assert.ok(await read('document.querySelector(":target")?.id === location.hash.slice(1)'), context + ' live fragment target');
   if (theme === 'dark') {
+    // Following the native fragment moves the sequential focus start to
+    // the row. The first Tab can land back on its first control.
     await press(cdp, 'Tab', 'Tab', 9);
+    if ((await anchor())?.focused) await press(cdp, 'Tab', 'Tab', 9);
     const focused = () => gpu
       ? read("import('./pkg-canvas/shadcn_parity.js').then(m=>m.debug_focused_control())")
       : read("document.activeElement?.textContent.trim() || ''");

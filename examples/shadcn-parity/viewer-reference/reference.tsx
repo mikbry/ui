@@ -219,13 +219,14 @@ const attachmentExamples = {
 }
 
 type ExampleRowsProps = {
-  rows: ReadonlyArray<{ id: string; label: string; height: number; frame?: string }>
+  rows: ReadonlyArray<{ id: string; label: string; height: number; frame?: string; anchor?: string }>
   examples: Readonly<Record<string, ReactNode>>
 }
 
 function ExampleRows({ rows, examples }: ExampleRowsProps) {
-  return rows.map(({ id, label, height, frame }) => (
+  return rows.map(({ id, label, height, frame, anchor }) => (
     <section
+      id={anchor}
       aria-label={label}
       data-example={id}
       key={id}

@@ -6045,6 +6045,13 @@ fn render_text(
     // — same text system, same spec, same width, so the two can never
     // disagree.
     let first_glyph = ctx.scene.primitives.len();
+    let underline = ctx
+        .tree
+        .presentation::<mikui_style::element::Underline>(node.id);
+    let shimmer = ctx
+        .tree
+        .presentation::<mikui_style::element::Shimmer>(node.id)
+        .is_some();
     if let Some(label) = layout.labels.and_then(|labels| labels.get(&node.id)) {
         let mut origin = content_rect.origin;
         if layout.geometry.is_rtl(node.id) {
@@ -6077,6 +6084,31 @@ fn render_text(
                         color,
                     }),
             );
+    } else if underline.is_some() || shimmer {
+        // Shape once so decorations follow the actual baseline and advance
+        // of each wrapped run. Reuse those glyphs across highlight clips.
+        let spec = LayoutSpec {
+            font_id: layout
+                .text_measure
+                .text_faces()
+                .for_weight(text_style.weight)
+                .unwrap_or(FontId::BITMAP),
+            font_size_px: font_size,
+            line_height_px: line_height,
+            align: map_align(align),
+            max_lines: Some((content_rect.size.height / line_height).floor().max(1.) as usize),
+            ..LayoutSpec::default()
+        };
+        let runs = ctx
+            .text_system
+            .layout(&text.content, &spec, Some(inner_width));
+        ctx.scene
+            .primitives
+            .extend(runs.into_iter().map(|run| Primitive::PositionedText {
+                run: Arc::new(run),
+                origin: content_rect.origin,
+                color,
+            }));
     } else {
         ctx.scene.text(Text {
             rect: content_rect,
@@ -6085,26 +6117,27 @@ fn render_text(
         });
     }
 
-    if let Some(line) = ctx
-        .tree
-        .presentation::<mikui_style::element::Underline>(node.id)
-    {
-        let baseline = content_rect.origin.y + (line_height + font_size * 0.7) / 2.;
-        ctx.scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(content_rect.origin.x, (baseline + line.0 as f32).round()),
-                Size::new(content_rect.size.width, 1.),
-            ),
-            fill: color,
-            corner_radii: CornerRadii::all(0.),
-            stroke: None,
-        });
+    if let Some(line) = underline {
+        for index in first_glyph..ctx.scene.primitives.len() {
+            let Primitive::PositionedText { run, origin, .. } = &ctx.scene.primitives[index] else {
+                continue;
+            };
+            let Some(first) = run.glyphs.first() else {
+                continue;
+            };
+            let last = run.glyphs.last().unwrap();
+            let x = origin.x + run.origin_x_px + first.x_px;
+            let y = origin.y + run.line_y_baseline_px + line.0 as f32;
+            let width = last.x_px + last.x_advance_px - first.x_px;
+            ctx.scene.quad(Quad {
+                rect: Rect::new(Point::new(x, y.round()), Size::new(width, 1.)),
+                fill: color,
+                corner_radii: CornerRadii::all(0.),
+                stroke: None,
+            });
+        }
     }
-    if ctx
-        .tree
-        .presentation::<mikui_style::element::Shimmer>(node.id)
-        .is_some()
-    {
+    if shimmer {
         if let Some(seconds) = ctx.registry.animation_seconds {
             shimmer::paint(
                 ctx,

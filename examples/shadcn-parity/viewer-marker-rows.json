@@ -6,5 +6,5 @@
   {"id": "separator", "label": "Separator", "frame": "center", "height": 256},
   {"id": "border", "label": "Border", "frame": "center", "height": 244},
   {"id": "icon", "label": "With Icon", "frame": "center", "height": 312},
-  {"id": "link-button", "label": "Links and Buttons", "frame": "center", "height": 204}
+  {"id": "link-button", "anchor": "links-and-buttons", "label": "Links and Buttons", "frame": "center", "height": 204}
 ]

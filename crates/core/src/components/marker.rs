@@ -16,6 +16,7 @@ use super::{
     view_input::{button_view, link_view, InlineElement, Passive},
     Component, Icon, IconLabel, LowerToTree, LoweringRegistry, Spinner,
 };
+use crate::headless::marker::{Interaction, Message};
 
 pub use mikui_runtime::conversation::MarkerVariant;
 
@@ -23,8 +24,6 @@ enum Media {
     Icon(Icon),
     Spinner,
 }
-
-use crate::headless::marker::{Interaction, Message};
 
 #[derive(Default)]
 struct Parts {
@@ -166,9 +165,12 @@ impl Marker {
             ("data-variant", self.variant.as_str().into()),
         ];
         if let Some(access) = parts.message.semantics(&self.content) {
-            if access.role == AccessRole::Status {
-                attributes.push(("role", "status".into()));
-            }
+            let role = match access.role {
+                AccessRole::Status => "status",
+                AccessRole::Image => "img",
+                _ => "group",
+            };
+            attributes.push(("role", role.into()));
             if let Some(name) = parts.message.label() {
                 attributes.push(("aria-label", name.to_owned()));
             }
@@ -241,8 +243,13 @@ impl Marker {
             } else {
                 recipe.content
             };
+            // The column can shrink in a flex row and remeasure its text at
+            // the remaining width, including beside fixed-size media.
+            let caption = tree.push_view(body, recipe.caption)?;
+            tree.set_presentation(caption, InlineElement::Span);
+            tree.set_presentation(caption, Passive);
             let content = tree.push_text(
-                body,
+                caption,
                 self.content.as_str(),
                 TextVariant::Body,
                 format!("{class} {}", parts.content_class),
@@ -485,7 +492,7 @@ mod tests {
             tree_access_semantics(tree, spinner).role,
             AccessRole::Generic
         );
-        let content = status.children[1];
+        let content = tree.get(status.children[1]).unwrap().children[0];
         assert_eq!(attr(tree, content, "data-slot"), Some("marker-content"));
         assert!(tree.presentation::<Shimmer>(content).is_some());
 
@@ -538,6 +545,8 @@ mod tests {
                 .unwrap()
                 .full_width
         );
+        assert_eq!(attr(tree, marker.id, "role"), Some("img"));
+        assert_eq!(attr(tree, marker.id, "aria-label"), Some("Synced"));
         assert_eq!(marker.children.len(), 1);
         let icon = marker.children[0];
         assert_eq!(attr(tree, icon, "aria-hidden"), Some("true"));
@@ -576,7 +585,7 @@ mod tests {
             Some(&HoverForeground(Paint::Foreground)),
         );
         assert_eq!(
-            tree.presentation::<Underline>(link.children[1]),
+            tree.presentation::<Underline>(tree.get(link.children[1]).unwrap().children[0]),
             Some(&Underline(3)),
         );
         assert_eq!(attr(tree, button.id, "role"), Some("button"));

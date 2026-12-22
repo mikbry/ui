@@ -288,24 +288,29 @@
     from { background-position: 100% 0; }
     to { background-position: 0 0; }
   }
-  @media (prefers-reduced-motion: no-preference) {
-    :where([data-mikui-shimmer]) {
-      --mikui-spread: calc(3ch + 40px);
-      --mikui-highlight: oklch(from currentColor l c h / calc(alpha * 0.2));
-      background-image: linear-gradient(110deg,
-        currentColor calc(50% - var(--mikui-spread)), var(--mikui-highlight) 50%,
-        currentColor calc(50% + var(--mikui-spread)));
-      background-repeat: no-repeat;
-      background-size: calc(200% + var(--mikui-spread) * 2) 100%;
-      background-clip: text;
-      -webkit-text-fill-color: transparent;
-      animation: mikui-shimmer 2s linear infinite;
+  @supports (background-clip: text) and (-webkit-text-fill-color: transparent) and (color: oklch(from currentColor l c h / calc(alpha * 0.2))) and (color: oklch(from currentColor max(0.8, calc(l + 0.4)) c h / calc(alpha + 0.4))) {
+    @media (prefers-reduced-motion: no-preference) {
+      :where([data-mikui-shimmer]) {
+        --mikui-spread: calc(3ch + 40px);
+        --mikui-highlight: oklch(from currentColor l c h / calc(alpha * 0.2));
+        background-image: linear-gradient(110deg,
+          currentColor calc(50% - var(--mikui-spread)), var(--mikui-highlight) 50%,
+          currentColor calc(50% + var(--mikui-spread)));
+        background-repeat: no-repeat;
+        background-size: calc(200% + var(--mikui-spread) * 2) 100%;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        animation: mikui-shimmer 2s linear infinite;
+      }
+      :where(.dark [data-mikui-shimmer]) {
+        --mikui-highlight: oklch(from currentColor max(0.8, calc(l + 0.4)) c h / calc(alpha + 0.4));
+      }
+      :where([data-mikui-shimmer]:dir(rtl)) { animation-direction: reverse; }
     }
-    :where(.dark [data-mikui-shimmer]) {
-      --mikui-highlight: oklch(from currentColor max(0.8, calc(l + 0.4)) c h / calc(alpha + 0.4));
-    }
-    :where([data-mikui-shimmer]:dir(rtl)) { animation-direction: reverse; }
   }
+  :where(a.no-underline) { text-decoration: none; }
+  :where(.min-w-0) { min-width: 0; }
+  :where(.wrap-break-word) { overflow-wrap: break-word; }
   :where(a[data-mikui-hover-fill]) { color: inherit; text-decoration: none; }
   :where([data-mikui-hover-fill]) { --mikui-active-fill: initial; }
   :where([data-mikui-hover-fill]:hover:not([aria-disabled="true"])) {
