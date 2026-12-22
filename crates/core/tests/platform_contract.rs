@@ -363,6 +363,71 @@ fn a_dropped_receiver_rejects_posts_without_a_wake() {
 }
 
 #[test]
+fn a_receiver_dropped_after_a_post_withdraws_only_its_own_wake() {
+    let mut platform = TestPlatform::new();
+    let handle = platform.wake_handle();
+    let (sender, receiver) = handle.mailbox::<u32>();
+    sender.post(1).unwrap();
+    sender.post(2).unwrap();
+    drop(receiver);
+    assert_eq!(wakes(&drain(&mut platform)), 0);
+
+    // Another mailbox, and a plain wake, keep theirs.
+    let (gone, dropped) = handle.mailbox::<u32>();
+    let (kept, receiver) = handle.mailbox::<u32>();
+    gone.post(1).unwrap();
+    kept.post(2).unwrap();
+    drop(dropped);
+    assert_eq!(wakes(&drain(&mut platform)), 1);
+    assert_eq!(receiver.take(), Some(2));
+    handle.wake().unwrap();
+    kept.post(3).unwrap();
+    drop(receiver);
+    assert_eq!(wakes(&drain(&mut platform)), 1);
+
+    // A wake already delivered is not withdrawn from a later turn.
+    let (old, receiver) = handle.mailbox::<u32>();
+    old.post(1).unwrap();
+    assert_eq!(wakes(&drain(&mut platform)), 1);
+    let (new, other) = handle.mailbox::<u32>();
+    new.post(2).unwrap();
+    drop(receiver);
+    assert_eq!(wakes(&drain(&mut platform)), 1);
+    assert_eq!(other.take(), Some(2));
+}
+
+/// Posts again when dropped: deadlocks if that happens under the lock.
+struct PostsOnDrop(Option<mikui_core::platform::WakeSender<PostsOnDrop>>);
+
+impl Drop for PostsOnDrop {
+    fn drop(&mut self) {
+        if let Some(sender) = self.0.take() {
+            let _ = sender.post(PostsOnDrop(None));
+        }
+    }
+}
+
+#[test]
+fn a_value_replaced_while_the_waker_panics_is_dropped_unlocked() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let source = WakeSource::new(move || {
+        assert!(counted.fetch_add(1, Ordering::SeqCst) != 1, "second call");
+    });
+    let (sender, receiver) = source.handle().mailbox::<PostsOnDrop>();
+    sender.post(PostsOnDrop(Some(sender.clone()))).unwrap();
+    assert!(source.take());
+    let (ended, end) = std::sync::mpsc::channel();
+    let poster = sender.clone();
+    std::thread::spawn(move || {
+        let post = std::panic::AssertUnwindSafe(|| poster.post(PostsOnDrop(None)));
+        let _ = ended.send(std::panic::catch_unwind(post).is_err());
+    });
+    assert_eq!(end.recv_timeout(Duration::from_secs(10)), Ok(true));
+    assert!(receiver.take().is_some());
+}
+
+#[test]
 fn a_dropped_sender_leaves_no_wake() {
     let mut platform = TestPlatform::new();
     let (sender, receiver) = platform.wake_handle().mailbox::<u32>();
@@ -458,9 +523,14 @@ fn field() -> (Rc<RefCell<Mikui>>, NodeId) {
 fn cut(core: &Rc<RefCell<Mikui>>, platform: &mut TestPlatform) -> (bool, Log<CutOutcome>) {
     let outcomes = log();
     let seen = Rc::clone(&outcomes);
-    let started = cut_focused_selection(core, platform, false, move |outcome| {
-        seen.borrow_mut().push(outcome);
-    });
+    let started = cut_focused_selection(
+        core,
+        platform,
+        || false,
+        move |outcome| {
+            seen.borrow_mut().push(outcome);
+        },
+    );
     (started, outcomes)
 }
 
@@ -548,6 +618,35 @@ fn a_change_before_completion_deletes_nothing() {
 }
 
 #[test]
+fn a_replaced_tree_or_a_new_composition_deletes_nothing() {
+    for replaced in [true, false] {
+        let (core, id) = field();
+        let mut platform = TestPlatform::new();
+        platform.set_clipboard_completion(ClipboardCompletion::Deferred);
+        let composing = Rc::new(std::cell::Cell::new(false));
+        let (asked, outcomes) = (Rc::clone(&composing), log());
+        let seen = Rc::clone(&outcomes);
+        assert!(cut_focused_selection(
+            &core,
+            &mut platform,
+            move || asked.get(),
+            move |outcome| seen.borrow_mut().push(outcome),
+        ));
+        if replaced {
+            let (other, same) = field();
+            assert_eq!(same, id, "the new tree repeats the id");
+            core.swap(&other);
+        } else {
+            composing.set(true);
+        }
+        let before = state(&core, id);
+        drain(&mut platform);
+        assert_eq!(*outcomes.borrow(), [CutOutcome::FieldChanged]);
+        assert_eq!(state(&core, id), before);
+    }
+}
+
+#[test]
 fn focus_moved_to_an_identical_field_deletes_nothing() {
     let mut app = Mikui::new()
         .child(TextField::new("same"))
@@ -574,9 +673,14 @@ fn assert_no_cut(core: &Rc<RefCell<Mikui>>, id: NodeId, composing: bool) {
     let before = state(core, id);
     let mut platform = TestPlatform::new();
     platform.set_clipboard("kept");
-    let started = cut_focused_selection(core, &mut platform, composing, |outcome| {
-        panic!("unexpected {outcome:?}");
-    });
+    let started = cut_focused_selection(
+        core,
+        &mut platform,
+        move || composing,
+        |outcome| {
+            panic!("unexpected {outcome:?}");
+        },
+    );
     assert!(!started);
     drain(&mut platform);
     assert_eq!(platform.clipboard(), "kept");

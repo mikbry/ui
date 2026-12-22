@@ -18,7 +18,7 @@ pub enum CutOutcome {
     /// The write failed. Nothing was deleted.
     WriteFailed(PlatformError),
     /// The clipboard was written, but the focused field is no longer as it
-    /// was. Nothing was deleted.
+    /// was, or a composition has begun. Nothing was deleted.
     FieldChanged,
     /// The clipboard was written, but the field is read-only.
     ReadOnly,
@@ -28,26 +28,31 @@ pub enum CutOutcome {
 ///
 /// Returns `false`, writing nothing and never calling `done`, when there is
 /// nothing to cut: no focused editor or selection, a password or disabled
-/// field, or `composing`. The tree does not hold the input method's preedit,
-/// so the caller says whether a composition is in progress.
+/// field, or a composition in progress. The tree does not hold the input
+/// method's preedit, so `composing` says whether there is one; it is asked
+/// again when the write completes.
 ///
 /// Otherwise the selection is deleted only when the write succeeds and the
-/// field still has the same node, value, caret and anchor. `done` reports the
+/// field is still the same node of the same tree, with the same value, caret
+/// and anchor, and not composing. `done` reports the
 /// outcome, possibly before this returns. Do not hold a borrow of `core` here.
 pub fn cut_focused_selection(
     core: &Rc<RefCell<Mikui>>,
     platform: &mut dyn Platform,
-    composing: bool,
+    composing: impl Fn() -> bool + 'static,
     done: impl FnOnce(CutOutcome) + 'static,
 ) -> bool {
-    if composing {
+    if composing() {
         return false;
     }
-    let taken = focused_editor(core.borrow().tree()).and_then(|editor| {
-        let text = editor.selected_text()?;
-        Some((editor, text))
-    });
-    let Some((editor, text)) = taken else {
+    let taken = {
+        let core = core.borrow();
+        focused_editor(core.tree()).and_then(|editor| {
+            let text = editor.selected_text()?;
+            Some((editor, text, core.tree().identity()))
+        })
+    };
+    let Some((editor, text, tree)) = taken else {
         return false;
     };
     let core = Rc::clone(core);
@@ -55,6 +60,10 @@ pub fn cut_focused_selection(
         &text,
         Box::new(move |result| {
             let outcome = match result {
+                // Ids and values can repeat in another tree.
+                Ok(()) if composing() || !tree.ptr_eq(&core.borrow().tree().identity()) => {
+                    CutOutcome::FieldChanged
+                }
                 Ok(()) => editor.delete_selection_if_unchanged(&core),
                 Err(error) => CutOutcome::WriteFailed(error),
             };
