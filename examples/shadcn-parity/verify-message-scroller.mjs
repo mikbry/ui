@@ -254,6 +254,7 @@ async function verify(cdp, host, dir) {
     Object.defineProperty(performance, 'now', {configurable:true, value: () => window.heldTime});
   })()`);
   const releaseClock = () => read('delete performance.now; delete window.heldTime');
+  const advanceStream = ms => host === 'gpu' && read(`window.heldTime += ${ms}`);
   // Install before the first viewport change allocates its size-matched texture.
   if (host === 'gpu') await read(`(${trackMessagePaint})()`);
   if (host === 'reference') await read(`document.documentElement.dir = ${JSON.stringify(dir)}`);
@@ -385,7 +386,7 @@ async function verify(cdp, host, dir) {
     const frames = await read('window.replyFrames');
     const frame = frames.find(match);
     assert.ok(frame, `${host} ${dir} ${row} ${label}: ${frames.length} busy frames, ${JSON.stringify(frames.slice(0, 8).map(brief))}`);
-    return {frame, frames};
+    return frame;
   }
 
   async function wheelUp(viewport) {
@@ -446,33 +447,36 @@ async function verify(cdp, host, dir) {
       await input(menu.choices[1]);
     }
     const closed = await until(row, s => !s.choices.length && empty(s), 'selects a file option and closes the menu');
-    if (host === 'gpu') await recordReply(row);
-    if (width === 840 && !streaming) {
-      await focusControl('Send');
-      await key('Enter', 13);
-    } else {
-      await input(send(closed));
-    }
     const isPending = s => busy(s) && item(s, 'msg-1') && send(s)?.disabled && resetChat(row, s)?.disabled;
     const pendingLabel = 'sets the log busy and disables Send and Reset during streaming';
+    const useKeyboard = width === 840 && !streaming;
+    if (useKeyboard) await focusControl('Send');
     let pending;
-    if (host !== 'gpu') {
-      pending = await until(row, isPending, pendingLabel);
+    if (host === 'gpu') {
+      // One slow redraw can outlast the whole reply. Advance the clock only
+      // between observations, so the partial reply is always drawn.
+      await recordReply(row);
+      await holdClock();
+    }
+    try {
+      if (useKeyboard) await key('Enter', 13);
+      else await input(send(closed));
+      if (host !== 'gpu') pending = await until(row, isPending, pendingLabel);
+      // The scripted transport waits one second, then delivers a word every 20 ms.
+      await advanceStream(1300);
       const partial = await until(row, s => busy(s) && length(s, 1) > 0 && length(s, 1) < 400,
         'shows a partial assistant reply', 100);
+      await advanceStream(300);
       await until(row, s => length(s, 1) > length(partial, 1) + 10, 'grows the reply in place', 100);
+    } finally {
+      if (host === 'gpu') await releaseClock();
     }
     const completed = await until(row, s => s.log?.busy === 'false' && length(s, 1) > 420
       && send(s)?.disabled === false && resetChat(row, s)?.disabled === false,
       'completes the reply and clears the busy state', 120);
     if (host === 'gpu') {
-      const {frame, frames} = await replyFrame(row, isPending, pendingLabel,
+      pending = await replyFrame(row, isPending, pendingLabel,
         s => [length(s, 1), send(s)?.disabled, resetChat(row, s)?.disabled]);
-      pending = frame;
-      const lengths = frames.map(s => length(s, 1));
-      const partial = lengths.find(n => n > 0 && n < 400);
-      assert.ok(partial && length(completed, 1) > partial + 10,
-        `${host} ${row} grows the partial reply in place: ${JSON.stringify(lengths)}`);
     }
     assert.equal(pending.log.relevant, 'additions', `${host} ${row} announces newly added log content`);
     assert.ok(normalize(completed.prompt || completed.text).includes('Okay, but when someone sends a new message'),
@@ -480,12 +484,10 @@ async function verify(cdp, host, dir) {
 
     if (!streaming) return;
     if (host === 'gpu') {
-      // The first exchange runs in real time. During trusted input, a
-      // software redraw can outlast the remaining stream. Advance the clock
-      // only between observations so the browser cannot skip a busy frame.
+      // During trusted input, a software redraw can outlast the remaining
+      // stream too. Hold the clock again for the following exchanges.
       await holdClock();
     }
-    const advanceStream = ms => read(`window.heldTime += ${ms}`);
     try {
       await verifyLiveEdge();
     } finally {
@@ -536,7 +538,7 @@ async function verify(cdp, host, dir) {
         'wheel up opts out of following the live edge');
       const beforeGrowth = observed?.length ?? length(paused, 2);
       // The scripted transport waits one second, then delivers a word every 20 ms.
-      if (host === 'gpu') await advanceStream(1300);
+      await advanceStream(1300);
       const reviewing = await until(row, s => length(s, 2) > beforeGrowth + 10
         && Math.abs(s.viewport.offset - paused.viewport.offset) < 2 && active(s.end?.active),
         'holds the reading offset while the unseen reply grows', 100);
@@ -559,7 +561,7 @@ async function verify(cdp, host, dir) {
         assert.ok(following?.trusted && following.busy, `${host} activates Scroll to end while the reply is busy: ${JSON.stringify(following)}`);
         // Compare live offsets after the click. The reference can remove a
         // tail spacer on click, so its earlier scrollHeight is stale.
-        if (host === 'gpu') await advanceStream(1200);
+        await advanceStream(1200);
         const caught = await until(row, s => busy(s) && liveEdge(s, exchange)
           && s.viewport.offset > paused.viewport.offset + 15 && length(s, exchange) > following.length,
           'catches up while the reply is still streaming', 160);
@@ -568,12 +570,12 @@ async function verify(cdp, host, dir) {
         // Canvas applies the jump immediately and exposes the settled offset.
         const previousEnd = caught.viewport.maxOffset ?? caught.viewport.offset;
         const previousHeight = reply(caught, exchange).height;
-        if (host === 'gpu') await advanceStream(500);
+        await advanceStream(500);
         const growing = await until(row, s => busy(s) && liveEdge(s, exchange)
           && length(s, exchange) > length(caught, exchange) + 10
           && reply(s, exchange).height > previousHeight + 8 && s.viewport.offset > previousEnd + 8,
           'follows another line of the reply before completion', 160);
-        if (host === 'gpu') await advanceStream(2000);
+        await advanceStream(2000);
         await until(row, s => s.log?.busy === 'false' && liveEdge(s, exchange)
           && length(s, exchange) > Math.max(exchange === 3 ? 470 : 330, length(growing, exchange))
           && s.viewport.offset >= growing.viewport.offset - 1,
@@ -660,8 +662,8 @@ async function verify(cdp, host, dir) {
       && !s.slider?.disabled && send(s)?.disabled === false && reset(s)?.disabled === false,
       'keeps the previous context visible after the reply finishes', 140);
     if (host === 'gpu') {
-      ({frame: pending} = await replyFrame(row, isPending, pendingLabel,
-        s => [s.slider?.disabled, send(s)?.disabled, reset(s)?.disabled, !!anchored(s)]));
+      pending = await replyFrame(row, isPending, pendingLabel,
+        s => [s.slider?.disabled, send(s)?.disabled, reset(s)?.disabled, !!anchored(s)]);
     }
     assert.equal(pending.slider.value, peek);
     await input(reset(ready));
