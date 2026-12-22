@@ -150,6 +150,7 @@ test('Pagination maps each row to its production links, field and upstream templ
     assert.match(sources[ref.Component].code, /aria-current/);
     if (id === 'icons-only') {
       assert.match(sources[rust['Page size field']].code, /Field::new/);
+      assert.match(sources[rust['WebGPU placement']].code, /add_hit\(list, list_style.corner_radius\)/);
       assert.match(sources[rust['Select API and parts']].code, /pub struct Select/);
       assert.ok(sources[ref.Select].path.endsWith('/ui/select.tsx'));
     }

@@ -2593,18 +2593,10 @@ pub mod builtins {
         }
     }
 
-    /// Built-in `Select` renderer (#581) — a disclosure trigger plus,
-    /// only while `open`, a vertical list of options stacked directly
-    /// below it (**in-flow**, not a floating popover — see
-    /// `crate::components::select`'s own module doc). `HitTestEntry`
-    /// covers the *whole* control (trigger plus any open list) at
-    /// `action: None`, same reasoning `SegmentedSelectRenderer`'s/
-    /// `RadioGroupRenderer`'s own docs give: which action applies
-    /// depends on *where* the click landed within that rect, resolved at
-    /// click time by `crate::pointer::dispatch_custom_click`'s own
-    /// `"select"` arm — that module's private
-    /// `is_dynamically_activated_custom` predicate carries `"select"`
-    /// for that reason.
+    /// The in-flow Select has a single hit region. A floating list has
+    /// its own region above or below the trigger. Both regions point to
+    /// the same control and carry the painted list bounds for option
+    /// lookup in `crate::pointer::dispatch_custom_click`.
     ///
     /// Reuses [`InputStyle`] for the trigger, resolving the fill against
     /// the target's blend space and the ambient backdrop. The trigger
@@ -2856,20 +2848,30 @@ pub mod builtins {
                 );
             }
 
-            ctx.hits.push(HitTestEntry {
-                rect: whole_rect,
-                node: node.id,
-                action: None,
-                disabled,
-                corner_radii: CornerRadii::all(trigger_style.corner_radius),
-                clip_rect: None,
-                rounded_clip: None,
-                // Both press and release resolve against the exact painted list.
-                value_rect: recipe
-                    .filter(|_| open)
-                    .map(|_| Rect::new(Point::new(x, list_top), Size::new(width, list_height))),
-                transform: None,
-            });
+            // A floating list and its trigger are distinct painted shapes.
+            // Both belong to one focus stop and use the same value coordinates.
+            let popup = recipe
+                .filter(|_| open)
+                .map(|_| Rect::new(Point::new(x, list_top), Size::new(width, list_height)));
+            let mut add_hit = |rect, radius| {
+                ctx.hits.push(HitTestEntry {
+                    rect,
+                    node: node.id,
+                    action: None,
+                    disabled,
+                    corner_radii: CornerRadii::all(radius),
+                    clip_rect: None,
+                    rounded_clip: None,
+                    value_rect: popup,
+                    transform: None,
+                });
+            };
+            if let Some(list) = popup.filter(|list| list.size.height > 0.) {
+                add_hit(trigger_rect, trigger_style.corner_radius);
+                add_hit(list, list_style.corner_radius);
+            } else {
+                add_hit(whole_rect, trigger_style.corner_radius);
+            }
             ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }

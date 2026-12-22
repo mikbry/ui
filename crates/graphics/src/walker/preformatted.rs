@@ -8,9 +8,12 @@ pub(crate) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
     let tokens = &theme.tokens;
     let dark = tokens.surface.r < tokens.surface_foreground.r;
     match paint {
-        Paint::Themed { light, dark: night } => {
-            crate::theme::recipe_color(if dark { night } else { light }, tokens)
-        }
+        // The same transition factor as a sized Button. A transparent
+        // surface is not evidence that the application uses the dark theme.
+        Paint::Themed { light, dark } => crate::theme::recipe_color(light, tokens).lerp(
+            crate::theme::recipe_color(dark, tokens),
+            tokens.input_idle_fill_opacity,
+        ),
         Paint::Primary => tokens.primary,
         Paint::PrimaryTone {
             light,
@@ -207,5 +210,18 @@ mod tests {
                 assert!((tone.alpha - 0.8).abs() < 0.001);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod themed_paint_tests {
+    use super::*;
+    #[test]
+    fn transparent_light_surfaces_keep_light_recipe_tokens() {
+        let mut theme = WgpuTheme::light();
+        theme.tokens.surface = Color::TRANSPARENT;
+        let active = mikui_style::pagination::link("icon", true, false).surface;
+        assert_eq!(color(active.fill, &theme), theme.tokens.surface);
+        assert_eq!(color(active.stroke.unwrap().0, &theme), theme.tokens.border);
     }
 }

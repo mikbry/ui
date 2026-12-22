@@ -653,7 +653,7 @@ export function collectSources() {
           rust['Field recipe'] = excerpt('crates/style/src/field.rs');
           rust['Label association'] = fn('crates/core/src/components/label.rs', 'associated_control');
           const select = examples['native-select/demo'].rust;
-          for (const section of ['Select API and parts', 'Headless selection', 'Select recipe', 'DOM native select', 'WebGPU select']) {
+          for (const section of ['Select API and parts', 'Headless selection', 'Select recipe', 'DOM native select', 'WebGPU select', 'WebGPU placement', 'WebGPU pointer', 'WebGPU keyboard']) {
             rust[section] = select[section];
           }
           ref.Field = tsx('ui/field');

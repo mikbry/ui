@@ -80,32 +80,23 @@ pub(super) fn render_icon(
             wrapper.set_attribute("aria-label", name)?;
         }
     }
-    if tree.presentation::<MirrorInRtl>(node.id).is_some() {
-        install_directional_icon_style(document)?;
-        wrapper.set_attribute("data-mikui-mirror-rtl", "")?;
-    }
     let svg = build_svg(document, icon.size, &icon.image.to_document())?;
+    if tree.presentation::<MirrorInRtl>(node.id).is_some() {
+        wrapper.set_attribute("data-mikui-mirror-rtl", "")?;
+        install_directional_icon_style(document, &svg)?;
+    }
     wrapper.append_child(&svg)?;
     Ok(wrapper)
 }
 
-// Use the browser's inherited direction, including changes to ancestors
-// after mounting. The rule applies even without the optional theme CSS.
-fn install_directional_icon_style(document: &Document) -> Result<(), JsValue> {
-    const ID: &str = "mikui-directional-icon-style";
-    if document.get_element_by_id(ID).is_none() {
-        let style = document.create_element("style")?;
-        style.set_id(ID);
-        style.set_text_content(Some(
-            "@layer mikui-defaults { \
-             :where([data-mikui-mirror-rtl]:dir(rtl) > svg) { scale: -1 1; transform-origin: center; } \
-             }",
-        ));
-        let head = document
-            .head()
-            .ok_or_else(|| JsValue::from_str("document has no <head>"))?;
-        head.append_child(&style)?;
-    }
+// Keep the rule with the SVG. A document-level stylesheet cannot reach
+// icons mounted in a shadow tree or moved between roots after rendering.
+fn install_directional_icon_style(document: &Document, svg: &Element) -> Result<(), JsValue> {
+    let style = document.create_element_ns(Some(SVG_NS), "style")?;
+    style.set_text_content(Some(
+        "@layer mikui-defaults { :where([data-mikui-mirror-rtl]:dir(rtl) > svg) { scale: -1 1; transform-origin: center; } }",
+    ));
+    svg.append_child(&style)?;
     Ok(())
 }
 

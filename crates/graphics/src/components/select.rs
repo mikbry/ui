@@ -241,7 +241,26 @@ pub(crate) fn paint(
             scene.quad(Quad {
                 rect: row_rect,
                 fill: list_style.option_highlighted_fill,
-                corner_radii: CornerRadii::all(0.0),
+                corner_radii: if native {
+                    let top = if row == 0 {
+                        list_style.corner_radius
+                    } else {
+                        0.
+                    };
+                    let bottom = if row + 1 == option_labels.len() {
+                        list_style.corner_radius
+                    } else {
+                        0.
+                    };
+                    CornerRadii {
+                        top_left: top,
+                        top_right: top,
+                        bottom_left: bottom,
+                        bottom_right: bottom,
+                    }
+                } else {
+                    CornerRadii::all(0.)
+                },
                 stroke: None,
             });
         }

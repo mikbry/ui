@@ -339,7 +339,20 @@ fn pagination_chevrons_follow_live_inherited_direction() {
     assert!(mount.set_direction(container, Some(Rtl)).unwrap());
     assert!(icons.iter().all(|icon| scale(icon) == "-1 1"));
     assert_eq!([icon("previous"), icon("next")], icons);
+    let shadow_host = document().create_element("div").unwrap();
+    document()
+        .body()
+        .unwrap()
+        .append_child(&shadow_host)
+        .unwrap();
+    let shadow = shadow_host
+        .attach_shadow(&web_sys::ShadowRootInit::new(
+            web_sys::ShadowRootMode::Closed,
+        ))
+        .unwrap();
+    shadow.append_child(&host).unwrap();
+    assert!(icons.iter().all(|icon| scale(icon) == "-1 1"));
     assert!(mount.set_direction(container, Some(Ltr)).unwrap());
     assert!(icons.iter().all(|icon| scale(icon) == "none"));
-    host.remove();
+    shadow_host.remove();
 }

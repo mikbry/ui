@@ -11256,13 +11256,23 @@ mod tests {
         assert_eq!(app.focused_node, Some(id));
         assert!(seen.borrow().is_empty());
         key(&mut app, KeyCode::ArrowDown);
-        let rect = app
-            .hit_tests
-            .iter()
-            .find(|hit| hit.node == id)
-            .unwrap()
-            .rect;
-        assert_eq!(rect.size.height, 28.0 + 5.0 * 28.0);
+        let mut hits = app.hit_tests.iter().filter(|hit| hit.node == id);
+        let trigger_hit = hits.next().unwrap();
+        let popup = hits.next().unwrap();
+        let rect = trigger_hit.rect;
+        assert_eq!(rect.size.height, 28.);
+        assert_eq!(popup.rect.size.height, 5. * 28.);
+        assert_eq!(popup.rect.origin.y, rect.height_end());
+        assert_eq!(trigger_hit.value_rect, Some(popup.rect));
+        assert_eq!(popup.value_rect, Some(popup.rect));
+        assert_eq!(
+            popup.corner_radii,
+            crate::types::CornerRadii::all(app.theme.select_list().corner_radius)
+        );
+        let at_corner =
+            |x, y| crate::types::Point::new(popup.rect.origin.x + x, popup.rect.origin.y + y);
+        assert!(crate::pointer::hit_test(&app.hit_tests, at_corner(2., 3.)).is_some());
+        assert!(crate::pointer::hit_test(&app.hit_tests, at_corner(0.5, 0.5)).is_none());
         let band = |i: i32| {
             crate::types::Point::new(rect.center().x, rect.origin.y + 14.0 + i as f32 * 28.0)
         };
