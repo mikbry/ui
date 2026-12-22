@@ -1023,8 +1023,10 @@ The first build runs `npm ci` with development and optional dependencies in
 `examples/web-showcase`, `reference/`, and `viewer-reference/` as needed.
 Each project keeps a copy of its verified lockfile in its ignored
 `node_modules` directory. A lockfile change refreshes only that project.
-Existing installs without a copy are checked against npm's installed package
-metadata before reuse.
+The build also checks npm's installed package metadata when available, so a
+separate install cannot silently substitute a different pinned version.
+Clean installs replace that project's local packages, including manual edits.
+They need registry access unless all required packages are cached.
 
 Before compiling WebAssembly, the script checks the dependency trees,
 runs esbuild and compiles a small CSS input with Tailwind. A broken native

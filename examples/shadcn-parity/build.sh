@@ -10,21 +10,24 @@ root="$(cd "$here/../.." && pwd)"
 # npm ls checks version ranges, so also check the exact lock used by this build.
 lock_matches() {
   local lock="$1/package-lock.json" snapshot="$1/node_modules/.parity-package-lock.json"
+  local metadata="$1/node_modules/.package-lock.json"
   if [ -f "$snapshot" ]; then
-    cmp -s "$lock" "$snapshot"
-    return
+    cmp -s "$lock" "$snapshot" || return 1
+    # A separate npm install can replace packages without removing our snapshot.
+    [ -f "$metadata" ] || return 0
   fi
 
-  # Reuse an existing npm install only if its installed entries match the pin.
   # npm's hidden lock omits the root and optional packages for other platforms.
-  [ -f "$1/node_modules/.package-lock.json" ] || return 1
-  node - "$lock" "$1/node_modules/.package-lock.json" <<'NODE'
+  [ -f "$metadata" ] || return 1
+  node - "$lock" "$metadata" <<'NODE'
 const { readFileSync } = require('node:fs')
-const { isDeepStrictEqual } = require('node:util')
 const [locked, installed] = process.argv.slice(2).map(file => JSON.parse(readFileSync(file, 'utf8')).packages)
 for (const name of new Set([...Object.keys(locked), ...Object.keys(installed)])) {
   if (!name || (!installed[name] && locked[name]?.optional)) continue
-  if (!isDeepStrictEqual(locked[name], installed[name])) process.exit(1)
+  if (!locked[name] || !installed[name]) process.exit(1)
+  for (const field of ['version', 'resolved', 'integrity']) {
+    if (locked[name][field] !== installed[name][field]) process.exit(1)
+  }
 }
 NODE
 }

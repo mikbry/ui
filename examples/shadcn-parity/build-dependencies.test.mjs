@@ -156,6 +156,16 @@ test('reinstalls only the project whose lockfile changes', t => {
   expectInstalls(build.run(), []);
 });
 
+test('detects an external install even when the project lockfile is restored', t => {
+  const build = fixture(t);
+  expectInstalls(build.run(), projects);
+  write(join(build.modules(viewer), '.package-lock.json'), JSON.stringify({
+    packages: { 'node_modules/fixture-dependency': { version: '1.0.1', dev: true } },
+  }));
+  expectInstalls(build.run(), [viewer]);
+  expectInstalls(build.run(), []);
+});
+
 for (const [tool, project, nativeFile] of [
   ['esbuild', checkbox, esbuildBinary],
   ['tailwindcss', tailwind, tailwindBinding],
