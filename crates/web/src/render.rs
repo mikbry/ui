@@ -616,17 +616,7 @@ fn render_node(
                 table_element_style(&el)?
                     .set_property("--mikui-hover-color", &element_presentation::paint(hover.0))?;
             }
-            if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(id) {
-                let base = element_presentation::paint(color.0);
-                if tree
-                    .presentation::<mikui_style::element::HoverForeground>(id)
-                    .is_some()
-                {
-                    table_element_style(&el)?.set_property("--mikui-rest-color", &base)?;
-                } else {
-                    table_element_style(&el)?.set_property("color", &base)?;
-                }
-            }
+            element_presentation::foreground(tree, id, &el)?;
             if let Some(radius) = tree.presentation::<mikui_style::element::CornerRadius>(id) {
                 table_element_style(&el)?
                     .set_property("border-radius", &format!("{}px", radius.0))?;
@@ -6761,7 +6751,8 @@ fn render_button(
     paint_button_content(document, &button, node, b)?;
     element_presentation::button_state(&button, tree, node.id, Rc::as_ptr(owner) as usize)?;
 
-    let retained = crate::live_update::record_button(owner, tree, node);
+    let retained = crate::live_update::record_button(owner, tree, node)
+        || live_view::managed_output(tree, node);
     // An owned Button can be enabled later, so install its listener once.
     // Ordinary rendering continues to skip listeners on disabled Buttons.
     if retained || !b.disabled {

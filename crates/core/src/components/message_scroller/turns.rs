@@ -29,7 +29,7 @@ pub(super) fn empty(
     title: String,
     description: String,
 ) -> Result<NodeId, ClassParseError> {
-    let id = Empty::new(title)
+    let id = Empty::with_recipe(title, recipe::empty_state())
         .description(description)
         .icon(
             Icon::from_document(glyph(Glyph::Chat), IconLabel::Decorative)

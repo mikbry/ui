@@ -21,6 +21,7 @@ pub(super) mod input;
 
 pub struct DropdownMenu {
     trigger: Button,
+    prefer_above: bool,
     content: MenuContent,
     recipe: MenuRecipe,
 }
@@ -32,12 +33,18 @@ impl DropdownMenu {
         }
         Self {
             trigger,
+            prefer_above: false,
             content: MenuContent::default(),
             recipe: mikui_style::dropdown_menu::menu(),
         }
     }
     pub fn entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
         self.content.entries.extend(entries);
+        self
+    }
+    /// Prefer the space above the trigger, flipping below when needed.
+    pub fn prefer_above(mut self, above: bool) -> Self {
+        self.prefer_above = above;
         self
     }
     pub fn width(mut self, width: MenuWidth) -> Self {
@@ -330,6 +337,9 @@ impl LowerToTree for DropdownMenu {
                     ("aria-haspopup", "menu".into()),
                 ]),
             );
+            if self.prefer_above {
+                tree.set_presentation(trigger, overlay::PreferAbove);
+            }
             overlay::bind_route(tree, trigger, root, input::handle);
             self.content.lower(
                 tree,

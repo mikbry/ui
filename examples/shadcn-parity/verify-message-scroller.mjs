@@ -25,8 +25,10 @@ const outlineLabels = [
   'Give me the follow-up checklist.',
 ].map(trimLabel);
 const titles = {
+  demo: 'New Chat',
   anchoring: 'Anchoring Turns',
   'group-chat': 'Group Chat',
+  streaming: 'Streaming Messages',
   'opening-position': 'Opening Position',
   'load-history': 'Load History',
   commands: 'Commands',
@@ -38,6 +40,7 @@ const historyIds = Array.from({length: 10}, (_, index) => `${index % 2 === 0 ? '
 const anchorRoles = {user: 'Anchor user messages', assistant: 'Anchor assistant messages'};
 const anchorIds = [1, 2, 3].flatMap(turn => ['user', 'assistant'].map(role => `anchor-${turn}-${role}`));
 const joined = 'Rocky has joined the chat';
+const chatChoices = ['Add Photos & Files', 'Create Image', 'Deep Research', 'Web Search'];
 const statuses = {
   top: 'You are at the top. You can only scroll down.',
   middle: 'You can scroll both ways.',
@@ -67,6 +70,8 @@ function domState(row, reference) {
     const viewportElement = root.querySelector('[data-slot=message-scroller-viewport]');
     const viewport = viewportElement && shown(viewportElement) ? viewportElement : null;
     const empty = find('[data-slot=empty]');
+    const log = viewport && find('[data-slot=message-scroller-content][role=log]', viewport);
+    const prompt = find('[data-slot=message-scroller-prompt],form [data-status]');
     const end = root.querySelector('[data-slot=message-scroller-button]');
     const trigger = find('[data-slot=dropdown-menu-trigger],button[aria-label="Open transcript outline"]');
     const allItems = [...(viewportElement?.querySelectorAll('[data-slot=message-scroller-item]') ?? [])];
@@ -83,6 +88,8 @@ function domState(row, reference) {
       viewport: viewport && {...rect(viewport), offset: viewport.scrollTop, maxOffset: viewport.scrollHeight - viewport.clientHeight,
         label: viewport.getAttribute('aria-label')},
       viewportBounds: rect(viewportElement),
+      log: log && {busy:log.getAttribute('aria-busy'), relevant:log.getAttribute('aria-relevant')},
+      prompt: prompt?.textContent,
       spacer: viewportElement?.querySelector('[data-message-scroller-spacer]')?.getBoundingClientRect().height,
       laidOutIds: allItems.filter(part => {
         const {width,height} = rect(part);
@@ -94,6 +101,7 @@ function domState(row, reference) {
       items: items.map(item => {
         const marker = item.querySelector('[data-slot=marker]');
         return {...rect(item), id: item.dataset.messageId, anchor: item.dataset.scrollAnchor,
+          textLength: item.textContent.trim().length,
           marker: marker?.dataset.variant, markerText: marker?.textContent};
       }),
       tabs,
@@ -111,7 +119,7 @@ function domState(row, reference) {
 
 function gpuState(row) {
   const {top, end} = rows.get(row);
-  const itemPrefix = {anchoring: 'anchor-', 'group-chat': 'group-', 'opening-position': 'open-'}[row];
+  const itemPrefix = {demo: 'msg-', anchoring: 'anchor-', 'group-chat': 'group-', streaming: 'msg-', 'opening-position': 'open-'}[row];
   return `import('./pkg-canvas/shadcn_parity.js').then(m => {
     const origin = document.querySelector('canvas').getBoundingClientRect();
     const hostRect = r => ({...r, x: r.x + origin.x, y: r.y + origin.y});
@@ -122,13 +130,18 @@ function gpuState(row) {
     const rowControls = controls.filter(inRow);
     const elements = JSON.parse(m.debug_example_elements()).filter(inRow);
     const viewport = rowControls.find(part => part.slot === 'message-scroller-viewport');
+    const log = viewport && controls.find(part => part.slot === 'message-scroller-content' && part.role === 'log' && part.busy != null
+      && part.y <= viewport.y + 2 && part.y + part.height >= viewport.y);
+    const prompt = rowControls.find(part => part.slot === 'message-scroller-prompt');
     const end = rowControls.find(part => part.slot === 'message-scroller-button');
     const status = rowControls.find(part => part.slot === 'message-scroller-status');
     const trigger = rowControls.find(part => ['Jump to...', 'Open transcript outline'].includes(part.label));
     const prefix = ${JSON.stringify(itemPrefix ?? '')};
     const ownsItem = id => ${JSON.stringify(row)} === 'load-history'
       ? ${JSON.stringify(historyIds)}.includes(id) : prefix && id?.startsWith(prefix);
-    const items = controls.filter(part => part.slot === 'message-scroller-item' && (inRow(part) || ownsItem(part.id)));
+    const hasNamedItems = prefix || ${JSON.stringify(row)} === 'load-history';
+    const items = controls.filter(part => part.slot === 'message-scroller-item'
+      && (hasNamedItems ? ownsItem(part.id) : inRow(part)));
     const layers = JSON.parse(m.debug_anchored_overlays());
     const choices = layers.controls.filter(part => part.layer != null && part.role === 'menuitem')
       .sort((a,b) => a.y-b.y)
@@ -142,6 +155,7 @@ function gpuState(row) {
     return {
       viewport: viewport && hostRect(viewport), end: end && hostRect(end), trigger: trigger && hostRect(trigger),
       viewportBounds: viewport && hostRect(viewport),
+      log, prompt: prompt?.text || prompt?.label,
       laidOutIds: items.filter(part => part.width > 0 && part.height > 0).map(part => part.id),
       empty: empty && hostRect(empty), buttons,
       current: items.find(item => item.current === true || item.current === 'true')?.id,
@@ -220,6 +234,103 @@ async function verify(cdp, host, dir) {
       await key('Tab', 9);
     }
     assert.fail(`${host} ${dir} cannot reach ${label} with Tab`);
+  }
+
+  async function verifyScriptedChat(row, width) {
+    const streaming = row === 'streaming';
+    const resetLabel = streaming ? 'Reset stream' : 'Reset conversation';
+    const emptyTitle = streaming ? 'Ready to Stream' : 'Morning, shadcn!';
+    const reset = s => control(s, resetLabel);
+    const send = s => control(s, 'Send');
+    const busy = s => active(s.log?.busy);
+    const empty = s => s.empty?.height > 0 && !s.viewport && !s.log && !s.laidOutIds.length
+      && (!s.viewportBounds || s.viewportBounds.height === 0) && send(s)?.disabled === false
+      && reset(s)?.disabled === streaming && normalize(s.text).includes(emptyTitle);
+    const reply = (s, exchange) => item(s, host === 'reference' ? `msg-${exchange * 2}` : `msg-${exchange * 2 - 1}-reply`);
+    const length = (s, exchange) => reply(s, exchange)?.textLength ?? 0;
+    const initial = await until(row, empty, 'shows the empty chat and an enabled Send');
+    assert.ok(normalize(initial.prompt || initial.text).includes("I'm building a chat for our app"),
+      `${host} ${row} displays the first queued prompt`);
+    const files = control(initial, 'Add files');
+    await input(files);
+    const menu = await until(row, s => s.choices.length === chatChoices.length, 'opens Add files');
+    assert.deepEqual(names(menu.choices), chatChoices, `${host} ${row} exposes all four menu entries`);
+    assert.ok(menu.choices.every(choice => choice.y + choice.height <= files.y + 2
+      && choice.x >= -1 && choice.x + choice.width <= width + 1), `${host} ${row} menu fits above the composer`);
+    if (width === 840) {
+      await key('Home', 36);
+      await key('ArrowDown', 40);
+      await key('Enter', 13);
+    } else {
+      await input(menu.choices[1]);
+    }
+    const closed = await until(row, s => !s.choices.length && empty(s), 'selects a file option and closes the menu');
+    if (width === 840 && !streaming) {
+      await focusControl('Send');
+      await key('Enter', 13);
+    } else {
+      await input(send(closed));
+    }
+    const pending = await until(row, s => busy(s) && item(s, 'msg-1') && send(s)?.disabled && reset(s)?.disabled,
+      'sets the log busy and disables Send and Reset during streaming');
+    assert.equal(pending.log.relevant, 'additions', `${host} ${row} announces newly added log content`);
+    const partial = await until(row, s => busy(s) && length(s, 1) > 0 && length(s, 1) < 400,
+      'shows a partial assistant reply', 100);
+    await until(row, s => length(s, 1) > length(partial, 1) + 10, 'grows the reply in place', 100);
+    const completed = await until(row, s => s.log?.busy === 'false' && length(s, 1) > 420
+      && send(s)?.disabled === false && reset(s)?.disabled === false,
+      'completes the reply and clears the busy state', 120);
+    assert.ok(normalize(completed.prompt || completed.text).includes('Okay, but when someone sends a new message'),
+      `${host} ${row} advances the queued prompt`);
+
+    if (streaming) {
+      const liveEdge = (s, exchange) => {
+        const latest = reply(s, exchange);
+        return latest && s.viewport && !active(s.end?.active)
+          && latest.y + latest.height <= s.viewport.y + s.viewport.height + 2;
+      };
+      await until(row, s => liveEdge(s, 1), 'follows the completed first reply to the live edge');
+      if (host === 'gpu') {
+        // A canvas redraw and its CDP response can outlive the stream.
+        // Observe the actual trusted wheel event before the canvas handles it.
+        await read(`import('./pkg-canvas/shadcn_parity.js').then(m => {
+          window.messageScrollerWheel = null;
+          window.addEventListener('wheel', event => {
+            const parts = JSON.parse(m.debug_example_controls());
+            window.messageScrollerWheel = {
+              trusted: event.isTrusted,
+              busy: parts.some(part => part.role === 'log' && part.busy === 'true'),
+              length: parts.find(part => part.id === 'msg-3-reply')?.textLength ?? 0,
+            };
+          }, {capture:true, once:true});
+        })`);
+      }
+      await input(send(await state(row)));
+      const started = await until(row, s => busy(s) && item(s, 'msg-3') && s.viewport.offset > 35
+        && (host === 'gpu' || (length(s, 2) > 25 && length(s, 2) < 280)),
+        'starts the second response beside earlier messages', 100);
+      const {x, y, width: scrollWidth, height: scrollHeight} = started.viewport;
+      await mouse('mouseWheel', x + scrollWidth / 2, y + scrollHeight / 2, {deltaX: 0, deltaY: -scrollHeight * 5});
+      const observed = host === 'gpu' ? await read('window.messageScrollerWheel') : null;
+      if (host === 'gpu') {
+        assert.ok(observed?.trusted && observed.busy, `${host} receives the opt-out wheel while streaming: ${JSON.stringify(observed)}`);
+      }
+      const paused = await until(row, s => (host === 'gpu' || busy(s)) && s.viewport.offset < 2 && active(s.end?.active),
+        'wheel up opts out of following the live edge');
+      const beforeGrowth = observed?.length ?? length(paused, 2);
+      const reviewing = await until(row, s => length(s, 2) > beforeGrowth + 10
+        && Math.abs(s.viewport.offset - paused.viewport.offset) < 2 && active(s.end?.active),
+        'holds the reading offset while the unseen reply grows', 100);
+      await input(reviewing.end);
+      await until(row, s => liveEdge(s, 2) && s.viewport.offset > paused.viewport.offset + 15,
+        'resumes following through Scroll to end', 100);
+      await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && liveEdge(s, 2),
+        'follows the rest of the second reply to the live edge', 120);
+    }
+
+    await input(reset(await state(row)));
+    await until(row, s => empty(s) && normalize(s.prompt || s.text).includes("I'm building a chat for our app"),
+      'reset removes the log and restores the first prompt');
   }
 
   async function verifyAnchoring(width) {
@@ -622,6 +733,8 @@ async function verify(cdp, host, dir) {
   await verifyHistory(840);
   await verifyAnchoring(840);
   await verifyGroupChat(840);
+  await verifyScriptedChat('demo', 840);
+  await verifyScriptedChat('streaming', 840);
 
   await size(320);
   if (host !== 'reference') {
@@ -664,6 +777,8 @@ async function verify(cdp, host, dir) {
   await verifyHistory(320);
   await verifyAnchoring(320);
   await verifyGroupChat(320);
+  await verifyScriptedChat('demo', 320);
+  await verifyScriptedChat('streaming', 320);
 }
 
 try {

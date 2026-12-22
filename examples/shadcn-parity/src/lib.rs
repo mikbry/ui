@@ -1705,6 +1705,16 @@ mod canvas_demo {
     pub fn debug_example_controls() -> String {
         use mikui_runtime::{view_geometry::ElementAttributes, NodeKind};
         use serde_json::json;
+        fn text_length(tree: &mikui_runtime::AppTree, id: mikui_runtime::NodeId) -> usize {
+            let Some(node) = tree.get(id) else { return 0 };
+            if node.resolved.hidden {
+                return 0;
+            }
+            if let NodeKind::Text(text) = &node.kind {
+                return text.content.chars().count();
+            }
+            node.children.iter().map(|&id| text_length(tree, id)).sum()
+        }
         CANVAS_HANDLE.with_borrow(|slot| {
             let Some(canvas)=slot.as_ref() else { return "[]".into() };
             canvas.inspect(|tree,layouts|{
@@ -1741,8 +1751,11 @@ mod canvas_demo {
                     };
                     let r=layout.rect;
                     if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
-                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("data-scroll-anchor","anchor")] {
+                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current"),("data-scroll-anchor","anchor"),("aria-busy","busy"),("aria-relevant","relevant")] {
                             if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
+                        }
+                        if attrs.0.iter().any(|(key,_)|*key=="data-message-id") {
+                            data["textLength"]=json!(text_length(tree,node.id));
                         }
                         if let NodeKind::Text(text)=&node.kind{data["text"]=json!(text.content);}
                         if let Some((_,value)) = attrs.0.iter().find(|(k,_)| *k=="title") {

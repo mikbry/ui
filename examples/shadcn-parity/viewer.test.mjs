@@ -134,11 +134,11 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
-test('Message Scroller shows sources for the seven live rows and records the other four as pending', () => {
+test('Message Scroller shows sources for the nine live rows and records the other two as pending', () => {
   const component = 'message-scroller';
   const rows = readJson('./viewer-message-scroller-rows.json');
-  assert.deepEqual(rows.map(({id}) => id), ['anchoring', 'group-chat', 'opening-position', 'load-history', 'commands', 'visibility', 'scrollable']);
-  assert.equal(pendingExamples[component].length, 4);
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'anchoring', 'group-chat', 'streaming', 'opening-position', 'load-history', 'commands', 'visibility', 'scrollable']);
+  assert.equal(pendingExamples[component].length, 2);
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples[component + '/' + id];
@@ -148,6 +148,19 @@ test('Message Scroller shows sources for the seven live rows and records the oth
     assert.ok(paths.includes('crates/style/src/message_scroller.rs'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message-scroller.tsx'));
     assert.ok(sources[ref['Scroller parts']].path.endsWith('/vendor/shadcn-react/message-scroller/components.tsx'));
+  }
+  for (const id of ['demo', 'streaming']) {
+    const {rust, ref} = examples[component + '/' + id];
+    assert.equal(sources[rust['Chat controls']].path, 'crates/core/src/components/message_scroller/chat.rs');
+    assert.equal(sources[rust['Chat state']].path, 'crates/core/src/headless/message_scroller/chat.rs');
+    assert.match(sources[rust['Scripted transcript']].code, /^fn scripted_chat\(/);
+    assert.match(sources[rust['View events and delayed ticks']].code, /pub struct DelayedTick/);
+    assert.equal(sources[rust['DOM timer routing']].path, 'crates/web/src/render/view_input.rs');
+    assert.equal(sources[rust['WebGPU timer routing']].path, 'crates/web/src/canvas/view_input.rs');
+    assert.match(sources[rust['WebGPU timer routing']].code, /DelayedTick/);
+    assert.ok(sources[ref['Read-only composer']].path.endsWith('/ui/rhea/input-group.tsx'));
+    assert.ok(sources[ref['Local stream']].path.endsWith('/vendor/shadcn-helpers/core/stream.ts'));
+    assert.ok(sources[ref['Stream event lowering']].path.endsWith('/vendor/shadcn-helpers/core/lower.ts'));
   }
   const anchoring = examples[component + '/anchoring'];
   const groupChat = examples[component + '/group-chat'];

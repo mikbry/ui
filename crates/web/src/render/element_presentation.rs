@@ -32,6 +32,7 @@ pub(super) fn paint(value: Paint) -> String {
         Paint::Foreground => "var(--foreground)".into(),
         Paint::MutedForeground => "var(--muted-foreground)".into(),
         Paint::Muted => "var(--muted)".into(),
+        Paint::InputTint(alpha) => format!("color-mix(in oklab,var(--input, var(--border)) {}%,transparent)", alpha * 100.0),
         Paint::MutedTint(alpha) => format!("color-mix(in srgb,var(--muted) {}%,transparent)", alpha * 100.0),
         Paint::Border => "var(--border)".into(),
         Paint::Destructive => "var(--destructive)".into(),
@@ -63,6 +64,21 @@ pub(super) fn dashed_border(
         &format!("{}px dashed {}", border.width, paint(border.color)),
     )?;
     css.set_property("outline-offset", &format!("{}px", -border.width))
+}
+
+pub(super) fn foreground(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
+    if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(id) {
+        let property = if tree
+            .presentation::<mikui_style::element::HoverForeground>(id)
+            .is_some()
+        {
+            "--mikui-rest-color"
+        } else {
+            "color"
+        };
+        super::table_element_style(el)?.set_property(property, &paint(color.0))?;
+    }
+    Ok(())
 }
 
 pub(super) fn surface(el: &Element, style: &Surface) -> Result<(), JsValue> {

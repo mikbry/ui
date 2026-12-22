@@ -40,7 +40,8 @@ impl Projection {
         if changed {
             if let Some(ticket) = DelayedTick::take(&self.owner.borrow(), self.id) {
                 let weak = Rc::downgrade(self);
-                crate::utils::after_delay(ticket.delay, move || {
+                crate::utils::after_delay(ticket.delay, move |elapsed| {
+                    ticket.record_elapsed(elapsed);
                     let Some(view) = weak.upgrade() else { return };
                     if view.root.is_connected() && ticket.current(&view.owner.borrow(), view.id) {
                         view.change(ViewEvent::Tick);

@@ -343,6 +343,8 @@
   :where(span.text-xs, p.text-xs) { font-size: .75rem; line-height: 1rem; }
   :where(span.text-sm, p.text-sm, label.text-sm) { font-size: .875rem; }
   :where(label.leading-none) { line-height: 1; }
+  :where(p.text-base, span.text-base) { font-size: 1rem; line-height: 1.5rem; }
+  :where(h3.text-lg) { margin: 0; font-size: 1.125rem; line-height: 1.75rem; }
   :where(h3.text-sm) { margin: 0; font-size: .875rem; line-height: 1.25rem; }
   :where(h3.font-medium) { font-weight: 500; }
   :where(h3.tracking-tight) { letter-spacing: -.025em; }

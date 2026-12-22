@@ -36,6 +36,7 @@ pub(super) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
         Paint::Foreground => tokens.surface_foreground,
         Paint::MutedForeground => tokens.muted_foreground,
         Paint::Muted => tokens.muted,
+        Paint::InputTint(alpha) => tokens.input.multiply_alpha(alpha),
         Paint::MutedTint(alpha) => tokens.muted.multiply_alpha(alpha),
         Paint::Border => tokens.border,
         Paint::Destructive => tokens.destructive,

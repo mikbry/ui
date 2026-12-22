@@ -332,6 +332,31 @@ impl CanvasApp {
         handled
     }
 
+    fn schedule_view_tick(&self, root: NodeId) {
+        let Some(ticket) = DelayedTick::take(self.core.tree(), root) else {
+            return;
+        };
+        let weak = self.self_weak.clone();
+        crate::utils::after_delay(ticket.delay, move |elapsed| {
+            let Some(owner) = weak.upgrade() else { return };
+            CanvasApp::update(&owner, |app| {
+                if !ticket.current(app.core.tree(), root) {
+                    return;
+                }
+                ticket.record_elapsed(elapsed);
+                if ViewInput::dispatch(
+                    app.core.tree_mut(),
+                    root,
+                    ViewEvent::Tick,
+                    app.logical_size.0,
+                ) {
+                    app.schedule_view_tick(root);
+                    app.rebuild_and_render();
+                }
+            });
+        });
+    }
+
     pub(super) fn begin_swipe(&mut self, point: Point, pointer: i32) {
         self.swipe_start = self.layouts.iter().rev().find_map(|layout| {
             if !rect_contains(layout.rect, point) || !self.overlay_hit_allowed(layout.node, point) {
@@ -383,24 +408,7 @@ impl CanvasApp {
             self.logical_size.0,
         );
         if handled {
-            if let Some(ticket) = DelayedTick::take(self.core.tree(), root) {
-                let weak = self.self_weak.clone();
-                crate::utils::after_delay(ticket.delay, move || {
-                    let Some(owner) = weak.upgrade() else { return };
-                    CanvasApp::update(&owner, |app| {
-                        if ticket.current(app.core.tree(), root)
-                            && ViewInput::dispatch(
-                                app.core.tree_mut(),
-                                root,
-                                ViewEvent::Tick,
-                                app.logical_size.0,
-                            )
-                        {
-                            app.rebuild_and_render();
-                        }
-                    });
-                });
-            }
+            self.schedule_view_tick(root);
         }
         if handled && is_interactive(self.core.tree(), control) {
             if let Some(target) = ViewInput::focus_target(self.core.tree(), control).filter(|&id| {

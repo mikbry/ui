@@ -99,6 +99,14 @@ pub const ROLE_GROUP: &str = "flex flex-row items-center";
 pub const ROLE_BUTTON: &str = "flex flex-col items-center justify-center px-3";
 pub const ROLE_LABEL: &str = "text-sm font-medium";
 pub const EMPTY_ICON_SIZE: u32 = 20;
+pub fn empty_state() -> crate::empty::EmptyRecipe {
+    let mut recipe = crate::empty::empty();
+    recipe.root = "flex flex-1 flex-col items-center justify-center gap-4 min-w-0 p-12 text-center";
+    recipe.icon = "flex items-center justify-center shrink-0 mb-2 w-10 h-10 text-foreground";
+    recipe.icon_surface.radius = 14.;
+    recipe.title = "text-lg font-medium tracking-tight text-center text-foreground";
+    recipe
+}
 pub fn role_surface(selected: bool) -> Surface {
     Surface {
         fill: if selected {
@@ -109,4 +117,30 @@ pub fn role_surface(selected: bool) -> Surface {
         radius: 12.,
         stroke: None,
     }
+}
+
+/// Queued prompt with a block-end action row.
+pub const CHAT_HEIGHT: u32 = 102;
+pub const CHAT_PADDING: u32 = 9;
+pub const CHAT_INLINE_PADDING: u32 = 11;
+pub const CHAT_GAP: u32 = 12;
+pub const CHAT_PROMPT_HEIGHT: u32 = 40;
+pub const CHAT_PROMPT: &str = "text-sm min-w-0 w-full";
+pub const CHAT_ACTIONS: &str = "flex flex-row w-full items-center gap-2 shrink-0";
+pub const CHAT_SURFACE: Surface = Surface {
+    fill: Paint::InputTint(0.5),
+    radius: 18.,
+    stroke: None,
+};
+pub fn prompt_ink(busy: bool, exhausted: bool) -> crate::element::Foreground {
+    use crate::element::Foreground;
+    Foreground(match (busy, exhausted) {
+        (_, true) => Paint::MutedForeground,
+        (true, _) => Paint::ForegroundTint(0.6),
+        _ => Paint::Foreground,
+    })
+}
+
+pub fn prompt_lines() -> crate::element::LineClamp {
+    crate::element::LineClamp(std::num::NonZeroU16::new(2).unwrap())
 }

@@ -306,8 +306,15 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
         };
         let offset = offset.unwrap_or_default();
         let x = if s.rtl { x - offset } else { x + offset };
-        let above = down + rect.height > frame.y + frame.height
-            && trigger.y - frame.y > frame.y + frame.height - down;
+        let above = if tree
+            .presentation::<super::PreferAbove>(layer.trigger)
+            .is_some()
+        {
+            up >= frame.y || trigger.y - frame.y - s.gap >= frame.y + frame.height - down
+        } else {
+            down + rect.height > frame.y + frame.height
+                && trigger.y - frame.y > frame.y + frame.height - down
+        };
         (x, if above { up } else { down })
     };
     rect.x = x.clamp(frame.x, frame.x + (frame.width - rect.width).max(0.));

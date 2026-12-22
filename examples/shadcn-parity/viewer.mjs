@@ -4,9 +4,7 @@ const baseDocs = 'https://ui.shadcn.com/docs/components/base/';
 export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller'];
 export const pendingExamples = {
   'message-scroller': [
-    { id: 'demo', label: 'Preview' },
     { id: 'previous-context', label: 'Keeping Context Visible' },
-    { id: 'streaming', label: 'Following the Live Edge' },
     { id: 'animation', label: 'Animating New Messages' },
   ],
 };

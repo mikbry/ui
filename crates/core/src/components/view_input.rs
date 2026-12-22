@@ -224,6 +224,7 @@ pub enum ViewEvent<'a> {
 #[derive(Clone)]
 pub struct DelayedTick {
     token: std::rc::Rc<std::cell::Cell<bool>>,
+    elapsed: std::rc::Rc<std::cell::Cell<Duration>>,
     pub delay: Duration,
 }
 impl PartialEq for DelayedTick {
@@ -238,12 +239,21 @@ impl DelayedTick {
             Self {
                 token: std::rc::Rc::new(std::cell::Cell::new(true)),
                 delay,
+                elapsed: std::rc::Rc::new(std::cell::Cell::new(delay)),
             },
         );
     }
     pub fn take(tree: &AppTree, root: NodeId) -> Option<Self> {
         let ticket = tree.binding::<Self>(root)?;
         ticket.token.replace(false).then(|| ticket.clone())
+    }
+    /// Record the host's monotonic clock delta on this ticket only. A
+    /// superseded timer cannot advance the newly requested interval.
+    pub fn record_elapsed(&self, elapsed: Duration) {
+        self.elapsed.set(elapsed);
+    }
+    pub fn elapsed(&self) -> Duration {
+        self.elapsed.get()
     }
     pub fn current(&self, tree: &AppTree, root: NodeId) -> bool {
         tree.binding::<Self>(root) == Some(self)

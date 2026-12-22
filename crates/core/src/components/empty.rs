@@ -28,6 +28,7 @@ use super::{Button, ButtonSize, Component, Icon, LowerToTree, LoweringRegistry, 
 /// let app = Mikui::new().child(projects);
 /// ```
 pub struct Empty {
+    recipe: mikui_style::empty::EmptyRecipe,
     title: String,
     description: Option<String>,
     media: Option<(View, &'static str)>,
@@ -43,8 +44,13 @@ pub struct Empty {
 
 impl Empty {
     pub fn new(title: impl Into<String>) -> Self {
-        let recipe = empty();
+        Self::with_recipe(title, empty())
+    }
+
+    /// Build the same named parts using the enclosing composition's recipe.
+    pub fn with_recipe(title: impl Into<String>, recipe: mikui_style::empty::EmptyRecipe) -> Self {
         Self {
+            recipe,
             title: title.into(),
             description: None,
             media: None,
@@ -61,7 +67,7 @@ impl Empty {
 
     /// Show a component above the title, replacing any previous media or icon.
     pub fn media(mut self, media: impl Component) -> Self {
-        self.media = Some((View::new().class(empty().media).child(media), "default"));
+        self.media = Some((View::new().class(self.recipe.media).child(media), "default"));
         self
     }
 
@@ -69,7 +75,7 @@ impl Empty {
     /// previous media or icon. The icon follows the tile's text colour unless
     /// it sets its own.
     pub fn icon(mut self, icon: Icon) -> Self {
-        self.media = Some((View::new().class(empty().icon).child(icon), "icon"));
+        self.media = Some((View::new().class(self.recipe.icon).child(icon), "icon"));
         self
     }
 
@@ -104,13 +110,13 @@ impl Empty {
 
     /// Place a component below the content and action row, replacing the footer.
     pub fn footer(mut self, component: impl Component) -> Self {
-        self.footer = Some(View::new().class(empty().footer).child(component));
+        self.footer = Some(View::new().class(self.recipe.footer).child(component));
         self
     }
 
     /// Present a link created with `Button::link` in the footer.
     pub fn footer_link(self, button: Button) -> Self {
-        let class = format!("{} {}", button.class_name(), empty().footer_link);
+        let class = format!("{} {}", button.class_name(), self.recipe.footer_link);
         self.footer(
             button
                 .class(class)
@@ -126,7 +132,7 @@ impl Empty {
         label: impl Into<String>,
         href: impl Into<String>,
     ) -> Self {
-        let recipe = empty();
+        let recipe = self.recipe;
         self.support = Some(
             View::new()
                 .class(recipe.support)
@@ -157,7 +163,7 @@ impl LowerToTree for Empty {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let recipe = empty();
+        let recipe = self.recipe;
         let title = std::mem::take(&mut self.title);
         let description = self.description.take();
         let mut media = self.media.take();

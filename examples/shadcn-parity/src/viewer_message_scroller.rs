@@ -1,11 +1,18 @@
 //! Shared compositions for the pinned Message Scroller examples.
 
 use mikui_core::components::{
-    Bubble, BubbleVariant, Marker, MarkerVariant, Message, MessageAlign, MessageScroller, View,
+    Bubble, BubbleVariant, Marker, MarkerVariant, MenuEntry, Message, MessageAlign,
+    MessageScroller, View,
 };
 use mikui_core::headless::message_scroller::Position;
 
-use super::viewer_rows::Rows;
+use super::{viewer_icons::document, viewer_rows::Rows};
+
+// Lucide glyphs from the pinned reference (ISC).
+const PAPERCLIP: &str = r#"<path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"/>"#;
+const IMAGE: &str = r#"<path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>"#;
+const TELESCOPE: &str = r#"<path d="m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44"/><path d="m13.56 11.747 4.332-.924"/><path d="m16 21-3.105-6.21"/><path d="M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z"/><path d="m6.158 8.633 1.114 4.456"/><path d="m8 21 3.105-6.21"/><circle cx="12" cy="13" r="2"/>"#;
+const GLOBE: &str = r#"<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>"#;
 
 fn message(text: &str, user: bool) -> Message {
     let (align, variant) = if user {
@@ -26,6 +33,87 @@ fn transcript(mut scroller: MessageScroller, turns: &[(&str, &str, &str)]) -> Me
             .item(format!("{id}-reply"), message(reply, false));
     }
     scroller
+}
+
+fn scripted_chat(
+    scroller: MessageScroller,
+    reset_label: &str,
+    exhausted_prompt: &str,
+    auto_scroll: bool,
+    reset_when_empty: bool,
+) -> MessageScroller {
+    let turns = [
+        (
+            "msg-1",
+            "I'm building a chat for our app and the scroll behavior is driving me nuts. Every time the AI streams a reply, the whole thread jumps around.",
+            "That's the classic streaming scroll problem. Wrap your message list in `MessageScroller` and turn on `autoScroll` — the viewport pins to the bottom as tokens arrive, so users always see the latest text land in place.\n\nThe important part: it only auto-scrolls while the reader is already at the bottom. The moment they scroll up to read something earlier, auto-scroll backs off and their position is preserved. You get smooth streaming without fighting the user's intent.",
+        ),
+        (
+            "msg-3",
+            "Okay, but when someone sends a new message the view still feels jarring — like the whole conversation reloads from the top.",
+            "MessageScrollerItem fixes that with turn anchoring. Set `scrollAnchor` on the turn that should settle near the top instead of blindly snapping to the document bottom.\n\nIt also leaves a small peek of the previous exchange visible above the anchor, so context isn't lost. The reply starts in view without that disorienting jump you get from a plain overflow container.",
+        ),
+        (
+            "msg-5",
+            "And if they've scrolled up to re-read an older answer? I don't want to yank them back down.",
+            "You won't. Auto-scroll only runs when the viewport is already pinned to the bottom, so scrolling up is a deliberate opt-out — their place in the thread stays put even as new tokens keep arriving below.\n\nWhen there is content they haven't seen yet, `MessageScrollerButton` appears at the bottom of the viewport. One tap jumps them back to the newest message and re-engages auto-scroll. Same pattern as Slack or iMessage: quiet when you're caught up, helpful when you're not.",
+        ),
+        (
+            "msg-7",
+            "Last one — does this work with assistive tech?",
+            "`MessageScrollerContent` sets `role=\"log\"` and `aria-relevant=\"additions\"` by default, so screen readers announce new messages as they stream in.\n\nThe scroll button is a real `<button>` with an sr-only label, and it's removed from the tab order when you're already at the bottom — no ghost focus stops.",
+        ),
+    ];
+    let mut scroller = scroller
+        .scripted_chat(reset_label, exhausted_prompt, auto_scroll, 20)
+        .reset_when_empty(reset_when_empty)
+        .chat_menu(
+            "Add files",
+            [
+                MenuEntry::new("Add Photos & Files").icon(document(PAPERCLIP)),
+                MenuEntry::separator(),
+                MenuEntry::new("Create Image").icon(document(IMAGE)),
+                MenuEntry::new("Deep Research").icon(document(TELESCOPE)),
+                MenuEntry::new("Web Search").icon(document(GLOBE)),
+            ],
+        );
+    for (id, question, reply) in turns {
+        scroller = scroller.exchange(id, question, reply);
+    }
+    scroller
+}
+
+fn demo() -> MessageScroller {
+    scripted_chat(
+        MessageScroller::new("New Chat", "How can I help you today?")
+            .empty_state(
+                "Morning, shadcn!",
+                "What are we working on today? Press send to start a new conversation",
+            )
+            .hint("Demo is read only. Press send to send messages."),
+        "Reset conversation",
+        "No messages queued. Reset the conversation.",
+        false,
+        true,
+    )
+}
+
+fn streaming() -> MessageScroller {
+    scripted_chat(
+        MessageScroller::new(
+            "Streaming Messages",
+            "Auto-scroll follows the live edge of the conversation.",
+        )
+        .empty_state(
+            "Ready to Stream",
+            "Press send to stream a scripted launch summary.",
+        )
+        .hint("Streaming is simulated. `autoScroll` is enabled."),
+        "Reset stream",
+        "No messages queued. Reset the stream.",
+        true,
+        false,
+    )
 }
 
 fn anchoring() -> MessageScroller {
@@ -254,8 +342,10 @@ fn load_history() -> MessageScroller {
 
 pub(super) fn examples() -> View {
     Rows::new(include_str!("../viewer-message-scroller-rows.json"))
+        .sample("demo", demo())
         .sample("anchoring", anchoring())
         .sample("group-chat", group_chat())
+        .sample("streaming", streaming())
         .sample("opening-position", opening_position())
         .sample("load-history", load_history())
         .sample("commands", commands())
@@ -288,4 +378,5 @@ fn shared_message_scroller_compositions_mount_all_turns() {
     };
     assert_eq!(count("message-scroller-viewport"), 6);
     assert_eq!(count("message"), 40);
+    assert_eq!(count("empty"), 3);
 }

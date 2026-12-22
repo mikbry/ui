@@ -1,4 +1,5 @@
 //! A transcript composed of ordinary scrollable, text, menu and button elements.
+mod chat;
 mod controls;
 mod turns;
 use super::{
@@ -31,6 +32,7 @@ enum Footer {
     Status(Status),
     PositionTabs(Position),
     History(usize),
+    Chat,
     Anchoring,
     Sequence(usize),
 }
@@ -57,6 +59,7 @@ pub struct MessageScroller {
     history_notice: Option<(String, String)>,
     end_marker: Option<String>,
     turns: turns::Options,
+    chat: chat::Options,
     rows: Vec<Row>,
     retired: Retired,
 }
@@ -210,6 +213,7 @@ fn short_label(text: &str) -> String {
 }
 
 enum Glyph {
+    Plus,
     Up,
     Chat,
     Down,
@@ -224,6 +228,12 @@ fn glyph(glyph: Glyph) -> mikui_vector::Document {
     };
     let p = |x, y: f32| Vec2::new(x, -y);
     let commands = match glyph {
+        Glyph::Plus => vec![
+            MoveTo(p(5., 12.)),
+            LineTo(p(19., 12.)),
+            MoveTo(p(12., 5.)),
+            LineTo(p(12., 19.)),
+        ],
         Glyph::Up => vec![
             MoveTo(p(12., 19.)),
             LineTo(p(12., 5.)),
@@ -397,6 +407,13 @@ impl MessageScroller {
         let line = rule(tree, parent, recipe::RULE_HEIGHT)?;
         tree.set_presentation(line, recipe::RULE);
         let reset = match self.footer {
+            Some(Footer::Chat) => Some(controls::reset_button(
+                tree,
+                header,
+                registry,
+                &self.chat.reset_label,
+                true,
+            )?),
             Some(Footer::History(_)) => Some(controls::reset_button(
                 tree,
                 header,
@@ -471,6 +488,7 @@ impl LowerToTree for MessageScroller {
                     Footer::PositionTabs(_) => recipe::TAB_HEIGHT,
                     Footer::History(_) | Footer::Sequence(_) => recipe::HISTORY_CONTROLS_HEIGHT,
                     Footer::Anchoring => recipe::TURN_CONTROL_HEIGHT,
+                    Footer::Chat => recipe::CHAT_HEIGHT,
                 })),
             },
         );
@@ -490,8 +508,14 @@ impl LowerToTree for MessageScroller {
             Some(Footer::Sequence(count)) => Some(count),
             _ => None,
         };
+        let chat = matches!(self.footer, Some(Footer::Chat));
+        if chat {
+            self.chat.add_messages(&mut self.rows);
+        }
+        let appendable = sequence.is_some() || chat;
         let mut model = Model::new(self.position);
-        model.set_tail_spacer_enabled(sequence.is_some());
+        model.set_tail_spacer_enabled(appendable);
+        model.set_auto_scroll(chat && self.chat.auto_scroll);
         model.set_scroll_margin(self.margin);
         model.set_content_padding(recipe::PADDING as f32, recipe::PADDING as f32);
         let model = Rc::new(RefCell::new(model));
@@ -501,7 +525,7 @@ impl LowerToTree for MessageScroller {
             wake: wake.clone(),
         };
         let Header { links, reset } = self.header(tree, card, registry, &model, &wake)?;
-        let empty = if sequence.is_some() {
+        let empty = if appendable {
             self.turns
                 .empty
                 .take()
@@ -522,7 +546,7 @@ impl LowerToTree for MessageScroller {
                 ("role", "region".into()),
             ]),
         );
-        let container = if sequence.is_some() {
+        let container = if appendable {
             tree.push_view(viewport, recipe::ITEM)?
         } else {
             viewport
@@ -582,7 +606,7 @@ impl LowerToTree for MessageScroller {
                 .variant(MarkerVariant::Separator)
                 .lower_to_tree(tree, wrapper, registry)?;
         }
-        let tail = if sequence.is_some() {
+        let tail = if appendable {
             let id = rule(tree, container, 0)?;
             part(tree, id, "message-scroller-spacer");
             Some(id)
@@ -639,6 +663,19 @@ impl LowerToTree for MessageScroller {
             );
             outputs.push(text);
             Some((text, format))
+        } else if chat {
+            chat::Mount {
+                controller,
+                reset: reset.expect("chat reset"),
+                button,
+                tail: tail.expect("chat tail"),
+                empty,
+                viewport,
+                content,
+                items: &items,
+            }
+            .lower(tree, root, card, registry, std::mem::take(&mut self.chat))?;
+            None
         } else if let Some(initial) = sequence {
             turns::Mount {
                 initial,
@@ -721,7 +758,9 @@ impl LowerToTree for MessageScroller {
                         .iter()
                         .take_while(|&&id| tree.get(id).is_some_and(|node| node.resolved.hidden))
                         .count();
-                    let end = if let Some((count, role)) = turns::visible(tree, root) {
+                    let end = if let Some(count) = chat::visible(tree, root) {
+                        count
+                    } else if let Some((count, role)) = turns::visible(tree, root) {
                         for (row, item_role) in rows.iter_mut().zip(&roles) {
                             if let Some(item_role) = item_role {
                                 row.anchor = role == *item_role;

@@ -1,6 +1,8 @@
 [
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 648},
   {"id": "anchoring", "label": "Anchoring Turns", "frame": "center", "height": 648},
   {"id": "group-chat", "label": "Group Chat", "frame": "center", "height": 648},
+  {"id": "streaming", "label": "Following the Live Edge", "frame": "center", "height": 648},
   {"id": "opening-position", "label": "Opening Saved Threads", "frame": "center", "height": 648},
   {"id": "load-history", "label": "Loading Earlier Messages", "frame": "center", "height": 648},
   {"id": "commands", "label": "Commands", "frame": "center", "height": 648},

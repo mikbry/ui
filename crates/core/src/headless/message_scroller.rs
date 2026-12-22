@@ -3,6 +3,8 @@
 //! A host reports measured rows in document order. The model issues offsets
 //! in the same coordinate system and exposes visibility and scroll affordances.
 
+pub mod chat;
+
 use mikui_runtime::{AccessAction, AccessRole, AccessSemantics};
 
 pub(crate) const VIEWPORT_LABEL: &str = "Messages";
@@ -581,11 +583,13 @@ impl MessageScroller {
         if let Some(restore) = self.prepend_offset(items) {
             return metrics.clamp(restore, self.spacer);
         }
-        let moved = self
+        let movement = self
             .last_offset
-            .is_some_and(|last| changed(offset, metrics.clamp(last, self.spacer)));
+            .map_or(0.0, |last| offset - metrics.clamp(last, self.spacer));
+        let moved = changed(0.0, movement);
         if moved {
             self.mode = if self.auto_scroll
+                && movement > 0.0
                 && metrics.end(0.0) - offset <= self.edge_threshold
                 && self.spacer == 0.0
             {
@@ -1464,6 +1468,29 @@ mod tests {
             assert_eq!(model.observe(offset, 100., 310., &new), expected);
             assert_eq!(model.observe(160., 100., 310., &new), None);
         }
+    }
+
+    #[test]
+    fn a_small_scroll_up_releases_following_until_the_reader_returns() {
+        let mut model = MessageScroller::new(Position::End);
+        model.set_auto_scroll(true);
+        let mut rows = [
+            item("prompt", 0., 100., true),
+            item("reply", 100., 200., false),
+        ];
+        assert_eq!(model.observe(0., 100., 100., &rows[..1]), None);
+        assert_eq!(model.observe(0., 100., 300., &rows), Some(200.));
+        rows[1].height = 300.;
+        assert_eq!(model.observe(200., 100., 400., &rows), Some(300.));
+        // Four pixels is within the public edge-status threshold. Intent still
+        // takes precedence when the reader moves toward the start.
+        assert_eq!(model.observe(296., 100., 400., &rows), None);
+        rows[1].height = 360.;
+        assert_eq!(model.observe(296., 100., 460., &rows), None);
+        assert_eq!(model.scrollable(), (true, true));
+        assert_eq!(model.observe(359., 100., 460., &rows), Some(360.));
+        rows[1].height = 380.;
+        assert_eq!(model.observe(360., 100., 480., &rows), Some(380.));
     }
 
     #[test]

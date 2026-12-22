@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through the seven registered Message Scroller rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through the nine registered Message Scroller rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -102,6 +102,8 @@ Keep the page ID `drawer` and the [seven row IDs](viewer-drawer-rows.json) in or
 Update [the source extractor](build-viewer-sources.mjs) and [source tests](viewer.test.mjs) with each move. Run [the interaction checks](verify-documented.mjs) and the [viewer checks](verify-viewer.mjs). Preserve the pinned React sources and the standalone measurement fixture.
 
 ## Message Scroller
+
+Keep the scripted transport state and timing in `crates/core/src/headless/message_scroller/chat.rs`. Move the read-only composer in `crates/core/src/components/message_scroller/chat.rs` to Basic with the scroller. The transcript, action labels and assets remain application data. The composer measurements, prompt colors and scoped Empty recipe in `crates/style/src/message_scroller.rs` move to Kit. Preserve the shared Empty recipe parameter and dropdown placement above the trigger. Keep `Paint::InputTint` with token operations. Both browser hosts report elapsed time through generic delayed ticks. The DOM adapter retains managed button actions and avoids replacing unchanged text.
 
 Keep the measurement and anchoring model in `crates/core/src/headless/message_scroller.rs`. Its initial position, requested jumps, visible IDs, scroll directions and current turn survive a change of recipe. Move the transcript slots and lowering in `crates/core/src/components/message_scroller.rs` to Basic and its card, menu and spacing recipe in `crates/style/src/message_scroller.rs` to Kit. Preserve the existing 17 branded calls pending the separate migration. This component adds none.
 

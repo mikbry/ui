@@ -8,6 +8,11 @@ use crate::{
 };
 use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 use mikui_style::element::PanelRecipe;
+/// An edge-aligned popup can open above its trigger while retaining
+/// logical alignment and the ordinary viewport collision policy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PreferAbove;
+
 mod anchor;
 mod hover;
 pub use anchor::{

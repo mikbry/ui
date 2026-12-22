@@ -30,6 +30,26 @@ pub(super) fn descendant(
         .item(index as u32)
 }
 
+/// Projected buttons can start disabled, then receive a live enabled state
+/// from the retained tree even outside a DomMount.
+pub(super) fn managed_output(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    use mikui_core::components::{scroll_projection::ScrollProjection, view_input::ViewInput};
+    let mut parent = node.parent;
+    while let Some(id) = parent {
+        if tree
+            .binding::<ViewInput>(id)
+            .is_some_and(|binding| binding.outputs.contains(&node.id))
+            || tree
+                .binding::<ScrollProjection>(id)
+                .is_some_and(|binding| binding.outputs.contains(&node.id))
+        {
+            return true;
+        }
+        parent = tree.get(id).and_then(|n| n.parent);
+    }
+    false
+}
+
 pub(super) struct Output {
     id: NodeId,
     el: Element,
@@ -59,9 +79,18 @@ impl Output {
         let Some(node) = tree.get(self.id) else {
             return Ok(());
         };
-        super::set_hidden_display(&self.el, node.resolved.hidden)?;
+        // Keep inline display modes such as line clamping on visible text.
+        if node.resolved.hidden || self.el.has_attribute("hidden") {
+            super::set_hidden_display(&self.el, node.resolved.hidden)?;
+        }
         match &node.kind {
-            NodeKind::Text(text) => self.el.set_text_content(Some(&text.content)),
+            NodeKind::View(_) => super::element_presentation::foreground(tree, self.id, &self.el)?,
+            NodeKind::Text(text) => {
+                // A sibling may stream updates while this text is selected.
+                if self.el.text_content().as_deref() != Some(&text.content) {
+                    self.el.set_text_content(Some(&text.content));
+                }
+            }
             NodeKind::Button(button) => {
                 // A plain label may change without replacing an icon or shortcut.
                 if self.el.child_element_count() == 0

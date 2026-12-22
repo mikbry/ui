@@ -18,6 +18,7 @@ pub enum Paint {
     MutedForeground,
     Muted,
     MutedTint(f32),
+    InputTint(f32),
     Border,
     Destructive,
     ForegroundTint(f32),
