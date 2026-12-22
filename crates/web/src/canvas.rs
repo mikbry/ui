@@ -1393,7 +1393,9 @@ impl CanvasApp {
         // mode) and root backdrop policy (`None`).
         self.confirm_dialog
             .render_for_blend_space(&mut scene, &self.theme, blend_space, None);
-        self.sync_native_links(viewport);
+        if self.sync_native_links(viewport) {
+            return self.rebuild_scene();
+        }
         self.sync_native_files(viewport);
         self.sync_editor_semantics();
         Some((scene, mode))

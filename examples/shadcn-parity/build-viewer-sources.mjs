@@ -645,6 +645,7 @@ export function collectSources() {
         rust.Placement = excerpt('crates/core/src/components/overlay/anchor.rs');
         rust['Canvas Tab'] = excerpt('crates/web/src/canvas/overlay.rs', /fn close_overlay_on_tab\(/, /^    }/);
         rust['DOM focus'] = excerpt('crates/web/src/render/overlay.rs', /fn dismiss_exited_scopes\(/, /^    }/);
+        rust['Native link focus'] = excerpt('crates/web/src/canvas/overlay.rs', /fn reconcile_overlay_link_focus\(/, /^    }/);
         rust['DOM relationships'] = excerpt('crates/web/src/render/overlay.rs', /^impl Panel /, /^    }$/);
         ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
         ref['Reference frame'] = tsx('popover-examples');

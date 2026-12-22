@@ -1277,13 +1277,26 @@ impl Mount {
             }
             self.router.push(self, layer);
             if panel.hover.is_none() {
-                focus = Some(layer.focus.unwrap_or(layer.panel));
+                focus = Some((layer.panel, layer.focus.unwrap_or(layer.panel)));
             }
         }
         self.shown
             .replace(desired.iter().map(|layer| layer.panel).collect());
-        if let Some(focus) = focus.filter(|_| initialize) {
-            self.focus(focus);
+        if let Some((panel, focus)) = focus.filter(|_| initialize) {
+            // The browser may have rejected the requested link's resolved
+            // protocol. Follow the projected Tab order in that case.
+            if self.elements.get(&focus).is_some_and(|el| {
+                el.is_instance_of::<web_sys::HtmlAnchorElement>() && !el.has_attribute("href")
+            }) {
+                let panel = &self.panels[&panel].element;
+                if let Some(first) = tab_stops(panel.as_ref()).first() {
+                    first.focus()?;
+                } else {
+                    panel.focus()?;
+                }
+            } else {
+                self.focus(focus);
+            }
         }
         Ok(())
     }

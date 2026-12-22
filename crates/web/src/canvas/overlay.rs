@@ -857,6 +857,34 @@ impl CanvasApp {
         }
     }
 
+    /// Link proxies are available only after the open layer has been laid out.
+    /// If the browser filtered the requested destination, follow the same live
+    /// order as Tab, falling back to the panel for control-free content.
+    pub(super) fn reconcile_overlay_link_focus(&mut self) -> bool {
+        let Some(layer) = self.overlay.top() else {
+            return false;
+        };
+        let Some(target) = layer.focus else {
+            return false;
+        };
+        let tree = self.core.tree();
+        if self.focused_node != Some(target)
+            || target == layer.panel
+            || super::links::control_link(tree, target).is_none()
+            || self.links.anchor(target).is_some()
+            || !overlay::contains(tree, layer.panel, target)
+        {
+            return false;
+        }
+        let next = self
+            .tab_order()
+            .into_iter()
+            .find(|&id| overlay::contains(tree, layer.panel, id))
+            .unwrap_or(layer.panel);
+        self.focus_overlay_target(next);
+        true
+    }
+
     pub(super) fn restore_focus_after_overlay_reconcile(&mut self) -> bool {
         if self.overlay.restore_trigger.is_none() {
             return false;

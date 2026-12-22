@@ -85,7 +85,9 @@ impl CanvasLinks {
 }
 
 impl CanvasApp {
-    pub(super) fn sync_native_links(&mut self, viewport: Size) {
+    /// Returns true if a filtered link redirected opening focus and the scene
+    /// needs to be rebuilt with the actual focused control.
+    pub(super) fn sync_native_links(&mut self, viewport: Size) -> bool {
         let tree = self.core.tree();
         let modal = mikui_core::components::alert_dialog::open_trigger_ids(tree)
             .into_iter()
@@ -243,6 +245,9 @@ impl CanvasApp {
             self.overlay.cancel(pointer);
             self.links.touch_scroll = None;
         }
+        if self.reconcile_overlay_link_focus() {
+            return true;
+        }
         // Removing a focused element can suppress its blur event.
         if had_link_focus
             && self
@@ -276,6 +281,7 @@ impl CanvasApp {
                 }
             }
         }
+        false
     }
 
     /// Keep synthetic canvas Tab order while letting an anchor hold real

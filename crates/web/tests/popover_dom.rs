@@ -203,3 +203,80 @@ fn opening_focus_respects_native_link_tab_order() {
     assert!(link.matches(":focus").unwrap());
     host.remove();
 }
+
+fn filtered_links() -> mikui_core::components::PopoverContent {
+    Popover::with_trigger(Button::new("Open"))
+        .child(
+            Button::new("First")
+                .link("about:blank")
+                .class("calendar-day"),
+        )
+        .child(Button::new("Second").link("about:blank"))
+        .child(TextField::new("").placeholder("Label"))
+}
+
+#[wasm_bindgen_test]
+fn opening_skips_links_filtered_by_the_browser() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(filtered_links())
+        .mount()
+        .unwrap();
+    element(&mount, "[data-slot=popover-trigger]").click();
+    assert!(!element(&mount, "dialog a").has_attribute("href"));
+    assert!(element(&mount, "input").matches(":focus").unwrap());
+    host.remove();
+}
+
+#[cfg(feature = "webgpu")]
+#[wasm_bindgen_test]
+async fn canvas_uses_projected_tab_order_when_native_links_are_filtered() {
+    use mikui_core::components::Mikui as CoreApp;
+    use mikui_graphics::{WgpuRendererRegistry, WgpuTheme};
+    use web_sys::{HtmlCanvasElement, KeyboardEvent, KeyboardEventInit};
+    let canvas: HtmlCanvasElement = document()
+        .create_element("canvas")
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    canvas
+        .style()
+        .set_css_text("position:fixed;top:0;left:0;width:600px;height:340px");
+    document().body().unwrap().append_child(&canvas).unwrap();
+    let handle = mikui_web::canvas::mount(
+        canvas.clone(),
+        CoreApp::new().child(filtered_links()),
+        WgpuRendererRegistry::with_defaults(),
+        WgpuTheme::default(),
+        Box::new(mikui_text::BitmapTextSystem::new()),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    canvas.focus().unwrap();
+    let key = |name| {
+        let init = KeyboardEventInit::new();
+        init.set_key(name);
+        init.set_bubbles(true);
+        init.set_cancelable(true);
+        canvas
+            .dispatch_event(
+                &KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap(),
+            )
+            .unwrap();
+    };
+    if !handle.debug_focused_node_is_some() {
+        key("Tab");
+    }
+    assert_eq!(handle.debug_focused_control(), "Button: Open");
+    key("Enter");
+    let actual = handle.debug_focused_control();
+    drop(handle);
+    canvas.remove();
+    assert_eq!(actual, "TextField: Label");
+}
