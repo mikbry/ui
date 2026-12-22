@@ -219,3 +219,8 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 
 - The [seven scenes](src/viewer_switch.rs) use `Toggle`, `Toggle::on_change` and `Field`. They add no recipe and no branded method.
 - A web renderer switch recipe, sizes, a choice card and an invalid ring are open library work.
+
+## Spinner
+
+- The [eight scenes](src/viewer_spinner.rs) use `Spinner`, `Button::loading`, `Badge::spinner`, `InputGroup`, `Empty` and `Item`. They add no recipe and no branded method.
+- A replaceable glyph, WebGPU spinner sizes and an Empty media tile for components are open library work.

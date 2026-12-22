@@ -810,3 +810,16 @@ test('Switch shows the shared Toggle, Field labelling and both hosts', () => {
     assert.ok(sources[ref.Component].path.endsWith('/ui/switch.tsx'));
   }
 });
+
+test('Spinner shows the shared component and both hosts', () => {
+  const rows = readJson('./viewer-spinner-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'custom', 'size', 'button', 'badge', 'input-group', 'empty', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['spinner/' + id];
+    assert.equal(sources[rust.Component].path, 'crates/core/src/components/spinner.rs');
+    assert.match(sources[rust['DOM host']].code, /fn render_spinner/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/spinner-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/spinner.tsx'));
+  }
+});

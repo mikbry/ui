@@ -77,6 +77,7 @@ fn content(id: &str) -> View {
         "skeleton" => return super::viewer_skeleton::examples(),
         "slider" => return super::viewer_slider::examples(),
         "switch" => return super::viewer_switch::examples(),
+        "spinner" => return super::viewer_spinner::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
@@ -90,7 +91,6 @@ fn content(id: &str) -> View {
         "textarea" => root.child(super::textareas(false)),
         "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),
-        "spinner" => root.child(super::spinners(false)),
         _ => root.child(mikui_core::components::Text::new(
             "No browser preview available.",
         )),

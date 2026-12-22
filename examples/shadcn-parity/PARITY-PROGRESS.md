@@ -196,6 +196,15 @@ All seven [rows](viewer-switch-rows.json) are registered with `Toggle`, named th
 - An invalid row colors its label and marks the DOM control, but neither pane draws an invalid ring on the switch.
 - WebGPU ignores the authored `max-w-sm`, so field rows span the pane.
 
+### Spinner
+
+All eight [rows](viewer-spinner-rows.json) are registered with the shared `Spinner` and its holders. [Chrome checks](verify-spinner.mjs) cover spinner counts, motion in all three panes, DOM sizes against the reference, disabled buttons and fields, footer focus, RTL order, 320 and 840 px and both themes.
+
+- `Spinner` cannot replace its glyph, so Customization shows the standard one.
+- WebGPU ignores the authored `size-*` classes and `max-w-*` widths. Every Spinner is 16px and the Item and Input Group rows span the pane.
+- `Empty::media` adds no icon tile around the Spinner.
+- A disabled field does not dim its whole Input Group, and the Send button stays enabled, as authored.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

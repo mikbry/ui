@@ -140,6 +140,8 @@ mod viewer_skeleton;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_slider;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_spinner;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;

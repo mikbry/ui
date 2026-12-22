@@ -483,3 +483,9 @@ the pinned examples.
 The seven rows use the Base registry wrapper with the Nova classes expanded and
 the pinned examples.
 [Switch docs](https://ui.shadcn.com/docs/components/base/switch)
+
+## Spinner
+
+The eight rows use the Base registry wrappers with the Nova classes expanded and
+the pinned examples. The Customization example defines its own glyph.
+[Spinner docs](https://ui.shadcn.com/docs/components/base/spinner)
