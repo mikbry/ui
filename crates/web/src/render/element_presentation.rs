@@ -50,7 +50,7 @@ pub(super) fn dashed_border(
 
 pub(super) fn surface(el: &Element, style: &Surface) -> Result<(), JsValue> {
     let css = el.unchecked_ref::<HtmlElement>().style();
-    if el.has_attribute("data-mikui-hover-fill") {
+    if el.has_attribute("data-mikui-hover-fill") || el.has_attribute("data-mikui-expanded-fill") {
         css.set_property(
             "background",
             &format!("var(--mikui-active-fill, {})", paint(style.fill)),

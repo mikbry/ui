@@ -183,7 +183,7 @@ pub use kbd::{Kbd, KbdGroup};
 pub use label::*;
 pub use marker::MarkerGroup;
 pub use menu_list::*;
-pub use menubar::{Menubar, MenubarMenu, MenubarSelection};
+pub use menubar::{Menubar, MenubarMenu, MenubarPanel, MenubarSelection};
 pub use pagination::*;
 pub use popover::Popover;
 pub use progress::Progress;

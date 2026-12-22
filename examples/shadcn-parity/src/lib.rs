@@ -98,6 +98,10 @@ mod viewer_marker;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_marker_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_menubar;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_menubar_icons;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1762,6 +1766,8 @@ mod canvas_demo {
                     let layer = layers.iter().rposition(|l| overlay::contains(tree,l.panel,id));
                     controls.push(json!({
                         "name":name,"x":x,"y":y,"width":r.size.width,"height":r.size.height,
+                        "slot":attr("data-slot"), "role":attr("role"), "variant":attr("data-variant"),
+                        "tabindex":attr("tabindex"), "expanded":overlay::expanded(tree,id),
                         "layer":layer, "checked":attr("aria-checked").map(|v| v=="true"),
                         "disabled":attr("aria-disabled")==Some("true"), "focused":focused==Some([x,y]),
                     }));
@@ -2199,6 +2205,7 @@ mod canvas_demo {
                     | "kbd"
                     | "label"
                     | "marker"
+                    | "menubar"
                     | "data-table"
                     | "command"
                     | "combobox"

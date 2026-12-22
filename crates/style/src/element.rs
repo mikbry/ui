@@ -51,6 +51,26 @@ impl Shimmer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoverFill(pub Paint);
 
+/// Alternate fill for the trigger of an expanded surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExpandedFill(pub Paint);
+
+/// Measure the panel's height at its resolved width before constraining the viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchorIntrinsicHeight;
+
+/// Align a popup along its cross axis (logical inline for a vertical placement,
+/// downward for a horizontal placement).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorAlignmentOffset(pub f32);
+
+/// Size a popup from its trigger or its contents within the available width and configured cap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorIntrinsicWidth {
+    pub min: f32,
+    pub match_trigger: bool,
+}
+
 /// Independent inline edges on a joined surface, in logical order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InlineRadii {

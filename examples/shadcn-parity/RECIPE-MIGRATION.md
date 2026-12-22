@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through Label. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through Menubar. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -74,6 +74,12 @@ Keep [six Kbd IDs](viewer-kbd-rows.json) and [three Label IDs](viewer-label-rows
 Keep announcement policy in `crates/core/src/headless/marker.rs` and button and link activation in the shared headless bindings. Move ordinary marker parts from `crates/core/src/components/marker.rs` to Basic and the marker recipe from `crates/style/src/marker.rs` to Kit. Preserve the existing conversation projection and its callers until their own measurements are captured. Keep foreground, underline and shimmer as element presentations. The browser supplies the animation clock and respects reduced motion.
 
 Compare [all eight IDs](viewer-marker-rows.json) with [the Chrome runner](verify-marker.mjs). Preserve status announcements without duplicate spinner names, disabled-scope cancellation, the native fragment link and the Revert notification. No new branded builder calls are needed.
+
+## Menubar and shared action menus
+
+Keep horizontal focus movement in `crates/core/src/headless/menubar.rs` and shared navigation, selection and controlled checks in `crates/core/src/headless/menu.rs`. Preserve the flat `Menubar::menu` route for existing callers. The shared trigger and popup parts in `crates/core/src/components/menubar/shared.rs` and `crates/core/src/components/dropdown_menu{.rs,/input.rs}` can move into Basic together. Check the callback indices and disabled states before migrating existing callers.
+
+Move the concrete recipes from `crates/style/src/{menubar,dropdown_menu}.rs` into Kit. Keep intrinsic sizing, cross-axis offsets and expanded paint generic. No new branded builder calls were added. Compare [the six rows](viewer-menubar-rows.json) with [the Chrome runner](verify-menubar.mjs), including trigger movement with panels closed and open, persistent and fixed selections, hover across nested menus, narrow wrapping and logical submenu placement.
 
 ## Stable comparison inputs
 

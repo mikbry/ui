@@ -11,8 +11,8 @@ use mikui_style::element::PanelRecipe;
 mod anchor;
 mod hover;
 pub use anchor::{
-    anchor_auto_height, anchor_auto_width, anchored, outputs, place, reconcile_anchors, route,
-    route_deferred, routed, AnchorSide, Input,
+    anchor_auto_height, anchor_auto_width, anchored, fit_anchor_width, fit_trigger_width, outputs,
+    place, reconcile_anchors, route, route_deferred, routed, AnchorSide, Input,
 };
 pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorPlacement, AnchorSpec};
 pub(crate) use hover::bind_hover_anchor;
@@ -85,6 +85,34 @@ pub fn is_panel(tree: &AppTree, id: NodeId) -> bool {
         .and_then(|root| parts(tree, root))
         .is_some_and(|(_, panel)| id == panel)
 }
+/// Whether this control currently exposes its bound popup.
+pub fn expanded(tree: &AppTree, trigger: NodeId) -> bool {
+    let Some(Control::Open(root)) = tree.binding::<Control>(trigger) else {
+        return false;
+    };
+    parts(tree, *root).is_some_and(|(control, panel)| {
+        control == trigger && tree.get(panel).is_some_and(|node| !node.resolved.hidden)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TriggerGroup(NodeId);
+
+/// Peers share one sequential focus stop and one popup branch.
+pub(crate) fn bind_trigger_group(tree: &mut AppTree, trigger: NodeId, group: NodeId) {
+    tree.set_binding(trigger, TriggerGroup(group));
+}
+
+pub fn peer_triggers(tree: &AppTree, first: NodeId, second: NodeId) -> bool {
+    let Some(group) = tree.binding::<TriggerGroup>(first) else {
+        return false;
+    };
+    first != second
+        && tree.binding::<TriggerGroup>(second) == Some(group)
+        && contains(tree, group.0, first)
+        && contains(tree, group.0, second)
+}
+
 pub fn is_trigger(tree: &AppTree, id: NodeId) -> bool {
     matches!(tree.binding::<Control>(id), Some(Control::Open(_)))
 }

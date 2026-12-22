@@ -307,9 +307,11 @@ impl Input {
                 .top()
                 .is_some_and(|layer| !contains_point(layer, point) && hit != Some(layer.trigger));
         }
-        !branch
-            .iter()
-            .any(|&layer| contains_point(layer, point) || hit == Some(layer.trigger))
+        !branch.iter().any(|&layer| {
+            contains_point(layer, point)
+                || hit == Some(layer.trigger)
+                || hit.is_some_and(|id| overlay::peer_triggers(tree, layer.trigger, id))
+        })
     }
 
     pub(super) fn clear_hovered_control(&mut self) {

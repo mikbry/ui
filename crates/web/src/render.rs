@@ -595,6 +595,13 @@ fn render_node(
                 }) as Box<dyn Fn(_)>);
                 windowed::listen_for_element(&el, &el, "submit", false, submit)?;
             }
+            if let Some(expanded) = tree.presentation::<mikui_style::element::ExpandedFill>(id) {
+                el.set_attribute("data-mikui-expanded-fill", "")?;
+                table_element_style(&el)?.set_property(
+                    "--mikui-expanded-fill",
+                    &element_presentation::paint(expanded.0),
+                )?;
+            }
             if let Some(hover) = tree.presentation::<mikui_style::element::HoverFill>(id) {
                 el.set_attribute("data-mikui-hover-fill", "")?;
                 table_element_style(&el)?

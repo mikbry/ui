@@ -51,9 +51,11 @@ pub(super) fn place(
         return false;
     }
     if overlay::anchor_auto_width(tree, layer.panel) {
-        layer.rect.width = layer.rect.width.min(
-            mikui_layout::measure_fixed_width(tree, measure, viewport_width, layer.panel).ceil(),
-        );
+        let measured =
+            mikui_layout::measure_fixed_width(tree, measure, viewport_width, layer.panel);
+        overlay::fit_anchor_width(tree, layer, measured);
+    } else {
+        overlay::fit_trigger_width(tree, layer, anchor.size.width);
     }
     let requested = layer.rect;
     let panel = layer.panel;

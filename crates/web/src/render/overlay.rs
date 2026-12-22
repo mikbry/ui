@@ -1140,11 +1140,12 @@ impl Mount {
                     if overlay::anchor_auto_width(&tree, layer.panel) {
                         panel.element.style().set_property("width", "max-content")?;
                         let measured = panel.element.get_bounding_client_rect().width().ceil();
-                        layer.rect.width = layer.rect.width.min(measured as f32);
+                        overlay::fit_anchor_width(&tree, &mut layer, measured as f32);
                     }
-                    let requested = layer.rect;
                     let frame = viewport(&self.router.document);
                     if let Some(anchor) = visible_anchor(panel.trigger.as_ref(), frame) {
+                        overlay::fit_trigger_width(&tree, &mut layer, anchor.width);
+                        let requested = layer.rect;
                         if auto_height {
                             // Determine the available width before measuring.
                             // Widening a scrolling panel temporarily also
@@ -1586,22 +1587,27 @@ impl Router {
         let Ok(tree) = mount.owner.try_borrow() else {
             return false;
         };
+        let control = mount.control(event);
+        let peer = |trigger| control.is_some_and(|id| overlay::peer_triggers(&tree, trigger, id));
         overlay::anchored(&tree, top.panel)
-            && self.layers.borrow().iter().any(|entry| {
-                let Some(parent) = entry.mount.upgrade() else {
-                    return false;
-                };
-                let layer = entry.layer;
-                if layer.panel == top.panel
-                    || !Rc::ptr_eq(&mount.owner, &parent.owner)
-                    || !overlay::anchored(&tree, layer.panel)
-                    || !overlay::contains(&tree, layer.panel, top.trigger)
-                {
-                    return false;
-                }
-                let panel = &parent.panels[&layer.panel];
-                path_has(event, panel.element.as_ref()) || path_has(event, panel.trigger.as_ref())
-            })
+            && (peer(top.trigger)
+                || self.layers.borrow().iter().any(|entry| {
+                    let Some(parent) = entry.mount.upgrade() else {
+                        return false;
+                    };
+                    let layer = entry.layer;
+                    if layer.panel == top.panel
+                        || !Rc::ptr_eq(&mount.owner, &parent.owner)
+                        || !overlay::anchored(&tree, layer.panel)
+                        || !overlay::contains(&tree, layer.panel, top.trigger)
+                    {
+                        return false;
+                    }
+                    let panel = &parent.panels[&layer.panel];
+                    peer(layer.trigger)
+                        || path_has(event, panel.element.as_ref())
+                        || path_has(event, panel.trigger.as_ref())
+                }))
     }
 
     fn accepts(&self, event: &Event, panel: &Element) -> bool {

@@ -293,3 +293,13 @@ use the pinned Base Rhea recipe and blue preview palette under the upstream
 [MIT license](LICENSE.md). The reference uses the existing Rhea Spinner and
 the pinned `shimmer` utility with its reduced-motion behavior. The link keeps
 its original fragment. The Revert button shows the original local Sonner toast.
+
+## Menubar
+
+The six [Menubar examples](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/menubar.mdx)
+use the pinned Base Nova sources under the upstream [MIT license](LICENSE.md).
+The reference reuses the Nova Dropdown Menu recipe with logical inline spacing
+and submenu placement, and resolves the registry's checkmark placeholders to
+Lucide icons. The RTL example uses the original translations and shared
+language selector. The fixed checked and selected values and the stateful radio
+groups follow the pinned React examples.

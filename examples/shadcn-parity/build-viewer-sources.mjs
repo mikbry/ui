@@ -31,7 +31,7 @@ export function collectSources() {
     sources[key] = { path, line: start + 1, code: lines.slice(start, end + 1).join('\n') };
     return key;
   }
-  const fn = (file, name) => excerpt(file, new RegExp(`^(?:pub[^ ]* )?fn ${name}\\(`), /^}$/);
+  const fn = (file, name) => excerpt(file, new RegExp(`^(?:pub[^ ]* )?fn ${name}(?:<[^>]*>)?\\(`), /^}$/);
   const tsx = name => excerpt(reference + name + '.tsx');
   const layout = {
     'DOM layout utilities': excerpt(fixture + 'viewer-layout.css'),
@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -250,7 +250,7 @@ export function collectSources() {
         rust['Canvas menu'] = excerpt('crates/web/src/canvas/dropdown.rs');
         rust['Icon paths'] = excerpt(module, /^const COPY/, /^fn /, -1);
       }
-      if (component === 'dropdown-menu') {
+      if (component === 'dropdown-menu' || component === 'menubar') {
         rust['Console routing'] = excerpt('crates/console/src/high_level/overlay.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
         rust['Native routing'] = excerpt('crates/graphics/src/app/overlays.rs', /^use /, /^#\[cfg\(test\)\]/, -1);
         rust['Indicator glyphs'] = excerpt('crates/core/src/components/icon.rs', /^pub mod glyph/, /^\/\/\/ The one tree/, -1);
@@ -264,6 +264,27 @@ export function collectSources() {
         rust['DOM anchor'] = excerpt('crates/web/src/render/overlay.rs');
         rust['WebGPU layout'] = excerpt('crates/graphics/src/walker/fixed_layers.rs');
         rust['Canvas input'] = excerpt('crates/web/src/canvas/overlay.rs');
+      }
+      if (component === 'menubar') {
+        rust['Menubar API'] = excerpt('crates/core/src/components/menubar.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Trigger and panel composition'] = excerpt('crates/core/src/components/menubar/shared.rs');
+        rust['Roving focus'] = excerpt('crates/core/src/headless/menubar.rs', /^pub\(crate\) struct RovingBar/, /^#\[cfg\(test\)\]/, -2);
+        rust['Menubar recipe'] = excerpt('crates/style/src/menubar.rs');
+        rust['DOM surface'] = fn('crates/web/src/render/element_presentation.rs', 'surface');
+        rust['Expanded fill'] = excerpt('crates/web/styles.css', /^  :where\(\[data-mikui-hover-fill\],/, /^  :where\(\[data-mikui-expanded-fill\]\[aria-expanded/, 2);
+        rust['WebGPU surface'] = excerpt('crates/graphics/src/walker.rs', /^        let hover = tree$/, /^        \}\);$/);
+        if (['demo', 'submenu', 'radio', 'rtl'].includes(id)) {
+          rust['Document labels'] = excerpt(module, /^struct DocumentCopy /, /^const ARABIC:/, -1);
+        }
+        if (id === 'rtl') rust.Translations = excerpt(module, /^const ARABIC:/, /^fn menu\(/, -1);
+        if (id === 'icons') {
+          rust['Icon paths'] = excerpt(fixture + 'src/viewer_menubar_icons.rs');
+          rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs','document');
+        }
+        ref['Dropdown primitives'] = tsx('ui/dropdown-menu-rtl');
+        ref['Reference frame'] = tsx('menubar-examples');
+      }
+      if (component === 'dropdown-menu') {
         ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
         if (id === 'avatar') ref.Avatar = tsx('ui/avatar');
         if (id === 'rtl') rust.Translations = excerpt(module, /^struct Labels/, /^fn rtl/, -1);

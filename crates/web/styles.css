@@ -312,9 +312,12 @@
   :where(.min-w-0) { min-width: 0; }
   :where(.wrap-anywhere) { overflow-wrap: anywhere; }
   :where(a[data-mikui-hover-fill]) { color: inherit; text-decoration: none; }
-  :where([data-mikui-hover-fill]) { --mikui-active-fill: initial; }
+  :where([data-mikui-hover-fill], [data-mikui-expanded-fill]) { --mikui-active-fill: initial; }
   :where([data-mikui-hover-fill]:hover:not([aria-disabled="true"])) {
     --mikui-active-fill: var(--mikui-hover-fill);
+  }
+  :where([data-mikui-expanded-fill][aria-expanded="true"]) {
+    --mikui-active-fill: var(--mikui-expanded-fill);
   }
 
   :where([data-mikui-view-width]) {

@@ -22,10 +22,16 @@ pub(super) fn project(tree: &mut AppTree, root: NodeId, level: Level) {
     for (index, (row, item)) in level.rows.iter().zip(&level.model.items).enumerate() {
         let focused = level.model.current == Some(index);
         let slot = match &item.kind {
-            Kind::Action => "dropdown-menu-item",
-            Kind::Checkbox { .. } => "dropdown-menu-checkbox-item",
-            Kind::Radio { .. } => "dropdown-menu-radio-item",
-            Kind::Branch => "dropdown-menu-sub-trigger",
+            Kind::Action => level.slots.name("dropdown-menu-item", "menubar-item"),
+            Kind::Checkbox { .. } => level
+                .slots
+                .name("dropdown-menu-checkbox-item", "menubar-checkbox-item"),
+            Kind::Radio { .. } => level
+                .slots
+                .name("dropdown-menu-radio-item", "menubar-radio-item"),
+            Kind::Branch => level
+                .slots
+                .name("dropdown-menu-sub-trigger", "menubar-sub-trigger"),
         };
         let mut attrs = vec![
             ("role", item.kind.role().into()),
@@ -36,6 +42,9 @@ pub(super) fn project(tree: &mut AppTree, root: NodeId, level: Level) {
         ];
         if matches!(item.kind, Kind::Branch) {
             attrs.push(("aria-haspopup", "menu".into()));
+        }
+        if row.inset {
+            attrs.push(("data-inset", "true".into()));
         }
         if row.danger {
             attrs.push(("data-variant", "destructive".into()));
@@ -61,13 +70,30 @@ fn sync_check(tree: &mut AppTree, root: NodeId, key: &str, value: bool) {
     project(tree, root, level);
 }
 
-fn open(tree: &mut AppTree, root: NodeId, last: bool, viewport: Bounds) -> Option<NodeId> {
+/// Chosen starting focus depends on how the user opened the menu.
+#[derive(Clone, Copy)]
+pub(in crate::components) enum InitialFocus {
+    First,
+    Last,
+    Panel,
+}
+
+pub(in crate::components) fn open(
+    tree: &mut AppTree,
+    root: NodeId,
+    initial: InitialFocus,
+    viewport: Bounds,
+) -> Option<NodeId> {
     let (trigger, panel) = overlay::parts(tree, root)?;
     if !tree.get(panel)?.resolved.hidden {
-        return tree.binding::<AnchorSpec>(panel)?.focus;
+        return Some(tree.binding::<AnchorSpec>(panel)?.focus.unwrap_or(panel));
     }
     let mut level = tree.binding::<Level>(root)?.clone();
-    level.model.edge(last);
+    match initial {
+        InitialFocus::First => level.model.edge(false),
+        InitialFocus::Last => level.model.edge(true),
+        InitialFocus::Panel => level.model.current = None,
+    }
     project(tree, root, level);
     overlay::open_control(tree, trigger, viewport)
 }
@@ -96,13 +122,47 @@ pub(super) fn handle(
                 overlay::dismiss(tree, true);
             }
         }
-        return open(tree, root, event == Input::Key("ArrowUp"), viewport);
+        let initial = if event == Input::Key("ArrowUp") {
+            InitialFocus::Last
+        } else {
+            InitialFocus::First
+        };
+        return open(tree, root, initial, viewport);
     }
     let depth = layers.iter().position(|l| l.root == root)?;
-    let index = level.rows.iter().position(|r| r.control == target)?;
+    let index = level.rows.iter().position(|r| r.control == target);
+    if level.slots == super::Slots::Menubar {
+        if let Input::Key(key @ ("ArrowLeft" | "ArrowRight")) = event {
+            let backwards = (key == "ArrowLeft") != level.model.rtl;
+            let opens_submenu = index.is_some_and(|i| level.rows[i].child.is_some());
+            if backwards || !opens_submenu {
+                if let Some(focus) =
+                    crate::components::menubar::switch_from_panel(tree, level.top, key, viewport)
+                {
+                    return Some(focus);
+                }
+            }
+        }
+        if target == panel && index.is_none() {
+            return match event {
+                Input::Key("Escape") => overlay::dismiss(tree, false),
+                Input::Key("Tab") => overlay::dismiss(tree, true),
+                Input::Key(key) => {
+                    let item = level.model.focus_from_panel(key)?;
+                    let control = level.rows[item].control;
+                    project(tree, root, level);
+                    Some(control)
+                }
+                _ => None,
+            };
+        }
+    }
+    let index = index?;
     let outcome = match event {
         Input::Hover => level.model.point(index)?,
-        Input::Activate => level.model.select(index)?,
+        Input::Activate | Input::Key("Enter" | " ") => level
+            .model
+            .select_with_checks(index, !level.rows[index].fixed_check)?,
         Input::Key(key) => {
             if level.model.current != Some(index) {
                 level.model.point(index)?;
@@ -132,10 +192,17 @@ pub(super) fn handle(
         }
     }
     let top = level.top;
+    let initial = if level.slots == super::Slots::Menubar
+        && matches!(event, Input::Activate | Input::Hover)
+    {
+        InitialFocus::Panel
+    } else {
+        InitialFocus::First
+    };
     project(tree, root, level);
     match outcome {
         Outcome::Focus => Some(row.control),
-        Outcome::Open => open(tree, row.child?, false, viewport),
+        Outcome::Open => open(tree, row.child?, initial, viewport),
         Outcome::Select { close } => {
             if let Kind::Checkbox {
                 key: Some(key),
@@ -144,7 +211,7 @@ pub(super) fn handle(
             {
                 sync_check(tree, top, key, *checked);
             }
-            if let Some(value) = kind.checked() {
+            if let Some(value) = kind.checked().filter(|_| !row.fixed_check) {
                 actions.extend(row.change[usize::from(value)]);
             }
             actions.extend(row.action);

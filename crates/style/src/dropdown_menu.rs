@@ -44,6 +44,10 @@ pub struct MenuRecipe {
     pub danger_highlight: Surface,
 }
 impl MenuRecipe {
+    pub fn mark_slot(&self) -> &'static str {
+        "flex items-center justify-center w-4 shrink-0"
+    }
+
     /// Reserve two lines and vertical padding for a composed menu label.
     pub fn row_height(&self, composed: bool) -> u32 {
         if composed {

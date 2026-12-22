@@ -69,6 +69,8 @@ import { labelExamples } from "./label-examples"
 import labelRows from "../viewer-label-rows.json"
 import { markerExamples } from "./marker-examples"
 import markerRows from "../viewer-marker-rows.json"
+import { menubarExamples } from "./menubar-examples"
+import menubarRows from "../viewer-menubar-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -260,6 +262,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["kbd", { rows: kbdRows, examples: kbdExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["label", { rows: labelRows, examples: labelExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["marker", { rows: markerRows, examples: markerExamples }],
+  ["menubar", { rows: menubarRows, examples: menubarExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],

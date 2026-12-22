@@ -75,10 +75,15 @@ impl Menu {
         })
     }
     pub fn select(&mut self, index: usize) -> Option<Outcome> {
+        self.select_with_checks(index, true)
+    }
+    pub(crate) fn select_with_checks(&mut self, index: usize, update: bool) -> Option<Outcome> {
         self.point(index)?;
         let item = &mut self.items[index];
         let close = item.close_on_click;
         match &mut item.kind {
+            Kind::Branch => return Some(Outcome::Open),
+            _ if !update => {}
             Kind::Action => {}
             Kind::Checkbox { checked, .. } => *checked = !*checked,
             Kind::Radio { group, .. } => {
@@ -91,9 +96,24 @@ impl Menu {
                     }
                 }
             }
-            Kind::Branch => return Some(Outcome::Open),
         }
         Some(Outcome::Select { close })
+    }
+    /// Start roving focus after a pointer-opened menu has focused its panel.
+    pub(crate) fn focus_from_panel(&mut self, key: &str) -> Option<usize> {
+        let index = match key {
+            "ArrowDown" | "Home" => self.items.iter().position(|item| !item.disabled),
+            "ArrowUp" | "End" => self.items.iter().rposition(|item| !item.disabled),
+            key if key != " " && key.chars().count() == 1 => {
+                let needle = key.to_lowercase();
+                self.items.iter().position(|item| {
+                    !item.disabled && item.label.to_lowercase().starts_with(&needle)
+                })
+            }
+            _ => None,
+        }?;
+        self.current = Some(index);
+        Some(index)
     }
     pub fn key(&mut self, key: &str) -> Option<Outcome> {
         let index = self.current?;

@@ -1,6 +1,8 @@
 //! The interactive language example from the Base UI Button page.
 
-use mikui_core::components::{ButtonIconPosition, ButtonSize, Select, SelectOption, View};
+use mikui_core::components::{
+    ButtonIconPosition, ButtonSize, Component, Select, SelectOption, View,
+};
 use mikui_core::headless::ButtonVariant;
 use mikui_core::layout::Direction;
 
@@ -148,7 +150,7 @@ pub(super) fn language_code() -> &'static str {
     LANGUAGES[current_language()].code
 }
 
-pub(super) fn localized(render: impl FnOnce(&str) -> View) -> View {
+pub(super) fn localized<C: Component + 'static>(render: impl FnOnce(&str) -> C) -> View {
     let index = current_language();
     let language = &LANGUAGES[index];
     View::new()

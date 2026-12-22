@@ -121,16 +121,41 @@ pub fn anchored(tree: &AppTree, panel: NodeId) -> bool {
 
 /// Fit this panel to its intrinsic width within the available space.
 pub fn anchor_auto_width(tree: &AppTree, panel: NodeId) -> bool {
-    tree.binding::<AnchorSpec>(panel)
-        .and_then(|spec| spec.placement)
-        .is_some_and(|placement| placement.auto_width)
+    tree.binding::<AnchorSpec>(panel).is_some_and(|spec| {
+        spec.placement.is_some_and(|placement| placement.auto_width)
+            || tree
+                .presentation::<mikui_style::element::AnchorIntrinsicWidth>(panel)
+                .is_some_and(|s| !s.match_trigger)
+    })
+}
+
+/// Resolve an anchor-relative width before measuring the surface's height.
+pub fn fit_trigger_width(tree: &AppTree, layer: &mut Layer, width: f32) {
+    if tree
+        .presentation::<mikui_style::element::AnchorIntrinsicWidth>(layer.panel)
+        .is_some_and(|s| s.match_trigger)
+    {
+        fit_anchor_width(tree, layer, width);
+    }
+}
+
+/// Apply the same minimum and viewport cap after either platform measures.
+pub fn fit_anchor_width(tree: &AppTree, layer: &mut Layer, measured: f32) {
+    let min = tree
+        .presentation::<mikui_style::element::AnchorIntrinsicWidth>(layer.panel)
+        .map_or(0., |s| s.min.max(0.));
+    layer.rect.width = layer.rect.width.min(measured.ceil().max(min));
 }
 
 /// Measure this panel's preferred height from its ordinary child elements.
 pub fn anchor_auto_height(tree: &AppTree, panel: NodeId) -> bool {
-    tree.binding::<AnchorSpec>(panel)
-        .and_then(|spec| spec.placement)
-        .is_some_and(|placement| placement.auto_height)
+    tree.binding::<AnchorSpec>(panel).is_some_and(|spec| {
+        spec.placement
+            .is_some_and(|placement| placement.auto_height)
+            || tree
+                .presentation::<mikui_style::element::AnchorIntrinsicHeight>(panel)
+                .is_some()
+    })
 }
 pub fn routed(tree: &AppTree, target: NodeId) -> bool {
     tree.binding::<Route>(target).is_some()
@@ -175,6 +200,13 @@ pub(crate) fn routed_focus(tree: &AppTree, target: NodeId) -> Option<NodeId> {
     let root = tree.binding::<Route>(target)?.owner;
     let (trigger, panel) = super::parts(tree, root)?;
     if target == trigger {
+        if tree.binding::<super::TriggerGroup>(target).is_some()
+            && !tree
+                .presentation::<mikui_runtime::AccessSemantics>(target)
+                .is_some_and(|s| s.focusable && !s.disabled)
+        {
+            return None;
+        }
         return Some(trigger);
     }
     tree.binding::<AnchorSpec>(panel)?
@@ -234,21 +266,46 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
     let rect = &mut layer.rect;
     let left = trigger.x - rect.width - s.gap;
     let right = trigger.x + trigger.width + s.gap;
-    let (x, y) = if s.nested {
+    let offset = tree
+        .presentation::<mikui_style::element::AnchorAlignmentOffset>(layer.trigger)
+        .map(|value| value.0);
+    let down = trigger.y + trigger.height + s.gap;
+    let up = trigger.y - rect.height - s.gap;
+    let (x, y) = if s.nested
+        && left < frame.x
+        && right + rect.width > frame.x + frame.width
+        && (down + rect.height <= frame.y + frame.height || up >= frame.y)
+    {
+        // With neither inline side available, keep the parent action reachable.
+        let x = if s.rtl {
+            trigger.x + trigger.width - rect.width
+        } else {
+            trigger.x
+        };
+        let y = if down + rect.height <= frame.y + frame.height {
+            down
+        } else {
+            up
+        };
+        (x, y)
+    } else if s.nested {
         let flip = if s.rtl {
             left < frame.x
         } else {
             right + rect.width > frame.x + frame.width
         };
-        (if s.rtl ^ flip { left } else { right }, trigger.y - s.gap)
+        (
+            if s.rtl ^ flip { left } else { right },
+            trigger.y + offset.unwrap_or(-s.gap),
+        )
     } else {
         let x = if s.end {
             trigger.x + trigger.width - rect.width
         } else {
             trigger.x
         };
-        let down = trigger.y + trigger.height + s.gap;
-        let up = trigger.y - rect.height - s.gap;
+        let offset = offset.unwrap_or_default();
+        let x = if s.rtl { x - offset } else { x + offset };
         let above = down + rect.height > frame.y + frame.height
             && trigger.y - frame.y > frame.y + frame.height - down;
         (x, if above { up } else { down })
@@ -323,4 +380,169 @@ fn place_centered(
     rect.y = rect
         .y
         .clamp(frame.y, frame.y + (frame.height - rect.height).max(0.0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_style::element::{AnchorAlignmentOffset, AnchorIntrinsicWidth};
+
+    #[test]
+    fn intrinsic_width_respects_minimum_and_viewport_and_aligns_logically() {
+        for rtl in [false, true] {
+            let mut tree = AppTree::new();
+            let root = tree.push_view(tree.root(), "").unwrap();
+            let trigger = tree.push_view(root, "").unwrap();
+            let panel = tree.push_view(root, "hidden").unwrap();
+            let spec = AnchorSpec {
+                nested: false,
+                end: rtl,
+                rtl,
+                width: 260.,
+                height: 100.,
+                gap: 8.,
+                inset: 4.,
+                radius: 0.,
+                outputs: vec![],
+                focus: None,
+                placement: None,
+            };
+            bind_anchor(&mut tree, root, trigger, panel, spec.clone());
+            assert!(!anchor_auto_width(&tree, panel));
+            tree.set_presentation(
+                panel,
+                AnchorIntrinsicWidth {
+                    min: 144.,
+                    match_trigger: true,
+                },
+            );
+            assert!(!anchor_auto_width(&tree, panel));
+            let bounds = Bounds {
+                x: 0.,
+                y: 0.,
+                width: 400.,
+                height: 300.,
+            };
+            for (width, expected) in [(30., 144.), (170., 170.), (550., 260.)] {
+                let mut layer = spec.layer(&tree, root, trigger, panel, bounds);
+                fit_trigger_width(&tree, &mut layer, width);
+                assert_eq!(layer.rect.width, expected);
+            }
+            tree.set_presentation(trigger, AnchorAlignmentOffset(-4.));
+            tree.set_presentation(
+                panel,
+                AnchorIntrinsicWidth {
+                    min: 144.,
+                    match_trigger: false,
+                },
+            );
+            assert!(anchor_auto_width(&tree, panel));
+            assert!(!anchor_auto_height(&tree, panel));
+            tree.set_presentation(panel, mikui_style::element::AnchorIntrinsicHeight);
+            assert!(anchor_auto_height(&tree, panel));
+            let frame = Bounds {
+                x: 0.,
+                y: 0.,
+                width: 500.,
+                height: 400.,
+            };
+            for (viewport, measured, expected) in [
+                (500., 70., 144.),
+                (500., 190.2, 191.),
+                (500., 300., 260.),
+                (120., 70., 112.),
+            ] {
+                let viewport = Bounds {
+                    width: viewport,
+                    ..frame
+                };
+                let mut layer = spec.layer(&tree, root, trigger, panel, viewport);
+                fit_anchor_width(&tree, &mut layer, measured);
+                assert_eq!(layer.rect.width, expected);
+                place(
+                    &tree,
+                    &mut layer,
+                    viewport,
+                    Bounds {
+                        x: 200.,
+                        y: 12.,
+                        width: 60.,
+                        height: 24.,
+                    },
+                );
+                assert_eq!(layer.rect.y, 44.);
+                assert_eq!(
+                    layer.rect.x,
+                    if expected == 112. {
+                        4.
+                    } else if rtl {
+                        264. - expected
+                    } else {
+                        196.
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_surface_uses_cross_offset_then_falls_back_when_neither_side_fits() {
+        let mut tree = AppTree::new();
+        let root = tree.push_view(tree.root(), "").unwrap();
+        let trigger = tree.push_view(root, "").unwrap();
+        let panel = tree.push_view(root, "hidden").unwrap();
+        let anchor = Bounds {
+            x: 90.,
+            y: 100.,
+            width: 140.,
+            height: 28.,
+        };
+        let spec = AnchorSpec {
+            nested: true,
+            end: false,
+            rtl: false,
+            width: 144.,
+            height: 80.,
+            gap: 0.,
+            inset: 4.,
+            radius: 0.,
+            outputs: vec![],
+            focus: None,
+            placement: None,
+        };
+        bind_anchor(&mut tree, root, trigger, panel, spec.clone());
+        tree.set_presentation(trigger, AnchorAlignmentOffset(-3.));
+        for (width, height, x, y) in [
+            (500., 400., 230., 97.),
+            (320., 400., 90., 128.),
+            (320., 180., 90., 20.),
+        ] {
+            let frame = Bounds {
+                x: 0.,
+                y: 0.,
+                width,
+                height,
+            };
+            let mut layer = spec.layer(&tree, root, trigger, panel, frame);
+            place(&tree, &mut layer, frame, anchor);
+            assert_eq!((layer.rect.x, layer.rect.y), (x, y));
+        }
+    }
+
+    #[test]
+    fn trigger_peers_require_a_common_group_and_ancestor() {
+        use super::super::{bind_trigger_group, peer_triggers};
+        let mut tree = AppTree::new();
+        let group = tree.push_view(tree.root(), "").unwrap();
+        let first = tree.push_view(group, "").unwrap();
+        let second = tree.push_view(group, "").unwrap();
+        let unrelated = tree.push_view(tree.root(), "").unwrap();
+        bind_trigger_group(&mut tree, first, group);
+        assert!(!peer_triggers(&tree, first, second));
+        bind_trigger_group(&mut tree, second, group);
+        bind_trigger_group(&mut tree, unrelated, group);
+        assert!(peer_triggers(&tree, first, second));
+        assert!(!peer_triggers(&tree, first, first));
+        assert!(!peer_triggers(&tree, first, unrelated));
+    }
 }

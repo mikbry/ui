@@ -4600,7 +4600,14 @@ fn render_view(
         let hover = tree
             .presentation::<mikui_style::element::HoverFill>(node.id)
             .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id));
-        let fill = preformatted::color(hover.map_or(surface.fill, |value| value.0), ctx.theme);
+        let expanded = tree
+            .presentation::<mikui_style::element::ExpandedFill>(node.id)
+            .filter(|_| mikui_core::components::overlay::expanded(tree, node.id));
+        let paint = expanded
+            .map(|fill| fill.0)
+            .or_else(|| hover.map(|fill| fill.0))
+            .unwrap_or(surface.fill);
+        let fill = preformatted::color(paint, ctx.theme);
         ctx.scene.quad(Quad {
             rect,
             fill: crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space),
@@ -4782,7 +4789,10 @@ fn render_view(
     }
     walked?;
 
+    // A popup can receive focus while none of its actions is active.
+    // The focus ring belongs on the interactive descendants.
     if ctx.focused_node == Some(node.id)
+        && !mikui_core::components::overlay::anchored(tree, node.id)
         && mikui_core::components::view_input::ViewInput::interactive(tree, node.id)
     {
         emit_inset_focus_ring(

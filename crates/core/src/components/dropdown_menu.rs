@@ -12,14 +12,16 @@ use mikui_runtime::{
     ActionId, AppTree, ClassParseError, NodeId, TextVariant,
 };
 pub use mikui_style::dropdown_menu::{MenuRecipe, MenuWidth};
+use mikui_style::{
+    element::{AnchorAlignmentOffset, AnchorIntrinsicHeight, AnchorIntrinsicWidth},
+    menubar::MenubarRecipe,
+};
 use std::rc::Rc;
-mod input;
+pub(super) mod input;
 
 pub struct DropdownMenu {
     trigger: Button,
-    entries: Vec<MenuEntry>,
-    width: MenuWidth,
-    end: Option<bool>,
+    content: MenuContent,
     recipe: MenuRecipe,
 }
 
@@ -30,28 +32,112 @@ impl DropdownMenu {
         }
         Self {
             trigger,
-            entries: vec![],
-            width: MenuWidth::Default,
-            end: None,
+            content: MenuContent::default(),
             recipe: mikui_style::dropdown_menu::menu(),
         }
     }
     pub fn entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
-        self.entries.extend(entries);
+        self.content.entries.extend(entries);
         self
     }
     pub fn width(mut self, width: MenuWidth) -> Self {
-        self.width = width;
+        self.content.width = width;
         self
     }
     /// Explicit physical alignment. By default the panel follows the reading direction.
     pub fn align_end(mut self, end: bool) -> Self {
-        self.end = Some(end);
+        self.content.end = Some(end);
         self
     }
     pub fn recipe(mut self, recipe: MenuRecipe) -> Self {
         self.recipe = recipe;
         self
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MenuContent {
+    pub entries: Vec<MenuEntry>,
+    pub width: MenuWidth,
+    pub end: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Slots {
+    #[default]
+    Dropdown,
+    Menubar,
+}
+
+impl Slots {
+    fn name(self, dropdown: &'static str, menubar: &'static str) -> &'static str {
+        match self {
+            Self::Dropdown => dropdown,
+            Self::Menubar => menubar,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MenuStyle<'a> {
+    recipe: MenuRecipe,
+    menubar: Option<&'a MenubarRecipe>,
+}
+
+impl MenuStyle<'_> {
+    fn slots(self) -> Slots {
+        if self.menubar.is_some() {
+            Slots::Menubar
+        } else {
+            Slots::Dropdown
+        }
+    }
+}
+
+impl MenuContent {
+    pub(super) fn lower_in_bar(
+        &mut self,
+        tree: &mut AppTree,
+        registry: &LoweringRegistry,
+        root: NodeId,
+        trigger: NodeId,
+        recipe: &MenubarRecipe,
+    ) -> Result<(), ClassParseError> {
+        self.lower(
+            tree,
+            registry,
+            root,
+            trigger,
+            MenuStyle {
+                recipe: recipe.menu,
+                menubar: Some(recipe),
+            },
+        )
+    }
+
+    fn lower(
+        &mut self,
+        tree: &mut AppTree,
+        registry: &LoweringRegistry,
+        root: NodeId,
+        trigger: NodeId,
+        style: MenuStyle<'_>,
+    ) -> Result<(), ClassParseError> {
+        let rtl = tree.direction(root) == Direction::Rtl;
+        let mut build = Build {
+            tree,
+            registry,
+            style,
+            top: root,
+            rtl,
+        };
+        build.lower(
+            root,
+            trigger,
+            &mut self.entries,
+            self.width,
+            self.end.unwrap_or(rtl),
+        )
     }
 }
 
@@ -64,6 +150,8 @@ pub struct MenuEntry {
     part: Part,
     item: Item,
     danger: bool,
+    inset: bool,
+    fixed_check: bool,
     shortcut: Option<String>,
     icon: Option<Icon>,
     content: Option<Box<dyn Component>>,
@@ -83,6 +171,8 @@ impl MenuEntry {
                 close_on_click: true,
             },
             danger: false,
+            inset: false,
+            fixed_check: false,
             shortcut: None,
             icon: None,
             content: None,
@@ -127,6 +217,16 @@ impl MenuEntry {
         self.danger = true;
         self
     }
+    /// Reserve the same leading space as an indicator or icon.
+    pub fn inset(mut self) -> Self {
+        self.inset = true;
+        self
+    }
+    /// Keep a checkbox or radio value fixed while allowing normal activation.
+    pub fn fixed_check(mut self) -> Self {
+        self.fixed_check = true;
+        self
+    }
     pub fn checkbox(mut self, checked: bool) -> Self {
         self.item.kind = Kind::Checkbox { checked, key: None };
         self.item.close_on_click = false;
@@ -164,6 +264,18 @@ impl MenuEntry {
         self.action = Some(Rc::new(action));
         self
     }
+    pub(super) fn command(&self) -> bool {
+        matches!(self.part, Part::Item)
+    }
+    pub(super) fn append_action(&mut self, action: impl Fn() + 'static) {
+        let previous = self.action.take();
+        self.action = Some(Rc::new(move || {
+            if let Some(previous) = &previous {
+                previous();
+            }
+            action();
+        }));
+    }
     pub fn on_checked_change(mut self, change: impl Fn(bool) + 'static) -> Self {
         self.change = Some(Rc::new(change));
         self
@@ -176,6 +288,8 @@ struct Row {
     mark: Option<NodeId>,
     child: Option<NodeId>,
     danger: bool,
+    inset: bool,
+    fixed_check: bool,
     action: Option<ActionId>,
     change: [Option<ActionId>; 2],
 }
@@ -184,12 +298,13 @@ struct Level {
     model: Menu,
     rows: Vec<Row>,
     recipe: MenuRecipe,
+    slots: Slots,
     top: NodeId,
 }
 struct Build<'a> {
     tree: &'a mut AppTree,
     registry: &'a LoweringRegistry,
-    recipe: MenuRecipe,
+    style: MenuStyle<'a>,
     top: NodeId,
     rtl: bool,
 }
@@ -212,20 +327,15 @@ impl LowerToTree for DropdownMenu {
                 ]),
             );
             overlay::bind_route(tree, trigger, root, input::handle);
-            let rtl = tree.direction(root) == Direction::Rtl;
-            let mut build = Build {
+            self.content.lower(
                 tree,
                 registry,
-                recipe: self.recipe,
-                top: root,
-                rtl,
-            };
-            build.lower(
                 root,
                 trigger,
-                &mut self.entries,
-                self.width,
-                self.end.unwrap_or(rtl),
+                MenuStyle {
+                    recipe: self.recipe,
+                    menubar: None,
+                },
             )
         });
         if result.is_err() {
@@ -236,6 +346,12 @@ impl LowerToTree for DropdownMenu {
 }
 
 impl Build<'_> {
+    fn check_icon(&mut self, parent: NodeId) -> Result<NodeId, ClassParseError> {
+        Icon::from_document(super::icon::glyph::check_document(), IconLabel::Decorative)
+            .size(self.style.recipe.icon_size)
+            .lower_to_tree(self.tree, parent, self.registry)
+    }
+
     fn lower(
         &mut self,
         root: NodeId,
@@ -244,7 +360,7 @@ impl Build<'_> {
         width: MenuWidth,
         end: bool,
     ) -> Result<(), ClassParseError> {
-        let style = self.recipe;
+        let style = self.style.recipe;
         let panel = self
             .tree
             .push_view(root, format!("hidden {}", style.panel))?;
@@ -257,11 +373,34 @@ impl Build<'_> {
                 style.elevation
             },
         );
+        let slots = self.style.slots();
         let slot = if nested {
-            "dropdown-menu-sub-content"
+            slots.name("dropdown-menu-sub-content", "menubar-sub-content")
         } else {
-            "dropdown-menu-content"
+            slots.name("dropdown-menu-content", "menubar-content")
         };
+        if let Some(recipe) = self.style.menubar {
+            self.tree.set_presentation(panel, AnchorIntrinsicHeight);
+            if nested {
+                self.tree
+                    .set_presentation(trigger, AnchorAlignmentOffset(recipe.sub_align_offset));
+            }
+            if width == MenuWidth::Default {
+                let min = if nested {
+                    recipe.sub_min_width
+                } else {
+                    recipe.min_width
+                };
+                self.tree.set_presentation(
+                    panel,
+                    AnchorIntrinsicWidth {
+                        min,
+                        match_trigger: !nested,
+                    },
+                );
+            }
+            overlay::bind_route(self.tree, panel, root, input::handle);
+        }
         self.tree.set_presentation(
             panel,
             ElementAttributes(vec![
@@ -281,6 +420,13 @@ impl Build<'_> {
         let viewport = self.tree.push_scroll_area(panel, style.viewport)?;
         self.tree
             .set_presentation(viewport, mikui_runtime::view_geometry::Frameless);
+        let body = if self.style.menubar.is_some() {
+            let body = self.tree.push_view(viewport, style.branch)?;
+            self.tree.set_presentation(body, super::view_input::Passive);
+            body
+        } else {
+            viewport
+        };
         let mut rows = Vec::new();
         let mut items = Vec::new();
         let mut outputs = vec![trigger];
@@ -288,7 +434,7 @@ impl Build<'_> {
         for entry in entries {
             match entry.part {
                 Part::Separator => {
-                    let wrap = self.tree.push_view(viewport, style.rule)?;
+                    let wrap = self.tree.push_view(body, style.rule)?;
                     self.box_size(wrap, style.rule_height, 0);
                     let line = self.tree.push_view(wrap, "")?;
                     self.box_size(line, style.line_height, 0);
@@ -297,17 +443,25 @@ impl Build<'_> {
                         wrap,
                         ElementAttributes(vec![
                             ("role", "separator".into()),
-                            ("data-slot", "dropdown-menu-separator".into()),
+                            (
+                                "data-slot",
+                                slots
+                                    .name("dropdown-menu-separator", "menubar-separator")
+                                    .into(),
+                            ),
                         ]),
                     );
                     height += style.rule_height;
                 }
                 Part::Heading => {
-                    let wrap = self.tree.push_view(viewport, style.row)?;
+                    let wrap = self.tree.push_view(body, style.row)?;
                     self.box_size(wrap, style.label_height, style.inline_padding);
                     self.tree.set_presentation(
                         wrap,
-                        ElementAttributes(vec![("data-slot", "dropdown-menu-label".into())]),
+                        ElementAttributes(vec![(
+                            "data-slot",
+                            slots.name("dropdown-menu-label", "menubar-label").into(),
+                        )]),
                     );
                     self.tree
                         .push_text(wrap, &entry.item.label, TextVariant::Body, style.label)?;
@@ -315,7 +469,7 @@ impl Build<'_> {
                 }
                 Part::Item => {
                     let row_height = style.row_height(entry.content.is_some());
-                    let row = self.row(viewport, entry, row_height)?;
+                    let row = self.row(body, entry, row_height)?;
                     overlay::bind_route(self.tree, row.control, root, input::handle);
                     outputs.push(row.control);
                     outputs.extend(row.mark);
@@ -332,8 +486,14 @@ impl Build<'_> {
             end,
             rtl: self.rtl,
             width: style.width(width) as f32,
-            height: height as f32,
-            gap: style.offset,
+            height: self.style.menubar.map_or(height as f32, |_| f32::INFINITY),
+            gap: self.style.menubar.map_or(style.offset, |recipe| {
+                if nested {
+                    recipe.sub_gap
+                } else {
+                    style.offset
+                }
+            }),
             inset: style.inset,
             radius: style.radius,
             outputs,
@@ -347,6 +507,7 @@ impl Build<'_> {
                 model,
                 rows,
                 recipe: style,
+                slots,
                 top: self.top,
             },
         );
@@ -359,7 +520,7 @@ impl Build<'_> {
                 full_width: true,
                 height: Some(height),
                 padding_inline: Some(inset),
-                gap: Some(self.recipe.gap),
+                gap: Some(self.style.recipe.gap),
                 ..Default::default()
             },
         );
@@ -370,14 +531,52 @@ impl Build<'_> {
         entry: &mut MenuEntry,
         height: u32,
     ) -> Result<Row, ClassParseError> {
-        let style = self.recipe;
+        let style = self.style.recipe;
         let branch = if entry.item.kind == Kind::Branch {
             Some(self.tree.push_view(panel, style.branch)?)
         } else {
             None
         };
         let control = self.tree.push_view(branch.unwrap_or(panel), style.row)?;
-        self.box_size(control, height, style.inline_padding);
+        self.tree.set_presentation(
+            control,
+            ViewGeometry {
+                full_width: true,
+                height: self.style.menubar.is_none().then_some(height),
+                padding: self.style.menubar.map(|bar| bar.row_padding),
+                padding_inline: Some(style.inline_padding),
+                gap: Some(style.gap),
+                ..Default::default()
+            },
+        );
+        let checkable = entry.item.kind.checked().is_some();
+        let menubar = self.style.menubar;
+        let leading_mark = if menubar.is_some() && (checkable || entry.inset) {
+            let slot = self.tree.push_view(control, style.mark_slot())?;
+            self.tree.set_presentation(slot, super::view_input::Passive);
+            self.tree.set_presentation(
+                slot,
+                ElementAttributes(vec![
+                    ("aria-hidden", "true".into()),
+                    ("data-slot", "menubar-indicator".into()),
+                ]),
+            );
+            if checkable {
+                let mark = self.tree.push_view(slot, "")?;
+                self.tree.set_presentation(mark, super::view_input::Passive);
+                self.check_icon(mark)?;
+                Some(mark)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if menubar.is_none() && entry.inset && entry.icon.is_none() {
+            let inset = self.tree.push_view(control, style.mark_slot())?;
+            self.tree
+                .set_presentation(inset, super::view_input::Passive);
+        }
         if let Some(icon) = entry.icon.take() {
             let icon = if entry.danger {
                 icon.role(mikui_runtime::ColorRole::Destructive)
@@ -418,10 +617,17 @@ impl Build<'_> {
                 .push_text(label, &entry.item.label, TextVariant::Body, class)?;
         }
         if let Some(key) = &entry.shortcut {
-            self.tree
+            let shortcut = self
+                .tree
                 .push_text(control, key, TextVariant::Body, style.shortcut)?;
+            if menubar.is_some() {
+                self.tree.set_presentation(
+                    shortcut,
+                    ElementAttributes(vec![("data-slot", "menubar-shortcut".into())]),
+                );
+            }
         }
-        let mark = if entry.item.kind.checked().is_some() {
+        let mark = if checkable && menubar.is_none() {
             let mark = self.tree.push_view(control, "")?;
             self.tree.set_presentation(
                 mark,
@@ -430,12 +636,10 @@ impl Build<'_> {
                     ("data-slot", "dropdown-menu-indicator".into()),
                 ]),
             );
-            Icon::from_document(super::icon::glyph::check_document(), IconLabel::Decorative)
-                .size(style.icon_size)
-                .lower_to_tree(self.tree, mark, self.registry)?;
+            self.check_icon(mark)?;
             Some(mark)
         } else {
-            None
+            leading_mark
         };
         if let Some(child) = branch {
             Icon::from_document(
@@ -465,6 +669,8 @@ impl Build<'_> {
             mark,
             child: branch,
             danger: entry.danger,
+            inset: entry.inset,
+            fixed_check: entry.fixed_check && checkable,
             action,
             change,
         })

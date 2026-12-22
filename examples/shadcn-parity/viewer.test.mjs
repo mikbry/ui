@@ -130,13 +130,13 @@ test('documented pages cover the pinned upstream examples in their original orde
 test('example sources separate headless transitions from style recipes and runtime storage', () => {
   const { sources, examples } = collectSources();
   const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card']) {
+  for (const component of ['accordion', 'alert', 'badge', 'button', 'carousel', 'code-block', 'collapsible', 'data-table', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'menubar']) {
     const module = component.replaceAll('-', '_');
     for (const { id } of readJson(`./viewer-${component}-rows.json`)) {
       const row = examples[component + '/' + id];
       const paths = Object.values(row.rust).map(key => sources[key].path);
       assert.ok(paths.includes('crates/style/src/' + module + '.rs'), component + '/' + id);
-      if (['accordion', 'carousel', 'code-block', 'data-table', 'drawer', 'dropdown-menu'].includes(component)) {
+      if (['accordion', 'carousel', 'code-block', 'data-table', 'drawer', 'dropdown-menu', 'menubar'].includes(component)) {
         const model = 'crates/core/src/headless/' + ({drawer:'surface', 'dropdown-menu':'menu'}[component] ?? module) + '.rs';
         assert.ok(paths.includes(model), component + '/' + id);
         assert.doesNotMatch(read(model), /mikui_style::|mikui_(graphics|web|layout)::|\.class\("/);
@@ -182,13 +182,34 @@ test('Dropdown Menu shows the actual recipes, routing and reference for every ro
   assert.doesNotMatch(sample, /\.(?:class|nova|rhea|recipe|set_presentation)\(|mikui_style::|set_property\(/);
   for (const {id} of readJson('./viewer-dropdown-menu-rows.json')) {
     const {rust, ref} = examples['dropdown-menu/' + id];
-    assert.match(sources[rust['Actions and selection']].code, /level\.model\.select/);
+    assert.match(sources[rust['Actions and selection']].code, /\.select_with_checks/);
     assert.match(sources[rust['Menu recipe']].code, /nested_elevation/);
     assert.match(sources[rust['WebGPU layout']].code, /overlay::place/);
     assert.match(sources[rust['DOM anchor']].code, /overlay::place/);
     assert.ok(sources[ref.Example].path.endsWith('/dropdown-menu-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/dropdown-menu' + (id === 'rtl' ? '-rtl' : '') + '.tsx'));
   }
+});
+
+test('Menubar exposes the shared actions, actual trigger parts and pinned sources', () => {
+  const {sources, examples} = collectSources();
+  const sample = readFileSync(new URL('./src/viewer_menubar.rs', import.meta.url), 'utf8');
+  assert.doesNotMatch(sample, /\.(?:class|nova|rhea|recipe|set_presentation)\(|mikui_style::|set_property\(/);
+  for (const {id} of readJson('./viewer-menubar-rows.json')) {
+    const {rust, ref} = examples['menubar/' + id];
+    assert.match(sources[rust['Menubar API']].code, /pub fn dropdown/);
+    assert.match(sources[rust['Trigger and panel composition']].code, /bind_trigger_group/);
+    assert.match(sources[rust['Roving focus']].code, /RovingBar/);
+    assert.match(sources[rust['Actions and selection']].code, /\.select_with_checks/);
+    assert.match(sources[rust['Menubar recipe']].code, /pub fn menubar/);
+    assert.match(sources[rust['WebGPU surface']].code, /ExpandedFill/);
+    assert.ok(sources[ref.Example].path.endsWith('/menubar-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/menubar.tsx'));
+    assert.ok(sources[ref['Dropdown primitives']].path.endsWith('/ui/dropdown-menu-rtl.tsx'));
+  }
+  assert.match(sources[examples['menubar/demo'].rust.document_menu].code, /incognito/);
+  assert.match(sources[examples['menubar/rtl'].rust.Translations].code, /HEBREW/);
+  assert.match(sources[examples['menubar/icons'].rust['Icon paths']].code, /SETTINGS/);
 });
 
 test('Hover Card repeats the pinned profile and exposes physical and logical sides', () => {
