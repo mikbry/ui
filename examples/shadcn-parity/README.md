@@ -1221,8 +1221,9 @@ A metric that cannot apply carries a reason, never a blank or 0.
 - The Toggle Group box is the selected option as painted: the button in the two
   pages, the inset highlight in the Graphics renderer.
 - Scale 1 only. The `graphics` images come from one adapter and are not
-  comparable byte for byte across machines. The images are not committed, and
-  no threshold grades them.
+  comparable byte for byte across machines. One recorded run is kept in
+  [`docs/parity-captures`](../../docs/parity-captures/2026-12-22/README.md); no
+  threshold grades it.
 
 ## Parity runner result contract (#276)
 

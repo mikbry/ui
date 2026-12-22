@@ -1,0 +1,2998 @@
+{
+  "schema": "mikui-parity-matrix/1",
+  "command": "node examples/shadcn-parity/capture-matrix.mjs --out-dir <dir>",
+  "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+  "modified": false,
+  "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+  "bundle": {
+    "evidence": "current",
+    "reason": null,
+    "digest": "b692cc167fd178dcc736a50fbfbf63410ed691a567a53fb99f657d70d16807b1"
+  },
+  "reference": {
+    "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+    "style": "new-york-v4"
+  },
+  "removedSelectors": [
+    ".badge-default.parity-badge",
+    ".badge-destructive.parity-badge",
+    ".badge-link.parity-badge",
+    ".badge-outline.parity-badge",
+    ".badge-secondary.parity-badge",
+    ".badge.parity-badge",
+    ".btn-outline.parity-btn",
+    ".btn-outline.parity-btn:enabled:hover",
+    ".btn-primary.parity-btn",
+    ".btn-primary.parity-btn:enabled:hover",
+    ".btn.parity-btn",
+    ".btn.parity-btn:focus-visible",
+    ".dark .badge-destructive.parity-badge",
+    ".dark .btn-outline.parity-btn",
+    ".dark .btn-outline.parity-btn:enabled:hover",
+    ".text-field.parity-input { font-size, line-height }",
+    ".text-field.parity-input { height, border-radius, font-size, line-height }"
+  ],
+  "failures": [],
+  "images": [
+    {
+      "file": "images/card-idle-light-reference.png",
+      "family": "card",
+      "state": "idle",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 300
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 24,
+        "width": 384,
+        "height": 197
+      },
+      "text": {
+        "bounds": {
+          "x": 49,
+          "y": 47,
+          "width": 94.125,
+          "height": 17
+        },
+        "string": "Team members",
+        "lineCount": 1,
+        "color": [
+          10,
+          10,
+          10
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "600"
+      },
+      "sha256": "66f06cd468344d76510c97f9562d96e90dddeca064ed0f2afc442f4444945cb7"
+    },
+    {
+      "file": "images/card-idle-light-web.png",
+      "family": "card",
+      "state": "idle",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 300
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 24,
+        "width": 384,
+        "height": 183
+      },
+      "text": {
+        "bounds": {
+          "x": 49,
+          "y": 47,
+          "width": 94.125,
+          "height": 17
+        },
+        "string": "Team members",
+        "lineCount": 1,
+        "color": [
+          10,
+          10,
+          10
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "600"
+      },
+      "sha256": "6042b7a321d3013a9a1ce6723068a4a382e1957810db0aadf6800d7227ebf08d"
+    },
+    {
+      "file": "images/card-idle-light-graphics.png",
+      "family": "card",
+      "state": "idle",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 300
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 24,
+        "width": 384,
+        "height": 196
+      },
+      "text": {
+        "bounds": {
+          "x": 48,
+          "y": 48,
+          "width": 94.12201,
+          "height": 14
+        },
+        "string": "Team members",
+        "lineCount": 1,
+        "color": [
+          10,
+          10,
+          10
+        ],
+        "fontSize": 14
+      },
+      "sha256": "35402ae739bdef03b1cc670ec2cd02c38150d94d2bca136b60478bf6f126259d"
+    },
+    {
+      "file": "images/card-idle-dark-reference.png",
+      "family": "card",
+      "state": "idle",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 300
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 24,
+        "width": 384,
+        "height": 197
+      },
+      "text": {
+        "bounds": {
+          "x": 49,
+          "y": 47,
+          "width": 94.125,
+          "height": 17
+        },
+        "string": "Team members",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          23,
+          23,
+          23
+        ],
+        "fontWeight": "600"
+      },
+      "sha256": "39b2b1e9666c04b74c3fa54ec97dcf46024664e9102d6364f4d2c629a179b49f"
+    },
+    {
+      "file": "images/card-idle-dark-web.png",
+      "family": "card",
+      "state": "idle",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 300
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 24,
+        "width": 384,
+        "height": 183
+      },
+      "text": {
+        "bounds": {
+          "x": 49,
+          "y": 47,
+          "width": 94.125,
+          "height": 17
+        },
+        "string": "Team members",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          23,
+          23,
+          23
+        ],
+        "fontWeight": "600"
+      },
+      "sha256": "8a11ea12daa08a04fb76cb59170c5bc5395007753d25f030477c563511303af8"
+    },
+    {
+      "file": "images/card-idle-dark-graphics.png",
+      "family": "card",
+      "state": "idle",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 300
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 24,
+        "width": 384,
+        "height": 196
+      },
+      "text": {
+        "bounds": {
+          "x": 48,
+          "y": 48,
+          "width": 94.12201,
+          "height": 14
+        },
+        "string": "Team members",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "fontSize": 14
+      },
+      "sha256": "08edc787a69498d97abe01babd91efa63fbb9a5f1711332b1e05a03d0339a4f7"
+    },
+    {
+      "file": "images/button-idle-light-reference.png",
+      "family": "button",
+      "state": "idle",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 303.5625,
+        "y": 48,
+        "width": 127.71875,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 319.5625,
+          "y": 57,
+          "width": 95.71875,
+          "height": 17
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          23,
+          23,
+          23
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "6753951ca5ddb6d84f997a316c17ee454c06a6ce44e5d323428dd90cd64a7f75"
+    },
+    {
+      "file": "images/button-idle-light-web.png",
+      "family": "button",
+      "state": "idle",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 245.96875,
+        "y": 48,
+        "width": 106.765625,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 253.96875,
+          "y": 51,
+          "width": 90.765625,
+          "height": 16
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          0,
+          0,
+          0
+        ],
+        "background": [
+          239,
+          239,
+          239
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "dd1799e3cc5a9b6f95066af0219473475668197870e03a6acebb301ba1d9ebb5"
+    },
+    {
+      "file": "images/button-idle-light-graphics.png",
+      "family": "button",
+      "state": "idle",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 301.537,
+        "y": 48,
+        "width": 127.711006,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 317.537,
+          "y": 56,
+          "width": 95.711006,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "fontSize": 14
+      },
+      "sha256": "346d53f89759e3b8ad8a5ae430f4d85012096910204469823c83cc0a1c4afddf"
+    },
+    {
+      "file": "images/button-idle-dark-reference.png",
+      "family": "button",
+      "state": "idle",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 303.5625,
+        "y": 48,
+        "width": 127.71875,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 319.5625,
+          "y": 57,
+          "width": 95.71875,
+          "height": 17
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "background": [
+          229,
+          229,
+          229
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "616d93af056eb468502c94f9add5538c5fc883de3ac6568ef222809712127a18"
+    },
+    {
+      "file": "images/button-idle-dark-web.png",
+      "family": "button",
+      "state": "idle",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 245.96875,
+        "y": 48,
+        "width": 106.765625,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 253.96875,
+          "y": 51,
+          "width": 90.765625,
+          "height": 16
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "background": [
+          107,
+          107,
+          107
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "59ab5f8ecc6800220b1ea819157e5588759b6701e84e58ef1f95ea3dc567a00c"
+    },
+    {
+      "file": "images/button-idle-dark-graphics.png",
+      "family": "button",
+      "state": "idle",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 301.537,
+        "y": 48,
+        "width": 127.711006,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 317.537,
+          "y": 56,
+          "width": 95.711006,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "fontSize": 14
+      },
+      "sha256": "e88f8a62567ff163e071c065d436f35448f76ef2c8ae2e1dba636a6aa15128ed"
+    },
+    {
+      "file": "images/button-focus-visible-light-reference.png",
+      "family": "button",
+      "state": "focus-visible",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 303.5625,
+        "y": 48,
+        "width": 127.71875,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 319.5625,
+          "y": 57,
+          "width": 95.71875,
+          "height": 17
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          23,
+          23,
+          23
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "24c69b7932be8e65aa74bdb4d05286db5d88933e02c2671993b27c33becfc4e7"
+    },
+    {
+      "file": "images/button-focus-visible-light-web.png",
+      "family": "button",
+      "state": "focus-visible",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 245.96875,
+        "y": 48,
+        "width": 106.765625,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 253.96875,
+          "y": 51,
+          "width": 90.765625,
+          "height": 16
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          0,
+          0,
+          0
+        ],
+        "background": [
+          239,
+          239,
+          239
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "ca4bad18e0baf9568d424ed19d2f19104812ccbfdb4f1f5b505e483fdda99c0c"
+    },
+    {
+      "file": "images/button-focus-visible-light-graphics.png",
+      "family": "button",
+      "state": "focus-visible",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 301.537,
+        "y": 48,
+        "width": 127.711006,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 317.537,
+          "y": 56,
+          "width": 95.711006,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "fontSize": 14
+      },
+      "sha256": "6323ce12a148d1bd9fe850168696e9667d28288a357e924908f10445ea53bb2a"
+    },
+    {
+      "file": "images/button-focus-visible-dark-reference.png",
+      "family": "button",
+      "state": "focus-visible",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 303.5625,
+        "y": 48,
+        "width": 127.71875,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 319.5625,
+          "y": 57,
+          "width": 95.71875,
+          "height": 17
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "background": [
+          229,
+          229,
+          229
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "86d4d84b80ca8890e5e04095ebe99571b5f2a1ad277bf57fc892266144723f04"
+    },
+    {
+      "file": "images/button-focus-visible-dark-web.png",
+      "family": "button",
+      "state": "focus-visible",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 245.96875,
+        "y": 48,
+        "width": 106.765625,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 253.96875,
+          "y": 51,
+          "width": 90.765625,
+          "height": 16
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "background": [
+          107,
+          107,
+          107
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "3ded146ade12e658bac4cd973825c64bcc94cb88bfa1f2fb6025722a6fa20712"
+    },
+    {
+      "file": "images/button-focus-visible-dark-graphics.png",
+      "family": "button",
+      "state": "focus-visible",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 140
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 301.537,
+        "y": 48,
+        "width": 127.711006,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 317.537,
+          "y": 56,
+          "width": 95.711006,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "fontSize": 14
+      },
+      "sha256": "b23031ec79fa59b98c278e6db8788168eeb39e5fe86f0bfa6ac1479cbef50a25"
+    },
+    {
+      "file": "images/input-idle-light-reference.png",
+      "family": "input",
+      "state": "idle",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.31892395019531,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          115,
+          115,
+          115
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "50c9e7aa7304f8b3eacf85e7de4cc0f9b75174f0e2e494344ae51dfd4ebb61b7"
+    },
+    {
+      "file": "images/input-idle-light-web.png",
+      "family": "input",
+      "state": "idle",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 165,
+        "width": 320,
+        "height": 27
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 170.1,
+          "width": 95.31892395019531,
+          "height": 16.8
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          117,
+          117,
+          117
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "14448462cd7e46d0abea11d5eaf96e597f61458ca50efd7968400f8581269569"
+    },
+    {
+      "file": "images/input-idle-light-graphics.png",
+      "family": "input",
+      "state": "idle",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.319,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          115,
+          115,
+          115
+        ],
+        "fontSize": 14
+      },
+      "sha256": "4f7410bbce86b0dfc29d1837dade253a1ef86888a5be9dabc866003093508a1d"
+    },
+    {
+      "file": "images/input-idle-dark-reference.png",
+      "family": "input",
+      "state": "idle",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.31892395019531,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          161,
+          161,
+          161
+        ],
+        "background": [
+          21,
+          21,
+          21
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "8ae864ca824158ef28997584d38a6eb74fbb5499b37fa711840a0548cee69150"
+    },
+    {
+      "file": "images/input-idle-dark-web.png",
+      "family": "input",
+      "state": "idle",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 165,
+        "width": 320,
+        "height": 27
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 170.1,
+          "width": 95.31892395019531,
+          "height": 16.8
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          117,
+          117,
+          117
+        ],
+        "background": [
+          21,
+          21,
+          21
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "4abce83ed9f34a628373c61cd7c2c7c5d346c2fa0d5d6907ef2147b770a83b6c"
+    },
+    {
+      "file": "images/input-idle-dark-graphics.png",
+      "family": "input",
+      "state": "idle",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.319,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          161,
+          161,
+          161
+        ],
+        "fontSize": 14
+      },
+      "sha256": "aa9fa5941d07ee691f33e55d392306d2d8690e631d7af010d5238abeee5053f6"
+    },
+    {
+      "file": "images/input-focus-visible-light-reference.png",
+      "family": "input",
+      "state": "focus-visible",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.31892395019531,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          115,
+          115,
+          115
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "5c5a4a3b5bd4e5830ad1d78ad919733ff1061e2fd319f7ba7268e5b22bf2e8fe"
+    },
+    {
+      "file": "images/input-focus-visible-light-web.png",
+      "family": "input",
+      "state": "focus-visible",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 165,
+        "width": 320,
+        "height": 27
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 170.1,
+          "width": 95.31892395019531,
+          "height": 16.8
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          117,
+          117,
+          117
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "8fc67fe7e6a70443412339f37b9637c47b40c5c81d0b5c91e0c888e73729f413"
+    },
+    {
+      "file": "images/input-focus-visible-light-graphics.png",
+      "family": "input",
+      "state": "focus-visible",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.319,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          115,
+          115,
+          115
+        ],
+        "fontSize": 14
+      },
+      "sha256": "b69df913e27f1ea488ef86e4f1842045baca51c07c239f6076850dd1c8766334"
+    },
+    {
+      "file": "images/input-focus-visible-dark-reference.png",
+      "family": "input",
+      "state": "focus-visible",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.31892395019531,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          161,
+          161,
+          161
+        ],
+        "background": [
+          21,
+          21,
+          21
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "95ddc0c0c7c8f96fce3b2d5ddc9120684f52bb770b83fdae3908b04e98695267"
+    },
+    {
+      "file": "images/input-focus-visible-dark-web.png",
+      "family": "input",
+      "state": "focus-visible",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 165,
+        "width": 320,
+        "height": 27
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 170.1,
+          "width": 95.31892395019531,
+          "height": 16.8
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          117,
+          117,
+          117
+        ],
+        "background": [
+          21,
+          21,
+          21
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "a4625a2794e501fd23af9e4c722685f970882a5a3937a969d1d907c803521366"
+    },
+    {
+      "file": "images/input-focus-visible-dark-graphics.png",
+      "family": "input",
+      "state": "focus-visible",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 260
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 192,
+        "width": 320,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 200,
+          "width": 95.319,
+          "height": 20
+        },
+        "string": "Keyboard focus",
+        "lineCount": 1,
+        "color": [
+          161,
+          161,
+          161
+        ],
+        "fontSize": 14
+      },
+      "sha256": "26d134b77c679ad171f07402068833ec9bf6fa54749aea9abcb1565da23a70d6"
+    },
+    {
+      "file": "images/badge-idle-light-reference.png",
+      "family": "badge",
+      "state": "idle",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 100
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 42.765625,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 33,
+          "y": 51,
+          "width": 24.765625,
+          "height": 15
+        },
+        "string": "New",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          23,
+          23,
+          23
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "191f610a9e813db3dae724bfc048d5873c0320d6b64d41cde3dd8702d7c26c7d"
+    },
+    {
+      "file": "images/badge-idle-light-web.png",
+      "family": "badge",
+      "state": "idle",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 100
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 28.796875,
+        "height": 21
+      },
+      "text": {
+        "bounds": {
+          "x": 24,
+          "y": 50,
+          "width": 28.796875,
+          "height": 17
+        },
+        "string": "New",
+        "lineCount": 1,
+        "color": [
+          10,
+          10,
+          10
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "6e6ac7a30410b30f808dcca7a427eee00ec5837708beefcf8503a4f359827c0d"
+    },
+    {
+      "file": "images/badge-idle-light-graphics.png",
+      "family": "badge",
+      "state": "idle",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 100
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 43,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 32.13275,
+          "y": 50,
+          "width": 26.7345,
+          "height": 18
+        },
+        "string": "New",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "fontSize": 13
+      },
+      "sha256": "6ed7668cfdbc11911299dba6e8a5dd3ae233cf9d353af9b7e7262917a1db59de"
+    },
+    {
+      "file": "images/badge-idle-dark-reference.png",
+      "family": "badge",
+      "state": "idle",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 100
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 42.765625,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 33,
+          "y": 51,
+          "width": 24.765625,
+          "height": 15
+        },
+        "string": "New",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "background": [
+          229,
+          229,
+          229
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "5d8e3305022b1ada9bf7d75fe16eba023e5a42a08086d6ad6e996bd0d750d4c2"
+    },
+    {
+      "file": "images/badge-idle-dark-web.png",
+      "family": "badge",
+      "state": "idle",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 100
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 28.796875,
+        "height": 21
+      },
+      "text": {
+        "bounds": {
+          "x": 24,
+          "y": 50,
+          "width": 28.796875,
+          "height": 17
+        },
+        "string": "New",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          10,
+          10,
+          10
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "5ff06015eafaa6be7eaccee1c8b05e5e913acc7d27b54df46b5c53bfdb1844ae"
+    },
+    {
+      "file": "images/badge-idle-dark-graphics.png",
+      "family": "badge",
+      "state": "idle",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 100
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 43,
+        "height": 22
+      },
+      "text": {
+        "bounds": {
+          "x": 32.13275,
+          "y": 50,
+          "width": 26.7345,
+          "height": 18
+        },
+        "string": "New",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "fontSize": 13
+      },
+      "sha256": "3d911efd7929d250930b99f78ea0ae3843c8d1016f8175202a062bb0afd50f99"
+    },
+    {
+      "file": "images/scroll-idle-light-reference.png",
+      "family": "scroll",
+      "state": "idle",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 290
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 320,
+        "height": 192
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 59,
+          "width": 47.4375,
+          "height": 17
+        },
+        "string": "Item 01",
+        "lineCount": 1,
+        "color": [
+          10,
+          10,
+          10
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "cdf8eb6b81798fa5e36a1310902f5b5a1e7bd5424e23c0feac4b3a4a595a97ce"
+    },
+    {
+      "file": "images/scroll-idle-light-web.png",
+      "family": "scroll",
+      "state": "idle",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 290
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 320,
+        "height": 192
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 59,
+          "width": 47.4375,
+          "height": 17
+        },
+        "string": "Item 01",
+        "lineCount": 1,
+        "color": [
+          10,
+          10,
+          10
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "7de5c9a2a48bf59e57a8df3252d9579de1b73acd6d7076ce1a286b01d6c8bcd3"
+    },
+    {
+      "file": "images/scroll-idle-light-graphics.png",
+      "family": "scroll",
+      "state": "idle",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 290
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 320,
+        "height": 192
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 57,
+          "width": 47.432,
+          "height": 21
+        },
+        "string": "Item 01",
+        "lineCount": 1,
+        "color": [
+          10,
+          10,
+          10
+        ],
+        "fontSize": 14
+      },
+      "sha256": "183823e32407bc14bf30281a0d2b79124ea76b90c9b779954f19f9092732fd6a"
+    },
+    {
+      "file": "images/scroll-idle-dark-reference.png",
+      "family": "scroll",
+      "state": "idle",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 290
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 320,
+        "height": 192
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 59,
+          "width": 47.4375,
+          "height": 17
+        },
+        "string": "Item 01",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          10,
+          10,
+          10
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "b512eaeef2c3d1f19503bba68fbc116f339205b8663cfb781803490168ddb9b5"
+    },
+    {
+      "file": "images/scroll-idle-dark-web.png",
+      "family": "scroll",
+      "state": "idle",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 290
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 320,
+        "height": 192
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 59,
+          "width": 47.4375,
+          "height": 17
+        },
+        "string": "Item 01",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          10,
+          10,
+          10
+        ],
+        "fontWeight": "400"
+      },
+      "sha256": "f23488026a5e7936652a88d4dba02bf2a16b6cf44193ccb13ba20647b242c3e6"
+    },
+    {
+      "file": "images/scroll-idle-dark-graphics.png",
+      "family": "scroll",
+      "state": "idle",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 290
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 320,
+        "height": 192
+      },
+      "text": {
+        "bounds": {
+          "x": 37,
+          "y": 57,
+          "width": 47.432,
+          "height": 21
+        },
+        "string": "Item 01",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "fontSize": 14
+      },
+      "sha256": "cf8593a0b981a2f14d3698703740dbe513a45544ddce02c4273b42883e6d8723"
+    },
+    {
+      "file": "images/toggle-idle-light-reference.png",
+      "family": "toggle",
+      "state": "idle",
+      "theme": "light",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 120
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 45.78125,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 36,
+          "y": 57,
+          "width": 21.78125,
+          "height": 17
+        },
+        "string": "List",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "background": [
+          245,
+          245,
+          245
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "e935246bccefdfa7cff23b5a45c0e64df4b2bc684e0257af4e081e38022ffb89"
+    },
+    {
+      "file": "images/toggle-idle-light-web.png",
+      "family": "toggle",
+      "state": "idle",
+      "theme": "light",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 120
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 45.78125,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 36,
+          "y": 57,
+          "width": 21.78125,
+          "height": 17
+        },
+        "string": "List",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "background": [
+          245,
+          245,
+          245
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "e935246bccefdfa7cff23b5a45c0e64df4b2bc684e0257af4e081e38022ffb89"
+    },
+    {
+      "file": "images/toggle-idle-light-graphics.png",
+      "family": "toggle",
+      "state": "idle",
+      "theme": "light",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 120
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 27,
+        "y": 51,
+        "width": 54,
+        "height": 30
+      },
+      "text": {
+        "bounds": {
+          "x": 43.9575,
+          "y": 57,
+          "width": 20.085,
+          "height": 18
+        },
+        "string": "List",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "fontSize": 13
+      },
+      "sha256": "d602babd8f1020de21e4eb912c904750c76692f7857ed1abe17b7f9ca2f87d8e"
+    },
+    {
+      "file": "images/toggle-idle-dark-reference.png",
+      "family": "toggle",
+      "state": "idle",
+      "theme": "dark",
+      "source": "reference",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 120
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 45.78125,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 36,
+          "y": 57,
+          "width": 21.78125,
+          "height": 17
+        },
+        "string": "List",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          38,
+          38,
+          38
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "4a181abfb87db6dee6cd853aec43b1bdd24168a6bb9b6a45ab4cc1b9d33a5a63"
+    },
+    {
+      "file": "images/toggle-idle-dark-web.png",
+      "family": "toggle",
+      "state": "idle",
+      "theme": "dark",
+      "source": "web",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 120
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "browser": "Google Chrome 159.0.8154.108",
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 24,
+        "y": 48,
+        "width": 45.78125,
+        "height": 36
+      },
+      "text": {
+        "bounds": {
+          "x": 36,
+          "y": 57,
+          "width": 21.78125,
+          "height": 17
+        },
+        "string": "List",
+        "lineCount": 1,
+        "color": [
+          250,
+          250,
+          250
+        ],
+        "background": [
+          38,
+          38,
+          38
+        ],
+        "fontWeight": "500"
+      },
+      "sha256": "4a181abfb87db6dee6cd853aec43b1bdd24168a6bb9b6a45ab4cc1b9d33a5a63"
+    },
+    {
+      "file": "images/toggle-idle-dark-graphics.png",
+      "family": "toggle",
+      "state": "idle",
+      "theme": "dark",
+      "source": "graphics",
+      "direction": "ltr",
+      "viewport": {
+        "width": 1280,
+        "height": 120
+      },
+      "scale": 1,
+      "commit": "6eaca79d7f0a2035b25cba0ed2be67574b26f8db",
+      "modified": false,
+      "cratesTree": "4ffc08b76850f6bea423c6aa8cdf14e41a259320",
+      "host": {
+        "os": "macos",
+        "arch": "aarch64"
+      },
+      "adapter": {
+        "name": "Apple M4 Max",
+        "backend": "Metal",
+        "deviceType": "IntegratedGpu"
+      },
+      "reference": {
+        "pin": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+        "style": "new-york-v4"
+      },
+      "fonts": {
+        "resolved": "Lato",
+        "loaded": true,
+        "digests": {
+          "Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+          "Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+          "Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
+        }
+      },
+      "box": {
+        "x": 27,
+        "y": 51,
+        "width": 54,
+        "height": 30
+      },
+      "text": {
+        "bounds": {
+          "x": 43.9575,
+          "y": 57,
+          "width": 20.085,
+          "height": 18
+        },
+        "string": "List",
+        "lineCount": 1,
+        "color": [
+          23,
+          23,
+          23
+        ],
+        "fontSize": 13
+      },
+      "sha256": "71dd38765c7fab102806aba1dc819e8513e51a720386d2376cf21ea0ecc92bc7"
+    }
+  ]
+}
