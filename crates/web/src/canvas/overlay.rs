@@ -707,7 +707,7 @@ impl CanvasApp {
         true
     }
 
-    pub(super) fn close_timed_overlay_on_tab(&mut self, target: NodeId) -> bool {
+    pub(super) fn close_overlay_on_tab(&mut self, target: NodeId) -> bool {
         let Some(focused) = self.focused_node else {
             return false;
         };
@@ -717,13 +717,13 @@ impl CanvasApp {
             .anchored_branch(tree)
             .iter()
             .find(|layer| {
-                overlay::timed_focus_scope(tree, layer.trigger).is_some_and(|scope| {
+                overlay::focus_scope(tree, layer.trigger).is_some_and(|scope| {
                     overlay::contains(tree, scope, focused)
                         && !overlay::contains(tree, scope, target)
                 })
             })
             .map(|layer| layer.trigger);
-        trigger.is_some_and(|trigger| overlay::dismiss_hover_anchor(self.core.tree_mut(), trigger))
+        trigger.is_some_and(|trigger| overlay::dismiss_on_focus_exit(self.core.tree_mut(), trigger))
     }
 
     pub(super) fn route_overlay(&mut self, control: NodeId, event: overlay::Input<'_>) -> bool {

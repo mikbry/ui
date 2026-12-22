@@ -2474,8 +2474,14 @@ impl CanvasApp {
         if Some(new_focus) == self.focused_node {
             return self.scroll_into_view(new_focus);
         }
-        let overlay_closed = self.close_timed_overlay_on_tab(new_focus);
-        if self.set_focused_node(Some(new_focus)) || overlay_closed {
+        let overlay_closed = self.close_overlay_on_tab(new_focus);
+        let select_closed = self.set_focused_node(Some(new_focus));
+        // Reconcile editing before a closing overlay hides the old editor.
+        // Otherwise the rebuild blurs that editor and clears the new Tab target.
+        let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
+        self.restart_caret_blink_if_newly_focused(focus_changed);
+        self.sync_focus_ring_fade_anchor(focus_changed);
+        if select_closed || overlay_closed {
             // #581 review round 8: closing the select focus just left
             // changed its own measured height, which can shift
             // `new_focus`'s own layout position — recompute before
@@ -2492,9 +2498,6 @@ impl CanvasApp {
         // into a scrolled container's view, same as the native
         // `WgpuApp::apply_tab_press`'s own call.
         self.scroll_into_view(new_focus);
-        let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
-        self.restart_caret_blink_if_newly_focused(focus_changed);
-        self.sync_focus_ring_fade_anchor(focus_changed);
         true
     }
 

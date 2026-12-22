@@ -367,24 +367,30 @@ impl Panel {
         if element.id().is_empty() {
             element.set_id(&name);
         }
-        if !element.has_attribute("aria-labelledby") {
-            let panel: &Element = element.as_ref();
-            let titles = panel.query_selector_all("[data-mikui-overlay-title]")?;
-            for index in 0..titles.length() {
-                let Some(title) = titles
+        let panel: &Element = element.as_ref();
+        for (part, relation) in [
+            ("title", "aria-labelledby"),
+            ("description", "aria-describedby"),
+        ] {
+            if element.has_attribute(relation) {
+                continue;
+            }
+            let candidates = panel.query_selector_all(&format!("[data-mikui-overlay-{part}]"))?;
+            for index in 0..candidates.length() {
+                let Some(candidate) = candidates
                     .item(index)
                     .and_then(|node| node.dyn_into::<Element>().ok())
                 else {
                     continue;
                 };
                 // A nested floating panel names itself independently.
-                if title.closest("dialog")?.as_ref() != Some(panel) {
+                if candidate.closest("dialog")?.as_ref() != Some(panel) {
                     continue;
                 }
-                if title.id().is_empty() {
-                    title.set_id(&format!("{name}-title"));
+                if candidate.id().is_empty() {
+                    candidate.set_id(&format!("{name}-{part}"));
                 }
-                element.set_attribute("aria-labelledby", &title.id())?;
+                element.set_attribute(relation, &candidate.id())?;
                 break;
             }
         }
@@ -1155,6 +1161,31 @@ impl Mount {
         result
     }
 
+    // A disclosure can restore authored editor defaults on open. Only write
+    // requested outputs at this boundary, never during an active composition.
+    fn initialize_editors(&self, tree: &AppTree, layer: Layer) -> Result<(), JsValue> {
+        for &id in overlay::outputs(tree, layer.root) {
+            let Some(NodeKind::TextField(field)) = tree.get(id).map(|node| &node.kind) else {
+                continue;
+            };
+            if field.kind == mikui_runtime::TextFieldKind::File
+                || !overlay::contains(tree, layer.panel, id)
+            {
+                continue;
+            }
+            if let Some(input) = self
+                .elements
+                .get(&id)
+                .and_then(|el| el.dyn_ref::<web_sys::HtmlInputElement>())
+            {
+                let native = super::NativeTextField::new(&self.router.document)?;
+                native.write_value(input, &field.value)?;
+                super::write_text_field_selection(&native, input, field)?;
+            }
+        }
+        Ok(())
+    }
+
     fn project(self: &Rc<Self>, desired: &[Layer], initialize: bool) -> Result<(), JsValue> {
         if self.shadow_style.borrow().is_none() {
             if let Ok(shadow) = self.root.get_root_node().dyn_into::<web_sys::ShadowRoot>() {
@@ -1189,6 +1220,11 @@ impl Mount {
             let mut layer = layer;
             let panel = &self.panels[&layer.panel];
             let shown = previous.contains(&layer.panel) && self.router.is_shown(self, layer.panel);
+            if !shown {
+                if let Ok(tree) = self.owner.try_borrow() {
+                    self.initialize_editors(&tree, layer)?;
+                }
+            }
             let auto_height = self
                 .owner
                 .try_borrow()
@@ -1740,7 +1776,7 @@ impl Router {
                 .owner
                 .try_borrow()
                 .ok()
-                .and_then(|tree| overlay::timed_focus_scope(&tree, layer.trigger))
+                .and_then(|tree| overlay::focus_scope(&tree, layer.trigger))
                 .and_then(|id| owner.elements.get(&id));
             if !owner.projecting.get()
                 && scope.is_some_and(|scope| self.accepts(event, scope) && !path_has(event, scope))

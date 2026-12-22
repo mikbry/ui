@@ -8,6 +8,10 @@ use crate::{
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
+mod content;
+pub mod layout;
+pub use content::{PopoverAlign, PopoverContent};
+
 pub const TYPE_NAME: &str = "popover";
 
 /// The trigger stays in flow. The panel and its controls stay mounted across
@@ -27,6 +31,11 @@ impl Popover {
             class: String::new(),
             children: Vec::new(),
         }
+    }
+
+    /// Compose an anchored, non-modal panel with an ordinary Button trigger.
+    pub fn with_trigger(trigger: Button) -> PopoverContent {
+        PopoverContent::new(trigger)
     }
 
     /// Use a styled or icon-only button for the trigger.

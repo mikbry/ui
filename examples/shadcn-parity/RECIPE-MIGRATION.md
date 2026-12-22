@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all four Pagination rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all five Popover rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -138,3 +138,9 @@ The five examples in `examples/shadcn-parity/src/viewer_native_select.rs` use th
 - Preserve the existing computed range API alongside authored destinations, current status and accessible names in `crates/core/src/headless/pagination.rs`. Keep navigation native for destinations with an href.
 - Move the shared landmark, item list, link and ellipsis parts in `crates/core/src/components/pagination/links.rs` to Basic. Keep the optional Field and Select composition in `page_size.rs` and the page-size value in caller state. The existing `Pagination` API remains available.
 - Extract `crates/style/src/pagination.rs` with the Button metrics into Kit. Keep the shared `Paint::Themed` and `MirrorInRtl` values in `crates/style/src/element.rs`. Logical padding is ordinary view geometry. Keep hit-region projection in `crates/web/src/canvas/link_clip.rs` and icon projection in `crates/web/src/render/icon.rs` and `crates/graphics/src/walker/icon.rs`. No branded methods were added. The viewer still has 17 calls in the same seven files.
+
+## Popover
+
+- Preserve the original `Popover::new` and mounted-editor behavior for existing callers. The viewer uses `Popover::with_trigger` and opts into reset on reopen in Preview and Form. Keep activation, editor defaults, focus selection and semantics in `crates/core/src/headless/popover.rs`.
+- Move the trigger, panel and header parts in `crates/core/src/components/popover/content.rs` to Basic with the ordinary Field and View compositions from `layout.rs`. Keep logical alignment, focus scopes and collision policy in the shared overlay code. Browser adapters project focus and edited values.
+- Extract `crates/style/src/popover.rs` and `crates/style/src/popover_layout.rs` into Kit. They own typography, elevation, sizing, field columns and spacing. The existing 17 branded calls in seven viewer modules remain unchanged.

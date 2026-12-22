@@ -23,6 +23,7 @@ pub(crate) mod message;
 pub mod message_scroller;
 pub mod navigation_menu;
 pub mod pagination;
+pub(crate) mod popover;
 pub mod preview;
 pub mod progress;
 pub mod radio_group;

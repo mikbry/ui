@@ -116,6 +116,7 @@ pub struct Field {
     checkbox_card: bool,
     normal_label: bool,
     label_classes: String,
+    label_column: Option<&'static str>,
     label_adornment: Option<LabelAdornment>,
     class: String,
     width: Option<FieldWidth>,
@@ -136,6 +137,7 @@ impl Field {
             checkbox_card: false,
             normal_label: false,
             label_classes: String::new(),
+            label_column: None,
             label_adornment: None,
             class: String::new(),
             width: None,
@@ -144,6 +146,18 @@ impl Field {
 
     pub fn orientation(mut self, orientation: FieldOrientation) -> Self {
         self.orientation = orientation;
+        self
+    }
+
+    /// Place the complete label, including any adornment, in its own column.
+    pub(crate) fn inline_columns(mut self, row: &str, column: &'static str, editor: &str) -> Self {
+        self.orientation = FieldOrientation::Horizontal;
+        self.class = format!("{row} {}", self.class);
+        self.label_column = Some(column);
+        if let FieldControl::Input(input) = self.control {
+            let class = format!("{editor} {}", input.class_name());
+            self.control = FieldControl::Input(input.class(class.trim_end()));
+        }
         self
     }
 
@@ -470,6 +484,10 @@ impl LowerToTree for Field {
         }
         let mut adornment = self.label_adornment.take();
         let mut lower_label = |tree: &mut AppTree, parent| -> Result<NodeId, ClassParseError> {
+            let parent = match self.label_column {
+                Some(column) => tree.push_view(parent, column)?,
+                None => parent,
+            };
             let Some(adornment) = &mut adornment else {
                 return label.lower_to_tree(tree, parent, registry);
             };

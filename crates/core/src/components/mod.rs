@@ -192,7 +192,7 @@ pub use navigation_menu::{
     NavigationMenu, NavigationMenuGroup, NavigationMenuLink, NavigationPanel,
 };
 pub use pagination::*;
-pub use popover::Popover;
+pub use popover::{Popover, PopoverAlign, PopoverContent};
 pub use progress::Progress;
 pub use radio_cards::RadioCards;
 pub use radio_group::RadioGroup;
@@ -334,6 +334,7 @@ impl LoweringRegistry {
         reg.register::<Menubar>();
         reg.register::<NavigationMenu>();
         reg.register::<Popover>();
+        reg.register::<PopoverContent>();
         reg.register::<Badge>();
         reg.register::<Kbd>();
         reg.register::<KbdGroup>();

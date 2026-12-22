@@ -17,9 +17,12 @@ mod anchor;
 mod hover;
 pub use anchor::{
     anchor_auto_height, anchor_auto_width, anchored, fit_anchor_width, fit_trigger_width, outputs,
-    place, reconcile_anchors, route, route_deferred, routed, AnchorSide, Input,
+    place, reconcile_anchors, route, route_deferred, routed, AnchorAlign, AnchorSide, Input,
 };
-pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorPlacement, AnchorSpec};
+pub(crate) use anchor::{
+    bind_anchor, bind_route, close_anchor, routed_focus, set_anchor_focus, AnchorPlacement,
+    AnchorSpec, PerpendicularFallback,
+};
 pub(crate) use hover::{bind_hover_anchor, hover_anchor_pinned, pin_hover_anchor};
 pub use hover::{
     dismiss_hover_anchor, dismiss_on_press, hover_anchor, hover_panel, hover_trigger_for,
@@ -107,6 +110,36 @@ struct TriggerGroup(NodeId);
 pub fn timed_focus_scope(tree: &AppTree, trigger: NodeId) -> Option<NodeId> {
     let group = tree.binding::<TriggerGroup>(trigger)?.0;
     (hover_anchor(tree, trigger) && contains(tree, group, trigger)).then_some(group)
+}
+
+/// Dismiss a non-modal anchor when focus exits its trigger and panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CloseOnFocusExit;
+
+/// The element containing the controls that may retain this popup's focus.
+pub fn focus_scope(tree: &AppTree, trigger: NodeId) -> Option<NodeId> {
+    timed_focus_scope(tree, trigger).or_else(|| {
+        let Control::Open(root) = *tree.binding::<Control>(trigger)? else {
+            return None;
+        };
+        let (control, panel) = parts(tree, root)?;
+        (control == trigger
+            && anchored(tree, panel)
+            && tree.presentation::<CloseOnFocusExit>(panel).is_some())
+        .then_some(root)
+    })
+}
+
+/// Close the focus scope's own branch and leave unrelated layers intact.
+pub fn dismiss_on_focus_exit(tree: &mut AppTree, trigger: NodeId) -> bool {
+    let Some(scope) = focus_scope(tree, trigger) else {
+        return false;
+    };
+    if hover_anchor(tree, trigger) {
+        dismiss_hover_anchor(tree, trigger)
+    } else {
+        close_anchor(tree, scope).is_some()
+    }
 }
 
 /// Peers share one popup branch.

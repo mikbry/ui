@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -636,6 +636,40 @@ export function collectSources() {
           rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
         }
       }
+      if (component === 'popover') {
+        rust.Trigger = fn(module, 'popover');
+        rust['Button helper'] = fn(button, 'button');
+        rust['Popover parts'] = excerpt('crates/core/src/components/popover/content.rs');
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/popover.rs');
+        rust['Popover recipe'] = excerpt('crates/style/src/popover.rs');
+        rust.Placement = excerpt('crates/core/src/components/overlay/anchor.rs');
+        rust['Canvas Tab'] = excerpt('crates/web/src/canvas/overlay.rs', /fn close_overlay_on_tab\(/, /^    }/);
+        rust['DOM focus'] = excerpt('crates/web/src/render/overlay.rs', /fn guard_focus\(/, /^    }/);
+        rust['DOM relationships'] = excerpt('crates/web/src/render/overlay.rs', /^impl Panel /, /^    }$/);
+        ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
+        ref['Reference frame'] = tsx('popover-examples');
+        if (id !== 'basic') {
+          rust['Group layout'] = excerpt('crates/core/src/components/popover/layout.rs');
+          rust['Group recipe'] = excerpt('crates/style/src/popover_layout.rs');
+        }
+        if (['demo', 'basic', 'form'].includes(id)) rust.Header = fn(module, 'dimensions');
+        if (id === 'demo' || id === 'form') {
+          rust.Editor = fn(module, 'editor');
+          rust['Field columns'] = excerpt('crates/core/src/components/field.rs', /^    pub\(crate\) fn inline_columns/, /^    }$/);
+          rust['DOM editor initialization'] = excerpt('crates/web/src/render/overlay.rs', /^    fn initialize_editors/, /^    }$/);
+          rust['WebGPU focus'] = excerpt('crates/web/src/canvas/overlay.rs', /^    pub\(super\) fn focus_overlay_target/, /^    }$/);
+          rust.Field = excerpt('crates/core/src/components/field.rs', /^impl LowerToTree for Field /, /^}$/);
+          rust.Input = excerpt('crates/core/src/components/text_field.rs', /^impl TextField /, /^}$/);
+          rust['Field recipe'] = excerpt('crates/style/src/field.rs');
+          ref.Input = tsx('ui/input');
+          ref.Label = tsx('ui/label');
+          if (id === 'form') ref.Field = tsx('ui/field');
+        }
+        if (id === 'rtl') {
+          rust['Language selection'] = fn(rtl, 'localized');
+          ref['Language selector'] = tsx('language-selector');
+        }
+      }
       if (component === 'pagination') {
         if (id === 'demo' || id === 'rtl') rust.Navigation = fn(module, 'navigation');
         if (id === 'rtl') {
@@ -699,7 +733,7 @@ export function collectSources() {
         rust['Canvas navigation'] = excerpt('crates/web/src/canvas_links.rs');
         rust['Canvas preview'] = excerpt('crates/web/src/canvas/overlay.rs', /^    fn refresh_timed_anchors\(/, /^    }/);
         rust['Canvas touch scroll'] = excerpt('crates/web/src/canvas/overlay.rs', /fn begin_overlay_gesture\(/, /fn escape_overlay\(/,-2);
-        rust['Canvas Tab'] = excerpt('crates/web/src/canvas/overlay.rs', /fn close_timed_overlay_on_tab\(/, /^    }/);
+        rust['Canvas Tab'] = excerpt('crates/web/src/canvas/overlay.rs', /fn close_overlay_on_tab\(/, /^    }/);
         rust['Canvas Escape'] = excerpt('crates/web/src/canvas/overlay.rs', /fn escape_overlay\(/, /^    }/);
         ref['Reference frame'] = tsx('navigation-menu-examples');
       }

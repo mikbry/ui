@@ -385,3 +385,14 @@ shares the logical Button recipe, including mirrored chevrons in Arabic and
 Hebrew. The Previous and Next labels appear at 640px. The Icons Only example
 uses the Base Field and Select recipes and retains the authored default of 25.
 The links retain their same-page destinations and the authored current page.
+
+## Popover
+
+The five examples share the existing pinned [Base Popover template](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui/popover.tsx)
+and Nova utilities under the upstream [MIT license](LICENSE.md). Demo and
+Form use distinct editor IDs so their labels remain associated during
+overlapping close and open transitions. The controls retain the original
+default values, and reopening an unmounted panel restores those defaults.
+At 320px the Demo panel's authored 320px width clips its trailing 5px.
+Its inputs stay visible. Base UI places the RTL example's horizontal
+popovers below their triggers when the pane is too narrow for side placement.

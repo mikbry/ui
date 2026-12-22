@@ -81,6 +81,8 @@ import { navigationMenuExamples } from "./navigation-menu-examples"
 import navigationMenuRows from "../viewer-navigation-menu-rows.json"
 import { paginationExamples } from "./pagination-examples"
 import paginationRows from "../viewer-pagination-rows.json"
+import { popoverExamples } from "./popover-examples"
+import popoverRows from "../viewer-popover-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -278,6 +280,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["native-select", { rows: nativeSelectRows, examples: nativeSelectExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["navigation-menu", { rows: navigationMenuRows, examples: navigationMenuExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["pagination", { rows: paginationRows, examples: paginationExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["popover", { rows: popoverRows, examples: popoverExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],

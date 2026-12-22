@@ -112,6 +112,8 @@ mod viewer_navigation_menu;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_pagination;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_popover;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -2319,6 +2321,7 @@ mod canvas_demo {
                     | "native-select"
                     | "navigation-menu"
                     | "pagination"
+                    | "popover"
                     | "data-table"
                     | "command"
                     | "combobox"

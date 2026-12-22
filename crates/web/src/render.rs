@@ -7603,6 +7603,39 @@ pub(crate) fn button_type(tree: &AppTree, id: NodeId) -> &'static str {
     }
 }
 
+fn write_text_field_selection(
+    native: &NativeTextField,
+    input: &HtmlInputElement,
+    field: &mikui_runtime::TextFieldProps,
+) -> Result<(), JsValue> {
+    // #329: restore the supplied `caret`/`anchor`, not just `value` —
+    // `set_value` alone always leaves the native caret at the end.
+    // `caret`/`anchor` mirror `InputSelection::byte_offsets`: equal (or no
+    // `anchor`) is a collapsed caret; otherwise the smaller of the two is
+    // `selectionStart` and `selectionDirection` says which end `caret`
+    // actually is.
+    let caret_utf16 = byte_offset_to_utf16_offset(&field.value, field.caret) as u32;
+    let (start, end, direction) = match field.anchor {
+        Some(anchor) => {
+            let anchor_utf16 = byte_offset_to_utf16_offset(&field.value, anchor) as u32;
+            if field.caret <= anchor {
+                (caret_utf16, anchor_utf16, "backward")
+            } else {
+                (anchor_utf16, caret_utf16, "forward")
+            }
+        }
+        None => (caret_utf16, caret_utf16, "none"),
+    };
+    native.write_selection(
+        input,
+        &InputSelection {
+            start,
+            end,
+            direction: direction.into(),
+        },
+    )
+}
+
 /// Renders [`mikui_runtime::NodeKind::TextField`] (#312) through a real
 /// `<input>` — a native element gets focus/caret/selection, keyboard
 /// editing, and IME composition for free, which is exactly the "mikui-web
@@ -7644,32 +7677,7 @@ fn render_text_field(
         input.set_id(id);
     }
 
-    // #329: restore the supplied `caret`/`anchor`, not just `value` —
-    // `set_value` alone always leaves the native caret at the end.
-    // `caret`/`anchor` mirror `InputSelection::byte_offsets`: equal (or no
-    // `anchor`) is a collapsed caret; otherwise the smaller of the two is
-    // `selectionStart` and `selectionDirection` says which end `caret`
-    // actually is.
-    let caret_utf16 = byte_offset_to_utf16_offset(&field.value, field.caret) as u32;
-    let (start, end, direction) = match field.anchor {
-        Some(anchor) => {
-            let anchor_utf16 = byte_offset_to_utf16_offset(&field.value, anchor) as u32;
-            if field.caret <= anchor {
-                (caret_utf16, anchor_utf16, "backward")
-            } else {
-                (anchor_utf16, caret_utf16, "forward")
-            }
-        }
-        None => (caret_utf16, caret_utf16, "none"),
-    };
-    native.write_selection(
-        &input,
-        &InputSelection {
-            start,
-            end,
-            direction: direction.into(),
-        },
-    )?;
+    write_text_field_selection(&native, &input, field)?;
 
     let class = if node.class.raw().is_empty() {
         "text-field".to_string()

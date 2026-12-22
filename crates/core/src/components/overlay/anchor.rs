@@ -50,6 +50,19 @@ pub enum AnchorSide {
     InlineEnd,
 }
 
+/// Alignment on an anchor's cross axis. Vertical anchors honor inline direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnchorAlign {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
+/// Try the block axis when neither inline side can fit the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PerpendicularFallback;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AnchorPlacement {
     pub side: AnchorSide,
@@ -113,6 +126,39 @@ pub(crate) fn bind_anchor(
             snaps: vec![],
         },
     );
+}
+
+/// Set the preferred initial focus from the currently available panel controls.
+pub(crate) fn set_anchor_focus(tree: &mut AppTree, panel: NodeId, focus: Option<NodeId>) {
+    if let Some(mut spec) = tree.binding::<AnchorSpec>(panel).cloned() {
+        spec.focus = focus;
+        tree.set_binding(panel, spec);
+    }
+}
+
+/// Dismiss a particular anchor and its descendants without closing an unrelated layer.
+pub(crate) fn close_anchor(tree: &mut AppTree, root: NodeId) -> Option<NodeId> {
+    let (trigger, panel) = super::parts(tree, root)?;
+    if !anchored(tree, panel) {
+        return None;
+    }
+    let mut stack = super::stack(tree);
+    stack.get(root)?;
+    let branch = stack
+        .entries()
+        .filter_map(|entry| {
+            let (control, child) = super::parts(tree, entry.node)?;
+            (entry.node == root || super::contains(tree, panel, control))
+                .then_some((entry.node, control, child))
+        })
+        .collect::<Vec<_>>();
+    for (node, control, child) in branch.into_iter().rev() {
+        stack.remove(node);
+        super::hover::suppress(tree, control);
+        super::set_panel_visible(tree, child, false);
+    }
+    tree.set_binding(tree.root(), stack);
+    Some(trigger)
 }
 
 pub(crate) fn bind_route(tree: &mut AppTree, target: NodeId, owner: NodeId, handler: Handler) {
@@ -270,7 +316,31 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
     let frame = super::inset_bounds(viewport, s.inset);
     if let Some(placement) = s.placement {
         let rtl = tree.direction(layer.trigger) == Direction::Rtl;
-        place_centered(&mut layer.rect, frame, trigger, placement, s.gap, rtl);
+        let align = tree
+            .presentation::<AnchorAlign>(layer.panel)
+            .copied()
+            .unwrap_or_default();
+        let fallback = tree
+            .presentation::<PerpendicularFallback>(layer.panel)
+            .is_some();
+        let side = resolve_side(
+            placement.side,
+            rtl,
+            fallback,
+            frame,
+            trigger,
+            layer.rect.width,
+            s.gap,
+        );
+        place_aligned(
+            &mut layer.rect,
+            frame,
+            trigger,
+            AnchorPlacement { side, ..placement },
+            align,
+            s.gap,
+            rtl,
+        );
         return;
     }
     let rect = &mut layer.rect;
@@ -365,23 +435,45 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
     rect.y = y.clamp(frame.y, frame.y + (frame.height - rect.height).max(0.));
 }
 
-fn place_centered(
-    rect: &mut Bounds,
+fn resolve_side(
+    side: AnchorSide,
+    rtl: bool,
+    fallback: bool,
     frame: Bounds,
     trigger: Bounds,
-    placement: AnchorPlacement,
+    width: f32,
     gap: f32,
-    rtl: bool,
-) {
+) -> AnchorSide {
     use AnchorSide::*;
-
-    let side = match placement.side {
+    let side = match side {
         InlineStart if rtl => Right,
         InlineEnd if rtl => Left,
         InlineStart => Left,
         InlineEnd => Right,
         side => side,
     };
+    if fallback && matches!(side, Left | Right) {
+        let left = trigger.x - frame.x - gap;
+        let right = frame.x + frame.width - trigger.x - trigger.width - gap;
+        if left.max(right) < width {
+            return Bottom;
+        }
+    }
+    side
+}
+
+fn place_aligned(
+    rect: &mut Bounds,
+    frame: Bounds,
+    trigger: Bounds,
+    placement: AnchorPlacement,
+    align: AnchorAlign,
+    gap: f32,
+    rtl: bool,
+) {
+    use AnchorSide::*;
+
+    let side = placement.side;
     let spaces = match side {
         Left | Right => (
             trigger.x - frame.x - gap,
@@ -409,7 +501,13 @@ fn place_centered(
         } else {
             trigger.x + trigger.width + gap
         };
-        rect.y = trigger.y + (trigger.height - rect.height) * 0.5 + placement.align_offset;
+        rect.y = trigger.y
+            + aligned_offset(
+                trigger.height - rect.height,
+                align,
+                placement.align_offset,
+                false,
+            );
     } else {
         rect.height = rect.height.min(available);
         rect.width = rect.width.min(frame.width);
@@ -418,12 +516,13 @@ fn place_centered(
         } else {
             trigger.y + trigger.height + gap
         };
-        let cross = if rtl {
-            -placement.align_offset
-        } else {
-            placement.align_offset
-        };
-        rect.x = trigger.x + (trigger.width - rect.width) * 0.5 + cross;
+        rect.x = trigger.x
+            + aligned_offset(
+                trigger.width - rect.width,
+                align,
+                placement.align_offset,
+                rtl,
+            );
     }
     rect.x = rect
         .x
@@ -431,6 +530,19 @@ fn place_centered(
     rect.y = rect
         .y
         .clamp(frame.y, frame.y + (frame.height - rect.height).max(0.0));
+}
+
+fn aligned_offset(space: f32, align: AnchorAlign, offset: f32, reverse: bool) -> f32 {
+    let logical = match align {
+        AnchorAlign::Start => offset,
+        AnchorAlign::Center => space * 0.5 + offset,
+        AnchorAlign::End => space - offset,
+    };
+    if reverse {
+        space - logical
+    } else {
+        logical
+    }
 }
 
 #[cfg(test)]

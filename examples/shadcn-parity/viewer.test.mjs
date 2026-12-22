@@ -134,6 +134,33 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
+test('Popover shows the shared implementation and pinned code for every row', () => {
+  const rows = readJson('./viewer-popover-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'basic', 'alignments', 'form', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['popover/' + id];
+    assert.match(sources[rust.Example].code, new RegExp('fn ' + id + '\\('));
+    assert.doesNotMatch(sources[rust.Example].code, /\.(?:class|width|style)\(/);
+    assert.match(sources[rust.Trigger].code, /Popover::with_trigger/);
+    assert.equal(sources[rust['Popover parts']].path, 'crates/core/src/components/popover/content.rs');
+    assert.equal(sources[rust['Popover recipe']].path, 'crates/style/src/popover.rs');
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/popover.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/popover-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/popover.tsx'));
+    if (id === 'demo' || id === 'form') {
+      assert.match(sources[rust.Editor].code, /TextField::new/);
+      assert.match(sources[rust.Example].code, /reset_fields_on_open/);
+      assert.match(sources[rust['DOM editor initialization']].code, /write_text_field_selection/);
+      assert.ok(sources[ref.Input].path.endsWith('/ui/input.tsx'));
+    }
+    if (id === 'rtl') {
+      assert.match(sources[rust.Example].code, /InlineStart/);
+      assert.ok(sources[ref['Language selector']].path.endsWith('/language-selector.tsx'));
+    }
+  }
+});
+
 test('Pagination maps each row to its production links, field and upstream template', () => {
   const rows = readJson('./viewer-pagination-rows.json');
   assert.deepEqual(rows.map(({id}) => id), ['demo', 'simple', 'icons-only', 'rtl']);
