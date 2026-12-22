@@ -91,14 +91,12 @@ impl TextSystem for BitmapTextSystem {
         let glyphs = text
             .chars()
             .enumerate()
-            // ALM, LRM and RLM carry direction but occupy no glyph cell.
-            // Keep the original scalar indices on the prepared glyphs.
-            .filter(|&(_, ch)| !matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}'))
             .map(|(cluster, ch)| {
                 let normalized = normalize_bitmap_char(ch);
+                let (glyph_id, x_advance_px) = bitmap_cell(normalized, advance);
                 ShapedGlyph {
-                    glyph_id: normalized as u32,
-                    x_advance_px: advance,
+                    glyph_id,
+                    x_advance_px,
                     cluster: cluster as u32,
                     format: GlyphFormat::Alpha,
                     ch: normalized,
@@ -162,11 +160,12 @@ impl TextSystem for BitmapTextSystem {
             let mut glyphs = Vec::with_capacity(glyph_chars.len());
             let mut pen_x: f32 = 0.0;
             for (cluster, ch) in glyph_chars.iter().enumerate() {
+                let (glyph_id, x_advance_px) = bitmap_cell(*ch, advance);
                 glyphs.push(LayoutGlyph {
-                    glyph_id: *ch as u32,
+                    glyph_id,
                     x_px: pen_x,
                     y_px: 0.0,
-                    x_advance_px: advance,
+                    x_advance_px,
                     x_offset_px: 0.0,
                     y_offset_px: 0.0,
                     cluster: cluster as u32,
@@ -177,7 +176,7 @@ impl TextSystem for BitmapTextSystem {
                     // glyphs further, so this has no reader here.
                     fallback_char: None,
                 });
-                pen_x += advance;
+                pen_x += x_advance_px;
             }
 
             runs.push(LayoutRun {
@@ -321,6 +320,32 @@ pub fn wrap_text_lines(content: &str, max_glyphs: usize, max_lines: usize) -> Ve
     wrapped
 }
 
+// Direction marks retain a scalar position for caret and hit testing, but
+// have no ink and use no cells in either measurement or line breaking.
+fn direction_mark(ch: char) -> bool {
+    matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}')
+}
+
+fn bitmap_cell(ch: char, advance: f32) -> (u32, f32) {
+    if direction_mark(ch) {
+        (' ' as u32, 0.0)
+    } else {
+        (ch as u32, advance)
+    }
+}
+
+fn cell_boundary(chars: &[char], cells: usize) -> usize {
+    if chars.len() <= cells {
+        return chars.len();
+    }
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(_, ch)| !direction_mark(**ch))
+        .nth(cells)
+        .map_or(chars.len(), |(index, _)| index)
+}
+
 fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
     let chars = paragraph.chars().collect::<Vec<_>>();
     if chars.is_empty() {
@@ -337,15 +362,14 @@ fn wrap_paragraph(paragraph: &str, max_glyphs: usize) -> Vec<String> {
             break;
         }
 
-        let remaining = chars.len() - start;
-        if remaining <= max_glyphs {
+        let end = start + cell_boundary(&chars[start..], max_glyphs);
+        if end == chars.len() {
             lines.push(chars[start..].iter().collect::<String>());
             break;
         }
 
-        let end = start + max_glyphs;
         // The character right past the line (`chars[end]`, guaranteed in
-        // bounds here since `remaining > max_glyphs`) is the one that didn't
+        // bounds here since `end < chars.len()`) is the one that didn't
         // fit. When it is itself whitespace, the content up to `end` already
         // fits exactly as a line: break there directly rather than scanning
         // backward, which would find an earlier (shorter) whitespace and
@@ -386,7 +410,7 @@ fn ellipsize_line(line: &str, max_glyphs: usize) -> String {
     }
 
     if glyphs.len() > max_glyphs - 3 {
-        glyphs.truncate(max_glyphs - 3);
+        glyphs.truncate(cell_boundary(&glyphs, max_glyphs - 3));
     }
 
     let mut result = glyphs.into_iter().collect::<String>();
@@ -397,7 +421,7 @@ fn ellipsize_line(line: &str, max_glyphs: usize) -> String {
 /// Width of a line of bitmap glyphs in source pixels. Ported verbatim from
 /// `measure_line_width`.
 pub fn measure_line_width(glyphs: &[char], advance: f32, glyph_width: f32) -> f32 {
-    match glyphs.len() {
+    match glyphs.iter().filter(|ch| !direction_mark(**ch)).count() {
         0 => 0.0,
         count => (count.saturating_sub(1)) as f32 * advance + glyph_width,
     }
@@ -787,13 +811,26 @@ mod tests {
             let input = format!("{mark}٥٦%");
             let shaped = system.prepare(&input, &spec);
             assert_eq!(shaped.text, input);
-            assert_eq!(shaped.glyphs[0].cluster, 1);
+            assert_eq!(shaped.glyphs[0].x_advance_px, 0.);
+            assert_eq!(shaped.glyphs[1].cluster, 1);
             for width in [None, Some(18.0)] {
-                assert_eq!(
-                    system.wrap(&shaped, width),
-                    system.layout("٥٦%", &spec, width)
-                );
+                let mut marked = system.wrap(&shaped, width);
+                let blank = marked[0].glyphs.remove(0);
+                assert_eq!(blank.glyph_id, ' ' as u32);
+                assert_eq!(blank.x_advance_px, 0.);
+                for glyph in &mut marked[0].glyphs {
+                    glyph.cluster -= 1;
+                }
+                assert_eq!(marked, system.layout("٥٦%", &spec, width));
             }
+            assert_eq!(
+                wrap_text_lines(&format!("A{mark}BCDEF"), 2, 3),
+                [format!("A{mark}B"), "CD".into(), "EF".into()]
+            );
+            assert_eq!(
+                wrap_text_lines(&format!("A{mark}BCDEF"), 5, 1),
+                [format!("A{mark}B...")]
+            );
         }
     }
 

@@ -638,6 +638,29 @@ mod tests {
     }
 
     #[test]
+    fn bitmap_direction_marks_keep_the_caret_at_the_source_boundary() {
+        let style = WgpuTheme::default().input(true);
+        let system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let offsets = |text| glyph_offsets(&system, text, FontId::BITMAP, &style.text_style);
+        let plain = offsets("AB");
+        let text = "A\u{061c}B";
+        assert_eq!(offsets(text), [0., plain[1], plain[1], plain[2]]);
+        assert_eq!(
+            caret_for_x(
+                &system,
+                text,
+                FontId::BITMAP,
+                style,
+                rect,
+                rect.inset(style.padding).origin.x + plain[2]
+            ),
+            text.len()
+        );
+        assert_eq!(offsets("AB\u{200f}"), [0., plain[1], plain[2], plain[2]]);
+    }
+
+    #[test]
     fn text_field_editable_draws_box_text_and_caret() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let theme = WgpuTheme::default();
