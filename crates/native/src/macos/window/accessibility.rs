@@ -25,6 +25,7 @@ extern "C" {
     static NSAccessibilityMenuItemRole: Id;
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityTextFieldRole: Id;
+    static NSAccessibilitySecureTextFieldSubrole: Id;
     static NSAccessibilityProgressIndicatorRole: Id;
     static NSAccessibilitySliderRole: Id;
     static NSAccessibilityFocusedAttribute: Id;
@@ -76,8 +77,12 @@ pub enum AccessibilityValue {
     /// A single-selection toggle group item.
     Radio(bool),
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
-    /// Only committed, single-line plain text belongs here.
+    /// Only committed, single-line plain text belongs here. A password uses
+    /// [Self::SecureTextField].
     TextField(String),
+    /// A password editor, with the same node rules as [Self::TextField]. It
+    /// carries only the character count: AXValue is that many bullets.
+    SecureTextField { characters: usize },
     /// Selected category and series values of a named, navigable chart group.
     Chart(String),
     /// Outline level (1–6) of a non-interactive static text node.
@@ -107,6 +112,9 @@ impl PartialEq for AccessibilityValue {
                 a == b
             }
             (Self::TextField(a), Self::TextField(b)) | (Self::Chart(a), Self::Chart(b)) => a == b,
+            (Self::SecureTextField { characters: a }, Self::SecureTextField { characters: b }) => {
+                a == b
+            }
             (Self::Heading(a), Self::Heading(b)) => a == b,
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
                 equal(*a, *b) && equal(*m, *n)
@@ -140,7 +148,9 @@ impl AccessibilityValue {
             Self::Checkbox(_) | Self::ToggleButton(_) | Self::Radio(_) => {
                 node.role == AccessibilityRole::Button
             }
-            Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
+            Self::TextField(_) | Self::SecureTextField { .. } => {
+                node.role == AccessibilityRole::StaticText && !node.pressable
+            }
             Self::Chart(readout) => {
                 node.role == AccessibilityRole::Group
                     && node.focusable
@@ -929,7 +939,13 @@ impl<'window> AccessibilityAttachment<'window> {
                         NSAccessibilityProgressIndicatorRole
                     }
                     AccessibilityRole::StaticText
-                        if matches!(value, Some(AccessibilityValue::TextField(_))) =>
+                        if matches!(
+                            value,
+                            Some(
+                                AccessibilityValue::TextField(_)
+                                    | AccessibilityValue::SecureTextField { .. }
+                            )
+                        ) =>
                     {
                         NSAccessibilityTextFieldRole
                     }
@@ -961,6 +977,9 @@ impl<'window> AccessibilityAttachment<'window> {
                 let ax_value = match value {
                     Some(AccessibilityValue::TextField(text) | AccessibilityValue::Chart(text)) => {
                         Some(ns_string(text))
+                    }
+                    Some(AccessibilityValue::SecureTextField { characters }) => {
+                        Some(ns_string(&"•".repeat(*characters)))
                     }
                     // AX uses numeric 0/1/2 for off/on/mixed.
                     Some(AccessibilityValue::Checkbox(checked)) => Some(send1::<_, Id>(
@@ -1014,6 +1033,13 @@ impl<'window> AccessibilityAttachment<'window> {
                         object,
                         sel("setAccessibilitySubrole:"),
                         ns_string("AXLandmarkNavigation"),
+                    );
+                }
+                if matches!(value, Some(AccessibilityValue::SecureTextField { .. })) {
+                    send1::<_, ()>(
+                        object,
+                        sel("setAccessibilitySubrole:"),
+                        NSAccessibilitySecureTextFieldSubrole,
                     );
                 }
                 if let AccessibilityRole::Disclosure { expanded } = node.role {
@@ -1168,7 +1194,8 @@ mod tests {
     #[test]
     fn value_changes_require_the_same_control_kind() {
         use AccessibilityValue::{
-            Checkbox, Heading, IndeterminateProgress, Progress, Radio, TextField, ToggleButton,
+            Checkbox, Heading, IndeterminateProgress, Progress, Radio, SecureTextField, TextField,
+            ToggleButton,
         };
         assert_eq!(Heading(2), Heading(2));
         assert!(Heading(3).changed_from(&Heading(2)));
@@ -1178,6 +1205,11 @@ mod tests {
         assert!(filled.changed_from(&empty));
         assert!(empty.changed_from(&filled));
         assert!(!filled.changed_from(&filled));
+        let secure = |characters| SecureTextField { characters };
+        assert_eq!(secure(1), secure(1));
+        assert!(secure(2).changed_from(&secure(1)));
+        assert!(!secure(1).changed_from(&filled));
+        assert!(!filled.changed_from(&secure(1)));
         assert!(!filled.changed_from(&Checkbox(None)));
         assert!(!Checkbox(Some(true)).changed_from(&filled));
         for control in [ToggleButton, Radio] {

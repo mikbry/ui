@@ -1,8 +1,9 @@
 //! Only the built-in single-line editor has a reviewed committed value.
-//! Custom role hints and transient marked text must never supply AXValue.
+//! Custom role hints and transient marked text must never supply AXValue,
+//! and a password supplies only its length.
 
 use super::{AccessibilityValue, WalkSnapshot};
-use mikui_runtime::{Node, NodeKind, TextFieldProps};
+use mikui_runtime::{Node, NodeKind, TextFieldKind, TextFieldProps};
 
 pub(super) fn focusable(node: &Node, walk: &WalkSnapshot) -> bool {
     matches!(&node.kind, NodeKind::TextField(field) if !field.disabled)
@@ -10,8 +11,18 @@ pub(super) fn focusable(node: &Node, walk: &WalkSnapshot) -> bool {
 }
 
 pub(super) fn committed_value(field: &TextFieldProps) -> AccessibilityValue {
-    AccessibilityValue::TextField(field.value.clone())
+    if field.kind == TextFieldKind::Password {
+        AccessibilityValue::SecureTextField {
+            characters: field.value.chars().count(),
+        }
+    } else {
+        AccessibilityValue::TextField(field.value.clone())
+    }
 }
+
+#[cfg(test)]
+#[path = "password_tests.rs"]
+mod password_tests;
 
 #[cfg(test)]
 mod tests {
