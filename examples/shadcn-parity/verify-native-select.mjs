@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = JSON.parse(readFileSync(new URL('./viewer-native-select-rows.json', import.meta.url)));
@@ -136,6 +136,7 @@ async function verify(cdp, host, width, theme) {
   const option = (control, label) => control.rows.find(item => item.label === label);
 
   async function changeLanguage(language) {
+    const previousOrigin = reference ? null : await read('performance.timeOrigin');
     const name = languageNames[language];
     const control = await until(() => state('rtl', true), part => part?.width > 0, 'language picker');
     if (gpu) {
@@ -155,6 +156,7 @@ async function verify(cdp, host, width, theme) {
       await read('document.querySelector("#language-selector select").focus()');
       await key(name[0].toLowerCase());
     }
+    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
     const translated = await until(() => state('rtl'), part => part?.options?.[0]?.label === labels[language][0], `${name} live switch`);
     checkOptions(translated, statusOptions(language), 'rtl');
     checkDirection(translated, language === 'en' ? 'ltr' : 'rtl', name);

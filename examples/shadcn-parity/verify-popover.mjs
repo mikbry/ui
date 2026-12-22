@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = new Map();
@@ -236,6 +236,7 @@ async function verify(cdp, host, width, theme) {
   }
 
   async function pickLanguage(language) {
+    const previousOrigin = reference ? null : await read('performance.timeOrigin');
     const name = languages[language];
     if (gpu) {
       const picker = () => canvas(`(() => {
@@ -263,6 +264,7 @@ async function verify(cdp, host, width, theme) {
       await read('document.querySelector("select#language-selector, #language-selector select").focus()');
       await key(name[0].toLowerCase());
     }
+    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
     await trigger('rtl', translations[language].triggers[0]);
     await closed();
   }

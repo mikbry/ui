@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = JSON.parse(readFileSync(new URL('./viewer-pagination-rows.json', import.meta.url)));
@@ -241,6 +241,7 @@ async function verify(cdp, host, width, theme) {
     closed => closed, 'reference Select popup closes');
 
   async function chooseLanguage(language) {
+    const previousOrigin = reference ? null : await read('performance.timeOrigin');
     const name = languages[language];
     const control = await until(() => select(true), part => part?.width > 0, 'locale selector');
     if (gpu) {
@@ -276,6 +277,7 @@ async function verify(cdp, host, width, theme) {
       await read('document.querySelector("select#language-selector, #language-selector select").focus()');
       await key(name[0].toLowerCase());
     }
+    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
     await until(() => pagination('rtl'), part => part?.links.some(item => item.name === names.previous &&
       item.direction === (language === 'en' ? 'ltr' : 'rtl')) && part.links.some(item => item.name === copies[language].numbers[1]), `${name} live switch`);
     // Base Button transitions physical padding when direction changes.

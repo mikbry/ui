@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = new Map();
@@ -693,8 +693,8 @@ async function verify(cdp, host, width, theme, scenario = 'standard') {
     const previousOrigin = await read('performance.timeOrigin');
     await setMotionPreference(true);
     await cdp.send('Page.reload');
-    await until(() => read(`performance.timeOrigin !== ${previousOrigin} && document.documentElement.dataset.smoke === 'pass' &&
-      matchMedia('(prefers-reduced-motion: reduce)').matches`), Boolean, 'mounts with reduced motion enabled');
+    await waitForPaneReload(cdp, previousOrigin);
+    assert.ok(await read("matchMedia('(prefers-reduced-motion: reduce)').matches"), 'mounts with reduced motion enabled');
     await gotoRow('animated');
     await animated();
     return;

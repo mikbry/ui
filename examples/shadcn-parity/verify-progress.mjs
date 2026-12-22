@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = JSON.parse(readFileSync(new URL('./viewer-progress-rows.json', import.meta.url)));
@@ -150,7 +150,9 @@ async function verify(cdp, host, width, theme) {
     })()`;
     await cdp.send('Page.enable');
     const {identifier} = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source});
+    const previousOrigin = await read('performance.timeOrigin');
     await cdp.send('Page.reload');
+    await waitForPaneReload(cdp, previousOrigin);
     const trace = await until(() => read('window.progressTimerTrace'), sample => sample?.at(-1)?.finished,
       'the mounted Preview progresses to 66');
     await cdp.send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
@@ -205,6 +207,7 @@ async function verify(cdp, host, width, theme) {
   }
 
   async function chooseLanguage(language) {
+    const previousOrigin = reference ? null : await read('performance.timeOrigin');
     const name = languages[language];
     if (gpu) {
       const picker = () => canvas(`(() => {
@@ -231,6 +234,7 @@ async function verify(cdp, host, width, theme) {
       await read('document.querySelector("select#language-selector, #language-selector select").focus()');
       await key(name[0].toLowerCase());
     }
+    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
     await until(() => state('rtl'), item => item?.label?.text === locale[language].label &&
       item.direction === locale[language].direction, `${name} shows the translated label and direction`);
     await checkBar('rtl', 56, language);

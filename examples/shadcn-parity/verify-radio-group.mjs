@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
 const rows = new Map();
@@ -193,6 +193,7 @@ async function verify(cdp, host, width, theme) {
   }
 
   async function changeLanguage(language, value) {
+    const previousOrigin = reference ? null : await read('performance.timeOrigin');
     const name = languageNames[language];
     if (gpu) {
       const picker = () => canvas(`(() => {
@@ -217,6 +218,7 @@ async function verify(cdp, host, width, theme) {
       await read("document.querySelector('#language-selector select').focus()");
       await key(name[0].toLowerCase());
     }
+    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
     const result = await until(() => snapshot('rtl'), state => state?.radios?.[0]?.name === labels[language][0],
       `live switch to ${name}`);
     verifyLayout('rtl', result, {...examples.rtl, names: labels[language], copy: descriptions[language]}, value, language);

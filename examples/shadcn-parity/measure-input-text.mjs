@@ -180,6 +180,34 @@ async function waitForDevToolsPort(userDataDir, started, timeoutMs, checkChild) 
 const REAL_WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
 const SETTLE_MS = 500;
 
+// A locale switch replaces the Mik/ui document. The JS module can be
+// importable while its WebAssembly exports are still uninitialized. Use the
+// startup budget for navigation and keep the interaction deadlines separate.
+export async function waitForPaneReload(cdp, previousOrigin, language) {
+  const deadline = Date.now() + REAL_WAIT_MS;
+  let last;
+  do {
+    try {
+      last = await raceTimeout(evaluate(cdp, `({
+        origin: performance.timeOrigin,
+        language: new URLSearchParams(location.search).get('lang'),
+        smoke: document.documentElement?.dataset.smoke,
+      })`), Math.max(1, deadline - Date.now()), 'pane reload timed out');
+    } catch (error) {
+      // Navigation can destroy the old execution context between probes.
+      if (!/context.*destroyed|cannot find context|navigated or closed/i.test(error.message)) throw error;
+      last = null;
+    }
+    if (last && last.origin !== previousOrigin && last.smoke) {
+      if (last.smoke !== 'pass' || (language && last.language !== language))
+        throw new Error(`Unexpected pane after reload (expected ${language ?? 'same locale'}): ${JSON.stringify(last)}`);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } while (Date.now() < deadline);
+  throw new Error(`Pane did not finish reloading in ${REAL_WAIT_MS}ms: ${JSON.stringify(last)}`);
+}
+
 // Launches Chrome on `url`, waits for `data-smoke="pass"` over real wall
 // time (same rationale as webgpu-smoke.mjs's `dumpDomOnce`), then hands
 // `withPage(cdp)` a live CDP session to drive before teardown.

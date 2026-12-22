@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {closeServer, evaluate, port, waitForPaneReload, withPage} from './measure-input-text.mjs';
 
 const component = 'navigation-menu';
 const hosts = {dom: 'mikui.html', reference: 'viewer-reference/index.html', gpu: 'webgpu.html'};
@@ -243,6 +243,7 @@ async function verify(cdp, host, width, scenario = 'menu') {
   }
 
   async function switchLanguage(language) {
+    const previousOrigin = reference ? null : await read('performance.timeOrigin');
     const name = languages[language];
     const picker = await until(languagePicker, item => item?.width > 0, 'language picker');
     if (gpu) {
@@ -268,6 +269,7 @@ async function verify(cdp, host, width, scenario = 'menu') {
           windowsVirtualKeyCode: name.charCodeAt(0), text: type === 'keyDown' ? letter : undefined});
       }
     }
+    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
     await assertBar('rtl', language);
   }
 
