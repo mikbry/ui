@@ -129,6 +129,12 @@ and the records below.
   the public `Mikui`, `app()` and `run!`. Views, the retained tree and the
   scene are three registers; accessibility belongs to the platform
   (accepted).
+- [ADR 0023 — Component ownership: Core, Style, Basic and Kit](0023-component-ownership.md)
+  — `mikui-core` owns state and actions, a new `mikui-basic` builds unstyled
+  controls, `mikui-style` holds shared values and no component recipes, and a
+  new `mikui-kit` is shadcn/ui. The facade selects Kit by default and allows
+  Basic from the application down to one component; renderers implement
+  elements only (proposed, awaiting the maintainer).
 
 ## ADR format conventions
 
