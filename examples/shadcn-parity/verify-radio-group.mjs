@@ -218,7 +218,13 @@ async function verify(cdp, host, width, theme) {
       await read("document.querySelector('#language-selector select').focus()");
       await key(name[0].toLowerCase());
     }
-    if (!reference) await waitForPaneReload(cdp, previousOrigin, language);
+    if (!reference) {
+      await waitForPaneReload(cdp, previousOrigin, language);
+      // A replacement document can finish mounting before the translated
+      // labels have their final widths. The next click targets a 16 px indicator.
+      if (!gpu) await read('document.fonts.ready.then(() => true)');
+      await settleLayout();
+    }
     const result = await until(() => snapshot('rtl'), state => state?.radios?.[0]?.name === labels[language][0],
       `live switch to ${name}`);
     verifyLayout('rtl', result, {...examples.rtl, names: labels[language], copy: descriptions[language]}, value, language);

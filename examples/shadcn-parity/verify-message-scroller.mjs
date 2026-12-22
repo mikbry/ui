@@ -454,18 +454,19 @@ async function verify(cdp, host, dir) {
 
     if (!streaming) return;
     if (host === 'gpu') {
-      // The first exchange runs in real time. On software adapters a wheel
-      // redraw can outlive a whole reply. Slow only the two input sequences.
+      // The first exchange runs in real time. During trusted input, a
+      // software redraw can outlast the remaining stream. Advance the clock
+      // only between observations so the browser cannot skip a busy frame.
       await read(`(() => {
-        const now = performance.now.bind(performance);
-        const start = now();
-        Object.defineProperty(performance, 'now', {configurable:true, value: () => start + (now() - start) / 5});
+        window.streamTime = performance.now();
+        Object.defineProperty(performance, 'now', {configurable:true, value: () => window.streamTime});
       })()`);
     }
+    const advanceStream = ms => read(`window.streamTime += ${ms}`);
     try {
       await verifyLiveEdge();
     } finally {
-      if (host === 'gpu') await read('delete performance.now');
+      if (host === 'gpu') await read('delete performance.now; delete window.streamTime');
     }
 
     async function verifyLiveEdge() {
@@ -511,6 +512,8 @@ async function verify(cdp, host, dir) {
       const paused = await until(row, s => (host === 'gpu' || busy(s)) && s.viewport.offset < 2 && active(s.end?.active),
         'wheel up opts out of following the live edge');
       const beforeGrowth = observed?.length ?? length(paused, 2);
+      // The scripted transport waits one second, then delivers a word every 20 ms.
+      if (host === 'gpu') await advanceStream(1300);
       const reviewing = await until(row, s => length(s, 2) > beforeGrowth + 10
         && Math.abs(s.viewport.offset - paused.viewport.offset) < 2 && active(s.end?.active),
         'holds the reading offset while the unseen reply grows', 100);
@@ -520,6 +523,7 @@ async function verify(cdp, host, dir) {
       }
       await input(reviewing.end, 'press');
       if (host === 'gpu') {
+        await advanceStream(2000);
         const completed = await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && liveEdge(s, 2),
           'follows the rest of the second reply to the live edge', 120);
         const following = await catchUpCanvasStream(row, completed, reviewing.end);
@@ -532,6 +536,7 @@ async function verify(cdp, host, dir) {
         assert.ok(following?.trusted && following.busy, `${host} activates Scroll to end while the reply is busy: ${JSON.stringify(following)}`);
         // Compare live offsets after the click. The reference can remove a
         // tail spacer on click, so its earlier scrollHeight is stale.
+        if (host === 'gpu') await advanceStream(1200);
         const caught = await until(row, s => busy(s) && liveEdge(s, exchange)
           && s.viewport.offset > paused.viewport.offset + 15 && length(s, exchange) > following.length,
           'catches up while the reply is still streaming', 160);
@@ -540,10 +545,12 @@ async function verify(cdp, host, dir) {
         // Canvas applies the jump immediately and exposes the settled offset.
         const previousEnd = caught.viewport.maxOffset ?? caught.viewport.offset;
         const previousHeight = reply(caught, exchange).height;
+        if (host === 'gpu') await advanceStream(500);
         const growing = await until(row, s => busy(s) && liveEdge(s, exchange)
           && length(s, exchange) > length(caught, exchange) + 10
           && reply(s, exchange).height > previousHeight + 8 && s.viewport.offset > previousEnd + 8,
           'follows another line of the reply before completion', 160);
+        if (host === 'gpu') await advanceStream(2000);
         await until(row, s => s.log?.busy === 'false' && liveEdge(s, exchange)
           && length(s, exchange) > Math.max(exchange === 3 ? 470 : 330, length(growing, exchange))
           && s.viewport.offset >= growing.viewport.offset - 1,
