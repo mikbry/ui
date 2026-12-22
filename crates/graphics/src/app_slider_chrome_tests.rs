@@ -383,9 +383,9 @@ fn slider_props(app: &WgpuApp, id: mikui_runtime::NodeId) -> serde_json::Value {
 
 #[test]
 fn combobox_popup_owns_presses_over_a_slider_until_dismissed() {
+    use crate::platform::{KeyCode, PhysicalKey};
     use mikui_core::components::Combobox;
     use std::time::Instant;
-    use winit::keyboard::{KeyCode, PhysicalKey};
 
     let core = Mikui::new().child(
         View::new()
@@ -500,8 +500,8 @@ fn slider_tab_skips_empty_allocations_but_reveals_clipped_tracks() {
 
 #[test]
 fn slider_navigation_consumes_repeats_and_endpoints_without_activating_or_scrolling() {
+    use crate::platform::{KeyCode::*, PhysicalKey::Code};
     use mikui_core::components::{ScrollArea, TextField};
-    use winit::keyboard::{KeyCode::*, PhysicalKey::Code};
 
     let core = Mikui::new().child(
         ScrollArea::new().class("h-12").child(
@@ -556,8 +556,8 @@ fn slider_navigation_consumes_repeats_and_endpoints_without_activating_or_scroll
 
 #[test]
 fn slider_raw_props_grab_offset_and_disabled_capture_use_live_state() {
+    use crate::platform::{KeyCode, PhysicalKey};
     use serde_json::json;
-    use winit::keyboard::{KeyCode, PhysicalKey};
 
     let mut core = Mikui::new();
     let tree = core.tree_mut();
