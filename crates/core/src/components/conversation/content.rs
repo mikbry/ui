@@ -162,6 +162,16 @@ impl Bubble {
     }
 }
 
+pub(super) fn fit_attachment(tree: &mut AppTree, root: NodeId) {
+    tree.set_presentation(
+        root,
+        FitContent {
+            max_percent: attachment().max_percent,
+            inline_end: false,
+        },
+    );
+}
+
 impl Attachment {
     /// An image-only preview without an empty title or metadata column.
     pub fn preview(image: Image) -> Self {
@@ -196,13 +206,7 @@ impl Attachment {
                 ("data-size", self.size.as_str().into()),
             ]),
         );
-        tree.set_presentation(
-            root,
-            FitContent {
-                max_percent: style.max_percent,
-                inline_end: false,
-            },
-        );
+        fit_attachment(&mut tree, root);
         tree.set_presentation(root, style.surface);
         tree.set_presentation(
             root,
@@ -260,9 +264,6 @@ impl Attachment {
                         tree.push_text(body, text, TextVariant::Caption, style.description)?;
                     part(&mut tree, caption, "attachment-description");
                 }
-            }
-            if let Some(mut trigger) = self.trigger.take() {
-                trigger.lower_to_tree(&mut tree, root, registry)?;
             }
             if !self.actions.is_empty() {
                 let actions = tree.push_view(root, style.actions)?;

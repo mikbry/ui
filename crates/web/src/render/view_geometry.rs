@@ -51,10 +51,46 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
         style.set_property("overflow-y", "auto")?;
     }
     apply_geometry(tree, id, element)?;
+    if tree
+        .presentation::<mikui_runtime::view_geometry::ReverseRow>(id)
+        .is_some()
+    {
+        super::table_element_style(element)?.set_property("flex-direction", "row-reverse")?;
+    }
     if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(id) {
+        let node = tree.get(id).expect("FitContent belongs to a live node");
         let css = super::table_element_style(element)?;
-        css.set_property("width", "fit-content")?;
-        css.set_property("max-width", &format!("{}%", fit.max_percent.min(100)))?;
+        let inline_width = css.get_property_value("width")?;
+        let width = if let Some(px) = mikui_layout::explicit_width_px(&node.resolved) {
+            format!("{px}px")
+        } else if !inline_width.is_empty() {
+            inline_width
+        } else if super::class_has_token(node.class.raw(), "w-full") {
+            "100%".to_owned()
+        } else {
+            "fit-content".to_owned()
+        };
+        let responsive_width = [&node.resolved.sm, &node.resolved.md]
+            .into_iter()
+            .any(|value| value.as_ref().is_some_and(|value| value.width.is_some()));
+        if responsive_width {
+            // The component layer provides the default width while responsive utilities
+            // remain free to select a different preferred width.
+            css.remove_property("width")?;
+            element.set_attribute("data-mikui-view-width", "")?;
+            css.set_property("--mikui-view-width", &width)?;
+        } else {
+            css.set_property("width", &width)?;
+        }
+        let cap = fit.max_percent.min(100);
+        let max_width = tree
+            .presentation::<ViewGeometry>(id)
+            .and_then(|geometry| geometry.max_width)
+            .map(|px| px as f32)
+            .or_else(|| mikui_layout::flex::max_width_px(&node.resolved))
+            .map_or_else(|| format!("{cap}%"), |px| format!("min({cap}%, {px}px)"));
+        css.set_property("max-width", &max_width)?;
+        css.set_property("box-sizing", "border-box")?;
         css.set_property(
             "align-self",
             if fit.inline_end {
@@ -67,6 +103,7 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     if tree
         .presentation::<mikui_runtime::view_geometry::EdgeOverlay>(id)
         .is_some()
+        && tree.get(id).is_some_and(|node| node.children.len() == 2)
     {
         super::table_element_style(element)?.set_property("position", "relative")?;
     }

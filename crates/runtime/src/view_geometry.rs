@@ -21,6 +21,10 @@ pub struct ViewGeometry {
     pub clip: bool,
 }
 
+/// Place a row's children from logical end to start while preserving source order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReverseRow;
+
 /// Intrinsic cross-axis sizing in a column, capped by the available width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitContent {

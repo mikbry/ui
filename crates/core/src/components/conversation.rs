@@ -417,7 +417,13 @@ impl LowerToTree for Attachment {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
-        if self.in_message {
+        // Preserve the full-card trigger hit area, independent secondary actions,
+        // and transfer/size variants through the existing attachment projection.
+        if self.in_message
+            && self.trigger.is_none()
+            && self.state == AttachmentState::Done
+            && self.size == AttachmentSize::Default
+        {
             return self.lower_message(tree, parent, registry);
         }
         // Vertical attachments use a grid for the DOM preview and actions.
@@ -437,6 +443,24 @@ impl LowerToTree for Attachment {
             Slot::Attachment(self.state, self.size, self.orientation),
             &format!("{direction} {spacing} {}", self.class),
         );
+        if self.in_message {
+            content::fit_attachment(tree, root);
+        }
+        let result = self.lower_parts(tree, root, registry);
+        if result.is_err() {
+            tree.remove_node(root);
+        }
+        result.map(|()| root)
+    }
+}
+
+impl Attachment {
+    fn lower_parts(
+        &mut self,
+        tree: &mut AppTree,
+        root: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<(), ClassParseError> {
         if let Some(media) = self.media.take() {
             match media {
                 Media::Icon(mut icon) => {
@@ -455,26 +479,28 @@ impl LowerToTree for Attachment {
                 }
             }
         }
-        let body = view(tree, root, Slot::AttachmentContent, "flex flex-1 flex-col");
-        text(
-            tree,
-            body,
-            Slot::AttachmentTitle,
-            std::mem::take(&mut self.title),
-            if self.size == AttachmentSize::Default {
-                "font-medium text-sm"
-            } else {
-                "font-medium text-xs"
-            },
-        );
-        if let Some(description) = self.description.take() {
+        if !self.in_message || !self.title.is_empty() || self.description.is_some() {
+            let body = view(tree, root, Slot::AttachmentContent, "flex flex-1 flex-col");
             text(
                 tree,
                 body,
-                Slot::AttachmentDescription,
-                description,
-                "text-xs text-muted-foreground",
+                Slot::AttachmentTitle,
+                std::mem::take(&mut self.title),
+                if self.size == AttachmentSize::Default {
+                    "font-medium text-sm"
+                } else {
+                    "font-medium text-xs"
+                },
             );
+            if let Some(description) = self.description.take() {
+                text(
+                    tree,
+                    body,
+                    Slot::AttachmentDescription,
+                    description,
+                    "text-xs text-muted-foreground",
+                );
+            }
         }
         if let Some(trigger) = self.trigger.take() {
             control(tree, root, registry, Slot::AttachmentTrigger, trigger)?;
@@ -485,7 +511,7 @@ impl LowerToTree for Attachment {
                 control(tree, actions, registry, Slot::AttachmentAction, action)?;
             }
         }
-        Ok(root)
+        Ok(())
     }
 }
 

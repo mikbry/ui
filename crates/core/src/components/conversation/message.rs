@@ -1,6 +1,9 @@
 //! Shared message rows with typed avatar and footer slots.
 
-use mikui_runtime::view_geometry::{ElementAttributes, FitContent, ViewGeometry};
+use mikui_runtime::{
+    view_geometry::{ElementAttributes, FitContent, ReverseRow, ViewGeometry},
+    ResolvedStyle,
+};
 use mikui_style::message::{
     message, message_group, message_thread, MessageRecipe, MessageStackRecipe,
 };
@@ -53,12 +56,13 @@ impl MessageGroup {
         slot: &'static str,
     ) -> Lowered {
         let authored = StyleClass::from_str(&self.class).parse()?;
-        let root = tree.push_view(parent, format!("{} {}", recipe.class, self.class))?;
+        let width = default_width_class(&authored);
+        let root = tree.push_view(parent, format!("{} {width} {}", recipe.class, self.class))?;
         part(tree, root, slot);
         tree.set_presentation(
             root,
             ViewGeometry {
-                full_width: authored.width.is_none(),
+                full_width: !has_authored_width(&authored),
                 max_width: if authored.max_width.is_none() && !authored.max_w_4xl {
                     recipe.max_width
                 } else {
@@ -360,8 +364,12 @@ impl Message {
     ) -> Lowered {
         let recipe = message();
         let authored = StyleClass::from_str(&self.class).parse()?;
-        let root = tree.push_view(parent, format!("{} {}", recipe.row, self.class))?;
+        let width = default_width_class(&authored);
+        let root = tree.push_view(parent, format!("{} {width} {}", recipe.row, self.class))?;
         let end = self.align == MessageAlign::End;
+        if end {
+            tree.set_presentation(root, ReverseRow);
+        }
         tree.set_presentation(root, Passive);
         tree.set_presentation(
             root,
@@ -373,37 +381,24 @@ impl Message {
         tree.set_presentation(
             root,
             ViewGeometry {
-                full_width: authored.width.is_none(),
+                full_width: !has_authored_width(&authored),
                 gap: (authored.gap.is_none() && authored.space_x.is_none()).then_some(recipe.gap),
                 ..Default::default()
             },
         );
         let tree = &mut *self.retired.scope(tree);
         let result = (|| {
-            let mut portrait = self.avatar.take();
             let has_footer = self.footer.is_some();
-            if !end {
-                lower_avatar(
-                    tree,
-                    root,
-                    registry,
-                    &recipe,
-                    portrait.take(),
-                    has_footer,
-                    &self.avatar_class,
-                )?;
-            }
+            lower_avatar(
+                tree,
+                root,
+                registry,
+                &recipe,
+                self.avatar.take(),
+                has_footer,
+                &self.avatar_class,
+            )?;
             let style = StyleClass::from_str(&self.content_class).parse()?;
-            if end && style.width.is_some() {
-                spacer(
-                    tree,
-                    root,
-                    ViewGeometry {
-                        fill: true,
-                        ..Default::default()
-                    },
-                )?;
-            }
             let body =
                 tree.push_view(root, format!("{} {}", recipe.content, self.content_class))?;
             part(tree, body, "message-content");
@@ -456,15 +451,14 @@ impl Message {
                 tree.retire(footer);
                 result?;
             }
-            if end {
-                lower_avatar(
+            if end && style.width.is_some() {
+                spacer(
                     tree,
                     root,
-                    registry,
-                    &recipe,
-                    portrait,
-                    has_footer,
-                    &self.avatar_class,
+                    ViewGeometry {
+                        fill: true,
+                        ..Default::default()
+                    },
                 )?;
             }
             Ok(root)
@@ -494,6 +488,9 @@ impl LowerToTree for Message {
             Slot::Message(self.align),
             &format!("flex gap-2 {}", self.class),
         );
+        if self.align == MessageAlign::End {
+            tree.set_presentation(root, ReverseRow);
+        }
         if let Some(Portrait::Initials(avatar)) = self.avatar.take() {
             text(
                 tree,
@@ -527,26 +524,40 @@ impl LowerToTree for Message {
     }
 }
 
+fn has_authored_width(style: &ResolvedStyle) -> bool {
+    style.width.is_some()
+        || [style.sm.as_ref(), style.md.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|responsive| responsive.width.is_some())
+}
+
+fn default_width_class(style: &ResolvedStyle) -> &'static str {
+    // Let inline geometry leave breakpoint widths to the host stylesheet.
+    if style.width.is_none() && has_authored_width(style) {
+        "w-full"
+    } else {
+        ""
+    }
+}
+
 fn align_fitted_children_to_end(tree: &mut AppTree, body: NodeId) {
-    let fitted: Vec<_> = tree
-        .get(body)
-        .unwrap()
-        .children
-        .iter()
-        .copied()
-        .filter_map(|id| {
-            let fit = *tree.presentation::<FitContent>(id)?;
-            (!fit.inline_end).then_some((id, fit))
-        })
-        .collect();
-    for (id, fit) in fitted {
-        tree.set_presentation(
-            id,
-            FitContent {
-                inline_end: true,
-                ..fit
-            },
-        );
+    let mut pending = tree.get(body).unwrap().children.clone();
+    while let Some(id) = pending.pop() {
+        if let Some(node) = tree.get(id) {
+            if node.class.conversation() == Some(Slot::BubbleGroup) {
+                pending.extend(node.children.iter().copied());
+            }
+        }
+        if let Some(&fit) = tree.presentation::<FitContent>(id) {
+            tree.set_presentation(
+                id,
+                FitContent {
+                    inline_end: true,
+                    ..fit
+                },
+            );
+        }
     }
 }
 
@@ -697,7 +708,9 @@ mod tests {
     use mikui_layout::{compute_layout, LeafMeasure, Measured, Size};
     use mikui_runtime::{tree_access_semantics, AccessRole, Direction, NodeKind, ResolvedStyle};
 
-    use crate::components::{Attachment, Bubble, Image, Mikui, Text, TextureHandle, View};
+    use crate::components::{
+        Attachment, Bubble, BubbleGroup, Image, Mikui, Text, TextureHandle, View,
+    };
 
     use super::*;
 
@@ -826,6 +839,12 @@ mod tests {
                 let root = part_ids(tree, "message").next().unwrap();
                 let body = part_ids(tree, "message-content").next().unwrap();
                 let status = part_ids(tree, "message-status").next().unwrap();
+                let avatar_column = tree.get(avatar).unwrap().parent.unwrap();
+                assert_eq!(tree.get(root).unwrap().children, [avatar_column, body]);
+                assert_eq!(
+                    tree.presentation::<ReverseRow>(root).is_some(),
+                    align == MessageAlign::End
+                );
                 let header = part_ids(tree, "message-header").next().unwrap();
                 let header = layout.get(tree.get(header).unwrap().children[0]).unwrap();
                 let avatar = layout.get(avatar).unwrap();
@@ -920,6 +939,83 @@ mod tests {
         let second = layout.get(second).unwrap();
         assert_eq!(first.origin.x - footer_rect.origin.x, 4.);
         assert_eq!(second.origin.x - (first.origin.x + first.size.width), 12.);
+    }
+
+    #[test]
+    fn message_width_classes_keep_default_fill_below_their_breakpoints() {
+        let app = Mikui::new().child(
+            View::new().class("flex flex-col items-center").child(
+                MessageThread::new().class("sm:w-80 md:w-96").child(
+                    MessageGroup::new().inline().class("sm:w-72 md:w-80").child(
+                        Message::new()
+                            .inline()
+                            .class("sm:w-64 md:w-72")
+                            .child(Text::new("Message")),
+                    ),
+                ),
+            ),
+        );
+        let tree = app.tree();
+        let [thread, group, message] = ["message-thread", "message-group", "message"]
+            .map(|slot| part_ids(tree, slot).next().unwrap());
+        for id in [thread, group, message] {
+            assert!(!tree.presentation::<ViewGeometry>(id).unwrap().full_width);
+        }
+        for (viewport, widths) in [
+            (320., [320., 320., 320.]),
+            (700., [320., 288., 256.]),
+            (840., [384., 320., 288.]),
+        ] {
+            let layout = compute_layout(tree, Size::new(viewport, 320.), &FixtureMeasure);
+            let actual = [thread, group, message].map(|id| layout.get(id).unwrap().size.width);
+            assert_eq!(actual, widths);
+        }
+    }
+
+    #[test]
+    fn outgoing_message_aligns_nested_bubble_groups_without_realigning_custom_content() {
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let app = Mikui::new().child(
+                View::new().direction(direction).child(
+                    Message::new()
+                        .inline()
+                        .align(MessageAlign::End)
+                        .child(
+                            BubbleGroup::new()
+                                .child(Bubble::message("First"))
+                                .child(BubbleGroup::new().child(Bubble::message("Nested"))),
+                        )
+                        .child(View::new().child(Bubble::message("Unchanged"))),
+                ),
+            );
+            let tree = app.tree();
+            let [first, nested, unchanged]: [NodeId; 3] = part_ids(tree, "bubble")
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            let layout = compute_layout(tree, Size::new(320., 320.), &FixtureMeasure);
+            let body = layout
+                .get(part_ids(tree, "message-content").next().unwrap())
+                .unwrap();
+            for id in [first, nested] {
+                assert!(tree.presentation::<FitContent>(id).unwrap().inline_end);
+                let bubble = layout.get(id).unwrap();
+                if direction == Direction::Ltr {
+                    assert_eq!(
+                        bubble.origin.x + bubble.size.width,
+                        body.origin.x + body.size.width
+                    );
+                } else {
+                    assert_eq!(bubble.origin.x, body.origin.x);
+                }
+            }
+            assert!(
+                !tree
+                    .presentation::<FitContent>(unchanged)
+                    .unwrap()
+                    .inline_end
+            );
+        }
     }
 
     #[test]

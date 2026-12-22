@@ -85,7 +85,7 @@ Move the concrete recipes from `crates/style/src/{menubar,dropdown_menu}.rs` int
 
 Keep reaction group names in `crates/core/src/headless/message.rs`, status announcements in `headless/marker.rs` and action dispatch on ordinary buttons. The row, group, avatar, header, content and footer builders in `crates/core/src/components/conversation/message.rs` and the bubble and media composition in `conversation/content.rs` can move to Basic. Retain the old Conversation slots for existing callers during migration. The existing seven viewer modules above still contain 17 direct branded calls. Message adds none.
 
-The two recipe files `crates/style/src/{message,message_content}.rs` can move to Kit. Leave theme paint and paragraph metrics in Style. The generic `FitContent` and `EdgeOverlay` properties in `crates/runtime/src/view_geometry.rs` describe sizing and position. Both DOM and Layout use them, including the previous Bubble reaction path. Preserve the [six Message rows](viewer-message-rows.json), named actions, avatar slots and logical alignment in [Chrome](verify-message.mjs).
+The two recipe files `crates/style/src/{message,message_content}.rs` can move to Kit. Leave theme paint and paragraph metrics in Style. The generic `ReverseRow`, `FitContent` and `EdgeOverlay` properties in `crates/runtime/src/view_geometry.rs` describe sizing and position. Both DOM and Layout use them, including the previous Bubble reaction path. Preserve the [six Message rows](viewer-message-rows.json), named actions, avatar slots and logical alignment in [Chrome](verify-message.mjs).
 
 ## Stable comparison inputs
 

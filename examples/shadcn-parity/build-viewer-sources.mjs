@@ -449,6 +449,7 @@ export function collectSources() {
         rust['Message parts'] = excerpt('crates/core/src/components/conversation/message.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['Content parts'] = excerpt('crates/core/src/components/conversation/content.rs');
         rust['Conversation builders'] = excerpt('crates/core/src/components/conversation.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Row alignment'] = fn('crates/layout/src/flex.rs', 'layout_row_children');
         rust['Thread recipe'] = excerpt('crates/style/src/message.rs');
         rust['Content recipes'] = excerpt('crates/style/src/message_content.rs');
         rust['Column layout'] = fn('crates/layout/src/flex.rs', 'layout_column_children');

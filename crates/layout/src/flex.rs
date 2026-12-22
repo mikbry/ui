@@ -1117,7 +1117,7 @@ pub fn explicit_width_px(style: &ResolvedStyle) -> Option<f32> {
 /// The effective max-width clamp (#380): the smaller of the named
 /// `max-w-4xl` literal and the generic numeric `max-w-*` scale, when either
 /// (or both) are set on `style`. `None` when neither is present.
-fn max_width_px(style: &ResolvedStyle) -> Option<f32> {
+pub fn max_width_px(style: &ResolvedStyle) -> Option<f32> {
     let named = style.max_w_4xl.then_some(MAX_W_4XL_PX);
     let scale = style.max_width.map(|n| n as f32 * TAILWIND_UNIT_PX);
     match (named, scale) {
@@ -2213,12 +2213,8 @@ fn layout_container(
     // Width's own definite-size precedence (#380) mirrors height's below:
     // an explicit `w-*` wins outright over whatever `avail_width` merely
     // offers (e.g. a Column's stretch alignment handing every child its
-    // own full `inner_width`); `force_width` is the one exception — only
-    // `layout_row_children` sets it, for the same reason `force_height`
-    // exists on the column axis: by that point `avail_width` is not an
-    // ambient offer but the row's own flex algorithm's already-final
-    // decision for this child's main size, which must win over the
-    // child's own class instead of the other way around.
+    // own full `inner_width`). When `force_width` is set, the caller has
+    // already resolved the width using flex allocation or a sizing cap.
     let mut box_width = if force_width {
         avail_width.max(0.0)
     } else {
@@ -3415,23 +3411,27 @@ fn layout_column_children(
 
     // Basis pass: each child's cross-axis (width) slot per `align`, then its
     // natural (auto) height at that width.
-    let child_widths: Vec<f32> = plans
+    let child_widths: Vec<(f32, bool)> = plans
         .iter()
         .map(|p| {
             let child = tree.get(p.id).expect("visible child");
-            if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
+            let stretch = matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some())
                 || view_geometry::for_node(tree, p.id).full_width
-                || child
-                    .class
-                    .raw()
-                    .split_whitespace()
-                    .any(|token| token == "w-full")
-            {
-                return inner_width;
-            }
+                || class_has_token(child, "w-full");
             if let Some(fit) = tree.presentation::<mikui_runtime::view_geometry::FitContent>(p.id) {
                 let cap = inner_width * f32::from(fit.max_percent.min(100)) / 100.;
-                return natural_width(tree, measure, viewport_width, p.id).min(cap);
+                let resolved = child.resolved.at_viewport(viewport_width);
+                let preferred = explicit_width_px(&resolved).unwrap_or_else(|| {
+                    if stretch {
+                        inner_width
+                    } else {
+                        natural_width(tree, measure, viewport_width, p.id)
+                    }
+                });
+                return (preferred.min(cap), true);
+            }
+            if stretch {
+                return (inner_width, false);
             }
             let limit = match child.class.conversation() {
                 Some(Slot::Bubble(variant, _)) if variant != BubbleVariant::Ghost => {
@@ -3447,18 +3447,36 @@ fn layout_column_children(
                     | Slot::AttachmentTrigger,
                 ) => inner_width,
                 _ if align_mode == Align::Center => inner_width,
-                _ => return inner_width,
+                _ => return (inner_width, false),
             };
-            natural_width(tree, measure, viewport_width, p.id).min(limit)
+            (
+                natural_width(tree, measure, viewport_width, p.id).min(limit),
+                false,
+            )
         })
         .collect();
+    // FitContent resolves the final cross-axis width, including its cap.
+    // Preserve it when computing descendants and when heights change.
+    let layout_child = |id, (width, force_width), height: Option<f32>| {
+        layout_subtree_inner(
+            tree,
+            measure,
+            viewport_width,
+            id,
+            width,
+            height,
+            force_width,
+            height.is_some(),
+        )
+    };
     let mut computed: Vec<ComputedNode> = plans
         .iter()
         .zip(&child_widths)
-        .map(|(p, &w)| layout_subtree(tree, measure, viewport_width, p.id, w, None))
+        .map(|(p, &width)| layout_child(p.id, width, None))
         .collect();
 
-    if let ([body, decoration], Some(edge)) = (
+    if let ([_, _], [body, decoration], Some(edge)) = (
+        node.children.as_slice(),
         plans.as_slice(),
         tree.presentation::<mikui_runtime::view_geometry::EdgeOverlay>(node.id),
     ) {
@@ -3537,9 +3555,9 @@ fn layout_column_children(
         // parent merely offers" from "the parent's flex algorithm already
         // decided this exact size") would otherwise report — not just for
         // the child's own box, but for whatever budget that box in turn
-        // hands its own descendants (`layout_subtree_forced_height`,
-        // #341). A `ScrollArea.h-16` shrunk to 36px by the column above
-        // (because a sibling needed the rest of the viewport) must
+        // hands its own descendants (#341). A `ScrollArea.h-16` shrunk to
+        // 36px by the column above (because a sibling needed the rest of
+        // the viewport) must
         // actually resolve its own box, and any `flex-1` descendant
         // inside it, against 36px — re-deriving only the outer box's
         // `.size.height` left a `flex-1` child inside still sized against
@@ -3549,16 +3567,9 @@ fn layout_column_children(
         // its own natural height, so `heights[i]` never actually changes
         // for it), and ordinary growth with no explicit height already
         // has the child agree with `heights[i]` on its own.
-        for (i, (plan, &w)) in plans.iter().zip(&child_widths).enumerate() {
+        for (i, (plan, &width)) in plans.iter().zip(&child_widths).enumerate() {
             if (heights[i] - computed[i].size.height).abs() > f32::EPSILON {
-                computed[i] = layout_subtree_forced_height(
-                    tree,
-                    measure,
-                    viewport_width,
-                    plan.id,
-                    w,
-                    heights[i],
-                );
+                computed[i] = layout_child(plan.id, width, Some(heights[i]));
             }
         }
     }
@@ -3852,7 +3863,10 @@ fn layout_row_children(
                 Align::Stretch => 0.0,
                 Align::Center => (line_height - h) / 2.0,
             };
-            let x = if node.class.conversation() == Some(Slot::Message(MessageAlign::End)) {
+            let x = if tree
+                .presentation::<mikui_runtime::view_geometry::ReverseRow>(node.id)
+                .is_some()
+            {
                 (inner_width - cursor_x - w).max(0.0)
             } else {
                 cursor_x

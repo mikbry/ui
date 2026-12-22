@@ -8235,6 +8235,35 @@ mod tests {
     }
 
     #[test]
+    fn inline_file_title_opens_the_card_and_the_secondary_action_wins_on_its_own_bounds() {
+        use mikui_core::components::{Attachment, Button, Message};
+        use mikui_runtime::conversation::ConversationSlot as Slot;
+        let core = CoreMikui::new().child(
+            Message::new().inline().child(
+                Attachment::file("report.pdf")
+                    .on_open(|| {})
+                    .action(Button::new("Save").on_press(|| {})),
+            ),
+        );
+        let frame = walk_with_viewport(&core, Size::new(320., 160.));
+        let slot = |id| core.tree().get(id).unwrap().class.conversation();
+        for (target, expected) in [
+            (Slot::AttachmentTitle, Slot::AttachmentTrigger),
+            (Slot::AttachmentAction, Slot::AttachmentAction),
+        ] {
+            let at = frame
+                .layouts
+                .iter()
+                .find(|layout| slot(layout.node) == Some(target))
+                .unwrap()
+                .rect
+                .center();
+            let hit = pointer::hit_test(&frame.hit_tests, at).unwrap();
+            assert_eq!(slot(hit.node), Some(expected));
+        }
+    }
+
+    #[test]
     fn attachment_group_scrolls_and_clips_hits_in_both_directions() {
         use mikui_core::components::{Attachment, AttachmentGroup, View};
         use mikui_runtime::conversation::ConversationSlot as Slot;

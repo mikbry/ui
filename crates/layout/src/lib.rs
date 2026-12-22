@@ -123,6 +123,71 @@ mod tests {
     }
 
     #[test]
+    fn fit_content_caps_fixed_responsive_and_full_width_children() {
+        use mikui_runtime::view_geometry::FitContent;
+
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "flex flex-col w-40 h-24")
+            .unwrap();
+        let fixed = tree.push_view(column, "flex flex-col flex-1 w-48").unwrap();
+        let content = tree.push_view(fixed, "h-4").unwrap();
+        let full = tree.push_view(column, "w-full h-4").unwrap();
+        let responsive = tree.push_view(column, "w-16 sm:w-48 h-4").unwrap();
+        let max_width = tree.push_view(column, "w-48 max-w-20 h-4").unwrap();
+        for id in [fixed, full, responsive, max_width] {
+            tree.set_presentation(
+                id,
+                FitContent {
+                    max_percent: 75,
+                    inline_end: true,
+                },
+            );
+        }
+
+        for (viewport, responsive_width) in [(320., 64.), (640., 120.)] {
+            let layout = compute_layout(&tree, Size::new(viewport, 120.), &FakeMeasure::new());
+            assert_eq!(layout.get(fixed).unwrap().size, Size::new(120., 48.));
+            assert_eq!(layout.get(fixed).unwrap().origin.x, 40.);
+            assert_eq!(layout.get(content).unwrap().size.width, 120.);
+            assert_eq!(layout.get(full).unwrap().size.width, 120.);
+            assert_eq!(layout.get(responsive).unwrap().size.width, responsive_width);
+            assert_eq!(layout.get(max_width).unwrap().size.width, 80.);
+        }
+    }
+
+    #[test]
+    fn edge_overlay_keeps_three_actual_children_in_flow_with_a_hidden_middle() {
+        use mikui_runtime::view_geometry::EdgeOverlay;
+
+        let mut tree = AppTree::new();
+        let column = tree
+            .push_view(tree.root(), "flex flex-col gap-2 w-40")
+            .unwrap();
+        tree.set_presentation(
+            column,
+            EdgeOverlay {
+                inline_end: true,
+                block_start: true,
+                inset: 4.,
+                outside: 0.75,
+            },
+        );
+        tree.push_view(column, "h-10").unwrap();
+        let middle = tree.push_view(column, "hidden sm:block h-3").unwrap();
+        let last = tree.push_view(column, "w-4 h-4").unwrap();
+
+        let layout = compute_layout(&tree, Size::new(320., 120.), &FakeMeasure::new());
+        assert!(layout.get(middle).is_none());
+        assert_eq!(layout.get(last).unwrap().origin, Point::new(0., 48.));
+        assert_eq!(layout.get(column).unwrap().size.height, 64.);
+
+        let layout = compute_layout(&tree, Size::new(640., 120.), &FakeMeasure::new());
+        assert_eq!(layout.get(middle).unwrap().origin.y, 48.);
+        assert_eq!(layout.get(last).unwrap().origin, Point::new(0., 68.));
+    }
+
+    #[test]
     fn filling_views_split_remaining_space_by_weight_after_fixed_children() {
         use mikui_runtime::view_geometry::ViewGeometry;
         let mut tree = AppTree::new();
