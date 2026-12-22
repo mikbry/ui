@@ -45,6 +45,12 @@ async function verify(cdp, host, language) {
   const read = expression => evaluate(cdp, expression, {awaitPromise: true});
   const api = name => read(`import('./pkg-canvas/shadcn_parity.js').then(m=>JSON.parse(m.${name}()))`);
   assert.equal(await read('document.documentElement.dataset.component'), 'menubar', context);
+  if (host === 'fixed') {
+    // Limit this compatibility check to the isolated page created for the run.
+    await read(`for (const panel of document.querySelectorAll('dialog')) {
+      Object.defineProperty(panel, 'showPopover', {value: undefined});
+    }`);
+  }
 
   function state() {
     if (gpu) return api('debug_anchored_overlays');
@@ -118,7 +124,7 @@ async function verify(cdp, host, language) {
     until(snapshot => findItem(snapshot, name)?.checked === expected, `${name} checked = ${expected}`);
 
   async function assertMenuNames(expected) {
-    if (host !== 'dom') return;
+    if (host !== 'dom' && host !== 'fixed') return;
     const {nodes} = await cdp.send('Accessibility.getFullAXTree');
     const names = nodes.filter(node => !node.ignored && node.role?.value === 'menu')
       .map(node => node.name?.value ?? '');
@@ -367,15 +373,16 @@ async function verify(cdp, host, language) {
   nested = await depth(2);
   assert.deepEqual(names(nested, 1), locale.shared);
   assert.equal(nested.layers[1].x < nested.layers[0].x, backwards, context + ' logical submenu side');
-  await point({x: 3, y: 3});
+  await focusedItem(locale.shared[0], 1);
+  await key('Enter');
   await depth(0);
 }
 
 try {
   const selected = process.argv.slice(2);
-  for (const [host, path] of Object.entries(hosts)) {
+  for (const [host, path] of Object.entries({...hosts, fixed: hosts.dom})) {
     if (selected.length && !selected.includes(host)) continue;
-    for (const language of Object.keys(copy)) {
+    for (const language of host === 'fixed' ? ['ar'] : Object.keys(copy)) {
       const params = new URLSearchParams({component: 'menubar', lang: language, theme: language === 'he' ? 'dark' : 'light'});
       await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, language));
     }

@@ -134,6 +134,38 @@ mod tests {
     }
 
     #[test]
+    fn named_popup_exposes_its_actions_without_a_duplicate_trigger() {
+        use super::super::{KeyCode, KeyEvent, KeyModifiers};
+        use mikui_core::components::{MenuEntry, Menubar, MenubarPanel};
+        let called = Rc::new(Cell::new(false));
+        let flag = called.clone();
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(
+                Menubar::new("Commands").dropdown(MenubarPanel::new("File").entries([
+                    MenuEntry::new("Save"),
+                    MenuEntry::new("Print").on_select(move || flag.set(true)),
+                ])),
+            );
+        app.handle_resize((80, 24));
+        let trigger = app.selectables[0].id();
+        app.activate_selected();
+        let labels = app
+            .selectables
+            .iter()
+            .filter_map(|row| match row {
+                crate::components::Selectable::Button(button) => Some(button.label.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(labels, ["Save", "Print"]);
+        assert!(app.route_surface_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)));
+        app.activate_selected();
+        assert!(called.get());
+        assert_eq!(app.selectables[app.app.selected_index()].id(), trigger);
+    }
+
+    #[test]
     fn end_reveals_the_final_action_before_enter_activates_it() {
         use super::super::{KeyCode, KeyEvent, KeyModifiers};
         use mikui_core::components::{DropdownMenu, MenuEntry};

@@ -1563,7 +1563,12 @@ fn walk_children(
         let text_width = row_style.frame_columns.unwrap_or(stats.term_width);
         let opacity = row_style.opacity;
         match &node.kind {
-            NodeKind::View(_) if mikui_core::components::overlay::routed(tree, *child_id) => {
+            // A focusable popup may route keys before any row is active.
+            // Walk its descendants instead of converting its name to a button.
+            NodeKind::View(_)
+                if mikui_core::components::overlay::routed(tree, *child_id)
+                    && !mikui_core::components::overlay::is_panel(tree, *child_id) =>
+            {
                 let Some(attrs) =
                     tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(*child_id)
                 else {

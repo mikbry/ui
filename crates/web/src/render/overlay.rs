@@ -144,10 +144,11 @@ fn visible_anchor(element: &Element, frame: Bounds) -> Option<Bounds> {
     let mut right = rect.right().min(f64::from(frame.x + frame.width));
     let mut bottom = rect.bottom().min(f64::from(frame.y + frame.height));
     let mut current = element.clone();
-    // A native top-layer panel escapes its DOM ancestors' overflow, but
-    // its descendants are still clipped by any scrollports inside it.
+    // Account for scrollports inside the panel. A native top layer or
+    // viewport-fixed popup escapes overflow on its in-flow ancestors.
     while right > left
         && bottom > top
+        && !current.has_attribute("data-mikui-fixed-popup")
         && !current.matches(":popover-open").unwrap_or(false)
         && !current.matches(":modal").unwrap_or(false)
     {
