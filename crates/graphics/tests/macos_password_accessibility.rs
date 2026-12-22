@@ -13,6 +13,10 @@ mod appkit {
 
     type Id = *mut c_void;
     type Sel = *const c_void;
+    #[cfg(target_arch = "aarch64")]
+    type Bool = bool;
+    #[cfg(target_arch = "x86_64")]
+    type Bool = i8;
 
     #[link(name = "objc")]
     extern "C" {
@@ -22,7 +26,7 @@ mod appkit {
         fn object_setClass(object: Id, class: Id) -> Id;
         fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra_bytes: usize) -> Id;
         fn objc_registerClassPair(class: Id);
-        fn class_addMethod(class: Id, name: Sel, imp: *const c_void, types: *const c_char) -> i8;
+        fn class_addMethod(class: Id, name: Sel, imp: *const c_void, types: *const c_char) -> Bool;
         fn dlsym(handle: Id, symbol: *const c_char) -> Id;
     }
 
@@ -33,10 +37,10 @@ mod appkit {
     }
 
     unsafe fn responds(object: Id, selector: &CStr) -> bool {
-        let send: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
+        let send: unsafe extern "C" fn(Id, Sel, Sel) -> Bool =
             std::mem::transmute(objc_msgSend as *const ());
         let name = |selector: &CStr| sel_registerName(selector.as_ptr());
-        send(object, name(c"respondsToSelector:"), name(selector)) != 0
+        send(object, name(c"respondsToSelector:"), name(selector)) != Bool::from(false)
     }
 
     /// A string as it is, any other object by its description.
@@ -188,10 +192,13 @@ mod appkit {
         let states = publish(TextFieldKind::Password, &edits);
         for ((text, ..), (element, posted)) in edits.iter().zip(&states) {
             for answer in posted.iter().map(|(_, text)| text).chain([element]) {
-                assert!(
-                    text.is_empty() || !answer.iter().flatten().any(|part| part.contains(text)),
-                    "the typed text {text:?} is in {answer:?}"
-                );
+                // Also the texts of the other states: clearing must leave none.
+                for (typed, ..) in edits.iter().filter(|(typed, ..)| !typed.is_empty()) {
+                    assert!(
+                        !answer.iter().flatten().any(|part| part.contains(typed)),
+                        "at {text:?}, the typed text {typed:?} is in {answer:?}"
+                    );
+                }
             }
             let value = |answer: &Vec<Option<String>>| answer[3].clone().unwrap_or_default();
             let bullets = "•".repeat(text.chars().count());
