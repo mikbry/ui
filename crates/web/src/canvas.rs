@@ -1320,31 +1320,16 @@ impl CanvasApp {
         let _ = self
             .canvas
             .set_attribute("data-content-height", &natural_height.to_string());
-        // #374 review follow-up: `natural_height` has no ceiling of its
-        // own, but a GPU surface does — `wgpu::Limits::
-        // max_texture_dimension_2d` (commonly 8192 physical px, ~4096 CSS
-        // px at `devicePixelRatio: 2`; a realistic 300-text-row page
-        // comfortably exceeds that). `growth_target` (shared with
-        // `mikui-graphics`'s own, actually-CI-executed test suite — see its
-        // own doc comment) is what keeps the DOM's own CSS box height and
-        // the GPU surface's physical height in lockstep at the same
-        // density, grow-only (never writes a smaller height — the
-        // caller's own CSS, e.g. `examples/shadcn-parity/webgpu.html`'s
-        // `#mikui-canvas` rule, keeps a definite `height` floor for when
-        // content fits inside the viewport already, and an inline style
-        // this writes always wins over that stylesheet rule regardless):
-        // content past the device's own limit is clipped (never drawn,
-        // but never a `configure` panic either) rather than reachable —
-        // the real fix once content regularly gets this long is the
-        // culling/pagination work flagged above, not a taller clamp.
-        // `resize_from_current_layout`'s `ResizeObserver` (already
-        // observing this same canvas element) picks a write back up and
-        // reconfigures the GPU surface to match on its own, so there's
-        // nothing further this method needs to do once the style is set.
+        // A higher display density must not hide rows that fit at 1x.
+        // Bound CSS growth at one backing pixel per CSS pixel (or the
+        // actual density when zoomed out). ResizeObserver then calls
+        // resize with the real DPR. clamped_physical_size preserves as
+        // much resolution as the adapter supports, uniformly on both axes.
+        // Documents beyond this bound still need viewport culling.
         if let Some(target_height) = growth_target(
             natural_height,
             self.logical_size.1,
-            self.device_pixel_ratio,
+            self.device_pixel_ratio.min(1.0),
             self.device.limits().max_texture_dimension_2d,
         ) {
             let _ = self

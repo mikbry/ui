@@ -483,13 +483,20 @@ impl LowerToTree for MessageScroller {
                 inline_end: false,
                 block_start: false,
                 inset: 0.,
-                outside: recipe::button_offset(self.footer.map(|footer| match footer {
-                    Footer::Status(_) => recipe::STATUS_HEIGHT,
-                    Footer::PositionTabs(_) => recipe::TAB_HEIGHT,
-                    Footer::History(_) | Footer::Sequence(_) => recipe::HISTORY_CONTROLS_HEIGHT,
-                    Footer::Anchoring => recipe::TURN_CONTROL_HEIGHT,
-                    Footer::Chat => recipe::CHAT_HEIGHT,
-                })),
+                outside: match self.footer {
+                    Some(Footer::Chat) => recipe::chat_button_offset(),
+                    Some(Footer::Status(_)) => recipe::button_offset(Some(recipe::STATUS_HEIGHT)),
+                    Some(Footer::PositionTabs(_)) => {
+                        recipe::button_offset(Some(recipe::TAB_HEIGHT))
+                    }
+                    Some(Footer::History(_) | Footer::Sequence(_)) => {
+                        recipe::button_offset(Some(recipe::HISTORY_CONTROLS_HEIGHT))
+                    }
+                    Some(Footer::Anchoring) => {
+                        recipe::button_offset(Some(recipe::TURN_CONTROL_HEIGHT))
+                    }
+                    None => recipe::button_offset(None),
+                },
             },
         );
         let card = tree.push_view(host, recipe::COLUMN)?;

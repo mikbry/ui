@@ -89,6 +89,15 @@ pub const HISTORY_CONTROLS_HEIGHT: u32 = 56;
 /// Place the floating control one spacing unit above the content edge.
 pub fn button_offset(footer_content_height: Option<u32>) -> f32 {
     let bottom = footer_content_height.map_or(PADDING, |height| 2 * PADDING + RULE_HEIGHT + height);
+    floating_button_offset(bottom)
+}
+
+/// The composer sits flush against the viewport without a divider or top inset.
+pub fn chat_button_offset() -> f32 {
+    floating_button_offset(PADDING + CHAT_HEIGHT)
+}
+
+fn floating_button_offset(bottom: u32) -> f32 {
     -((HINT_GAP + bottom) as f32) / 28.
 }
 pub const STATUS_HEIGHT: u32 = 20;

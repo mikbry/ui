@@ -119,7 +119,6 @@ function domState(row, reference) {
 
 function gpuState(row) {
   const {top, end} = rows.get(row);
-  const itemPrefix = {demo: 'msg-', anchoring: 'anchor-', 'group-chat': 'group-', streaming: 'msg-', 'opening-position': 'open-'}[row];
   return `import('./pkg-canvas/shadcn_parity.js').then(m => {
     const origin = document.querySelector('canvas').getBoundingClientRect();
     const hostRect = r => ({...r, x: r.x + origin.x, y: r.y + origin.y});
@@ -127,27 +126,21 @@ function gpuState(row) {
       && r.y+r.height/2 >= outer.y && r.y+r.height/2 <= outer.y+outer.height;
     const inRow = part => part.y >= ${top} && part.y < ${end};
     const controls = JSON.parse(m.debug_example_controls());
-    const rowControls = controls.filter(inRow);
+    const rowControls = controls.filter(part => part.example === ${JSON.stringify(row)});
     const elements = JSON.parse(m.debug_example_elements()).filter(inRow);
     const viewport = rowControls.find(part => part.slot === 'message-scroller-viewport');
-    const log = viewport && controls.find(part => part.slot === 'message-scroller-content' && part.role === 'log' && part.busy != null
-      && part.y <= viewport.y + 2 && part.y + part.height >= viewport.y);
+    const log = viewport && rowControls.find(part => part.slot === 'message-scroller-content' && part.role === 'log');
     const prompt = rowControls.find(part => part.slot === 'message-scroller-prompt');
     const end = rowControls.find(part => part.slot === 'message-scroller-button');
     const status = rowControls.find(part => part.slot === 'message-scroller-status');
     const trigger = rowControls.find(part => ['Jump to...', 'Open transcript outline'].includes(part.label));
-    const prefix = ${JSON.stringify(itemPrefix ?? '')};
-    const ownsItem = id => ${JSON.stringify(row)} === 'load-history'
-      ? ${JSON.stringify(historyIds)}.includes(id) : prefix && id?.startsWith(prefix);
-    const hasNamedItems = prefix || ${JSON.stringify(row)} === 'load-history';
-    const items = controls.filter(part => part.slot === 'message-scroller-item'
-      && (hasNamedItems ? ownsItem(part.id) : inRow(part)));
+    const items = rowControls.filter(part => part.slot === 'message-scroller-item');
     const layers = JSON.parse(m.debug_anchored_overlays());
     const choices = layers.controls.filter(part => part.layer != null && part.role === 'menuitem')
       .sort((a,b) => a.y-b.y)
       .map(part => hostRect({...part, label: part.name, x: part.x-part.width/2, y: part.y-part.height/2}));
     const outline = ${JSON.stringify(row)} === 'visibility' && !choices.length
-      ? controls.filter(part => part.kind === 'button' && layers.layers.some(layer => fits(layer,part)))
+      ? rowControls.filter(part => part.kind === 'button' && layers.layers.some(layer => fits(layer,part)))
         .sort((a,b) => a.y-b.y).map(hostRect)
       : [];
     const buttons = rowControls.filter(part => part.kind === 'button' || part.role === 'button').map(hostRect);
@@ -160,7 +153,7 @@ function gpuState(row) {
       empty: empty && hostRect(empty), buttons,
       current: items.find(item => item.current === true || item.current === 'true')?.id,
       items: items.map(part => {
-        const marker = controls.find(other => other.slot === 'marker' && fits(part,other));
+        const marker = rowControls.find(other => other.slot === 'marker' && fits(part,other));
         const markerText = marker && elements.find(other => other.kind === 'text' && fits(marker,other))?.text;
         return {...hostRect(part), marker: marker?.variant, markerText};
       }), choices, outline,
@@ -236,18 +229,90 @@ async function verify(cdp, host, dir) {
     assert.fail(`${host} ${dir} cannot reach ${label} with Tab`);
   }
 
+  const resetChat = (row, s) => control(s, row === 'streaming' ? 'Reset stream' : 'Reset conversation');
+  const send = s => control(s, 'Send');
+  const busy = s => active(s.log?.busy);
+  const emptyChat = (row, s) => s.empty?.height > 0 && !s.viewport && !s.log && !s.laidOutIds.length
+    && (!s.viewportBounds || s.viewportBounds.height === 0) && send(s)?.disabled === false
+    && resetChat(row, s)?.disabled === (row === 'streaming')
+    && normalize(s.text).includes(row === 'streaming' ? 'Ready to Stream' : 'Morning, shadcn!');
+  const replyId = exchange => host === 'reference' ? `msg-${exchange * 2}` : `msg-${exchange * 2 - 1}-reply`;
+  const reply = (s, exchange) => item(s, replyId(exchange));
+  const length = (s, exchange) => reply(s, exchange)?.textLength ?? 0;
+
+  async function observeCanvasStream(row, exchange, onWheel) {
+    await read(`import('./pkg-canvas/shadcn_parity.js').then(m => {
+      const parts = () => JSON.parse(m.debug_example_controls()).filter(part => part.example === ${JSON.stringify(row)});
+      const sample = (event, controls) => ({
+        trusted: event.isTrusted,
+        busy: controls.some(part => part.role === 'log' && part.busy === 'true'),
+        length: controls.find(part => part.id === ${JSON.stringify(replyId(exchange))})?.textLength ?? 0,
+      });
+      window.messageScrollerWheel = window.messageScrollerResume = null;
+      window.addEventListener('wheel', event => {
+        window.messageScrollerWheel = sample(event, parts());
+        const notify = ${JSON.stringify(onWheel ?? '')};
+        if (notify) window[notify]('');
+      }, {capture:true, once:true});
+      function resume(event) {
+        const controls = parts();
+        const end = controls.find(part => part.slot === 'message-scroller-button' && part.active === 'true');
+        if (!end || event.target.localName !== 'canvas') return;
+        const {x,y} = event.target.getBoundingClientRect();
+        const localX = event.clientX - x;
+        const localY = event.clientY - y;
+        if (localX < end.x || localX > end.x + end.width || localY < end.y || localY > end.y + end.height) return;
+        const viewport = controls.find(part => part.slot === 'message-scroller-viewport');
+        const log = controls.find(part => part.role === 'log');
+        window.messageScrollerResume = {...sample(event, controls), offset: viewport.offset,
+          edge: Math.max(0, viewport.offset + log.y + log.height - viewport.y - viewport.height)};
+        window.removeEventListener('pointerup', resume, true);
+      }
+      window.addEventListener('pointerup', resume, true);
+    })`);
+  }
+
+  async function wheelUp(viewport) {
+    await mouse('mouseWheel', viewport.x + viewport.width / 2, viewport.y + viewport.height / 2,
+      {deltaX: 0, deltaY: -viewport.height * 5});
+  }
+
+  async function catchUpCanvasStream(row, recent, end) {
+    const binding = 'catchUpMessageStream';
+    await cdp.send('Runtime.addBinding', {name: binding});
+    let unsubscribe;
+    try {
+      // Queue trusted pointer input when Chrome delivers the wheel, before waiting for its redraw to return.
+      const pressed = new Promise((resolve, reject) => {
+        unsubscribe = cdp.on('Runtime.bindingCalled', event => {
+          if (event.name !== binding) return;
+          const x = end.x + end.width / 2;
+          const y = end.y + end.height / 2;
+          Promise.all(['mousePressed', 'mouseReleased'].map(type => mouse(type, x, y, {button: 'left', clickCount: 1})))
+            .then(() => resolve(true), reject);
+        });
+      });
+      await observeCanvasStream(row, 3, binding);
+      await input(send(recent), 'press');
+      const [, dispatched] = await Promise.all([
+        wheelUp(recent.viewport), Promise.race([pressed, delay(8_000, false, {ref:false})]),
+      ]);
+      assert.ok(dispatched, `${host} dispatches the catch-up press`);
+      const wheel = await read('window.messageScrollerWheel');
+      assert.ok(wheel?.trusted && wheel.busy, `${host} opts out during the next stream: ${JSON.stringify(wheel)}`);
+      const resumed = await read('window.messageScrollerResume');
+      assert.ok(resumed?.trusted && resumed.busy && resumed.offset < 2,
+        `${host} activates Scroll to end during the next stream from the older messages: ${JSON.stringify(resumed)}`);
+      return resumed;
+    } finally {
+      unsubscribe?.();
+      await cdp.send('Runtime.removeBinding', {name: binding});
+    }
+  }
+
   async function verifyScriptedChat(row, width) {
     const streaming = row === 'streaming';
-    const resetLabel = streaming ? 'Reset stream' : 'Reset conversation';
-    const emptyTitle = streaming ? 'Ready to Stream' : 'Morning, shadcn!';
-    const reset = s => control(s, resetLabel);
-    const send = s => control(s, 'Send');
-    const busy = s => active(s.log?.busy);
-    const empty = s => s.empty?.height > 0 && !s.viewport && !s.log && !s.laidOutIds.length
-      && (!s.viewportBounds || s.viewportBounds.height === 0) && send(s)?.disabled === false
-      && reset(s)?.disabled === streaming && normalize(s.text).includes(emptyTitle);
-    const reply = (s, exchange) => item(s, host === 'reference' ? `msg-${exchange * 2}` : `msg-${exchange * 2 - 1}-reply`);
-    const length = (s, exchange) => reply(s, exchange)?.textLength ?? 0;
+    const empty = s => emptyChat(row, s);
     const initial = await until(row, empty, 'shows the empty chat and an enabled Send');
     assert.ok(normalize(initial.prompt || initial.text).includes("I'm building a chat for our app"),
       `${host} ${row} displays the first queued prompt`);
@@ -271,14 +336,14 @@ async function verify(cdp, host, dir) {
     } else {
       await input(send(closed));
     }
-    const pending = await until(row, s => busy(s) && item(s, 'msg-1') && send(s)?.disabled && reset(s)?.disabled,
+    const pending = await until(row, s => busy(s) && item(s, 'msg-1') && send(s)?.disabled && resetChat(row, s)?.disabled,
       'sets the log busy and disables Send and Reset during streaming');
     assert.equal(pending.log.relevant, 'additions', `${host} ${row} announces newly added log content`);
     const partial = await until(row, s => busy(s) && length(s, 1) > 0 && length(s, 1) < 400,
       'shows a partial assistant reply', 100);
     await until(row, s => length(s, 1) > length(partial, 1) + 10, 'grows the reply in place', 100);
     const completed = await until(row, s => s.log?.busy === 'false' && length(s, 1) > 420
-      && send(s)?.disabled === false && reset(s)?.disabled === false,
+      && send(s)?.disabled === false && resetChat(row, s)?.disabled === false,
       'completes the reply and clears the busy state', 120);
     assert.ok(normalize(completed.prompt || completed.text).includes('Okay, but when someone sends a new message'),
       `${host} ${row} advances the queued prompt`);
@@ -292,25 +357,34 @@ async function verify(cdp, host, dir) {
       await until(row, s => liveEdge(s, 1), 'follows the completed first reply to the live edge');
       if (host === 'gpu') {
         // A canvas redraw and its CDP response can outlive the stream.
-        // Observe the actual trusted wheel event before the canvas handles it.
-        await read(`import('./pkg-canvas/shadcn_parity.js').then(m => {
-          window.messageScrollerWheel = null;
-          window.addEventListener('wheel', event => {
-            const parts = JSON.parse(m.debug_example_controls());
-            window.messageScrollerWheel = {
+        await observeCanvasStream(row, 2);
+      } else {
+        const rowSelector = '[data-example="' + row + '"],.sample-id-' + row;
+        const replySelector = '[data-message-id="' + replyId(2) + '"]';
+        await read(`(() => {
+          const root = document.querySelector(${JSON.stringify(rowSelector)});
+          const viewport = root.querySelector('[data-slot=message-scroller-viewport]');
+          window.messageScrollerResume = null;
+          function resume(event) {
+            if (!event.target.closest('[data-slot=message-scroller-button]')) return;
+            const log = viewport.querySelector('[role=log]');
+            const reply = log.querySelector(${JSON.stringify(replySelector)});
+            window.messageScrollerResume = {
               trusted: event.isTrusted,
-              busy: parts.some(part => part.role === 'log' && part.busy === 'true'),
-              length: parts.find(part => part.id === 'msg-3-reply')?.textLength ?? 0,
+              busy: log.getAttribute('aria-busy') === 'true',
+              length: reply?.textContent.trim().length ?? 0,
+              edge: viewport.scrollHeight - viewport.clientHeight,
             };
-          }, {capture:true, once:true});
-        })`);
+            root.removeEventListener('pointerup', resume, true);
+          }
+          root.addEventListener('pointerup', resume, true);
+        })()`);
       }
       await input(send(await state(row)));
       const started = await until(row, s => busy(s) && item(s, 'msg-3') && s.viewport.offset > 35
         && (host === 'gpu' || (length(s, 2) > 25 && length(s, 2) < 280)),
         'starts the second response beside earlier messages', 100);
-      const {x, y, width: scrollWidth, height: scrollHeight} = started.viewport;
-      await mouse('mouseWheel', x + scrollWidth / 2, y + scrollHeight / 2, {deltaX: 0, deltaY: -scrollHeight * 5});
+      await wheelUp(started.viewport);
       const observed = host === 'gpu' ? await read('window.messageScrollerWheel') : null;
       if (host === 'gpu') {
         assert.ok(observed?.trusted && observed.busy, `${host} receives the opt-out wheel while streaming: ${JSON.stringify(observed)}`);
@@ -321,16 +395,50 @@ async function verify(cdp, host, dir) {
       const reviewing = await until(row, s => length(s, 2) > beforeGrowth + 10
         && Math.abs(s.viewport.offset - paused.viewport.offset) < 2 && active(s.end?.active),
         'holds the reading offset while the unseen reply grows', 100);
-      await input(reviewing.end);
+      if (host !== 'reference') {
+        const bottomGap = reviewing.viewport.y + reviewing.viewport.height - reviewing.end.y - reviewing.end.height;
+        assert.ok(Math.abs(bottomGap - 16) <= 1, `${host} Scroll to end bottom gap: ${bottomGap}px`);
+      }
+      await input(reviewing.end, 'press');
+      const resumed = await read('window.messageScrollerResume');
       await until(row, s => liveEdge(s, 2) && s.viewport.offset > paused.viewport.offset + 15,
         'resumes following through Scroll to end', 100);
-      await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && liveEdge(s, 2),
+      const completed = await until(row, s => s.log?.busy === 'false' && length(s, 2) > 330 && liveEdge(s, 2),
         'follows the rest of the second reply to the live edge', 120);
+      const following = host === 'gpu' ? await catchUpCanvasStream(row, completed, reviewing.end) : resumed;
+      const exchange = host === 'gpu' ? 3 : 2;
+      assert.ok(following?.trusted && following.busy, `${host} activates Scroll to end while the reply is busy: ${JSON.stringify(following)}`);
+      await until(row, s => s.log?.busy === 'false'
+        && length(s, exchange) > Math.max(exchange === 3 ? 470 : 330, following.length + 10)
+        && s.viewport.offset > following.edge + 8 && liveEdge(s, exchange),
+        'follows text and viewport growth after the catch-up click through completion', 120);
     }
 
-    await input(reset(await state(row)));
-    await until(row, s => empty(s) && normalize(s.prompt || s.text).includes("I'm building a chat for our app"),
-      'reset removes the log and restores the first prompt');
+  }
+
+  async function verifyScriptedChats(width) {
+    if (host === 'gpu') {
+      // Keep CSS viewport geometry while reducing WebGPU pixel fill during the streams.
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: height + 32, deviceScaleFactor: 0.5, mobile: false});
+      await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+    }
+    await verifyScriptedChat('demo', width);
+    const preview = await state('demo');
+    await verifyScriptedChat('streaming', width);
+    const stillPreview = await state('demo');
+    assert.ok(stillPreview.log?.busy === 'false' && length(stillPreview, 1) === length(preview, 1)
+      && !item(stillPreview, 'msg-3'), `${host} Streaming leaves the populated Preview transcript alone`);
+
+    for (const row of ['demo', 'streaming']) {
+      await input(resetChat(row, await state(row)));
+      await until(row, s => emptyChat(row, s) && normalize(s.prompt || s.text).includes("I'm building a chat for our app"),
+        'reset removes the log and restores the first prompt');
+      if (row === 'demo') {
+        const streaming = await state('streaming');
+        assert.ok(streaming.log?.busy === 'false' && length(streaming, 2) > 330,
+          `${host} Preview reset leaves the populated Streaming transcript alone`);
+      }
+    }
   }
 
   async function verifyAnchoring(width) {
@@ -733,8 +841,7 @@ async function verify(cdp, host, dir) {
   await verifyHistory(840);
   await verifyAnchoring(840);
   await verifyGroupChat(840);
-  await verifyScriptedChat('demo', 840);
-  await verifyScriptedChat('streaming', 840);
+  await verifyScriptedChats(840);
 
   await size(320);
   if (host !== 'reference') {
@@ -777,8 +884,45 @@ async function verify(cdp, host, dir) {
   await verifyHistory(320);
   await verifyAnchoring(320);
   await verifyGroupChat(320);
-  await verifyScriptedChat('demo', 320);
-  await verifyScriptedChat('streaming', 320);
+  await verifyScriptedChats(320);
+}
+
+async function verifyTallCanvas(cdp) {
+  // Start with a short viewport. A full-document viewport masks growth bugs
+  // because the canvas already occupies the whole page before its first draw.
+  const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+  const limit = await read('navigator.gpu.requestAdapter().then(a => a.limits.maxTextureDimension2D)');
+  const deviceScaleFactor = Math.ceil(limit / height) + 0.25;
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width:320, height:780, deviceScaleFactor, mobile:false});
+  await cdp.send('Page.navigate', {url:`http://127.0.0.1:${port}/webgpu.html?component=message-scroller&dir=rtl#density`});
+  let ready = false;
+  for (let i = 0; i < 200 && !ready; i++) {
+    await delay(100);
+    ready = await read("location.hash === '#density' && document.documentElement.dataset.smoke === 'pass'").catch(() => false);
+  }
+  assert.ok(ready, 'standalone high-density canvas loaded');
+  const metrics = await read(`(async () => {
+    const canvas = document.querySelector('canvas');
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    await frame();
+    window.scrollTo(0,document.documentElement.scrollHeight);
+    await frame();
+    return {css:canvas.clientHeight, physical:canvas.height, density:devicePixelRatio};
+  })()`);
+  assert.ok(metrics.css >= height && metrics.physical <= limit && height * metrics.density > limit,
+    `full document fits the physical texture limit ${limit}: ${JSON.stringify(metrics)}`);
+  const current = () => read(gpuState('scrollable'));
+  const {viewport} = await current();
+  const x = viewport.x + viewport.width/2, y = viewport.y + viewport.height/2;
+  assert.ok(x > 0 && x < 320 && y > 0 && y < 780, 'final transcript is reachable');
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x, y});
+  await cdp.send('Input.dispatchMouseEvent', {type:'mouseWheel', x, y, deltaX:0, deltaY:160});
+  for (let i = 0; i < 60; i++) {
+    if ((await current()).viewport.offset > viewport.offset + 20) return;
+    await delay(50);
+  }
+  assert.fail('wheel reaches the final transcript at high pixel density');
 }
 
 try {
@@ -788,7 +932,10 @@ try {
     if (process.env.VIEWER_HOST && host !== process.env.VIEWER_HOST) continue;
     for (const dir of ['ltr', 'rtl']) {
       const params = new URLSearchParams({component: 'message-scroller', dir, theme: dir === 'rtl' ? 'dark' : 'light'});
-      await withPage(`http://127.0.0.1:${port}/${path}?${params}`, cdp => verify(cdp, host, dir));
+      await withPage(`http://127.0.0.1:${port}/${path}?${params}`, async cdp => {
+        await verify(cdp, host, dir);
+        if (host === 'gpu' && dir === 'rtl') await verifyTallCanvas(cdp);
+      });
     }
     console.log('Verified Message Scroller', host);
   }

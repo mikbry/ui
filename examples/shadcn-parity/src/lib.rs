@@ -1762,6 +1762,14 @@ mod canvas_demo {
                             data["title"] = json!(value);
                         }
                     }
+                    let mut parent=node.parent;
+                    while let Some(ancestor)=parent.and_then(|id|tree.get(id)){
+                        if let Some(example)=ancestor.class.raw().split_whitespace().find_map(|s|s.strip_prefix("sample-id-")){
+                            data["example"]=json!(example);
+                            break;
+                        }
+                        parent=ancestor.parent;
+                    }
                     data["kind"]=json!(kind);
                     data["x"]=json!(r.origin.x);
                     data["y"]=json!(r.origin.y);
