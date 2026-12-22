@@ -259,7 +259,7 @@ impl Focusable for Combobox {
 }
 
 impl KeyboardInteractable for Combobox {
-    /// `ArrowUp`/`ArrowDown` navigate, `Enter` confirms, `Backspace`
+    /// `ArrowUp`/`ArrowDown` navigate, `Enter` confirms while open, `Backspace`
     /// trims the query by one character, and any other single, non-control
     /// character is appended to it — the same typed-character convention
     /// [`super::text_edit::TextEditState::handle_key_down`] already uses,
@@ -268,6 +268,7 @@ impl KeyboardInteractable for Combobox {
         match key {
             "ArrowUp" => self.move_up(),
             "ArrowDown" => self.move_down(),
+            "Enter" if !self.is_open() => {}
             "Enter" => self.confirm(),
             "Backspace" => {
                 let mut query = self.query.clone();
