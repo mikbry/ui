@@ -11,8 +11,13 @@ publish = false
 default = ["slug"]
 slug = ["mikui-graphics/slug"]
 # `--screenshot <component> <out.png>`: one offscreen 1280x720 capture of the
-# preview (#1197). Needs a real GPU adapter at run time, so not a default.
-screenshot = ["mikui-graphics/offscreen", "dep:png", "dep:wgpu"]
+# preview (#1197). `--measure <out.json>`: the performance baseline (#1213). Needs a real GPU adapter at run time, so not a default.
+screenshot = [
+    "mikui-graphics/offscreen",
+    "dep:png",
+    "dep:serde_json",
+    "dep:wgpu",
+]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mikui-core = { path = "../../crates/core" }
@@ -22,6 +27,7 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 showcase-common = { path = "../showcase-common", default-features = false }
 winit = { workspace = true }
 png = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
