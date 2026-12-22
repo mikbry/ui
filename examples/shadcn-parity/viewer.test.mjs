@@ -790,9 +790,14 @@ test('Slider shows the shared model and hosts', () => {
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples['slider/' + id];
-    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/slider.rs');
+    const range = id === 'range' || id === 'controlled';
+    // The primary sections follow the component that the row mounts.
+    assert.equal(sources[rust.Component].path, `crates/core/src/components/slider${range ? '/range' : ''}.rs`);
+    assert.equal(sources[rust['Headless behavior']].path, `crates/core/src/headless/${range ? 'range_' : ''}slider.rs`);
+    assert.match(sources[rust.Component].code, range ? /pub struct RangeSlider\b/ : /pub struct Slider\b/);
+    assert.match(sources[rust['Headless behavior']].code, range ? /struct RangeSlider\b/ : /struct Slider\b/);
     if (id === 'range' || id === 'controlled') {
-      assert.match(sources[rust['Range component']].code, /impl LowerToTree for RangeSlider/);
+      assert.match(sources[rust.Component].code, /impl LowerToTree for RangeSlider/);
       assert.equal(rust['DOM host'], undefined);
       assert.match(sources[rust['DOM input']].code, /fn wire\(/);
       assert.match(sources[rust['DOM drag']].code, /fn wire_drag/);
@@ -823,14 +828,46 @@ test('Spinner shows the shared component and both hosts', () => {
   const {sources, examples} = collectSources();
   for (const {id} of rows) {
     const {rust, ref} = examples['spinner/' + id];
-    assert.equal(sources[rust.Component].path, 'crates/core/src/components/spinner.rs');
-    assert.match(sources[rust['DOM host']].code, /fn render_spinner/);
-    assert.match(sources[rust['WebGPU renderer']].code, /impl WgpuRenderable for SpinnerRenderer[\s\S]*fn arc\(/);
+    const adorned = id === 'button' || id === 'badge';
+    assert.equal(sources[rust.Component].path, `crates/core/src/components/${adorned ? id : 'spinner'}.rs`);
+    assert.match(sources[rust['DOM host']].code, adorned ? /^fn add_button_adornment\(/ : /^fn render_spinner\(/);
+    assert.match(sources[rust['DOM host']].code, /spinner_element\(/);
+    assert.match(sources[rust['DOM spinner']].code, /^fn spinner_element\([\s\S]*"mikui-spinner /);
+    if (id === 'badge') assert.match(sources[rust['DOM Badge']].code, /^fn render_badge\([\s\S]*add_button_adornment\(/);
+    const renderer = sources[rust['WebGPU renderer']];
+    if (id === 'button') {
+      assert.match(sources[rust.Component].code, /pub struct Button\b[\s\S]*pub fn loading\(/);
+      assert.equal(renderer.path, 'crates/graphics/src/walker.rs');
+      assert.match(renderer.code, /^fn render_button\([\s\S]*spinner::paint\(ctx, icon_rect/);
+    } else if (id === 'badge') {
+      assert.match(sources[rust.Component].code, /pub struct Badge\b[\s\S]*pub fn spinner\(/);
+      assert.equal(renderer.path, 'crates/graphics/src/bridge.rs');
+      assert.match(renderer.code, /impl WgpuRenderable for BadgeRenderer[\s\S]*badge_nova as badge/);
+      assert.match(sources[rust['WebGPU Badge paint']].code, /^pub\(crate\) fn paint\([\s\S]*spinner::paint\(ctx, bounds/);
+    } else {
+      assert.match(sources[rust.Component].code, /pub struct Spinner\b/);
+      assert.match(renderer.code, /impl WgpuRenderable for SpinnerRenderer[\s\S]*fn arc\(/);
+    }
+    if (adorned) {
+      assert.match(sources[rust['WebGPU spinner paint']].code, /^pub\(crate\) fn paint\([\s\S]*fn arc\(/);
+      assert.doesNotMatch(renderer.code, /struct SpinnerRenderer/);
+    }
     assert.match(sources[rust['WebGPU animation']].code, /setTime\(/);
     assert.match(sources[rust['WebGPU clock']].code, /fn set_animation_time/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/spinner-' + id + '.tsx'));
     // Customization defines its own glyph instead of the registry component.
     if (id === 'custom') assert.match(sources[ref.Component].code, /function Spinner[\s\S]*LoaderIcon/);
     else assert.ok(sources[ref.Component].path.endsWith('/ui/spinner.tsx'));
+  }
+});
+
+test('RTL rows show the localization helper they call', () => {
+  const {sources, examples} = collectSources();
+  const called = {select: 'localized_with_query', switch: 'localized_with_query',
+    'radio-group': 'localized_with_query', sheet: 'localized', spinner: 'localized'};
+  for (const [page, helper] of Object.entries(called)) {
+    const {rust} = examples[page + '/rtl'];
+    assert.match(sources[rust.Example].code, new RegExp('\\b' + helper + '\\('), page);
+    assert.match(sources[rust['Language direction']].code, new RegExp('^pub\\(super\\) fn ' + helper + '<'), page);
   }
 });

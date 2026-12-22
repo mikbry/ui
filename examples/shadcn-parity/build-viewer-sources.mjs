@@ -783,8 +783,8 @@ export function collectSources() {
         rust['Headless behavior'] = excerpt('crates/core/src/headless/slider.rs', /^use |^\/\/\//, /^#\[cfg\(test\)\]/, -2);
         rust['Recipe classes'] = excerpt('crates/style/src/slider.rs');
         if (id === 'range' || id === 'controlled') {
-          rust['Range component'] = excerpt('crates/core/src/components/slider/range.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-          rust['Range behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^use |^\/\/\/|^#\[derive/, /^#\[cfg\(test\)\]/, -2);
+          rust.Component = excerpt('crates/core/src/components/slider/range.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Headless behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^use |^\/\/\/|^#\[derive/, /^#\[cfg\(test\)\]/, -2);
           // A RangeSlider lowers to ordinary views; the shared view input drives them.
           rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
           rust['DOM drag'] = fn('crates/web/src/render/view_input.rs', 'wire_drag');
@@ -808,10 +808,24 @@ export function collectSources() {
       }
       if (component === 'spinner') {
         rust.Component = excerpt('crates/core/src/components/spinner.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
-        rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_spinner\(/, /^}/);
+        // A loading Button or a Badge builds its spinner as an adornment.
+        const adorned = id === 'button' || id === 'badge';
+        rust['DOM host'] = fn('crates/web/src/render.rs', adorned ? 'add_button_adornment' : 'render_spinner');
+        rust['DOM spinner'] = fn('crates/web/src/render.rs', 'spinner_element');
+        if (id === 'badge') rust['DOM Badge'] = fn('crates/web/src/render.rs', 'render_badge');
         rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/spinner.rs', /^pub\(crate\) struct SpinnerRenderer;/);
         rust['WebGPU animation'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}/);
         rust['WebGPU clock'] = excerpt('crates/web/src/canvas.rs', /pub fn set_animation_time\(/, /^    }/);
+        // Buttons and Badges mount no Spinner: their own renderers call the shared painter.
+        if (adorned) {
+          rust.Component = excerpt(`crates/core/src/components/${id}.rs`, /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['WebGPU spinner paint'] = excerpt('crates/graphics/src/components/spinner.rs', /^pub\(crate\) fn paint\(/);
+        }
+        if (id === 'button') rust['WebGPU renderer'] = fn('crates/graphics/src/walker.rs', 'render_button');
+        if (id === 'badge') {
+          rust['WebGPU renderer'] = excerpt('crates/graphics/src/bridge.rs', /^    pub struct BadgeRenderer;/, /^    }$/);
+          rust['WebGPU Badge paint'] = excerpt('crates/graphics/src/components/badge_nova.rs', /^pub\(crate\) fn paint\(/, /^}/);
+        }
         ref['Reference frame'] = tsx('spinner-examples');
         if (id === 'custom') ref.Component = excerpt(reference + 'examples/spinner-custom.tsx', /^function Spinner/, /^}/);
         const holders = {demo: ['item'], rtl: ['item'], button: ['button'], badge: ['badge'],
@@ -1288,7 +1302,8 @@ export function collectSources() {
       }
       if (id === 'rtl') {
         rust['Language selector'] = fn(rtl, 'selector');
-        rust['Language direction'] = fn(rtl, component === 'radio-group' ? 'localized_with_query' : 'localized');
+        const queried = /\blocalized_with_query\(/.test(sources[rust.Example].code);
+        rust['Language direction'] = fn(rtl, queried ? 'localized_with_query' : 'localized');
         rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
         ref['Language selector'] = tsx('language-selector');
       }

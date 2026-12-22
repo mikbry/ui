@@ -52,10 +52,18 @@ async function spinnerMotion(cdp, context, {paintMs = 15000, motionMs = 5000} = 
     const {ink} = await measure(true);
     return {ok: ink >= 12, detail: ink + ' ink pixels'};
   }, 'spinner region stayed blank');
-  await within(motionMs, async () => {
-    const {ink, changed} = await measure(false);
-    return {ok: ink >= 12 && changed >= 6, detail: `${ink} ink, ${changed} changed pixels`};
-  }, 'spinner is frozen');
+  // Every sample must keep the spinner painted. Lost paint fails at once, so a
+  // frozen verdict means visible, unchanged frames for the whole interval.
+  const end = Date.now() + motionMs;
+  let samples = 0, sample;
+  do {
+    await delay(100);
+    sample = await measure(false);
+    samples++;
+    assert.ok(sample.ink >= 12, `${context}: spinner paint was lost (${sample.ink} ink pixels, sample ${samples})`);
+    if (sample.changed >= 6) return;
+  } while (Date.now() < end || samples < 3);
+  assert.fail(`${context}: spinner is frozen after ${motionMs}ms (${samples} painted samples, ${sample.changed} changed pixels)`);
 }
 
 async function verifyDom(path, width, theme, language) {
@@ -140,13 +148,24 @@ try {
     // Control: a late GPU adapter must delay the check, not fail it.
     const started = Date.now();
     await reload(cdp, 320, `const request = navigator.gpu.requestAdapter.bind(navigator.gpu);
-      navigator.gpu.requestAdapter = options => new Promise(done => setTimeout(done, 3000)).then(() => request(options));`);
+      window.delayedAdapterRequests = 0;
+      navigator.gpu.requestAdapter = options => new Promise(done => setTimeout(done, 3000))
+        .then(() => { window.delayedAdapterRequests++; return request(options); });`);
     await spinnerMotion(cdp, 'webgpu delayed startup');
+    assert.ok(await evaluate(cdp, 'window.delayedAdapterRequests') >= 1, 'the delayed adapter hook ran');
     assert.ok(Date.now() - started >= 2500, 'the delayed startup was exercised');
     // Control: reduced motion stops the animation, which must be reported.
     await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
     await delay(500);
     await assert.rejects(spinnerMotion(cdp, 'webgpu frozen control', {motionMs: 1500}), /spinner is frozen/);
+    // Control: paint that disappears after the first frame is not frozen motion.
+    await evaluate(cdp, `(() => {const real = window.readMessagePaint; let reads = 0;
+      window.readMessagePaint = async (...args) => {
+        const image = await real(...args);
+        if (reads++) image.data.fill(255);
+        return image;
+      };})()`);
+    await assert.rejects(spinnerMotion(cdp, 'webgpu lost paint control', {motionMs: 1500}), /spinner paint was lost/);
   });
   console.log('Verified Spinner');
 } finally {
