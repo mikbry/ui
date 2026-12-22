@@ -441,3 +441,9 @@ The three rows use the Base registry wrapper with the Nova scrollbar classes
 expanded, and the pinned examples. The horizontal gallery uses `img` in
 place of `next/image`, with [local copies](../images/scroll-area/README.md)
 of its photographs. [Scroll Area docs](https://ui.shadcn.com/docs/components/base/scroll-area)
+
+## Select
+
+The seven rows use the Base Nova Select recipe with the pinned examples.
+Imports resolve locally, including the RTL registry path. These rows replace
+the earlier single Select preview. [Select docs](https://ui.shadcn.com/docs/components/base/select)

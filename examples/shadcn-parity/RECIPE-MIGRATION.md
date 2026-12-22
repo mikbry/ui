@@ -181,3 +181,8 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 
 - The [three scenes](src/viewer_scroll_area.rs) compose the public `ScrollArea`, `Separator`, `Image` and `Text`. They add no recipe and no branded method.
 - A horizontal axis, a scrollbar part and caller spacing on `Separator` in the canvas host are open library work.
+
+## Select
+
+- The [seven scenes](src/viewer_select.rs) use the public `Select` with option values and groups, `Field` for the label and error, and `Toggle` for the authored switch. They add no recipe and no branded method.
+- Positioned popup options, a separator part and caller width handling are open library work.

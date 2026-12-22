@@ -89,6 +89,8 @@ import { questionnaireExamples } from "./questionnaire-examples"
 import questionnaireRows from "../viewer-questionnaire-rows.json"
 import { radioGroupExamples } from "./radio-group-examples"
 import radioGroupRows from "../viewer-radio-group-rows.json"
+import { selectExamples } from "./select-examples"
+import selectRows from "../viewer-select-rows.json"
 import { scrollAreaExamples } from "./scroll-area-examples"
 import scrollAreaRows from "../viewer-scroll-area-rows.json"
 import { resizableExamples } from "./resizable-examples"
@@ -150,7 +152,6 @@ import ButtonSecondary from "./examples/button-secondary"
 import ButtonSize from "./examples/button-size"
 import ButtonLoading from "./examples/button-spinner"
 import ButtonWithIcon from "./examples/button-with-icon"
-import { SelectPreview } from "./examples/select-preview"
 import { TablePreview } from "./examples/table-preview"
 import {
   LanguageProvider,
@@ -296,6 +297,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["radio-group", { rows: radioGroupRows, examples: radioGroupExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["resizable", { rows: resizableRows, examples: resizableExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["scroll-area", { rows: scrollAreaRows, examples: scrollAreaExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["select", { rows: selectRows, examples: selectExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -329,7 +331,6 @@ const documented = new Map<string, ExampleRowsProps>([
 ])
 
 const previews: ReadonlyMap<string, ReactNode> = new Map([
-  ["select", <SelectPreview />],
   ["table", <TablePreview />],
 ])
 

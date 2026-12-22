@@ -704,3 +704,17 @@ test('Scroll Area shows the public parts and pinned examples', () => {
     assert.ok(sources[ref.Component].path.endsWith('/ui/scroll-area.tsx'));
   }
 });
+
+test('Select shows the public API, headless selection and pinned examples', () => {
+  const rows = readJson('./viewer-select-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'align-item', 'groups', 'scrollable', 'disabled', 'invalid', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['select/' + id];
+    assert.equal(sources[rust['Select API and parts']].path, 'crates/core/src/components/select.rs');
+    assert.equal(sources[rust['Headless selection']].path, 'crates/core/src/headless/select.rs');
+    assert.ok(sources[ref.Example].path.endsWith('/examples/select-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/select.tsx'));
+  }
+  assert.match(sources[examples['select/demo'].rust.options].code, /SelectOption::new/);
+});

@@ -228,14 +228,14 @@ async function commitNativeOption(cdp, selector, index) {
 }
 
 async function verifySelect(cdp) {
-  await commitNativeOption(cdp, 'select', 2);
-  await until(cdp, 0, "doc.querySelector('select').selectedOptions[0].textContent.startsWith('System')");
-  const trigger = 'button[aria-label="Theme"]';
+  await commitNativeOption(cdp, '.sample-id-demo select', 2);
+  await until(cdp, 0, "doc.querySelector('.sample-id-demo select').selectedOptions[0].textContent === 'Banana'");
+  const trigger = '[data-example=demo] [data-slot=select-trigger]';
   await click(cdp, 1, trigger);
-  await until(cdp, 1, "doc.querySelectorAll('[role=option]').length === 3");
+  await until(cdp, 1, "doc.querySelectorAll('[role=option]').length === 6");
   await delay(200);
   await click(cdp, 1, '[role=option]:last-child');
-  await until(cdp, 1, `doc.querySelector('${trigger}').textContent.startsWith('System')`);
+  await until(cdp, 1, `doc.querySelector('${trigger}').textContent.startsWith('Pineapple')`);
   await delay(220);
   await key(cdp, 'ArrowDown', 40);
   await until(cdp, 1, `doc.querySelector('${trigger}').getAttribute('aria-expanded') === 'true'`);

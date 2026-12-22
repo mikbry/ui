@@ -124,6 +124,17 @@ All three [rows](viewer-scroll-area-rows.json) are registered. [Chrome checks](v
 - The DOM pane does not apply the authored border, radius, text size, weight or muted color utilities. It uses the browser scrollbar instead of the themed thumb, and `ScrollBar` has no Mik/ui part.
 - The 12 Scroll Area differences reported by the standalone computed-style gate stay open. These registrations do not touch that fixture or its gate.
 
+### Select
+
+All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify-select.mjs) cover keyboard and pointer input, focus, disabled and invalid states, the long list, the live language change, 320 and 840 px and both themes. The canvas theme is exercised without a pixel assertion.
+
+- The DOM pane uses the browser's native picker. Its popup belongs to the OS and is checked through typeahead only. WebGPU paints its own choice list. Neither is the Base Select popup.
+- `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing. The DOM pane draws that switch as a checkbox.
+- `Select` has no heading separated by a rule, and offers the empty choice outside the first group.
+- `Select` does not take the authored `w-full max-w-48` or `max-w-64` width. Its trigger shrinks to its content.
+- The placeholder uses the normal text color instead of the muted color.
+- Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).
