@@ -578,7 +578,7 @@ mod image;
 /// [`embedded::EmbeddedRenderer`] (the wasm32 `mikui-web` `webgpu-canvas`
 /// host) wire it in, so a shadow renders identically everywhere rather
 /// than only in the standalone winit-owned renderer.
-mod shadow;
+pub(crate) mod shadow;
 
 /// Surfaceless offscreen renderer + readback harness (#106). Gated behind the
 /// `offscreen` feature (implied by `gpu-tests`, see that feature's own doc in
@@ -1434,8 +1434,10 @@ impl NativeFrame {
         let slug_adapter = SlugAdapter::with_fragment_entry_point_clip_masked(
             &device,
             intermediate_format,
-            "fs_slug",
-            "fs_slug_clip_masked",
+            // The intermediate blends in linear light on every path, so text
+            // takes the coverage curve (`mikui_color::text_coverage_for_linear_blend`).
+            "fs_slug_text",
+            "fs_slug_text_clip_masked",
             sample_count,
             &clip_mask_bind_group_layout,
         );
