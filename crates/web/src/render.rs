@@ -4960,7 +4960,17 @@ fn render_select(
         }
     }
     wrapper.append_child(&select)?;
-    let icon = document.create_element("span")?;
+    let svg = Some("http://www.w3.org/2000/svg");
+    let icon = document.create_element_ns(svg, "svg")?;
+    icon.set_attribute("viewBox", "0 0 24 24")?;
+    icon.set_attribute("fill", "none")?;
+    icon.set_attribute("stroke", "currentColor")?;
+    icon.set_attribute("stroke-width", "2")?;
+    icon.set_attribute("stroke-linecap", "round")?;
+    icon.set_attribute("stroke-linejoin", "round")?;
+    let chevron = document.create_element_ns(svg, "path")?;
+    chevron.set_attribute("d", "m6 9 6 6 6-6")?;
+    icon.append_child(&chevron)?;
     icon.set_attribute("data-slot", "native-select-icon")?;
     icon.set_attribute("aria-hidden", "true")?;
     wrapper.append_child(&icon)?;

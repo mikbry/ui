@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::{
-    select::{SelectSemantics, Typeahead},
+    select::{RowWindow, SelectSemantics, Typeahead},
     Select as HeadlessSelect,
 };
 
@@ -318,6 +318,7 @@ impl LowerToTree for Select {
             tree.set_presentation(id, sizing);
             tree.set_presentation(id, Raised(false));
             tree.set_binding(id, Typeahead::default());
+            tree.set_binding(id, RowWindow::default());
         }
         if self.semantics != SelectSemantics::default() {
             tree.set_presentation(id, std::mem::take(&mut self.semantics));
@@ -406,27 +407,65 @@ pub fn rows(props: &Value) -> impl Iterator<Item = Row<'_>> {
 /// Rows shown by a renderer with a bounded option panel. Native selects can
 /// continue to expose all options through `rows`.
 pub fn visible_rows(props: &Value) -> impl Iterator<Item = Row<'_>> {
-    limited_rows(props, usize::MAX)
+    window_rows(props, usize::MAX, RowWindow::default())
 }
 
-/// Keep the highlighted option in the window available to the host.
-pub fn limited_rows(props: &Value, capacity: usize) -> impl Iterator<Item = Row<'_>> {
+fn row_range(props: &Value, capacity: usize, window: RowWindow) -> (f32, usize, usize) {
     let total = rows(props).count();
     let limit = (props["visible_rows"].as_u64().unwrap_or(total as u64) as usize).min(capacity);
-    let highlighted = props["highlighted"]
-        .as_u64()
-        .map(|value| value as usize)
-        .or_else(|| selected_index(props));
-    let first = if limit == 0 || total <= limit {
-        0
-    } else {
+    let offset = window.offset(total, limit, || {
+        let highlighted = props["highlighted"]
+            .as_u64()
+            .map(|value| value as usize)
+            .or_else(|| selected_index(props));
         rows(props)
             .position(|row| matches!(row, Row::Option { index, .. } if Some(index) == highlighted))
             .unwrap_or(0)
-            .saturating_sub(limit / 2)
-            .min(total - limit)
+    });
+    (offset, limit, total)
+}
+
+fn window_rows(props: &Value, capacity: usize, window: RowWindow) -> impl Iterator<Item = Row<'_>> {
+    let (offset, limit, _) = row_range(props, capacity, window);
+    rows(props).skip(offset.round() as usize).take(limit)
+}
+
+/// Paint and pointer selection must use the same visible group and option indices.
+pub fn popup_rows<'a>(
+    tree: &AppTree,
+    id: NodeId,
+    props: &'a Value,
+    capacity: usize,
+) -> impl Iterator<Item = Row<'a>> {
+    window_rows(
+        props,
+        capacity,
+        tree.binding::<RowWindow>(id).copied().unwrap_or_default(),
+    )
+}
+
+/// Current fractional row offset of a scrollable window, in row units.
+pub fn popup_offset(tree: &AppTree, id: NodeId, capacity: usize) -> Option<f32> {
+    let NodeKind::Custom { props, .. } = &tree.get(id)?.kind else {
+        return None;
     };
-    rows(props).skip(first).take(limit)
+    if capacity == 0 || props["open"] != true || tree.inherits_disabled(id) {
+        return None;
+    }
+    let (offset, limit, total) = row_range(props, capacity, *tree.binding::<RowWindow>(id)?);
+    (limit > 0 && total > limit).then_some(offset)
+}
+
+/// Scroll without committing or changing the keyboard highlight.
+pub fn scroll_popup(tree: &mut AppTree, id: NodeId, capacity: usize, offset: f32) {
+    if !offset.is_finite() || popup_offset(tree, id, capacity).is_none() {
+        return;
+    }
+    let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) else {
+        return;
+    };
+    let total = rows(props).count();
+    tree.set_binding(id, RowWindow::scrolled(offset, total, capacity));
 }
 
 pub fn selected_index(props: &Value) -> Option<usize> {
@@ -470,7 +509,8 @@ pub fn typeahead(
     Some(action)
 }
 
-fn clear_typeahead(tree: &mut AppTree, id: NodeId) {
+/// Start a fresh prefix on the next key after the control loses focus.
+pub fn clear_typeahead(tree: &mut AppTree, id: NodeId) {
     if supports_typeahead(tree, id) {
         tree.set_binding(id, Typeahead::default());
     }
@@ -586,6 +626,7 @@ pub fn reset(tree: &mut AppTree, id: NodeId) {
 fn set_raised(tree: &mut AppTree, id: NodeId, raised: bool) {
     if tree.presentation::<Raised>(id).is_some() {
         tree.set_presentation(id, Raised(raised));
+        tree.set_binding(id, RowWindow::default());
     }
 }
 

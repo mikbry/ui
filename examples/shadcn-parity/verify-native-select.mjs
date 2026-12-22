@@ -257,6 +257,45 @@ async function verify(cdp, host, width, theme) {
     const current = await state('groups');
     if (!current.open) await key('ArrowDown');
     await click(option(await opened('groups'), 'Operations Manager'));
+    await selected('groups', 'ops-manager');
+    // Keep the full canvas and shorten just the visible browser window.
+    // The popup has to scroll independently of both its trigger and the page.
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 380, deviceScaleFactor: 1, mobile: false});
+    await delay(120);
+    const touch = width === 320;
+    if (touch) await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+    const press = touch ? tap : click;
+    await press(await state('groups'));
+    const clipped = await until(() => state('groups'), part => part?.open && part.rows.length > 1 &&
+      part.rows.length < group.rows.length, 'bounded popup');
+    const top = clipped.rows[0];
+    const bottom = clipped.rows.at(-1);
+    assert.ok(top.y >= 0 && bottom.y + bottom.height <= 380, 'popup lies inside the browser window');
+    assert.equal(bottom.label, 'Operations Manager');
+    const x = top.x + top.width / 2;
+    const y = top.y + top.height / 2;
+    if (touch) {
+      for (let swipe = 0; swipe < 3; swipe++) {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+        for (const distance of [12, 42, 72, 100]) {
+          await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x, y: y + distance}]});
+        }
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+      }
+    } else {
+      await cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: 0, deltaY: -450});
+    }
+    const scrolled = await until(() => state('groups'), part => part?.open &&
+      part.rows[0]?.label === 'Select department', 'pointer scroll reaches the first option');
+    assert.equal(scrolled.value, 'ops-manager', 'scroll does not commit');
+    assert.equal(scrolled.canvas.top, clipped.canvas.top, 'scroll stays inside the popup');
+    await press(scrolled.rows[0]);
+    await selected('groups', '');
+    if (touch) await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: false});
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
+    await delay(120);
+    await click(await state('groups'));
+    await click(option(await opened('groups'), 'Operations Manager'));
   } else {
     await key('o');
   }

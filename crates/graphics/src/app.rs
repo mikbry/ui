@@ -3415,6 +3415,14 @@ impl WgpuApp {
         if let Some(changed) = self.menubars.wheel(cursor, wheel_delta) {
             return changed;
         }
+        if let Some(core) = &self.core {
+            let popup =
+                crate::pointer::ChoiceScroll::at(core.borrow().tree(), &self.hit_tests, cursor);
+            if let Some(popup) = popup {
+                popup.wheel(core.borrow_mut().tree_mut(), wheel_delta);
+                return true;
+            }
+        }
         let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
             return false;
         };
@@ -11190,9 +11198,17 @@ mod tests {
         let pos = |app: &WgpuApp| app.layouts.iter().find(|l| l.node == sibling).unwrap().rect;
         let before = pos(&app);
         assert!(app.apply_tab_press(false));
-        for code in [KeyCode::Enter, KeyCode::End] {
-            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(code), false));
-        }
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        let popup = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == id)
+            .unwrap()
+            .value_rect
+            .unwrap();
+        assert!(app.apply_wheel_at(popup.center(), crate::WheelDelta::Lines(24.)));
+        app.rebuild_scene_from_tree();
+        assert!(seen.borrow().is_empty());
         assert_eq!(pos(&app), before);
         let hit = app.hit_tests.iter().find(|h| h.node == id).unwrap();
         let popup = hit.value_rect.unwrap();

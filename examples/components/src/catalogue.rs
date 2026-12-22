@@ -1558,8 +1558,8 @@ mod tests {
             matches!(&core.tree().get(hit.node).unwrap().kind, NodeKind::Custom { type_name, props } if type_name == "select" && props["option_meta"].is_array())
         }).collect();
         assert_eq!(hits.iter().filter(|h| !h.disabled).count(), 2);
-        assert_eq!(hits[0].rect.size.height, 36.0);
-        assert_eq!(hits[1].rect.size.height, 32.0);
+        assert_eq!(hits[0].rect.size.height, 32.0);
+        assert_eq!(hits[1].rect.size.height, 28.0);
     }
 
     #[test]

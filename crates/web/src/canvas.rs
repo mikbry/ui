@@ -947,6 +947,10 @@ impl CanvasApp {
             self.resize_input_views();
         }
         let overlay_viewport = self.refresh_overlay_layers();
+        // Keep raised content within the browser window even when the canvas
+        // has grown to the full height of the document.
+        let visible = self.has_raised_focus().then(|| self.visible_viewport());
+        self.registry.set_visible_viewport(visible);
         // #473 review follow-up: this canvas pane walks the tree through
         // the same `walk_app_tree`/`ResolvedStyle::at_viewport` resolution
         // as the native `WgpuApp` (it is not the DOM path — that one gets
@@ -1211,6 +1215,7 @@ impl CanvasApp {
             }
         }
         self.hit_tests = output.hit_tests;
+        self.project_overlay_touch_action();
         if view_input::needs_hit_projection(self.core.tree(), &self.input_views) {
             view_input::project_hits(
                 self.core.tree(),
@@ -1588,6 +1593,15 @@ impl CanvasApp {
             Point::new(visible.origin.x, visible.origin.y),
             Size::new(visible.size.width, visible.size.height),
         )
+    }
+
+    fn has_raised_focus(&self) -> bool {
+        self.focused_node.is_some_and(|id| {
+            self.core
+                .tree()
+                .presentation::<mikui_style::element::Raised>(id)
+                .is_some_and(|raised| raised.0)
+        })
     }
 
     /// #446: besides the ordinary hover-rebuild, extends whichever
@@ -4289,6 +4303,16 @@ impl CanvasApp {
         if modal.is_some_and(|(_, panel)| !rect_contains(panel, cursor)) {
             return true;
         }
+        if let Some(popup) =
+            mikui_graphics::pointer::ChoiceScroll::at(self.core.tree(), &self.hit_tests, cursor)
+        {
+            popup.wheel(
+                self.core.tree_mut(),
+                Self::wheel_delta(delta_y, delta_mode, popup.height()),
+            );
+            self.rebuild_and_render();
+            return true;
+        }
         if self.comboboxes.wheel(cursor, delta_y as f32) {
             self.rebuild_and_render();
             return true;
@@ -5952,6 +5976,9 @@ fn set_focused_node(
     }
     let mut popup_closed = close_focused_open_select(tree, *focused_node);
     if let Some(previous) = *focused_node {
+        if !popup_closed {
+            mikui_core::components::select::clear_typeahead(tree, previous);
+        }
         popup_closed |= mikui_core::components::close_context_menu(tree, previous);
     }
     *focused_node = new_focus;
@@ -8074,7 +8101,7 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
 /// Page scroll changes the canvas-local viewport without resizing its surface.
 fn recenter_overlays_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
     CanvasApp::update(app, |app| {
-        if !app.confirm_dialog.is_open() && app.overlay.top().is_none() {
+        if !app.confirm_dialog.is_open() && app.overlay.top().is_none() && !app.has_raised_focus() {
             return;
         }
         let viewport = app.visible_viewport();
@@ -9230,6 +9257,47 @@ mod tests {
             !close_focused_open_select(app.tree_mut(), None),
             "no focused node at all"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn native_select_typeahead_clears_when_keyboard_focus_leaves() {
+        use mikui_core::components::{select, Button, Mikui as CoreMikui, Select};
+
+        let mut app = CoreMikui::new()
+            .child(Select::native("Status").option("Choose").option("Todo"))
+            .child(Button::new("Next").on_press(|| {}));
+        let tree = app.tree_mut();
+        let [id, next] = tree.get(tree.root()).unwrap().children[..] else {
+            panic!("expected a select and a button")
+        };
+        let mut focused = Some(id);
+        for leave_canvas in [false, true] {
+            assert_eq!(select::typeahead(tree, id, 't', 0.), Some(None));
+            assert!(!set_focused_node(tree, &mut focused, Some(id)));
+            assert_eq!(select::typeahead(tree, id, ' ', 1.), Some(None));
+            if leave_canvas {
+                assert!(clear_focus_on_canvas_blur(tree, &mut focused));
+            } else {
+                assert!(!set_focused_node(tree, &mut focused, Some(next)));
+            }
+            assert_ne!(focused, Some(id));
+            assert!(!set_focused_node(tree, &mut focused, Some(id)));
+            // Supply a time within the same prefix window so a timeout
+            // cannot hide a missing focus reset.
+            assert_eq!(select::typeahead(tree, id, ' ', 2.), None);
+            assert!(apply_focused_custom_control_key(
+                tree,
+                id,
+                &Key::Space,
+                false
+            ));
+            let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                panic!("expected a select")
+            };
+            assert_eq!(props["open"], true);
+            assert_eq!(select::trigger_label(props), "Todo");
+            assert!(close_focused_open_select(tree, Some(id)));
+        }
     }
 
     /// #581 review round 7: "WebGPU Select stays expanded when focus

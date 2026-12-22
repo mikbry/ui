@@ -29,6 +29,31 @@ pub(crate) struct SelectSemantics {
     pub(crate) disabled_groups: Vec<usize>,
 }
 
+/// A pointer-scrolled popup retains partial rows until a keyboard or
+/// selection transition asks to reveal the highlight again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RowWindow(Option<f32>);
+
+impl RowWindow {
+    pub(crate) fn offset(
+        self,
+        total: usize,
+        limit: usize,
+        highlighted: impl FnOnce() -> usize,
+    ) -> f32 {
+        if limit == 0 || total <= limit {
+            return 0.;
+        }
+        self.0
+            .unwrap_or_else(|| highlighted().saturating_sub(limit / 2) as f32)
+            .clamp(0., (total - limit) as f32)
+    }
+
+    pub(crate) fn scrolled(offset: f32, total: usize, limit: usize) -> Self {
+        Self(Some(offset.clamp(0., total.saturating_sub(limit) as f32)))
+    }
+}
+
 /// The current prefix and when its final character was entered.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Typeahead {

@@ -148,9 +148,13 @@ enum PanAxis {
     Other,
 }
 
+enum ScrollTarget {
+    Area { layer: NodeId, area: NodeId },
+    Choice(mikui_graphics::pointer::ChoiceScroll),
+}
+
 struct TouchScroll {
-    layer: NodeId,
-    area: NodeId,
+    target: ScrollTarget,
     start: Point,
     offset: f32,
     axis: PanAxis,
@@ -262,7 +266,10 @@ impl Input {
             let owner = match &gesture.press {
                 Press::Backdrop => None,
                 Press::Swipe { root, .. } => Some(*root),
-                Press::Scroll(pan) => Some(pan.layer),
+                Press::Scroll(pan) => match pan.target {
+                    ScrollTarget::Area { layer, .. } => Some(layer),
+                    ScrollTarget::Choice(_) => None,
+                },
             };
             if owner.is_some_and(|root| !layers.iter().any(|layer| layer.root == root)) {
                 gesture.press = Press::Backdrop;
@@ -631,7 +638,6 @@ impl CanvasApp {
             self.pointer.cancel();
         }
         self.overlay.viewport = visible;
-        self.project_overlay_touch_action();
         visible
     }
 
@@ -705,8 +711,14 @@ impl CanvasApp {
         true
     }
 
-    fn project_overlay_touch_action(&mut self) {
+    pub(super) fn project_overlay_touch_action(&mut self) {
         let owns_touch = self.overlay.modal().is_some()
+            || self.hit_tests.iter().any(|hit| {
+                hit.value_rect.is_some_and(|rect| {
+                    mikui_graphics::pointer::ChoiceScroll::new(self.core.tree(), hit.node, rect)
+                        .is_some()
+                })
+            })
             || self
                 .overlay
                 .top()
@@ -909,6 +921,23 @@ impl CanvasApp {
     }
 
     pub(super) fn begin_overlay_gesture(&mut self, point: Point, pointer: i32, touch: bool) {
+        if touch {
+            if let Some(popup) =
+                mikui_graphics::pointer::ChoiceScroll::at(self.core.tree(), &self.hit_tests, point)
+            {
+                self.overlay.gesture = Some(Gesture {
+                    pointer,
+                    press: Press::Scroll(TouchScroll {
+                        target: ScrollTarget::Choice(popup),
+                        start: point,
+                        offset: popup.offset,
+                        axis: PanAxis::Pending,
+                    }),
+                });
+                let _ = self.canvas.set_pointer_capture(pointer);
+                return;
+            }
+        }
         let Some(index) = self.overlay.at(point) else {
             return;
         };
@@ -920,8 +949,10 @@ impl CanvasApp {
         let scroll = self.overlay_scroll_area_at(point);
         let press = if let Some(area) = scroll.filter(|_| touch) {
             Press::Scroll(TouchScroll {
-                layer: layer.root,
-                area,
+                target: ScrollTarget::Area {
+                    layer: layer.root,
+                    area,
+                },
                 start: point,
                 offset: self.scroll_offsets.get(&area).copied().unwrap_or_default(),
                 axis: PanAxis::Pending,
@@ -986,9 +1017,15 @@ impl CanvasApp {
         if pan.axis != PanAxis::Pending {
             self.pointer.cancel();
         }
-        let (area, layer) = (pan.area, pan.layer);
         let Some(offset) = offset else { return };
         self.swipe_start = None;
+        let (area, layer) = match pan.target {
+            ScrollTarget::Area { area, layer } => (area, layer),
+            ScrollTarget::Choice(popup) => {
+                popup.scroll_to(self.core.tree_mut(), offset);
+                return;
+            }
+        };
         if self
             .overlay
             .owner(self.core.tree(), area)
@@ -1213,8 +1250,10 @@ mod tests {
     fn touch_pan_waits_for_vertical_intent_and_preserves_a_small_tap() {
         let tree = AppTree::new();
         let mut pan = TouchScroll {
-            layer: tree.root(),
-            area: tree.root(),
+            target: ScrollTarget::Area {
+                layer: tree.root(),
+                area: tree.root(),
+            },
             start: Point::new(25.0, 40.0),
             offset: 15.0,
             axis: PanAxis::Pending,

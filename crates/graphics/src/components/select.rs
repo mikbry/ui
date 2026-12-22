@@ -97,7 +97,7 @@ pub(crate) fn paint(
     trigger_style: &InputStyle,
     list_style: &SelectListStyle,
     native: bool,
-    icon: Option<(f32, crate::types::Color)>,
+    icon: Option<(f32, f32, crate::types::Color)>,
     rtl: bool,
     list_top: f32,
     row_height: f32,
@@ -124,7 +124,27 @@ pub(crate) fn paint(
         if icon.is_none() {
             right = if compact { 22.0 } else { 30.0 };
         }
-        let inset = icon.map_or(right - 8., |(inset, _)| inset);
+        let (inset, offset, length, stroke, color) = match icon {
+            // The native chevron spans half its square viewport. Each
+            // diagonal has round caps extending half a stroke past its ends.
+            Some((inset, size, color)) => {
+                let stroke = size / 12.;
+                (
+                    inset,
+                    size / 8.,
+                    size / 4. * std::f32::consts::SQRT_2 + stroke,
+                    stroke,
+                    color,
+                )
+            }
+            None => (
+                right - 8.,
+                2.,
+                7.,
+                1.5,
+                trigger_style.text_color.multiply_alpha(0.5),
+            ),
+        };
         let icon_x = if rtl {
             trigger_rect.origin.x + inset
         } else {
@@ -133,7 +153,7 @@ pub(crate) fn paint(
         // Two strokes keep the chevron independent of font coverage.
         let center = trigger_rect.center();
         for sign in [-1.0, 1.0] {
-            let pivot = Point::new(icon_x + sign * 2.0, center.y);
+            let pivot = Point::new(icon_x + sign * offset, center.y);
             scene.push_transform(crate::types::NodeTransform {
                 pivot,
                 rotation: -sign * std::f32::consts::FRAC_PI_4,
@@ -142,14 +162,11 @@ pub(crate) fn paint(
             });
             scene.quad(Quad {
                 rect: Rect::new(
-                    Point::new(pivot.x - 3.5, pivot.y - 0.75),
-                    Size::new(7.0, 1.5),
+                    Point::new(pivot.x - length / 2., pivot.y - stroke / 2.),
+                    Size::new(length, stroke),
                 ),
-                fill: icon.map_or_else(
-                    || trigger_style.text_color.multiply_alpha(0.5),
-                    |(_, color)| color,
-                ),
-                corner_radii: CornerRadii::all(0.75),
+                fill: color,
+                corner_radii: CornerRadii::all(stroke / 2.),
                 stroke: None,
             });
             scene.pop_transform();

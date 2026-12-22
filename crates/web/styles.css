@@ -1378,17 +1378,6 @@
     color: var(--control-icon, var(--muted-foreground, oklch(0.556 0 0)));
   }
 
-  :where([data-slot="native-select-icon"])::after {
-    content: "";
-    display: block;
-    width: .45rem;
-    height: .45rem;
-    margin: .2rem auto;
-    border: solid currentColor;
-    border-width: 0 1.5px 1.5px 0;
-    transform: rotate(45deg);
-  }
-
   :where([data-slot="native-select"]:disabled + [data-slot="native-select-icon"]) {
     opacity: var(--control-disabled, .5);
   }

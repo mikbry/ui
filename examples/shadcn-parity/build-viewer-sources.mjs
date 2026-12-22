@@ -651,6 +651,9 @@ export function collectSources() {
         rust['WebGPU measurement'] = excerpt('crates/graphics/src/walker.rs', /^    fn measure_custom_leaf\(/, /^    }$/);
         rust['WebGPU placement'] = excerpt('crates/graphics/src/bridge.rs', /^    impl WgpuRenderable for SelectRenderer /, /^    }$/);
         rust['WebGPU pointer'] = fn('crates/graphics/src/pointer.rs', 'select_target');
+        rust['Option scrolling'] = excerpt('crates/graphics/src/pointer.rs', /^pub struct ChoiceScroll /, /^fn select_target/, -2);
+        rust['Touch selection'] = excerpt('crates/web/src/canvas/overlay.rs', /^    pub\(super\) fn begin_overlay_gesture/, /^    pub\(super\) fn escape_overlay/, -2);
+        rust['Focus changes'] = fn('crates/web/src/canvas.rs', 'set_focused_node');
         rust['WebGPU keyboard'] = fn('crates/web/src/canvas.rs', 'apply_focused_custom_control_key');
         rust['Select API and parts'] = excerpt('crates/core/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['Headless selection'] = excerpt('crates/core/src/headless/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);

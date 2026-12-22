@@ -297,6 +297,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
+    visible_viewport: Option<crate::types::Rect>,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
     pub(crate) combobox_geometry: bool,
@@ -313,6 +314,12 @@ pub struct WgpuRendererRegistry {
 }
 
 impl WgpuRendererRegistry {
+    /// Visible portion of a scrollable host surface in logical scene coordinates.
+    /// Hosts rendering the full surface can leave this unset.
+    pub fn set_visible_viewport(&mut self, viewport: Option<crate::types::Rect>) {
+        self.visible_viewport = viewport;
+    }
+
     /// Set the host clock for animated paint, or disable motion.
     pub fn set_animation_time(&mut self, seconds: Option<f32>) {
         self.animation_seconds = seconds.filter(|s| s.is_finite());
@@ -340,6 +347,7 @@ impl WgpuRendererRegistry {
             spinner_slots: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
+            visible_viewport: None,
             custom: HashMap::new(),
             fallback: None,
             combobox_geometry: false,
@@ -2669,6 +2677,10 @@ pub mod builtins {
             let trigger_rect = Rect::new(Point::new(x, y), Size::new(width, trigger_height));
             let (mut top, mut bottom) = (0_f32, ctx.scene.viewport.height);
             if open && recipe.is_some() {
+                if let Some(viewport) = ctx.registry.visible_viewport {
+                    top = top.max(viewport.origin.y);
+                    bottom = bottom.min(viewport.height_end());
+                }
                 let mut ancestor = node.parent;
                 while let Some(id) = ancestor {
                     if let Some(viewport) = ctx.scroll_viewports.get(&id) {
@@ -2684,7 +2696,7 @@ pub mod builtins {
                 (available_above.max(below) / row_height).floor() as usize
             });
             let rows: Vec<_> = if open {
-                select::limited_rows(props, capacity).collect()
+                select::popup_rows(ctx.tree, node.id, props, capacity).collect()
             } else {
                 Vec::new()
             };
@@ -2732,6 +2744,7 @@ pub mod builtins {
                 trigger_style.padding.right = recipe.padding_end + recipe.border_width;
                 icon = Some((
                     recipe.icon_inset + recipe.icon_size / 2.,
+                    recipe.icon_size,
                     color(recipe.icon).multiply_alpha(if disabled {
                         recipe.disabled_opacity
                     } else {
@@ -2772,6 +2785,26 @@ pub mod builtins {
                 trigger_style = dim_input_style(
                     trigger_style,
                     recipe.map_or(DISABLED_ALPHA_FACTOR, |r| r.disabled_opacity),
+                );
+            }
+            if recipe.is_some() {
+                // CSS blends translucent text and borders over the field's
+                // own fill. A linear target needs the equivalent coverage.
+                let ink = |value| {
+                    crate::theme::stroke_for_blend_space(
+                        value,
+                        trigger_style.fill,
+                        ctx.current_background,
+                        ctx.blend_space,
+                    )
+                };
+                trigger_style.stroke = ink(trigger_style.stroke);
+                trigger_style.text_color = ink(trigger_style.text_color);
+                icon = icon.map(|(inset, size, color)| (inset, size, ink(color)));
+                trigger_style.fill = crate::theme::css_neutral_fill(
+                    trigger_style.fill,
+                    ctx.current_background,
+                    ctx.blend_space,
                 );
             }
             let list_style = ctx.theme.select_list();

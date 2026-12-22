@@ -222,13 +222,73 @@ enum PressTarget {
     Inert,
 }
 
+/// A painted, overflowing choice list. Offsets in host input are logical pixels.
+#[derive(Clone, Copy)]
+pub struct ChoiceScroll {
+    node: NodeId,
+    row_height: f32,
+    capacity: usize,
+    pub offset: f32,
+}
+
+impl ChoiceScroll {
+    pub fn new(tree: &AppTree, node: NodeId, rect: Rect) -> Option<Self> {
+        let row_height = tree
+            .presentation::<mikui_style::element::ChoiceField>(node)?
+            .row_height;
+        let capacity = (rect.size.height / row_height).round() as usize;
+        let offset =
+            mikui_core::components::select::popup_offset(tree, node, capacity)? * row_height;
+        Some(Self {
+            node,
+            row_height,
+            capacity,
+            offset,
+        })
+    }
+
+    pub fn at(tree: &AppTree, hits: &[HitTestEntry], point: Point) -> Option<Self> {
+        let hit = hit_test(hits, point)?;
+        let rect = hit.value_rect?;
+        if !crate::types::rect_contains(rect, hit.local_cursor.unwrap_or(point)) {
+            return None;
+        }
+        Self::new(tree, hit.node, rect)
+    }
+
+    pub fn height(self) -> f32 {
+        self.capacity as f32 * self.row_height
+    }
+
+    pub fn scroll_to(self, tree: &mut AppTree, offset: f32) {
+        mikui_core::components::select::scroll_popup(
+            tree,
+            self.node,
+            self.capacity,
+            offset / self.row_height,
+        );
+    }
+
+    pub fn wheel(self, tree: &mut AppTree, delta: crate::WheelDelta) {
+        let dy = match delta {
+            crate::WheelDelta::Lines(lines) => lines * self.row_height,
+            crate::WheelDelta::Pixels(px) => px,
+        };
+        self.scroll_to(tree, self.offset + dy);
+    }
+}
+
 fn select_target(
+    tree: &AppTree,
+    node: NodeId,
     props: &serde_json::Value,
     rect: Rect,
     cursor: Point,
-    native_row_height: Option<f32>,
 ) -> PressTarget {
     use mikui_core::components::select::{self, Row};
+    let native_row_height = tree
+        .presentation::<mikui_style::element::ChoiceField>(node)
+        .map(|f| f.row_height);
     if props["disabled"] == true {
         return PressTarget::Inert;
     }
@@ -253,7 +313,7 @@ fn select_target(
         )
     };
     let row = ((cursor.y - top) / row_height) as usize;
-    match select::limited_rows(props, capacity).nth(row) {
+    match select::popup_rows(tree, node, props, capacity).nth(row) {
         Some(Row::Option {
             index,
             disabled: false,
@@ -269,13 +329,17 @@ fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTa
         .and_then(|tree| tree.get(hit.node))
         .map(|node| &node.kind)
     {
-        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => select_target(
-            props,
-            hit.value_rect.unwrap_or(hit.rect),
-            cursor,
-            tree.and_then(|t| t.presentation::<mikui_style::element::ChoiceField>(hit.node))
-                .map(|field| field.row_height),
-        ),
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
+            tree.map_or(PressTarget::Inert, |tree| {
+                select_target(
+                    tree,
+                    hit.node,
+                    props,
+                    hit.value_rect.unwrap_or(hit.rect),
+                    cursor,
+                )
+            })
+        }
         Some(NodeKind::Custom { type_name, props })
             if type_name == "chart" && hit.value_rect.is_some() =>
         {
@@ -696,10 +760,7 @@ pub fn dispatch_custom_click(
             let NodeKind::Custom { props, .. } = &tree.get(node)?.kind else {
                 return None;
             };
-            let height = tree
-                .presentation::<mikui_style::element::ChoiceField>(node)
-                .map(|field| field.row_height);
-            match select_target(props, hit_rect, cursor, height) {
+            match select_target(tree, node, props, hit_rect, cursor) {
                 PressTarget::Trigger => select::toggle(tree, node),
                 PressTarget::Option(index) => select::select(tree, node, index),
                 _ => None,

@@ -1746,7 +1746,7 @@ mod canvas_demo {
                             let mut rows = vec![];
                             if let (Some([x,top,width,height]),Some(field))=(canvas.debug_value_bounds(node.id),tree.presentation::<mikui_style::element::ChoiceField>(node.id)) {
                                 let step=field.row_height;
-                                let choices=select::limited_rows(props,(height/step).round() as usize);
+                                let choices=select::popup_rows(tree,node.id,props,(height/step).round() as usize);
                                 for (i,row) in choices.enumerate() {
                                     let (label,index,disabled)=match row{
                                         Row::Group(label)=>(label,None,true),
