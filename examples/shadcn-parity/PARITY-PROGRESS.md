@@ -2,7 +2,7 @@
 
 ## Scope and verification
 
-[PR #1280](https://github.com/mikbry/ui/pull/1280) covers 369 of 491 examples on 46 of 65 pages for [#1279](https://github.com/mikbry/ui/issues/1279). The scope ends at Radio Group. The remaining 19 pages start at Resizable.
+[PR #1280](https://github.com/mikbry/ui/pull/1280) covered 369 of 491 examples on 46 of 65 pages for [#1279](https://github.com/mikbry/ui/issues/1279), ending at Radio Group. [#1289](https://github.com/mikbry/ui/issues/1289) adds 53 examples from Resizable through Switch, for 422 of 491 examples on 56 pages. The remaining 9 pages, 69 examples, start at Table. Registration counts say nothing about the gaps listed for each page.
 
 The sidebar follows the 65 pinned documentation pages. [viewer-examples.json](viewer-examples.json) has 491 example names in documentation order. [viewer.mjs](viewer.mjs) exports the list of pages with individual rows. Run these checks from the repository root.
 
@@ -37,7 +37,7 @@ Carousel, Code Block and Data Table now keep their models in core. Generic brows
 
 ## Current batch
 
-The 46 pages from Accordion through Radio Group have every pinned row registered. That gives 369 registered rows and 122 missing examples across 19 pages. Resizable is next. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.
+The 56 pages from Accordion through Switch have every pinned row registered. That gives 422 registered rows and 69 missing examples across 9 pages. Table is next. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.
 
 - Chrome interaction checks have run on Accordion, Alert Dialog, Attachment, Avatar, Breadcrumb, Bubble, Button, Calendar, Card, Carousel, Chart, Checkbox, Code Block, Collapsible, Combobox, Command, Context Menu, Data Table, Date Picker, Dialog, Direction, Drawer, Dropdown Menu, Empty, Field, Hover Card, Input, Input Group, Input OTP, Item, Kbd, Label, Marker, Menubar, Message, Message Scroller, Native Select, Navigation Menu, Pagination, Popover, Progress, Questionnaire and Radio Group. Static checks in the viewer cover Alert, Badge and Aspect Ratio. Recheck all after changes to shared components.
 - After `8788c78a1`, Drawer adds demo, sides, swipe-handle, nested, non-modal, snap-points and dialog. Chrome exercised all seven rows in all three panes, including delivery choice by pointer and keyboard, focus return, four nested layers, outside interaction, Escape and reopening after resize. The DOM and WebGPU checks also drag between snap points. Top placement has a Core test. The pinned side example opens on the left.
