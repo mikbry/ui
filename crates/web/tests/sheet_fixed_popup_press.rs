@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
-//! Tests for a reported Sheet outside-press defect; each is either a regression
-//! test or marked confirmed.
+//! A press on the Sheet's own content never closes it, wherever that content is
+//! painted; a press on the backdrop does (#1244).
 use mikui_core::headless::Sheet;
 use mikui_web::sheet::WebSheet;
 use wasm_bindgen::JsCast;
@@ -131,7 +131,6 @@ fn pointerdown(target: &EventTarget, (x, y): (f64, f64)) {
 }
 
 #[wasm_bindgen_test]
-#[ignore = "confirmed, fixed by a later change"]
 fn pressing_fixed_popup_inside_sheet_keeps_sheet_open() {
     let m = mount();
     pointerdown(&m.popup, m.outside);
@@ -159,4 +158,25 @@ fn pressing_content_inside_panel_keeps_sheet_open() {
     pointerdown(&m.inner, m.inside);
     assert!(m.sheet.is_open(), "content press must keep the Sheet open");
     assert!(m.sheet.element().has_attribute("open"));
+}
+
+/// The dialog is also the target of a press on its own padding, so only the
+/// panel rectangle tells that press from one on the backdrop.
+#[wasm_bindgen_test]
+fn pressing_panel_padding_keeps_sheet_open() {
+    let m = mount();
+    let dialog = m.sheet.element();
+    let panel = dialog.get_bounding_client_rect();
+    let padding = (panel.left() + 6.0, panel.top() + 6.0);
+    let hit = document()
+        .element_from_point(padding.0 as f32, padding.1 as f32)
+        .expect("element at padding point");
+    assert!(
+        hit.is_same_node(Some(dialog.as_ref())),
+        "padding must hit the dialog, got {}",
+        hit.tag_name()
+    );
+    pointerdown(&dialog, padding);
+    assert!(m.sheet.is_open(), "padding press must keep the Sheet open");
+    assert!(dialog.has_attribute("open"));
 }
