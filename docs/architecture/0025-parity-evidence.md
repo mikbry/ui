@@ -30,14 +30,14 @@ What exists today:
   which uses Base UI 1.6.0.
 - A report carries its source, build and tooling identity and is `current`,
   `stale` or `unknown` (`evidenceStatus`). That check covers source, served
-  files and tooling. The browser version is recorded in `reference.browser`
-  but not compared; operating system and graphics adapter are not recorded.
+  files and tooling. The browser version is recorded in `reference.browser` but
+  not compared; operating system and graphics adapter are not recorded.
 - The source digest misses `examples/showcase-common/src/progress.rs`, which
   the fixture compiles.
 - The [register of deferred acceptances](../acceptance-register.md) found that
   entries meeting level 2, keyboard and state tests, still differed from
-  shadcn/ui: a tested component is not a matching one. It also records that
-  ADR 0021 does not say whether its levels are cumulative.
+  shadcn/ui: a tested component is not a matching one. It also records that ADR
+  0021 does not say whether its levels are cumulative.
 
 ## Decision
 
@@ -70,11 +70,13 @@ A reference family is a named source with one or more pins.
   built on Base UI is still `shadcn-ui` evidence, not `base-ui` evidence. The
   `new-york-v4` pin stays valid for the comparisons that use it. Which style is
   Kit's default is open in ADR 0023; the pin says which style was measured.
-- For each entry and reference family the registry records one **mapping**:
+- For each entry, reference family and pin the registry records one
+  **mapping**, so a new pin never changes how earlier results are read:
   `direct` (the reference has the same control), `composed` (the reference
   builds it from other parts, which are named; only those parts are compared
   directly), `no-equivalent` (with the reason) or `pending` (not yet examined).
-  A similar-looking control is never substituted silently.
+  A reference family with no pin yet has one `pending` mapping, marked
+  unpinned. A similar-looking control is never substituted silently.
 - Each upstream inventory keeps its own order, names and pin, and joins the
   registry through entry names and scenario identifiers. Every documented
   upstream example maps to its scenarios or to a stated reason. A matching
@@ -103,33 +105,37 @@ Four separate questions, asked in this order, for one cell, scenario,
 implementation, renderer and reference pin (or none, for a claim that needs no
 reference):
 
-1. **Applicability**, declared before the run: `applicable`, or
-   `not comparable` with a reason. Only two reasons are valid: the reference
-   has no equivalent, or the renderer cannot express the check (pixels in a
-   terminal). Something Mik/ui has not built, or promised and fails to do, is
-   applicable. A `pending` mapping is applicable too.
+1. **Applicability**, declared before the run: `applicable`, or `not
+   comparable` with a reason. Only two reasons are valid: the reference has no
+   equivalent, or the renderer cannot express the check (pixels in a terminal).
+   Something Mik/ui has not built, or promised and fails to do, is applicable.
+   A `pending` mapping is applicable too.
 2. **Presence**: `mounted`, `not implemented` or `failed`. Mounted means that
-   the expected control and its action target were found, not that a page
-   loaded.
+   the expected part was found, and its action target when the scenario acts on
+   one, not that a page loaded. A headless run mounts nothing: its presence is
+   `constructed`, `not implemented` or `failed`.
 3. **Measurement**: ADR 0021's `not measured`, `measured and matching` or
-   `measured and different`. A listed known gap is still
-   `measured and different`, admitted. A runner error is recorded with its
-   message, and the measurement stays `not measured`.
+   `measured and different`. A listed known gap is still `measured and
+   different`, admitted. A runner error is recorded with its message, and the
+   measurement stays `not measured`.
 4. **Freshness**: `current`, `stale` or `unknown` (see "Staleness"). Only a
    current result is credited; the others count as `not measured` and stay
    visible.
 
 A cell is matching only when every check applicable to it matches. If two
-current results for the same check disagree, the cell counts as
-`measured and different` until the cause is found.
+current results for the same check disagree, the cell counts as `measured and
+different` until the cause is found.
 
 **Summaries** are always for one reference pin, one implementation and one
-renderer. They give three counts: present of expected, measured of applicable,
-matching of measured. Beside them they list the cells that are not comparable,
-failed, stale or in error. Not implemented, failed, pending, stale and
-unmeasured cells stay in the applicable count, so a missing target cannot raise
-a score. Counts from different reference families, or with and without an
-adapter, are never added or averaged.
+renderer. Cells of an unpinned reference family have a summary of their own,
+applicable and not measured. A summary gives present of expected, measured of
+applicable and matching of applicable. The last is the only match rate that may
+be quoted; matching of measured is a diagnostic, because it can rise when a
+target disappears. Beside the counts it lists the cells that are not
+comparable, failed, stale or in error. Not implemented, failed, pending, stale
+and unmeasured cells stay in the applicable count, so a missing target cannot
+raise the match rate. Counts from different reference families, or with and
+without an adapter, are never added or averaged.
 
 ### Provenance
 
@@ -147,8 +153,8 @@ reference of a keyboard test, says so; that is not a missing field.
   and version, browser or terminal, graphics adapter and driver, display scale,
   fonts, system accessibility settings.
 - **Outcome:** measured and expected values, status, evidence files with their
-  digests, date. For a system effect, the outcome
-  [ADR 0024](0024-design-adapters.md) defines: retained, changed, rejected or
+  digests, date. For a system effect, the outcome [ADR
+  0024](0024-design-adapters.md) defines: retained, changed, rejected or
   unavailable, with what was applied.
 
 ### Staleness
@@ -199,8 +205,10 @@ make different claims.
   reference. They are shown as not applicable, not as reached.
 - (proposed) Levels are cumulative in the summary: it names the highest level
   reached with every lower applicable level also met, and always names the
-  implementation. The status of each level stays visible. This settles the
-  question the acceptance register left open.
+  implementation and, from level 3 up, the `shadcn-ui` pin. Levels 3 and 4
+  combine only when both were reached against that same pin. The status of each
+  level stays visible. This settles the question the acceptance register left
+  open.
 - Kit's levels are measured with no adapter installed. A run with an adapter is
   labelled with its stack and enters no shadcn/ui count.
 - Automated semantics, visual inspection and a real screen-reader run are three
@@ -227,24 +235,29 @@ make different claims.
   keeps the version where readers accept unknown fields. A field removed,
   renamed or given another meaning, or a new status value, takes a new version.
   A reader refuses a version it does not know, and never guesses.
-- Reading `/1` in the new terms, row by row: a row marked `missing` is not
+- Reading `/1` in the new terms starts with the report's `run` outcome: an
+  aborted or incomplete run has no rows, and is kept as a runner error with its
+  reason, not measured. Then, row by row: a row marked `missing` is not
   measured, although its status is `gap`; otherwise `pass` is measured and
   matching, and `gap` is measured and different, admitted when `known`. Counts
   are recomputed from the rows, because the report's `summary` counts missing
   rows as measured. An `unverified` entry is not measured, unless its reason is
   one of the two valid for not comparable.
-- A `/1` report belongs to `shadcn-ui` at the pin it names, with no adapter.
-  Environment fields other than the browser and fonts are unknown. Existing
-  reports are neither rewritten nor converted, and keep the crediting of ADR
-  0021 for their own pin until a version 2 result covers the same cell.
+- A `/1` report belongs to `shadcn-ui` at the revision, style and reference
+  font it names, with no adapter. The font matters: the same revision is
+  measured with a normalized Lato and with the reference's own Geist, and these
+  are two pins. A report whose font cannot be identified is credited to
+  neither. Environment fields other than the browser and fonts are unknown.
+  Existing reports are neither rewritten nor converted, and keep the crediting
+  of ADR 0021 for their own pin until a version 2 result covers the same cell.
 - Authored data (the registry) and generated data (results) stay in separate
   files. A generated list with an unknown entry or scenario, or one older than
   its source, fails a check.
 
 ### Registry entry
 
-The spellings are proposals. ADR 0021 is revised under
-[issue #1284](https://github.com/mikbry/ui/issues/1284).
+The spellings are proposals. ADR 0021 is revised under [issue
+#1284](https://github.com/mikbry/ui/issues/1284).
 
 Target shape, not implemented:
 
@@ -258,8 +271,8 @@ Target shape, not implemented:
     "kit": "mikui_kit::Checkbox"
   },
   "references": {
-    "shadcn-ui": { "mapping": "direct", "pin": "<revision and style>", "page": "checkbox" },
-    "base-ui": { "mapping": "direct", "pin": "<package version>", "module": "@base-ui/react/checkbox" }
+    "shadcn-ui": [{ "pin": "<revision, style, font>", "mapping": "direct", "page": "checkbox" }],
+    "base-ui": [{ "pin": "<package version>", "mapping": "direct", "module": "@base-ui/react/checkbox" }]
   },
   "scenarios": ["space-toggle", "label", "mixed", "disabled", "controlled", "rtl"],
   "adapters": [{ "id": "apple", "requires": "kit" }]
