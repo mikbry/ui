@@ -4,6 +4,12 @@
 
 Accepted (Sprint 1, 2026-05-20).
 
+Amended by [ADR 0023](0023-component-ownership.md) (proposed, 2026-12-22): the
+registry stays, as the extension hook for a downstream crate's own components.
+Built-in components stop using it, against "there is no special case for
+built-ins": they reach the renderer as elements, one component at a time, and
+no new built-in one is registered here.
+
 ## Context
 
 Before [#14](https://github.com/mikbry/ui/issues/14), `mkui-web` rendered

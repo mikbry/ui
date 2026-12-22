@@ -14,6 +14,13 @@ proof uses handwritten FFI and immutable native receivers per session;
 physical keyboard/IME and Retina acceptance remain open. It is independent
 of accessibility projection and the existing winit adapter.
 
+Related since 2026-12-22 (both proposed): [ADR 0024](0024-design-adapters.md)
+says what a design adapter may ask of a native window, such as a material, and
+how the result is reported, and the [amendment to ADR
+0022](0022-application-core.md#amendment-of-2026-12-22) adds the platform
+methods that carry it. This record still decides who owns the AppKit views,
+their lifetimes and the presentation surface.
+
 ## Context
 
 Mikui needs explicit application/window ownership, host-loop embedding,

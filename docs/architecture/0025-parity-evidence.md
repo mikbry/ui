@@ -10,12 +10,12 @@ confirmation.
 
 ## Context
 
-[ADR 0021](0021-catalogue-registry.md) gives an entry one `reference`, a pinned
-shadcn/ui file. [ADR 0023](0023-component-ownership.md) splits a component into
-headless behaviour, Basic and Kit, and [ADR 0024](0024-design-adapters.md) adds
-adapters. One reference cannot judge all of them: an unstyled Basic control has
-no reason to look like shadcn/ui, and Apple rules make Kit differ from it on
-purpose.
+As first written, [ADR 0021](0021-catalogue-registry.md) gave an entry one
+`reference`, a pinned shadcn/ui file. [ADR 0023](0023-component-ownership.md)
+splits a component into headless behaviour, Basic and Kit, and [ADR
+0024](0024-design-adapters.md) adds adapters. One reference cannot judge all of
+them: an unstyled Basic control has no reason to look like shadcn/ui, and Apple
+rules make Kit differ from it on purpose.
 
 What exists today:
 
@@ -40,7 +40,7 @@ What exists today:
 - The [register of deferred acceptances](../acceptance-register.md) found that
   entries meeting level 2, keyboard and state tests, still differed from
   shadcn/ui: a tested component is not a matching one. It also records that ADR
-  0021 does not say whether its levels are cumulative.
+  0021 did not say whether its levels are cumulative.
 
 ## Decision
 
@@ -255,19 +255,20 @@ make different claims.
   the same revision is measured with a normalized Lato and with the reference's
   own Geist, and these are two pins. Rows are credited only when the font
   observed on the reference confirms the one the report declares (for Geist,
-  `font.shadcn.pinFaithful` is true; for Lato, `font.shadcn.normalized`). A
-  report that fits no pin, or more than one, is credited to none.
-  Environment fields other than the browser and fonts are unknown. Existing
-  reports are neither rewritten nor converted, and keep the crediting of ADR
-  0021 for their own pin until a version 2 result covers the same cell.
+  `font.shadcn.pinFaithful` is true; for Lato, `font.shadcn.normalized`) and,
+  with either reference font, only when Mik/ui was observed in its own Lato
+  (`font.mikui.normalized` is true). A report that fits no pin, or more than
+  one, is credited to none. Environment fields other than the browser and fonts
+  are unknown. Existing reports are neither rewritten nor converted, and keep
+  the crediting of ADR 0021 for their own pin until a version 2 result covers
+  the same cell.
 - Authored data (the registry) and generated data (results) stay in separate
   files. A generated list with an unknown entry or scenario, or one older than
   its source, fails a check.
 
 ### Registry entry
 
-The spellings are proposals. ADR 0021 is revised under [issue
-#1284](https://github.com/mikbry/ui/issues/1284).
+ADR 0021 defines the fields. The spellings are proposals.
 
 Target shape, not implemented:
 
@@ -289,12 +290,9 @@ Target shape, not implemented:
 }
 ```
 
-`adapters` says which adapters have rules for this entry; it creates no
-reference family. Under #1284, ADR 0021's single `reference` field becomes
-`references`, `recipe` and `implemented` become per implementation, the
-crediting rule gains the reference, configuration and environment causes, and
-`kind`'s value `recipe` (a composed page) needs a name that does not collide
-with a style recipe.
+The example leaves out ADR 0021's other fields and the reference families still
+`pending`. `adapters` says which adapters have rules for this entry; it creates
+no reference family.
 
 ### Four examples
 
@@ -336,8 +334,8 @@ with a style recipe.
   second format version to read during the transition; scenarios to author.
   Manual screen-reader runs go stale with any change to the digested sources
   until a tool computes a narrower set.
-- Issue #1284 revises ADR 0021. Until then, this ADR wins where they differ,
-  once confirmed.
+- ADR 0021 is revised to these fields. Where the two differ on what a reference
+  or a result means, this ADR wins, once confirmed.
 - This ADR implements nothing.
 
 ## Alternatives considered
