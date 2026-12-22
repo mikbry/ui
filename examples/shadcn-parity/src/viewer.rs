@@ -1,0 +1,95 @@
+//! Single-component scenes for the interactive viewer. Without a selection,
+//! the existing capture and measurement pages retain the full fixture.
+use mikui_core::components::View;
+use showcase_common as recipes;
+
+pub(super) fn selected() -> Option<String> {
+    let document = web_sys::window()?.document()?;
+    document.document_element()?.get_attribute("data-component")
+}
+
+pub(super) fn scene(id: &str) -> View {
+    let view = content(id);
+    let direction = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.document_element())
+        .and_then(|root| root.get_attribute("dir"));
+    match direction.as_deref() {
+        Some("rtl") => view.direction(mikui_core::layout::Direction::Rtl),
+        Some("ltr") => view.direction(mikui_core::layout::Direction::Ltr),
+        _ => view,
+    }
+}
+
+fn content(id: &str) -> View {
+    match id {
+        "accordion" => return super::viewer_accordion::examples(),
+        "alert" => return super::viewer_alert::examples(),
+        "alert-dialog" => return super::viewer_alert_dialog::examples(),
+        "aspect-ratio" => return super::viewer_aspect_ratio::examples(),
+        "attachment" => return super::viewer_attachment::examples(),
+        "badge" => return super::viewer_badge::examples(),
+        "breadcrumb" => return super::viewer_breadcrumb::examples(),
+        "avatar" => return super::viewer_avatar::examples(),
+        "bubble" => return super::viewer_bubble::examples(),
+        "card" => return super::viewer_card::examples(),
+        "calendar" => return super::viewer_calendar::examples(),
+        "carousel" => return super::viewer_carousel::examples(),
+        "chart" => return super::viewer_chart::examples(),
+        "checkbox" => return super::viewer_checkbox::examples(),
+        "code-block" => return super::viewer_code_block::examples(),
+        "collapsible" => return super::viewer_collapsible::examples(),
+        "combobox" => return super::viewer_combobox::examples(),
+        "command" => return super::viewer_command::examples(),
+        "data-table" => return super::viewer_data_table::examples(),
+        "hover-card" => return super::viewer_hover_card::examples(),
+        "input" => return super::viewer_input::examples(),
+        "input-group" => return super::viewer_input_group::examples(),
+        "input-otp" => return super::viewer_input_otp::examples(),
+        "item" => return super::viewer_item::examples(),
+        "kbd" => return super::viewer_kbd::examples(),
+        "label" => return super::viewer_label::examples(),
+        "marker" => return super::viewer_marker::examples(),
+        "menubar" => return super::viewer_menubar::examples(),
+        "message" => return super::viewer_message::examples(),
+        "message-scroller" => return super::viewer_message_scroller::examples(),
+        "native-select" => return super::viewer_native_select::examples(),
+        "navigation-menu" => return super::viewer_navigation_menu::examples(),
+        "pagination" => return super::viewer_pagination::examples(),
+        "popover" => return super::viewer_popover::examples(),
+        "progress" => return super::viewer_progress::examples(),
+        "questionnaire" => return super::viewer_questionnaire::examples(),
+        "radio-group" => return super::viewer_radio_group::examples(),
+        "field" => return super::viewer_field::examples(),
+        "empty" => return super::viewer_empty::examples(),
+        "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
+        "drawer" => return super::viewer_drawer::examples(),
+        "direction" => return super::viewer_direction::examples(),
+        "context-menu" => return super::viewer_context_menu::examples(),
+        "dialog" => return super::viewer_dialog::examples(),
+        "date-picker" => return super::viewer_date_picker::examples(),
+        "button" => return super::viewer_button::buttons(),
+        _ => {}
+    }
+    // Both renderers use the same inset and omit legacy capture classes.
+    let root = View::new().class("flex flex-col p-6");
+    match id {
+        // Reuse the standalone fixture rows now exposed by the docs sidebar.
+        "switch" => root.child(super::toggles(false)),
+        "tabs" => root.child(super::tabs(false)),
+        "toggle" => root.child(recipes::toggles::toggle()),
+        "toggle-group" => root.child(recipes::toggles::group()),
+        "select" => root.child(super::selects(false)),
+        "slider" => root.child(super::sliders(false)),
+        "textarea" => root.child(super::textareas(false)),
+        "scroll-area" => root.child(super::scroll_area(false)),
+        "separator" => root.child(super::separators(false)),
+        "table" => root.child(super::table(false)),
+        "typography" => root.child(recipes::typography::preview()),
+        "skeleton" => root.child(super::skeletons(false)),
+        "spinner" => root.child(super::spinners(false)),
+        _ => root.child(mikui_core::components::Text::new(
+            "No browser preview available.",
+        )),
+    }
+}

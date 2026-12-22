@@ -87,7 +87,7 @@ pub(crate) const DISABLED_ALPHA_FACTOR: f32 = 0.45;
 /// disabled element's chrome at (#506) — the *group* opacity [`disabled_dim`]
 /// applies, distinct from the pre-#506 [`DISABLED_ALPHA_FACTOR`] this
 /// renderer fed directly into its own linear-light blend.
-pub(crate) const DISABLED_CSS_ALPHA_FACTOR: f32 = 0.5;
+pub(crate) const DISABLED_CSS_ALPHA_FACTOR: f32 = mikui_style::button::DISABLED_OPACITY;
 
 // `BlendSpace` lives in `mikui-color` (renderer-neutral); this crate keeps
 // the type at its old path. The Graphics-specific notes that used to be its
@@ -416,7 +416,7 @@ const FOCUS_RING_WIDTH_PX: f32 = 2.0;
 /// outset Button/`TextField` real-keyboard-focus ring adopts shadcn's
 /// shape here. `pub(crate)` so [`crate::walker::render_text_field`] can
 /// paint the same halo shape for a focused `TextField` (#480).
-pub(crate) const FOCUS_RING_HALO_WIDTH_PX: f32 = 3.0;
+pub(crate) const FOCUS_RING_HALO_WIDTH_PX: f32 = mikui_style::button::FOCUS_WIDTH as f32;
 
 /// Alpha shadcn's own focus-ring box-shadow is composited at
 /// (`color-mix(in oklab, var(--ring) 50%, transparent)`, #480) — callers

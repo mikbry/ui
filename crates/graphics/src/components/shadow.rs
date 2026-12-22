@@ -14,6 +14,20 @@
 
 use crate::types::{Scene, Shadow};
 
+/// Maps a CSS `box-shadow` blur and spread onto the shadow painter's falloff
+/// (#1270). CSS blurs with a Gaussian of standard deviation `blur / 2`
+/// centred on the (spread) edge; the painter ramps linearly from full alpha
+/// at its edge to zero over `blur_radius * BLUR_EXTENT_PER_RADIUS`. A ramp
+/// with the Gaussian's own slope at the edge is `sigma * sqrt(2 pi)` wide,
+/// and centring it on the CSS edge moves the painter's edge in by half that.
+/// Feeding the CSS numbers straight through starts the ramp at the edge, so
+/// the shadow reads too dark right next to the card and too wide.
+pub(crate) fn painter_falloff(css_blur: f32, css_spread: f32) -> (f32, f32) {
+    use crate::render::shadow::BLUR_EXTENT_PER_RADIUS;
+    let ramp = css_blur.max(0.0) / 2.0 * (2.0 * std::f32::consts::PI).sqrt();
+    (ramp / BLUR_EXTENT_PER_RADIUS, css_spread - ramp / 2.0)
+}
+
 /// Push `shadow`'s chrome into `scene`. A thin, feature-independent wrapper
 /// — kept as its own function (rather than inlining `scene.shadow(shadow)`
 /// at each of `panel`/`glass_panel`/`toast_stack`/`card`'s own call sites)

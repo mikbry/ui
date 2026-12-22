@@ -33,6 +33,9 @@ pub struct DecodedImage {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ImageDecodeError {
+    /// Encoding a filtered image for an encoded-byte renderer failed.
+    #[error("png encode: {0}")]
+    Encode(#[from] png::EncodingError),
     /// The byte buffer is too short, or its magic bytes, match neither
     /// PNG's signature nor a RIFF/WEBP container.
     #[error("not a recognized PNG or WebP byte stream")]

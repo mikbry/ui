@@ -1,0 +1,8 @@
+[
+  { "id": "demo", "label": "Preview", "height": 480 },
+  { "id": "small", "label": "Size", "height": 384 },
+  { "id": "spacing", "label": "Spacing", "height": 544 },
+  { "id": "edge-to-edge", "label": "Edge-to-Edge", "height": 384 },
+  { "id": "image", "label": "Image", "height": 512 },
+  { "id": "rtl", "label": "RTL", "height": 480 }
+]

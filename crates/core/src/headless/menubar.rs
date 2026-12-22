@@ -261,6 +261,37 @@ impl Menubar {
     }
 }
 
+/// Roving trigger index for a retained bar. Popup ownership comes from the
+/// shared overlay stack, which also handles Escape, outside dismissal and clipping.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RovingBar {
+    pub active: Option<usize>,
+}
+
+impl RovingBar {
+    pub fn target(self, key: &str, rtl: bool, enabled: &[bool]) -> Option<usize> {
+        match key {
+            "Home" => enabled.iter().position(|&enabled| enabled),
+            "End" => enabled.iter().rposition(|&enabled| enabled),
+            "ArrowLeft" | "ArrowRight" => {
+                let active = self.active?;
+                let len = enabled.len();
+                let previous = (key == "ArrowLeft") != rtl;
+                (1..=len)
+                    .map(|step| {
+                        if previous {
+                            (active + len - step) % len
+                        } else {
+                            (active + step) % len
+                        }
+                    })
+                    .find(|&index| enabled[index])
+            }
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

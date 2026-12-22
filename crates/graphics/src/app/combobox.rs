@@ -4,40 +4,16 @@
 
 use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
-use mikui_core::error::MikuiError;
 use mikui_core::geometry;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind};
-use serde_json::Value;
 
 use super::WgpuApp;
-use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
 use crate::scroll::{ScrollState, WheelDelta};
-use crate::{Insets, Point};
+use crate::Point;
 
 mod popup;
 use popup::{Popup, Press};
-
-pub(crate) struct Renderer;
-
-impl WgpuRenderable for Renderer {
-    fn type_name(&self) -> &str {
-        TYPE_NAME
-    }
-
-    fn container_insets(&self, _: &Node, _: &Value) -> Option<Insets> {
-        Some(Insets::all(0.0))
-    }
-
-    fn render(
-        &self,
-        _: &Node,
-        _: &Value,
-        _: &mut WgpuRenderCtx<'_>,
-    ) -> Result<WgpuRenderOutcome, MikuiError> {
-        Ok(WgpuRenderOutcome::RecurseChildren)
-    }
-}
 
 pub(super) fn snapshot(node: &Node) -> Option<Snapshot> {
     match &node.kind {
@@ -58,12 +34,7 @@ pub(super) fn owner(tree: &AppTree, editor: NodeId) -> Option<(NodeId, Snapshot)
 }
 
 fn display(state: &Snapshot) -> &str {
-    let model = &state.model;
-    if model.is_open() {
-        model.query()
-    } else {
-        model.value().map_or("", |i| model.items()[i].label())
-    }
+    state.display()
 }
 
 // The owned AppKit adapter supports focus and expanded state on this

@@ -1,0 +1,9 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 112},
+  {"id": "description", "label": "Description", "frame": "center", "height": 176},
+  {"id": "choice-card", "label": "Choice Card", "frame": "center", "height": 264},
+  {"id": "fieldset", "label": "Fieldset", "frame": "center", "height": 192},
+  {"id": "disabled", "label": "Disabled", "frame": "center", "height": 112},
+  {"id": "invalid", "label": "Invalid", "frame": "center", "height": 192},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 208}
+]

@@ -21,7 +21,7 @@ use crate::bidi::{
 use crate::shaping::{ClusterLine, Direction, PlacedCluster, SourceCluster};
 use crate::{CompositeTextSystem, FontId};
 
-use super::bidi::{itemize, shape_items, validate_source, ParagraphDirection, PlannedRun};
+use super::bidi::{itemize, shape_items, validate_scripts, ParagraphDirection, PlannedRun};
 use super::{shape_face, ShapeError, MAX_CANDIDATES, MAX_OUTPUT_GLYPHS, MAX_SOURCE_BYTES};
 use harfrust::Script;
 
@@ -196,6 +196,44 @@ pub fn plan_wrapped_bidi_text(
     direction: ParagraphDirection,
     max_width_px: f32,
 ) -> Result<WrappedBidiPlan, ShapeError> {
+    wrap_bidi_text(
+        system,
+        source,
+        size_px,
+        candidates,
+        direction,
+        max_width_px,
+        false,
+    )
+}
+
+pub(super) fn wrap_bidi_label(
+    system: &CompositeTextSystem,
+    source: &str,
+    size_px: f32,
+    font: FontId,
+    max_width_px: f32,
+) -> Result<WrappedBidiPlan, ShapeError> {
+    wrap_bidi_text(
+        system,
+        source,
+        size_px,
+        &[font],
+        ParagraphDirection::Auto,
+        max_width_px,
+        true,
+    )
+}
+
+fn wrap_bidi_text(
+    system: &CompositeTextSystem,
+    source: &str,
+    size_px: f32,
+    candidates: &[FontId],
+    direction: ParagraphDirection,
+    max_width_px: f32,
+    allow_hebrew: bool,
+) -> Result<WrappedBidiPlan, ShapeError> {
     if source.len() > MAX_SOURCE_BYTES || candidates.len() > MAX_CANDIDATES {
         return Err(ShapeError::Limit);
     }
@@ -207,7 +245,7 @@ pub fn plan_wrapped_bidi_text(
     {
         return Err(ShapeError::Size);
     }
-    validate_source(source)?;
+    validate_scripts(source, allow_hebrew)?;
     let base = match direction {
         ParagraphDirection::Auto => BaseDirection::Auto,
         ParagraphDirection::Ltr => BaseDirection::Ltr,

@@ -91,7 +91,7 @@ impl WgpuRenderable for CheckboxPaint {
             let regions =
                 mikui_graphics::components::checkbox(ctx.scene, rect, false, false, &style);
             if checked || mixed {
-                reference_check(
+                mikui_graphics::components::checkbox_check_mark(
                     ctx.scene,
                     rect,
                     if mixed {
@@ -130,41 +130,6 @@ impl WgpuRenderable for CheckboxPaint {
         }
         Ok(WgpuRenderOutcome::ChildrenHandled)
     }
-}
-
-fn reference_check(scene: &mut mikui_graphics::Scene, rect: Rect, color: Color) {
-    use mikui_vector::{Bounds, FillRule, LineCap, LineJoin, PathCommand, Vec2, VectorPath};
-    use std::sync::{Arc, OnceLock};
-    // lucide-react 0.468.0: <path d="M20 6 9 17l-5-5"/>, viewBox 0 0 24 24,
-    // stroke-width=2, round caps/joins. Y-up path, centered 14px SVG box.
-    static CHECK: OnceLock<Arc<VectorPath>> = OnceLock::new();
-    let path = CHECK.get_or_init(|| {
-        Arc::new(VectorPath::new(
-            vec![
-                PathCommand::MoveTo(Vec2::new(20.0, -6.0)),
-                PathCommand::LineTo(Vec2::new(9.0, -17.0)),
-                PathCommand::LineTo(Vec2::new(4.0, -12.0)),
-            ],
-            FillRule::NonZero,
-            Bounds::new(Vec2::new(4.0, -17.0), Vec2::new(20.0, -6.0)),
-        ))
-    });
-    scene.vector_path(mikui_graphics::PlacedVectorPath {
-        path: path.clone(),
-        stroke: Some(mikui_vector::Stroke {
-            width_px: 2.0,
-            cap: LineCap::Round,
-            join: LineJoin::Round,
-            dash: None,
-        }),
-        stroke_color: color,
-        fill_color: None,
-        origin_px: [
-            rect.origin.x + (rect.size.width - 14.0) * 0.5,
-            rect.origin.y + (rect.size.height - 14.0) * 0.5,
-        ],
-        scale_px_per_unit: 14.0 / 24.0,
-    });
 }
 
 #[cfg(test)]

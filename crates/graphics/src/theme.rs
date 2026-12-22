@@ -22,6 +22,38 @@ use crate::types::{
 };
 use mikui_style::{ColorTokens, Oklch};
 
+/// Resolve a recipe color against the active Graphics token overrides.
+pub(crate) fn recipe_color(paint: mikui_style::recipe::Color, tokens: &ThemeTokens) -> Color {
+    use mikui_style::recipe::{Color as Paint, Token};
+
+    let token = |role| match role {
+        Token::Background => tokens.surface,
+        Token::Foreground | Token::CardForeground => tokens.surface_foreground,
+        Token::Card => tokens.card_fill,
+        Token::Primary => tokens.primary,
+        Token::PrimaryForeground => tokens.primary_foreground,
+        Token::Secondary => tokens.secondary,
+        Token::SecondaryForeground => tokens.secondary_foreground,
+        Token::Muted => tokens.muted,
+        Token::MutedForeground => tokens.muted_foreground,
+        Token::Border => tokens.border,
+        Token::Input => tokens.input,
+        Token::Destructive => tokens.destructive,
+        Token::Ring => tokens.primary_ring,
+    };
+    match paint {
+        Paint::Transparent => Color::TRANSPARENT,
+        Paint::Token(role) => token(role),
+        Paint::Tint(role, alpha) => token(role).multiply_alpha(alpha),
+        Paint::Mix(base, other, amount) => token(base).lerp(token(other), amount),
+        Paint::Srgb([r, g, b]) => Color::from_srgb(
+            f32::from(r) / 255.0,
+            f32::from(g) / 255.0,
+            f32::from(b) / 255.0,
+        ),
+    }
+}
+
 /// A deliberate CSS fill match, resolved for its actual target/backdrop.
 /// Used by the built-in neutral CSS fills (#452), not arbitrary authored
 /// materials. Custom chromatic colors retain the helper's approximation.
@@ -575,6 +607,9 @@ pub struct ThemeTokens {
     pub warning: Color,
     pub warning_foreground: Color,
     pub card_fill: Color,
+    /// Optional floating-surface background and foreground, mirroring
+    /// --popover and --popover-foreground. Defaults to card and body colors.
+    pub popover_colors: Option<(Color, Color)>,
     pub card_border: Color,
     /// Base tone for body copy; `Body`/`Muted`/`Caption` text variants are
     /// this color at different alpha.
@@ -1453,6 +1488,22 @@ impl Default for WgpuTheme {
 }
 
 impl WgpuTheme {
+    /// Apply the blue accent pair while preserving the host surface.
+    pub fn with_blue_accent(mut self, dark: bool) -> Self {
+        let colors = ColorTokens::blue(dark);
+        self.tokens.primary = oklch_to_color(colors.primary);
+        self.tokens.primary_foreground = oklch_to_color(colors.primary_foreground);
+        self.tokens.secondary = oklch_to_color(colors.secondary);
+        self.tokens.secondary_foreground = oklch_to_color(colors.secondary_foreground);
+        let t = &mut self.tokens;
+        t.button_default_idle_fill = t.primary;
+        t.button_default_idle_label = t.primary_foreground;
+        t.button_default_active_fill = t.primary.multiply_alpha(0.9);
+        t.button_default_active_label = t.primary_foreground;
+        t.button_secondary_idle_fill = t.secondary;
+        self
+    }
+
     /// Apply the optional DOM semantic contrast colors to this theme (#204).
     /// Keeps authored geometry, typography and unsupported material colors.
     /// State alpha/compositing remains backend-owned; this is not a blanket
@@ -1475,6 +1526,7 @@ impl WgpuTheme {
         t.surface_foreground = color("foreground");
         t.body_foreground = color("foreground");
         t.card_fill = color("card");
+        t.popover_colors = Some((color("popover"), color("popover-foreground")));
         t.card_border = color("border");
         t.primary = color("primary");
         t.primary_foreground = color("primary-foreground");
@@ -1574,6 +1626,7 @@ impl WgpuTheme {
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
             // --card: alpha kept at this backend's own 0.92.
+            popover_colors: None,
             card_fill: oklch_to_color(colors.card).with_alpha(0.92),
             // --border (#1240): the card edge is the shared border token, not a
             // hand literal; its 10% alpha is corrected at the paint site.
@@ -1671,6 +1724,7 @@ impl WgpuTheme {
             success_foreground: Color::rgba(0.05, 0.18, 0.09, 1.0),
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
+            popover_colors: None,
             card_fill: oklch_to_color(colors.card),
             // --border (#1240): opaque in the light palette. The old
             // `rgba(0,0,0,0.12)` literal blended in linear light to #f1f1f1.
@@ -4439,6 +4493,7 @@ mod tests {
             success_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
             warning: Color::rgba(0.95, 0.60, 0.05, 1.0),
             warning_foreground: Color::rgba(0.0, 0.0, 0.0, 1.0),
+            popover_colors: None,
             card_fill: Color::rgba(0.90, 0.92, 0.97, 1.0),
             card_border: Color::rgba(0.55, 0.55, 0.60, 1.0),
             body_foreground: Color::rgba(0.15, 0.15, 0.20, 1.0),

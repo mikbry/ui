@@ -1,15 +1,6 @@
-//! `select` (#581) — a disclosure trigger plus, only while open, a
-//! vertical list of options stacked directly below it.
-//!
-//! Unlike every other #581 widget this crate paints, `Select`'s open
-//! list is **in-flow**, not a floating popover: `walker::measure_custom`
-//! reserves the trigger's own height plus `option_count *
-//! DEFAULT_OPTION_ROW_HEIGHT_PX` while open, so later siblings get
-//! pushed down the page rather than the list painting over them. This is
-//! the deliberate, minimal, self-contained choice the standing #581
-//! scope rules call for — see `bridge::builtins::SelectRenderer`'s own
-//! doc for the full #619/#271 coordination note; nothing here touches
-//! `crates/core/src/overlay.rs`.
+//! Select paints the supplied trigger and rows. The legacy presentation
+//! reserves the list in flow. Intrinsically sized triggers keep their
+//! measured box while the list paints above or below the control.
 //!
 //! Keyboard/gamepad operability is delivered by
 //! [`mikui_core::headless::Select`] — its `handle_key_down` already
@@ -24,7 +15,12 @@ use super::label;
 use mikui_core::components::select::Row;
 
 pub(crate) fn trigger_height(props: &serde_json::Value) -> f32 {
-    if props["small"] == true {
+    if let Some(height) = props["trigger_height"]
+        .as_f64()
+        .filter(|height| (20.0..=48.0).contains(height))
+    {
+        height as f32
+    } else if props["small"] == true {
         32.0
     } else {
         DEFAULT_TRIGGER_HEIGHT_PX
@@ -82,7 +78,12 @@ pub fn select(
         trigger_style,
         list_style,
         false,
+        None,
+        false,
+        trigger_rect.height_end(),
+        DEFAULT_OPTION_ROW_HEIGHT_PX,
     )
+    .0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -97,7 +98,11 @@ pub(crate) fn paint(
     trigger_style: &InputStyle,
     list_style: &SelectListStyle,
     native: bool,
-) -> Vec<Rect> {
+    icon: Option<(f32, f32, crate::types::Color)>,
+    rtl: bool,
+    list_top: f32,
+    row_height: f32,
+) -> (Vec<Rect>, usize) {
     scene.quad(Quad {
         rect: trigger_rect,
         fill: trigger_style.fill,
@@ -107,16 +112,49 @@ pub(crate) fn paint(
             width: trigger_style.stroke_width,
         }),
     });
+    let compact = trigger_rect.size.height <= 28.0;
+    let left = if compact && icon.is_none() {
+        trigger_style.padding.left.min(7.0)
+    } else {
+        trigger_style.padding.left
+    };
     let mut right = trigger_style.padding.right;
     if native && trigger_rect.size.width >= 36.0 {
-        right = 36.0;
+        // Reserve the Base UI trigger's 16px icon, 6px gap and 8px end
+        // padding. The older 36px inset clipped labels that fit beside it.
+        if icon.is_none() {
+            right = if compact { 22.0 } else { 30.0 };
+        }
+        let (inset, offset, length, stroke, color) = match icon {
+            // The native chevron spans half its square viewport. Each
+            // diagonal has round caps extending half a stroke past its ends.
+            Some((inset, size, color)) => {
+                let stroke = size / 12.;
+                (
+                    inset,
+                    size / 8.,
+                    size / 4. * std::f32::consts::SQRT_2 + stroke,
+                    stroke,
+                    color,
+                )
+            }
+            None => (
+                right - 8.,
+                2.,
+                7.,
+                1.5,
+                trigger_style.text_color.multiply_alpha(0.5),
+            ),
+        };
+        let icon_x = if rtl {
+            trigger_rect.origin.x + inset
+        } else {
+            trigger_rect.origin.x + trigger_rect.size.width - inset
+        };
         // Two strokes keep the chevron independent of font coverage.
         let center = trigger_rect.center();
         for sign in [-1.0, 1.0] {
-            let pivot = Point::new(
-                trigger_rect.origin.x + trigger_rect.size.width - 22.0 + sign * 2.0,
-                center.y,
-            );
+            let pivot = Point::new(icon_x + sign * offset, center.y);
             scene.push_transform(crate::types::NodeTransform {
                 pivot,
                 rotation: -sign * std::f32::consts::FRAC_PI_4,
@@ -125,11 +163,11 @@ pub(crate) fn paint(
             });
             scene.quad(Quad {
                 rect: Rect::new(
-                    Point::new(pivot.x - 3.5, pivot.y - 0.75),
-                    Size::new(7.0, 1.5),
+                    Point::new(pivot.x - length / 2., pivot.y - stroke / 2.),
+                    Size::new(length, stroke),
                 ),
-                fill: trigger_style.text_color.multiply_alpha(0.5),
-                corner_radii: CornerRadii::all(0.75),
+                fill: color,
+                corner_radii: CornerRadii::all(stroke / 2.),
                 stroke: None,
             });
             scene.pop_transform();
@@ -137,12 +175,12 @@ pub(crate) fn paint(
     }
     let trigger_label_rect = Rect::new(
         Point::new(
-            trigger_rect.origin.x + trigger_style.padding.left,
+            trigger_rect.origin.x + if rtl { right } else { left },
             trigger_rect.origin.y
                 + (trigger_rect.size.height - trigger_style.text_style.line_height_px) * 0.5,
         ),
         Size::new(
-            (trigger_rect.size.width - trigger_style.padding.left - right).max(0.0),
+            (trigger_rect.size.width - left - right).max(0.0),
             trigger_style.text_style.line_height_px,
         ),
     );
@@ -151,24 +189,26 @@ pub(crate) fn paint(
         trigger_label_rect,
         trigger_label,
         TextStyle {
-            align: TextAlign::Start,
+            align: if rtl {
+                TextAlign::End
+            } else {
+                TextAlign::Start
+            },
             color: trigger_style.text_color,
             ..trigger_style.text_style
         },
     );
 
+    let popup_start = scene.primitives.len();
     if !open || option_labels.is_empty() {
-        return Vec::new();
+        return (Vec::new(), popup_start);
     }
 
     let list_rect = Rect::new(
-        Point::new(
-            trigger_rect.origin.x,
-            trigger_rect.origin.y + trigger_rect.size.height,
-        ),
+        Point::new(trigger_rect.origin.x, list_top),
         Size::new(
             trigger_rect.size.width,
-            option_labels.len() as f32 * DEFAULT_OPTION_ROW_HEIGHT_PX,
+            option_labels.len() as f32 * row_height,
         ),
     );
     scene.quad(Quad {
@@ -194,16 +234,35 @@ pub(crate) fn paint(
         let row_rect = Rect::new(
             Point::new(
                 list_rect.origin.x,
-                list_rect.origin.y + DEFAULT_OPTION_ROW_HEIGHT_PX * row as f32,
+                list_rect.origin.y + row_height * row as f32,
             ),
-            Size::new(list_rect.size.width, DEFAULT_OPTION_ROW_HEIGHT_PX),
+            Size::new(list_rect.size.width, row_height),
         );
 
         if !disabled && index == Some(highlighted) {
             scene.quad(Quad {
                 rect: row_rect,
                 fill: list_style.option_highlighted_fill,
-                corner_radii: CornerRadii::all(0.0),
+                corner_radii: if native {
+                    let top = if row == 0 {
+                        list_style.corner_radius
+                    } else {
+                        0.
+                    };
+                    let bottom = if row + 1 == option_labels.len() {
+                        list_style.corner_radius
+                    } else {
+                        0.
+                    };
+                    CornerRadii {
+                        top_left: top,
+                        top_right: top,
+                        bottom_left: bottom,
+                        bottom_right: bottom,
+                    }
+                } else {
+                    CornerRadii::all(0.)
+                },
                 stroke: None,
             });
         }
@@ -218,18 +277,24 @@ pub(crate) fn paint(
             list_style.label_idle
         };
         let indent = if native && index.is_some() { 12.0 } else { 0.0 };
+        let row_end = if icon.is_some() {
+            trigger_style.padding.left
+        } else {
+            trigger_style.padding.right
+        };
         let row_label_rect = Rect::new(
             Point::new(
-                row_rect.origin.x + trigger_style.padding.left + indent,
+                row_rect.origin.x
+                    + if rtl {
+                        row_end
+                    } else {
+                        trigger_style.padding.left + indent
+                    },
                 row_rect.origin.y
                     + (row_rect.size.height - list_style.label_style.line_height_px) * 0.5,
             ),
             Size::new(
-                (row_rect.size.width
-                    - indent
-                    - trigger_style.padding.left
-                    - trigger_style.padding.right)
-                    .max(0.0),
+                (row_rect.size.width - indent - trigger_style.padding.left - row_end).max(0.0),
                 list_style.label_style.line_height_px,
             ),
         );
@@ -238,7 +303,11 @@ pub(crate) fn paint(
             row_label_rect,
             option_text,
             TextStyle {
-                align: TextAlign::Start,
+                align: if rtl {
+                    TextAlign::End
+                } else {
+                    TextAlign::Start
+                },
                 color,
                 ..list_style.label_style
             },
@@ -247,7 +316,7 @@ pub(crate) fn paint(
         rows.push(row_rect);
     }
 
-    rows
+    (rows, popup_start)
 }
 
 #[cfg(test)]

@@ -1,0 +1,12 @@
+[
+  { "id": "demo", "label": "Preview", "height": 120 },
+  { "id": "basic", "label": "Basic", "height": 100 },
+  { "id": "badge", "label": "Badge", "height": 100 },
+  { "id": "badge-with-icon", "label": "Badge with Icon", "height": 100 },
+  { "id": "group", "label": "Avatar Group", "height": 100 },
+  { "id": "group-count", "label": "Avatar Group Count", "height": 100 },
+  { "id": "group-count-icon", "label": "Avatar Group with Icon", "height": 100 },
+  { "id": "sizes", "label": "Sizes", "height": 100 },
+  { "id": "dropdown", "label": "Dropdown", "height": 100 },
+  { "id": "rtl", "label": "RTL", "height": 168 }
+]

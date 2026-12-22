@@ -866,6 +866,8 @@ pub struct CompositeTextSystem {
     /// reserved [`FontId::BITMAP`], not the allocator).
     allocator: FontIdAllocator,
     pub(crate) fallback: super::fallback::FallbackState,
+    #[cfg(feature = "opentype-shaping")]
+    bidi_labels: Option<crate::shaping::opentype::BidiLabelCache>,
 }
 
 impl std::fmt::Debug for CompositeTextSystem {
@@ -884,6 +886,18 @@ impl Default for CompositeTextSystem {
 }
 
 impl CompositeTextSystem {
+    /// Enable OpenType shaping and visual ordering for fitting single-line
+    /// Latin/Arabic/Hebrew labels containing right-to-left text. A configured
+    /// fallback face must cover the whole label. Unsupported or overflowing
+    /// labels use the regular text layout policy.
+    #[cfg(feature = "opentype-shaping")]
+    pub fn enable_bidi_labels(&mut self) {
+        if self.bidi_labels.is_none() {
+            self.bidi_labels = Some(crate::shaping::opentype::BidiLabelCache::default());
+            self.invalidate_font_registry();
+        }
+    }
+
     /// Build a composite seeded with the built-in bitmap face:
     /// [`FontId::BITMAP`], `ProviderId(0)`, [`TextRenderClass::Bitmap`],
     /// [`FontSource::Builtin`], selectable by [`BITMAP_FAMILY`].
@@ -894,6 +908,8 @@ impl CompositeTextSystem {
             registry_revision: FontRegistryRevision::fresh(),
             allocator: FontIdAllocator::new(),
             fallback: super::fallback::FallbackState::default(),
+            #[cfg(feature = "opentype-shaping")]
+            bidi_labels: None,
         };
 
         // Provider 0 is always the bitmap adapter; its single face is the
@@ -931,6 +947,10 @@ impl CompositeTextSystem {
     /// Call only after a successful change to faces or effective fallback policy.
     pub(crate) fn invalidate_font_registry(&mut self) {
         self.fallback.invalidate();
+        #[cfg(feature = "opentype-shaping")]
+        if let Some(cache) = &mut self.bidi_labels {
+            cache.clear();
+        }
         self.registry_revision = FontRegistryRevision::fresh();
     }
 
@@ -1210,6 +1230,14 @@ impl TextSystem for CompositeTextSystem {
     }
 
     fn layout(&self, text: &str, spec: &LayoutSpec, max_width_px: Option<f32>) -> Vec<LayoutRun> {
+        #[cfg(feature = "opentype-shaping")]
+        if let Some(runs) = self
+            .bidi_labels
+            .as_ref()
+            .and_then(|cache| cache.layout(self, text, spec, max_width_px))
+        {
+            return runs;
+        }
         // Reverse-map the public FontId to its owning provider + local face.
         // layout is infallible: an unknown id — which the FontId opacity (#61)
         // makes callers unable to forge — degrades to the bitmap face rather

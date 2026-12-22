@@ -26,6 +26,10 @@ pub struct Checkbox {
     checked: bool,
     indeterminate: bool,
     disabled: bool,
+    invalid: bool,
+    nova: bool,
+    name: Option<String>,
+    table_role: Option<&'static str>,
     class: String,
     html_id: Option<String>,
     on_change: Option<Rc<dyn Fn(bool)>>,
@@ -37,6 +41,10 @@ impl Checkbox {
             checked: false,
             indeterminate: false,
             disabled: false,
+            invalid: false,
+            nova: false,
+            name: None,
+            table_role: None,
             class: String::new(),
             html_id: None,
             on_change: None,
@@ -59,6 +67,38 @@ impl Checkbox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
+    /// Use the Nova checkbox geometry and check mark.
+    pub fn nova(mut self) -> Self {
+        self.nova = true;
+        self
+    }
+
+    /// Supply an accessible name when a visible label cannot be associated.
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// This checkbox selects or clears all participating rows in its table.
+    /// A plain table uses a binary header unless the caller opts into
+    /// mixed selection with `indeterminate(true)`. Paged tables show the
+    /// partial selection of the current page automatically.
+    pub fn select_all_rows(mut self) -> Self {
+        self.table_role = Some("all");
+        self
+    }
+
+    /// This checkbox selects its containing row in a selectable table.
+    pub fn select_table_row(mut self) -> Self {
+        self.table_role = Some("row");
         self
     }
 
@@ -116,7 +156,7 @@ impl LowerToTree for Checkbox {
         let indeterminate = self.indeterminate;
         let disabled = self.disabled;
         let html_id = self.html_id.take();
-        tree.push_custom_with_actions(parent, "checkbox", class, |actions| {
+        let id = tree.push_custom_with_actions(parent, "checkbox", class, |actions| {
             let on_change = self.on_change.take();
             let on_check_action: Option<ActionId> = on_change.as_ref().map(|handler| {
                 let handler = Rc::clone(handler);
@@ -132,17 +172,40 @@ impl LowerToTree for Checkbox {
                 })
             });
 
-            json!({
+            let mut props = json!({
                 "checked": checked,
                 "indeterminate": indeterminate,
                 "disabled": disabled,
                 "id": html_id,
                 "on_check_action": on_check_action,
                 "on_uncheck_action": on_uncheck_action,
-            })
-        })
+            });
+            // An explicit accessibility hint opts out of retained native
+            // control updates, even when the value is null.
+            if let Some(name) = self.name.take() {
+                props["a11y"] = json!({"name": name});
+            }
+            if self.invalid {
+                props["invalid"] = json!(true);
+            }
+            if self.nova {
+                props["nova"] = json!(true);
+            }
+            if let Some(role) = self.table_role {
+                props["table_selection"] = json!(role);
+            }
+            props
+        })?;
+        if self.table_role == Some("all") && indeterminate {
+            tree.set_binding(id, MixedSelection);
+        }
+        Ok(id)
     }
 }
+
+/// Keep the partial-selection policy separate from the current check state.
+#[derive(PartialEq)]
+pub(super) struct MixedSelection;
 
 /// Flip a `"checkbox"` node's `checked` prop (clearing `indeterminate`)
 /// through a transient [`crate::headless::Checkbox`], write the result
@@ -197,11 +260,106 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
     new_props["indeterminate"] = json!(headless.is_indeterminate());
     tree.set_custom_props(id, &new_props);
 
+    if let Some(table) = selection_table(tree, id) {
+        if new_props["table_selection"] == "all" {
+            for member in table_checkboxes(tree, table) {
+                if selection_kind(tree, member) == Some("row") {
+                    let Some(mut member_props) = checkbox_props(tree, member).cloned() else {
+                        continue;
+                    };
+                    if member_props["disabled"] != true {
+                        member_props["checked"] = json!(new_checked);
+                        member_props["indeterminate"] = json!(false);
+                        tree.set_custom_props(member, &member_props);
+                    }
+                }
+            }
+        }
+        sync_table_selection(tree, table);
+    }
+
     if new_checked {
         on_check
     } else {
         on_uncheck
     }
+}
+
+fn checkbox_props(tree: &AppTree, id: NodeId) -> Option<&serde_json::Value> {
+    match &tree.get(id)?.kind {
+        NodeKind::Custom { type_name, props } if type_name == "checkbox" => Some(props),
+        _ => None,
+    }
+}
+
+fn selection_kind(tree: &AppTree, id: NodeId) -> Option<&str> {
+    checkbox_props(tree, id)?.get("table_selection")?.as_str()
+}
+
+/// The nearest table participating in this checkbox's row selection.
+pub fn selection_table(tree: &AppTree, checkbox: NodeId) -> Option<NodeId> {
+    selection_kind(tree, checkbox)?;
+    let mut node = tree.get(checkbox)?;
+    while let Some(parent) = node.parent {
+        node = tree.get(parent)?;
+        if matches!(node.kind, NodeKind::Table(_)) {
+            return Some(node.id);
+        }
+    }
+    None
+}
+
+fn table_checkboxes(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
+    let Some(node) = tree.get(root) else {
+        return Vec::new();
+    };
+    let mut pending = node.children.clone();
+    let mut selected = Vec::new();
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.get(id) else { continue };
+        if node.resolved.hidden {
+            continue;
+        }
+        if selection_kind(tree, id).is_some() {
+            selected.push(id);
+        }
+        if !matches!(node.kind, NodeKind::Table(_)) {
+            pending.extend(node.children.iter().copied());
+        }
+    }
+    selected
+}
+
+pub(crate) fn sync_table_selection(tree: &mut AppTree, table: NodeId) {
+    let items = table_checkboxes(tree, table);
+    let (checked_rows, unchecked_rows) = items
+        .iter()
+        .filter(|&&id| selection_kind(tree, id) == Some("row"))
+        .filter_map(|&id| checkbox_props(tree, id))
+        .filter(|props| props["disabled"] != true)
+        .fold((false, false), |(any_checked, any_unchecked), props| {
+            let checked = props["checked"] == true;
+            (any_checked || checked, any_unchecked || !checked)
+        });
+    for id in items {
+        if selection_kind(tree, id) == Some("all") {
+            if let Some(mut props) = checkbox_props(tree, id).cloned() {
+                props["checked"] = json!(checked_rows && !unchecked_rows);
+                let mixed = tree.binding::<MixedSelection>(table).is_some()
+                    || tree.binding::<MixedSelection>(id).is_some();
+                props["indeterminate"] = json!(mixed && checked_rows && unchecked_rows);
+                tree.set_custom_props(id, &props);
+            }
+        }
+    }
+}
+
+/// Whether a participating checkbox selects this row.
+pub fn table_row_selected(tree: &AppTree, row: NodeId) -> bool {
+    table_checkboxes(tree, row).into_iter().any(|id| {
+        selection_kind(tree, id) == Some("row")
+            && checkbox_props(tree, id).is_some_and(|props| props["checked"] == true)
+    })
 }
 
 #[cfg(test)]
@@ -235,6 +393,167 @@ mod tests {
         assert_eq!(props["checked"], serde_json::json!(true));
         assert_eq!(props["indeterminate"], serde_json::json!(false));
         assert_eq!(props["disabled"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn selectable_table_syncs_its_header_rows_and_disabled_members() {
+        use crate::components::{Table, TableCell, TableRow};
+
+        let header = || {
+            TableRow::new()
+                .cell(TableCell::header().child(Checkbox::new().id("all").select_all_rows()))
+        };
+        let row = |id, checked, disabled| {
+            TableRow::new().cell(
+                TableCell::new().child(
+                    Checkbox::new()
+                        .id(id)
+                        .checked(checked)
+                        .disabled(disabled)
+                        .select_table_row(),
+                ),
+            )
+        };
+        let mut app = Mikui::new().child(
+            Table::new()
+                .header(header())
+                .row(row("a", true, false))
+                .row(row("b", false, false))
+                .row(row("disabled", false, true)),
+        );
+        let tree = app.tree_mut();
+        let id = |wanted| {
+            tree.nodes()
+                .find_map(|node| {
+                    (checkbox_props(tree, node.id)?.get("id")?.as_str()? == wanted)
+                        .then_some(node.id)
+                })
+                .unwrap()
+        };
+        let (all, a, b, disabled) = (id("all"), id("a"), id("b"), id("disabled"));
+        assert_eq!(props_of(tree, all)["checked"], false);
+        assert_eq!(props_of(tree, all)["indeterminate"], false);
+        activate(tree, all);
+        assert!(table_row_selected(
+            tree,
+            tree.get(a)
+                .and_then(|n| n.parent)
+                .and_then(|cell| tree.get(cell)?.parent)
+                .unwrap()
+        ));
+        assert_eq!(props_of(tree, a)["checked"], true);
+        assert_eq!(props_of(tree, b)["checked"], true);
+        assert_eq!(props_of(tree, disabled)["checked"], false);
+        assert_eq!(props_of(tree, all)["checked"], true);
+        activate(tree, b);
+        assert_eq!(props_of(tree, all)["checked"], false);
+        assert_eq!(props_of(tree, all)["indeterminate"], false);
+        activate(tree, all);
+        activate(tree, all);
+        assert_eq!(props_of(tree, a)["checked"], false);
+        assert_eq!(props_of(tree, b)["checked"], false);
+    }
+
+    #[test]
+    fn plain_table_can_explicitly_request_a_mixed_header() {
+        use crate::components::{Table, TableCell, TableRow};
+        let header = Checkbox::new()
+            .id("all")
+            .indeterminate(true)
+            .select_all_rows();
+        let row = |id, checked| {
+            TableRow::new().cell(
+                TableCell::new().child(Checkbox::new().id(id).checked(checked).select_table_row()),
+            )
+        };
+        let mut app = Mikui::new().child(
+            Table::new()
+                .header(TableRow::new().cell(TableCell::header().child(header)))
+                .row(row("a", true))
+                .row(row("b", false)),
+        );
+        let tree = app.tree_mut();
+        let find = |name| {
+            tree.nodes()
+                .find(|node| checkbox_props(tree, node.id).is_some_and(|p| p["id"] == name))
+                .unwrap()
+                .id
+        };
+        let (header, a, b) = (find("all"), find("a"), find("b"));
+        assert_eq!(props_of(tree, header)["indeterminate"], true);
+        for (row, mixed) in [(b, false), (a, true), (b, false)] {
+            activate(tree, row);
+            assert_eq!(props_of(tree, header)["indeterminate"], mixed);
+        }
+    }
+
+    #[test]
+    fn retained_table_header_tracks_mixed_checked_and_empty_pages() {
+        use crate::components::{
+            data_table::{TableAction, TableController},
+            DataTableView, TableCell, TableRow, TextField, View, ViewUpdate,
+        };
+
+        let controller = TableController::default();
+        let header = TableRow::new()
+            .cell(TableCell::header().child(Checkbox::new().id("all").select_all_rows()));
+        let view = DataTableView::new(controller.clone(), TextField::new(""), View::new(), header)
+            .page_size(2);
+        let view = [
+            ("a", true, false),
+            ("b", false, false),
+            ("off", false, true),
+        ]
+        .into_iter()
+        .fold(view, |view, (id, checked, disabled)| {
+            view.row(
+                id,
+                id,
+                TableRow::new().cell(
+                    TableCell::new().child(
+                        Checkbox::new()
+                            .id(id)
+                            .checked(checked)
+                            .disabled(disabled)
+                            .select_table_row(),
+                    ),
+                ),
+            )
+        });
+        let mut app = Mikui::new().child(view);
+        let tree = app.tree_mut();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let id = |wanted| {
+            tree.nodes()
+                .find_map(|node| {
+                    (checkbox_props(tree, node.id)?["id"] == wanted).then_some(node.id)
+                })
+                .unwrap()
+        };
+        let (all, a, b) = (id("all"), id("a"), id("b"));
+        let state = |tree: &AppTree| {
+            let header = props_of(tree, all);
+            (header["checked"] == true, header["indeterminate"] == true)
+        };
+        assert_eq!(state(tree), (false, true));
+
+        activate(tree, b);
+        assert_eq!(state(tree), (true, false));
+        activate(tree, a);
+        assert_eq!(state(tree), (false, true));
+        activate(tree, b);
+        assert_eq!(state(tree), (false, false));
+        activate(tree, all);
+        assert_eq!(state(tree), (true, false));
+
+        controller.request(TableAction::Next);
+        ViewUpdate::refresh(tree, root).unwrap();
+        assert_eq!(state(tree), (false, false));
+        assert_eq!(props_of(tree, a)["checked"], true);
+        assert_eq!(props_of(tree, b)["checked"], true);
+        controller.request(TableAction::Previous);
+        ViewUpdate::refresh(tree, root).unwrap();
+        assert_eq!(state(tree), (true, false));
     }
 
     #[test]

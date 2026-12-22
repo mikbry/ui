@@ -1,0 +1,10 @@
+[
+  { "id": "demo", "label": "Preview", "height": 464 },
+  { "id": "basic", "label": "Basic", "height": 352 },
+  { "id": "grid", "label": "Add a Grid", "height": 352 },
+  { "id": "axis", "label": "Add an Axis", "height": 352 },
+  { "id": "tooltip", "label": "Add Tooltip", "height": 352 },
+  { "id": "legend", "label": "Add Legend", "height": 352 },
+  { "id": "tooltip-anatomy", "label": "Tooltip", "height": 480 },
+  { "id": "rtl", "label": "RTL", "height": 400 }
+]

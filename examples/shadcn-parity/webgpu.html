@@ -33,7 +33,8 @@
     width: 100%;
     height: 100vh;
     min-height: 100vh;
-    touch-action: none;
+    /* Keep one-finger input on the canvas and browser pinch zoom available. */
+    touch-action: pinch-zoom;
     /* #391: `mikui_web::canvas::CanvasApp` paints its own keyboard-focus
        ring *inside* the canvas (`focus_ring_color`, #388/#391's Tab-focus
        traversal) — without this, the browser's own native outline paints
@@ -303,7 +304,9 @@
     // `canvas_start()`, caught below in the same way.
     function showFallback(reason) {
       canvas.style.display = 'none';
+      canvas.removeAttribute('data-viewer-content');
       fallback.style.display = 'block';
+      if (params.has('component')) fallback.setAttribute('data-viewer-content', '');
       result.textContent = `UNSUPPORTED: ${reason}`;
       document.documentElement.dataset.smoke = 'unsupported';
     }
@@ -317,11 +320,14 @@
     // fixture.
     const simulateUnsupported = params.get('simulateUnsupportedWebgpu') === '1';
 
-    if (simulateUnsupported || !('gpu' in navigator)) {
+    const component = params.get('component');
+    if (component && !(await import('./viewer-pane.mjs')).prepareMikui(component, canvas)) {
+      // The pane already explains which host integration is missing.
+    } else if (simulateUnsupported || !('gpu' in navigator)) {
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_control, debug_focused_control_center, debug_background_color, set_canvas_theme, set_animation_time, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -382,6 +388,9 @@
         // `canvas_start`'s own initial `theme_for(query_param("theme"))`
         // already set the exact same value, so this just redraws the same
         // frame.
+        // Mounting an auxiliary DOM root (e.g. notifications) applies its
+        // initial theme to the body. Keep it in sync with the canvas.
+        setTheme(lastRequestedTheme);
         set_canvas_theme(lastRequestedTheme);
 
         // `?testThemeToggle=<theme>` (webgpu-smoke.mjs only, #484 review):
@@ -406,8 +415,13 @@
         // have actually run by the time anything below reads their result.
         await new Promise((resolve) => setTimeout(resolve, 0));
 
+        if (component) await (await import('./viewer-pane.mjs')).installRowAnchors(component, canvas);
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
+        if (['button', 'spinner', 'attachment', 'badge', 'input-group', 'marker', 'message'].includes(component)) {
+          const { animateSpinners } = await import('./viewer-pane.mjs');
+          await animateSpinners(canvas, component, set_animation_time);
+        }
         // #484 review round 3: always set (not behind a `?` param) — cheap,
         // synchronous, and the thing a smoke test can actually assert
         // against to confirm the *canvas's* active theme (not just the
@@ -562,7 +576,7 @@
             String(!overScrollAreaNotPrevented);
         }
         // The smoke runner asserts the exact focus order in both directions.
-        const tabStopCount = 21;
+        const tabStopCount = 22;
         const scrollAreaTabStop = 5;
         const tab = (shift = false) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
           key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,

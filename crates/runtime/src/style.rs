@@ -117,29 +117,10 @@
 //! the general twin of `WgpuTheme::input_for_viewport`'s width-conditional
 //! resolution, generalized from Input to any node.
 //!
-//! Kept to the same small field set [`StateStyle`] uses for state variants
-//! — only [`ResponsiveOverride::hidden`] and
-//! [`ResponsiveOverride::flex_column`], the two properties the codebase
-//! actually gates on a breakpoint today (`hidden sm:block` on the showcase
-//! header's subtitle, `flex-col sm:flex-row` on its footer — both in
-//! `examples/showcase-common/src/lib.rs`) — rather than a full nested
-//! `ResolvedStyle`. Each field is `Option<bool>`, not a plain `bool`: a
-//! responsive variant must be able to *clear* a base utility (`sm:block`
-//! turns `hidden` back off at/above `sm:`), not just set one the way a
-//! `hover:` color swap does, so `None` ("this breakpoint doesn't mention
-//! the property") has to stay distinguishable from an explicit
-//! `Some(false)`.
-//!
-//! `mikui_layout::flex` (the one consumer of `ResolvedStyle::hidden`/
-//! `flex_column` outside a backend's own paint step) threads a
-//! `viewport_width` through its recursive layout pass and calls
-//! [`ResolvedStyle::at_viewport`] at the two sites that read either field
-//! — `is_visible` and `direction` — so hidden/visible and row/column
-//! decisions agree with whatever width the box was actually laid out
-//! against, mirroring #437's "layout and paint must agree" discipline for
-//! `Input`'s font size. `mikui-graphics`'s own paint-time `node.resolved.hidden`
-//! check in `walker.rs` resolves against the same `ctx.viewport_width`
-//! #437 already threaded through for `Input`.
+//! Breakpoints can override visibility, flex direction and numeric container
+//! width. Each property is optional so a later tier can keep an earlier value.
+//! Layout resolves these properties using the same viewport for intrinsic
+//! measurement and final placement. Graphics uses it for visibility too.
 //!
 //! `mikui-console` has no real pixel viewport (a terminal's "width" is a
 //! column count the showcase's breakpoints were never designed against),
@@ -177,6 +158,12 @@ impl StyleClass {
             raw: s.into(),
             ..Self::default()
         }
+    }
+
+    pub fn scrolls_horizontally(&self) -> bool {
+        self.raw
+            .split_whitespace()
+            .any(|token| token == "overflow-x-auto")
     }
 
     pub fn conversation(&self) -> Option<crate::conversation::ConversationSlot> {
@@ -262,10 +249,15 @@ pub const BREAKPOINT_MD_PX: f32 = 768.0;
 /// Structural override applied by an `sm:`/`md:` width-conditional variant
 /// on top of a node's base [`ResolvedStyle`] (#473) — see this module's
 /// `## sm:/md: responsive variants` doc section for why the field set is
-/// this small and why each field is `Option<bool>` rather than a plain
-/// `bool`.
+/// this small and why each field is optional.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct ResponsiveOverride {
+    /// Numeric container width in the same units as the base width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Explicit display override for a responsive flex container.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex: Option<bool>,
     /// `sm:hidden` (`Some(true)`) or a visible display utility like
     /// `sm:block` (`Some(false)`) — read by `mikui_layout::flex::is_visible`
     /// and `mikui-graphics`'s own paint-time hidden check.
@@ -279,6 +271,12 @@ impl ResponsiveOverride {
     /// Apply this override's `Some` fields onto `out`, leaving any `None`
     /// field of `self` untouched on `out`.
     fn apply(&self, out: &mut ResolvedStyle) {
+        if let Some(width) = self.width {
+            out.width = Some(width);
+        }
+        if let Some(flex) = self.flex {
+            out.flex = flex;
+        }
         if let Some(hidden) = self.hidden {
             out.hidden = hidden;
         }
@@ -350,17 +348,27 @@ pub struct ResolvedStyle {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gap_half: bool,
     pub space_x: Option<u32>,
+    /// A negative space-x utility overlaps adjacent inline children.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space_x_negative: bool,
     pub space_y: Option<u32>,
     /// mb-* / mt-* / mt-N — vertical margin in tailwind half-rem units.
     pub margin_bottom: Option<u32>,
     pub margin_top: Option<u32>,
-    /// p-* / px-* / py-* — padding in tailwind half-rem units.
+    /// Padding in Tailwind quarter-rem units.
     pub padding: Option<u32>,
     pub padding_x: Option<u32>,
     pub padding_y: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding_top: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding_bottom: Option<u32>,
     /// h-* — height: `Some(n)` for h-N, `None` for h-auto (default).
     /// `height_auto = true` distinguishes `h-auto` from "not set".
     pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<u32>,
+
     pub height_auto: bool,
     /// w-* — explicit width in tailwind quarter-rem units (#380), same
     /// scale/convention as `gap-*`/`h-*`. `None` means content-driven
@@ -503,7 +511,9 @@ impl ResolvedStyle {
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
 pub enum TextSize {
+    Xs,
     Sm,
+    Base,
     Xl,
     Xl2,
     Xl4,
@@ -622,6 +632,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
     }
 
     match token {
+        "overflow-x-auto" => {}
         "flex" => out.flex = true,
         "flex-1" => out.flex_grow = true,
         "flex-col" => out.flex_column = true,
@@ -630,11 +641,13 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "container" => out.container = true,
         "mx-auto" => out.mx_auto = true,
         "mt-auto" => out.mt_auto = true,
-        "hidden" => out.hidden = true,
+        "hidden" | "sr-only" => out.hidden = true,
         "shrink-0" => out.shrink_0 = true,
         "h-auto" => out.height_auto = true,
         "max-w-4xl" => out.max_w_4xl = true,
+        "text-xs" => out.text_size = Some(TextSize::Xs),
         "text-sm" => out.text_size = Some(TextSize::Sm),
+        "text-base" => out.text_size = Some(TextSize::Base),
         "text-lg" => out.text_size = Some(TextSize::Lg),
         "text-3xl" => out.text_size = Some(TextSize::Xl3),
         "text-xl" => out.text_size = Some(TextSize::Xl),
@@ -755,27 +768,34 @@ fn apply_responsive_variant(
     slot: &mut Option<ResponsiveOverride>,
     unknown_count: &mut u32,
 ) {
+    if let Some(width) = scale_suffix(rest, "w-") {
+        slot.get_or_insert_with(ResponsiveOverride::default).width = Some(width);
+        return;
+    }
     let delta = match rest {
         "hidden" => ResponsiveOverride {
+            flex: None,
+            width: None,
             hidden: Some(true),
             flex_column: None,
         },
-        // `block`: the one visible-display utility actually needed to
-        // pair with a base `hidden` (`hidden sm:block` — see the module
-        // doc section this function's own doc links to). Real Tailwind
-        // also has `sm:flex`/`sm:inline`/etc as distinct display values;
-        // only `block` has a showcase call site today, so only it is
-        // recognised — same "ship what's used" discipline `JUSTIFY_VALUES`
-        // follows.
-        "block" => ResponsiveOverride {
+        // A visible display utility cancels a base hidden class. Flex
+        // also enables row layout when no base display was specified.
+        "block" | "flex" => ResponsiveOverride {
+            flex: (rest == "flex").then_some(true),
+            width: None,
             hidden: Some(false),
             flex_column: None,
         },
         "flex-row" => ResponsiveOverride {
+            flex: None,
+            width: None,
             hidden: None,
             flex_column: Some(false),
         },
         "flex-col" => ResponsiveOverride {
+            flex: None,
+            width: None,
             hidden: None,
             flex_column: Some(true),
         },
@@ -789,6 +809,9 @@ fn apply_responsive_variant(
         }
     };
     let override_ = slot.get_or_insert_with(ResponsiveOverride::default);
+    if delta.flex.is_some() {
+        override_.flex = delta.flex;
+    }
     if delta.hidden.is_some() {
         override_.hidden = delta.hidden;
     }
@@ -829,6 +852,12 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
     }
     if let Some(n) = scale_suffix(token, "space-x-") {
         out.space_x = Some(n);
+        out.space_x_negative = false;
+        return true;
+    }
+    if let Some(n) = scale_suffix(token, "-space-x-") {
+        out.space_x = Some(n);
+        out.space_x_negative = true;
         return true;
     }
     if let Some(n) = scale_suffix(token, "space-y-") {
@@ -851,8 +880,20 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
         out.padding_y = Some(n);
         return true;
     }
+    if let Some(n) = scale_suffix(token, "pt-") {
+        out.padding_top = Some(n);
+        return true;
+    }
+    if let Some(n) = scale_suffix(token, "pb-") {
+        out.padding_bottom = Some(n);
+        return true;
+    }
     if let Some(n) = scale_suffix(token, "p-") {
         out.padding = Some(n);
+        return true;
+    }
+    if let Some(n) = scale_suffix(token, "max-h-") {
+        out.max_height = Some(n);
         return true;
     }
     if let Some(n) = scale_suffix(token, "h-") {
@@ -1175,6 +1216,8 @@ mod tests {
         assert_eq!(
             r.sm,
             Some(ResponsiveOverride {
+                flex: None,
+                width: None,
                 hidden: Some(false),
                 flex_column: None,
             })
@@ -1191,6 +1234,18 @@ mod tests {
     }
 
     #[test]
+    fn responsive_flex_reveals_a_hidden_row_only_at_its_breakpoint() {
+        let style = StyleClass::from_str("hidden md:flex flex-col md:flex-row")
+            .parse()
+            .unwrap();
+        assert_eq!(style.unknown_count, 0);
+        let narrow = style.at_viewport(BREAKPOINT_MD_PX - 1.);
+        assert!(narrow.hidden && narrow.flex_column);
+        let wide = style.at_viewport(BREAKPOINT_MD_PX);
+        assert!(wide.flex && !wide.hidden && !wide.flex_column);
+    }
+
+    #[test]
     fn sm_flex_row_resolves_to_a_responsive_override() {
         // #473: the showcase footer's real class string — `flex-col` as
         // the base (mobile-first) direction, `sm:flex-row` overriding it
@@ -1201,6 +1256,8 @@ mod tests {
         assert_eq!(
             r.sm,
             Some(ResponsiveOverride {
+                flex: None,
+                width: None,
                 hidden: None,
                 flex_column: Some(false),
             })

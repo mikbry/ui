@@ -1,0 +1,8 @@
+[
+  { "id": "demo", "label": "Preview", "height": 424 },
+  { "id": "image", "label": "Image", "height": 304 },
+  { "id": "states", "label": "States", "height": 520 },
+  { "id": "sizes", "label": "Sizes", "height": 360 },
+  { "id": "group", "label": "Group", "height": 224 },
+  { "id": "trigger", "label": "Trigger", "height": 224 }
+]

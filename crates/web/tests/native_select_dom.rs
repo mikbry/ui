@@ -103,3 +103,39 @@ fn native_select_scopes_changes_to_the_mount_and_rejects_disabled_or_disposed_ch
     left.remove();
     right.remove();
 }
+
+#[wasm_bindgen_test]
+fn native_select_projects_invalid_size_and_disabled_group_by_position() {
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let output = changes.clone();
+    let (root, select) = mount(
+        Select::native("Department")
+            .small(true)
+            .invalid(true)
+            .item(SelectOption::new("", "Select department"))
+            .group("Team", [SelectOption::new("one", "First")])
+            .disabled_group("Team", [SelectOption::new("two", "Second")])
+            .on_value_change(move |value| output.borrow_mut().push(value.to_owned())),
+    );
+    assert_eq!(
+        select.get_attribute("aria-invalid").as_deref(),
+        Some("true")
+    );
+    assert_eq!(select.get_attribute("data-size").as_deref(), Some("sm"));
+    assert_eq!(select.query_selector_all("optgroup").unwrap().length(), 2);
+    assert!(select
+        .query_selector("optgroup[disabled] option[value=two]")
+        .unwrap()
+        .is_some());
+    assert!(select
+        .query_selector("option[value='']:enabled")
+        .unwrap()
+        .is_some());
+    change(&select, "one");
+    change(&select, "two");
+    assert_eq!(select.value(), "one");
+    change(&select, "");
+    assert_eq!(*changes.borrow(), ["one", ""]);
+    dispose_windowed_collections(&root);
+    root.remove();
+}

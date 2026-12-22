@@ -127,7 +127,7 @@ fn removing_a_field_error_keeps_the_help_reference_and_drops_the_error() {
         .query_selector(&format!("[id={error}]"))
         .unwrap()
         .is_none());
-    assert_eq!(describedby(&input), [help.clone()]);
+    assert_eq!(describedby(&input), std::slice::from_ref(&help));
     for id in describedby(&input) {
         assert!(
             mount
@@ -150,6 +150,44 @@ fn removing_help_keeps_a_surviving_error_reference() {
     let before = describedby(&input);
     remove(&mount, FieldSlot::Description);
     assert_eq!(describedby(&input), [before[1].clone()]);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn wrapped_controls_receive_labels_and_live_validation() {
+    use mikui_core::components::{Select, Toggle};
+    let (host, app) = host_app();
+    let mount = app
+        .child(
+            Field::new("Plan", Select::native("Plan").option("Free").id("plan"))
+                .description("Choose a plan"),
+        )
+        .child(Field::new("Sharing", Toggle::new()))
+        .mount()
+        .unwrap();
+    let fields = field_nodes(&mount);
+    for id in fields {
+        assert!(mount.set_field_errors(id, ["Invalid"]).unwrap());
+    }
+    for selector in ["select#plan", "input[role=switch]"] {
+        let control = mount.root().query_selector(selector).unwrap().unwrap();
+        assert_eq!(
+            control.get_attribute("aria-invalid").as_deref(),
+            Some("true")
+        );
+        assert!(!control.id().is_empty());
+        assert!(mount
+            .root()
+            .query_selector(&format!("label[for='{}']", control.id()))
+            .unwrap()
+            .is_some());
+        assert!(tokens(&control).iter().any(|id| id.contains("error")));
+    }
+    assert!(mount
+        .root()
+        .query_selector("[data-slot=native-select-wrapper] > [data-slot=native-select]")
+        .unwrap()
+        .is_some());
     host.remove();
 }
 

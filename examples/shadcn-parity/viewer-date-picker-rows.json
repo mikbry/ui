@@ -1,0 +1,10 @@
+[
+  { "id": "demo", "label": "Preview", "height": 120 },
+  { "id": "basic", "label": "Basic", "height": 136 },
+  { "id": "range", "label": "Range Picker", "height": 144 },
+  { "id": "dob", "label": "Date of Birth", "height": 136 },
+  { "id": "input", "label": "Input", "height": 144 },
+  { "id": "time", "label": "Time Picker", "height": 144 },
+  { "id": "natural-language", "label": "Natural Language Picker", "height": 168 },
+  { "id": "rtl", "label": "RTL", "height": 156 }
+]

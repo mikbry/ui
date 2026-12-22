@@ -52,6 +52,18 @@ pub trait LeafMeasure {
 
     /// Measure a specific plain Text node. Backends with prepared geometry
     /// can match its node ID. Other backends use their normal text metrics.
+    fn measure_text_leaf(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        id: mikui_runtime::NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let _ = tree;
+        self.measure_text_node(id, text, style, max_width_px)
+    }
+
     fn measure_text_node(
         &self,
         _id: NodeId,
@@ -95,6 +107,16 @@ pub trait LeafMeasure {
         max_width_px: Option<f32>,
     ) -> Measured;
 
+    /// Measure a Button with its optional size and inline adornments.
+    fn measure_button_node(
+        &self,
+        button: &mikui_runtime::ButtonProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.measure_button(&button.label, button.variant, style, max_width_px)
+    }
+
     /// Measure a `TextField` node (#312). Unlike [`Self::measure_button`],
     /// a text field's width is normally container-driven (it stretches to
     /// fill its row, like a real `<input>`), not content-driven — callers
@@ -126,6 +148,33 @@ pub trait LeafMeasure {
     ) -> Measured {
         let _ = (type_name, props, style, max_width_px);
         Measured::default()
+    }
+
+    /// Allow a host to measure a leaf from typed presentation values.
+    /// Hosts without such values retain their existing measurement path.
+    fn measure_custom_leaf(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        id: NodeId,
+        type_name: &str,
+        props: &serde_json::Value,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let _ = (tree, id);
+        self.measure_custom(type_name, props, style, max_width_px)
+    }
+
+    /// Intrinsic block height of a text editor, including its insets. Only
+    /// nodes opting into content-based sizing use this callback.
+    fn measure_text_content_height(
+        &self,
+        _tree: &mikui_runtime::AppTree,
+        _node: &mikui_runtime::Node,
+        _viewport_width: f32,
+        _width: f32,
+    ) -> Option<f32> {
+        None
     }
 
     /// Opt a custom node into ordinary flex layout for its children.

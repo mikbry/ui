@@ -1,0 +1,16 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 156},
+  {"id": "inline-start", "label": "Inline Start", "frame": "center", "height": 184},
+  {"id": "inline-end", "label": "Inline End", "frame": "center", "height": 184},
+  {"id": "block-start", "label": "Block Start", "frame": "center", "height": 420},
+  {"id": "block-end", "label": "Block End", "frame": "center", "height": 420},
+  {"id": "icon", "label": "Icon", "frame": "center", "height": 336},
+  {"id": "text", "label": "Text", "frame": "center", "height": 416},
+  {"id": "button", "label": "Button", "frame": "center", "height": 352},
+  {"id": "kbd", "label": "Kbd", "frame": "center", "height": 156},
+  {"id": "dropdown", "label": "Dropdown", "frame": "center", "height": 308},
+  {"id": "spinner", "label": "Spinner", "frame": "center", "height": 296},
+  {"id": "textarea", "label": "Textarea", "frame": "center", "height": 408},
+  {"id": "custom", "label": "Custom", "frame": "center", "height": 244},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 560}
+]

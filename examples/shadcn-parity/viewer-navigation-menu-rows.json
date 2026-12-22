@@ -1,0 +1,4 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 408},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 408}
+]

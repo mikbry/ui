@@ -24,9 +24,10 @@
 //! never baked into a `Line` at walk time.
 
 use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_width};
+use mikui_core::components::view_input::ViewInput;
 use mikui_runtime::{
-    ActionId, AppTree, ButtonVariant, ColorRole, FieldSlot, NodeId, NodeKind, ResolvedStyle,
-    TableSectionKind, TextVariant,
+    tree_access_semantics, AccessChecked, AccessRole, ActionId, AppTree, ButtonVariant, ColorRole,
+    FieldSlot, Node, NodeId, NodeKind, ResolvedStyle, TableSectionKind, TextVariant,
 };
 
 /// Console-side projection of a runtime `Button` node.
@@ -1242,7 +1243,10 @@ pub(crate) fn walk_tree_with_size(
         resize_focus,
         ..ScrollStats::default()
     };
-    let Some(root) = tree.get(tree.root()) else {
+    // A terminal presents a modal as its own page. Walk only that subtree
+    // so the cursor and keyboard cannot reach covered controls.
+    let scope = mikui_core::components::overlay::navigation_panel(tree).unwrap_or(tree.root());
+    let Some(root) = tree.get(scope) else {
         return stats;
     };
     // #267 review follow-up: the root's own `transform.opacity` (settable
@@ -1508,6 +1512,85 @@ fn required_field_label(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
     false
 }
 
+/// Project named ViewInput targets using the same lines as other controls.
+/// A roving group contributes one cursor stop while all choices remain visible.
+fn project_view_control(
+    tree: &AppTree,
+    node: &Node,
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    area: Option<NodeId>,
+    style: RowStyle,
+    width: usize,
+) -> bool {
+    let id = node.id;
+    let bound = ViewInput::interactive(tree, id) && ViewInput::owner(tree, id, false).is_some();
+    if !bound
+        && tree
+            .presentation::<mikui_runtime::AccessSemantics>(id)
+            .is_none()
+    {
+        return false;
+    }
+    let semantics = tree_access_semantics(tree, node);
+    let checked = match semantics.role {
+        AccessRole::Radio(true)
+        | AccessRole::ToggleButton(true)
+        | AccessRole::Checkbox(AccessChecked::Checked) => "[x] ",
+        AccessRole::Radio(false)
+        | AccessRole::ToggleButton(false)
+        | AccessRole::Checkbox(AccessChecked::Unchecked) => "[ ] ",
+        AccessRole::Checkbox(AccessChecked::Mixed) => "[-] ",
+        _ => "",
+    };
+    if !bound && !(semantics.disabled && !checked.is_empty()) {
+        return false;
+    }
+    let Some(name) = semantics
+        .name
+        .as_deref()
+        .or_else(|| mikui_runtime::explicit_accessible_name(tree, id))
+    else {
+        return false;
+    };
+    let label = format!("{checked}{name}");
+    let attrs = tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(id);
+    let attr = |name| {
+        attrs?
+            .0
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
+    };
+    let disabled = semantics.disabled || attr("aria-disabled") == Some("true");
+    let current = ViewInput::focus_target(tree, id);
+    let tab_stop = current.map_or_else(|| attr("tabindex") != Some("-1"), |target| target == id);
+    if bound && !disabled && tab_stop {
+        let index = selectables.len();
+        selectables.push(Selectable::Button(ConsoleButton {
+            node: id,
+            label,
+            variant: ButtonVariant::Ghost,
+            on_press: None,
+            style: node.resolved.clone(),
+            disabled: false,
+            dimmed: style.opacity < 1.0,
+            scroll_area: area,
+        }));
+        layout.push(Line::Button(index));
+    } else {
+        let label = style.align_start(&label, width);
+        layout.push(style.apply(if disabled {
+            Line::Muted(label)
+        } else {
+            Line::Body(label)
+        }));
+    }
+    if let Some(description) = semantics.description.as_deref() {
+        field_lines(description, width, style, layout);
+    }
+    true
+}
+
 /// `ancestor_style.opacity` is the product of every ancestor's
 /// own `node.transform.opacity` already walked through on the way here
 /// (`1.0` at the root, same as an untransformed tree always produced
@@ -1560,7 +1643,62 @@ fn walk_children(
         let text_width = row_style.frame_columns.unwrap_or(stats.term_width);
         let opacity = row_style.opacity;
         match &node.kind {
+            // A focusable popup may route keys before any row is active.
+            // Walk its descendants instead of converting its name to a button.
+            NodeKind::View(_)
+                if mikui_core::components::overlay::routed(tree, *child_id)
+                    && !mikui_core::components::overlay::is_panel(tree, *child_id) =>
+            {
+                let Some(attrs) =
+                    tree.presentation::<mikui_runtime::view_geometry::ElementAttributes>(*child_id)
+                else {
+                    continue;
+                };
+                let get = |key| {
+                    attrs
+                        .0
+                        .iter()
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, v)| v.as_str())
+                };
+                let Some(name) = get("aria-label") else {
+                    continue;
+                };
+                let checked = match get("aria-checked") {
+                    Some("true") => "[x] ",
+                    Some("false") => "[ ] ",
+                    _ => "",
+                };
+                let branch = if get("aria-haspopup").is_some() {
+                    " >"
+                } else {
+                    ""
+                };
+                let index = selectables.len();
+                selectables.push(Selectable::Button(ConsoleButton {
+                    node: *child_id,
+                    label: format!("{checked}{name}{branch}"),
+                    variant: mikui_runtime::ButtonVariant::Ghost,
+                    on_press: None,
+                    style: node.resolved.clone(),
+                    disabled: get("aria-disabled") == Some("true"),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Button(index));
+            }
             NodeKind::View(props) => {
+                if project_view_control(
+                    tree,
+                    node,
+                    layout,
+                    selectables,
+                    area_id,
+                    row_style,
+                    text_width,
+                ) {
+                    continue;
+                }
                 // Resolve the frame before wrapping or aligning descendants.
                 // Keep the terminal viewport for measuring nested frames.
                 let frame = props
@@ -1913,8 +2051,8 @@ fn walk_children(
                 let index = selectables.len();
                 selectables.push(Selectable::TextField(ConsoleTextField {
                     node: *child_id,
-                    value: f.value.clone(),
-                    caret: f.caret,
+                    value: f.display_value().into_owned(),
+                    caret: f.display_offset(f.caret),
                     placeholder: f.placeholder.clone(),
                     disabled: f.disabled,
                     invalid: f.invalid,
@@ -2559,10 +2697,15 @@ fn push_scroll_area_lines(
     let total_pages = total_lines.div_ceil(page_lines).max(1);
 
     let mut page = scroll.page_for(area_id).min(total_pages - 1);
+    // The projected rows are still unpaged here, so a focus target can
+    // select its own page before we discard the other pages' controls.
     if let Some(index) = stats.resize_focus.and_then(|focus| {
         scoped_selectables.iter().position(|control| match control {
             Selectable::ResizeHandle(handle) => handle.node == focus,
             Selectable::Chart { node, .. } => *node == focus,
+            Selectable::Button(button) => {
+                button.node == focus && mikui_core::components::overlay::routed(tree, focus)
+            }
             _ => false,
         })
     }) {
@@ -2572,7 +2715,8 @@ fn push_scroll_area_lines(
             .filter_map(|(row, line)| {
                 let readout =
                     matches!(line, Line::Chart { index: chart, color: Some(_), .. } if *chart == index);
-                (readout || line.has_divider(index)).then_some(row / page_lines)
+                (readout || line.has_divider(index) || line.any_control(|control| control == index))
+                    .then_some(row / page_lines)
             })
             .min_by_key(|candidate| candidate.abs_diff(page));
         if let Some(focused_page) = focused_page {
@@ -3431,7 +3575,7 @@ fn cell_display_text(
             if f.value.is_empty() {
                 f.placeholder.clone()
             } else {
-                f.value.clone()
+                f.display_value().into_owned()
             }
         }
         NodeKind::Custom { type_name, props } => {

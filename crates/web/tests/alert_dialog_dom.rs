@@ -6,12 +6,12 @@
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
-use mikui_core::components::AlertDialog;
 use mikui_core::components::Button;
 use mikui_core::components::ContextMenu;
 use mikui_core::components::Mikui as CoreMikui;
 use mikui_core::components::TextField;
-use mikui_runtime::{AppTree, NodeId};
+use mikui_core::components::{AlertDialog, AlertDialogSize, Icon, IconLabel};
+use mikui_runtime::{AppTree, ButtonVariant, NodeId};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use std::cell::RefCell;
@@ -269,6 +269,90 @@ fn computed_display(element: &web_sys::Element) -> String {
         .unwrap()
         .get_property_value("display")
         .unwrap()
+}
+
+#[wasm_bindgen_test]
+fn styled_dialog_projects_its_media_links_and_buttons_and_honors_the_action_policy() {
+    let choices = Rc::new(std::cell::Cell::new(0));
+    let on_action = Rc::clone(&choices);
+    let icon = mikui_core::components::icon::fixture::check_document();
+    let (trigger, tree) = mount_alert_dialog(
+        AlertDialog::new("Delete Chat")
+            .size(AlertDialogSize::Sm)
+            .title("Delete chat?")
+            .description_link("Review ", "Settings", "#", " before deleting.")
+            .trigger_variant(ButtonVariant::Destructive)
+            .action_label("Delete")
+            .action_variant(ButtonVariant::Destructive)
+            .action_closes(false)
+            .media(Icon::from_document(icon, IconLabel::Decorative).size(24))
+            .media_destructive(true)
+            .on_action(move || on_action.set(on_action.get() + 1)),
+    );
+    assert!(trigger.class_list().contains("btn-destructive"));
+    let overlay = trigger.next_element_sibling().unwrap();
+    assert_eq!(
+        overlay.get_attribute("data-slot").as_deref(),
+        Some("alert-dialog-overlay")
+    );
+    let panel = overlay.first_element_child().unwrap();
+    assert_eq!(panel.get_attribute("data-size").as_deref(), Some("sm"));
+    assert_eq!(panel.get_attribute("role").as_deref(), Some("alertdialog"));
+    assert_eq!(panel.get_attribute("aria-modal").as_deref(), Some("true"));
+    let title = document()
+        .get_element_by_id(&panel.get_attribute("aria-labelledby").unwrap())
+        .unwrap();
+    let description = document()
+        .get_element_by_id(&panel.get_attribute("aria-describedby").unwrap())
+        .unwrap();
+    assert_eq!(title.tag_name(), "H2");
+    assert_eq!(
+        description.text_content().as_deref(),
+        Some("Review Settings before deleting.")
+    );
+    assert_eq!(overlay.query_selector_all("a[href]").unwrap().length(), 1);
+    let link = description.query_selector("a").unwrap().unwrap();
+    assert_eq!(link.get_attribute("href").as_deref(), Some("#"));
+    let cancel = panel
+        .query_selector("[data-slot=alert-dialog-cancel]")
+        .unwrap()
+        .unwrap();
+    let action = panel
+        .query_selector("[data-slot=alert-dialog-action]")
+        .unwrap()
+        .unwrap();
+    let media = panel
+        .query_selector("[data-slot=alert-dialog-media]")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        media.get_attribute("data-variant").as_deref(),
+        Some("destructive")
+    );
+    assert!(media.query_selector("svg").unwrap().is_some());
+
+    trigger.click();
+    assert_eq!(document().active_element(), Some(link.clone()));
+    dispatch_keydown(link.as_ref(), "Tab");
+    assert_eq!(document().active_element(), Some(cancel.clone()));
+    dispatch_keydown(cancel.as_ref(), "Tab");
+    assert_eq!(document().active_element(), Some(action.clone()));
+    dispatch_keydown(action.as_ref(), "Tab");
+    assert_eq!(document().active_element(), Some(link.clone()));
+    dispatch_keydown(link.as_ref(), "Escape");
+    assert_eq!(document().active_element().as_ref(), Some(trigger.as_ref()));
+    assert_eq!(computed_display(&overlay), "none");
+    trigger.click();
+    dispatch_click(action.as_ref());
+    assert_eq!(choices.get(), 1);
+    assert!(mikui_core::components::alert_dialog::is_alert_dialog_open(
+        &tree.borrow(),
+        trigger_node_id(&tree)
+    ));
+    dispatch_click(cancel.as_ref());
+    assert_eq!(computed_display(&overlay), "none");
+    assert_eq!(document().active_element().as_ref(), Some(trigger.as_ref()));
+    trigger.parent_element().unwrap().remove();
 }
 
 #[wasm_bindgen_test]

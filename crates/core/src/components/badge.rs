@@ -1,4 +1,6 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId};
+use mikui_runtime::{AppTree, ButtonDetails, ButtonIconPosition, ClassParseError, NodeId};
+
+pub use mikui_style::badge::{BadgeColors, BadgePalette};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
@@ -86,6 +88,9 @@ pub struct Badge {
     variant: BadgeVariant,
     size: BadgeSize,
     class: String,
+    nova: bool,
+    details: Option<Box<ButtonDetails>>,
+    palette: Option<BadgePalette>,
 }
 
 impl Badge {
@@ -95,6 +100,9 @@ impl Badge {
             variant: BadgeVariant::default(),
             size: BadgeSize::default(),
             class: String::new(),
+            nova: false,
+            details: None,
+            palette: None,
         }
     }
 
@@ -110,6 +118,46 @@ impl Badge {
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// Use the Nova badge recipe. Existing badges retain their theme sizing.
+    pub fn nova(mut self) -> Self {
+        self.nova = true;
+        self
+    }
+
+    fn details(&mut self) -> &mut ButtonDetails {
+        self.nova = true;
+        self.details.get_or_insert_with(Default::default)
+    }
+
+    /// Add a decorative vector icon at the logical start or end of the label.
+    pub fn icon(mut self, position: ButtonIconPosition, document: mikui_vector::Document) -> Self {
+        let details = self.details();
+        match position {
+            ButtonIconPosition::Start => details.leading_icon = Some(document.into()),
+            ButtonIconPosition::End => details.trailing_icon = Some(document.into()),
+        }
+        self
+    }
+
+    /// Add a passive status spinner at a logical inline edge.
+    pub fn spinner(mut self, position: ButtonIconPosition) -> Self {
+        self.details().loading = Some(position);
+        self
+    }
+
+    /// Render this badge as a browser link while preserving its variant.
+    pub fn link(mut self, href: impl Into<String>) -> Self {
+        self.details().href = Some(href.into());
+        self
+    }
+
+    /// Supply theme-specific colors for a status palette.
+    pub fn palette(mut self, palette: BadgePalette) -> Self {
+        self.nova = true;
+        self.palette = Some(palette);
         self
     }
 
@@ -140,12 +188,32 @@ impl LowerToTree for Badge {
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
-        let props = json!({
+        let mut props = json!({
             "label": self.label,
             "variant": self.variant.as_wire_str(),
             "size": self.size.as_wire_str(),
         });
-        tree.push_custom(parent, "badge", props, class)
+        if self.nova {
+            props["nova"] = json!(true);
+        }
+        if let Some(details) = &self.details {
+            props["details"] = json!(details);
+            if let Some(href) = &details.href {
+                props["href"] = json!(href);
+            }
+        }
+        if let Some(palette) = self.palette {
+            props["palette"] = json!(palette);
+        }
+        let id = tree.push_custom(parent, "badge", props, class)?;
+        if self
+            .details
+            .as_ref()
+            .is_some_and(|details| details.href.is_some())
+        {
+            tree.set_presentation(id, super::view_input::ContainsLink);
+        }
+        Ok(id)
     }
 }
 
@@ -154,6 +222,28 @@ mod tests {
     use super::*;
     use crate::components::Mikui;
     use mikui_runtime::NodeKind;
+
+    #[test]
+    fn nova_badge_lowers_palette_spinner_and_link_without_making_a_button() {
+        let app = Mikui::new().child(
+            Badge::new("Status")
+                .palette(BadgePalette::BLUE)
+                .spinner(ButtonIconPosition::End)
+                .link("#status"),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let NodeKind::Custom { type_name, props } = &app.tree().get(root.children[0]).unwrap().kind
+        else {
+            panic!("expected a Badge")
+        };
+        assert_eq!(type_name, "badge");
+        assert_eq!(props["nova"], true);
+        assert_eq!(props["href"], "#status");
+        assert_eq!(props["palette"], serde_json::json!(BadgePalette::BLUE));
+        let details: ButtonDetails = serde_json::from_value(props["details"].clone()).unwrap();
+        assert!(details.has_end());
+        assert!(!details.has_start());
+    }
 
     #[test]
     fn badge_lowers_to_a_custom_node_with_label_variant_and_size() {
