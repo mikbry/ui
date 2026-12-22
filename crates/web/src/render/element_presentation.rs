@@ -11,8 +11,12 @@ use web_sys::{Document, Element, HtmlElement};
 pub(super) fn paint(value: Paint) -> String {
     match value {
         Paint::Primary=>"var(--primary)".into(),
+        // Custom palettes need not set color-scheme. CSS fills missing channels
+        // before mixing, so the primary contributes chroma, hue and alpha while
+        // the foreground's lightness selects the contrasting surface tone.
         Paint::PrimaryTone { light, dark, chroma_scale } => format!(
-            "light-dark(oklch(from var(--primary) {light} calc(c * {chroma_scale}) h),oklch(from var(--primary) {dark} calc(c * {chroma_scale}) h))"
+            "color-mix(in oklch, oklch(from var(--primary) none calc(c * {chroma_scale}) h), \
+             oklch(from var(--foreground, currentColor) calc({light} + ({dark} - {light}) * round(l, 1)) none none / none))"
         ),
         Paint::PrimaryForeground=>"var(--primary-foreground)".into(),
         Paint::Secondary=>"var(--secondary)".into(),

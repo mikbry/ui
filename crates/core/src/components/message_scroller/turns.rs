@@ -373,6 +373,63 @@ mod tests {
     }
 
     #[test]
+    fn unlabeled_turn_does_not_claim_a_later_outline_entry() {
+        let mut app = Mikui::new().child(
+            MessageScroller::new("Thread", "")
+                .anchoring()
+                .outline()
+                .turn("one", true, Text::new("One"))
+                .anchor("two", "Second", Text::new("Two")),
+        );
+        let tree = app.tree_mut();
+        let root = tree
+            .nodes()
+            .find(|node| tree.binding::<Parts>(node.id).is_some())
+            .unwrap()
+            .id;
+        let parts = tree.binding::<Parts>(root).unwrap().clone();
+        let projection = tree.binding::<ScrollProjection>(root).unwrap().clone();
+        let attr = |tree: &AppTree, id, key, value| {
+            tree.presentation::<ElementAttributes>(id)
+                .is_some_and(|attrs| attrs.0.iter().any(|(k, v)| *k == key && v == value))
+        };
+        let link = projection
+            .outputs
+            .iter()
+            .copied()
+            .find(|&id| attr(tree, id, "data-slot", "message-scroller-outline-link"))
+            .unwrap();
+        // Scroll until each turn has crossed the 64 px reading line.
+        for (i, offset) in [0., 188.].into_iter().enumerate() {
+            assert!(ViewInput::dispatch(
+                tree,
+                root,
+                ViewEvent::Activate(parts.send),
+                320.
+            ));
+            let sample = |offset| ScrollSample {
+                width: 320.,
+                viewport: 300.,
+                offset,
+                extent: 500.,
+                bounds: vec![(20., 200.), (252., if i == 0 { 0. } else { 228. })],
+            };
+            projection.observe(tree, sample(0.));
+            projection.observe(tree, sample(offset));
+            assert!(
+                attr(tree, parts.rows[i].0, "data-current", "true"),
+                "turn {i}"
+            );
+            assert!(attr(
+                tree,
+                link,
+                "aria-current",
+                if i == 0 { "false" } else { "true" }
+            ));
+        }
+    }
+
+    #[test]
     fn role_selection_retains_focus_while_native_send_keeps_its_own() {
         let mut app = Mikui::new().child(
             MessageScroller::new("Thread", "")

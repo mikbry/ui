@@ -544,6 +544,10 @@ impl LowerToTree for MessageScroller {
                 ..Default::default()
             },
         );
+        // Only labeled rows create outline entries. Role selection can change
+        // which turns anchor the viewport without changing these associations.
+        let mut outline = links.iter().copied();
+        let mut row_links = Vec::new();
         let mut roles = Vec::new();
         let mut items = Vec::new();
         let mut rows = Vec::new();
@@ -551,6 +555,7 @@ impl LowerToTree for MessageScroller {
             let item = tree.push_view(content, recipe::ITEM)?;
             let anchor = row.label.is_some() || row.role == Some(AnchorRole::User);
             roles.push(row.role);
+            row_links.push(row.label.as_ref().and_then(|_| outline.next()));
             tree.set_presentation(
                 item,
                 ElementAttributes(vec![
@@ -769,15 +774,13 @@ impl LowerToTree for MessageScroller {
                             changed = true;
                         }
                     }
-                    for (i, (&node, row)) in nodes
-                        .iter()
-                        .zip(rows.iter())
-                        .filter(|(_, r)| r.anchor)
-                        .enumerate()
-                    {
+                    for ((&node, row), &entry) in nodes.iter().zip(rows.iter()).zip(&row_links) {
+                        if !row.anchor {
+                            continue;
+                        }
                         let current = Some(row.id.as_str()) == model.current_anchor_id();
                         changed |= flag(tree, node, "data-current", current);
-                        if let Some(&(wrapper, link)) = links.get(i) {
+                        if let Some((wrapper, link)) = entry {
                             if flag(tree, link, "aria-current", current) {
                                 tree.set_presentation(wrapper, recipe::outline_surface(current));
                                 changed = true;

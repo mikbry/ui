@@ -358,6 +358,27 @@ async function verify(cdp, host, dir) {
     assert.ok(normalize(replied.text).includes('Rocky Amaze.') || normalize(replied.text).includes('RockyAmaze.'),
       `${host} preserves the participant heading and reply`);
     await checkParticipantTint(item(replied, 'group-5'));
+    if (host === 'dom') {
+      // Apps may supply only their own palette, with no color-scheme rule.
+      const shades = await read(`(() => {
+        const bubble = document.querySelector('[data-message-id="group-5"] [data-slot="bubble-content"]');
+        const original = bubble.style.cssText;
+        const ctx = document.createElement('canvas').getContext('2d');
+        try {
+          bubble.style.colorScheme = 'normal';
+          bubble.style.setProperty('--primary', '#888');
+          return ['#fafafa', '#111'].map(ink => {
+            bubble.style.setProperty('--foreground', ink);
+            ctx.fillStyle = getComputedStyle(bubble).backgroundColor;
+            ctx.fillRect(0, 0, 1, 1);
+            return ctx.getImageData(0, 0, 1, 1).data[0];
+          });
+        } finally {
+          bubble.style.cssText = original;
+        }
+      })()`);
+      assert.ok(shades[0] < 100 && shades[1] > 200, 'custom palettes retain contrast without color-scheme');
+    }
     await input(advance(replied));
     assert.ok(advance(await state(row))?.disabled, `${host} completed sequence stays disabled`);
     await input(reset(replied));
