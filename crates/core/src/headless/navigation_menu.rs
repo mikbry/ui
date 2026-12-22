@@ -57,6 +57,21 @@ pub enum NavigationKey {
     Escape,
 }
 
+impl NavigationKey {
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "ArrowLeft" => Self::Left,
+            "ArrowRight" => Self::Right,
+            "ArrowUp" => Self::Up,
+            "ArrowDown" => Self::Down,
+            "Home" => Self::Home,
+            "End" => Self::End,
+            "Escape" => Self::Escape,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct NavigationOutcome {
     pub handled: bool,
@@ -64,7 +79,7 @@ pub struct NavigationOutcome {
     pub activate: Option<NavigationTarget>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationMenu {
     items: Vec<NavigationItem>,
     layout: NavigationLayout,
@@ -99,6 +114,12 @@ impl NavigationMenu {
 
     pub fn open_group(&self) -> Option<usize> {
         self.open
+    }
+
+    /// Synchronize with a panel opened or dismissed by generic hover timing.
+    pub(crate) fn restore_open(&mut self, open: Option<usize>, preview: bool) {
+        self.open = open.filter(|&index| self.group(index).is_some_and(|links| !links.is_empty()));
+        self.preview = self.open.is_some() && preview;
     }
 
     pub fn link(&self, target: NavigationTarget) -> Option<&NavigationLink> {
@@ -255,8 +276,31 @@ impl NavigationMenu {
         key: NavigationKey,
         rtl: bool,
     ) -> NavigationOutcome {
+        self.key_with(target, key, rtl, true, |_| true)
+    }
+
+    /// In a composed navigation menu, the top-level list stops at its
+    /// endpoints, while links in an open panel can cycle.
+    pub(crate) fn key_visible(
+        &mut self,
+        target: NavigationTarget,
+        key: NavigationKey,
+        rtl: bool,
+        available: impl Fn(NavigationTarget) -> bool,
+    ) -> NavigationOutcome {
+        self.key_with(target, key, rtl, false, available)
+    }
+
+    fn key_with(
+        &mut self,
+        target: NavigationTarget,
+        key: NavigationKey,
+        rtl: bool,
+        wrap_top: bool,
+        available: impl Fn(NavigationTarget) -> bool,
+    ) -> NavigationOutcome {
         use NavigationKey::*;
-        if !self.contains(target) {
+        if !self.contains(target) || !available(target) {
             return NavigationOutcome::default();
         }
         if key == Escape {
@@ -266,16 +310,24 @@ impl NavigationMenu {
         let focus = match target {
             NavigationTarget::Item(group) => {
                 let into_panel = match self.layout {
-                    NavigationLayout::Horizontal => matches!(key, Up | Down),
+                    NavigationLayout::Horizontal => key == Down || (wrap_top && key == Up),
                     NavigationLayout::Vertical => key == if rtl { Left } else { Right },
                 };
                 if into_panel {
-                    self.group(group).map(<[_]>::len).map(|count| {
-                        let index = if key == Up { count - 1 } else { 0 };
+                    let count = self.group(group).map_or(0, <[_]>::len);
+                    let mut links = (0..count)
+                        .map(|index| NavigationTarget::Link { group, index })
+                        .filter(|&link| available(link));
+                    let focus = if key == Up {
+                        links.next_back()
+                    } else {
+                        links.next()
+                    };
+                    if focus.is_some() {
                         self.open = Some(group);
                         self.preview = false;
-                        NavigationTarget::Link { group, index }
-                    })
+                    }
+                    focus
                 } else {
                     let step = match (self.layout, key) {
                         (_, Home) => Some(Step::First),
@@ -291,11 +343,16 @@ impl NavigationMenu {
                         }
                         _ => None,
                     };
-                    step.and_then(|step| {
-                        self.dismiss(None);
-                        let items = (0..self.items.len())
-                            .filter(|&i| self.contains(NavigationTarget::Item(i)));
-                        adjacent(items, group, step).map(NavigationTarget::Item)
+                    step.map(|step| {
+                        let items = (0..self.items.len()).filter(|&i| {
+                            let item = NavigationTarget::Item(i);
+                            self.contains(item) && available(item)
+                        });
+                        let next = adjacent(items, group, step, wrap_top).unwrap_or(group);
+                        if next != group || wrap_top {
+                            self.dismiss(None);
+                        }
+                        NavigationTarget::Item(next)
                     })
                 }
             }
@@ -308,11 +365,20 @@ impl NavigationMenu {
                 let step = match key {
                     Up => Step::Previous,
                     Down => Step::Next,
-                    Home => Step::First,
-                    End => Step::Last,
+                    Home if wrap_top => Step::First,
+                    End if wrap_top => Step::Last,
+                    Left | Right if !wrap_top && self.layout == NavigationLayout::Horizontal => {
+                        if (key == Right) ^ rtl {
+                            Step::Next
+                        } else {
+                            Step::Previous
+                        }
+                    }
                     _ => return NavigationOutcome::default(),
                 };
-                adjacent(0..self.group(group).unwrap().len(), index, step)
+                let links = (0..self.group(group).unwrap().len())
+                    .filter(|&index| available(NavigationTarget::Link { group, index }));
+                adjacent(links, index, step, true)
                     .map(|index| NavigationTarget::Link { group, index })
             }
         };
@@ -337,18 +403,23 @@ fn adjacent(
     mut items: impl DoubleEndedIterator<Item = usize> + Clone,
     current: usize,
     step: Step,
+    wrap: bool,
 ) -> Option<usize> {
     match step {
         Step::First => items.next(),
         Step::Last => items.last(),
-        Step::Previous => items
-            .clone()
-            .rfind(|&i| i < current)
-            .or_else(|| items.last()),
-        Step::Next => items
-            .clone()
-            .find(|&i| i > current)
-            .or_else(|| items.next()),
+        Step::Previous => {
+            items
+                .clone()
+                .rfind(|&i| i < current)
+                .or_else(|| if wrap { items.last() } else { None })
+        }
+        Step::Next => {
+            items
+                .clone()
+                .find(|&i| i > current)
+                .or_else(|| if wrap { items.next() } else { None })
+        }
     }
 }
 

@@ -74,6 +74,17 @@ pub struct HoverFill(pub Paint);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExpandedFill(pub Paint);
 
+/// Try the opposite inline alignment before shifting a popup along the viewport edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlipAlignment;
+
+/// Override a floating element's preferred width at a wider breakpoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorWidth {
+    pub min_viewport: f32,
+    pub width: f32,
+}
+
 /// Measure the panel's height at its resolved width before constraining the viewport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnchorIntrinsicHeight;

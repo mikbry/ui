@@ -54,6 +54,7 @@ fn content(id: &str) -> View {
         "message" => return super::viewer_message::examples(),
         "message-scroller" => return super::viewer_message_scroller::examples(),
         "native-select" => return super::viewer_native_select::examples(),
+        "navigation-menu" => return super::viewer_navigation_menu::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),

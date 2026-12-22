@@ -9,6 +9,17 @@ pub(crate) fn bind_hover_anchor(tree: &mut AppTree, trigger: NodeId, timing: Tim
     tree.set_binding(trigger, timing);
 }
 
+pub(crate) fn hover_anchor_pinned(tree: &AppTree, trigger: NodeId) -> bool {
+    super::expanded(tree, trigger) && tree.binding::<Timing>(trigger).is_some_and(Timing::pinned)
+}
+
+pub(crate) fn pin_hover_anchor(tree: &mut AppTree, trigger: NodeId) {
+    if let Some(mut timing) = tree.binding::<Timing>(trigger).copied() {
+        timing.pin();
+        tree.set_binding(trigger, timing);
+    }
+}
+
 pub(super) fn activate(tree: &mut AppTree, trigger: NodeId, viewport: Bounds) -> Option<NodeId> {
     let mut timing = *tree.binding::<Timing>(trigger)?;
     if timing.dismiss_on_press {
@@ -47,6 +58,12 @@ pub(super) fn activate(tree: &mut AppTree, trigger: NodeId, viewport: Bounds) ->
 /// A trigger whose overlay opens after continuous hover or focus.
 pub fn hover_anchor(tree: &AppTree, trigger: NodeId) -> bool {
     parts(tree, trigger).is_some()
+}
+
+/// Whether keyboard focus alone can start a preview.
+pub fn preview_on_focus(tree: &AppTree, trigger: NodeId) -> bool {
+    tree.binding::<Timing>(trigger)
+        .is_some_and(|timing| !timing.pointer_only)
 }
 
 /// Whether keyboard navigation takes precedence over pointer dwell.
@@ -116,7 +133,7 @@ fn close(tree: &mut AppTree, root: NodeId, panel: NodeId) -> bool {
         .collect::<Vec<_>>();
     for (id, child) in branch.into_iter().rev() {
         stack.remove(id);
-        super::super::view::set_visible(tree, child, false);
+        super::set_panel_visible(tree, child, false);
     }
     tree.set_binding(tree.root(), stack);
     true
@@ -179,7 +196,9 @@ pub fn update_preview(
     let stack = super::stack(tree);
     let open = stack.get(root).is_some();
     let available = !tree.is_hidden_at_viewport(trigger, viewport.width)
-        && matches!(tree.get(trigger).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled)
+        && !tree.inherits_disabled(trigger)
+        && (matches!(tree.get(trigger).map(|node| &node.kind), Some(NodeKind::Button(props)) if !props.disabled)
+            || super::routed(tree, trigger))
         && stack
             .entries()
             .rev()

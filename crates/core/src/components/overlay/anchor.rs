@@ -68,6 +68,10 @@ impl AnchorSpec {
         viewport: Bounds,
     ) -> Layer {
         let safe = super::inset_bounds(viewport, self.inset);
+        let width = tree
+            .presentation::<mikui_style::element::AnchorWidth>(panel)
+            .filter(|rule| viewport.width >= rule.min_viewport)
+            .map_or(self.width, |rule| rule.width);
         Layer {
             root,
             trigger,
@@ -76,7 +80,7 @@ impl AnchorSpec {
             dismiss_outside: true,
             backdrop_alpha: 0.,
             rect: Bounds {
-                width: self.width.min(safe.width),
+                width: width.min(safe.width),
                 height: self.height.min(safe.height),
                 ..safe
             },
@@ -190,7 +194,7 @@ pub fn reconcile_anchors(
     for (root, trigger, panel) in removed {
         stack.remove(root);
         super::hover::suppress(tree, trigger);
-        super::super::view::set_visible(tree, panel, false);
+        super::set_panel_visible(tree, panel, false);
     }
     tree.set_binding(tree.root(), stack);
     true
@@ -198,6 +202,12 @@ pub fn reconcile_anchors(
 
 pub(crate) fn routed_focus(tree: &AppTree, target: NodeId) -> Option<NodeId> {
     let root = tree.binding::<Route>(target)?.owner;
+    if tree
+        .binding::<crate::headless::link::Link>(target)
+        .is_some()
+    {
+        return Some(target);
+    }
     let (trigger, panel) = super::parts(tree, root)?;
     if target == trigger {
         if tree.binding::<super::TriggerGroup>(target).is_some()
@@ -306,6 +316,26 @@ pub fn place(tree: &AppTree, layer: &mut Layer, viewport: Bounds, trigger: Bound
         };
         let offset = offset.unwrap_or_default();
         let x = if s.rtl { x - offset } else { x + offset };
+        let overflow =
+            |x: f32| (frame.x - x).max(0.) + (x + rect.width - (frame.x + frame.width)).max(0.);
+        let x = if overflow(x) > 0.
+            && tree
+                .presentation::<mikui_style::element::FlipAlignment>(layer.panel)
+                .is_some()
+        {
+            let alternative = if s.end {
+                trigger.x
+            } else {
+                trigger.x + trigger.width - rect.width
+            };
+            if overflow(alternative) < overflow(x) {
+                alternative
+            } else {
+                x
+            }
+        } else {
+            x
+        };
         let above = if tree
             .presentation::<super::PreferAbove>(layer.trigger)
             .is_some()

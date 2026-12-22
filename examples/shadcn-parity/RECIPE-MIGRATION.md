@@ -1,6 +1,6 @@
 # Recipe and behavior inventory for [#1279](https://github.com/mikbry/ui/issues/1279)
 
-This inventory tracks the published baseline `8788c78a1` and the subsequent increments through all five Native Select rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
+This inventory tracks the published baseline `8788c78a1` and the subsequent increments through both Navigation Menu rows. The paths below are relative to the repository root. The current build still uses Core builders and Style recipes. The proposed destinations describe follow-up work.
 
 ## Design selection
 
@@ -126,3 +126,9 @@ The five examples in `examples/shadcn-parity/src/viewer_native_select.rs` use th
 - Keep disabled group semantics, selection and prefix matching in `crates/core/src/headless/select.rs`. Keep the native field, groups, options and callbacks in shared composition when moving `crates/core/src/components/select.rs` to Basic. Preserve Calendar's embedded field sizing.
 - Extract `crates/style/src/native_select.rs` into Kit. Keep `ChoiceField`, `LabelBox` and paint order in neutral element presentation. The existing DOM and Graphics Select adapters project these values. The intrinsic sizing hook in Layout has no field names or recipe values.
 - Test the platform picker and the canvas popup independently. Verify long lists, nested clipping and assistive technology before claiming platform parity.
+
+## Navigation Menu
+
+- Keep item selection, direction-aware navigation and dwell timing in `crates/core/src/headless/{navigation_menu,preview}.rs`. The existing stand-alone web adapter uses the original headless navigation API.
+- Move the shared landmark, triggers, anchors and input bindings in `crates/core/src/components/navigation_menu.rs` and its `input.rs` to Basic. Preserve sequential focus across the entire group and native anchor activation. Keep popup geometry, focus scopes and visibility projection in shared overlay support.
+- Move `crates/style/src/navigation_menu.rs` into Kit. Keep responsive anchor width and alignment in neutral element presentation. The examples share one builder with translated labels, destinations and icon documents. No new branded call sites were added. The viewer still has 17 calls in the seven files listed above.

@@ -366,3 +366,13 @@ and chevron positioning. The RTL frame passes the selected language's
 direction to the native control and its wrapper, matching the documentation
 preview. The browser handles the popup, including option groups and native
 keyboard navigation.
+
+## Navigation Menu
+
+The two examples use the pinned [Base Navigation Menu template](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/registry/bases/base/ui/navigation-menu.tsx)
+and Nova utilities under the upstream [MIT license](LICENSE.md). Both directions
+share the template with logical spacing and the pinned Base UI portal, focus,
+and positioning behavior. The Components trigger appears at 768px. The
+standalone frame uses ordinary anchors for Next.js links, preserving the
+upstream destinations without fetching pages in advance. The fixture serves
+the examples and their menu interactions locally.

@@ -5,6 +5,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Timing {
     open_delay: Duration,
+    pub(crate) pointer_only: bool,
     pub(crate) immediate_focus: bool,
     pub(crate) dismiss_on_press: bool,
     pub(crate) open_on_press: bool,
@@ -69,6 +70,10 @@ impl Timing {
             next,
             pending_deadline(next, active, elapsed, self.open_delay, self.close_delay),
         )
+    }
+
+    pub(crate) fn pinned(&self) -> bool {
+        self.pinned
     }
 
     pub(crate) fn pin(&mut self) {

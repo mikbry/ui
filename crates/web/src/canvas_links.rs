@@ -2,7 +2,8 @@
 //! still paints the complete control. An anchor follows its measured hit
 //! rectangle so the browser owns activation and the link context menu.
 
-use super::CanvasApp;
+use super::{CanvasApp, PendingKeyOp};
+use mikui_core::components::overlay;
 use mikui_graphics::{HitTestEntry, Point, Rect, Size};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use std::cell::RefCell;
@@ -85,6 +86,7 @@ impl CanvasApp {
             .into_iter()
             .next();
         let mut current = HashSet::new();
+        let mut pointer_targets = HashSet::new();
         for entry in &self.layouts {
             let Some(link) = control_link(tree, entry.node).filter(|link| !link.disabled) else {
                 continue;
@@ -145,13 +147,17 @@ impl CanvasApp {
                     let origin = layer.get_bounding_client_rect();
                     let visible = visible_rect(hit, viewport)?;
                     let actions = attachment_actions(tree, entry.node, &self.layouts);
+                    let pointer_enabled = !self.dropdowns.covers_link(visible)
+                        && self.overlay.allows_anchor(tree, entry.node, visible);
+                    if pointer_enabled {
+                        pointer_targets.insert(entry.node);
+                    }
                     Some(anchor_style(
                         hit,
                         visible,
                         canvas.left() - origin.left(),
                         canvas.top() - origin.top(),
-                        !self.dropdowns.covers_link(visible)
-                            && self.overlay.allows_anchor(tree, entry.node, visible),
+                        pointer_enabled,
                         &actions,
                     ))
                 })
@@ -169,13 +175,17 @@ impl CanvasApp {
             .focused_node
             .is_some_and(|id| self.links.anchors.contains_key(&id));
         self.links.anchors.retain(|id, _| current.contains(id));
-        if self.links.hovered.is_some_and(|id| !current.contains(&id)) {
+        if self
+            .links
+            .hovered
+            .is_some_and(|id| !pointer_targets.contains(&id))
+        {
             self.links.hovered = None;
         }
         if self
             .links
             .pressed
-            .is_some_and(|(id, _)| !current.contains(&id))
+            .is_some_and(|(id, _)| !pointer_targets.contains(&id))
         {
             self.links.pressed = None;
         }
@@ -294,9 +304,13 @@ impl Anchor {
             let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
                 return;
             };
-            if event.key() == "Escape" {
+            let key = event.key();
+            if key == "Escape" {
                 let canvas = CanvasApp::update(app, |state| {
-                    if state.overlay.top().is_some() {
+                    if state.overlay.top().is_some()
+                        || (state.focused_node == Some(node)
+                            && overlay::routed(state.core.tree(), node))
+                    {
                         state.on_key_down(event);
                         return None;
                     }
@@ -309,11 +323,45 @@ impl Anchor {
                 }
                 return;
             }
-            if event.key() != "Tab" {
+            if key != "Tab" {
+                // Follow the shared overlay focus route between browser links
+                // and canvas controls. The anchor owns native activation.
+                if matches!(
+                    key.as_str(),
+                    "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End"
+                ) && !event.alt_key()
+                    && !event.ctrl_key()
+                    && !event.meta_key()
+                    && !event.is_composing()
+                {
+                    CanvasApp::update(app, |state| {
+                        if state.focused_node == Some(node)
+                            && overlay::routed(state.core.tree(), node)
+                            && !state.confirm_dialog.is_open()
+                            && mikui_core::components::alert_dialog::open_trigger_ids(
+                                state.core.tree(),
+                            )
+                            .is_empty()
+                            && state.route_overlay(node, overlay::Input::Key(&key))
+                        {
+                            event.prevent_default();
+                            state.rebuild_and_render();
+                        }
+                    });
+                }
                 return;
             }
-            let trapped = app.borrow().overlay_modal_open();
-            if let Some(target) = CanvasApp::tab_target(app, Some(node), event.shift_key()) {
+            if !matches!(
+                CanvasApp::update(app, |state| state.on_key_down(event)),
+                Some(PendingKeyOp::Tab)
+            ) {
+                return;
+            }
+            let (current, trapped) = {
+                let state = app.borrow();
+                (state.focused_node, state.overlay_modal_open())
+            };
+            if let Some(target) = CanvasApp::tab_target(app, current, event.shift_key()) {
                 if CanvasApp::tab_to(app, target) || trapped {
                     event.prevent_default();
                 }

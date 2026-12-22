@@ -547,7 +547,7 @@ impl CanvasApp {
             clock.last_pointer,
             previous,
         )
-        .or(focused);
+        .or(focused.filter(|&id| overlay::preview_on_focus(tree, id)));
         // Deliver leave before enter. A pending close still needs wakeups
         // while its layer remains visible. No full tree scan on redraw.
         let mut triggers = Vec::new();
@@ -701,6 +701,25 @@ impl CanvasApp {
             .truncate(self.overlay.layers.len() - branch_len);
         self.overlay.clear_hovered_control();
         true
+    }
+
+    pub(super) fn close_timed_overlay_on_tab(&mut self, target: NodeId) -> bool {
+        let Some(focused) = self.focused_node else {
+            return false;
+        };
+        let tree = self.core.tree();
+        let trigger = self
+            .overlay
+            .anchored_branch(tree)
+            .iter()
+            .find(|layer| {
+                overlay::timed_focus_scope(tree, layer.trigger).is_some_and(|scope| {
+                    overlay::contains(tree, scope, focused)
+                        && !overlay::contains(tree, scope, target)
+                })
+            })
+            .map(|layer| layer.trigger);
+        trigger.is_some_and(|trigger| overlay::dismiss_hover_anchor(self.core.tree_mut(), trigger))
     }
 
     pub(super) fn route_overlay(&mut self, control: NodeId, event: overlay::Input<'_>) -> bool {
@@ -1084,29 +1103,44 @@ impl CanvasApp {
         true
     }
 
-    pub(super) fn escape_overlay(&mut self, repeat: bool) -> bool {
-        if repeat {
+    pub(super) fn escape_overlay(&mut self, event: &web_sys::KeyboardEvent) -> bool {
+        if event.repeat() {
             return self.overlay.escape_held || self.overlay.top().is_some();
         }
-        if let Some(trigger) = self
-            .overlay
-            .top()
-            .map(|layer| layer.trigger)
-            .filter(|&id| overlay::hover_anchor(self.core.tree(), id))
-        {
-            overlay::dismiss_hover_anchor(self.core.tree_mut(), trigger);
-            self.overlay.escape_held = true;
-            self.rebuild_and_render();
-            return true;
-        }
-        let Some(focus) = overlay::dismiss(self.core.tree_mut(), false) else {
+        let Some(top) = self.overlay.top() else {
             return false;
+        };
+        let tree = self.core.tree();
+        let focus_in_panel = self
+            .focused_node
+            .is_some_and(|id| overlay::contains(tree, top.panel, id));
+        let routed = self
+            .focused_node
+            .filter(|&id| (id == top.trigger || focus_in_panel) && overlay::routed(tree, id));
+        let routed = !event.alt_key()
+            && !event.ctrl_key()
+            && !event.meta_key()
+            && !event.shift_key()
+            && !event.is_composing()
+            && routed.is_some_and(|id| self.route_overlay(id, overlay::Input::Key("Escape")));
+        let focus = if routed {
+            None
+        } else if overlay::hover_anchor(self.core.tree(), top.trigger) {
+            overlay::dismiss_hover_anchor(self.core.tree_mut(), top.trigger);
+            focus_in_panel.then_some(top.trigger)
+        } else {
+            let Some(target) = overlay::dismiss(self.core.tree_mut(), false) else {
+                return false;
+            };
+            Some(target)
         };
         self.overlay.escape_held = true;
         if let Some(gesture) = &mut self.overlay.gesture {
             gesture.press = Press::Backdrop;
         }
-        self.focus_overlay_target(focus);
+        if let Some(target) = focus {
+            self.focus_overlay_target(target);
+        }
         self.rebuild_and_render();
         true
     }

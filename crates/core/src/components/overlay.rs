@@ -20,10 +20,10 @@ pub use anchor::{
     place, reconcile_anchors, route, route_deferred, routed, AnchorSide, Input,
 };
 pub(crate) use anchor::{bind_anchor, bind_route, routed_focus, AnchorPlacement, AnchorSpec};
-pub(crate) use hover::bind_hover_anchor;
+pub(crate) use hover::{bind_hover_anchor, hover_anchor_pinned, pin_hover_anchor};
 pub use hover::{
     dismiss_hover_anchor, dismiss_on_press, hover_anchor, hover_panel, hover_trigger_for,
-    hover_triggers, immediate_focus, update_hover_anchor, update_preview,
+    hover_triggers, immediate_focus, preview_on_focus, update_hover_anchor, update_preview,
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -103,7 +103,13 @@ pub fn expanded(tree: &AppTree, trigger: NodeId) -> bool {
 #[derive(Clone, Copy, PartialEq)]
 struct TriggerGroup(NodeId);
 
-/// Peers share one sequential focus stop and one popup branch.
+/// A grouped preview stays open while focus moves between its peers.
+pub fn timed_focus_scope(tree: &AppTree, trigger: NodeId) -> Option<NodeId> {
+    let group = tree.binding::<TriggerGroup>(trigger)?.0;
+    (hover_anchor(tree, trigger) && contains(tree, group, trigger)).then_some(group)
+}
+
+/// Peers share one popup branch.
 pub(crate) fn bind_trigger_group(tree: &mut AppTree, trigger: NodeId, group: NodeId) {
     tree.set_binding(trigger, TriggerGroup(group));
 }
@@ -289,7 +295,7 @@ pub fn reconcile(tree: &mut AppTree, viewport: Bounds) -> bool {
                 tree.binding::<Binding>(root).map(|b| (b.trigger, b.panel))
             {
                 hover::suppress(tree, trigger);
-                super::view::set_visible(tree, panel, false);
+                set_panel_visible(tree, panel, false);
             }
         }
     }
@@ -347,13 +353,29 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
     layers
 }
 
+/// Alternate trigger decorations follow all visibility changes, including
+/// dismissal on focus loss, scrolling and viewport changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Indicators {
+    pub collapsed: NodeId,
+    pub expanded: NodeId,
+}
+
+fn set_panel_visible(tree: &mut AppTree, panel: NodeId, visible: bool) {
+    super::view::set_visible(tree, panel, visible);
+    if let Some(pair) = tree.binding::<Indicators>(panel).copied() {
+        super::view::set_visible(tree, pair.collapsed, !visible);
+        super::view::set_visible(tree, pair.expanded, visible);
+    }
+}
+
 /// Returns the requested focus target if this button participates in a transition.
 pub fn activate(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
-    if hover_anchor(tree, control) {
-        return hover::activate(tree, control, viewport);
-    }
     if routed(tree, control) {
         return route(tree, control, Input::Activate, viewport);
+    }
+    if hover_anchor(tree, control) {
+        return hover::activate(tree, control, viewport);
     }
     open_control(tree, control, viewport)
 }
@@ -408,7 +430,7 @@ pub(crate) fn open_control(
     });
     tree.set_binding(tree.root(), stack);
     tree.set_binding(root, Position::default());
-    super::view::set_visible(tree, entry.panel, true);
+    set_panel_visible(tree, entry.panel, true);
     Some(entry.focus.unwrap_or(entry.panel))
 }
 
@@ -423,7 +445,7 @@ pub fn dismiss(tree: &mut AppTree, outside: bool) -> Option<NodeId> {
         let (control, panel) = parts(tree, top.node)?;
         trigger = control;
         hover::suppress(tree, control);
-        super::view::set_visible(tree, panel, false);
+        set_panel_visible(tree, panel, false);
         if !outside || !tree.binding::<AnchorSpec>(panel).is_some_and(|s| s.nested) {
             break;
         }

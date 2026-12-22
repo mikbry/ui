@@ -81,6 +81,7 @@ pub mod marker;
 pub mod menu_list;
 pub mod menubar;
 pub mod message_scroller;
+pub mod navigation_menu;
 pub mod overlay;
 pub mod pagination;
 pub mod popover;
@@ -187,6 +188,9 @@ pub use marker::MarkerGroup;
 pub use menu_list::*;
 pub use menubar::{Menubar, MenubarMenu, MenubarPanel, MenubarSelection};
 pub use message_scroller::MessageScroller;
+pub use navigation_menu::{
+    NavigationMenu, NavigationMenuGroup, NavigationMenuLink, NavigationPanel,
+};
 pub use pagination::*;
 pub use popover::Popover;
 pub use progress::Progress;
@@ -328,6 +332,7 @@ impl LoweringRegistry {
         reg.register::<Image>();
         reg.register::<MenuList>();
         reg.register::<Menubar>();
+        reg.register::<NavigationMenu>();
         reg.register::<Popover>();
         reg.register::<Badge>();
         reg.register::<Kbd>();

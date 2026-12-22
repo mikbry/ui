@@ -2473,7 +2473,8 @@ impl CanvasApp {
         if Some(new_focus) == self.focused_node {
             return self.scroll_into_view(new_focus);
         }
-        if self.set_focused_node(Some(new_focus)) {
+        let overlay_closed = self.close_timed_overlay_on_tab(new_focus);
+        if self.set_focused_node(Some(new_focus)) || overlay_closed {
             // #581 review round 8: closing the select focus just left
             // changed its own measured height, which can shift
             // `new_focus`'s own layout position — recompute before
@@ -3369,10 +3370,7 @@ impl CanvasApp {
                     self.scroll_into_view(focused);
                 }
             }
-            if !select_closed
-                && self.popovers.top().is_none()
-                && self.escape_overlay(event.repeat())
-            {
+            if !select_closed && self.popovers.top().is_none() && self.escape_overlay(event) {
                 event.prevent_default();
                 return None;
             }
@@ -4745,6 +4743,9 @@ fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
             NodeKind::TextField(f) => !f.disabled,
             NodeKind::ScrollArea(_) => {
                 !node.children.is_empty()
+                    && view_input::attribute_ref(tree, node.id, "tabindex")
+                        .and_then(|value| value.trim().parse::<i32>().ok())
+                        .is_none_or(|index| index >= 0)
                     && !node
                         .class
                         .raw()

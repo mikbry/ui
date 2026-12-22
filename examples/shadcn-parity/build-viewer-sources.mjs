@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -635,6 +635,32 @@ export function collectSources() {
           rust.Revert = fn(module, 'revert');
           rust.Notification = excerpt(fixture + 'src/viewer_toast.rs');
         }
+      }
+      if (component === 'navigation-menu') {
+        rust['Shared menu'] = fn(module, 'menu');
+        rust['English labels'] = excerpt(module, /^const ENGLISH/, /^};/);
+        rust['Status icons'] = excerpt(module, /^const DASHED/, /^const DASHED/);
+        rust['Check and alert icons'] = excerpt(fixture + 'src/viewer_icons.rs', /^pub\(super\) const CHECK/, /^pub\(super\) const ERROR/);
+        rust['Icon document'] = fn(fixture + 'src/viewer_icons.rs','document');
+        if (id === 'rtl') {
+          rust['Translations'] = excerpt(module, /^const ARABIC/, /^fn menu\(/,-2);
+          rust['Language selection'] = fn(rtl,'localized_with_query');
+        }
+        rust['Navigation parts'] = excerpt('crates/core/src/components/navigation_menu.rs');
+        rust['Navigation input'] = excerpt('crates/core/src/components/navigation_menu/input.rs', /^\/\/!/, /^#\[cfg\(test\)\]/,-2);
+        rust['Headless navigation'] = excerpt('crates/core/src/headless/navigation_menu.rs', /^\/\/!/, /^#\[cfg\(test\)\]/,-2);
+        rust['Navigation recipe'] = excerpt('crates/style/src/navigation_menu.rs');
+        rust['Placement'] = fn('crates/core/src/components/overlay/anchor.rs', 'place');
+        rust['Hover and focus'] = fn('crates/core/src/components/overlay/hover.rs', 'update_preview');
+        rust['Indicator visibility'] = fn('crates/core/src/components/overlay.rs', 'set_panel_visible');
+        rust['Preview timing'] = excerpt('crates/core/src/headless/preview.rs', /^\/\/!/, /^#\[cfg\(test\)\]/,-2);
+        rust['DOM preview'] = excerpt('crates/web/src/render/overlay.rs', /^    fn wire_hover\(/, /^    fn update_hover\(/,-2);
+        rust['DOM focus'] = excerpt('crates/web/src/render/overlay.rs', /^    fn guard_focus\(/, /^    }/);
+        rust['Canvas navigation'] = excerpt('crates/web/src/canvas_links.rs');
+        rust['Canvas preview'] = excerpt('crates/web/src/canvas/overlay.rs', /^    fn refresh_timed_anchors\(/, /^    }/);
+        rust['Canvas Tab'] = excerpt('crates/web/src/canvas/overlay.rs', /fn close_timed_overlay_on_tab\(/, /^    }/);
+        rust['Canvas Escape'] = excerpt('crates/web/src/canvas/overlay.rs', /fn escape_overlay\(/, /^    }/);
+        ref['Reference frame'] = tsx('navigation-menu-examples');
       }
       if (component === 'native-select') {
         if (['demo', 'rtl'].includes(id)) {

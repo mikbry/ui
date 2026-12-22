@@ -134,6 +134,25 @@ test('live and pending examples account for the pinned upstream examples in thei
   }
 });
 
+test('Navigation Menu exposes the shared builder, behavior, presentation and pinned examples', () => {
+  const component = 'navigation-menu';
+  const rows = readJson('./viewer-navigation-menu-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples[component + '/' + id];
+    assert.match(sources[rust['Shared menu']].code, /NavigationMenu::new/);
+    assert.doesNotMatch(sources[rust['Shared menu']].code, /\.(?:class|size|style)\(/);
+    assert.equal(sources[rust['Navigation parts']].path, 'crates/core/src/components/navigation_menu.rs');
+    assert.match(sources[rust['Navigation input']].code, /key_visible/);
+    assert.match(sources[rust['Headless navigation']].code, /fn key_visible/);
+    assert.equal(sources[rust['Navigation recipe']].path, 'crates/style/src/navigation_menu.rs');
+    assert.ok(sources[ref.Component].path.endsWith('/ui/navigation-menu.tsx'));
+    assert.match(sources[ref.Component].code, /@base-ui\/react\/navigation-menu/);
+    if (id === 'rtl') assert.match(sources[rust.Translations].code, /HEBREW/);
+  }
+});
+
 test('Native Select exposes the real browser control, recipe and localized reference', () => {
   const component = 'native-select';
   const rows = readJson('./viewer-native-select-rows.json');

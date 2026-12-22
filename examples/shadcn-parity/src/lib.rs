@@ -108,6 +108,8 @@ mod viewer_message_scroller;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_native_select;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_navigation_menu;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1857,7 +1859,12 @@ mod canvas_demo {
                     let x = r.origin.x + r.size.width / 2.;
                     let y = r.origin.y + r.size.height / 2.;
                     let layer = layers.iter().rposition(|l| overlay::contains(tree,l.panel,id));
+                    let example=std::iter::successors(node.parent,|id|tree.get(*id)?.parent)
+                        .filter_map(|id|tree.get(id)).find_map(|n|n.class.raw().split_whitespace().find_map(|t|t.strip_prefix("sample-id-")));
+                    let href=tree.binding::<mikui_core::headless::link::Link>(id).map(|link|link.href.as_str());
+                    let icon=node.children.iter().any(|id|tree.get(*id).is_some_and(|node|matches!(node.kind,NodeKind::Icon(_))));
                     controls.push(json!({
+                        "example":example,"href":href,"icon":icon,
                         "name":name,"x":x,"y":y,"width":r.size.width,"height":r.size.height,
                         "slot":attr("data-slot"), "role":attr("role"), "variant":attr("data-variant"),
                         "tabindex":attr("tabindex"), "expanded":overlay::expanded(tree,id),
@@ -2301,6 +2308,7 @@ mod canvas_demo {
                     | "marker"
                     | "menubar"
                     | "native-select"
+                    | "navigation-menu"
                     | "data-table"
                     | "command"
                     | "combobox"

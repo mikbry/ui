@@ -832,6 +832,10 @@ impl Mount {
             return Ok(());
         };
         let weak = Rc::downgrade(self);
+        let preview_on_focus = self
+            .owner
+            .try_borrow()
+            .is_ok_and(|tree| overlay::preview_on_focus(&tree, hover.trigger));
         let _ = hover.tick.set(Closure::new(move || {
             if let Some(mount) = weak.upgrade() {
                 log_error(mount.update_hover(id));
@@ -905,7 +909,9 @@ impl Mount {
                         let panel = &mount.panels[&id];
                         let Some(hover) = &panel.hover else { return };
                         let focused = if name == "focusin" {
-                            is_panel || panel.trigger.matches(":focus-visible").unwrap_or(false)
+                            is_panel
+                                || (preview_on_focus
+                                    && panel.trigger.matches(":focus-visible").unwrap_or(false))
                         } else {
                             hover.focused.get()
                                 && event
@@ -1729,6 +1735,19 @@ impl Router {
     }
 
     fn guard_focus(&self, event: &Event) {
+        if let Some((owner, layer)) = self.top() {
+            let scope = owner
+                .owner
+                .try_borrow()
+                .ok()
+                .and_then(|tree| overlay::timed_focus_scope(&tree, layer.trigger))
+                .and_then(|id| owner.elements.get(&id));
+            if !owner.projecting.get()
+                && scope.is_some_and(|scope| self.accepts(event, scope) && !path_has(event, scope))
+            {
+                log_error(owner.dismiss(false, false));
+            }
+        }
         let Some((owner, modal)) = self.top_matching(|layer| layer.modal) else {
             return;
         };
