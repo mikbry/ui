@@ -66,6 +66,7 @@ mod popup;
 mod progress;
 mod recipe;
 mod rich_context_menu;
+mod scroll_projection;
 mod toggle_group;
 mod view_geometry;
 mod view_input;
@@ -769,6 +770,7 @@ fn render_node(
             wire_tabs_panel_aria(&el);
             dialog::wire(document, tree, owner, node, &el)?;
             live_view::wire(&el, tree, owner, id)?;
+            scroll_projection::wire(&el, tree, owner, id)?;
             view_input::wire(&el, tree, owner, id)?;
             if let Some(parts) = node
                 .children
@@ -881,6 +883,9 @@ fn render_node(
             if let Some(paragraph) = tree.presentation::<mikui_style::element::Paragraph>(id) {
                 let css = table_element_style(&el)?;
                 css.set_property("line-height", &paragraph.line_height_em.to_string())?;
+                if t.content.contains('\n') {
+                    css.set_property("white-space", "pre-wrap")?;
+                }
                 if paragraph.balance {
                     css.set_property("text-wrap", "balance")?;
                 }

@@ -20,6 +20,7 @@ pub mod menu;
 pub mod menu_list;
 pub mod menubar;
 pub(crate) mod message;
+pub mod message_scroller;
 pub mod navigation_menu;
 pub mod pagination;
 pub mod preview;

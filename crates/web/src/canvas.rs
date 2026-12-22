@@ -931,6 +931,10 @@ impl CanvasApp {
     }
 
     fn rebuild_scene(&mut self) -> Option<(Scene, CanvasRenderMode)> {
+        self.layout_scene(true)
+    }
+
+    fn layout_scene(&mut self, measure: bool) -> Option<(Scene, CanvasRenderMode)> {
         self.dropdowns.sync_contexts(self.core.tree());
         for &root in &self.live_views {
             mikui_core::components::ViewUpdate::refresh(self.core.tree_mut(), root);
@@ -1149,7 +1153,57 @@ impl CanvasApp {
         };
         let blend_space = options.blend_space;
         if self.project_overlay_panel_bounds(&output.layouts) {
-            return self.rebuild_scene();
+            return self.layout_scene(measure);
+        }
+        if measure && !output.scroll_viewports.is_empty() {
+            use mikui_core::components::scroll_projection::{ScrollProjection, ScrollSample};
+            let mut dirty = false;
+            for &root in &self.live_views {
+                let Some(projection) = self.core.tree().binding::<ScrollProjection>(root).cloned()
+                else {
+                    continue;
+                };
+                let id = projection.viewport;
+                let Some(area) = output.scroll_viewports.get(&id) else {
+                    continue;
+                };
+                let offset = output.scroll_offsets.get(&id).copied().unwrap_or_default();
+                let viewport = area.rect.size.height;
+                let extent = output
+                    .scroll_content_lens
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(viewport);
+                let bounds = projection
+                    .items
+                    .iter()
+                    .filter_map(|&node| {
+                        let rect = output.layouts.iter().find(|l| l.node == node)?.rect;
+                        Some((
+                            rect.origin.y - area.rect.origin.y + offset,
+                            rect.size.height,
+                        ))
+                    })
+                    .collect();
+                let result = projection.observe(
+                    self.core.tree_mut(),
+                    ScrollSample {
+                        offset,
+                        viewport,
+                        extent,
+                        bounds,
+                    },
+                );
+                dirty |= result.changed;
+                if let Some(target) = result.target {
+                    self.scroll_offsets.insert(id, target);
+                    dirty = true;
+                }
+            }
+            // At most one extra layout, even if a projection changes geometry.
+            if dirty {
+                return self.layout_scene(false);
+            }
         }
         self.hit_tests = output.hit_tests;
         if view_input::needs_hit_projection(self.core.tree(), &self.input_views) {
@@ -6875,6 +6929,16 @@ impl CanvasHandle {
         self.inner.borrow().scroll_offsets.values().sum()
     }
 
+    /// Clamped offset of one scrollable element in the last frame.
+    pub fn debug_scroll_offset(&self, id: NodeId) -> f32 {
+        self.inner
+            .borrow()
+            .scroll_offsets
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Test/debug introspection only — whether a Slug font is currently
     /// selected (#374): `true` once [`mount`]'s caller passed a registered
     /// `FontId`, meaning component text routes through real SFNT glyphs
@@ -7867,6 +7931,11 @@ fn wire_listeners(
             .filter(|n| {
                 tree.binding::<mikui_core::components::ViewUpdate>(n.id)
                     .is_some()
+                    || tree
+                        .binding::<mikui_core::components::scroll_projection::ScrollProjection>(
+                            n.id,
+                        )
+                        .is_some()
             })
             .map(|n| n.id)
             .collect()

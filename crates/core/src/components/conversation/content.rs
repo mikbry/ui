@@ -94,6 +94,7 @@ impl Bubble {
                 ViewGeometry {
                     padding: Some(style.padding),
                     padding_inline: Some(style.inline_padding),
+                    gap: Some(style.paragraph_gap),
                     ..Default::default()
                 },
             );
@@ -102,13 +103,11 @@ impl Bubble {
             } else if let Some(child) = self.child.take() {
                 registry.lower_boxed(child, tree, body)?;
             } else {
-                let text = tree.push_text(
-                    body,
-                    std::mem::take(&mut self.content),
-                    TextVariant::Body,
-                    style.text,
-                )?;
-                tree.set_presentation(text, style.paragraph);
+                let content = std::mem::take(&mut self.content);
+                for paragraph in content.split("\n\n") {
+                    let text = tree.push_text(body, paragraph, TextVariant::Body, style.text)?;
+                    tree.set_presentation(text, style.paragraph);
+                }
             }
             if let Some((reaction, side, align)) = self.reactions.take() {
                 attach_edge(tree, root, side, align);

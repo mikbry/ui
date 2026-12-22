@@ -147,7 +147,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -483,6 +483,36 @@ export function collectSources() {
           rust['Icon parser'] = fn(fixture + 'src/viewer_icons.rs', 'document');
           if (id === 'actions') rust['Retry glyph'] = excerpt(fixture + 'src/viewer_empty_icons.rs');
           ref.Button = tsx('ui/rhea/button');
+        }
+      }
+      if (component === 'message-scroller') {
+        rust['Scroller composition'] = excerpt('crates/core/src/components/message_scroller.rs');
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/message_scroller.rs');
+        rust['Scroller recipe'] = excerpt('crates/style/src/message_scroller.rs');
+        rust['Scroll projection'] = excerpt('crates/core/src/components/scroll_projection.rs');
+        rust['DOM scrolling'] = excerpt('crates/web/src/render/scroll_projection.rs');
+        rust['WebGPU scrolling'] = excerpt('crates/web/src/canvas.rs', /if measure && !output.scroll_viewports/, /self.hit_tests = output.hit_tests/, -1);
+        rust['Bubble composition'] = excerpt('crates/core/src/components/conversation/content.rs', /^impl Bubble /, /^}/);
+        rust['Bubble recipe'] = excerpt('crates/style/src/message_content.rs', /^pub fn bubble/, /^}/);
+        ref['Reference frame'] = tsx('message-scroller-examples');
+        const upstream = 'vendor/shadcn-react/message-scroller';
+        ref['Scroller parts'] = tsx(upstream + '/components');
+        ref['Scroller controller'] = excerpt(reference + upstream + '/use-message-scroller-controller.ts');
+        ref['Scroll commands'] = excerpt(reference + upstream + '/use-message-scroller-commands.ts');
+        ref['Scroll geometry'] = excerpt(reference + upstream + '/geometry.ts');
+        ref['Stores and subscriptions'] = excerpt(reference + upstream + '/stores.ts');
+        ref.Message = tsx('ui/rhea/message');
+        ref.Bubble = tsx('ui/rhea/bubble');
+        ref.Card = tsx('ui/rhea/card');
+        ref.Button = tsx('ui/rhea/button');
+        ref.Theme = excerpt(reference + 'rhea-blue.css');
+        if (id === 'commands') ref['Command menu'] = tsx('ui/rhea/dropdown-menu');
+        if (id === 'visibility') ref['Outline preview'] = tsx('ui/rhea/hover-card');
+        if (id === 'scrollable') {
+          ref['Animated messages'] = tsx('ui/rhea/message-animated');
+          ref['Animation presets'] = excerpt(reference + 'message-animations.ts');
+        } else {
+          ref['Static transcript builder'] = excerpt(reference + 'message-scroller-chat.ts');
         }
       }
       if (component === 'marker') {

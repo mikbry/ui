@@ -313,3 +313,18 @@ The original repository avatars `02.png`, `03.png`, and `10.png` are served
 locally from `assets/avatars/`. The Attachment example reuses the Workspace
 image from the Attachment page. The footer and download controls retain the
 pinned accessible names and titles. Their examples supply no action handlers.
+
+## Message Scroller
+
+This increment includes Commands, Visibility, and Scrollable from the pinned
+[Message Scroller documentation](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base/message-scroller.mdx).
+The reference uses the Base Rhea recipe and blue preview palette. The
+[Message Scroller](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/react/src/message-scroller)
+and [render helper](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/packages/react/src/use-render)
+sources are vendored at the same revision under the upstream [MIT license](LICENSE.md).
+The chat builder supplies the pinned static transcripts locally. The
+Scrollable example reuses the Rhea wrappers in the upstream animated row and
+uses the pinned Motion release for entry animation and reduced-motion behavior.
+The upstream outline trigger sits outside its card and clips at a 320 px pane
+width. At that width the Scrollable footer can keep its middle-position copy
+after the viewport reaches the bottom. Both examples work at desktop width.

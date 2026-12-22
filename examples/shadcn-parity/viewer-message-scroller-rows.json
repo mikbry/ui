@@ -1,0 +1,5 @@
+[
+  {"id": "commands", "label": "Commands", "frame": "center", "height": 648},
+  {"id": "visibility", "label": "Visibility", "frame": "center", "height": 648},
+  {"id": "scrollable", "label": "Scrollable", "frame": "center", "height": 648}
+]

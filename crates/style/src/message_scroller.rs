@@ -1,0 +1,57 @@
+//! Transcript card, controls and scrolling content.
+use crate::{
+    dropdown_menu::{menu, MenuRecipe, MenuWidth},
+    element::{Paint, Surface},
+};
+
+pub const COLUMN: &str = "flex flex-col w-full min-w-0";
+pub const HEADER: &str = "flex flex-row w-full items-start gap-2 shrink-0";
+pub const LABELS: &str = "flex flex-col flex-1 gap-1 min-w-0";
+pub const TITLE: &str = "text-base font-medium";
+pub const DESCRIPTION: &str = "text-sm text-muted-foreground";
+pub const VIEWPORT: &str = "flex flex-col w-full flex-1 min-w-0";
+pub const ITEM: &str = "flex flex-col w-full min-w-0 shrink-0";
+pub const FOOTER: &str = "text-sm text-muted-foreground text-center";
+pub const HINT: &str = "text-xs text-muted-foreground text-center";
+pub fn outline_surface(current: bool) -> Surface {
+    Surface {
+        fill: if current {
+            Paint::Muted
+        } else {
+            Paint::ForegroundTint(0.)
+        },
+        radius: 12.,
+        stroke: None,
+    }
+}
+pub const WIDTH: u32 = 384;
+pub const HEIGHT: u32 = 560;
+pub const PADDING: u32 = 20;
+pub const HINT_GAP: u32 = 16;
+pub const RULE_HEIGHT: u32 = 1;
+pub const CARD: Surface = Surface {
+    fill: Paint::Background,
+    radius: 24.,
+    stroke: Some((Paint::ForegroundTint(0.08), 1.)),
+};
+pub const RULE: Surface = Surface {
+    fill: Paint::Border,
+    radius: 0.,
+    stroke: None,
+};
+pub fn gap(compact: bool) -> u32 {
+    if compact {
+        16
+    } else {
+        32
+    }
+}
+pub fn command_menu() -> MenuRecipe {
+    let mut recipe = menu();
+    recipe.widths[MenuWidth::ExtraLarge as usize] = 256;
+    recipe
+}
+/// Place the floating control one spacing unit above the content edge.
+pub fn button_offset(footer: bool) -> f32 {
+    -(16. + if footer { 61. } else { 20. }) / 28.
+}

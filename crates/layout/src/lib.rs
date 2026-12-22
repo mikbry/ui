@@ -157,6 +157,33 @@ mod tests {
     }
 
     #[test]
+    fn centered_overlay_tracks_its_container_and_reserves_no_flow_height() {
+        use mikui_runtime::view_geometry::{CenterInline, EdgeOverlay};
+        let mut tree = AppTree::new();
+        let column = tree.push_view(tree.root(), "flex flex-col w-full").unwrap();
+        tree.set_presentation(
+            column,
+            EdgeOverlay {
+                inline_end: true,
+                block_start: false,
+                inset: 4.,
+                outside: -0.5,
+            },
+        );
+        tree.push_view(column, "h-20").unwrap();
+        let control = tree.push_view(column, "w-4 h-4").unwrap();
+        tree.set_presentation(control, CenterInline);
+        for width in [120., 320.] {
+            let layout = compute_layout(&tree, Size::new(width, 120.), &FakeMeasure::new());
+            assert_eq!(
+                layout.get(control).unwrap().origin,
+                Point::new((width - 16.) / 2., 56.)
+            );
+            assert_eq!(layout.get(column).unwrap().size.height, 80.);
+        }
+    }
+
+    #[test]
     fn edge_overlay_keeps_three_actual_children_in_flow_with_a_hidden_middle() {
         use mikui_runtime::view_geometry::EdgeOverlay;
 

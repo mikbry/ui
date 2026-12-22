@@ -3486,7 +3486,12 @@ fn layout_column_children(
         let height = body_layout.size.height;
         let space = (inner_width - decoration_layout.size.width).max(0.);
         let inset = edge.inset.clamp(0., space);
-        let x = if edge.inline_end {
+        let x = if tree
+            .presentation::<mikui_runtime::view_geometry::CenterInline>(decoration.id)
+            .is_some()
+        {
+            space / 2.
+        } else if edge.inline_end {
             space - inset
         } else {
             inset

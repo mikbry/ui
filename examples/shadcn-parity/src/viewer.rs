@@ -52,6 +52,7 @@ fn content(id: &str) -> View {
         "marker" => return super::viewer_marker::examples(),
         "menubar" => return super::viewer_menubar::examples(),
         "message" => return super::viewer_message::examples(),
+        "message-scroller" => return super::viewer_message_scroller::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),

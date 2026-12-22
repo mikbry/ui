@@ -73,6 +73,8 @@ import { menubarExamples } from "./menubar-examples"
 import menubarRows from "../viewer-menubar-rows.json"
 import { messageExamples } from "./message-examples"
 import messageRows from "../viewer-message-rows.json"
+import { messageScrollerExamples } from "./message-scroller-examples"
+import messageScrollerRows from "../viewer-message-scroller-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -266,6 +268,7 @@ const documented = new Map<string, ExampleRowsProps>([
   ["marker", { rows: markerRows, examples: markerExamples }],
   ["menubar", { rows: menubarRows, examples: menubarExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["message", { rows: messageRows, examples: messageExamples }],
+  ["message-scroller", { rows: messageScrollerRows, examples: messageScrollerExamples }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -318,7 +321,7 @@ const root = document.querySelector<HTMLElement>("[data-viewer-content]")!
 document.documentElement.dataset.component = component
 if (rows) root.dataset.rowLayout = ["button", "empty", "hover-card", "input", "input-group", "input-otp", "item"].includes(component) ? "center" : "start"
 if (component === "chart") document.body.classList.add("theme-blue")
-if (["attachment", "bubble", "code-block", "drawer", "marker", "message"].includes(component)) {
+if (["attachment", "bubble", "code-block", "drawer", "marker", "message", "message-scroller"].includes(component)) {
   document.body.classList.add("theme-blue")
   root.classList.add("bg-surface", "dark:bg-background")
 }

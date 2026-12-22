@@ -42,6 +42,10 @@ pub struct EdgeOverlay {
     pub outside: f32,
 }
 
+/// Center an overlapping child horizontally within its containing block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CenterInline;
+
 /// A passive child sharing the inline flow of an element's own content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InlineEndContent {

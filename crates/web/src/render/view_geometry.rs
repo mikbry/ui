@@ -116,19 +116,27 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
     {
         let css = super::table_element_style(element)?;
         css.set_property("position", "absolute")?;
-        css.set_property(
-            if edge.inline_end {
-                "inset-inline-end"
-            } else {
-                "inset-inline-start"
-            },
-            &format!("{}px", edge.inset),
-        )?;
+        let centered = tree
+            .presentation::<mikui_runtime::view_geometry::CenterInline>(id)
+            .is_some();
+        if centered {
+            css.set_property("left", "50%")?;
+        } else {
+            css.set_property(
+                if edge.inline_end {
+                    "inset-inline-end"
+                } else {
+                    "inset-inline-start"
+                },
+                &format!("{}px", edge.inset),
+            )?;
+        }
         css.set_property(if edge.block_start { "top" } else { "bottom" }, "0")?;
         css.set_property(
             "translate",
             &format!(
-                "0 {}%",
+                "{} {}%",
+                if centered { "-50%" } else { "0" },
                 if edge.block_start { -100. } else { 100. } * edge.outside
             ),
         )?;

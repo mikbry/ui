@@ -104,6 +104,8 @@ mod viewer_menubar_icons;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_message;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_message_scroller;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
@@ -1358,7 +1360,13 @@ mod web {
         if let Some(id) = super::viewer::selected() {
             if matches!(
                 id.as_str(),
-                "attachment" | "bubble" | "code-block" | "drawer" | "marker" | "message"
+                "attachment"
+                    | "bubble"
+                    | "code-block"
+                    | "drawer"
+                    | "marker"
+                    | "message"
+                    | "message-scroller"
             ) {
                 document
                     .get_element_by_id("app")
@@ -1496,7 +1504,15 @@ fn canvas_theme(value: Option<&str>) -> WgpuTheme {
     #[cfg(target_arch = "wasm32")]
     if matches!(
         viewer::selected().as_deref(),
-        Some("attachment" | "bubble" | "code-block" | "drawer" | "marker" | "message")
+        Some(
+            "attachment"
+                | "bubble"
+                | "code-block"
+                | "drawer"
+                | "marker"
+                | "message"
+                | "message-scroller"
+        )
     ) {
         theme = theme.with_blue_accent(value == Some("dark"));
     }
@@ -1696,6 +1712,7 @@ mod canvas_demo {
                     let node=tree.get(layout.node)?;
                     let (kind,mut data)=match &node.kind {
                         NodeKind::Icon(_)=>("icon",json!({})),
+                        NodeKind::ScrollArea(_)=>("scroll-area",json!({"offset":canvas.debug_scroll_offset(node.id)})),
                         NodeKind::Image(image)=>("image",json!({"label":image.alt})),
                         NodeKind::TextField(f)=>("input",json!({"id":f.id,"placeholder":f.placeholder,"type":f.kind,"disabled":f.disabled,"required":f.required,"invalid":f.invalid,"focused":tree.focused_text_field()==Some(node.id),"direction":if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"}})),
                         NodeKind::Button(b)=>("button",json!({
@@ -1724,6 +1741,10 @@ mod canvas_demo {
                     };
                     let r=layout.rect;
                     if let Some(attrs) = tree.presentation::<ElementAttributes>(node.id) {
+                        for (key,field) in [("data-slot","slot"),("data-active","active"),("data-message-id","id"),("data-current","current")] {
+                            if let Some((_,value))=attrs.0.iter().find(|(k,_)|*k==key){data[field]=json!(value);}
+                        }
+                        if let NodeKind::Text(text)=&node.kind{data["text"]=json!(text.content);}
                         if let Some((_,value)) = attrs.0.iter().find(|(k,_)| *k=="title") {
                             data["title"] = json!(value);
                         }

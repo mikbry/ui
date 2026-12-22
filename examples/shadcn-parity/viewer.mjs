@@ -1,7 +1,19 @@
 import { codeInspector } from './viewer-source.mjs';
 
 const baseDocs = 'https://ui.shadcn.com/docs/components/base/';
-export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message'];
+export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller'];
+export const pendingExamples = {
+  'message-scroller': [
+    { id: 'demo', label: 'Preview' },
+    { id: 'anchoring', label: 'Anchoring Turns' },
+    { id: 'group-chat', label: 'Group Chat' },
+    { id: 'previous-context', label: 'Keeping Context Visible' },
+    { id: 'streaming', label: 'Following the Live Edge' },
+    { id: 'opening-position', label: 'Opening Saved Threads' },
+    { id: 'load-history', label: 'Loading Earlier Messages' },
+    { id: 'animation', label: 'Animating New Messages' },
+  ],
+};
 const baseReferenceComponents = new Set([...documented, 'select', 'table']);
 export function documentationLinks(id) {
   return [['shadcn/ui docs', `${baseDocs}${id}`]];
@@ -89,6 +101,15 @@ function mountViewer(entries, sections, sources) {
     }));
     const code = codeButton(component, byId.get(component).label);
     if (code) docs.prepend(code);
+    const pending = pendingExamples[component];
+    if (pending?.length) {
+      const notice = document.createElement('span');
+      notice.setAttribute('role', 'status');
+      notice.dataset.pendingExamples = component;
+      const labels = new Intl.ListFormat('en').format(pending.map(row => row.label));
+      notice.textContent = `${pending.length} pinned examples are pending, including ${labels}.`;
+      docs.append(notice);
+    }
     rowHeadings.replaceChildren(...(sections[component] ?? []).map(row => {
       const heading = document.createElement('h4');
       const label = document.createElement('span');

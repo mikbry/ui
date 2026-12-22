@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { collectSources } from './build-viewer-sources.mjs';
 import { readCatalogue } from './generate-viewer-catalogue.mjs';
-import { documented, documentationLinks, paneUrls, viewerState } from './viewer.mjs';
+import { documented, documentationLinks, paneUrls, pendingExamples, viewerState } from './viewer.mjs';
 
 const readJson = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
 const entries = readJson('./viewer-catalogue.json');
@@ -113,9 +113,10 @@ test('the interactive Mik/ui viewer has no capture styles or Button-specific CSS
   assert.doesNotMatch(read('../../crates/graphics/src/walker.rs'), /button-(?:demo|sample)-/);
 });
 
-test('documented pages cover the pinned upstream examples in their original order', () => {
+test('live and pending examples account for the pinned upstream examples in their original order', () => {
   const { pages } = readJson('./viewer-examples.json');
   assert.deepEqual(Object.keys(pages), ids);
+  assert.ok(Object.keys(pendingExamples).every(component => documented.includes(component)));
   const { sources, examples } = collectSources();
   for (const component of documented) {
     const rows = readJson(`./viewer-${component}-rows.json`);
@@ -123,7 +124,30 @@ test('documented pages cover the pinned upstream examples in their original orde
       const path = sources[examples[component + '/' + row.id].ref.Example].path;
       return path.split('/').pop().replace(/\.tsx$/, '');
     });
-    assert.deepEqual(used, pages[component], component);
+    const pending = (pendingExamples[component] ?? []).map(({id, label}) => {
+      assert.ok(label, component + '/' + id);
+      assert.equal(examples[component + '/' + id], undefined, component + '/' + id);
+      return component + '-' + id;
+    });
+    assert.deepEqual(used, pages[component].filter(example => !pending.includes(example)), component);
+    assert.deepEqual(pending, pages[component].filter(example => !used.includes(example)), component);
+  }
+});
+
+test('Message Scroller shows sources for the three live rows and records the other eight as pending', () => {
+  const component = 'message-scroller';
+  const rows = readJson('./viewer-message-scroller-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['commands', 'visibility', 'scrollable']);
+  assert.equal(pendingExamples[component].length, 8);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples[component + '/' + id];
+    const paths = Object.values(rust).map(key => sources[key].path);
+    assert.ok(paths.includes('crates/core/src/components/message_scroller.rs'));
+    assert.ok(paths.includes('crates/core/src/headless/message_scroller.rs'));
+    assert.ok(paths.includes('crates/style/src/message_scroller.rs'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/rhea/message-scroller.tsx'));
+    assert.ok(sources[ref['Scroller parts']].path.endsWith('/vendor/shadcn-react/message-scroller/components.tsx'));
   }
 });
 

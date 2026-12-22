@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withPage, closeServer, evaluate, port } from './measure-input-text.mjs';
 
-import { documented } from './viewer.mjs';
+import { documented, pendingExamples } from './viewer.mjs';
 
 const output = process.env.VIEWER_OUT;
 const entries = JSON.parse(await readFile(new URL('./viewer-catalogue.json', import.meta.url)));
@@ -273,8 +273,18 @@ async function verify(cdp) {
       "document.activeElement.matches('iframe[src*=\"shadcn.html\"]')"), false,
       id + ' reference must not steal focus while mounting');
     const [dom, reference, webgpu] = status;
+    const pending = pendingExamples[id] ?? [];
     coverage[id] = { dom, reference, webgpu, documentedExamples: pages[id].length,
-      missingExamples: sections[id] ? [] : pages[id] };
+      missingExamples: sections[id] ? pending.map(row => id + '-' + row.id) : pages[id] };
+    const notices = await evaluate(cdp, '[...document.querySelectorAll("[data-pending-examples]")].map(el => [el.dataset.pendingExamples, el.textContent])');
+    if (pending.length) {
+      assert.equal(notices.length, 1);
+      assert.equal(notices[0][0], id);
+      assert.ok(notices[0][1].includes(`${pending.length} pinned examples are pending`));
+      for (const row of pending) assert.ok(notices[0][1].includes(row.label));
+    } else {
+      assert.deepEqual(notices, []);
+    }
     await verifySource(cdp, id, dom, reference);
     if (sections[id]) {
       const keys = sections[id].map(row => row.id);

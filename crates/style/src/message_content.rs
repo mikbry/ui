@@ -22,6 +22,7 @@ pub struct BubbleRecipe {
     pub padding: u32,
     pub inline_padding: u32,
     pub paragraph: Paragraph,
+    pub paragraph_gap: u32,
     pub badge: &'static str,
     pub badge_surface: Surface,
     pub badge_outline: Outline,
@@ -62,6 +63,7 @@ pub fn bubble(tone: Tone) -> BubbleRecipe {
         ink,
         padding: if ghost { 0 } else { 11 },
         inline_padding: if ghost { 0 } else { 13 },
+        paragraph_gap: 8,
         paragraph: Paragraph {
             line_height_em: 1.625,
             balance: false,
