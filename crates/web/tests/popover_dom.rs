@@ -73,3 +73,28 @@ fn focus_leaving_nested_scopes_closes_only_the_panels_it_exits() {
     assert!(!expanded(&outer));
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn focus_leaving_a_programmatically_opened_sibling_does_not_close_both() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(Popover::with_trigger(Button::new("One").title("First")).text("First panel"))
+        .child(Popover::with_trigger(Button::new("Two").title("Second")).text("Second panel"))
+        .child(Button::new("Next").title("Outside").on_press(|| {}))
+        .mount()
+        .unwrap();
+    let first = element(&mount, "[title=First]");
+    let second = element(&mount, "[title=Second]");
+    let expanded =
+        |trigger: &HtmlElement| trigger.get_attribute("aria-expanded").as_deref() == Some("true");
+    first.click();
+    second.click();
+    assert!(expanded(&first) && expanded(&second));
+    element(&mount, "[title=Outside]").focus().unwrap();
+    assert!(!expanded(&second));
+    assert!(expanded(&first));
+    host.remove();
+}

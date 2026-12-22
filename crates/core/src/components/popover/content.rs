@@ -532,6 +532,26 @@ mod tests {
     }
 
     #[test]
+    fn opening_respects_the_current_roving_tab_stop() {
+        use crate::components::{toggle_group, ToggleGroup, ToggleGroupItem};
+        let (mut tree, _, trigger, panel) = mount(
+            Popover::with_trigger(Button::new("Open"))
+                .child(
+                    ToggleGroup::single("Style")
+                        .item(ToggleGroupItem::new("Plain"))
+                        .item(ToggleGroupItem::new("Bold").pressed(true)),
+                )
+                .child(TextField::new("Label")),
+        );
+        let group = popover::descendants(&tree, panel, None)
+            .find(|&id| toggle_group::tab_stop(&tree, id).is_some())
+            .unwrap();
+        let selected = tree.get(group).unwrap().children[1];
+        assert_eq!(toggle_group::tab_stop(&tree, group), Some(selected));
+        assert_eq!(overlay::activate(&mut tree, trigger, WIDE), Some(selected));
+    }
+
+    #[test]
     fn focus_exit_only_dismisses_its_own_popup_branch() {
         let (mut tree, first_root, first, _) = mount(Popover::with_trigger(Button::new("First")));
         let parent = tree.root();

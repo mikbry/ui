@@ -1771,8 +1771,9 @@ impl Router {
     }
 
     fn guard_focus(&self, event: &Event) {
-        // A single focus move may leave several nested scopes. Recheck the
-        // new top after each close and stop at the scope containing the target.
+        // Continue through parents of the dismissed scope only. Independently
+        // opened siblings can also be present in the document's layer stack.
+        let mut exited: Option<Element> = None;
         while let Some((owner, layer)) = self.top() {
             let scope = owner
                 .owner
@@ -1780,11 +1781,17 @@ impl Router {
                 .ok()
                 .and_then(|tree| overlay::focus_scope(&tree, layer.trigger))
                 .and_then(|id| owner.elements.get(&id));
+            let Some(scope) = scope else { break };
             if owner.projecting.get()
-                || !scope.is_some_and(|scope| self.accepts(event, scope) && !path_has(event, scope))
+                || !self.accepts(event, scope)
+                || path_has(event, scope)
+                || exited
+                    .as_ref()
+                    .is_some_and(|child| !scope.contains(Some(child)))
             {
                 break;
             }
+            exited = Some(scope.clone());
             log_error(owner.dismiss(false, false));
             if self.is_top(&owner, layer.panel) {
                 break;

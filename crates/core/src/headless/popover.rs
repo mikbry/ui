@@ -103,6 +103,11 @@ pub(crate) fn initial_focus(tree: &AppTree, panel: NodeId, width: f32) -> Option
         let Some(node) = tree.get(id) else {
             return false;
         };
+        // A composite control can expose several focusable actions but only
+        // one sequential stop. Follow the live roving focus projection.
+        if matches!(&node.kind, NodeKind::Custom { props, .. } if props["tab_stop"] == false) {
+            return false;
+        }
         let excluded = tree
             .presentation::<ElementAttributes>(id)
             .is_some_and(|attrs| {
