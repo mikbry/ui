@@ -450,7 +450,10 @@ impl CanvasApp {
             }) {
                 // A view can reveal a new subtree and focus it in one
                 // event. The previous layout cannot scroll to that target.
-                if requested.is_some() && self.layouts.iter().all(|layout| layout.node != target) {
+                if requested.is_some()
+                    && !self.ancestor_scroll_areas(target).is_empty()
+                    && self.layouts.iter().all(|layout| layout.node != target)
+                {
                     self.rebuild_and_render();
                 }
                 self.apply_tab_press(target);

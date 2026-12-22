@@ -19,6 +19,7 @@ pub(super) struct Parts {
     pub items: Vec<Question>,
     pub picker: Option<NodeId>,
     pub panel: Option<NodeId>,
+    cancel: Option<NodeId>,
     status: Option<NodeId>,
     steps: Vec<NodeId>,
     progress: Option<NodeId>,
@@ -54,6 +55,7 @@ impl Parts {
     pub fn controls(&self) -> Vec<NodeId> {
         let mut ids = self.interactive();
         ids.extend([self.previous, self.next, self.submit]);
+        ids.extend(self.cancel);
         ids.extend(self.skip);
         ids.extend(self.reset);
         for q in &self.items {
@@ -539,6 +541,7 @@ fn lower_parts(
     Ok(Parts {
         items,
         panel,
+        cancel,
         actions,
         previous,
         skip,

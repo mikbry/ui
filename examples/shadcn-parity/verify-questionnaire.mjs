@@ -15,7 +15,7 @@ const requestedRows = new Set((process.env.QUESTIONNAIRE_ROWS ?? '').split(',').
 const requestedWidth = Number(process.env.QUESTIONNAIRE_WIDTH ?? 0);
 const panelSelector = ':is([data-slot="dialog-content"][data-open],dialog[open])';
 const notifications = ':is(#notifications [role="status"], #notifications li, [data-sonner-toast], .mikui-toast-viewport li)';
-const codes = {Tab: 9, Enter: 13, Escape: 27, ' ': 32, End: 35, ArrowDown: 40};
+const codes = {Tab: 9, Enter: 13, Escape: 27, ' ': 32, PageDown: 34, End: 35, Home: 36, ArrowRight: 39, ArrowDown: 40};
 const normalize = text => String(text ?? '').replace(/\s+/gu, ' ').trim();
 const textIs = (item, expected) => item?.name === expected || item?.name.startsWith(expected + ' ');
 const checked = value => value === true || value === 'true';
@@ -514,12 +514,36 @@ async function verify(cdp, host, width, theme, scenario = 'standard') {
     await read('new Promise(done=>requestAnimationFrame(done))');
   }
 
+  // Sample the projected item on the actual pointer release. Reading it
+  // only after another CDP round trip can miss an entire short transition.
+  async function navigateAnimated(action, title, index) {
+    if (gpu) {
+      await canvas(`(() => {
+        window.firstItemFrame = undefined;
+        document.querySelector('canvas').addEventListener('pointerup', () => {
+          const parts = JSON.parse(m.debug_example_controls()).filter(item =>
+            item.example === 'animated' && item.width > 0 && item.height > 0);
+          window.firstItemFrame = {
+            title: parts.find(item => item.slot === 'questionnaire-title')?.text,
+            motion: parts.find(item => item.slot === 'questionnaire-item'),
+          };
+        }, {once: true});
+      })()`);
+    }
+    await press('animated', action);
+    const item = await step('animated', title, index, 3);
+    if (!gpu) return item;
+    const frame = await read('window.firstItemFrame');
+    assert.equal(frame?.title, title, context + ' first frame belongs to the new question');
+    assert.ok(frame.motion, context + ' first frame includes motion diagnostics');
+    return {...item, motion: frame.motion};
+  }
+
   async function animated() {
     const row = 'animated';
     await step(row, 'What should the agent do?', 1, 3);
     await choose(row, 'Implement the requested change');
-    await press(row, 'Next');
-    const review = await step(row, 'How should the work be reviewed?', 2, 3);
+    const review = await navigateAnimated('Next', 'How should the work be reviewed?', 2);
     const settled = item => item.motion?.opacity >= 0.99 && !isAnimating(item.motion);
     if (scenario === 'reduced-motion') {
       // The pinned data-active animation overrides its reduced-motion utility.
@@ -532,13 +556,11 @@ async function verify(cdp, host, width, theme, scenario = 'standard') {
       noMotion(review);
       await setMotionPreference(false);
       await choose(row, 'Targeted checks');
-      await press(row, 'Next');
-      const delivery = await step(row, 'How should the result be delivered?', 3, 3);
+      const delivery = await navigateAnimated('Next', 'How should the result be delivered?', 3);
       assert.ok(isAnimating(delivery.motion), `${context} live no-preference enables transitions`);
       await wait(row, settled, 'live transition settles');
       await setMotionPreference(true);
-      await press(row, 'Previous');
-      noMotion(await step(row, 'How should the work be reviewed?', 2, 3));
+      noMotion(await navigateAnimated('Previous', 'How should the work be reviewed?', 2));
       return;
     }
     assert.ok(isAnimating(review.motion), `${context} entering the next item animates`);
@@ -580,7 +602,10 @@ async function verify(cdp, host, width, theme, scenario = 'standard') {
     await key('Enter');
     await step(row, 'Which files are in scope?', 1, 2);
     await choose(row, 'Component only');
-    await press(row, 'Next');
+    await key('Tab');
+    await wait(row, item => item.buttons.some(control => textIs(control, 'Cancel') && control.focused),
+      'Tab after a selected radio reaches Cancel');
+    await key('ArrowRight');
     await step(row, 'How much verification is needed?', 2, 2);
     await press(row, 'Cancel');
     await wait(row, item => !item.title && item.buttons.some(control => textIs(control, opener) && control.focused),
@@ -630,10 +655,18 @@ async function verify(cdp, host, width, theme, scenario = 'standard') {
       const before = await state(row);
       assert.ok(before.viewport && !reachable(before, 'Next'), `${context} Next begins below the modal viewport`);
     }
+    if (gpu) {
+      await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
+      await key('PageDown');
+      await wait(row, item => reachable(item, 'Next'), 'Page Down scrolls from the focused choice');
+      await key('Home');
+      await wait(row, item => reachable(item, 'Component only') && !reachable(item, 'Next'),
+        'Home restores the first choice without relying on pointer hover');
+    }
     await reveal('Next', 400);
     await press(row, 'Next');
     await step(row, 'How much verification is needed?', 2, 2);
-    if (gpu) {
+    if (host !== 'reference') {
       await wait(row, item => reachable(item, 'Targeted tests'),
         'focus reveals the newly active question without another wheel gesture');
     } else {

@@ -4566,6 +4566,16 @@ impl CanvasApp {
     /// cursor_logical(...)` read) only as the lowest-priority fallback
     /// [`scroll_area_for_key`] itself applies.
     fn scroll_area_for_key(&self) -> Option<(NodeId, Rect)> {
+        // Modal focus can be on a choice or action inside a viewport that
+        // has no Tab stop. Page keys must work without hovering the modal.
+        if self.overlay_modal_open() {
+            if let Some(viewport) = self
+                .focused_node
+                .and_then(|id| self.ancestor_scroll_areas(id).into_iter().next())
+            {
+                return Some(viewport);
+            }
+        }
         let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
         scroll_area_for_key(
             self.core.tree(),
