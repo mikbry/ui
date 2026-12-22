@@ -298,6 +298,24 @@ async function verify(cdp, host, width, theme) {
     await resize(width);
   }
 
+  if (host === 'dom') {
+    // Change the inherited direction in place. Switching language also
+    // rebuilds the viewer, which would mask a stale vector from lowering.
+    const reflected = await read(`(() => {
+      const row = document.querySelector('[data-slot="pagination"]');
+      const icons = Array.from(row.querySelectorAll('[data-slot="pagination-chevron"] svg'));
+      const original = row.getAttribute('dir');
+      const signs = () => icons.map(icon => Math.sign(icon.getScreenCTM().a));
+      const before = signs();
+      row.setAttribute('dir', 'rtl');
+      const during = signs();
+      if (original === null) row.removeAttribute('dir');
+      else row.setAttribute('dir', original);
+      return [before, during, signs()];
+    })()`);
+    assert.deepEqual(reflected, [[1, 1], [-1, -1], [1, 1]], `${context} live inherited RTL mirrors both chevrons`);
+  }
+
   for (const name of expectedLinks('demo', 'en')) {
     await key('Tab');
     await focusedLink('demo', name);

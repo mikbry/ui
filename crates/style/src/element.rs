@@ -3,6 +3,11 @@
 /// A theme token or a palette value with a light and dark form.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint {
+    /// Resolve shared recipe tokens against the active theme at paint time.
+    Themed {
+        light: crate::recipe::Color,
+        dark: crate::recipe::Color,
+    },
     Primary,
     /// Relative OKLCH color retaining the primary token's hue and opacity.
     PrimaryTone {
@@ -267,3 +272,7 @@ pub struct ChoiceField {
     pub invalid_ring: Option<Outline>,
     pub disabled_opacity: f32,
 }
+
+/// Reflect an icon's artwork in an RTL direction scope without changing its layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MirrorInRtl;

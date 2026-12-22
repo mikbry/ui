@@ -10,6 +10,11 @@ use web_sys::{Document, Element, HtmlElement};
 
 pub(super) fn paint(value: Paint) -> String {
     match value {
+        Paint::Themed { light, dark } => format!(
+            "light-dark({}, {})",
+            super::recipe::css_color(light, false),
+            super::recipe::css_color(dark, true),
+        ),
         Paint::Primary=>"var(--primary)".into(),
         Paint::PrimaryTone { light, dark, chroma_scale } => {
             // Compare ink and inverse surface lightness without requiring

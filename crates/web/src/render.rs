@@ -1148,7 +1148,7 @@ fn render_node(
         }
         NodeKind::TextField(f) => render_text_field(tree, node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
-        NodeKind::Icon(icon) => icon::render_icon(node, icon, document)?,
+        NodeKind::Icon(icon) => icon::render_icon(tree, node, icon, document)?,
         NodeKind::Custom { type_name, .. }
             if type_name == crate::toast::ToastViewport::TYPE_NAME =>
         {

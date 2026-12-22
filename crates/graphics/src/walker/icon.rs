@@ -68,11 +68,12 @@ struct Layer {
 struct IconLayers {
     /// `(min_x, min_y, width, height)` in document units.
     view_box: (f32, f32, f32, f32),
+    mirrored: bool,
     layers: Vec<Layer>,
 }
 
 #[cfg(feature = "slug")]
-fn build_layers(document: &Document) -> IconLayers {
+fn build_layers(document: &Document, mirrored: bool) -> IconLayers {
     use mikui_vector::Paint;
 
     #[cfg(test)]
@@ -88,12 +89,24 @@ fn build_layers(document: &Document) -> IconLayers {
         Paint::CurrentColor { opacity } => Some(LayerPaint::Current { opacity: *opacity }),
         Paint::Gradient(_) => None,
     };
+    let path_layer = |path: &VectorPath| {
+        let mut path = path.clone();
+        if mirrored {
+            // Reflect the transformed source coordinates, not the authored
+            // local x-axis. Placement restores the reflected view box.
+            let transform = &mut path.transform;
+            transform.a = -transform.a;
+            transform.c = -transform.c;
+            transform.tx = -transform.tx;
+        }
+        Arc::new(path)
+    };
     let mut layers = Vec::new();
     for shape in &document.shapes {
         if let (Some(path), Some(paint)) = (&shape.fill_path, shape.fill.as_ref()) {
             if let Some(paint) = paint_of(paint) {
                 layers.push(Layer {
-                    path: Arc::new(path.clone()),
+                    path: path_layer(path),
                     stroke: None,
                     paint,
                 });
@@ -102,14 +115,18 @@ fn build_layers(document: &Document) -> IconLayers {
         if let Some((stroke, paint)) = &shape.stroke {
             if let Some(paint) = paint_of(paint) {
                 layers.push(Layer {
-                    path: Arc::new(shape.path.clone()),
+                    path: path_layer(&shape.path),
                     stroke: Some(stroke.clone()),
                     paint,
                 });
             }
         }
     }
-    IconLayers { view_box, layers }
+    IconLayers {
+        view_box,
+        mirrored,
+        layers,
+    }
 }
 
 /// A cached document: the `Arc` is held so its address cannot be reused by
@@ -122,19 +139,19 @@ struct CacheEntry {
 
 /// The layers of `image`, built once per distinct document.
 #[cfg(feature = "slug")]
-fn layers_of(image: &IconImage) -> Arc<IconLayers> {
+fn layers_of(image: &IconImage, mirrored: bool) -> Arc<IconLayers> {
     match image {
         IconImage::Status { halo } => {
             static STATUS: [OnceLock<Arc<IconLayers>>; 2] = [OnceLock::new(), OnceLock::new()];
-            Arc::clone(
-                STATUS[usize::from(*halo)]
-                    .get_or_init(|| Arc::new(build_layers(&mikui_runtime::status_document(*halo)))),
-            )
+            Arc::clone(STATUS[usize::from(*halo)].get_or_init(|| {
+                Arc::new(build_layers(&mikui_runtime::status_document(*halo), false))
+            }))
         }
         IconImage::Document(document) => {
-            static CACHE: OnceLock<Mutex<HashMap<usize, CacheEntry>>> = OnceLock::new();
+            type DocumentKey = (usize, bool);
+            static CACHE: OnceLock<Mutex<HashMap<DocumentKey, CacheEntry>>> = OnceLock::new();
             let shared = document.shared();
-            let key = Arc::as_ptr(shared) as usize;
+            let key = (Arc::as_ptr(shared) as usize, mirrored);
             let mut cache = CACHE
                 .get_or_init(|| Mutex::new(HashMap::new()))
                 .lock()
@@ -145,7 +162,7 @@ fn layers_of(image: &IconImage) -> Arc<IconLayers> {
             if cache.len() >= LAYER_CACHE_LIMIT {
                 cache.clear();
             }
-            let layers = Arc::new(build_layers(document.document()));
+            let layers = Arc::new(build_layers(document.document(), mirrored));
             cache.insert(
                 key,
                 CacheEntry {
@@ -184,7 +201,14 @@ pub(super) fn render_icon(
         IconColor::Role(role) => color_role_foreground(role, ctx.theme),
     };
     #[cfg(feature = "slug")]
-    push_layers(ctx.scene, &layers_of(&icon.image), rect, current);
+    {
+        let mirrored = ctx.tree.direction(node.id) == mikui_runtime::Direction::Rtl
+            && ctx
+                .tree
+                .presentation::<mikui_style::element::MirrorInRtl>(node.id)
+                .is_some();
+        push_layers(ctx.scene, &layers_of(&icon.image, mirrored), rect, current);
+    }
     #[cfg(not(feature = "slug"))]
     if let Some(circles) = mikui_runtime::status_circles(&icon.image) {
         push_status_quads(ctx, circles, rect, current);
@@ -205,7 +229,7 @@ pub fn render_document(
     #[cfg(feature = "slug")]
     push_layers(
         scene,
-        &layers_of(&mikui_runtime::IconImage::Document(document.clone())),
+        &layers_of(&mikui_runtime::IconImage::Document(document.clone()), false),
         rect,
         color,
     );
@@ -258,7 +282,12 @@ fn push_layers(scene: &mut crate::types::Scene, parsed: &IconLayers, rect: Rect,
     }
     let left = rect.origin.x + (rect.size.width - box_w) / 2.0;
     let top = rect.origin.y + (rect.size.height - box_h) / 2.0;
-    let origin_px = [left - min_x * scale, top - min_y * scale];
+    let origin_x = if parsed.mirrored {
+        left + box_w + min_x * scale
+    } else {
+        left - min_x * scale
+    };
+    let origin_px = [origin_x, top - min_y * scale];
     for layer in &parsed.layers {
         let color = match layer.paint {
             LayerPaint::Solid(color) => color,
@@ -717,20 +746,56 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_directional_icon_repaints_when_its_ancestor_changes_direction() {
+        use mikui_runtime::Direction;
+        use mikui_style::element::MirrorInRtl;
+        use mikui_vector::PathCommand;
+
+        let mut core = Mikui::new().child(View::new().direction(Direction::Ltr).child(
+            Icon::from_document(
+                mikui_core::components::icon::glyph::chevron_document(true),
+                IconLabel::Decorative,
+            ),
+        ));
+        let parent = core.tree().get(core.tree().root()).unwrap().children[0];
+        let icon = core.tree().get(parent).unwrap().children[0];
+        core.tree_mut().set_presentation(icon, MirrorInRtl);
+        let tip_offset = |out: &WalkOutput| {
+            let paths = vector_paths(out);
+            let [path] = paths[..] else {
+                panic!("expected one chevron stroke")
+            };
+            let PathCommand::LineTo(tip) = path.path.commands[1] else {
+                panic!("expected the chevron tip")
+            };
+            let x = path.origin_px[0]
+                + path.path.transform.transform_point(tip).x * path.scale_px_per_unit;
+            x - rect_of(out, icon).center().x
+        };
+        let ltr = tip_offset(&walk_with(&core, WgpuTheme::light()));
+        assert!(ltr < 0.);
+        assert!(core.tree_mut().set_direction(parent, Some(Direction::Rtl)));
+        let rtl = tip_offset(&walk_with(&core, WgpuTheme::light()));
+        assert_eq!(rtl, -ltr);
+        assert!(core.tree_mut().set_direction(parent, None));
+        assert_eq!(tip_offset(&walk_with(&core, WgpuTheme::light())), ltr);
+    }
+
+    #[test]
     fn the_layer_cache_returns_the_same_layers_for_the_same_document() {
         let source = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 31 31"><path d="M1 1h5" stroke="currentColor"/></svg>"#;
         let image = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
         let builds = BUILDS.with(std::cell::Cell::get);
-        let first = layers_of(&image);
+        let first = layers_of(&image, false);
         // Another test building icons meanwhile (the suite runs in parallel)
         // does not count into this test's builds.
         std::thread::spawn(move || {
             let elsewhere = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
-            layers_of(&elsewhere);
+            layers_of(&elsewhere, false);
         })
         .join()
         .unwrap();
-        let second = layers_of(&image.clone());
+        let second = layers_of(&image.clone(), false);
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(
             BUILDS.with(std::cell::Cell::get) - builds,
@@ -739,10 +804,13 @@ pub(super) mod tests {
         );
         // An equal document at another address is its own entry.
         let other = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
-        assert!(!Arc::ptr_eq(&first, &layers_of(&other)));
+        assert!(!Arc::ptr_eq(&first, &layers_of(&other, false)));
         // The status icons are built once, whatever the node.
         let status = IconImage::Status { halo: true };
-        assert!(Arc::ptr_eq(&layers_of(&status), &layers_of(&status)));
+        assert!(Arc::ptr_eq(
+            &layers_of(&status, false),
+            &layers_of(&status, false)
+        ));
     }
 }
 

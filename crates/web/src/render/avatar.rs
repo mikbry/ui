@@ -39,7 +39,7 @@ pub(super) fn render(tree: &AppTree, node: &Node, document: &Document) -> Result
                 element.set_text_content(Some(&text.content));
                 element
             }
-            NodeKind::Icon(props) => icon::render_icon(child, props, document)?,
+            NodeKind::Icon(props) => icon::render_icon(tree, child, props, document)?,
             NodeKind::View(_) if class_has_token(child.class.raw(), "avatar-badge") => {
                 badge(tree, child, document)?
             }
@@ -56,7 +56,7 @@ fn badge(tree: &AppTree, node: &Node, document: &Document) -> Result<Element, Js
     badge.set_attribute("data-slot", "avatar-badge")?;
     for child in node.children.iter().filter_map(|&id| tree.get(id)) {
         if let NodeKind::Icon(props) = &child.kind {
-            let element = icon::render_icon(child, props, document)?;
+            let element = icon::render_icon(tree, child, props, document)?;
             badge.append_child(&element)?;
         }
     }

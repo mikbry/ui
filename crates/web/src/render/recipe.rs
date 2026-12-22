@@ -13,6 +13,10 @@ pub(super) fn set_color(
     color: Color,
     dark: bool,
 ) -> Result<(), JsValue> {
+    style.set_property(property, &css_color(color, dark))
+}
+
+pub(super) fn css_color(color: Color, dark: bool) -> String {
     let tokens = if dark {
         ColorTokens::dark()
     } else {
@@ -29,7 +33,7 @@ pub(super) fn set_color(
             c.alpha
         )
     };
-    let value = match color {
+    match color {
         Color::Transparent => "transparent".to_owned(),
         Color::Token(name) => token(name),
         Color::Tint(name, fraction) => {
@@ -48,6 +52,5 @@ pub(super) fn set_color(
             )
         }
         Color::Srgb([red, green, blue]) => format!("rgb({red} {green} {blue})"),
-    };
-    style.set_property(property, &value)
+    }
 }

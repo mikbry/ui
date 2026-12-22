@@ -1065,17 +1065,32 @@ fn scroll_area_inset_px(node: &Node, measure: &dyn LeafMeasure) -> f32 {
 }
 
 fn intrinsic_horizontal_padding_px(
+    tree: &AppTree,
     node: &Node,
     style: &ResolvedStyle,
     measure: &dyn LeafMeasure,
     custom_insets: Option<Insets>,
 ) -> f32 {
-    if matches!(node.kind, NodeKind::TableCell(_)) && style.padding_x.or(style.padding).is_none() {
-        return measure.table_cell_padding() * 2.0;
-    }
-    let padding = padding_x_px(style) + scroll_area_inset_px(node, measure);
+    let (start, end) = if let Some(edges) =
+        tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
+    {
+        (edges.start as f32, edges.end as f32)
+    } else {
+        let geometry = view_geometry::for_node(tree, node.id);
+        let padding = match geometry.padding_inline.or(geometry.padding) {
+            Some(px) => px as f32,
+            None if matches!(node.kind, NodeKind::TableCell(_))
+                && style.padding_x.or(style.padding).is_none() =>
+            {
+                return measure.table_cell_padding() * 2.0;
+            }
+            None => padding_x_px(style),
+        };
+        (padding, padding)
+    };
+    let border = scroll_area_inset_px(node, measure);
     let insets = custom_insets.unwrap_or_default();
-    (padding + insets.left) + (padding + insets.right)
+    (start + border + insets.left) + (end + border + insets.right)
 }
 
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
@@ -1369,21 +1384,8 @@ fn natural_width(
             // its children's un-inset width, and the border clips into
             // content final layout correctly left room for.
             let geometry = view_geometry::for_node(tree, id);
-            let padding = if let Some(edges) =
-                tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(id)
-            {
-                let insets = custom_insets.unwrap_or_default();
-                edges.start as f32
-                    + edges.end as f32
-                    + 2.0 * scroll_area_inset_px(node, measure)
-                    + insets.left
-                    + insets.right
-            } else if let Some(px) = geometry.padding_inline.or(geometry.padding) {
-                let insets = custom_insets.unwrap_or_default();
-                2.0 * (px as f32 + scroll_area_inset_px(node, measure)) + insets.left + insets.right
-            } else {
-                intrinsic_horizontal_padding_px(node, style, measure, custom_insets)
-            };
+            let padding =
+                intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
@@ -1573,7 +1575,8 @@ fn min_content_width(
             // #513 review round 11: same ScrollArea border-inset widening
             // as `natural_width`'s matching arm — a ScrollArea's shrink
             // floor must leave room for its own border too.
-            let padding = intrinsic_horizontal_padding_px(node, style, measure, custom_insets);
+            let padding =
+                intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: resolve direction against `viewport_width` — see
             // `natural_width`'s matching comment.

@@ -48,6 +48,10 @@ pub struct LinkRecipe {
 
 pub fn link(size: &str, active: bool, adjacent: bool) -> LinkRecipe {
     let metrics = button::button(size);
+    let variant = if active { "outline" } else { "ghost" };
+    let light = button::colors(variant, false, size == "inline");
+    let dark = button::colors(variant, true, size == "inline");
+    let themed = |light, dark| Paint::Themed { light, dark };
     let width = metrics.square.then_some(metrics.height);
     let inner = "flex items-center justify-center shrink-0";
     LinkRecipe {
@@ -76,16 +80,14 @@ pub fn link(size: &str, active: bool, adjacent: bool) -> LinkRecipe {
         gap: if adjacent { metrics.gap } else { 0 },
         icon: metrics.icon,
         surface: Surface {
-            fill: if active {
-                Paint::Background
-            } else {
-                Paint::ForegroundTint(0.)
-            },
+            fill: themed(light.idle.fill, dark.idle.fill),
             radius: metrics.radius_cap.unwrap_or(10).min(10) as f32,
-            stroke: (active && metrics.border > 0)
-                .then_some((Paint::Border, metrics.border as f32)),
+            stroke: (active && metrics.border > 0).then_some((
+                themed(light.idle.border, dark.idle.border),
+                metrics.border as f32,
+            )),
         },
-        hover: Paint::Muted,
+        hover: themed(light.hover.fill, dark.hover.fill),
         disabled_opacity: button::DISABLED_OPACITY,
     }
 }

@@ -2,7 +2,10 @@
 //! still paints the complete control. An anchor follows its measured hit
 //! rectangle so the browser owns activation and the link context menu.
 
+#[path = "canvas/link_clip.rs"]
+mod clip;
 use super::{CanvasApp, PendingKeyOp};
+use clip::{silhouette, uncovered, Polygon};
 use mikui_core::components::overlay;
 use mikui_graphics::{HitTestEntry, Point, Rect, Size};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
@@ -98,7 +101,7 @@ impl CanvasApp {
             .filter_map(|(index, hit)| {
                 tree.presentation::<mikui_style::element::Raised>(hit.node)
                     .filter(|r| r.0)?;
-                Some((index, visible_rect(hit, viewport)?))
+                Some((index, hit, visible_rect(hit, viewport)?))
             })
             .collect::<Vec<_>>();
         for entry in &self.layouts {
@@ -171,11 +174,17 @@ impl CanvasApp {
                 hit.zip(visible).map(|((index, hit), visible)| {
                     let canvas = self.canvas.get_bounding_client_rect();
                     let origin = layer.get_bounding_client_rect();
-                    let mut occlusion = attachment_actions(tree, entry.node, &self.layouts);
-                    occlusion.extend(raised.iter().filter_map(|&(order, bounds)| {
+                    let mut occlusion = attachment_actions(
+                        tree,
+                        entry.node,
+                        &self.layouts,
+                        &self.hit_tests,
+                        viewport,
+                    );
+                    occlusion.extend(raised.iter().filter_map(|&(order, raised_hit, bounds)| {
                         let overlap = visible.intersect(bounds);
                         (order > index && overlap.size.width > 0. && overlap.size.height > 0.)
-                            .then_some(overlap)
+                            .then(|| silhouette(raised_hit, bounds))
                     }));
                     let pieces = (hit.transform.is_some() || !occlusion.is_empty())
                         .then(|| uncovered(visible, &occlusion));
@@ -625,7 +634,9 @@ fn attachment_actions(
     tree: &AppTree,
     trigger: NodeId,
     layouts: &[mikui_graphics::NodeLayout],
-) -> Vec<Rect> {
+    hits: &[HitTestEntry],
+    viewport: Size,
+) -> Vec<Polygon> {
     use mikui_runtime::conversation::ConversationSlot as Slot;
 
     let Some(node) = tree
@@ -644,40 +655,13 @@ fn attachment_actions(
         .filter(|node| node.class.conversation() == Some(Slot::AttachmentActions))
         .flat_map(|node| node.children.iter())
         .filter_map(|&id| layouts.iter().find(|layout| layout.node == id))
-        .map(|layout| layout.rect)
+        .filter_map(|layout| {
+            let action = hits
+                .iter()
+                .find(|hit| hit.node == layout.node && hit.rect == layout.rect)?;
+            Some(silhouette(action, visible_rect(action, viewport)?))
+        })
         .collect()
-}
-
-// Keep disjoint visible pieces. Overlapping occluders must not reopen
-// each other's holes, as they would with an even-odd list of cutouts.
-fn uncovered(visible: Rect, occlusion: &[Rect]) -> Vec<Rect> {
-    let mut pieces = vec![visible];
-    for cover in occlusion {
-        let mut next = Vec::new();
-        for piece in pieces {
-            let cut = piece.intersect(*cover);
-            if cut.size.width <= 0. || cut.size.height <= 0. {
-                next.push(piece);
-                continue;
-            }
-            let mut add = |x, y, right, bottom| {
-                if right > x && bottom > y {
-                    next.push(Rect::new(
-                        Point::new(x, y),
-                        Size::new(right - x, bottom - y),
-                    ));
-                }
-            };
-            let (x, y) = (piece.origin.x, piece.origin.y);
-            let (right, bottom) = (piece.width_end(), piece.height_end());
-            add(x, y, right, cut.origin.y);
-            add(x, cut.height_end(), right, bottom);
-            add(x, cut.origin.y, cut.origin.x, cut.height_end());
-            add(cut.width_end(), cut.origin.y, right, cut.height_end());
-        }
-        pieces = next;
-    }
-    pieces
 }
 
 fn anchor_style(
@@ -686,7 +670,7 @@ fn anchor_style(
     left: f64,
     top: f64,
     pointer_enabled: bool,
-    pieces: Option<&[Rect]>,
+    pieces: Option<&[Polygon]>,
 ) -> String {
     let rect = if hit.transform.is_some() {
         hit.rect
@@ -713,12 +697,8 @@ fn anchor_style(
         let inverse = hit.transform.and_then(|transform| transform.inverse());
         let mut path = String::new();
         for part in pieces {
-            for (cmd, point) in [
-                ('M', part.origin),
-                ('L', Point::new(part.width_end(), part.origin.y)),
-                ('L', Point::new(part.width_end(), part.height_end())),
-                ('L', Point::new(part.origin.x, part.height_end())),
-            ] {
+            for (index, &point) in part.iter().enumerate() {
+                let cmd = if index == 0 { 'M' } else { 'L' };
                 let p = inverse.map_or(point, |matrix| matrix.apply(point));
                 let _ = write!(
                     path,
@@ -767,22 +747,4 @@ fn anchor_style(
         radii.bottom_left,
         geometry,
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn native_hit_area_excludes_overlapping_covers_once() {
-        let rect = |x, y, w, h| Rect::new(Point::new(x, y), Size::new(w, h));
-        let link = rect(10., 10., 32., 32.);
-        let covers = [rect(0., 0., 100., 22.), rect(20., 15., 10., 40.)];
-        assert_eq!(
-            uncovered(link, &covers),
-            [rect(10., 22., 10., 20.), rect(30., 22., 12., 20.)]
-        );
-        assert!(uncovered(link, &[link]).is_empty());
-        assert_eq!(uncovered(link, &[rect(42., 0., 1., 90.)]), [link]);
-    }
 }

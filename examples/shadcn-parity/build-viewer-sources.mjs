@@ -662,6 +662,13 @@ export function collectSources() {
         rust['Pagination parts'] = excerpt('crates/core/src/components/pagination/links.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
         rust['Headless links'] = excerpt('crates/core/src/headless/pagination.rs', /^\/\/\/ Intent of an authored/, /^#\[cfg\(test\)\]/, -2);
         rust['Pagination recipe'] = excerpt('crates/style/src/pagination.rs');
+        if (id !== 'simple') {
+          rust['DOM icon direction'] = fn('crates/web/src/render/icon.rs', 'install_directional_icon_style');
+          rust['Graphics icon direction'] = fn('crates/graphics/src/walker/icon.rs', 'render_icon');
+          rust['Graphics vector layers'] = fn('crates/graphics/src/walker/icon.rs', 'build_layers');
+        }
+        rust['Canvas link clipping'] = excerpt('crates/web/src/canvas/link_clip.rs', /^\/\/!/, /^#\[cfg\(test\)\]/, -2);
+        rust['Button colors'] = fn('crates/style/src/button.rs', 'colors');
         rust['Button sizing'] = excerpt('crates/style/src/button.rs', /^pub struct ButtonMetrics/, /^pub fn sized/, -2);
         rust['Link semantics'] = fn('crates/core/src/components/view_input.rs', 'link_view');
         rust['Native canvas links'] = excerpt('crates/web/src/canvas_links.rs');

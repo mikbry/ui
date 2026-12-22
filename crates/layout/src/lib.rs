@@ -90,6 +90,40 @@ mod tests {
     }
 
     #[test]
+    fn row_shrink_keeps_the_child_and_inline_padding_clear_of_its_sibling() {
+        use mikui_runtime::view_geometry::{InlinePadding, ViewGeometry};
+
+        for padding in [Some(InlinePadding { start: 20, end: 12 }), None] {
+            let mut tree = AppTree::new();
+            let row = tree.push_view(tree.root(), "flex").unwrap();
+            let item = tree.push_view(row, "flex px-2").unwrap();
+            tree.set_presentation(
+                item,
+                ViewGeometry {
+                    padding_inline: Some(16),
+                    ..ViewGeometry::default()
+                },
+            );
+            if let Some(padding) = padding {
+                tree.set_presentation(item, padding);
+            }
+            let child = tree.push_view(item, "w-4 h-4 shrink-0").unwrap();
+            let sibling = tree.push_view(row, "w-8 h-4 shrink-0").unwrap();
+
+            let result = compute_layout(&tree, Size::new(60., 120.), &FakeMeasure::new());
+            let item = result.get(item).unwrap();
+            let child = result.get(child).unwrap();
+            let sibling = result.get(sibling).unwrap();
+            let start = padding.map_or(16., |edges| edges.start as f32);
+            let end = padding.map_or(16., |edges| edges.end as f32);
+
+            assert_eq!(item.size.width, 48.);
+            assert_eq!(child.origin.x - item.origin.x, start);
+            assert_eq!(sibling.origin.x - (child.origin.x + child.size.width), end);
+        }
+    }
+
+    #[test]
     fn intrinsic_column_children_cap_width_and_anchor_decoration_on_logical_edges() {
         use mikui_runtime::{
             view_geometry::{EdgeOverlay, FitContent},

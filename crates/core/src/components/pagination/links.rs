@@ -13,6 +13,7 @@ use mikui_runtime::{
     AccessRole, AccessSemantics, AppTree, ButtonSize, ClassParseError, Direction, NodeId,
     StyleClass, TextVariant,
 };
+use mikui_style::element::MirrorInRtl;
 use mikui_style::{
     element::{HoverFill, IntrinsicWidth},
     pagination::{self as style, LinkRecipe, PaginationRecipe},
@@ -358,11 +359,12 @@ fn chevron(
     size: u32,
 ) -> Result<(), ClassParseError> {
     let previous = kind == LinkKind::Previous;
-    let left = previous ^ (tree.direction(parent) == Direction::Rtl);
-    let id = Icon::from_document(glyph::chevron_document(left), IconLabel::Decorative)
+    let fallback_left = previous ^ (tree.direction(parent) == Direction::Rtl);
+    let id = Icon::from_document(glyph::chevron_document(previous), IconLabel::Decorative)
         .size(size)
-        .fallback(if left { '‹' } else { '›' })
+        .fallback(if fallback_left { '‹' } else { '›' })
         .lower_to_tree(tree, parent, registry)?;
+    tree.set_presentation(id, MirrorInRtl);
     tree.set_presentation(
         id,
         ElementAttributes(vec![

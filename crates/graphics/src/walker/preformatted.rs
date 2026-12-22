@@ -8,6 +8,9 @@ pub(crate) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
     let tokens = &theme.tokens;
     let dark = tokens.surface.r < tokens.surface_foreground.r;
     match paint {
+        Paint::Themed { light, dark: night } => {
+            crate::theme::recipe_color(if dark { night } else { light }, tokens)
+        }
         Paint::Primary => tokens.primary,
         Paint::PrimaryTone {
             light,

@@ -144,6 +144,7 @@ test('Pagination maps each row to its production links, field and upstream templ
     assert.doesNotMatch(sources[rust.Example].code, /\.(?:class|size|style)\(/);
     assert.equal(sources[rust['Pagination parts']].path, 'crates/core/src/components/pagination/links.rs');
     assert.match(sources[rust['Headless links']].code, /struct Destination/);
+    assert.match(sources[rust['Button colors']].code, /"outline" if dark/);
     assert.equal(sources[rust['Pagination recipe']].path, 'crates/style/src/pagination.rs');
     assert.ok(sources[ref.Example].path.endsWith('/examples/pagination-' + id + '.tsx'));
     assert.match(sources[ref.Component].code, /aria-current/);
