@@ -130,6 +130,8 @@ mod viewer_scroll_area;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_select;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_separator;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
 // The grouped showcases share the recipe without linking their mutually

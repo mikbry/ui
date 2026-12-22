@@ -718,3 +718,17 @@ test('Select shows the public API, headless selection and pinned examples', () =
   }
   assert.match(sources[examples['select/demo'].rust.options].code, /SelectOption::new/);
 });
+
+test('Separator shows the public element and pinned examples', () => {
+  const rows = readJson('./viewer-separator-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'vertical', 'menu', 'list', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['separator/' + id];
+    assert.equal(sources[rust['Separator API']].path, 'crates/core/src/components/separator.rs');
+    assert.match(sources[rust['DOM renderer']].code, /fn render_separator/);
+    assert.match(sources[rust['WebGPU renderer']].code, /separator/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/separator-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/separator.tsx'));
+  }
+});

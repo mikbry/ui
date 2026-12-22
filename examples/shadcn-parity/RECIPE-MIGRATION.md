@@ -186,3 +186,8 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 
 - The [seven scenes](src/viewer_select.rs) use the public `Select` with option values and groups, `Field` for the label and error, and `Toggle` for the authored switch. They add no recipe and no branded method.
 - Positioned popup options, a separator part and caller width handling are open library work.
+
+## Separator
+
+- The [five scenes](src/viewer_separator.rs) use the public `Separator` with plain view and text elements. They add no recipe and no branded method.
+- Cross-axis stretching in the canvas host is open library work.

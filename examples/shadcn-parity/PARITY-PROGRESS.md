@@ -135,6 +135,14 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 - The placeholder uses the normal text color instead of the muted color.
 - Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
 
+### Separator
+
+All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL.
+
+- WebGPU draws a horizontal separator 100 px wide instead of stretching it across its column. Vertical separators take the whole row height and ignore the authored `h-5`.
+- The DOM pane does not apply the authored text size, weight or leading utilities, so line spacing differs slightly.
+- The RTL description shapes with a different Arabic face in WebGPU and wraps onto a second line.
+
 ## Adding a page
 
 1. Read the matching pinned MDX and TSX files. Preserve upstream licenses and document all adaptations in [viewer-reference/README.md](viewer-reference/README.md).

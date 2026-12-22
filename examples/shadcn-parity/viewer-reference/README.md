@@ -447,3 +447,8 @@ of its photographs. [Scroll Area docs](https://ui.shadcn.com/docs/components/bas
 The seven rows use the Base Nova Select recipe with the pinned examples.
 Imports resolve locally, including the RTL registry path. These rows replace
 the earlier single Select preview. [Select docs](https://ui.shadcn.com/docs/components/base/select)
+
+## Separator
+
+The five rows use the Base Nova Separator recipe with the pinned examples.
+[Separator docs](https://ui.shadcn.com/docs/components/base/separator)

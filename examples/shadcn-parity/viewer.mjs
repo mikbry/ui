@@ -1,7 +1,7 @@
 import { codeInspector } from './viewer-source.mjs';
 
 const baseDocs = 'https://ui.shadcn.com/docs/components/base/';
-export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'questionnaire', 'radio-group', 'resizable', 'scroll-area', 'select'];
+export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'questionnaire', 'radio-group', 'resizable', 'scroll-area', 'select', 'separator'];
 export const pendingExamples = {};
 const baseReferenceComponents = new Set([...documented, 'select', 'table']);
 export function documentationLinks(id) {

@@ -71,6 +71,7 @@ fn content(id: &str) -> View {
         "date-picker" => return super::viewer_date_picker::examples(),
         "scroll-area" => return super::viewer_scroll_area::examples(),
         "select" => return super::viewer_select::examples(),
+        "separator" => return super::viewer_separator::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
@@ -84,7 +85,6 @@ fn content(id: &str) -> View {
         "toggle-group" => root.child(recipes::toggles::group()),
         "slider" => root.child(super::sliders(false)),
         "textarea" => root.child(super::textareas(false)),
-        "separator" => root.child(super::separators(false)),
         "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),
         "skeleton" => root.child(super::skeletons(false)),
