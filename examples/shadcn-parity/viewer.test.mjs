@@ -157,6 +157,8 @@ test('Message Scroller shows sources for the seven live rows and records the oth
   assert.ok(sources[anchoring.ref.Empty].path.endsWith('/ui/rhea/empty.tsx'));
   assert.ok(sources[anchoring.ref['Animated messages']].path.endsWith('/ui/rhea/message-animated.tsx'));
   assert.ok(sources[anchoring.ref['Anchor role toggle group']].path.endsWith('/ui/rhea/toggle-group.tsx'));
+  assert.equal(sources[groupChat.rust['DOM paints']].path, 'crates/web/src/render/element_presentation.rs');
+  assert.equal(sources[groupChat.rust['WebGPU paints']].path, 'crates/graphics/src/walker/preformatted.rs');
   assert.ok(sources[groupChat.ref.Marker].path.endsWith('/ui/rhea/marker.tsx'));
   assert.ok(sources[groupChat.ref['Reset tooltip']].path.endsWith('/ui/rhea/tooltip.tsx'));
   const opening = examples[component + '/opening-position'].ref;

@@ -9,6 +9,21 @@ pub(super) fn color(paint: Paint, theme: &WgpuTheme) -> Color {
     let dark = tokens.surface.r < tokens.surface_foreground.r;
     match paint {
         Paint::Primary => tokens.primary,
+        Paint::PrimaryTone {
+            light,
+            dark: night,
+            chroma_scale,
+        } => {
+            let base = mikui_color::Oklch::from_srgb(tokens.primary.into());
+            mikui_color::Oklch::with_alpha(
+                if dark { night } else { light },
+                base.c * chroma_scale,
+                base.h,
+                base.alpha,
+            )
+            .to_srgb()
+            .into()
+        }
         Paint::PrimaryForeground => tokens.primary_foreground,
         Paint::Secondary => tokens.secondary,
         Paint::SecondaryForeground => tokens.secondary_foreground,
@@ -164,4 +179,29 @@ pub fn viewport(text: &PreformattedText, width: Option<f32>) -> TextViewport {
 
 fn cells(row: &TextRow) -> usize {
     row.runs.iter().map(|run| run.text.chars().count()).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_color::Oklch;
+
+    #[test]
+    fn primary_tone_tracks_palette_hue_opacity_and_surface_brightness() {
+        let paint = Paint::PrimaryTone {
+            light: 0.72,
+            dark: 0.35,
+            chroma_scale: 0.5,
+        };
+        for (mut theme, lightness) in [(WgpuTheme::light(), 0.72), (WgpuTheme::dark(), 0.35)] {
+            for hue in [80., 240.] {
+                theme.tokens.primary = Oklch::with_alpha(0.6, 0.08, hue, 0.8).to_srgb().into();
+                let tone = Oklch::from_srgb(color(paint, &theme).into());
+                assert!((tone.l - lightness).abs() < 0.001);
+                assert!((tone.c - 0.04).abs() < 0.001);
+                assert!((tone.h - hue).abs() < 0.1);
+                assert!((tone.alpha - 0.8).abs() < 0.001);
+            }
+        }
+    }
 }

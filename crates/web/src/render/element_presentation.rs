@@ -11,6 +11,9 @@ use web_sys::{Document, Element, HtmlElement};
 pub(super) fn paint(value: Paint) -> String {
     match value {
         Paint::Primary=>"var(--primary)".into(),
+        Paint::PrimaryTone { light, dark, chroma_scale } => format!(
+            "light-dark(oklch(from var(--primary) {light} calc(c * {chroma_scale}) h),oklch(from var(--primary) {dark} calc(c * {chroma_scale}) h))"
+        ),
         Paint::PrimaryForeground=>"var(--primary-foreground)".into(),
         Paint::Secondary=>"var(--secondary)".into(),
         Paint::SecondaryForeground=>"var(--secondary-foreground)".into(),

@@ -494,6 +494,10 @@ export function collectSources() {
         rust['WebGPU scrolling'] = excerpt('crates/web/src/canvas.rs', /if remaining > 0 && !output\.scroll_viewports/, /self.hit_tests = output.hit_tests/, -1);
         rust['Bubble composition'] = excerpt('crates/core/src/components/conversation/content.rs', /^impl Bubble /, /^}/);
         rust['Bubble recipe'] = excerpt('crates/style/src/message_content.rs', /^pub fn bubble/, /^}/);
+        if (id === 'group-chat') {
+          rust['DOM paints'] = excerpt('crates/web/src/render/element_presentation.rs', /^pub\(super\) fn paint/, /^}/);
+          rust['WebGPU paints'] = excerpt('crates/graphics/src/walker/preformatted.rs', /^pub\(super\) fn color/, /^}/);
+        }
         ref['Reference frame'] = tsx('message-scroller-examples');
         const upstream = 'vendor/shadcn-react/message-scroller';
         ref['Scroller parts'] = tsx(upstream + '/components');

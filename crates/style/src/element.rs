@@ -4,6 +4,12 @@
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint {
     Primary,
+    /// Relative OKLCH color retaining the primary token's hue and opacity.
+    PrimaryTone {
+        light: f32,
+        dark: f32,
+        chroma_scale: f32,
+    },
     PrimaryForeground,
     Secondary,
     SecondaryForeground,
@@ -15,9 +21,18 @@ pub enum Paint {
     Border,
     Destructive,
     ForegroundTint(f32),
-    BackgroundTint { light: f32, dark: f32 },
-    DestructiveTint { light: f32, dark: f32 },
-    Srgb { light: [u8; 3], dark: [u8; 3] },
+    BackgroundTint {
+        light: f32,
+        dark: f32,
+    },
+    DestructiveTint {
+        light: f32,
+        dark: f32,
+    },
+    Srgb {
+        light: [u8; 3],
+        dark: [u8; 3],
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -38,7 +38,14 @@ pub fn bubble(tone: Tone) -> BubbleRecipe {
         Primary => (Paint::Primary, Paint::PrimaryForeground),
         Secondary => (Paint::Secondary, Paint::SecondaryForeground),
         Muted => (Paint::Muted, Paint::Foreground),
-        Tinted => (Paint::ForegroundTint(0.12), Paint::Foreground),
+        Tinted => (
+            Paint::PrimaryTone {
+                light: 0.93,
+                dark: 0.30,
+                chroma_scale: 0.4,
+            },
+            Paint::Foreground,
+        ),
         Outline => (Paint::Background, Paint::Foreground),
         Ghost => (Paint::ForegroundTint(0.), Paint::Foreground),
         Destructive => (

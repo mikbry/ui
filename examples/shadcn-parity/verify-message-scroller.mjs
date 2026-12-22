@@ -83,6 +83,7 @@ function domState(row, reference) {
       viewport: viewport && {...rect(viewport), offset: viewport.scrollTop, maxOffset: viewport.scrollHeight - viewport.clientHeight,
         label: viewport.getAttribute('aria-label')},
       viewportBounds: rect(viewportElement),
+      spacer: viewportElement?.querySelector('[data-message-scroller-spacer]')?.getBoundingClientRect().height,
       laidOutIds: allItems.filter(part => {
         const {width,height} = rect(part);
         return width > 0 && height > 0;
@@ -289,6 +290,32 @@ async function verify(cdp, host, dir) {
     await until(row, s => empty(s) && selected(s, 'user'), 'pointer can return to User');
   }
 
+  // Read actual painted pixels, including the WebGPU canvas. Sample the full
+  // reply so font metrics, text wrapping and inline direction can vary.
+  async function checkParticipantTint({x, y, width, height}) {
+    const {data} = await cdp.send('Page.captureScreenshot', {
+      format: 'png', clip: {x, y, width, height, scale: 1},
+    });
+    const dark = dir === 'rtl';
+    const coverage = await read(`(async () => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,${data}';
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let tinted = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 2] > pixels[i] + 15 && (pixels[i] < 128) === ${dark}) tinted++;
+      }
+      return tinted / (canvas.width * canvas.height);
+    })()`);
+    assert.ok(coverage > 0.2, `${host} ${dir} participant tint covers ${coverage} of the reply`);
+  }
+
   async function verifyGroupChat(width) {
     const row = 'group-chat';
     const add = state => control(state, 'Add Rocky');
@@ -302,10 +329,21 @@ async function verify(cdp, host, dir) {
     assert.ok(!marker(initial) && !item(initial, 'group-5'), `${host} Rocky has not joined yet`);
     assert.ok(!initial.laidOutIds.some(id => ['group-4', 'group-5'].includes(id)), `${host} hidden future turns have no layout box`);
     assert.ok(normalize(initial.text).includes('This will create a marker and make it the anchor'));
-    await input(add(initial));
-    const added = await until(row, s => advance(s)?.disabled === false && reset(s)?.disabled === false
-      && atInset(s, marker(s), 84) && active(marker(s).anchor) && !s.laidOutIds.includes('group-5'),
-      'brings the join marker to the reading line before the unlaid reply');
+    async function join(before) {
+      await input(add(before));
+      const anchored = s => advance(s)?.disabled === false && reset(s)?.disabled === false
+        && atInset(s, marker(s), 84) && active(marker(s).anchor) && !s.laidOutIds.includes('group-5')
+        && (host !== 'reference' || s.spacer > 0);
+      await until(row, anchored, 'brings the join marker to the reading line before the unlaid reply');
+      // Let the reference replace estimated row heights before checking again.
+      await delay(300);
+      return until(row, anchored, 'keeps the join marker in place after measurement');
+    }
+    const first = await join(initial);
+    await input(reset(first));
+    const resetBeforeReply = await until(row, s => add(s)?.disabled === false && reset(s)?.disabled
+      && !marker(s) && !s.laidOutIds.includes('group-5'), 'resets before the first reply');
+    const added = await join(resetBeforeReply);
     assert.ok(normalize(added.text).includes("Now send Rocky's reply into the conversation"));
 
     if (width === 840) {
@@ -319,6 +357,7 @@ async function verify(cdp, host, dir) {
       'adds the continuation while keeping the marker anchored');
     assert.ok(normalize(replied.text).includes('Rocky Amaze.') || normalize(replied.text).includes('RockyAmaze.'),
       `${host} preserves the participant heading and reply`);
+    await checkParticipantTint(item(replied, 'group-5'));
     await input(advance(replied));
     assert.ok(advance(await state(row))?.disabled, `${host} completed sequence stays disabled`);
     await input(reset(replied));
