@@ -91,6 +91,9 @@ impl TextSystem for BitmapTextSystem {
         let glyphs = text
             .chars()
             .enumerate()
+            // ALM, LRM and RLM carry direction but occupy no glyph cell.
+            // Keep the original scalar indices on the prepared glyphs.
+            .filter(|&(_, ch)| !matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}'))
             .map(|(cluster, ch)| {
                 let normalized = normalize_bitmap_char(ch);
                 ShapedGlyph {
@@ -775,6 +778,24 @@ pub fn cache_key_for(ch: char, font_size_px: f32) -> GlyphCacheKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direction_marks_do_not_paint_or_wrap_bitmap_cells() {
+        let system = BitmapTextSystem::new();
+        let spec = LayoutSpec::default();
+        for mark in ['\u{061c}', '\u{200e}', '\u{200f}'] {
+            let input = format!("{mark}٥٦%");
+            let shaped = system.prepare(&input, &spec);
+            assert_eq!(shaped.text, input);
+            assert_eq!(shaped.glyphs[0].cluster, 1);
+            for width in [None, Some(18.0)] {
+                assert_eq!(
+                    system.wrap(&shaped, width),
+                    system.layout("٥٦%", &spec, width)
+                );
+            }
+        }
+    }
 
     #[test]
     fn hover_card_handles_have_a_visible_at_sign() {
