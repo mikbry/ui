@@ -227,10 +227,12 @@ unavailable even when its fallback was applied, so a fallback never hides it.
 
 When the resolver replaces a request before sending it, the platform's answer
 is about the replacement, but the report is still about the original request.
-If the replacement was applied, or needs nothing from the platform, that is one
-outcome: changed. If the platform lacks the replacement or fails to apply it,
-the one outcome is unavailable, and its reason also names the rule that made
-the change.
+If a constraint or a policy made the replacement, and it was applied or needs
+nothing from the platform, that is one outcome: changed. If the resolver used
+the fallback because the window's capabilities lack the effect, the outcome is
+unavailable, although nothing was sent. If the platform lacks the replacement
+or fails to apply it, the one outcome is unavailable, and its reason also names
+the rule that made the change.
 
 The resolver checks the window's capabilities, then sends the neutral request,
 and the platform answers with what it applied. A visual effect carries an

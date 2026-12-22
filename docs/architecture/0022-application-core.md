@@ -374,13 +374,16 @@ the previous section.
 - When one of those inputs changes, only the windows that use the changed value
   are resolved again. A window that has replaced a setting does not follow
   changes to it.
-- Resolving again keeps the tree's identities, focus, selection and text being
-  edited (ADR 0023, ADR 0024), and does not rebuild the caches shared by the
-  application.
+- Resolving again keeps logical identity, focus, selection and text being
+  edited, and does not rebuild the caches shared by the application. When it
+  chooses another composition, nodes may be replaced: their ids are retired and
+  focus is mapped as ADR 0024 says under "Identity".
 - When a new adapter list set on the application is invalid for one of the
   windows that inherit it, it is refused for all of them, and each keeps its
   previous list. Otherwise windows with the same settings would differ
-  silently.
+  silently. `set_effects` protects one window only, so when it fails for one of
+  them, the application restores the previous effects of the windows it had
+  already changed before it returns the error.
 - Opening a window follows ADR 0024's start-up rules: when the list it would
   inherit is invalid for it, the window is not opened and the error is
   returned.

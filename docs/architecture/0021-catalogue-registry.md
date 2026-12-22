@@ -154,10 +154,14 @@ routes come from `group` and `route`. The `components` argument list
 width × direction × reduced motion, from `props` (the cases) and `states`. A
 cell is checked for each implementation and renderer, against each reference
 pin that applies, by the entry's `scenarios` and by the computed-style and
-pixel comparisons. Each report row maps to one cell by the entry's `name`, the
-case identifier and the state; a report target that maps to no cell is an
-error, not a new row. The runners read the inventory, so a cell exists before
-it is measured and shows as not measured.
+pixel comparisons. A reference family that is `pending` with no pin yet still
+has its checks, marked unpinned: they are applicable and not measured, so
+missing coverage shows. Each report row maps to one cell by the entry's `name`,
+the case, the state, the theme, the width, the direction and reduced motion,
+and to one check of it by scenario, implementation, renderer and reference pin;
+a report target that maps to no cell is an error, not a new row. The runners
+read the inventory, so a cell exists before it is measured and shows as not
+measured.
 
 **Parity index.** The table that replaces the hand-written one in
 `examples/shadcn-parity/README.md`, built from the inventory and the check
