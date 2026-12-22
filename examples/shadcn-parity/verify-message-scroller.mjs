@@ -365,9 +365,15 @@ async function verify(cdp, host, dir) {
         const original = bubble.style.cssText;
         const ctx = document.createElement('canvas').getContext('2d');
         try {
-          bubble.style.colorScheme = 'normal';
           bubble.style.setProperty('--primary', '#888');
-          return ['#fafafa', '#111'].map(ink => {
+          return [
+            ['normal', '#111', '#fafafa'],
+            ['normal', '#fafafa', '#111'],
+            ['light', '#fff', '#666'],
+            ['dark', '#111', '#999'],
+          ].map(([scheme, surface, ink]) => {
+            bubble.style.colorScheme = scheme;
+            bubble.style.setProperty('--background', surface);
             bubble.style.setProperty('--foreground', ink);
             ctx.fillStyle = getComputedStyle(bubble).backgroundColor;
             ctx.fillRect(0, 0, 1, 1);
@@ -377,7 +383,8 @@ async function verify(cdp, host, dir) {
           bubble.style.cssText = original;
         }
       })()`);
-      assert.ok(shades[0] < 100 && shades[1] > 200, 'custom palettes retain contrast without color-scheme');
+      assert.ok(shades[0] < 100 && shades[1] > 200 && shades[2] > 200 && shades[3] < 100,
+        `${host} custom palettes retain contrast with and without color-scheme: ${shades}`);
     }
     await input(advance(replied));
     assert.ok(advance(await state(row))?.disabled, `${host} completed sequence stays disabled`);

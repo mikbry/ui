@@ -11,13 +11,20 @@ use web_sys::{Document, Element, HtmlElement};
 pub(super) fn paint(value: Paint) -> String {
     match value {
         Paint::Primary=>"var(--primary)".into(),
-        // Custom palettes need not set color-scheme. CSS fills missing channels
-        // before mixing, so the primary contributes chroma, hue and alpha while
-        // the foreground's lightness selects the contrasting surface tone.
-        Paint::PrimaryTone { light, dark, chroma_scale } => format!(
-            "color-mix(in oklch, oklch(from var(--primary) none calc(c * {chroma_scale}) h), \
-             oklch(from var(--foreground, currentColor) calc({light} + ({dark} - {light}) * round(l, 1)) none none / none))"
-        ),
+        Paint::PrimaryTone { light, dark, chroma_scale } => {
+            // Custom palettes need not set color-scheme. Compare the two token
+            // lightnesses: (foreground + 1 - background) / 2 rounds to 1 for
+            // light ink on a darker surface. Missing background is neutral.
+            let polarity = "color-mix(in oklab, \
+                oklab(from var(--foreground, currentColor) l 0 0 / 1), \
+                oklab(from var(--background, oklab(0.5 0 0)) calc(1 - l) 0 0 / 1))";
+            // Missing channels are carried over before interpolation: the
+            // primary supplies chroma, hue and alpha, the palette chooses L.
+            format!(
+                "color-mix(in oklch, oklch(from var(--primary) none calc(c * {chroma_scale}) h), \
+                 oklch(from {polarity} calc({light} + ({dark} - {light}) * round(l, 1)) none none / none))"
+            )
+        },
         Paint::PrimaryForeground=>"var(--primary-foreground)".into(),
         Paint::Secondary=>"var(--secondary)".into(),
         Paint::SecondaryForeground=>"var(--secondary-foreground)".into(),
