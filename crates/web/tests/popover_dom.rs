@@ -231,6 +231,31 @@ fn opening_skips_links_filtered_by_the_browser() {
     host.remove();
 }
 
+#[wasm_bindgen_test]
+fn filtered_links_do_not_depend_on_native_dialog_autofocus() {
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    document().body().unwrap().append_child(&host).unwrap();
+    let mount = Mikui::new()
+        .unwrap()
+        .child(filtered_links())
+        .mount()
+        .unwrap();
+    let panel = element(&mount, "dialog");
+    js_sys::Reflect::set(
+        panel.as_ref(),
+        &"showPopover".into(),
+        &wasm_bindgen::JsValue::UNDEFINED,
+    )
+    .unwrap();
+    let trigger = element(&mount, "[data-slot=popover-trigger]");
+    trigger.focus().unwrap();
+    trigger.click();
+    assert!(panel.has_attribute("data-mikui-fixed-popup"));
+    assert!(element(&mount, "input").matches(":focus").unwrap());
+    host.remove();
+}
+
 #[cfg(feature = "webgpu")]
 #[wasm_bindgen_test]
 async fn canvas_uses_projected_tab_order_when_native_links_are_filtered() {

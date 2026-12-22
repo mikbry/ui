@@ -20,6 +20,15 @@ pub(crate) fn focusable(element: &HtmlElement) -> bool {
 }
 
 pub(crate) fn tabbable(element: &HtmlElement) -> bool {
+    // Chrome reports tabIndex 0 even for an anchor whose destination
+    // was filtered out. It has no implicit Tab stop without an href.
+    if element.is_instance_of::<web_sys::HtmlAnchorElement>()
+        && !element.has_attribute("href")
+        && !element.has_attribute("tabindex")
+        && !editing_host(element)
+    {
+        return false;
+    }
     // tabIndex reflects native HTML controls (including summary and embedded
     // content), but editing hosts have an implicit stop even when it is -1.
     // isContentEditable resolves empty/plaintext-only/invalid values and

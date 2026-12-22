@@ -1138,6 +1138,22 @@ impl Mount {
 
     fn focus(&self, id: NodeId) {
         if let Some(element) = self.elements.get(&id) {
+            // Mount initialization and explicit activation both arrive here.
+            // If the browser rejected a destination, use the live Tab order
+            // inside its own panel even when native autofocus is unavailable.
+            if element.is_instance_of::<web_sys::HtmlAnchorElement>()
+                && !element.has_attribute("href")
+                && !element.has_attribute("tabindex")
+            {
+                if let Ok(Some(panel)) = element.closest("dialog[data-mikui-floating-view]") {
+                    let target = tab_stops(&panel)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_else(|| panel.unchecked_into());
+                    let _ = target.focus();
+                }
+                return;
+            }
             // A native radio group or other composite can render a wrapper.
             let element = if element.dyn_ref::<HtmlElement>().is_some_and(tabbable)
                 || element.has_attribute("tabindex")
@@ -1277,26 +1293,13 @@ impl Mount {
             }
             self.router.push(self, layer);
             if panel.hover.is_none() {
-                focus = Some((layer.panel, layer.focus.unwrap_or(layer.panel)));
+                focus = Some(layer.focus.unwrap_or(layer.panel));
             }
         }
         self.shown
             .replace(desired.iter().map(|layer| layer.panel).collect());
-        if let Some((panel, focus)) = focus.filter(|_| initialize) {
-            // The browser may have rejected the requested link's resolved
-            // protocol. Follow the projected Tab order in that case.
-            if self.elements.get(&focus).is_some_and(|el| {
-                el.is_instance_of::<web_sys::HtmlAnchorElement>() && !el.has_attribute("href")
-            }) {
-                let panel = &self.panels[&panel].element;
-                if let Some(first) = tab_stops(panel.as_ref()).first() {
-                    first.focus()?;
-                } else {
-                    panel.focus()?;
-                }
-            } else {
-                self.focus(focus);
-            }
+        if let Some(focus) = focus.filter(|_| initialize) {
+            self.focus(focus);
         }
         Ok(())
     }
