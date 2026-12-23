@@ -18,19 +18,10 @@ use crate::headless::{HeadlessComponent, Slider as HeadlessSlider};
 /// before #580, had no `AppTree` wiring on *any* backend. This builder is
 /// `mikui-core`'s declarative front door onto that same headless logic.
 ///
-/// `on_change`/a payload-carrying callback is deliberately absent, the
-/// same scope decision [`super::TextField`]'s own doc already makes:
-/// `mikui_runtime::ActionRegistry` actions are `FnMut(&mut RuntimeCtx)`
-/// with no argument slot for the new value, so there's no existing
-/// mechanism to hang one on without inventing a new, payload-carrying
-/// action shape. Unlike [`super::SegmentedSelect`]'s fixed, small option
-/// count (where "one action per outcome" scales — the same trick
-/// `MenuList::on_select` uses), a slider's value is continuous, so that
-/// trick doesn't apply here either. The current value lives in the tree
-/// itself (`"slider"`'s `value` prop) — any code holding a `NodeId` and
-/// the tree can read it back directly, the same way `TextField`'s value
-/// is read back. Scope decision: deferred to a follow-up issue if a
-/// reactive callback turns out to be needed.
+/// It has no `on_change` yet: a slider's value is continuous, so one action
+/// per outcome does not fit, and the slider does not fire its value with an
+/// action. The current value lives in the tree itself (`"slider"`'s `value`
+/// prop) — any code holding a `NodeId` and the tree can read it back.
 ///
 /// Every backend's interaction path (console arrow keys, wgpu
 /// click-to-position + drag, web's native `<input type="range">`) drives

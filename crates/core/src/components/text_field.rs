@@ -1,22 +1,23 @@
-pub use mikui_runtime::TextFieldKind;
-use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use super::{Component, LowerToTree, LoweringRegistry};
+pub use mikui_runtime::TextFieldKind;
+use mikui_runtime::{ActionValue, AppTree, ClassParseError, NodeId, RuntimeCtx, StyleClass};
+
+use super::{Component, LowerToTree, LoweringRegistry, Mikui};
 
 /// Cross-platform `TextField` component — a single-line editable text
 /// input, promoted from `mikui-graphics`'s wgpu-local `text_field`/
 /// `TextEditState` (#185) into the shared contract, following the same
 /// promotion process `Card` proved (#270/#301, ADR 0015).
 ///
-/// `on_change`/a payload-carrying callback is deliberately absent:
-/// `mikui_runtime::ActionRegistry` actions are `FnMut(&mut RuntimeCtx)` with
-/// no argument slot for the new value, so there's no existing mechanism to
-/// hang one on without inventing a new, payload-carrying action shape.
-/// The current value lives in the tree itself (`NodeKind::TextField`) —
-/// any code holding a `NodeId` and the tree can read it back directly, the
-/// same way an app reads back any other node's state. Scope decision:
-/// deferred to a follow-up issue if a reactive callback turns out to be
-/// needed.
+/// [`on_change`](Self::on_change) reports each change the user makes, with
+/// the new text. Moving the caret or the selection reports nothing, and
+/// neither does a write by the program. An input method composition reports
+/// once, when it ends, if it changed the text.
+///
+/// The current value also lives in the tree (`NodeKind::TextField`), so code
+/// holding a `NodeId` and the tree can read it back.
 pub struct TextField {
     value: String,
     placeholder: String,
@@ -28,6 +29,7 @@ pub struct TextField {
     read_only: bool,
     id: Option<String>,
     accessible_name: Option<String>,
+    on_change: Option<Rc<dyn Fn(String)>>,
 }
 
 impl TextField {
@@ -43,6 +45,7 @@ impl TextField {
             read_only: false,
             id: None,
             accessible_name: None,
+            on_change: None,
         }
     }
 
@@ -103,6 +106,13 @@ impl TextField {
 
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
+        self
+    }
+
+    /// Call `handler` with the new text after each change the user makes.
+    /// See the type's documentation for what counts as one.
+    pub fn on_change(mut self, handler: impl Fn(String) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
         self
     }
 
@@ -179,7 +189,37 @@ impl LowerToTree for TextField {
                 mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", name)]),
             );
         }
+        if let Some(handler) = self.on_change.take() {
+            let action = tree.actions_mut().register_local(move |ctx| {
+                if let Some(ActionValue::Text(text)) = ctx.take_value() {
+                    handler(text);
+                    ctx.mark_dirty();
+                }
+            });
+            tree.set_text_change_action(node, action);
+        }
         Ok(node)
+    }
+}
+
+/// For hosts: fire the queued change reports of `core`'s tree. No borrow of
+/// `core` is held while a handler runs.
+#[doc(hidden)]
+pub fn fire_action_reports(core: &RefCell<Mikui>) {
+    loop {
+        let Some((id, value)) = core.borrow_mut().tree_mut().take_action_report() else {
+            break;
+        };
+        let action = core.borrow().tree().actions().get(id).cloned();
+        let mut ctx = RuntimeCtx::with_value(value);
+        if let Some(action) = action {
+            if let Ok(mut handler) = action.try_borrow_mut() {
+                handler(&mut ctx);
+            }
+        }
+        if ctx.is_dirty() {
+            core.borrow_mut().tree_mut().mark_dirty();
+        }
     }
 }
 
@@ -245,6 +285,49 @@ mod tests {
             panic!("expected a TextField node")
         };
         assert_eq!(props.id.as_deref(), Some("email-field"));
+    }
+
+    #[test]
+    fn on_change_receives_the_text_alone_and_inside_the_wrappers() {
+        use crate::components::{ButtonGroup, Field, InputGroup};
+
+        let seen: Rc<RefCell<Vec<(usize, String)>>> = Rc::default();
+        let field = |index: usize| {
+            let seen = seen.clone();
+            TextField::new("").on_change(move |text| seen.borrow_mut().push((index, text)))
+        };
+        let core = RefCell::new(
+            Mikui::new()
+                .child(field(0))
+                .child(Field::new("Name", field(1)))
+                .child(InputGroup::new(field(2)))
+                .child(ButtonGroup::new().input(field(3))),
+        );
+        let ids: Vec<_> = {
+            let core = core.borrow();
+            let tree = core.tree();
+            let mut ids: Vec<_> = tree
+                .nodes()
+                .filter(|node| matches!(node.kind, NodeKind::TextField(_)))
+                .map(|node| node.id)
+                .collect();
+            ids.sort_by_key(|id| id.index());
+            ids
+        };
+        assert_eq!(ids.len(), 4);
+        core.borrow_mut().tree_mut().clear_dirty();
+        for &id in &ids {
+            core.borrow_mut()
+                .tree_mut()
+                .edit_text_field(id, "typed", 5, None);
+        }
+        core.borrow_mut().tree_mut().clear_dirty();
+        fire_action_reports(&core);
+        let mut seen = seen.borrow().clone();
+        seen.sort();
+        let expected: Vec<_> = (0..4).map(|index| (index, "typed".to_string())).collect();
+        assert_eq!(seen, expected);
+        assert!(core.borrow().tree().is_dirty());
     }
 
     #[test]

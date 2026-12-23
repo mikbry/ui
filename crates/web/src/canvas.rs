@@ -3712,6 +3712,7 @@ impl CanvasApp {
         );
         if text_field_handled {
             self.sync_date_picker_for_focused_input();
+            fire_action_reports(self.core.tree_mut());
             event.prevent_default();
             // #425/#458 review: restart the blink phase on every applied
             // edit, mirroring native `WgpuApp::apply_focused_text_field_key`'s
@@ -6021,8 +6022,18 @@ fn apply_focused_text_field_key(
         _ => return false,
     }
 
-    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    tree.edit_text_field(id, state.text(), state.caret(), state.anchor());
     true
+}
+
+/// Fire the change handlers that user edits queued. They run under the app's
+/// borrow, as a button's handler does here.
+fn fire_action_reports(tree: &mut AppTree) {
+    while let Some((action, value)) = tree.take_action_report() {
+        if tree.fire_action_with(action, value).is_dirty() {
+            tree.mark_dirty();
+        }
+    }
 }
 
 /// Apply one key press to the focused `"textarea"` node, if any (#581
@@ -6460,7 +6471,7 @@ fn is_focused_textarea(tree: &AppTree, field: NodeId) -> bool {
 
 /// Ctrl/Cmd+X's destructive half (#447): delete the focused `TextField`'s
 /// current selection via `TextEditState::cut`, same `from_parts`/
-/// `set_text_field_value` shape as [`apply_focused_text_field_key`].
+/// `edit_text_field` shape as [`apply_focused_text_field_key`].
 /// Separate from [`copy_focused_text_field_selection`] (which never
 /// mutates) so a caller can order the real clipboard write *before* this
 /// — see [`CanvasApp::on_key_down`]'s own doc for why that ordering
@@ -6520,7 +6531,7 @@ fn delete_focused_text_field_selection(tree: &mut AppTree) -> bool {
     if state.cut().is_none() {
         return false;
     }
-    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    tree.edit_text_field(id, state.text(), state.caret(), state.anchor());
     true
 }
 
@@ -6568,7 +6579,7 @@ fn apply_copy_shortcut(tree: &AppTree, attempt_copy: impl FnOnce(&str)) {
 
 /// Ctrl/Cmd+V's post-callback half (#447): apply clipboard `text` at the
 /// focused `TextField`'s caret via `TextEditState::paste`, same
-/// `from_parts`/`set_text_field_value` shape as
+/// `from_parts`/`edit_text_field` shape as
 /// [`apply_focused_text_field_key`]. Takes `text` rather than reading the
 /// real OS clipboard itself — [`PlatformHost::paste_from_clipboard`] is
 /// callback-based (the web implementation's `navigator.clipboard.readText()`
@@ -6652,7 +6663,7 @@ fn paste_into_focused_text_field(tree: &mut AppTree, text: &str) -> bool {
     }
     let mut state = TextEditState::from_parts(value, caret, anchor);
     state.paste(text);
-    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    tree.edit_text_field(id, state.text(), state.caret(), state.anchor());
     true
 }
 
@@ -6865,6 +6876,7 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
     host.paste_from_clipboard(Box::new(move |result| match result {
         Ok(text) => CanvasApp::update(&app, |app| {
             if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
+                fire_action_reports(app.core.tree_mut());
                 // #459: this is the real "after the async callback
                 // confirms" case the native backend's own #459 fix can
                 // only approximate (every native `PlatformHost` this
@@ -6919,6 +6931,7 @@ fn spawn_clipboard_cut(
             CanvasApp::update(&app, |app| {
                 if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot)
                 {
+                    fire_action_reports(app.core.tree_mut());
                     // #459: same reasoning as `spawn_clipboard_paste` above —
                     // the delete only actually applies once
                     // `copy_to_clipboard_then`'s callback confirms the write,
@@ -10393,6 +10406,37 @@ mod tests {
     }
 
     // ---- #372: canvas `TextField` keyboard editing ----
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn key_edits_cut_and_paste_report_the_text_and_caret_keys_do_not() {
+        let (mut app, field) = text_field_app();
+        let seen: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        let tree = app.tree_mut();
+        let action = tree.actions_mut().register_local(move |ctx| {
+            if let Some(mikui_runtime::ActionValue::Text(text)) = ctx.take_value() {
+                log.borrow_mut().push(text);
+            }
+        });
+        tree.set_text_change_action(field, action);
+        tree.focus_text_field(field);
+        for (key, ctrl) in [
+            (Key::Char('!'), false),
+            (Key::Left, false),
+            (Key::End, false),
+            (Key::Backspace, false),
+        ] {
+            apply_focused_text_field_key(tree, &key, false, ctrl, false);
+            fire_action_reports(tree);
+        }
+        assert_eq!(*seen.borrow(), ["hi!", "hi"]);
+        apply_focused_text_field_key(tree, &Key::Char('a'), false, true, false);
+        assert!(delete_focused_text_field_selection(tree));
+        fire_action_reports(tree);
+        assert!(paste_into_focused_text_field(tree, "bye"));
+        fire_action_reports(tree);
+        assert_eq!(*seen.borrow(), ["hi!", "hi", "", "bye"]);
+    }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn typing_a_char_inserts_it_at_the_caret_of_the_focused_field() {

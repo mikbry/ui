@@ -72,7 +72,7 @@ pub mod view_geometry;
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
 
-pub use actions::{ActionId, ActionRegistry, LocalAction, RuntimeCtx, RuntimeSignal};
+pub use actions::{ActionId, ActionRegistry, ActionValue, LocalAction, RuntimeCtx, RuntimeSignal};
 pub use animation::{
     advance, advance_decorative, caret_blink, caret_visible, ease_in_quad, ease_out_quad, linear,
     reduced_motion, set_reduced_motion, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,

@@ -21,12 +21,10 @@ use crate::headless::SegmentedSelect as HeadlessSegmentedSelect;
 /// `on_change` fires with the *newly selected* index — one fixed-outcome
 /// [`ActionId`] per option, registered at construction time (only if
 /// `.on_change(...)` was set), the same mechanism [`super::MenuList::
-/// on_select`] uses per item: `ActionRegistry`'s fired closure takes no
-/// live value, so there's no way to thread `activate`'s freshly-computed
-/// `usize` through a *single* registered action, but the option count is
-/// fixed at construction time (unlike [`super::Slider`]'s continuous
-/// range), so "one action per possible outcome" scales here the same way
-/// it does for `MenuList`.
+/// on_select`] uses per item: activation returns only an action id, and the
+/// option count is fixed at construction time (unlike [`super::Slider`]'s
+/// continuous range), so "one action per possible outcome" scales here the
+/// same way it does for `MenuList`.
 ///
 /// Every backend's activation path drives the live selection through
 /// [`select`]/[`select_next`]/[`select_previous`] below — the single

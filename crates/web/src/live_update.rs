@@ -677,6 +677,8 @@ impl DomMount {
         }
         let changed = tree.set_button_state(id, label, disabled);
         field_events.commit(&mut tree);
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
         Ok(changed)
     }
 
@@ -872,6 +874,8 @@ impl DomMount {
         if disabled_changed && disabled && tree.focused_text_field() == Some(id) {
             tree.blur_text_field();
         }
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
         Ok(changed)
     }
 
@@ -938,6 +942,8 @@ impl DomMount {
             .map_err(DomUpdateError::Dom)?;
         let changed = tree.set_custom_props(id, props);
         field_events.commit(&mut tree);
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
         Ok(changed)
     }
 
@@ -1104,6 +1110,9 @@ impl DomMount {
         // Retired actions and source builders can own reentrant destructors.
         drop(retired);
         drop(source);
+        if result.is_ok() {
+            crate::render::fire_action_reports(&self.owner);
+        }
         result
     }
 
@@ -1158,9 +1167,12 @@ impl DomMount {
         }
         // Keep application payload destructors out of the tree borrow. The
         // active dispatch already holds its own clone when removing itself.
+        let field_actions = removed.iter().filter_map(|&id| tree.text_change_action(id));
         let keep_actions: Vec<_> = actions
             .iter()
-            .filter_map(|id| tree.actions().get(*id).cloned())
+            .copied()
+            .chain(field_actions)
+            .filter_map(|id| tree.actions().get(id).cloned())
             .collect();
         let element = self.dom.targets.borrow().nodes[&child].clone();
         let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
@@ -1189,10 +1201,12 @@ impl DomMount {
         drop(keep_actions);
         // The tree and bindings are settled. Drop references to ids that left
         // the document while keeping help and other surviving references.
-        if let Some(field) = field {
-            drop_retired_references(&field, &retiring)?;
-        }
-        Ok(())
+        let cleanup = match field {
+            Some(field) => drop_retired_references(&field, &retiring),
+            None => Ok(()),
+        };
+        crate::render::fire_action_reports(&self.owner);
+        cleanup
     }
 
     /// Replace a mounted Field's validation messages in place, or clear them
@@ -2038,6 +2052,11 @@ fn copy_insertion(
         });
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
+    if let Some(action) = source.text_change_action(id) {
+        let handler = source.actions().get(action).expect("lowered local action");
+        let action = target.actions_mut().register_local_action(handler.clone());
+        target.set_text_change_action(new_id, action);
+    }
     copy_insertion_presentation(source, id, target, new_id);
     if matches!(&node.kind, NodeKind::View(_)) && source.presentation::<DisabledScope>(id).is_some()
     {

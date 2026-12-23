@@ -211,7 +211,7 @@ pub use spinner::Spinner;
 pub use table::*;
 pub use tabs::Tabs;
 pub use text::*;
-pub use text_field::*;
+pub use text_field::{TextField, TextFieldKind};
 pub use textarea::*;
 pub use toast::{ToastPlacement, ToastViewport};
 pub use toggle::Toggle;

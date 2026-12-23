@@ -29,6 +29,8 @@ use crate::components::BlendSpace;
 use crate::theme::WgpuTheme;
 use crate::types::{Scene, Size};
 #[cfg(not(target_arch = "wasm32"))]
+use mikui_core::components::text_field::fire_action_reports;
+#[cfg(not(target_arch = "wasm32"))]
 use mikui_core::interaction::InteractionState;
 use mikui_core::theme::ThemeMode;
 
@@ -3289,6 +3291,17 @@ impl WgpuApp {
         self.finish_local_action(ctx)
     }
 
+    /// Fire the change handlers that user edits queued, for the event paths
+    /// that hold `&mut self`. Call with no borrow of `core` held.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn fire_action_reports(&mut self) {
+        if let Some(core) = &self.core {
+            fire_action_reports(core);
+        }
+        // A handler may have asked for the theme toggle.
+        self.finish_local_action(Default::default());
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn finish_local_action(&mut self, mut ctx: mikui_runtime::RuntimeCtx) -> bool {
         if ctx.is_dirty() {
@@ -5909,6 +5922,8 @@ impl WgpuApp {
     fn drain_pending_caret_blink_restart(&mut self) -> bool {
         if self.caret_blink_restart_pending.replace(false) {
             self.restart_caret_blink();
+            // A clipboard edit's handler may have asked for the theme toggle.
+            self.finish_local_action(Default::default());
             true
         } else {
             false
@@ -6917,12 +6932,13 @@ impl WgpuApp {
             },
         }
 
-        core.borrow_mut().tree_mut().set_text_field_value(
+        core.borrow_mut().tree_mut().edit_text_field(
             id,
             state.text(),
             state.caret(),
             state.anchor(),
         );
+        self.fire_action_reports();
         // #351: restart the blink phase on every applied edit, so the
         // caret is visible right at the insertion point instead of
         // silently invisible for up to half a blink period purely because
@@ -7103,13 +7119,14 @@ impl WgpuApp {
             }
             Ime::Commit(text) => {
                 edit.commit_composing(&text);
-                core.borrow_mut().tree_mut().set_text_field_value(
+                core.borrow_mut().tree_mut().edit_text_field(
                     node,
                     edit.text(),
                     edit.caret(),
                     edit.anchor(),
                 );
                 self.restart_caret_blink();
+                self.fire_action_reports();
             }
             Ime::Enabled | Ime::Disabled => unreachable!(),
         }
@@ -7810,7 +7827,7 @@ impl WgpuApp {
 /// variants carry the same four fields because `TextEditState` and
 /// `TextareaEditState`'s own `copy`/`cut`/`paste` share that shape; only
 /// which `EditState` type and which tree write-back
-/// (`set_text_field_value` vs. `components::textarea::edit`) applies
+/// (`edit_text_field` vs. `components::textarea::edit`) applies
 /// them differs, which is why [`apply_clipboard_paste_to_core`] and
 /// [`delete_focused_editable_selection_if_unchanged`] below each match
 /// on the variant.
@@ -7919,12 +7936,13 @@ fn apply_clipboard_paste_to_core(
             let mut state =
                 crate::text_edit::TextEditState::from_parts(value.clone(), *caret, *anchor);
             state.paste(text);
-            core.borrow_mut().tree_mut().set_text_field_value(
+            core.borrow_mut().tree_mut().edit_text_field(
                 *field,
                 state.text(),
                 state.caret(),
                 state.anchor(),
             );
+            fire_action_reports(core);
         }
         FocusedEditableSnapshot::Textarea { field, .. } => {
             mikui_core::components::textarea::edit(core.borrow_mut().tree_mut(), *field, |s| {
@@ -7980,12 +7998,13 @@ fn delete_focused_editable_selection_if_unchanged(
             if state.cut().is_none() {
                 return false;
             }
-            core.borrow_mut().tree_mut().set_text_field_value(
+            core.borrow_mut().tree_mut().edit_text_field(
                 *field,
                 state.text(),
                 state.caret(),
                 state.anchor(),
             );
+            fire_action_reports(core);
             true
         }
         FocusedEditableSnapshot::Textarea {
@@ -18122,6 +18141,78 @@ mod tests {
                     && quad.rect.size.width == 1.0
                     && (quad.rect.origin.x - highlight.width_end()).abs() < 0.001)
         }));
+    }
+
+    /// A focused field with a change handler that borrows the app mutably,
+    /// records the text and changes another node.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn text_field_change_app() -> (WgpuApp, NodeId, Rc<RefCell<Vec<String>>>) {
+        use mikui_core::components::{Mikui, Text, TextField};
+
+        let holder: Rc<RefCell<std::rc::Weak<RefCell<Mikui>>>> = Default::default();
+        let seen: Rc<RefCell<Vec<String>>> = Default::default();
+        let (app_handle, log) = (holder.clone(), seen.clone());
+        let core = Mikui::new()
+            .child(TextField::new("").on_change(move |text| {
+                let core = app_handle.borrow().upgrade().unwrap();
+                let mut core = core.borrow_mut();
+                let tree = core.tree_mut();
+                let echo = tree.get(tree.root()).unwrap().children[1];
+                tree.set_text(echo, &text);
+                log.borrow_mut().push(text);
+            }))
+            .child(Text::new("echo"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        *holder.borrow_mut() = Rc::downgrade(app.core.as_ref().unwrap());
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        (app, field, seen)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_key_edits_paste_and_cut_report_the_new_text() {
+        let (mut app, _, seen) = text_field_change_app();
+        for (key, text) in [
+            (KeyCode::KeyA, Some("a")),
+            (KeyCode::KeyB, Some("b")),
+            (KeyCode::ArrowLeft, None),
+            (KeyCode::End, None),
+            (KeyCode::Backspace, None),
+        ] {
+            app.apply_focused_text_field_key(PhysicalKey::Code(key), text);
+        }
+        assert_eq!(*seen.borrow(), ["a", "ab", "a"]);
+
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok("bc".to_string()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        app.try_clipboard_shortcut(&Key::Character("v".into()));
+        assert_eq!(seen.borrow().last().unwrap(), "abc");
+        app.ctrl_held = false;
+        select_all_via_ctrl_a(&mut app);
+        app.ctrl_held = true;
+        app.try_clipboard_shortcut(&Key::Character("x".into()));
+        assert_eq!(*seen.borrow(), ["a", "ab", "a", "abc", ""]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn text_field_ime_reports_its_commit_once_and_the_next_one_still_works() {
+        let (mut app, field, seen) = text_field_change_app();
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("に".into(), None)));
+        assert!(seen.borrow().is_empty());
+        assert!(app.apply_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert!(app.apply_text_field_ime(Ime::Commit("に".into())));
+        assert_eq!(*seen.borrow(), ["に"]);
+        // The handler changed another node; the session goes on.
+        assert!(app.apply_text_field_ime(Ime::Preedit("ほ".into(), None)));
+        assert!(app.preedit.is_some());
+        assert!(app.apply_text_field_ime(Ime::Commit("ほ".into())));
+        assert_eq!(*seen.borrow(), ["に", "にほ"]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

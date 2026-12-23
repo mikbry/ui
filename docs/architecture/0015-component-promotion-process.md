@@ -181,8 +181,10 @@ elsewhere; `mkui-web` sets it from the native `<input>`'s `onfocus`/
 `onblur`. `mkui-wgpu`'s walker paints the caret only while the node is
 the focused one.
 
-`on_change`/a payload-carrying callback is deliberately absent:
-`ActionRegistry` actions are `FnMut(&mut RuntimeCtx)` with no argument
+Since #1332 an action can carry a value and `TextField` has `on_change`.
+At the time of this promotion, `on_change`/a payload-carrying callback was
+deliberately absent:
+`ActionRegistry` actions were `FnMut(&mut RuntimeCtx)` with no argument
 slot for a new value, and the tree itself is the contract — any code
 holding the `NodeId` reads the live value back directly. Clipboard
 contents and IME composition state stay out of `TextFieldProps` entirely,

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextFieldKind};
 
 use super::{Platform, PlatformError};
-use crate::components::{textarea, Mikui};
+use crate::components::{text_field::fire_action_reports, textarea, Mikui};
 use crate::headless::{TextEditState, TextareaEditState};
 
 /// How a Cut that reached the clipboard ended.
@@ -125,6 +125,13 @@ impl Editor {
     }
 
     fn delete_selection_if_unchanged(&self, core: &RefCell<Mikui>) -> CutOutcome {
+        let outcome = self.delete_selection(core);
+        // After the borrow above, so the field's handler may borrow `core`.
+        fire_action_reports(core);
+        outcome
+    }
+
+    fn delete_selection(&self, core: &RefCell<Mikui>) -> CutOutcome {
         let mut core = core.borrow_mut();
         if focused_editor(core.tree()).as_ref() != Some(self) {
             return CutOutcome::FieldChanged;
@@ -139,7 +146,7 @@ impl Editor {
             let mut state = TextEditState::from_parts(self.value.clone(), self.caret, self.anchor);
             state.cut();
             // Refused for a read-only field.
-            tree.set_text_field_value(self.field, state.text(), state.caret(), state.anchor())
+            tree.edit_text_field(self.field, state.text(), state.caret(), state.anchor())
         };
         if written {
             CutOutcome::Cut
