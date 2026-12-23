@@ -32,14 +32,22 @@ trap or restore focus, and the tooltip itself never takes pointer input.
 | DOM | Fixed, noninteractive `role="tooltip"` bubble; explicit visibility/anchor props work without a binding. |
 | Console | Visible descriptions become muted text rows with no selectable entry. Pixel placement has no terminal representation. The host maps selected-row focus into shared state and publishes it with `tooltip::update`. |
 
+To attach a description to a button, build
+`Tooltip::new("Description").trigger(button)`. It adds the button and its
+description to the tree, and the DOM renderer opens the description on hover
+and on focus without a binding from the host. With a disabled button it stays
+closed. A `Tooltip` placed next to a button without `trigger` is not tied to
+that button and never opens by itself: it is the controlled form below.
+
 For controlled hosts, build `Tooltip::new("Description").anchor(rect)` and
 publish the row's shared state through
 `components::tooltip::update(tree, tooltip_id, &state, rect)`. Rebuild the DOM
 projection or terminal layout after tree changes, using the host's normal
-render cycle. The builder does not create an anchor control or poll input.
+render cycle. Without `trigger` the builder does not create an anchor control
+or poll input.
 
-For live DOM input, retain `mikui_web::tooltip::TooltipBinding` in the owning
-row alongside its DOM elements. Construct it with the real anchor element,
+For live DOM input on a controlled tooltip, retain
+`mikui_web::tooltip::TooltipBinding` in the owning row alongside its DOM elements. Construct it with the real anchor element,
 rendered tooltip element, tooltip props, configured shared state, the enclosing
 tree's overlay stack, and tooltip node ID. The adapter measures the anchor on
 input, scroll, and resize; publishes visibility directly to the DOM; and adds
@@ -67,7 +75,8 @@ The shared tests retain the WGPU timing cases and add dismissal suppression,
 deadline countdown, schema/placement, and stale-node coverage. Console tests
 check focus publication and absence of a selectable. `tooltip_dom` exercises
 actual DOM rendering, pointer timers, focus/blur, Escape, reduced motion,
-row-drop cancellation, and covered-entry cleanup in a browser.
+row-drop cancellation, and covered-entry cleanup in a browser. `tree_tooltip_opens`
+covers which tree tooltips open by themselves.
 
 Use the repository's package exclusions for mutually exclusive showcase
 backends (plus `mikui-py` on macOS, matching CI). For low disk usage, set
