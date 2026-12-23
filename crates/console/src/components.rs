@@ -174,7 +174,7 @@ pub struct ConsoleCheckbox {
 /// `mikui_core::components::slider::{increment, decrement}`, not just
 /// read a construction-time snapshot. Unlike `Toggle`, a `Slider` never
 /// has an `ActionId` to fire at all — see `mikui_core::components::
-/// Slider`'s own doc for why `on_change` is deliberately absent — so
+/// Slider`'s own doc for why it has no `on_change` — so
 /// `run()`'s Left/Right handler has nothing to fire, only a value to
 /// write and a redraw to force.
 ///
