@@ -180,6 +180,8 @@ mikui-a11y = { path = "../a11y" }
 # crate decodes a node's `Image` pixels through `mikui_core::image`
 # (a real, non-dev dependency there), never its own `png`/`image-webp`.
 png = { workspace = true }
+# The device's object counts, which the shared renderer state tests read.
+wgpu = { workspace = true, features = ["counters"] }
 # Known-gaps enforcement for `crates/graphics/tests/conformance_known_gaps.rs`
 # (#591) — turns `conformance.rs`'s own module-doc gap list (`TextField`,
 # every `hover:`/`active:`/`focus:` override, `Text`/`TextField` color)
@@ -227,6 +229,14 @@ name = "macos_password_accessibility"
 required-features = ["appkit-host"]
 harness = false
 path = "tests/macos_password_accessibility.rs"
+
+# Two real windows of one application over one device (#1237); AppKit and
+# winit need process main. The AppKit host half runs with `appkit-host`.
+[[test]]
+name = "macos_shared_renderer"
+required-features = ["winit"]
+harness = false
+path = "tests/macos_shared_renderer.rs"
 
 # These examples drive the winit shell or compare against winit events.
 [[example]]

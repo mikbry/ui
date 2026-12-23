@@ -6,7 +6,7 @@
 //! (for example the Catalogue) drive the same [`AppKitHost`] through
 //! [`AppKitHooks`].
 use crate::app::{AppKitAccessibility, AppKitRetainedInput};
-use crate::render::AppKitRenderer;
+use crate::render::{AppKitRenderer, ApplicationRenderer};
 use crate::{RenderOutcome, WgpuApp};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
@@ -89,6 +89,7 @@ impl Default for AppKitHostOptions {
 pub struct AppKitHost<'a> {
     window: &'a AppKitWindow,
     owner: AppKitAccessibility<'a>,
+    application_renderer: ApplicationRenderer,
     renderer: Option<AppKitRenderer<'a>>,
     keyboard: AppKitRetainedInput<'a>,
     input: Vec<Option<AppKitInputSnapshot>>,
@@ -99,6 +100,7 @@ pub struct AppKitHost<'a> {
 impl<'a> AppKitHost<'a> {
     /// Take the app and attach native accessibility.
     pub fn new(window: &'a AppKitWindow, app: WgpuApp) -> Result<Self, MikuiError> {
+        let application_renderer = app.application_renderer().clone();
         let mut owner = AppKitAccessibility::new(window, app);
         // A scene-only app has no tree to project; it still runs.
         if owner.has_tree() && !owner.set_enabled(true) {
@@ -109,6 +111,7 @@ impl<'a> AppKitHost<'a> {
         Ok(Self {
             window,
             owner,
+            application_renderer,
             renderer: None,
             keyboard: AppKitRetainedInput::new(window),
             input: Vec::new(),
@@ -205,7 +208,10 @@ impl<'a> AppKitHost<'a> {
             return Ok(());
         }
         if self.renderer.is_none() {
-            self.renderer = Some(AppKitRenderer::for_appkit(self.window)?);
+            self.renderer = Some(AppKitRenderer::for_appkit_in(
+                &self.application_renderer,
+                self.window,
+            )?);
         }
         let renderer = self.renderer.as_mut().unwrap();
         if renderer.size() != (w, h) {
