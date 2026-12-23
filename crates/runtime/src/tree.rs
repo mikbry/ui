@@ -1840,7 +1840,12 @@ impl AppTree {
     fn refresh_inherited_text(&mut self, id: NodeId) {
         let Some(node) = self.get(id) else { return };
         match &node.kind {
+            // Only text in a cell inherits: leave any other style alone.
             NodeKind::Text(_) => {
+                let cell = node.parent.and_then(|id| self.get(id));
+                if !matches!(cell, Some(cell) if matches!(cell.kind, NodeKind::TableCell(_))) {
+                    return;
+                }
                 let Ok(style) = self.resolve_style(node.parent, &node.kind, &node.class) else {
                     return;
                 };
@@ -1896,7 +1901,7 @@ impl AppTree {
     /// returns `false` if both fields already match (and does not touch
     /// the tree), `false` if `id` is stale/missing or not a `Text` node.
     pub fn set_text_props(&mut self, id: NodeId, content: &str, variant: TextVariant) -> bool {
-        let content_changed = {
+        let (content_changed, variant_changed) = {
             let Some(node) = self.get_mut(id) else {
                 return false;
             };
@@ -1904,7 +1909,8 @@ impl AppTree {
                 return false;
             };
             let content_changed = text.content != content;
-            if !content_changed && text.variant == variant {
+            let variant_changed = text.variant != variant;
+            if !content_changed && !variant_changed {
                 return false;
             }
             if content_changed {
@@ -1912,13 +1918,15 @@ impl AppTree {
                 text.content.push_str(content);
             }
             text.variant = variant;
-            content_changed
+            (content_changed, variant_changed)
         };
         if content_changed {
             self.nodes[id.index as usize].rich_text = None;
         }
         self.touch(id);
-        self.refresh_inherited_text(id);
+        if variant_changed {
+            self.refresh_inherited_text(id);
+        }
         true
     }
 

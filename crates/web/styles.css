@@ -670,6 +670,17 @@
     text-overflow: ellipsis;
   }
 
+  /* A size on the table, a row or a cell reaches its text, which the column
+     plan already measures at that size. After `.table`, to win over its own. */
+  :where(.text-xs:is(table, tr, th, td)) { font-size: .75rem; }
+  :where(.text-sm:is(table, tr, th, td)) { font-size: .875rem; }
+  :where(.text-base:is(table, tr, th, td)) { font-size: 1rem; }
+  :where(.text-lg:is(table, tr, th, td)) { font-size: 1.125rem; }
+  :where(.text-xl:is(table, tr, th, td)) { font-size: 1.25rem; }
+  :where(.text-2xl:is(table, tr, th, td)) { font-size: 1.5rem; }
+  :where(.text-3xl:is(table, tr, th, td)) { font-size: 1.875rem; }
+  :where(.text-4xl:is(table, tr, th, td)) { font-size: 2.25rem; }
+
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
      governs contain/cover once the box's CSS size (set via application

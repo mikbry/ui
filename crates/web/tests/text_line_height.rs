@@ -89,6 +89,15 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
             view.child(Text::new("no class"))
                 .child(Table::new().row(TableRow::new().cell(TableCell::text("table"))))
                 .child(
+                    Table::new().class("text-lg").row(
+                        TableRow::new().cell(TableCell::text("large table")).cell(
+                            TableCell::new()
+                                .class("text-4xl")
+                                .child(Text::new("large cell")),
+                        ),
+                    ),
+                )
+                .child(
                     Table::new()
                         .class("leading-tight")
                         .row(TableRow::new().cell(TableCell::text("tight table"))),
@@ -122,10 +131,12 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
                 "{name} in a page of {page}: {actual}"
             );
         }
-        for (class, expected) in cases
-            .into_iter()
-            .chain([("table", 20.), ("tight table", 17.5)])
-        {
+        for (class, expected) in cases.into_iter().chain([
+            ("table", 20.),
+            ("tight table", 17.5),
+            ("large table", 28.),
+            ("large cell", 40.),
+        ]) {
             let actual = line_height(mount.root(), class);
             assert!(
                 (actual - expected).abs() < 0.02,
