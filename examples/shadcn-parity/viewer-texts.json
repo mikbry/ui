@@ -1,0 +1,2305 @@
+{
+  "revision": "b37b8de86abf8da35698ac8a0249118959330ed6",
+  "source": {
+    "repository": "https://github.com/shadcn-ui/ui",
+    "directory": "apps/v4/content/docs/components/base",
+    "url": "https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base"
+  },
+  "license": {
+    "name": "MIT",
+    "file": "viewer-reference/LICENSE.md",
+    "copyright": "Copyright (c) 2023 shadcn"
+  },
+  "components": {
+    "accordion": {
+      "description": "A vertically stacked set of interactive headings that each reveal a section of content.",
+      "examples": [
+        {
+          "name": "accordion-demo",
+          "text": null
+        },
+        {
+          "name": "accordion-basic",
+          "text": "A basic accordion that shows one item at a time. The first item is open by default."
+        },
+        {
+          "name": "accordion-multiple",
+          "text": "Use the `multiple` prop to allow multiple items to be open at the same time."
+        },
+        {
+          "name": "accordion-disabled",
+          "text": "Use the `disabled` prop on `AccordionItem` to disable individual items."
+        },
+        {
+          "name": "accordion-borders",
+          "text": "Add `border` to the `Accordion` and `border-b last:border-b-0` to the `AccordionItem` to add borders to the items."
+        },
+        {
+          "name": "accordion-card",
+          "text": "Wrap the `Accordion` in a `Card` component."
+        },
+        {
+          "name": "accordion-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "alert": {
+      "description": "Displays a callout for user attention.",
+      "examples": [
+        {
+          "name": "alert-demo",
+          "text": null
+        },
+        {
+          "name": "alert-basic",
+          "text": "A basic alert with an icon, title and description."
+        },
+        {
+          "name": "alert-destructive",
+          "text": "Use `variant=\"destructive\"` to create a destructive alert."
+        },
+        {
+          "name": "alert-action",
+          "text": "Use `AlertAction` to add a button or other action element to the alert."
+        },
+        {
+          "name": "alert-colors",
+          "text": "You can customize the alert colors by adding custom classes such as `bg-amber-50 dark:bg-amber-950` to the `Alert` component."
+        },
+        {
+          "name": "alert-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "alert-dialog": {
+      "description": "A modal dialog that interrupts the user with important content and expects a response.",
+      "examples": [
+        {
+          "name": "alert-dialog-demo",
+          "text": null
+        },
+        {
+          "name": "alert-dialog-basic",
+          "text": "A basic alert dialog with a title, description, and cancel and continue buttons."
+        },
+        {
+          "name": "alert-dialog-small",
+          "text": "Use the `size=\"sm\"` prop to make the alert dialog smaller."
+        },
+        {
+          "name": "alert-dialog-media",
+          "text": "Use the `AlertDialogMedia` component to add a media element such as an icon or image to the alert dialog."
+        },
+        {
+          "name": "alert-dialog-small-media",
+          "text": "Use the `size=\"sm\"` prop to make the alert dialog smaller and the `AlertDialogMedia` component to add a media element such as an icon or image to the alert dialog."
+        },
+        {
+          "name": "alert-dialog-destructive",
+          "text": "Use the `AlertDialogAction` component to add a destructive action button to the alert dialog."
+        },
+        {
+          "name": "alert-dialog-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "aspect-ratio": {
+      "description": "Displays content within a desired ratio.",
+      "examples": [
+        {
+          "name": "aspect-ratio-demo",
+          "text": null
+        },
+        {
+          "name": "aspect-ratio-square",
+          "text": "A square aspect ratio component using the `ratio={1 / 1}` prop. This is useful for displaying images in a square format."
+        },
+        {
+          "name": "aspect-ratio-portrait",
+          "text": "A portrait aspect ratio component using the `ratio={9 / 16}` prop. This is useful for displaying images in a portrait format."
+        },
+        {
+          "name": "aspect-ratio-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "attachment": {
+      "description": "Displays a file or image attachment with media, metadata, upload state, and actions.",
+      "examples": [
+        {
+          "name": "attachment-demo",
+          "text": null
+        },
+        {
+          "name": "attachment-image",
+          "text": "Set `variant=\"image\"` on `AttachmentMedia` and render an `<img>` inside it. Use `orientation=\"vertical\"` to stack the media above the content."
+        },
+        {
+          "name": "attachment-states",
+          "text": "Set `state` to reflect the upload lifecycle. `uploading` and `processing` shimmer the title, and `error` switches to a destructive treatment."
+        },
+        {
+          "name": "attachment-sizes",
+          "text": "Use `size` to switch between `default`, `sm`, and `xs`."
+        },
+        {
+          "name": "attachment-group",
+          "text": "Wrap attachments in `AttachmentGroup` to lay them out in a horizontally scrollable, snapping row with an edge fade."
+        },
+        {
+          "name": "attachment-trigger",
+          "text": "Add an `AttachmentTrigger` to make the whole card open a link or dialog. It fills the card behind the actions, so the actions stay clickable."
+        }
+      ]
+    },
+    "avatar": {
+      "description": "An image element with a fallback for representing the user.",
+      "examples": [
+        {
+          "name": "avatar-demo",
+          "text": null
+        },
+        {
+          "name": "avatar-basic",
+          "text": "A basic avatar component with an image and a fallback."
+        },
+        {
+          "name": "avatar-badge",
+          "text": "Use the `AvatarBadge` component to add a badge to the avatar. The badge is positioned at the bottom right of the avatar."
+        },
+        {
+          "name": "avatar-badge-icon",
+          "text": "You can also use an icon inside `<AvatarBadge>`."
+        },
+        {
+          "name": "avatar-group",
+          "text": "Use the `AvatarGroup` component to add a group of avatars."
+        },
+        {
+          "name": "avatar-group-count",
+          "text": "Use `<AvatarGroupCount>` to add a count to the group."
+        },
+        {
+          "name": "avatar-group-count-icon",
+          "text": "You can also use an icon inside `<AvatarGroupCount>`."
+        },
+        {
+          "name": "avatar-size",
+          "text": "Use the `size` prop to change the size of the avatar."
+        },
+        {
+          "name": "avatar-dropdown",
+          "text": "You can use the `Avatar` component as a trigger for a dropdown menu."
+        },
+        {
+          "name": "avatar-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "badge": {
+      "description": "Displays a badge or a component that looks like a badge.",
+      "examples": [
+        {
+          "name": "badge-demo",
+          "text": null
+        },
+        {
+          "name": "badge-variants",
+          "text": "Use the `variant` prop to change the variant of the badge."
+        },
+        {
+          "name": "badge-icon",
+          "text": "You can render an icon inside the badge. Use `data-icon=\"inline-start\"` to render the icon on the left and `data-icon=\"inline-end\"` to render the icon on the right."
+        },
+        {
+          "name": "badge-spinner",
+          "text": "You can render a spinner inside the badge. Remember to add the `data-icon=\"inline-start\"` or `data-icon=\"inline-end\"` prop to the spinner."
+        },
+        {
+          "name": "badge-link",
+          "text": "Use the `render` prop to render a link as a badge."
+        },
+        {
+          "name": "badge-colors",
+          "text": "You can customize the colors of a badge by adding custom classes such as `bg-green-50 dark:bg-green-800` to the `Badge` component."
+        },
+        {
+          "name": "badge-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "breadcrumb": {
+      "description": "Displays the path to the current resource using a hierarchy of links.",
+      "examples": [
+        {
+          "name": "breadcrumb-demo",
+          "text": null
+        },
+        {
+          "name": "breadcrumb-basic",
+          "text": "A basic breadcrumb with a home link and a components link."
+        },
+        {
+          "name": "breadcrumb-separator",
+          "text": "Use a custom component as `children` for `<BreadcrumbSeparator />` to create a custom separator."
+        },
+        {
+          "name": "breadcrumb-dropdown",
+          "text": "You can compose `<BreadcrumbItem />` with a `<DropdownMenu />` to create a dropdown in the breadcrumb."
+        },
+        {
+          "name": "breadcrumb-ellipsis",
+          "text": "We provide a `<BreadcrumbEllipsis />` component to show a collapsed state when the breadcrumb is too long."
+        },
+        {
+          "name": "breadcrumb-link",
+          "text": "To use a custom link component from your routing library, you can use the `render` prop on `<BreadcrumbLink />`."
+        },
+        {
+          "name": "breadcrumb-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "bubble": {
+      "description": "Displays conversational content in a message bubble. Supports variants, alignment, grouping, reactions, and collapsible content.",
+      "examples": [
+        {
+          "name": "bubble-demo",
+          "text": null
+        },
+        {
+          "name": "bubble-variants",
+          "text": "Use `variant` to change the visual treatment of the bubble."
+        },
+        {
+          "name": "bubble-alignment",
+          "text": "Use `align` on `Bubble` to align the bubble to the start or end of the conversation."
+        },
+        {
+          "name": "bubble-group-demo",
+          "text": "Use `BubbleGroup` to group consecutive bubbles from the same sender. Note the `align` prop should be set on the `Bubble` component itself, not the `BubbleGroup` component."
+        },
+        {
+          "name": "bubble-link-button",
+          "text": "You can turn a bubble into a link or button by using the `render` prop on `BubbleContent`."
+        },
+        {
+          "name": "bubble-reactions",
+          "text": "Use `BubbleReactions` for bubble reactions. You can use it to display reactions or quick action buttons. Use `side` and `align` to position the row — `side=\"top\"` anchors it to the upper edge. Reactions overlap the bubble edge, so leave vertical space between rows — the examples below use a larger `gap` for this reason."
+        },
+        {
+          "name": "bubble-collapsible",
+          "text": "Long bubble content can be composed with [`Collapsible`](/docs/components/collapsible) to allow for a show more or show less interaction. Use the `CollapsibleTrigger` component to trigger the collapsible content."
+        },
+        {
+          "name": "bubble-tooltip",
+          "text": "Wrap a bubble in a [`Tooltip`](/docs/components/tooltip) to reveal metadata on hover, such as when a message was read."
+        },
+        {
+          "name": "bubble-popover",
+          "text": "Pair a bubble with a [`Popover`](/docs/components/popover) to surface more information on demand, such as the full error message for a failed action."
+        }
+      ]
+    },
+    "button": {
+      "description": "Displays a button or a component that looks like a button.",
+      "examples": [
+        {
+          "name": "button-demo",
+          "text": null
+        },
+        {
+          "name": "button-size",
+          "text": "Use the `size` prop to change the size of the button."
+        },
+        {
+          "name": "button-default",
+          "text": null
+        },
+        {
+          "name": "button-outline",
+          "text": null
+        },
+        {
+          "name": "button-secondary",
+          "text": null
+        },
+        {
+          "name": "button-ghost",
+          "text": null
+        },
+        {
+          "name": "button-destructive",
+          "text": null
+        },
+        {
+          "name": "button-link",
+          "text": null
+        },
+        {
+          "name": "button-icon",
+          "text": null
+        },
+        {
+          "name": "button-with-icon",
+          "text": "Remember to add the `data-icon=\"inline-start\"` or `data-icon=\"inline-end\"` attribute to the icon for the correct spacing."
+        },
+        {
+          "name": "button-rounded",
+          "text": "Use the `rounded-full` class to make the button rounded."
+        },
+        {
+          "name": "button-spinner",
+          "text": "Render a `<Spinner />` component inside the button to show a loading state. Remember to add the `data-icon=\"inline-start\"` or `data-icon=\"inline-end\"` attribute to the spinner for the correct spacing."
+        },
+        {
+          "name": "button-group-demo",
+          "text": "To create a button group, use the `ButtonGroup` component. See the [Button Group](/docs/components/base/button-group) documentation for more details."
+        },
+        {
+          "name": "button-render",
+          "text": "You can use the `buttonVariants` helper to make a link look like a button.\n\n**Do not use `<Button render={<a />} nativeButton={false} />` for links.** The Base UI `Button` component always applies `role=\"button\"`, which overrides the semantic link role on `<a>` elements. Use `buttonVariants` with a plain `<a>` tag instead."
+        },
+        {
+          "name": "button-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "calendar": {
+      "description": "A calendar component that allows users to select a date or a range of dates.",
+      "examples": [
+        {
+          "name": "calendar-demo",
+          "text": null
+        },
+        {
+          "name": "calendar-hijri",
+          "text": "To use the Persian calendar, edit `components/ui/calendar.tsx` and replace `react-day-picker` with `react-day-picker/persian`."
+        },
+        {
+          "name": "calendar-basic",
+          "text": "A basic calendar component. We used `className=\"rounded-lg border\"` to style the calendar."
+        },
+        {
+          "name": "calendar-range",
+          "text": "Use the `mode=\"range\"` prop to enable range selection."
+        },
+        {
+          "name": "calendar-caption",
+          "text": "Use `captionLayout=\"dropdown\"` to show month and year dropdowns."
+        },
+        {
+          "name": "calendar-presets",
+          "text": null
+        },
+        {
+          "name": "calendar-time",
+          "text": null
+        },
+        {
+          "name": "calendar-booked-dates",
+          "text": null
+        },
+        {
+          "name": "calendar-custom-days",
+          "text": null
+        },
+        {
+          "name": "calendar-week-numbers",
+          "text": "Use `showWeekNumber` to show week numbers."
+        },
+        {
+          "name": "calendar-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl).\n\nSee also the [Hijri Guide](#persian--hijri--jalali-calendar) for enabling the Persian / Hijri / Jalali calendar."
+        }
+      ]
+    },
+    "card": {
+      "description": "Displays a card with header, content, and footer.",
+      "examples": [
+        {
+          "name": "card-demo",
+          "text": null
+        },
+        {
+          "name": "card-small",
+          "text": "Use the `size=\"sm\"` prop to set the size of the card to small. The small size variant uses smaller spacing."
+        },
+        {
+          "name": "card-spacing",
+          "text": "In addition to the `size` prop, you can use the `--card-spacing` CSS variable to control the spacing between sections and the inset of card parts."
+        },
+        {
+          "name": "card-edge-to-edge",
+          "text": "Use negative margins with `-mx-(--card-spacing)` to make content go edge to edge while keeping it aligned with the card inset. When the edge-to-edge content sits above a footer, use `-mb-(--card-spacing)` on `CardContent` to remove the section gap."
+        },
+        {
+          "name": "card-image",
+          "text": "Add an image before the card header to create a card with an image."
+        },
+        {
+          "name": "card-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "carousel": {
+      "description": "A carousel with motion and swipe built using Embla.",
+      "examples": [
+        {
+          "name": "carousel-demo",
+          "text": null
+        },
+        {
+          "name": "carousel-size",
+          "text": "To set the size of the items, you can use the `basis` utility class on the `<CarouselItem />`."
+        },
+        {
+          "name": "carousel-spacing",
+          "text": "To set the spacing between the items, we use a `pl-[VALUE]` utility on the `<CarouselItem />` and a negative `-ml-[VALUE]` on the `<CarouselContent />`."
+        },
+        {
+          "name": "carousel-orientation",
+          "text": "Use the `orientation` prop to set the orientation of the carousel."
+        },
+        {
+          "name": "carousel-api",
+          "text": "Use a state and the `setApi` prop to get an instance of the carousel API."
+        },
+        {
+          "name": "carousel-plugin",
+          "text": "You can use the `plugins` prop to add plugins to the carousel."
+        },
+        {
+          "name": "carousel-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "chart": {
+      "description": "Beautiful charts. Built using Recharts. Copy and paste into your apps.",
+      "examples": [
+        {
+          "name": "chart-demo",
+          "text": null
+        },
+        {
+          "name": "chart-example",
+          "text": "Let's build your first chart. We'll build a bar chart, add a grid, axis, tooltip and legend."
+        },
+        {
+          "name": "chart-example-grid",
+          "text": "Let's add a grid to the chart."
+        },
+        {
+          "name": "chart-example-axis",
+          "text": "To add an x-axis to the chart, we'll use the `XAxis` component."
+        },
+        {
+          "name": "chart-example-tooltip",
+          "text": "So far we've only used components from Recharts. They look great out of the box thanks to some customization in the `chart` component.\n\nTo add a tooltip, we'll use the custom `ChartTooltip` and `ChartTooltipContent` components from `chart`."
+        },
+        {
+          "name": "chart-example-legend",
+          "text": "We'll do the same for the legend. We'll use the `ChartLegend` and `ChartLegendContent` components from `chart`."
+        },
+        {
+          "name": "chart-tooltip",
+          "text": "A chart tooltip contains a label, name, indicator and value. You can use a combination of these to customize your tooltip."
+        },
+        {
+          "name": "chart-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "checkbox": {
+      "description": "A control that allows the user to toggle between checked and not checked.",
+      "examples": [
+        {
+          "name": "checkbox-demo",
+          "text": null
+        },
+        {
+          "name": "checkbox-invalid",
+          "text": "Set `aria-invalid` on the checkbox and `data-invalid` on the field wrapper to show the invalid styles."
+        },
+        {
+          "name": "checkbox-basic",
+          "text": "Pair the checkbox with `Field` and `FieldLabel` for proper layout and labeling."
+        },
+        {
+          "name": "checkbox-description",
+          "text": "Use `FieldContent` and `FieldDescription` for helper text."
+        },
+        {
+          "name": "checkbox-disabled",
+          "text": "Use the `disabled` prop to prevent interaction and add the `data-disabled` attribute to the `<Field>` component for disabled styles."
+        },
+        {
+          "name": "checkbox-group",
+          "text": "Use multiple fields to create a checkbox list."
+        },
+        {
+          "name": "checkbox-table",
+          "text": null
+        },
+        {
+          "name": "checkbox-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "code-block": {
+      "description": "Displays code, terminal output and diffs with an optional header, line numbers and a copy button.",
+      "examples": [
+        {
+          "name": "code-block-demo",
+          "text": null
+        },
+        {
+          "name": "code-block-basic",
+          "text": "Pass a string to `CodeBlockContent`. It renders as one text node, so it stays cheap while output streams."
+        },
+        {
+          "name": "code-block-header",
+          "text": "`CodeBlockHeader` holds a `CodeBlockTitle` and `CodeBlockActions`. `CodeBlockCopyButton` copies its `value`."
+        },
+        {
+          "name": "code-block-actions",
+          "text": "`CodeBlockActions` holds any number of buttons. For a wrap toggle, keep the state yourself and pass it to `wrap`."
+        },
+        {
+          "name": "code-block-floating-actions",
+          "text": "Without a header, put `CodeBlockActions` directly inside `CodeBlock`. The actions float at the top end and stay hidden until the block is hovered or focused. They always show on touch screens."
+        },
+        {
+          "name": "code-block-line-numbers",
+          "text": "Add `lineNumbers` to `CodeBlockContent`. A string child is split into lines, and the numbers are not copied with a selection."
+        },
+        {
+          "name": "code-block-start-line",
+          "text": "Set `startLine` to number lines from a given line, for a snippet from the middle of a file. The gutter grows to fit the widest number."
+        },
+        {
+          "name": "code-block-wrap",
+          "text": "Long lines scroll by default. Add `wrap` to wrap them, which suits tool output and error messages. To let the reader toggle it, see [Actions](#actions)."
+        },
+        {
+          "name": "code-block-highlighted-lines",
+          "text": "Render each line as a `CodeBlockLine` and set `variant=\"highlighted\"` on the lines to call out."
+        },
+        {
+          "name": "code-block-diff",
+          "text": "Set `variant=\"added\"` or `variant=\"removed\"` on a `CodeBlockLine`. Each one adds a `+` or `−` marker."
+        },
+        {
+          "name": "code-block-height",
+          "text": "Cap the height with a `max-h-*` class on `CodeBlockContent`. The content scrolls inside the block."
+        },
+        {
+          "name": "code-block-show-more",
+          "text": "`CodeBlockFooter` is a slot below the content. For Show More, cap the content while it is collapsed and put a ghost `xs` `Button` in the footer."
+        },
+        {
+          "name": "code-block-show-more-scroll",
+          "text": "To keep a long block from taking over the page, raise the cap instead of removing it. The expanded content scrolls, and the edges fade as you scroll."
+        },
+        {
+          "name": "code-block-size",
+          "text": "Use `size=\"sm\"` for tool and [Trace](#trace) output. It has tighter padding and `text-xs` text."
+        },
+        {
+          "name": "code-block-destructive",
+          "text": "Use `variant=\"destructive\"` for errors and failed output."
+        },
+        {
+          "name": "code-block-trace",
+          "text": "Put a `CodeBlock` with `size=\"sm\"` in `TraceCollapsibleContent` for tool and terminal output. Add `wrap` and a `max-h-64` class to `CodeBlockContent` so long output wraps and scrolls inside the trace. The block sets its own text color, so `TraceCollapsibleContent` does not mute it."
+        },
+        {
+          "name": "code-block-tabs",
+          "text": "Show several files with [Tabs](/docs/components/base/tabs), one `CodeBlock` in each `TabsContent`."
+        },
+        {
+          "name": "code-block-chat",
+          "text": "Put a `CodeBlock` between paragraphs inside a [Message](/docs/components/base/message)."
+        },
+        {
+          "name": "code-block-typeset",
+          "text": "A `CodeBlock` inside a [`typeset`](/docs/typeset) container keeps its own styles and gets the same space above as a paragraph."
+        },
+        {
+          "name": "code-block-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl). Code always reads left to right. The header follows the page direction."
+        },
+        {
+          "name": "code-block-highlighting",
+          "text": "`useHighlightedCode` highlights with [Shiki](https://shiki.style) and returns one React node per line for `CodeBlockLine`."
+        },
+        {
+          "name": "code-block-languages",
+          "text": "Each language loads the first time it is used. Edit the list in `lib/highlighter.tsx`. A language that is not in the list renders as plain text."
+        },
+        {
+          "name": "code-block-ansi",
+          "text": "Pass `\"ansi\"` as the language to render the colors in terminal output. Without it, escape codes show as text."
+        },
+        {
+          "name": "code-block-streaming",
+          "text": "While the code streams, the hook tokenizes only the new lines, starting where the last line left off. Lines that did not change keep the same nodes, so React skips them."
+        },
+        {
+          "name": "code-block-markdown",
+          "text": "Render the message with [Streamdown](https://streamdown.ai) and route fenced code to a `CodeBlock` with `components.code`. Streamdown sets `data-block` on fenced code only, so inline code stays inline."
+        }
+      ]
+    },
+    "collapsible": {
+      "description": "An interactive component which expands/collapses a panel.",
+      "examples": [
+        {
+          "name": "collapsible-demo",
+          "text": null
+        },
+        {
+          "name": "collapsible-basic",
+          "text": null
+        },
+        {
+          "name": "collapsible-settings",
+          "text": "Use a trigger button to reveal additional settings."
+        },
+        {
+          "name": "collapsible-file-tree",
+          "text": "Use nested collapsibles to build a file tree. In a conversation, this is the [File Tree](/docs/ai-elements/base/file-tree) pattern."
+        },
+        {
+          "name": "collapsible-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "combobox": {
+      "description": "Autocomplete input with a list of suggestions.",
+      "examples": [
+        {
+          "name": "combobox-demo",
+          "text": null
+        },
+        {
+          "name": "combobox-basic",
+          "text": "A simple combobox with a list of frameworks."
+        },
+        {
+          "name": "combobox-multiple",
+          "text": "A combobox with multiple selection using `multiple` and `ComboboxChips`."
+        },
+        {
+          "name": "combobox-clear",
+          "text": "Use the `showClear` prop to show a clear button."
+        },
+        {
+          "name": "combobox-groups",
+          "text": "Use `ComboboxGroup` and `ComboboxSeparator` to group items."
+        },
+        {
+          "name": "combobox-custom",
+          "text": "You can render a custom component inside `ComboboxItem`."
+        },
+        {
+          "name": "combobox-invalid",
+          "text": "Use the `aria-invalid` prop to make the combobox invalid."
+        },
+        {
+          "name": "combobox-disabled",
+          "text": "Use the `disabled` prop to disable the combobox."
+        },
+        {
+          "name": "combobox-auto-highlight",
+          "text": "Use the `autoHighlight` prop to automatically highlight the first item on filter."
+        },
+        {
+          "name": "combobox-popup",
+          "text": "You can trigger the combobox from a button or any other component by using the `render` prop. Move the `ComboboxInput` inside the `ComboboxContent`."
+        },
+        {
+          "name": "combobox-input-group",
+          "text": "You can add an addon to the combobox by using the `InputGroupAddon` component inside the `ComboboxInput`."
+        },
+        {
+          "name": "combobox-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "command": {
+      "description": "Command menu for search and quick actions.",
+      "examples": [
+        {
+          "name": "command-demo",
+          "text": null
+        },
+        {
+          "name": "command-basic",
+          "text": "A simple command menu in a dialog."
+        },
+        {
+          "name": "command-shortcuts",
+          "text": null
+        },
+        {
+          "name": "command-groups",
+          "text": "A command menu with groups, icons and separators."
+        },
+        {
+          "name": "command-scrollable",
+          "text": "Scrollable command menu with multiple items."
+        },
+        {
+          "name": "command-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "context-menu": {
+      "description": "Displays a menu of actions triggered by a right click.",
+      "examples": [
+        {
+          "name": "context-menu-demo",
+          "text": null
+        },
+        {
+          "name": "context-menu-basic",
+          "text": "A simple context menu with a few actions."
+        },
+        {
+          "name": "context-menu-submenu",
+          "text": "Use `ContextMenuSub` to nest secondary actions."
+        },
+        {
+          "name": "context-menu-shortcuts",
+          "text": "Add `ContextMenuShortcut` to show keyboard hints."
+        },
+        {
+          "name": "context-menu-groups",
+          "text": "Group related actions and separate them with dividers."
+        },
+        {
+          "name": "context-menu-icons",
+          "text": "Combine icons with labels for quick scanning."
+        },
+        {
+          "name": "context-menu-checkboxes",
+          "text": "Use `ContextMenuCheckboxItem` for toggles."
+        },
+        {
+          "name": "context-menu-radio",
+          "text": "Use `ContextMenuRadioItem` for exclusive choices."
+        },
+        {
+          "name": "context-menu-destructive",
+          "text": "Use `variant=\"destructive\"` to style the menu item as destructive."
+        },
+        {
+          "name": "context-menu-sides",
+          "text": "Control submenu placement with side and align props."
+        },
+        {
+          "name": "context-menu-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "data-table": {
+      "description": "Powerful table and datagrids built using TanStack Table.",
+      "examples": [
+        {
+          "name": "data-table-demo",
+          "text": null
+        },
+        {
+          "name": "data-table-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "date-picker": {
+      "description": "A date picker component with range and presets.",
+      "examples": [
+        {
+          "name": "date-picker-demo",
+          "text": null
+        },
+        {
+          "name": "date-picker-basic",
+          "text": "A basic date picker component."
+        },
+        {
+          "name": "date-picker-range",
+          "text": "A date picker component for selecting a range of dates."
+        },
+        {
+          "name": "date-picker-dob",
+          "text": "A date picker component for selecting a date of birth. This component includes a dropdown caption layout for date and month selection."
+        },
+        {
+          "name": "date-picker-input",
+          "text": "A date picker component with an input field for selecting a date."
+        },
+        {
+          "name": "date-picker-time",
+          "text": "A date picker component with a time input field for selecting a time."
+        },
+        {
+          "name": "date-picker-natural-language",
+          "text": "This component uses the `chrono-node` library to parse natural language dates."
+        },
+        {
+          "name": "date-picker-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "dialog": {
+      "description": "A window overlaid on either the primary window or another dialog window, rendering the content underneath inert.",
+      "examples": [
+        {
+          "name": "dialog-demo",
+          "text": null
+        },
+        {
+          "name": "dialog-close-button",
+          "text": "Replace the default close control with your own button."
+        },
+        {
+          "name": "dialog-no-close-button",
+          "text": "Use `showCloseButton={false}` to hide the close button."
+        },
+        {
+          "name": "dialog-sticky-footer",
+          "text": "Keep actions visible while the content scrolls."
+        },
+        {
+          "name": "dialog-scrollable-content",
+          "text": "Long content can scroll while the header stays in view."
+        },
+        {
+          "name": "dialog-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "direction": {
+      "description": "A provider component that sets the text direction for your application.",
+      "examples": [
+        {
+          "name": "card-rtl",
+          "text": "The `DirectionProvider` component is used to set the text direction (`ltr` or `rtl`) for your application. This is essential for supporting right-to-left languages like Arabic, Hebrew, and Persian.\n\nHere's a preview of the component in RTL mode. Use the language selector to switch the language. To see more examples, look for the RTL section on components pages."
+        }
+      ]
+    },
+    "drawer": {
+      "description": "A drawer component for React.",
+      "examples": [
+        {
+          "name": "drawer-demo",
+          "text": null
+        },
+        {
+          "name": "drawer-sides",
+          "text": "Use the `swipeDirection` prop to set the side of the drawer.\n\nAvailable options are `up`, `right`, `down`, and `left`."
+        },
+        {
+          "name": "drawer-swipe-handle",
+          "text": "Use `showSwipeHandle` on `Drawer` to render a swipe handle."
+        },
+        {
+          "name": "drawer-nested",
+          "text": "Open drawers from inside another drawer. Parent drawers stay mounted and stack behind the frontmost drawer."
+        },
+        {
+          "name": "drawer-non-modal",
+          "text": "Set `modal={false}` to allow interaction with the rest of the page while the drawer is open. Combine with `disablePointerDismissal` to prevent the drawer from closing on outside presses. Use `modal=\"trap-focus\"` to keep focus inside the drawer while leaving scroll and pointer interaction unrestricted."
+        },
+        {
+          "name": "drawer-snap-points",
+          "text": "Use `snapPoints` to snap a drawer to preset heights. Numbers between `0` and `1` represent fractions of the viewport. Numbers greater than `1` are treated as pixel values. String values support `px` and `rem` units. Snap points apply to vertical drawers.\n\nTrack the active snap point with the controlled `snapPoint` and `onSnapPointChange` props. At the full snap point, the drawer gets a `data-expanded` attribute you can style with the `data-expanded:` variant."
+        },
+        {
+          "name": "drawer-dialog",
+          "text": "You can combine the `Dialog` and `Drawer` components to create a responsive dialog. This renders a `Dialog` component on desktop and a `Drawer` on mobile."
+        }
+      ]
+    },
+    "dropdown-menu": {
+      "description": "Displays a menu to the user — such as a set of actions or functions — triggered by a button.",
+      "examples": [
+        {
+          "name": "dropdown-menu-demo",
+          "text": null
+        },
+        {
+          "name": "dropdown-menu-basic",
+          "text": "A basic dropdown menu with labels and separators."
+        },
+        {
+          "name": "dropdown-menu-submenu",
+          "text": "Use `DropdownMenuSub` to nest secondary actions."
+        },
+        {
+          "name": "dropdown-menu-shortcuts",
+          "text": "Add `DropdownMenuShortcut` to show keyboard hints."
+        },
+        {
+          "name": "dropdown-menu-icons",
+          "text": "Combine icons with labels for quick scanning."
+        },
+        {
+          "name": "dropdown-menu-checkboxes",
+          "text": "Use `DropdownMenuCheckboxItem` for toggles."
+        },
+        {
+          "name": "dropdown-menu-checkboxes-icons",
+          "text": "Add icons to checkbox items."
+        },
+        {
+          "name": "dropdown-menu-radio-group",
+          "text": "Use `DropdownMenuRadioGroup` for exclusive choices."
+        },
+        {
+          "name": "dropdown-menu-radio-icons",
+          "text": "Show radio options with icons."
+        },
+        {
+          "name": "dropdown-menu-destructive",
+          "text": "Use `variant=\"destructive\"` for irreversible actions."
+        },
+        {
+          "name": "dropdown-menu-avatar",
+          "text": "An account switcher dropdown triggered by an avatar."
+        },
+        {
+          "name": "dropdown-menu-complex",
+          "text": "A richer example combining groups, icons, and submenus."
+        },
+        {
+          "name": "dropdown-menu-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "empty": {
+      "description": "Use the Empty component to display an empty state.",
+      "examples": [
+        {
+          "name": "empty-demo",
+          "text": null
+        },
+        {
+          "name": "empty-outline",
+          "text": "Use the `border` utility class to create an outline empty state."
+        },
+        {
+          "name": "empty-background",
+          "text": "Use the `bg-*` and `bg-gradient-*` utilities to add a background to the empty state."
+        },
+        {
+          "name": "empty-avatar",
+          "text": "Use the `EmptyMedia` component to display an avatar in the empty state."
+        },
+        {
+          "name": "empty-avatar-group",
+          "text": "Use the `EmptyMedia` component to display an avatar group in the empty state."
+        },
+        {
+          "name": "empty-input-group",
+          "text": "You can add an `InputGroup` component to the `EmptyContent` component."
+        },
+        {
+          "name": "empty-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "field": {
+      "description": "Combine labels, controls, and help text to compose accessible form fields and grouped inputs.",
+      "examples": [
+        {
+          "name": "field-demo",
+          "text": null
+        },
+        {
+          "name": "field-input",
+          "text": null
+        },
+        {
+          "name": "field-textarea",
+          "text": null
+        },
+        {
+          "name": "field-select",
+          "text": null
+        },
+        {
+          "name": "field-slider",
+          "text": null
+        },
+        {
+          "name": "field-fieldset",
+          "text": null
+        },
+        {
+          "name": "field-checkbox",
+          "text": null
+        },
+        {
+          "name": "field-radio",
+          "text": null
+        },
+        {
+          "name": "field-switch",
+          "text": null
+        },
+        {
+          "name": "field-choice-card",
+          "text": "Wrap `Field` components inside `FieldLabel` to create selectable field groups. This works with `RadioItem`, `Checkbox` and `Switch` components."
+        },
+        {
+          "name": "field-group",
+          "text": "Stack `Field` components with `FieldGroup`. Add `FieldSeparator` to divide them."
+        },
+        {
+          "name": "field-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        },
+        {
+          "name": "field-responsive",
+          "text": "- **Vertical fields:** Default orientation stacks label, control, and helper text—ideal for mobile-first layouts.\n- **Horizontal fields:** Set `orientation=\"horizontal\"` on `Field` to align the label and control side-by-side. Pair with `FieldContent` to keep descriptions aligned.\n- **Responsive fields:** Set `orientation=\"responsive\"` for automatic column layouts inside container-aware parents. Apply `@container/field-group` classes on `FieldGroup` to switch orientations at specific breakpoints."
+        }
+      ]
+    },
+    "hover-card": {
+      "description": "For sighted users to preview content available behind a link.",
+      "examples": [
+        {
+          "name": "hover-card-demo",
+          "text": null
+        },
+        {
+          "name": "hover-card-demo",
+          "text": null
+        },
+        {
+          "name": "hover-card-sides",
+          "text": null
+        },
+        {
+          "name": "hover-card-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "input": {
+      "description": "A text input component for forms and user data entry with built-in styling and accessibility features.",
+      "examples": [
+        {
+          "name": "input-demo",
+          "text": null
+        },
+        {
+          "name": "input-basic",
+          "text": null
+        },
+        {
+          "name": "input-field",
+          "text": "Use `Field`, `FieldLabel`, and `FieldDescription` to create an input with a label and description."
+        },
+        {
+          "name": "input-fieldgroup",
+          "text": "Use `FieldGroup` to show multiple `Field` blocks and to build forms."
+        },
+        {
+          "name": "input-disabled",
+          "text": "Use the `disabled` prop to disable the input. To style the disabled state, add the `data-disabled` attribute to the `Field` component."
+        },
+        {
+          "name": "input-invalid",
+          "text": "Use the `aria-invalid` prop to mark the input as invalid. To style the invalid state, add the `data-invalid` attribute to the `Field` component."
+        },
+        {
+          "name": "input-file",
+          "text": "Use the `type=\"file\"` prop to create a file input."
+        },
+        {
+          "name": "input-inline",
+          "text": "Use `Field` with `orientation=\"horizontal\"` to create an inline input. Pair with `Button` to create a search input with a button."
+        },
+        {
+          "name": "input-grid",
+          "text": "Use a grid layout to place multiple inputs side by side."
+        },
+        {
+          "name": "input-required",
+          "text": "Use the `required` attribute to indicate required inputs."
+        },
+        {
+          "name": "input-badge",
+          "text": "Use `Badge` in the label to highlight a recommended field."
+        },
+        {
+          "name": "input-input-group",
+          "text": "To add icons, text, or buttons inside an input, use the `InputGroup` component. See the [Input Group](/docs/components/input-group) component for more examples."
+        },
+        {
+          "name": "input-button-group",
+          "text": "To add buttons to an input, use the `ButtonGroup` component. See the [Button Group](/docs/components/button-group) component for more examples."
+        },
+        {
+          "name": "input-form",
+          "text": "A full form example with multiple inputs, a select, and a button."
+        },
+        {
+          "name": "input-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "input-group": {
+      "description": "Add addons, buttons, and helper content to inputs.",
+      "examples": [
+        {
+          "name": "input-group-demo",
+          "text": null
+        },
+        {
+          "name": "input-group-inline-start",
+          "text": "Use `align=\"inline-start\"` to position the addon at the start of the input. This is the default."
+        },
+        {
+          "name": "input-group-inline-end",
+          "text": "Use `align=\"inline-end\"` to position the addon at the end of the input."
+        },
+        {
+          "name": "input-group-block-start",
+          "text": "Use `align=\"block-start\"` to position the addon above the input."
+        },
+        {
+          "name": "input-group-block-end",
+          "text": "Use `align=\"block-end\"` to position the addon below the input."
+        },
+        {
+          "name": "input-group-icon",
+          "text": null
+        },
+        {
+          "name": "input-group-text",
+          "text": null
+        },
+        {
+          "name": "input-group-button",
+          "text": null
+        },
+        {
+          "name": "input-group-kbd",
+          "text": null
+        },
+        {
+          "name": "input-group-dropdown",
+          "text": null
+        },
+        {
+          "name": "input-group-spinner",
+          "text": null
+        },
+        {
+          "name": "input-group-textarea",
+          "text": null
+        },
+        {
+          "name": "input-group-custom",
+          "text": "Add the `data-slot=\"input-group-control\"` attribute to your custom input for automatic focus state handling.\n\nHere's an example of a custom resizable textarea from a third-party library."
+        },
+        {
+          "name": "input-group-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "input-otp": {
+      "description": "Accessible one-time password component with copy-paste functionality.",
+      "examples": [
+        {
+          "name": "input-otp-demo",
+          "text": null
+        },
+        {
+          "name": "input-otp-pattern",
+          "text": "Use the `pattern` prop to define a custom pattern for the OTP input."
+        },
+        {
+          "name": "input-otp-separator",
+          "text": "Use the `<InputOTPSeparator />` component to add a separator between input groups."
+        },
+        {
+          "name": "input-otp-disabled",
+          "text": "Use the `disabled` prop to disable the input."
+        },
+        {
+          "name": "input-otp-controlled",
+          "text": "Use the `value` and `onChange` props to control the input value."
+        },
+        {
+          "name": "input-otp-invalid",
+          "text": "Use `aria-invalid` on the slots to show an error state."
+        },
+        {
+          "name": "input-otp-four-digits",
+          "text": "A common pattern for PIN codes. This uses the `pattern={REGEXP_ONLY_DIGITS}` prop."
+        },
+        {
+          "name": "input-otp-alphanumeric",
+          "text": "Use `REGEXP_ONLY_DIGITS_AND_CHARS` to accept both letters and numbers."
+        },
+        {
+          "name": "input-otp-form",
+          "text": null
+        },
+        {
+          "name": "input-otp-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "item": {
+      "description": "A versatile component for displaying content with media, title, description, and actions.",
+      "examples": [
+        {
+          "name": "item-demo",
+          "text": null
+        },
+        {
+          "name": "item-variant",
+          "text": "Use the `variant` prop to change the visual style of the item."
+        },
+        {
+          "name": "item-size",
+          "text": "Use the `size` prop to change the size of the item. Available sizes are `default`, `sm`, and `xs`."
+        },
+        {
+          "name": "item-icon",
+          "text": "Use `ItemMedia` with `variant=\"icon\"` to display an icon."
+        },
+        {
+          "name": "item-avatar",
+          "text": "You can use `ItemMedia` with `variant=\"avatar\"` to display an avatar."
+        },
+        {
+          "name": "item-image",
+          "text": "Use `ItemMedia` with `variant=\"image\"` to display an image."
+        },
+        {
+          "name": "item-group",
+          "text": "Use `ItemGroup` to group related items together."
+        },
+        {
+          "name": "item-header",
+          "text": "Use `ItemHeader` to add a header above the item content."
+        },
+        {
+          "name": "item-link",
+          "text": "Use the `render` prop to render the item as a link. The hover and focus states will be applied to the anchor element."
+        },
+        {
+          "name": "item-dropdown",
+          "text": null
+        },
+        {
+          "name": "item-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "kbd": {
+      "description": "Used to display textual user input from keyboard.",
+      "examples": [
+        {
+          "name": "kbd-demo",
+          "text": null
+        },
+        {
+          "name": "kbd-group",
+          "text": "Use the `KbdGroup` component to group keyboard keys together."
+        },
+        {
+          "name": "kbd-button",
+          "text": "Use the `Kbd` component inside a `Button` component to display a keyboard key inside a button."
+        },
+        {
+          "name": "kbd-tooltip",
+          "text": "You can use the `Kbd` component inside a `Tooltip` component to display a tooltip with a keyboard key."
+        },
+        {
+          "name": "kbd-input-group",
+          "text": "You can use the `Kbd` component inside a `InputGroupAddon` component to display a keyboard key inside an input group."
+        },
+        {
+          "name": "kbd-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "label": {
+      "description": "Renders an accessible label associated with controls.",
+      "examples": [
+        {
+          "name": "label-demo",
+          "text": null
+        },
+        {
+          "name": "field-demo",
+          "text": "For form fields, use the [Field](/docs/components/base/field) component which includes built-in `FieldLabel`, `FieldDescription`, and `FieldError` components."
+        },
+        {
+          "name": "label-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "marker": {
+      "description": "Displays an inline status, system note, bordered row, or labeled separator in a conversation.",
+      "examples": [
+        {
+          "name": "marker-demo",
+          "text": null
+        },
+        {
+          "name": "marker-variants",
+          "text": "Use `variant` to switch between an inline marker, bordered row, and labeled separator."
+        },
+        {
+          "name": "marker-status",
+          "text": "Set `role=\"status\"` and include a [`Spinner`](/docs/components/spinner) for streaming or in-progress markers so updates are announced."
+        },
+        {
+          "name": "marker-shimmer",
+          "text": "Add the [`shimmer`](/docs/utils/shimmer) utility class to `MarkerContent` for an animated streaming-text effect. The utility ships with the `shadcn` package — see the shimmer docs for installation."
+        },
+        {
+          "name": "marker-separator",
+          "text": "Use the `separator` variant for labeled dividers, such as dates or section breaks, in a conversation. A [Checkpoint](/docs/ai-elements/base/checkpoint) is a separator with a button that restores the thread to that point."
+        },
+        {
+          "name": "marker-border",
+          "text": "Use the `border` variant for status rows that should keep the default marker alignment while separating the next row."
+        },
+        {
+          "name": "marker-icon",
+          "text": "Use `MarkerIcon` to render an icon alongside the content. Use `flex-col` to stack the icon above the content."
+        },
+        {
+          "name": "marker-link-button",
+          "text": "Turn a marker into a link or button with the `render` prop on `Marker`."
+        }
+      ]
+    },
+    "menubar": {
+      "description": "A visually persistent menu common in desktop applications that provides quick access to a consistent set of commands.",
+      "examples": [
+        {
+          "name": "menubar-demo",
+          "text": null
+        },
+        {
+          "name": "menubar-checkbox",
+          "text": "Use `MenubarCheckboxItem` for toggleable options."
+        },
+        {
+          "name": "menubar-radio",
+          "text": "Use `MenubarRadioGroup` and `MenubarRadioItem` for single-select options."
+        },
+        {
+          "name": "menubar-submenu",
+          "text": "Use `MenubarSub`, `MenubarSubTrigger`, and `MenubarSubContent` for nested menus."
+        },
+        {
+          "name": "menubar-icons",
+          "text": null
+        },
+        {
+          "name": "menubar-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "message": {
+      "description": "Displays a message in a conversation, with optional avatar, header, footer, and alignment.",
+      "examples": [
+        {
+          "name": "message-demo",
+          "text": null
+        },
+        {
+          "name": "message-avatar",
+          "text": "Use `MessageAvatar` to render an avatar next to the message. Set `align=\"end\"` on the message to align the avatar to the end of the message."
+        },
+        {
+          "name": "message-group",
+          "text": "Use `MessageGroup` to stack consecutive messages from the same sender. Render an empty `MessageAvatar` on the earlier messages to keep them aligned with the avatar on the last one."
+        },
+        {
+          "name": "message-header-footer",
+          "text": "Use `MessageHeader` for a sender name and `MessageFooter` for metadata such as a delivery or read status."
+        },
+        {
+          "name": "message-actions",
+          "text": "Place message-level actions in `MessageFooter`, such as copy, retry, or feedback buttons."
+        },
+        {
+          "name": "message-attachment",
+          "text": null
+        }
+      ]
+    },
+    "message-scroller": {
+      "description": "A chat scroll container that anchors turns, opens saved transcripts, follows streamed responses, loads history without jumping, and jumps to any message.",
+      "examples": [
+        {
+          "name": "message-scroller-demo",
+          "text": null
+        },
+        {
+          "name": "message-scroller-anchoring",
+          "text": "A turn is the part of the conversation that starts a new exchange. In a simple AI chat, that is usually the user's message and the assistant reply that follows.\n\nAn anchor is the row the viewport should treat as the start of that turn. Mark that row with `scrollAnchor`. When a new anchor is appended, the viewport moves it near the top and keeps a peek of the previous item above it, so the new turn does not feel detached from its context.\n\nScroll anchors are not tied to message role. You can turn any row into an anchor: a user message, a system marker, a handoff event, or anything else that starts a meaningful turn. `MessageScroller` only needs to know which row should anchor the viewport.\n\nIn the following example, the user's message is anchored. When you send a new message, the viewport anchors it near the top and appends the assistant reply below it. Toggle the anchor to the assistant's message to see the difference."
+        },
+        {
+          "name": "message-scroller-group-chat",
+          "text": "In a group chat, the turn boundary is more specific than \"the user message\". It is often the message that asks the model to respond, or a marker like \"Marcus joined the chat\". Typing indicators and history controls usually should not anchor.\n\nBecause anchoring is role-independent, you can anchor a marker just as easily as a message."
+        },
+        {
+          "name": "message-scroller-previous-context",
+          "text": "When a new turn starts, it should still feel like part of the same continuous thread. `scrollPreviousItemPeek` keeps a slice of the previous item visible above the anchor, so the reader keeps their context instead of feeling like the conversation restarted on a blank page.\n\nAdjust the peek amount in the example below to see how it affects the conversation."
+        },
+        {
+          "name": "message-scroller-streaming",
+          "text": "When the reader is at the live edge, either because they stayed there or returned there, `autoScroll` keeps streamed replies in view as they grow. Scrolling away from the live edge releases the view, whether by wheel, touch, keyboard scroll keys, or dragging the scrollbar. An explicit message jump releases it too. New chunks can then arrive without moving the reader.\n\n`autoScroll` composes with turn anchoring. When a new turn anchors near the top, the view stays put while the reply streams into the room below it. Once the reply fills the viewport, the reader is back at the live edge and follow-output takes over from the anchor."
+        },
+        {
+          "name": "message-scroller-opening-position",
+          "text": "It can seem reasonable to reopen a saved thread at the absolute end of the transcript, but that often drops the reader into the conversation without enough context. A better default is `\"last-anchor\"`: show the last meaningful turn, like the user's latest message, with the reply below it.\n\nThat gives the reader an immediate place in the thread. They can see what they asked, where the answer starts, and continue from there without reconstructing the conversation from the bottom edge."
+        },
+        {
+          "name": "message-scroller-load-history",
+          "text": "Loading earlier messages should not move the conversation the reader is already looking at. When older rows are prepended above the current transcript, `MessageScrollerViewport` preserves the visible row so the reader stays in the same place while history loads above them.\n\nThis is enabled by default through `preserveScrollOnPrepend`."
+        },
+        {
+          "name": "message-scroller-animation",
+          "text": "`MessageScrollerItem` can be animated directly. Create a motion version of the item, keep `messageId` and `scrollAnchor` on it, and use transform and opacity for the entrance.\n\nA common chat pattern is to animate the user's message when it is sent, then let the assistant reply stream into a regular row below it. Start the user row below its final position so it feels like it rises from the live edge of the viewport."
+        },
+        {
+          "name": "message-scroller-commands",
+          "text": "Search results, permalinks, outline items, and toolbar buttons often need to drive the transcript from outside the message list. Use `useMessageScroller` for those controls. Because the hooks read from `MessageScrollerProvider`, they work in any component inside the provider, including controls rendered outside the `MessageScroller` frame."
+        },
+        {
+          "name": "message-scroller-visibility",
+          "text": "Use `useMessageScrollerVisibility` to track the reader's position in the conversation. A common example is a table-of-contents or a jump menu that highlights the current anchored turn."
+        },
+        {
+          "name": "message-scroller-scrollable",
+          "text": "Use `useMessageScrollerScrollable` when you need scroll state in JavaScript, such as a status indicator or a custom \"jump to latest\" control. It reports which edges the viewport can still scroll toward; \"at the start/end\" is the negation (`!start` / `!end`), and \"scrollable at all\" is `start || end`. For styling the scroller itself, prefer the `data-scrollable` attribute."
+        }
+      ]
+    },
+    "native-select": {
+      "description": "A styled native HTML select element with consistent design system integration.",
+      "examples": [
+        {
+          "name": "native-select-demo",
+          "text": null
+        },
+        {
+          "name": "native-select-groups",
+          "text": "Use `NativeSelectOptGroup` to organize options into categories."
+        },
+        {
+          "name": "native-select-disabled",
+          "text": "Add the `disabled` prop to the `NativeSelect` component to disable the select."
+        },
+        {
+          "name": "native-select-invalid",
+          "text": "Use `aria-invalid` to show validation errors and the `data-invalid` attribute to the `Field` component for styling."
+        },
+        {
+          "name": "native-select-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "navigation-menu": {
+      "description": "A collection of links for navigating websites.",
+      "examples": [
+        {
+          "name": "navigation-menu-demo",
+          "text": null
+        },
+        {
+          "name": "navigation-menu-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "pagination": {
+      "description": "Pagination with page navigation, next and previous links.",
+      "examples": [
+        {
+          "name": "pagination-demo",
+          "text": null
+        },
+        {
+          "name": "pagination-simple",
+          "text": "A simple pagination with only page numbers."
+        },
+        {
+          "name": "pagination-icons-only",
+          "text": "Use just the previous and next buttons without page numbers. This is useful for data tables with a rows per page selector."
+        },
+        {
+          "name": "pagination-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "popover": {
+      "description": "Displays rich content in a portal, triggered by a button.",
+      "examples": [
+        {
+          "name": "popover-demo",
+          "text": null
+        },
+        {
+          "name": "popover-basic",
+          "text": "A simple popover with a header, title, and description."
+        },
+        {
+          "name": "popover-alignments",
+          "text": "Use the `align` prop on `PopoverContent` to control the horizontal alignment."
+        },
+        {
+          "name": "popover-form",
+          "text": "A popover with form fields inside."
+        },
+        {
+          "name": "popover-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "progress": {
+      "description": "Displays an indicator showing the completion progress of a task, typically displayed as a progress bar.",
+      "examples": [
+        {
+          "name": "progress-demo",
+          "text": null
+        },
+        {
+          "name": "progress-label",
+          "text": "Use `ProgressLabel` and `ProgressValue` to add a label and value display."
+        },
+        {
+          "name": "progress-controlled",
+          "text": "A progress bar that can be controlled by a slider."
+        },
+        {
+          "name": "progress-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "questionnaire": {
+      "description": "A multi-step questionnaire with single-choice, multiple-choice, freeform, and skippable questions.",
+      "examples": [
+        {
+          "name": "questionnaire-demo",
+          "text": null
+        },
+        {
+          "name": "questionnaire-multiple",
+          "text": "Use `multiple` for an item that accepts more than one fixed answer."
+        },
+        {
+          "name": "questionnaire-freeform",
+          "text": "Compose `QuestionnaireInput` with fixed choices when the user can provide another answer."
+        },
+        {
+          "name": "questionnaire-skip",
+          "text": "Add `QuestionnaireSkip` when an optional item may be intentionally left unanswered."
+        },
+        {
+          "name": "questionnaire-shortcuts",
+          "text": "Assign a letter or number key to each answer with `shortcuts`."
+        },
+        {
+          "name": "questionnaire-validation",
+          "text": "Combine controlled navigation with an external schema such as Zod to return to an invalid item and present its error."
+        },
+        {
+          "name": "questionnaire-controlled",
+          "text": "Control the active item from host state, such as returning to an invalid step."
+        },
+        {
+          "name": "questionnaire-resume",
+          "text": "Restore a saved active item and default answers, then reset changes back to that saved state."
+        },
+        {
+          "name": "questionnaire-conditional",
+          "text": "Disable items that do not apply to the user's earlier answers."
+        },
+        {
+          "name": "questionnaire-navigation-state",
+          "text": "Read item status to opt into disabled navigation and custom action styling."
+        },
+        {
+          "name": "questionnaire-progress",
+          "text": "Use the Progress render state to build a custom progress indicator."
+        },
+        {
+          "name": "questionnaire-animated",
+          "text": "Animate the active item while keeping progress and navigation stationary."
+        },
+        {
+          "name": "questionnaire-card",
+          "text": "Compose Questionnaire with Card slots while keeping the question title and description semantic."
+        },
+        {
+          "name": "questionnaire-dialog",
+          "text": "Compose Questionnaire inside a Dialog while keeping cancellation and dismissal host-owned."
+        }
+      ]
+    },
+    "radio-group": {
+      "description": "A set of checkable buttons—known as radio buttons—where no more than one of the buttons can be checked at a time.",
+      "examples": [
+        {
+          "name": "radio-group-demo",
+          "text": null
+        },
+        {
+          "name": "radio-group-description",
+          "text": "Radio group items with a description using the `Field` component."
+        },
+        {
+          "name": "radio-group-choice-card",
+          "text": "Use `FieldLabel` to wrap the entire `Field` for a clickable card-style selection."
+        },
+        {
+          "name": "radio-group-fieldset",
+          "text": "Use `FieldSet` and `FieldLegend` to group radio items with a label and description."
+        },
+        {
+          "name": "radio-group-disabled",
+          "text": "Use the `disabled` prop on `RadioGroup` to disable all items."
+        },
+        {
+          "name": "radio-group-invalid",
+          "text": "Use `aria-invalid` on `RadioGroupItem` and `data-invalid` on `Field` to show validation errors."
+        },
+        {
+          "name": "radio-group-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "resizable": {
+      "description": "Accessible resizable panel groups and layouts with keyboard support.",
+      "examples": [
+        {
+          "name": "resizable-demo",
+          "text": null
+        },
+        {
+          "name": "resizable-vertical",
+          "text": "Use `orientation=\"vertical\"` for vertical resizing."
+        },
+        {
+          "name": "resizable-handle",
+          "text": "Use the `withHandle` prop on `ResizableHandle` to show a visible handle."
+        },
+        {
+          "name": "resizable-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "scroll-area": {
+      "description": "Augments native scroll functionality for custom, cross-browser styling.",
+      "examples": [
+        {
+          "name": "scroll-area-demo",
+          "text": null
+        },
+        {
+          "name": "scroll-area-horizontal-demo",
+          "text": "Use `ScrollBar` with `orientation=\"horizontal\"` for horizontal scrolling."
+        },
+        {
+          "name": "scroll-area-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "select": {
+      "description": "Displays a list of options for the user to pick from—triggered by a button.",
+      "examples": [
+        {
+          "name": "select-demo",
+          "text": null
+        },
+        {
+          "name": "select-align-item",
+          "text": "Use `alignItemWithTrigger` on `SelectContent` to control whether the selected item aligns with the trigger. When `true` (default), the popup positions so the selected item appears over the trigger. When `false`, the popup aligns to the trigger edge."
+        },
+        {
+          "name": "select-groups",
+          "text": "Use `SelectGroup`, `SelectLabel`, and `SelectSeparator` to organize items."
+        },
+        {
+          "name": "select-scrollable",
+          "text": "A select with many items that scrolls."
+        },
+        {
+          "name": "select-disabled",
+          "text": null
+        },
+        {
+          "name": "select-invalid",
+          "text": "Add the `data-invalid` attribute to the `Field` component and the `aria-invalid` attribute to the `SelectTrigger` component to show an error state."
+        },
+        {
+          "name": "select-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "separator": {
+      "description": "Visually or semantically separates content.",
+      "examples": [
+        {
+          "name": "separator-demo",
+          "text": null
+        },
+        {
+          "name": "separator-vertical",
+          "text": "Use `orientation=\"vertical\"` for a vertical separator."
+        },
+        {
+          "name": "separator-menu",
+          "text": "Vertical separators between menu items with descriptions."
+        },
+        {
+          "name": "separator-list",
+          "text": "Horizontal separators between list items."
+        },
+        {
+          "name": "separator-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "sheet": {
+      "description": "Extends the Dialog component to display content that complements the main content of the screen.",
+      "examples": [
+        {
+          "name": "sheet-demo",
+          "text": null
+        },
+        {
+          "name": "sheet-side",
+          "text": "Use the `side` prop on `SheetContent` to set the edge of the screen where the sheet appears. Values are `top`, `right`, `bottom`, or `left`."
+        },
+        {
+          "name": "sheet-no-close-button",
+          "text": "Use `showCloseButton={false}` on `SheetContent` to hide the close button."
+        },
+        {
+          "name": "sheet-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "sidebar": {
+      "description": "A composable, themeable and customizable sidebar component.",
+      "examples": [
+        {
+          "name": "sidebar-demo",
+          "text": "A sidebar that collapses to icons."
+        }
+      ]
+    },
+    "skeleton": {
+      "description": "Use to show a placeholder while content is loading.",
+      "examples": [
+        {
+          "name": "skeleton-demo",
+          "text": null
+        },
+        {
+          "name": "skeleton-avatar",
+          "text": null
+        },
+        {
+          "name": "skeleton-card",
+          "text": null
+        },
+        {
+          "name": "skeleton-text",
+          "text": null
+        },
+        {
+          "name": "skeleton-form",
+          "text": null
+        },
+        {
+          "name": "skeleton-table",
+          "text": null
+        },
+        {
+          "name": "skeleton-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "slider": {
+      "description": "An input where the user selects a value from within a given range.",
+      "examples": [
+        {
+          "name": "slider-demo",
+          "text": null
+        },
+        {
+          "name": "slider-range",
+          "text": "Use an array with two values for a range slider."
+        },
+        {
+          "name": "slider-multiple",
+          "text": "Use an array with multiple values for multiple thumbs."
+        },
+        {
+          "name": "slider-vertical",
+          "text": "Use `orientation=\"vertical\"` for a vertical slider."
+        },
+        {
+          "name": "slider-controlled",
+          "text": null
+        },
+        {
+          "name": "slider-disabled",
+          "text": "Use the `disabled` prop to disable the slider."
+        },
+        {
+          "name": "slider-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "spinner": {
+      "description": "An indicator that can be used to show a loading state.",
+      "examples": [
+        {
+          "name": "spinner-demo",
+          "text": null
+        },
+        {
+          "name": "spinner-custom",
+          "text": "You can replace the default spinner icon with any other icon by editing the `Spinner` component."
+        },
+        {
+          "name": "spinner-size",
+          "text": "Use the `size-*` utility class to change the size of the spinner."
+        },
+        {
+          "name": "spinner-button",
+          "text": "Add a spinner to a button to indicate a loading state. Place the `<Spinner />` before the label with `data-icon=\"inline-start\"` for a start position, or after the label with `data-icon=\"inline-end\"` for an end position."
+        },
+        {
+          "name": "spinner-badge",
+          "text": "Add a spinner to a badge to indicate a loading state. Place the `<Spinner />` before the label with `data-icon=\"inline-start\"` for a start position, or after the label with `data-icon=\"inline-end\"` for an end position."
+        },
+        {
+          "name": "spinner-input-group",
+          "text": null
+        },
+        {
+          "name": "spinner-empty",
+          "text": null
+        },
+        {
+          "name": "spinner-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "switch": {
+      "description": "A control that allows the user to toggle between checked and not checked.",
+      "examples": [
+        {
+          "name": "switch-demo",
+          "text": null
+        },
+        {
+          "name": "switch-description",
+          "text": null
+        },
+        {
+          "name": "switch-choice-card",
+          "text": "Card-style selection where `FieldLabel` wraps the entire `Field` for a clickable card pattern."
+        },
+        {
+          "name": "switch-disabled",
+          "text": "Add the `disabled` prop to the `Switch` component to disable the switch. Add the `data-disabled` prop to the `Field` component for styling."
+        },
+        {
+          "name": "switch-invalid",
+          "text": "Add the `aria-invalid` prop to the `Switch` component to indicate an invalid state. Add the `data-invalid` prop to the `Field` component for styling."
+        },
+        {
+          "name": "switch-sizes",
+          "text": "Use the `size` prop to change the size of the switch."
+        },
+        {
+          "name": "switch-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "table": {
+      "description": "A responsive table component.",
+      "examples": [
+        {
+          "name": "table-demo",
+          "text": null
+        },
+        {
+          "name": "table-footer",
+          "text": "Use the `<TableFooter />` component to add a footer to the table."
+        },
+        {
+          "name": "table-actions",
+          "text": "A table showing actions for each row using a `<DropdownMenu />` component."
+        },
+        {
+          "name": "table-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "tabs": {
+      "description": "A set of layered sections of content—known as tab panels—that are displayed one at a time.",
+      "examples": [
+        {
+          "name": "tabs-demo",
+          "text": null
+        },
+        {
+          "name": "tabs-line",
+          "text": "Use the `variant=\"line\"` prop on `TabsList` for a line style."
+        },
+        {
+          "name": "tabs-vertical",
+          "text": "Use `orientation=\"vertical\"` for vertical tabs."
+        },
+        {
+          "name": "tabs-disabled",
+          "text": null
+        },
+        {
+          "name": "tabs-icons",
+          "text": null
+        },
+        {
+          "name": "tabs-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "textarea": {
+      "description": "Displays a form textarea or a component that looks like a textarea.",
+      "examples": [
+        {
+          "name": "textarea-demo",
+          "text": null
+        },
+        {
+          "name": "textarea-field",
+          "text": "Use `Field`, `FieldLabel`, and `FieldDescription` to create a textarea with a label and description."
+        },
+        {
+          "name": "textarea-disabled",
+          "text": "Use the `disabled` prop to disable the textarea. To style the disabled state, add the `data-disabled` attribute to the `Field` component."
+        },
+        {
+          "name": "textarea-invalid",
+          "text": "Use the `aria-invalid` prop to mark the textarea as invalid. To style the invalid state, add the `data-invalid` attribute to the `Field` component."
+        },
+        {
+          "name": "textarea-button",
+          "text": "Pair with `Button` to create a textarea with a submit button."
+        },
+        {
+          "name": "textarea-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "toast": {
+      "description": "A succinct message that is displayed temporarily.",
+      "examples": [
+        {
+          "name": "toast-demo",
+          "text": null
+        },
+        {
+          "name": "toast-types",
+          "text": "Set the `type` option to render a status icon. The built-in renderer recognizes `success`, `info`, `warning`, `error`, and `loading`."
+        },
+        {
+          "name": "toast-promise",
+          "text": "Use `toast.promise` to update one toast as an asynchronous task moves through loading, success, and error states."
+        }
+      ]
+    },
+    "toggle": {
+      "description": "A two-state button that can be either on or off.",
+      "examples": [
+        {
+          "name": "toggle-demo",
+          "text": null
+        },
+        {
+          "name": "toggle-outline",
+          "text": "Use `variant=\"outline\"` for an outline style."
+        },
+        {
+          "name": "toggle-text",
+          "text": null
+        },
+        {
+          "name": "toggle-sizes",
+          "text": "Use the `size` prop to change the size of the toggle."
+        },
+        {
+          "name": "toggle-disabled",
+          "text": null
+        },
+        {
+          "name": "toggle-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "toggle-group": {
+      "description": "A set of two-state buttons that can be toggled on or off.",
+      "examples": [
+        {
+          "name": "toggle-group-demo",
+          "text": null
+        },
+        {
+          "name": "toggle-group-outline",
+          "text": "Use `variant=\"outline\"` for an outline style."
+        },
+        {
+          "name": "toggle-group-sizes",
+          "text": "Use the `size` prop to change the size of the toggle group."
+        },
+        {
+          "name": "toggle-group-spacing",
+          "text": "Use `spacing` to add spacing between toggle group items."
+        },
+        {
+          "name": "toggle-group-vertical",
+          "text": "Use `orientation=\"vertical\"` for vertical toggle groups."
+        },
+        {
+          "name": "toggle-group-disabled",
+          "text": null
+        },
+        {
+          "name": "toggle-group-font-weight-selector",
+          "text": "A custom toggle group example."
+        },
+        {
+          "name": "toggle-group-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "tooltip": {
+      "description": "A popup that displays information related to an element when the element receives keyboard focus or the mouse hovers over it.",
+      "examples": [
+        {
+          "name": "tooltip-demo",
+          "text": null
+        },
+        {
+          "name": "tooltip-sides",
+          "text": "Use the `side` prop to change the position of the tooltip."
+        },
+        {
+          "name": "tooltip-keyboard",
+          "text": null
+        },
+        {
+          "name": "tooltip-disabled",
+          "text": "Show a tooltip on a disabled button by wrapping it with a span."
+        },
+        {
+          "name": "tooltip-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    },
+    "trace": {
+      "description": "The building block for reasoning, tool calls, sources and more.",
+      "examples": [
+        {
+          "name": "trace-demo",
+          "text": null
+        },
+        {
+          "name": "trace-static",
+          "text": "Use a `TraceLine` on its own for a step with no detail to show. It reads as plain text."
+        },
+        {
+          "name": "trace-status",
+          "text": "Set `status` on `TraceLine` when a step is running, has failed or hasn't started yet."
+        },
+        {
+          "name": "trace-description",
+          "text": "Put secondary text such as a diff stat, a duration or a count in a `TraceDescription` after the `TraceTitle`. It does not truncate."
+        },
+        {
+          "name": "trace-collapsible",
+          "text": "Wrap the line in a `TraceCollapsible` to show more detail when it expands. Put the `TraceLine` inside `TraceCollapsibleTrigger` and the detail in `TraceCollapsibleContent`."
+        },
+        {
+          "name": "trace-open",
+          "text": "Rows start closed. Use `defaultOpen` on `TraceCollapsible` to start open, or `open` with `onOpenChange` to control a row."
+        },
+        {
+          "name": "trace-link",
+          "text": "Wrap the `TraceLine` in an anchor. For a new tab, use an arrow-up-right icon and sr-only \"(opens in a new tab)\"."
+        },
+        {
+          "name": "trace-dialog",
+          "text": "Wrap the `TraceLine` in the dialog's trigger. The dialog owns its open state, Escape and focus return."
+        },
+        {
+          "name": "trace-sheet",
+          "text": "The same shape as the dialog. Drawer and Popover work the same way."
+        },
+        {
+          "name": "trace-group",
+          "text": "Put rows that sit next to each other in a `Trace`. It also styles any trigger or link that wraps a `TraceLine`."
+        },
+        {
+          "name": "trace-sources",
+          "text": "A collapsible row whose detail is a `Trace` of link rows."
+        },
+        {
+          "name": "trace-steps",
+          "text": "A chain of thought is a collapsible row with step rows inside. Set the parent's status and title from its children."
+        },
+        {
+          "name": "trace-commit",
+          "text": "A commit is a collapsible row with a line for each changed file. Say what changed in the title, Added, Edited or Deleted, and put the line counts in the description. Each file opens its diff in a [Sheet](#sheet)."
+        },
+        {
+          "name": "trace-turn",
+          "text": "Three levels: the turn, a summary, and the rows. Text between steps sits between two `Trace` lists."
+        },
+        {
+          "name": "trace-thinking",
+          "text": "Render a `reasoning` part from the AI SDK. The row is a `TraceLine` until the first text arrives. See [Open State](#open-state)."
+        },
+        {
+          "name": "trace-tool-calls",
+          "text": "Render tool parts from the AI SDK. Map the tool part as in [Tool](/docs/ai-elements/base/tool#states)."
+        }
+      ]
+    },
+    "typography": {
+      "description": "Styles for headings, paragraphs, lists, etc.",
+      "examples": [
+        {
+          "name": "typography-demo",
+          "text": "We do not ship any typography styles by default. This page is an example of how you can use utility classes to style your text."
+        },
+        {
+          "name": "typography-h1",
+          "text": null
+        },
+        {
+          "name": "typography-h2",
+          "text": null
+        },
+        {
+          "name": "typography-h3",
+          "text": null
+        },
+        {
+          "name": "typography-h4",
+          "text": null
+        },
+        {
+          "name": "typography-p",
+          "text": null
+        },
+        {
+          "name": "typography-blockquote",
+          "text": null
+        },
+        {
+          "name": "typography-table",
+          "text": null
+        },
+        {
+          "name": "typography-list",
+          "text": null
+        },
+        {
+          "name": "typography-inline-code",
+          "text": null
+        },
+        {
+          "name": "typography-lead",
+          "text": null
+        },
+        {
+          "name": "typography-large",
+          "text": null
+        },
+        {
+          "name": "typography-small",
+          "text": null
+        },
+        {
+          "name": "typography-muted",
+          "text": null
+        },
+        {
+          "name": "typography-rtl",
+          "text": "To enable RTL support in shadcn/ui, see the [RTL configuration guide](/docs/rtl)."
+        }
+      ]
+    }
+  },
+  "digest": "43506a53f989ec62a21b8de5062b399ebfa283b33fc3077d3c35a331c062dba3"
+}

@@ -14,8 +14,29 @@ Choose a component in the sidebar with a click, or move with the arrow
 keys, Home or End and press Enter. The URL keeps the component, theme
 and viewport. The three previews share a scroll position. Narrow mode
 sets each pane to 320 CSS pixels. The column titles stay above the panes.
-The icon beside **shadcn/ui** opens that component's documentation in a
-new tab. Button has a second one for Button Group.
+Icons sit at the right edge of their title. The one in the **shadcn/ui**
+column title opens that component's documentation in a new tab. Button has
+a second one for Button Group.
+
+### Explanations
+
+Each component shows its upstream description under its title, and each
+example row the text that introduces that example upstream. A row without
+one shows nothing. A text that does not fit its row is cut, and **More**
+opens the whole of it beside the row.
+
+The texts come from the shadcn/ui documentation at the pinned revision,
+[apps/v4/content/docs/components/base](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base),
+under its [MIT license](viewer-reference/LICENSE.md). The command that
+records the example names also writes them to
+[viewer-texts.json](viewer-texts.json) and the coverage count to
+[VIEWER-TEXTS.md](VIEWER-TEXTS.md), so builds stay offline. It needs no
+hand-written entry for a new example.
+
+```sh
+node examples/shadcn-parity/generate-viewer-examples.mjs          # refresh
+node examples/shadcn-parity/generate-viewer-examples.mjs --check  # compare
+```
 
 After a rebuild, reload the page as usual. `build.sh` ends by giving the
 build a new address (`dist/b/<stamp>`, a link to this directory), and the
@@ -55,15 +76,16 @@ for native links, dropdowns and separators. Other entries still have
 a single preview or a gap. The attachment preview uses the browser's
 accessible dialog host for the canvas trigger.
 
-Run `node examples/shadcn-parity/generate-viewer-examples.mjs --check`
-against the pinned source. A page needs the shared row descriptor,
+CI compares the inventory and the texts with the pinned source. A page needs the shared row descriptor,
 a real Rust function per example, and the matching vendored reference.
 `viewer.test.mjs` checks the reference names and their order. A source
 match establishes example coverage only. Browser tests separately check
 behavior, including keyboard handling and RTL.
 
 The [layout check](verify-viewer-layout.mjs) covers the header, borders,
-lines, icon buttons and reloading after a rebuild.
+lines, icon buttons and their placement, and reloading after a rebuild. The
+[text check](verify-viewer-texts.mjs) covers the descriptions, the row texts
+and the panel.
 
 The [interaction runner](verify-documented.mjs) starts a separate Chrome session
 for each component test. Static comparison checks live in [verify-viewer.mjs](verify-viewer.mjs).
@@ -76,8 +98,8 @@ new-york-v4 capture fixture and measurements.
 
 ### Inspect the examples
 
-Choose the `<>` icon beside an example row, or beside the component's
-title for what its rows share. The dialog shows the exact Rust call and the local reference used
+Choose the `<>` icon at the right of an example row's title, or of the
+component's title for what its rows share. The dialog shows the exact Rust call and the local reference used
 by the browser, with repository paths, line ranges and a copy action.
 Expand the source sections to inspect shared helpers, size metrics,
 DOM styles, WebGPU rendering, layout and theme. A missing reference has no
@@ -103,6 +125,7 @@ Run the catalogue check and Chrome verification after building.
 node --test examples/shadcn-parity/viewer.test.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-layout.mjs
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-texts.mjs
 # Requires a WebGPU adapter
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
 cargo test --locked -p shadcn-parity --features webgpu-canvas --lib viewer_

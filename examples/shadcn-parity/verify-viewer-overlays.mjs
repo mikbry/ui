@@ -143,7 +143,7 @@ async function samePair(cdp, rect, take) {
 async function verifyClosed(cdp, id, rows, gpuPixels) {
   const found = await evaluate(cdp, `[...document.querySelectorAll('.row-headings h4[data-example]')].map(title => {
     const codes = [...document.querySelectorAll('.row-headings .show-source[data-source="${id}/' + title.dataset.example + '"]')];
-    return { id: title.dataset.example, box: title.getBoundingClientRect().toJSON(), codes: codes.map(c => c.getBoundingClientRect().toJSON()) };
+    return { id: title.dataset.example, box: title.closest('.row-heading').getBoundingClientRect().toJSON(), codes: codes.map(c => c.getBoundingClientRect().toJSON()) };
   })`);
   check(found.length === rows.length, `titles: ${id}: ${found.length} titles for ${rows.length} rows`);
   const rects = await frameRects(cdp);
