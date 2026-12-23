@@ -1260,14 +1260,15 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: examples/web-showcase/package-lock.json
-      - name: Install examples/web-showcase dependencies (locked Tailwind 4 CLI)
-        run: npm ci --prefix examples/web-showcase
+          cache-dependency-path: |
+            examples/web-showcase/package-lock.json
+            examples/shadcn-parity/reference/package-lock.json
+            examples/shadcn-parity/viewer-reference/package-lock.json
       # Pure-logic unit tests for compare-lib.mjs's normalize/diff/partition
       # functions — no browser needed, so run before the slow wasm build +
       # Chrome steps below to fail fast on a logic regression.
       - name: Run compare-lib.mjs unit tests
-        run: node --test examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs
+        run: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs
       # webgpu-smoke.mjs needs a real WebGPU adapter, and Chrome's ANGLE
       # Vulkan backend needs a system Vulkan loader + ICD to reach even its
       # own bundled SwiftShader software implementation through — a bare
@@ -1316,11 +1317,8 @@ jobs:
       # capture.mjs/compare-computed-styles.mjs already pass their own
       # `--disable-gpu` and don't need any of this.
       - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
-        # The Radix Checkbox and Base UI Button have separate pinned runtimes.
-        run: |
-          npm ci --prefix examples/shadcn-parity/reference
-          npm ci --prefix examples/shadcn-parity/viewer-reference
-          examples/shadcn-parity/build.sh
+        # Exercise the same first-build dependency installation as a fresh checkout.
+        run: examples/shadcn-parity/build.sh
       - name: Verify the component sidebar and Base UI Button viewer
         env:
           # This check dispatches mouse hover. Headless Linux can report no
