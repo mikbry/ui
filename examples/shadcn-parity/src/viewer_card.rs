@@ -83,7 +83,7 @@ fn login(copy: &Copy, email: &str, password: &str) -> Card {
                 .child(
                     View::new()
                         .class("flex flex-col gap-2")
-                        .child(Label::new(copy.email).for_id(email))
+                        .child(Label::new(copy.email).for_id(email).class("leading-none"))
                         .child(
                             TextField::new("")
                                 .kind(TextFieldKind::Email)
@@ -99,7 +99,11 @@ fn login(copy: &Copy, email: &str, password: &str) -> Card {
                         .child(
                             View::new()
                                 .class("flex items-center justify-between gap-2")
-                                .child(Label::new(copy.password).for_id(password))
+                                .child(
+                                    Label::new(copy.password)
+                                        .for_id(password)
+                                        .class("leading-none"),
+                                )
                                 .child(
                                     Button::new(copy.forgot_password)
                                         .variant(ButtonVariant::Link)
@@ -192,7 +196,7 @@ fn edge_to_edge() -> Card {
     .into_iter()
     .fold(
         ScrollArea::new().class("w-full h-48 flex flex-col gap-4 px-4 py-4 border-t bg-muted"),
-        |body, paragraph| body.child(Text::new(paragraph).class("text-sm")),
+        |body, paragraph| body.child(Text::new(paragraph).class("text-sm leading-relaxed")),
     );
 
     Card::new()

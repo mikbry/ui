@@ -253,11 +253,11 @@ impl Bubble {
     ) -> Result<(), ClassParseError> {
         let slot = Slot::BubbleContent(self.variant);
         let classes = if self.variant == BubbleVariant::Ghost {
-            "text-sm"
+            "text-sm leading-relaxed"
         } else if self.rhea {
-            "text-sm px-3 py-2 bubble-rhea-content"
+            "text-sm leading-relaxed px-3 py-2 bubble-rhea-content"
         } else {
-            "text-sm px-3 py-2"
+            "text-sm leading-relaxed px-3 py-2"
         };
         if let Some(button) = self.button.take() {
             let class = format!("{} {classes} bubble-content-button", button.class_name());
@@ -487,9 +487,9 @@ impl Attachment {
                 Slot::AttachmentTitle,
                 std::mem::take(&mut self.title),
                 if self.size == AttachmentSize::Default {
-                    "font-medium text-sm"
+                    "font-medium text-sm leading-tight"
                 } else {
-                    "font-medium text-xs"
+                    "font-medium text-xs leading-tight"
                 },
             );
             if let Some(description) = self.description.take() {

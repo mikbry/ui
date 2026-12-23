@@ -1235,7 +1235,7 @@ fn measure_node_text(
     width: Option<f32>,
 ) -> crate::Measured {
     match tree.rich_text(id) {
-        Some(rich) => measure.measure_rich_text(rich, text.variant, style, width),
+        Some(rich) => measure.measure_rich_text_leaf(tree, id, rich, text.variant, style, width),
         None => measure.measure_text_leaf(tree, id, text, style, width),
     }
 }

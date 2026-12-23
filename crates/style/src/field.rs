@@ -22,6 +22,8 @@ impl FieldWidth {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldRecipe {
+    /// The line of a label, as opposed to a card or slider title.
+    pub label_leading: &'static str,
     pub form: &'static str,
     pub field: &'static str,
     pub field_vertical: &'static str,
@@ -68,6 +70,7 @@ impl FieldRecipe {
 
 pub fn field() -> FieldRecipe {
     FieldRecipe {
+        label_leading: "leading-snug",
         form: "flex flex-col",
         field: "flex gap-2",
         field_vertical: "flex flex-col gap-2",
@@ -80,8 +83,8 @@ pub fn field() -> FieldRecipe {
         responsive_label_grow: 2,
         label_row: "flex items-center gap-1",
         label_with_badge: "flex items-center justify-between gap-2",
-        required_indicator: "text-sm font-medium text-destructive",
-        description: "text-sm text-muted-foreground",
+        required_indicator: "text-sm leading-snug font-medium text-destructive",
+        description: "text-sm leading-normal text-muted-foreground",
         description_with_link: "flex flex-wrap items-center gap-1",
         title: "text-sm font-medium",
         legend: "text-base font-medium",

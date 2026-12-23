@@ -538,7 +538,7 @@ fn expand_text_primitive(
     };
 
     let line_height = text.style.line_height_px.max(1.0);
-    let max_lines = ((text.rect.size.height / line_height).floor() as usize).max(1);
+    let max_lines = crate::tessellation::line_budget(text.rect.size.height, line_height);
 
     let spec = LayoutSpec {
         font_id,

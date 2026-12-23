@@ -211,7 +211,7 @@ fn rtl() -> View {
         };
         View::new()
             .class("flex flex-col w-full max-w-80 gap-2")
-            .child(Text::new(label).class("text-sm font-medium"))
+            .child(Text::new(label).class("text-sm leading-snug font-medium"))
             .child(
                 combo(label, &categories)
                     .class("w-full max-w-80")
