@@ -67,6 +67,8 @@ fn main() -> Result<(), MikuiError> {
 }
 ```
 
+From a checkout, run it in a terminal with `cargo run -p mikui --no-default-features --features console --example hello`.
+
 ### C++
 
 ```cpp
