@@ -70,10 +70,17 @@ still move while it is implemented.
   applies at once: the same handler reads the new value.
 - **After the owner is gone,** the slot is freed and its generation moves on. A
   handle kept elsewhere then gets an error that says so. It never reaches a
-  value that was put in the slot later.
-- **Two uses are errors with a clear message:** changing any state while a view
-  runs, and using a state inside its own `update`. Updating another state there
-  is allowed.
+  value that was put in the slot later. A view that outlives a state it read is
+  marked when the state is freed: it runs again and meets the error, instead of
+  showing the old value.
+- **How an error arrives (proposed).** `get`, `read`, `set` and `update` return
+  plain values, so an error ends the component, task or handler it happens in
+  (see "Panics"). `try_get`, `try_read`, `try_set` and `try_update` return it,
+  for a handle that may outlive its owner.
+- **Three uses are errors with a clear message:** changing any state while a view
+  runs; using a state inside its own `update`; and changing a state inside its
+  own `read`. Reading it again inside its own `read` is allowed, and so is any
+  use of another state inside `read` or `update`, outside a view run.
 - **A state never leaves the interface thread.** `State<T>` is not `Send`, so
   moving it to a thread does not compile, and `T` needs neither `Send` nor
   `Sync`.
@@ -90,8 +97,8 @@ fn counter(cx: Cx) -> impl Component { … }
 
 - **When it runs again.** Reading a state during a run records that this view,
   or this keyed component, depends on it. A change marks them, and they run
-  again at most once per frame, however many changes there were. Other windows
-  do not run.
+  again at most once per frame, however many changes there were. Windows
+  that did not read the state do not run.
 - **A state is marked as changed when it is written.** Its value is never
   compared, so setting an equal value also causes a run. That run changes
   nothing in the tree.
@@ -165,8 +172,9 @@ may hold `State` handles and need not be `Send`.
 
 - **The owner keeps the task.** Ignoring the returned `Task` is safe, and
   dropping it does not stop the work. The task stops when its owner goes, or
-  earlier with `task.cancel()`. A cancelled task runs no further and delivers
-  nothing.
+  earlier with `task.cancel()`. A cancelled task is not polled again and its
+  result is not delivered. When a task cancels or replaces itself, the code up
+  to its next `await` still runs, and what it wrote stays.
 - **A task may have a name.** A new task under the same name in the same owner
   replaces the running one, so a newer request cancels the older.
 
@@ -181,13 +189,17 @@ and `Clone`.
 | Call | Delivery | For |
 |---|---|---|
 | `remote.update(\|value\| …)` | every change, in order for each sender | events, appended text |
-| `remote.set(value)` | the latest value only; one not yet taken is replaced | snapshots, progress |
+| `remote.set(value)` | the latest value; it replaces one that is still waiting right before it | snapshots, progress |
 
-- **The queue is bounded.** `update` returns an error when it is full or when the
-  owner is gone; `set` returns one when the owner is gone. A producer learns
+- **The queue is bounded.** `update` and `set` return an error when it is full or
+  when the owner is gone. A `set` that replaces a waiting value needs no room, so
+  a sender that only uses `set` never fills it. A producer learns
   that way that it should slow down or stop.
-- **`set` and `update` of one handle keep their order:** an `update` sent before
-  a `set` is not applied after it.
+- **`set` and `update` of one sender keep their order.** Only values that wait
+  directly after one another are merged. An `update` keeps the value that was set
+  before it, because it has to see that value.
+- **A sender that waits for data asks `remote.is_closed()`** between two waits,
+  so that it ends although nothing arrives.
 - **No lock is held while application code runs,** and that includes dropping a
   value that was replaced.
 
@@ -268,7 +280,9 @@ What makes comparing hard in today's code:
   a handler from a spare tree reports the wrong value.
 - The Web renderer refuses some changes in place: the action ids of a mounted
   checkbox (`set_checkbox_props` in `crates/web/src/live_update.rs`), and moving
-  children in a browser without `Element.moveBefore`.
+  children in a browser without `Element.moveBefore`. Removing and inserting
+  them again would lose focus and end a composition. This limits both
+  candidates.
 - Dropping a replaced handler can run application code that enters the tree
   again, which is why `Retired` exists (`crates/runtime/src/tree.rs`).
 
@@ -278,7 +292,9 @@ Accordion, DropdownMenu and Table:
 1. A run after which nothing differs leaves the tree's revision unchanged.
 2. A component's own state, focus, selection, typed text and a running
    composition survive a run.
-3. Rows that move keep their state, and a removed row frees its own.
+3. Rows that move keep their state, and a removed row frees its own. On the Web,
+   also in a browser without `moveBefore`: the trial shows what can be kept
+   there.
 4. The handler that fires is always the one of the last run, with the right
    value.
 5. An ignored report changes nothing on screen.
@@ -318,12 +334,14 @@ fn main() -> Result<(), MikuiError> {
 }
 ```
 
-A live table fed by a thread. The latest snapshot wins, and the thread ends with
-the application:
+A live table fed by a thread. The latest snapshot wins. The thread notices that
+the application has ended within the time limit of one read:
 
 ```rust
-// Target API, not compiled. `read_quotes` waits for the next snapshot.
+// Target API, not compiled. `read_quotes` waits for the next snapshot and
+// returns `None` after the given time without one.
 use mikui::prelude::*;
+use std::time::Duration;
 
 struct Quote {
     id: u64,
@@ -349,7 +367,11 @@ fn main() -> Result<(), MikuiError> {
     let quotes = app.state(Vec::new());
     let feed = quotes.remote();
     std::thread::spawn(move || {
-        while feed.set(read_quotes()).is_ok() {}
+        while !feed.is_closed() {
+            if let Some(snapshot) = read_quotes(Duration::from_millis(500)) {
+                let _ = feed.set(snapshot);
+            }
+        }
     });
     app.window(Window::new().title("Quotes").view(move |_cx| quotes_table(quotes)))
         .run()
@@ -464,7 +486,10 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
 - **How a row of a `Table` takes its key and its own states.** `TableRow` is not
   a `Component` today, so `cx.component` cannot return one. `key` in the example
   above is a proposal.
-- **The size of the queue of `remote.update`** and the limit of work per turn.
+- **Moving rows in a browser without `moveBefore`:** whether the Web renderer
+  requires it or falls back and loses focus. States follow the key either way,
+  because they are not kept in the DOM.
+- **The size of the queue of a `remote`** and the limit of work per turn.
   Measurements settle them.
 - **Long texts and conversations.** They need layout of the visible part only,
   with rows of different heights. The windowed lists have rows of one fixed
