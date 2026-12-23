@@ -529,6 +529,11 @@ impl GpuGlyph {
     }
 }
 
+/// Resident geometry that several [`SlugAdapter`]s can share, so that each
+/// shape is encoded and uploaded once. All of them must use the same device.
+#[derive(Debug, Clone, Default)]
+pub struct SlugGeometry(Arc<Mutex<geometry::GeometryCache>>);
+
 /// Native WGPU adapter that renders `mikui-vector` Slug glyph blobs.
 ///
 /// Owns the pipeline and resident geometry cache. The caller supplies the
@@ -541,7 +546,7 @@ impl GpuGlyph {
 pub struct SlugAdapter {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
-    geometry: Mutex<geometry::GeometryCache>,
+    geometry: Arc<Mutex<geometry::GeometryCache>>,
     quadratic: OnceLock<quadratic_stroke::Pipeline>,
     quadratic_config: Option<quadratic_stroke::Config>,
     /// The #511 (`mikui-graphics`) rounded-clip-mask-aware pipeline, present
@@ -647,7 +652,7 @@ impl SlugAdapter {
             pipeline,
             bind_group_layout,
             clip_masked_pipeline: None,
-            geometry: Mutex::default(),
+            geometry: Arc::default(),
             quadratic: OnceLock::new(),
             quadratic_config: match fragment_entry_point {
                 "fs_slug" | "fs_slug_text" | "fs_slug_encode_srgb" => {
@@ -735,6 +740,13 @@ impl SlugAdapter {
             clip_masked_pipeline: Some(clip_masked_pipeline),
             ..base
         }
+    }
+
+    /// Use `geometry` instead of this adapter's own cache. Call it before the
+    /// first preparation.
+    pub fn with_geometry(mut self, geometry: &SlugGeometry) -> Self {
+        self.geometry = Arc::clone(&geometry.0);
+        self
     }
 
     /// Pack `glyphs` and upload them as a [`PreparedSlug`] for `viewport_px`

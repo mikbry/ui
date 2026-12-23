@@ -81,6 +81,8 @@ use shadow::{
     build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices,
     shadow_vertices_for_range,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use shared::{ApplicationGpu, SharedImageTextures};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
@@ -100,14 +102,14 @@ use mikui_text::TextSystem;
 
 // Native-only: both only ever appear inside this module's `not(wasm32)`
 // `Renderer` (`FontId` on `Renderer::slug_font_id`/`set_slug_font`,
-// `SlugBlobCache`/`SlugConfig` on its owned `slug_text_cache`). The
+// `SlugBlobCache` on its `slug_text_cache` handle). The
 // wasm32/browser host (`render::embedded::EmbeddedRenderer`) threads its own
 // equivalents through `mikui_web::canvas` (#374) instead of through this
 // native-only `Renderer` type.
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_text::{FontId, HintingMode};
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
-use mikui_vector::{SlugBlobCache, SlugConfig};
+use mikui_vector::SlugBlobCache;
 // Cross-platform: `PathPaint`/`PlacedSlugGlyph`/`AdapterPlacedStroke`/
 // `AdapterPlacedVectorPath` back `scene_slug_glyphs`/`vector_path_paints`
 // below, which `render::embedded::EmbeddedRenderer` (wasm32-compatible)
@@ -560,6 +562,10 @@ mod backdrop;
 /// encoded embedded renderer can isolate a layer in its own scratch target.
 #[cfg(not(target_arch = "wasm32"))]
 mod disabled_layer;
+#[cfg(not(target_arch = "wasm32"))]
+mod shared;
+#[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod shared_state_tests;
 
 /// Textured-quad pipeline behind `Primitive::Image` (#196): the pipeline/
 /// shader builders, the vertex-mapping math, and [`image::ImageTextures`]
@@ -770,6 +776,18 @@ pub struct SurfaceRenderer<'window, W> {
     _window: W,
 }
 
+// The window renderer stays `Send` and `Sync`. GPU tests are left out of the
+// `Sync` half: `BackdropBlur` then carries `Cell` probes.
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = {
+    const fn send<T: Send>() {}
+    #[cfg(not(all(test, feature = "gpu-tests")))]
+    const fn sync<T: Sync>() {}
+    send::<SurfaceRenderer<'static, ()>>();
+    #[cfg(not(all(test, feature = "gpu-tests")))]
+    sync::<SurfaceRenderer<'static, ()>>();
+};
+
 /// GPU state and draw dispatcher for a native window frame. The caller owns
 /// acquisition and presentation, so GPU tests can use an ordinary texture.
 #[cfg(not(target_arch = "wasm32"))]
@@ -878,7 +896,7 @@ struct NativeFrame {
     /// [`Renderer::register_texture`] and every `Image` draw. Persists
     /// across frames and resizes — resolution has no bearing on a
     /// texture's own pixels.
-    image_textures: ImageTextures,
+    image_textures: SharedImageTextures,
     /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
     /// round 8), built against the linear intermediate's format — same
     /// reasoning as [`Self::ui_pipeline`]/[`Self::image_pipeline`]. Unlike
@@ -890,7 +908,7 @@ struct NativeFrame {
     /// render pass so Slug glyphs composite in scene paint order. Off-feature
     /// builds never construct it (v0.9.3 bitmap-only behavior).
     #[cfg(feature = "slug")]
-    slug_adapter: SlugAdapter,
+    slug_adapter: std::sync::Arc<SlugAdapter>,
     /// The registered face component text routes through the Slug lane
     /// against, or `None` to keep every component render pass on the bitmap
     /// lane (#171 Part B.2). Set via [`Renderer::set_slug_font`]; `None` by
@@ -925,7 +943,7 @@ struct NativeFrame {
     /// cache never re-decodes or re-encodes an already-seen glyph (#171
     /// acceptance: "cache-hit path preserved").
     #[cfg(feature = "slug")]
-    slug_text_cache: SlugBlobCache,
+    slug_text_cache: std::sync::Arc<std::sync::Mutex<SlugBlobCache>>,
 }
 
 #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
@@ -1361,65 +1379,44 @@ impl NativeFrame {
         transparent: bool,
         intermediate_format: wgpu::TextureFormat,
         sample_count: u32,
-        (width, height): (u32, u32),
+        size: (u32, u32),
     ) -> Self {
-        // Every scene pipeline writes linear values into the intermediate.
-        // Only the present pipeline targets the surface format.
-        // #511: the windowed path always draws the clip-masked entry point
-        // — a `ScrollArea`'s rounded content clip (and every other active
-        // clip) needs this pipeline regardless of whether any given scene
-        // actually nests one; `clip_mask_bind_group`'s empty-mask default
-        // makes an unclipped draw's mask test a no-op. See
-        // `build_ui_pipeline_clip_masked`'s own doc for why this is a
-        // separate pipeline-building function rather than a parameter on
-        // `build_ui_pipeline` (the ~15 standalone pipeline/shader unit
-        // tests elsewhere in this crate still call that one directly and
-        // must keep building the exact, bind-group-less pipeline they
-        // always have).
-        let clip_mask_bind_group_layout = build_clip_mask_bind_group_layout(&device);
-        let noop_clip_mask_bind_group =
-            build_clip_mask_bind_group(&device, &clip_mask_bind_group_layout, &[], 1.0, 1.0);
-        let ui_pipeline = build_ui_pipeline_clip_masked(
-            &device,
+        Self::with_shared(
+            &ApplicationGpu::new(device, queue),
+            format,
+            transparent,
             intermediate_format,
             sample_count,
-            "fs_ui_triangles_clip_masked",
-            &clip_mask_bind_group_layout,
-        );
+            size,
+        )
+    }
+
+    /// The window's part over the application's: only targets and bind groups
+    /// are built here, plus the pipeline variants not yet cached.
+    fn with_shared(
+        shared: &ApplicationGpu,
+        format: wgpu::TextureFormat,
+        transparent: bool,
+        intermediate_format: wgpu::TextureFormat,
+        sample_count: u32,
+        (width, height): (u32, u32),
+    ) -> Self {
+        let device = shared.device.clone();
+        let queue = shared.queue.clone();
+        let scene = shared.scene_pipelines(intermediate_format, sample_count);
         let (intermediate_texture, intermediate_view) =
             create_intermediate_view(&device, intermediate_format, width, height);
         let msaa_color_view =
             create_msaa_color_view(&device, intermediate_format, width, height, sample_count);
-        let backdrop_blur = BackdropBlur::new(
-            &device,
-            intermediate_format,
-            width,
-            height,
-            sample_count,
-            &clip_mask_bind_group_layout,
-        );
+        let backdrop_blur = BackdropBlur::from_pipelines(&scene.backdrop, width, height);
+        // The full scratch is allocated up front, as `BackdropBlur::new` does.
+        backdrop_blur.full_scratch(&device);
         let disabled_layer =
-            DisabledLayerCompositor::new(&device, intermediate_format, width, height, sample_count);
+            DisabledLayerCompositor::from_pipelines(&scene.disabled_layer, width, height);
 
-        let image_textures = ImageTextures::new(&device);
-        let image_pipeline = build_image_pipeline_clip_masked(
-            &device,
-            intermediate_format,
-            sample_count,
-            image_textures.bind_group_layout(),
-            "fs_image_clip_masked",
-            &clip_mask_bind_group_layout,
-        );
-        let shadow_pipeline = build_shadow_pipeline_clip_masked(
-            &device,
-            intermediate_format,
-            sample_count,
-            "fs_shadow_clip_masked",
-            &clip_mask_bind_group_layout,
-        );
-
-        let (present_pipeline, present_bind_group_layout) = build_present_pipeline(&device, format);
-        let present_sampler = create_present_sampler(&device);
+        let present_pipeline = shared.present_pipeline(format);
+        let present_bind_group_layout = shared.present_bind_group_layout.clone();
+        let present_sampler = shared.present_sampler.clone();
         let present_flags_buffer =
             create_present_flags_buffer(&device, format.is_srgb(), transparent);
         let present_bind_group = create_present_bind_group(
@@ -1430,25 +1427,13 @@ impl NativeFrame {
             &present_flags_buffer,
         );
 
-        #[cfg(feature = "slug")]
-        let slug_adapter = SlugAdapter::with_fragment_entry_point_clip_masked(
-            &device,
-            intermediate_format,
-            // The intermediate blends in linear light on every path, so text
-            // takes the coverage curve (`mikui_color::text_coverage_for_linear_blend`).
-            "fs_slug_text",
-            "fs_slug_text_clip_masked",
-            sample_count,
-            &clip_mask_bind_group_layout,
-        );
-
         Self {
             device,
             queue,
             sample_count,
-            ui_pipeline,
-            clip_mask_bind_group_layout,
-            noop_clip_mask_bind_group,
+            ui_pipeline: scene.ui.clone(),
+            clip_mask_bind_group_layout: shared.clip_mask_bind_group_layout.clone(),
+            noop_clip_mask_bind_group: shared.noop_clip_mask_bind_group.clone(),
             intermediate_texture,
             intermediate_view,
             present_pipeline,
@@ -1461,11 +1446,11 @@ impl NativeFrame {
             msaa_color_view,
             backdrop_blur,
             disabled_layer,
-            image_pipeline,
-            image_textures,
-            shadow_pipeline,
+            image_pipeline: scene.image.clone(),
+            image_textures: shared.image_textures.clone(),
+            shadow_pipeline: scene.shadow.clone(),
             #[cfg(feature = "slug")]
-            slug_adapter,
+            slug_adapter: scene.slug.clone(),
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
@@ -1475,7 +1460,7 @@ impl NativeFrame {
             #[cfg(feature = "slug")]
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
-            slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
+            slug_text_cache: shared.slug_blobs.clone(),
         }
     }
 
@@ -1599,7 +1584,7 @@ impl NativeFrame {
             || self.slug_font_id_medium.is_some()
             || crate::slug_text::has_positioned_slug_text(&scene.primitives))
         .then(|| {
-            crate::slug_text::expand_slug_text(
+            crate::slug_text::expand_slug_text_in(
                 &scene.primitives,
                 self.slug_font_id,
                 self.slug_font_id_bold,
@@ -1607,7 +1592,7 @@ impl NativeFrame {
                 self.slug_hinting,
                 device_pixel_ratio,
                 text_system,
-                &mut self.slug_text_cache,
+                &mut &*self.slug_text_cache,
             )
         });
         #[cfg(feature = "slug")]
@@ -1970,7 +1955,7 @@ impl NativeFrame {
                         );
                         lane_draws.push(LaneDraw::Image {
                             buffer,
-                            bind_group: bind_group.clone(),
+                            bind_group,
                             clip: clip_stack.last().copied(),
                             mask_bind_group: self.clip_mask_bind_group(
                                 &mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
@@ -3931,15 +3916,18 @@ fn create_msaa_color_view(
 /// (intermediate texture + sampler + `encode_srgb` uniform). The pass is always
 /// single-sampled — MSAA lives in the intermediate, already resolved by the
 /// time the present pass runs.
+#[cfg_attr(not(all(test, feature = "gpu-tests")), allow(dead_code))]
 fn build_present_pipeline(
     device: &wgpu::Device,
     surface_format: wgpu::TextureFormat,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("mikui-graphics Present Shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("present.wgsl").into()),
-    });
-    let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    let bind_group_layout = build_present_bind_group_layout(device);
+    let pipeline = build_present_pipeline_with_layout(device, surface_format, &bind_group_layout);
+    (pipeline, bind_group_layout)
+}
+
+fn build_present_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("mikui-graphics Present Bind Group Layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
@@ -3969,10 +3957,21 @@ fn build_present_pipeline(
                 count: None,
             },
         ],
+    })
+}
+
+fn build_present_pipeline_with_layout(
+    device: &wgpu::Device,
+    surface_format: wgpu::TextureFormat,
+    bind_group_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("mikui-graphics Present Shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("present.wgsl").into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("mikui-graphics Present Pipeline Layout"),
-        bind_group_layouts: &[Some(&bind_group_layout)],
+        bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
     let targets = [Some(wgpu::ColorTargetState {
@@ -3981,7 +3980,7 @@ fn build_present_pipeline(
         blend: None,
         write_mask: wgpu::ColorWrites::ALL,
     })];
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("mikui-graphics Present Pipeline"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
@@ -4001,8 +4000,7 @@ fn build_present_pipeline(
         }),
         multiview_mask: None,
         cache: None,
-    });
-    (pipeline, bind_group_layout)
+    })
 }
 
 fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
