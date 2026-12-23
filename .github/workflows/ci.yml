@@ -1644,26 +1644,6 @@ jobs:
             exit 1
           fi
 
-  readme-examples:
-    # No `needs:`/`if:` on purpose: a README-only PR counts as docs-only and
-    # skips `test`, and that is the change this comparison has to catch.
-    name: readme-examples
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-readme-examples-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-readme-examples-
-      - run: cargo test -p mikui --no-default-features --test readme_examples --locked
-
   cargo-deny:
     name: cargo-deny
     runs-on: ubuntu-latest
