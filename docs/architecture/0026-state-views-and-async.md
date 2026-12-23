@@ -37,11 +37,12 @@ What the code does today:
 
 ## Decision
 
-- A **state** is a value with one owner: the application, a window or a
-  component. It is reached through a handle that is passed on.
+- A **state** is a value with one owner: the application or a component. It is
+  reached through a handle that is passed on.
 - A **view** is a function that runs again after a state it read has changed.
   Only what differs changes in the retained tree.
-- A **task** belongs to an owner and stops with it.
+- A **resource** loads data for a view; a **task** does one piece of work. Both
+  belong to an owner and stop with it.
 - The engine underneath holds no Rust type, so every language gets the same
   rules.
 
@@ -53,8 +54,10 @@ still move while it is implemented.
 | Owner | Created with | Freed when |
 |---|---|---|
 | the application | `app.state(value)` | the application ends |
-| a window | `window.state(value)` | the window closes |
 | a component | `cx.state(\|\| value)` | the component leaves the screen |
+
+A window's own state is made with `cx.state` in the window's main view, and
+lives as long as the window. Resources and tasks follow the same rule.
 
 - **`State<T>` is a small handle that is `Copy`,** so a handler captures it
   without a clone. It names its application, its slot and a generation. It
@@ -87,6 +90,18 @@ still move while it is implemented.
 
 `State` becomes the name of the handle. The marker trait is renamed.
 
+Errors have names, the same for states, resources, tasks and remote handles:
+
+| Kind | Name | When |
+|---|---|---|
+| expected | closed | the owner is gone |
+| expected | full | a limit of waiting changes is reached |
+| expected | cancelled | the work was cancelled |
+| expected | replaced | newer work took its place |
+| a mistake | another application | a handle is used in an application that is not its own |
+| a mistake | already borrowed | a state is used inside its own `update`, or changed inside its own `read` |
+| a mistake | change during a view run | a view changes a state while it runs |
+
 ### Views
 
 A view takes a `Cx` and returns a component:
@@ -103,13 +118,27 @@ fn counter(cx: Cx) -> impl Component { … }
   compared, so setting an equal value also causes a run. That run changes
   nothing in the tree.
 - **`Cx` is `Copy` and has no lifetime.** Handlers may keep it to start tasks.
-  `cx.state` and `cx.component` are for the run itself, and are an error at any
-  other time.
+  `cx.state`, `cx.resource` and `cx.component` are for the run itself, and are an
+  error at any other time.
 - **A program without state needs no view function:**
   `mikui::run(Text::new("Hello World!"))` stays.
 
-What survives a new run: the state of the component, its tasks, the identity of
-its nodes, and with it focus, scroll position, selection and text being typed.
+What survives a new run: the state of the component, its resources and tasks,
+the identity of its nodes, and with it focus, scroll position, selection and
+text being typed. One exception is under "Not decided": a row that moves in a
+browser without `Element.moveBefore`.
+
+**When work starts.** A run has four steps: build, compare, apply, start work.
+What a run declares, that is states, resources, handlers and components, counts
+only once the run is applied. A run that is thrown away starts nothing, cancels
+nothing and changes no handler. After applying:
+
+1. owners that left the screen are closed;
+2. their work is cancelled;
+3. new work starts.
+
+`cx.spawn` during a run is an error that points to `cx.resource` (proposed),
+because the run may be thrown away, and a later one would start the work again.
 
 ### Components and lists
 
@@ -155,6 +184,9 @@ component afterwards; the decided value belongs to the application.
   back and keeps the selection where the text allows it.
 - **A composition of an input method is never interrupted.** A decided text that
   arrives during one is applied when it ends.
+- **The text of a password field is protected.** It never appears in snapshots,
+  traces, error messages or debugging tools. Snapshots contain it today
+  ([#1337](https://github.com/mikbry/ui/issues/1337)).
 
 Today `open(bool)`, `checked(bool)`, `selected(usize)` and `value(…)` give the
 start value. Their meaning changes, so each component changes in one step, with
@@ -167,6 +199,32 @@ handler can report one in general, and `TextField` cannot report at all.
 
 ### Async work and threads
 
+**Resources.** A resource is data that loads by itself, for a screen that needs
+it when it opens.
+
+| Call | Starts |
+|---|---|
+| `app.resource(load)` | when the loop runs |
+| `cx.resource(load)` | when its component is on screen |
+| `cx.resource_for(key, load)` | the same, and again when the key changes |
+
+- **The handle is there at once, and the load starts once.** Later runs and moves
+  by key do not start it again.
+- **The view reads** `loading()`, `value()` and `error()`. The last two copy what
+  they return, as `get` does; `read(|value| …)` borrows (proposed). `reload()`
+  starts a new request, and `cancel()` stops the running one.
+- **A reload with the same key keeps the last value visible,** also when it
+  fails.
+- **A new key removes the old value and the old error at once.** The result of an
+  earlier request never shows, also when the key goes from A to B and back to A.
+- **It ends with its owner.** A resource of the application goes on when one
+  window closes.
+- **It is for reading,** because its work may be cancelled or repeated. A write
+  that must finish uses a task.
+
+`load` returns a future with a `Result`, and runs as a task does. `reload` uses
+the `load` of the last applied run.
+
 **Tasks.** `cx.spawn(future)` runs a future on the interface thread. The future
 may hold `State` handles and need not be `Send`.
 
@@ -176,8 +234,9 @@ may hold `State` handles and need not be `Send`.
   result is not delivered. A poll that is running is not interrupted: a task that
   cancels or replaces itself goes on until it next yields, which an `await` on
   something already finished does not do. What it wrote stays.
-- **A task may have a name.** A new task under the same name in the same owner
-  replaces the running one, so a newer request cancels the older.
+- **A task may have a name,** as in `cx.spawn_named("search", future)`. A new task
+  under the same name in the same owner replaces the running one, so a newer
+  request cancels the older.
 
 **Work on other threads.** `spawn_blocking(|stop| …)` runs a closure on a worker
 thread and is awaited. The closure and its result must be `Send`. A thread
@@ -192,11 +251,16 @@ and `Clone`.
 | `remote.update(\|value\| …)` | every change, in order for each sender | events, appended text |
 | `remote.set(value)` | the latest value; it replaces one that is still waiting right before it | snapshots, progress |
 
-- **Each sender has its own queue, and it is bounded.** Every handle from
-  `remote()` or from a clone is one sender. `update` and `set` return an error when it is full or
-  when the owner is gone. A `set` that replaces a waiting value needs no room, so
-  a sender that only uses `set` never fills it. A producer learns
-  that way that it should slow down or stop.
+- **Ordered changes are limited,** for each sender and for the whole application.
+  `update` returns "full" when either limit is reached, so the producer learns
+  that it should slow down. Every handle from `remote()` or from a clone is one
+  sender.
+- **Each sender has one place reserved for its latest value,** outside both
+  limits. So `set` never returns "full", also when the application's limit is
+  reached, and simple progress code cannot fail for that reason. An `update`
+  sent after a waiting value takes that value into the queue with it, and needs
+  room for both.
+- **When the owner is gone,** both return "closed".
 - **`set` and `update` of one sender keep their order.** Only values that wait
   directly after one another are merged. An `update` keeps the value that was set
   before it, because it has to see that value.
@@ -236,14 +300,14 @@ reference (`Arc<Model>`).
 - mikui never copies, compares, prints or serialises a value.
 - The last reference can be dropped on a worker thread, because freeing
   gigabytes on the interface thread can freeze a window.
-- Loading runs on a worker, with progress through `remote.set` and a stop.
+- Loading runs on a worker, inside a resource or a task, with progress through `remote.set` and a stop.
 - A fast stream, such as generated text, is appended with `remote.update` and
   shown at most once per frame.
 
 ### Other languages
 
-Owners, change marks, keys, component places and tasks live in an engine that
-knows no Rust type. `State<T>` is a thin layer on it, and so is each binding.
+Owners, change marks, keys, component places, resources and tasks live in an
+engine that knows no Rust type. `State<T>` is a thin layer on it, and so is each binding.
 The host's object stays the host's: it is kept by reference and never
 converted.
 
@@ -253,6 +317,9 @@ converted.
 | Freed | once, when its owner goes | by its destructor | by reference counting |
 | Other threads | send a change | the same | the same |
 | Used after its owner is gone | an error code | an exception | an exception |
+
+No exception crosses the C interface. No borrow of a value lasts across a
+callback into the host language or an `await`.
 
 The bindings can only run in a terminal today. Windows, states and tasks for
 them come after the Rust version works in a real window.
@@ -293,7 +360,8 @@ Accordion, DropdownMenu and Table:
 
 1. A run after which nothing differs leaves the tree's revision unchanged.
 2. A component's own state, focus, selection, typed text and a running
-   composition survive a run.
+   composition survive a run. Only the move of a row in a browser without
+   `moveBefore` may lose focus and selection, as point 3 says.
 3. Rows that move keep their state, and a removed row frees its own. In a browser
    without `moveBefore`, states follow their key and no composition is
    interrupted: a move that would do so waits until the composition ends. Loss
@@ -306,6 +374,10 @@ Accordion, DropdownMenu and Table:
    dropped once.
 7. One changed cell in a table of 300 rows and 6 columns takes under 4 ms, on an
    M4 Max in a release build.
+8. A run that is built and thrown away starts no work, keeps every live handler
+   and leaves no memory behind.
+
+The trial also compares the peak memory of the two candidates.
 
 **What would make us change:**
 
@@ -313,8 +385,8 @@ Accordion, DropdownMenu and Table:
   description.
 - If most components need one, descriptions become the general way.
 - If neither passes, properties bound to a state replace the second run: a
-  property takes a closure that runs again alone. The handles, owners and tasks
-  of this ADR stay as they are; the section on views is then revised.
+  property takes a closure that runs again alone. The handles, owners, resources and
+  tasks of this ADR stay as they are; the section on views is then revised.
 
 ### Four programs
 
@@ -355,13 +427,10 @@ struct Quote {
 
 fn quotes_table(quotes: State<Vec<Quote>>) -> impl Component {
     quotes.read(|quotes| {
-        quotes.iter().fold(Table::new(), |table, quote| {
-            table.row(
-                TableRow::new()
-                    .key(quote.id)
-                    .cell(TableCell::text(quote.symbol.clone()))
-                    .cell(TableCell::text(format!("{:.2}", quote.price))),
-            )
+        Table::new().rows(quotes, |quote| quote.id, |_cx, quote| {
+            TableRow::new()
+                .cell(TableCell::text(quote.symbol.clone()))
+                .cell(TableCell::text(format!("{:.2}", quote.price)))
         })
     })
 }
@@ -373,7 +442,7 @@ fn main() -> Result<(), MikuiError> {
     std::thread::spawn(move || {
         while !feed.is_closed() {
             if let Some(snapshot) = read_quotes(Duration::from_millis(500)) {
-                let _ = feed.set(snapshot);
+                let _ = feed.set(snapshot); // fails only when closed
             }
         }
     });
@@ -382,8 +451,8 @@ fn main() -> Result<(), MikuiError> {
 }
 ```
 
-Two windows on one document. Both follow an edit; the zoom belongs to the
-preview alone:
+Two windows on one document. Both follow an edit; the zoom is made in the
+preview's main view, so it belongs to that window alone:
 
 ```rust
 // Target API, not compiled.
@@ -422,45 +491,35 @@ fn main() -> Result<(), MikuiError> {
 }
 ```
 
-An async request with loading, an error, and a newer request that replaces the
-older. Closing the window stops it:
+An async request that starts when the screen opens, with loading, an error, and
+a newer request that replaces the older. Closing the window stops it:
 
 ```rust
 // Target API, not compiled. `fetch_user(id, stop)` blocks and returns
 // `Result<String, String>`.
 use mikui::prelude::*;
 
-enum Load {
-    Idle,
-    Loading,
-    Ready(String),
-    Failed(String),
-}
-
 fn user(cx: Cx) -> impl Component {
-    let load = cx.state(|| Load::Idle);
-    let request = move |id: u32| {
-        load.set(Load::Loading);
-        // Same name: the request still running is cancelled.
-        cx.spawn_named("user", async move {
-            let answer = spawn_blocking(move |stop| fetch_user(id, stop)).await;
-            load.set(match answer {
-                Ok(Ok(name)) => Load::Ready(name),
-                Ok(Err(error)) => Load::Failed(error),
-                Err(panic) => Load::Failed(format!("the request panicked: {panic}")),
-            });
-        });
-    };
-    let status = load.read(|load| match load {
-        Load::Idle => "Choose a user".to_string(),
-        Load::Loading => "Loading".to_string(),
-        Load::Ready(name) => name.clone(),
-        Load::Failed(error) => format!("Error: {error}"),
+    let id = cx.state(|| 1);
+    // Starts now, and again for another id; the older request is cancelled.
+    let name = cx.resource_for(id.get(), |id| async move {
+        match spawn_blocking(move |stop| fetch_user(id, stop)).await {
+            Ok(answer) => answer,
+            Err(panic) => Err(format!("the request panicked: {panic}")),
+        }
     });
+    let status = if name.loading() {
+        "Loading".to_string()
+    } else if let Some(error) = name.error() {
+        format!("Error: {error}")
+    } else {
+        name.value().unwrap_or_default()
+    };
     View::new()
         .child(Text::new(status))
-        .child(Button::new("User 1").on_press(move || request(1)))
-        .child(Button::new("User 2").on_press(move || request(2)))
+        .child(Button::new("User 1").on_press(move || id.set(1)))
+        .child(Button::new("User 2").on_press(move || id.set(2)))
+        .child(Button::new("Reload").on_press(move || name.reload()))
 }
 
 fn main() -> Result<(), MikuiError> {
@@ -475,7 +534,7 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
 | ADR 0022 says | This ADR adds |
 |---|---|
 | Views are "a function from state to a tree, re-run and reconciled" | the function takes a `Cx`; when it runs again; what survives |
-| The application "owns the shared state; […] tasks and wake" | a window and a component also own states and tasks, each its own |
+| The application "owns the shared state; […] tasks and wake" | a component also owns states, resources and tasks; what belongs to one window belongs to its main view |
 | "A single-window program may use the one-line form `mikui::run(view)`" | `view` may also be a view function |
 
 `Window` gains `view(…)` beside `child(…)`.
@@ -483,26 +542,31 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
 ### Not decided
 
 - **How `mikui::run` takes both a component and a view function.** Two plain
-  blanket implementations of one trait would overlap in Rust.
-- **How a window that is not open yet hands out a state.** `Window::new()` does
-  not know its application, and a handle names one. The states of the window's
-  first view already live as long as the window.
-- **How a row of a `Table` takes its key and its own states.** `TableRow` is not
-  a `Component` today, so `cx.component` cannot return one. `key` in the example
-  above is a proposal.
-- **Moving rows in a browser without `moveBefore`:** whether the Web renderer
-  requires it, or falls back and loses focus and selection. What the trial
-  measures settles it.
-- **The size of a sender's queue** and the limit of work per turn.
-  Measurements settle them.
+  blanket implementations of one trait would overlap in Rust, so it needs a
+  marker type. If inference or error messages become poor, view functions get a
+  second name, `run_view`. No macro.
+- **The spelling of table rows.** `TableRow` is not a `Component` today, so
+  `cx.component` cannot return one. The direction is the one of the live table:
+  a key for each record, and a builder that receives `cx` and the record and
+  returns a `TableRow`.
+- **Moving rows on the Web.** `Element.moveBefore` is preferred. Without it, a
+  fallback removes and inserts the row. It never interrupts a composition, and it
+  reports focus and selection it could not restore. The trial shows how much is
+  lost.
+- **The limits of waiting changes** and of work per turn. Measurements settle
+  them. One value per sender can wait outside the limits, so an application that
+  makes a sender for each value has to bound their number itself.
 - **Long texts and conversations.** They need layout of the visible part only,
   with rows of different heights. The windowed lists have rows of one fixed
   height and use the index as key
   ([windowed collections](../windowed-collections.md)). This needs its own
   design.
-- **Not in the first version:** finding a shared state from far away, such as
-  `cx.get::<Theme>()`; skipping unchanged parts of a view; undo and saving;
-  several windows on real platforms; bindings.
+- **Not in the first version:** `window.state` (a second way to make a window's
+  own state, which can be added without breaking anything); waiting for a
+  resource with `ready().await` and `reload_and_wait().await`, and a cache across
+  its keys; finding a shared state from far away, such as `cx.get::<Theme>()`;
+  skipping unchanged parts of a view; undo and saving; several windows on real
+  platforms; bindings.
 
 ## Consequences
 
@@ -519,7 +583,7 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
   long; it also shows what the function depends on.
 - Each run builds the view again. The cost grows with the size of the view, so
   long lists use windowed rows.
-- Order of work: values in actions, then state and tasks, which do not depend on
+- Order of work: values in actions, then state, resources and tasks, which do not depend on
   the comparison, then the trial, then views. Only the last step and the
   components' two calls wait for the trial.
 

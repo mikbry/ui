@@ -149,10 +149,10 @@ and the records below.
   example shows presence only, and no percentage spans unrelated references
   (proposed, awaiting the maintainer).
 - [ADR 0026 — Application state, views and async work](0026-state-views-and-async.md)
-  — a state has one owner (application, window or component) and is reached
-  through a copyable handle that is passed on, with no lookup by type. A view
-  runs again when a state it read changes; components in lists keep their state
-  by key. Tasks stop with their owner, other threads send changes, and no async
+  — a state has one owner (application or component) and is reached through a
+  copyable handle that is passed on, with no lookup by type. A view runs again
+  when a state it read changes; components in lists keep their state by key.
+  Resources load data by themselves and, like tasks, stop with their owner; other threads send changes, and no async
   runtime is required. A trial decides how differences are found (proposed,
   awaiting the maintainer).
 
