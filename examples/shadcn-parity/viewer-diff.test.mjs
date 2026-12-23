@@ -120,11 +120,12 @@ test('adapterKind', () => {
   assert.equal(runKey({ adapter: { vendor: 'mesa' }, platform: 'linux' }), 'linux-software');
 });
 
+const both = () => [measuredRow(false), measuredRow(false, { example: 'y' })];
 const measuredRow = (differs, extra = {}) => ({ component: 'a', example: 'x', theme: 'light', renderer: 'dom', result: { status: 'measured', differs, share: differs ? 0.05 : 0 }, ...extra });
 const run = (rows, over = {}) => ({
   revision: { head: 'abcdef0123456789', dirty: false, mergeBase: null }, browser: 'Chrome/1', adapter: { vendor: 'apple' },
   platform: 'darwin', date: '2026-01-01', width: 640, thresholds: THRESHOLDS, partial: [], themes: ['light'],
-  registered: { a: ['x', 'y'] }, rows, states: [], ...over,
+  registered: { a: ['x', 'y'] }, stateKinds: ['hover', 'focus', 'open'], unstable: [], rows, states: [], ...over,
 });
 
 test('the summary counts, and what was not measured is grouped by reason', () => {
@@ -142,7 +143,7 @@ test('the summary counts, and what was not measured is grouped by reason', () =>
   assert.deepEqual(got.notMeasured, { 'WebGPU rows: WebGPU unavailable': 1 });
 });
 
-test('a change is shown only against the same kind of adapter and as many measurements', () => {
+test('a change is shown only against the same kind of adapter', () => {
   const before = record(run([measuredRow(false), measuredRow(false, { example: 'y' })]));
   const now = run([measuredRow(true), measuredRow(false, { example: 'y' })]);
   const line = table => table.split('\n').find(l => l.startsWith('| a |'));
@@ -152,8 +153,37 @@ test('a change is shown only against the same kind of adapter and as many measur
     assert.match(table, /no committed run on this kind of adapter/);
     assert.match(line(table), /\| a \| 2\/2 \| 1 \|/);
   }
-  const fewer = record(run([measuredRow(false)]));
-  assert.match(line(renderTable(now, fewer)), /\| a \| 2\/2 \| 1 \|/);
+});
+
+const state = (over, differs = false) => ({ component: 'a', example: 'x', theme: 'light', renderer: 'dom', state: 'hover', n: 0,
+  result: { status: 'measured', differs, share: 0, findings: [] }, ...over });
+const missed = { result: { status: 'not-measured', reason: 'canvas not read in time' } };
+const cells = (now, before) => renderTable(now, record(before)).split('\n').find(l => l.startsWith('| **Total**')).split('|').map(s => s.trim());
+
+test('a change is counted over the results both runs have', () => {
+  const both = [measuredRow(false), measuredRow(true, { example: 'y' })];
+  // One result missing on either side neither hides the other changes nor counts as one.
+  const lost = [measuredRow(true), measuredRow(true, { example: 'y', ...missed })];
+  assert.equal(cells(run(lost), run(both))[3], '1 (+1)');
+  assert.equal(cells(run(both), run(lost))[3], '1 (-1)');
+  // So does an example that only one run has.
+  assert.equal(cells(run(both), run([measuredRow(false)], { registered: { a: ['x'] } }))[3], '1 (+0)');
+  assert.match(renderTable(run(lost), record(run(both))), /Left out: 1 not measured in this run, 0 not measured in that one/);
+});
+
+test('a state that no longer applies is an improvement, and an unreached one is not', () => {
+  const extra = run(both(), { states: [state({}, true), state({ state: 'focus' }, true)] });
+  const fixed = run(both(), { states: [state({ result: { status: 'not-applicable' } }), state({ state: 'focus' }, true)] });
+  assert.equal(cells(fixed, extra)[4], '1/1 (-1)');
+  assert.match(renderTable(fixed), /neither side reacts .*: DOM 1, WebGPU 0 states/);
+  const unreached = run(both(), { states: [state({ example: '*', state: 'hover+focus', ...missed })] });
+  assert.equal(cells(unreached, extra)[4], '0/0 (+0)');
+  assert.equal(cells(run(both(), { states: [], stateKinds: ['open'] }), extra)[4], '0/0 (+0)');
+});
+
+test('a dark hover of seven levels is a reaction', () => {
+  const rest = image(100, 40, [10, 10, 80, 20, 21]), hovered = image(100, 40, [10, 10, 80, 20, 28]);
+  assert.deepEqual(compareState('hover', { rest, state: hovered }, { rest, state: rest }).findings, ['no reaction']);
 });
 
 test('a run on a temporary merge commit names the two commits it was made of', () => {

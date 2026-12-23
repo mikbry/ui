@@ -10,7 +10,7 @@ import { documented } from './viewer.mjs';
 
 export const THRESHOLDS = {
   wrong: 40, // luminance difference above which a pixel is wrong
-  changed: 7, // ... above which a state changed a pixel
+  changed: 3, // ... above which a state changed a pixel (a dark outline Button changes by 7)
   titlePx: 24, // the viewer's title space at the top of a row
   rowShare: 0.002,
   stateShare: 0.002,
@@ -187,10 +187,15 @@ export function runKey(run) {
   return kind === 'unknown' ? null : `${run.platform}-${kind}`;
 }
 
+const keyOf = ({ component, example, theme, state, n }) => `${component}/${example}/${theme}${state ? `/${state}-${n}` : ''}`;
+const sorted = sets => Object.fromEntries(RENDERERS.map(renderer => [renderer, [...sets[renderer]].sort()]));
+
 export function summarise(run) {
   const components = {};
   const differing = { dom: new Set(), webgpu: new Set() };
   const unmeasured = {};
+  const missing = { dom: new Set(), webgpu: new Set() };
+  const notApplicable = { dom: 0, webgpu: 0 };
   const empty = () => ({ measured: {}, differs: {}, states: { measured: 0, differs: 0 }, worst: null });
   for (const [name, ids] of Object.entries(run.registered)) {
     components[name] = { registered: ids.length, dom: empty(), webgpu: empty() };
@@ -203,11 +208,17 @@ export function summarise(run) {
       if (result.status === 'not-measured') {
         const reason = `${PANE_NAMES[renderer]} ${isState ? 'states' : 'rows'}: ${result.reason}`;
         unmeasured[reason] = (unmeasured[reason] ?? 0) + 1;
+        // Example "*": no control of that state was reached in the whole pane.
+        if (example === '*') for (const kind of state.split('+')) missing[renderer].add(`${component}/*/${theme}/${kind}`);
+        else missing[renderer].add(keyOf({ component, example, theme, state, n }));
         continue;
       }
-      if (result.status !== 'measured') continue;
+      if (result.status !== 'measured') {
+        notApplicable[renderer]++;
+        continue;
+      }
       const cell = components[component][renderer];
-      if (result.differs) differing[renderer].add(isState ? `${component}/${example}/${theme}/${state}-${n}` : `${component}/${example}/${theme}`);
+      if (result.differs) differing[renderer].add(keyOf({ component, example, theme, state, n }));
       if (isState) {
         cell.states.measured++;
         cell.states.differs += result.differs ? 1 : 0;
@@ -222,15 +233,17 @@ export function summarise(run) {
   return {
     themes: run.themes,
     components,
-    differing: { dom: [...differing.dom].sort(), webgpu: [...differing.webgpu].sort() },
+    differing: sorted(differing),
+    missing: sorted(missing),
+    notApplicable,
     notMeasured: Object.fromEntries(Object.entries(unmeasured).sort()),
   };
 }
 
 /** What is kept of a run: no images. */
 export function record(run) {
-  const { revision, browser, adapter, platform, date, width, thresholds } = run;
-  return { revision, browser, adapter, platform, date, width, thresholds, summary: summarise(run) };
+  const { revision, browser, adapter, platform, date, width, thresholds, registered, stateKinds, unstable } = run;
+  return { revision, browser, adapter, platform, date, width, thresholds, registered, stateKinds, unstable, summary: summarise(run) };
 }
 
 const NEVER_MEASURED = [
@@ -247,28 +260,52 @@ const comparable = (a, b) => a.platform === b.platform && a.width === b.width
   && adapterKind(a.adapter) !== 'unknown' && adapterKind(a.adapter) === adapterKind(b.adapter)
   && JSON.stringify(a.thresholds) === JSON.stringify(b.thresholds);
 
+/** Whether a run had an answer for one result ("neither side reacts" is one). */
+function answered({ registered, stateKinds, summary }) {
+  const missing = Object.fromEntries(RENDERERS.map(renderer => [renderer, new Set(summary.missing[renderer])]));
+  return (renderer, key) => {
+    const [component, example, theme, state] = key.split('/');
+    const kind = state?.split('-')[0];
+    return Boolean(registered[component]?.includes(example)) && summary.themes.includes(theme) && !missing[renderer].has(key)
+      && (!state || (stateKinds.includes(kind) && !missing[renderer].has(`${component}/*/${theme}/${kind}`)));
+  };
+}
+
+/** Changes in count, over the results that both runs have an answer for. */
+function changes(current, base) {
+  const inCurrent = answered(current), inBase = answered(base);
+  return (component, renderer, theme) => {
+    const wanted = key => {
+      const [name, , itsTheme, state] = key.split('/');
+      return name === component && (theme ? !state && itsTheme === theme : Boolean(state));
+    };
+    const count = (run, other) => run.summary.differing[renderer].filter(key => wanted(key) && other(renderer, key)).length;
+    return count(current, inBase) - count(base, inCurrent);
+  };
+}
+
 const signed = n => (n >= 0 ? `+${n}` : `${n}`);
 
 function tableOf(current, baseline) {
-  const { themes, components, notMeasured: reasons } = current.summary;
-  const base = baseline && comparable(current, baseline) ? baseline.summary : null;
+  const { themes, components, notApplicable, notMeasured: reasons } = current.summary;
+  const base = baseline && comparable(current, baseline) ? baseline : null;
+  const change = base && changes(current, base);
   const names = Object.keys(components);
-  // A count changes only against the same number of measurements.
-  const value = (name, renderer, pick) => {
-    const [n, measured] = pick(components[name][renderer]);
-    const old = base?.components[name]?.[renderer] && pick(base.components[name][renderer]);
-    return { n, measured, delta: old && old[1] === measured ? n - old[0] : null };
+  const value = (name, renderer, theme) => {
+    const cell = components[name][renderer];
+    const [n, measured] = theme ? [cell.differs[theme], cell.measured[theme]] : [cell.states.differs, cell.states.measured];
+    return { n, measured, delta: change ? change(name, renderer, theme) : null };
   };
   const show = ({ n, delta }, suffix = '') => `${n}${suffix}${delta === null ? '' : ` (${signed(delta)})`}`;
   const sum = cells => ({
     n: cells.reduce((s, c) => s + c.n, 0),
     measured: cells.reduce((s, c) => s + c.measured, 0),
-    delta: cells.every(c => c.delta !== null) ? cells.reduce((s, c) => s + c.delta, 0) : null,
+    delta: change ? cells.reduce((s, c) => s + c.delta, 0) : null,
   });
   const columns = RENDERERS.map(renderer => ({
     renderer,
-    themes: themes.map(theme => names.map(name => value(name, renderer, c => [c.differs[theme], c.measured[theme]]))),
-    states: names.map(name => value(name, renderer, c => [c.states.differs, c.states.measured])),
+    themes: themes.map(theme => names.map(name => value(name, renderer, theme))),
+    states: names.map(name => value(name, renderer)),
   }));
   const measured = (name, renderer) => themes.reduce((s, theme) => s + components[name][renderer].measured[theme], 0);
   const worst = w => (w ? `${(w.share * 100).toFixed(1)} % ${w.id} (${w.theme})` : '–');
@@ -291,8 +328,9 @@ function tableOf(current, baseline) {
       worst(allWorst(column.renderer)),
     ];
   })]);
+  const size = run => RENDERERS.reduce((s, renderer) => s + run.summary.missing[renderer].length, 0);
   const note = base
-    ? `Changes in brackets are against the committed run at ${baseline.revision?.head?.slice(0, 9) ?? 'an unknown revision'}; a cell measured on a different number of examples shows none.`
+    ? `Changes in brackets are against the committed run at ${baseline.revision?.head?.slice(0, 9) ?? 'an unknown revision'}, over the results both runs have. Left out: ${size(current)} not measured in this run, ${size(base)} not measured in that one.`
     : 'There is no committed run on this kind of adapter; no change is shown.';
   const missing = Object.entries(reasons).map(([reason, n]) => `- ${reason}: ${n}`);
   return [
@@ -306,6 +344,9 @@ function tableOf(current, baseline) {
     '',
     ...(missing.length ? missing : ['- nothing']),
     '',
+    `Not counted, because neither side reacts (for opening: the reference does not): ${RENDERERS.map(r => `${PANE_NAMES[r]} ${notApplicable[r]}`).join(', ')} states.`,
+    '',
+    ...(current.unstable.length ? [`Measured, but the pane never held still: ${current.unstable.join(', ')}.`, ''] : []),
     'Never measured by this check:',
     '',
     ...NEVER_MEASURED.map(line => `- ${line}`),

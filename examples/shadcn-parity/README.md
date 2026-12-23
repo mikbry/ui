@@ -131,13 +131,13 @@ opening on the first popup or disclosure trigger. A state differs when the pane
 does not react, reacts where the reference does not, changes under 0.4 or over
 2.5 times as many pixels, lacks the hover underline, draws the changed region
 differently (over 0.2 %), or lacks the backdrop blur. A state to which neither
-side reacts (for opening: the reference does not) is not counted. The rules are
-in [viewer-diff.mjs](viewer-diff.mjs).
+side reacts (for opening: the reference does not) is not a difference; the table
+gives their number. The rules are in [viewer-diff.mjs](viewer-diff.mjs).
 
 **Not measured** is never counted as equal: a pane that does not load, a missing
-row or control, no WebGPU adapter, a blank canvas, a native select (the
-browser draws its popup outside the page), a browser that stops, or the time
-budget running out. The table lists each reason with its count, and what
+row or control, no WebGPU adapter, a blank canvas, a pane taller than the
+adapter's largest texture, a native select (the browser draws its popup outside
+the page), a browser that stops twice, or the time budget running out. The table lists each reason with its count, and what
 the check never measures: motion, the pressed state, unsampled controls, other
 widths, right-to-left beyond the RTL examples, differences under the threshold
 and anything the page draws over the canvas. "Does not differ" is not
@@ -145,7 +145,8 @@ and anything the page draws over the canvas. "Does not differ" is not
 
 **Recording.** `--record` stores the summary in `viewer-comparison.json` under
 `<platform>-<hardware|software>` and regenerates `VIEWER-COMPARISON.md`; later
-runs on the same kind of adapter show the change in each count. It refuses a
+runs on the same kind of adapter show the change in each count, over the results
+that both runs have, and say how many are left out. It refuses a
 partial run, an unknown adapter, and uncommitted changes under `crates/` or
 this example. To record a finished run, for example from a CI artifact:
 `node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.

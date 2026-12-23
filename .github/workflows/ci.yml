@@ -1404,7 +1404,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # About 45 minutes of comparison on the software adapter.
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -1469,7 +1470,7 @@ jobs:
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
           WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
-        run: node examples/shadcn-parity/compare-viewer.mjs --budget-minutes 25
+        run: node examples/shadcn-parity/compare-viewer.mjs --budget-minutes 60
       - name: Add the table to the job summary
         if: always()
         run: |

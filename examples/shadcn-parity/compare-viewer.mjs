@@ -24,14 +24,15 @@ const THEMES = ['light', 'dark'];
 const RECORDS = ['viewer-comparison.json', 'VIEWER-COMPARISON.md'];
 const PANES = ['reference', ...RENDERERS];
 const BUDGET = 'time budget used up';
+const STOPPED = 'browser stopped responding';
 const TAB_CAP = 90;
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
 /** A reason from a fixed list: error text can hold local paths. */
 class PaneError extends Error {}
-const reasonOf = error => {
+const reasonOf = (error, where) => {
   if (error instanceof PaneError) return error.message;
-  console.warn(String(error.stack ?? error).split('\n').slice(0, 3).join('\n'));
+  console.warn(where, String(error.stack ?? error).split('\n').slice(0, 3).join('\n'));
   return 'capture failed';
 };
 
@@ -137,6 +138,7 @@ const RECORD_ADAPTER = `if (navigator.gpu) {
     if (adapter?.info) {
       const { vendor, architecture, device, description, isFallbackAdapter } = adapter.info;
       window.__adapter = { vendor, architecture, device, description, isFallbackAdapter };
+      window.__maxTexture = adapter.limits.maxTextureDimension2D;
     }
     return adapter;
   };
@@ -163,7 +165,7 @@ const POPUP_BOX = `(() => {
 
 // ---- one browser ----
 
-async function openBrowser({ withPage, evaluate }) {
+async function openBrowser({ withPage, evaluate }, deadline) {
   let release, ready, failed;
   const opened = new Promise((done, fail) => { ready = done; failed = fail; });
   const url = `data:text/html,${encodeURIComponent('<html data-smoke="pass"><body></body></html>')}`;
@@ -173,12 +175,12 @@ async function openBrowser({ withPage, evaluate }) {
   const page = {
     dead: false,
     // Every call has a deadline: a hung or crashed browser must not hang the run.
-    async send(method, params = {}, ms = 30000) {
-      if (page.dead) throw new PaneError('browser stopped responding');
+    async send(method, params = {}, ms = deadline) {
+      if (page.dead) throw new PaneError(STOPPED);
       let timer;
       try {
         return await Promise.race([cdp.send(method, params), new Promise((_, fail) => {
-          timer = setTimeout(() => { page.dead = true; fail(new PaneError('browser stopped responding')); }, ms);
+          timer = setTimeout(() => { page.dead = true; fail(new PaneError(STOPPED)); }, ms);
         })]);
       } finally { clearTimeout(timer); }
     },
@@ -258,22 +260,37 @@ async function loadPane(context, page, pane, component, theme, heights) {
   }
   if (canvas) {
     const [w, h, cssW, cssH] = await page.evaluate(`(c => { const r = c.getBoundingClientRect(); return [c.width, c.height, r.width, r.height]; })(document.querySelector('canvas'))`);
+    if (cssH > await page.evaluate('window.__maxTexture ?? Infinity')) throw new PaneError("pane taller than the adapter's largest texture");
     if (w !== Math.round(cssW) || h !== Math.round(cssH)) throw new PaneError('canvas backing size differs from its CSS size');
     context.adapter ??= await page.evaluate('window.__adapter ?? null');
   }
   const broken = await page.evaluate('[...document.images].filter(i => !i.complete || !i.naturalWidth).length');
   if (broken) context.brokenImages.add(`${component} ${PANE_NAMES[pane]}: ${broken}`);
 
+  let unread = 0;
   const capture = async region => {
     if (canvas) {
-      const got = await page.evaluate(CANVAS_REGION(region));
+      // A canvas that stays silent must not use up the time of the others.
+      if (unread === 2) throw new PaneError('canvas not read in time');
+      let got;
+      for (let attempt = 1; !got; attempt++) {
+        // A busy software adapter can miss the deadline of one read.
+        try { got = await page.evaluate(CANVAS_REGION(region)); }
+        catch (error) {
+          if (page.dead || !/Timed out reading/.test(error.message)) throw error;
+          if (attempt === 3) {
+            unread++;
+            throw new PaneError('canvas not read in time');
+          }
+        }
+      }
       return { width: got.width, height: got.height, channels: 4, data: inflateSync(Buffer.from(got.data, 'base64')) };
     }
     const shot = await page.send('Page.captureScreenshot', { format: 'png', clip: { ...region, scale: 1 }, optimizeForSpeed: true });
     return decodePixels(Buffer.from(shot.data, 'base64'));
   };
   return {
-    page, canvas, width, height, rows,
+    page, canvas, width, height, rows, where: `${component} ${theme} ${PANE_NAMES[pane]}:`,
     settle,
     capture,
     /** Two identical consecutive frames, with a limit. */
@@ -359,7 +376,7 @@ function regionAround(control, pane) {
 
 /** `{ rest, state }` or `{ reason }` for every hover and focus target of a loaded pane. */
 async function captureStates(context, pane, whole, targets, reference) {
-  const { page, canvas } = pane;
+  const { page, canvas, where } = pane;
   const name = PANE_NAMES[reference ? 'reference' : canvas ? 'webgpu' : 'dom'];
   const shots = new Map();
   const controls = reference ? null : await pane.controls();
@@ -385,27 +402,30 @@ async function captureStates(context, pane, whole, targets, reference) {
   for (const item of found) {
     const { target, control, region } = item;
     if (context.expired()) { shots.set(target, { reason: BUDGET }); continue; }
-    if (target.state === 'hover') {
-      if (!hoverable) { shots.set(target, { reason: `hover media query is false in ${name}` }); continue; }
-      const rest = restOf(region);
-      const { x, y } = centre(control);
-      let state;
-      // A busy browser can miss a hover: "nothing changed" is only kept on a second try.
-      for (let attempt = 0; attempt < 2 && (!state || samePixels(state, rest)); attempt++) {
-        if (attempt) await sleep(300);
-        await mouse(page, 'mouseMoved', x, y);
-        state = await pane.stable(region);
-        await park(page);
+    // One control that cannot be captured does not cost the others.
+    try {
+      if (target.state === 'hover') {
+        if (!hoverable) { shots.set(target, { reason: `hover media query is false in ${name}` }); continue; }
+        const rest = restOf(region);
+        const { x, y } = centre(control);
+        let state;
+        // A busy browser can miss a hover: "nothing changed" is only kept on a second try.
+        for (let attempt = 0; attempt < 2 && (!state || samePixels(state, rest)); attempt++) {
+          if (attempt) await sleep(300);
+          await mouse(page, 'mouseMoved', x, y);
+          state = await pane.stable(region);
+          await park(page);
+        }
+        shots.set(target, { rest, state });
+      } else if (canvas) {
+        walk.push({ ...item, rest: restOf(region) });
+      } else {
+        const rest = restOf(region);
+        await page.evaluate(`window.__controls[${control.index}].focus({ focusVisible: true, preventScroll: true })`);
+        shots.set(target, { rest, state: await pane.stable(region) });
+        await page.evaluate('document.activeElement?.blur()');
       }
-      shots.set(target, { rest, state });
-    } else if (canvas) {
-      walk.push({ ...item, rest: restOf(region) });
-    } else {
-      const rest = restOf(region);
-      await page.evaluate(`window.__controls[${control.index}].focus({ focusVisible: true, preventScroll: true })`);
-      shots.set(target, { rest, state: await pane.stable(region) });
-      await page.evaluate('document.activeElement?.blur()');
-    }
+    } catch (error) { shots.set(target, { reason: reasonOf(error, where) }); }
   }
   if (walk.length) {
     // One walk with Tab, capturing each target as it is reached.
@@ -416,7 +436,8 @@ async function captureStates(context, pane, whole, targets, reference) {
       const at = await page.evaluate(CANVAS_FOCUS);
       for (let i = walk.length - 1; at && i >= 0; i--) {
         if (!contains(walk[i].control, at)) continue;
-        shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) });
+        try { shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) }); }
+        catch (error) { shots.set(walk[i].target, { reason: reasonOf(error, where) }); }
         walk.splice(i, 1);
         steps = -1;
       }
@@ -441,18 +462,18 @@ async function openControl(page, component, control) {
 
 const wholeOf = pane => ({ x: 0, y: 0, width: pane.width, height: pane.height });
 
-function saveImages(context, component, name, images) {
+function saveImages(context, [component, name, images]) {
   const dir = join(context.options.outDir, 'images', component);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${name}.png`), encodePng(sideBySide(images)));
 }
 
 /** Rows at rest, hover and focus of one component in one theme. */
-async function restJob(context, worker, { component, theme, rows }) {
+async function restJob(context, worker, { component, theme, rows }, out) {
   const states = context.options.states.filter(state => state !== 'open');
   const records = Object.fromEntries(RENDERERS.map(renderer => [renderer, new Map(rows.map(row => {
     const item = { component, example: row.id, theme, renderer, result: notMeasured('not reached') };
-    context.rows.push(item);
+    out.rows.push(item);
     return [row.id, item];
   }))]));
   const crops = {}, shots = {};
@@ -484,7 +505,7 @@ async function restJob(context, worker, { component, theme, rows }) {
         }
       }
     } catch (error) {
-      const reason = reasonOf(error);
+      const reason = reasonOf(error, `${component} ${theme} ${PANE_NAMES[pane]}:`);
       if (reference) referenceReason = `reference: ${reason}`;
       else for (const item of records[pane].values()) item.result = notMeasured(reason);
       shots[pane] = { reason: reference ? referenceReason : reason };
@@ -497,25 +518,26 @@ async function restJob(context, worker, { component, theme, rows }) {
       }
       shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference) };
     } catch (error) {
-      shots[pane] = { reason: reference ? `reference: ${reasonOf(error)}` : reasonOf(error) };
+      const reason = reasonOf(error, loaded.where);
+      shots[pane] = { reason: reference ? `reference: ${reason}` : reason };
     }
   }
 
   if (referenceReason) {
     for (const renderer of RENDERERS) {
       for (const item of records[renderer].values()) item.result = notMeasured(referenceReason);
-      if (states.length) context.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(referenceReason) });
+      if (states.length) out.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(referenceReason) });
     }
     return;
   }
 
   for (const row of rows) {
     if (!RENDERERS.some(r => records[r].get(row.id).result.differs)) continue;
-    saveImages(context, component, `${row.id}-${theme}`, PANES.map(pane => crops[pane].get(row.id)?.image));
+    out.images.push([component, `${row.id}-${theme}`, PANES.map(pane => crops[pane].get(row.id)?.image)]);
   }
   if (states.length && !shots.reference?.map) {
     for (const renderer of RENDERERS) {
-      context.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(shots.reference?.reason ?? 'not reached') });
+      out.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(shots.reference?.reason ?? 'not reached') });
     }
     return;
   }
@@ -528,22 +550,23 @@ async function restJob(context, worker, { component, theme, rows }) {
       const reason = expected?.reason ?? shots[renderer]?.reason ?? own?.reason ?? (own ? null : 'not reached');
       const result = reason ? notMeasured(reason) : compareState(state, expected, own);
       differs ||= Boolean(result.differs);
-      context.states.push({ component, example: row.id, theme, renderer, state, n, result });
+      out.states.push({ component, example: row.id, theme, renderer, state, n, result });
     }
-    if (differs) saveImages(context, component, `${row.id}-${theme}-${state}-${n}`, PANES.map(pane => shots[pane]?.map?.get(target)?.state));
+    if (differs) out.images.push([component, `${row.id}-${theme}-${state}-${n}`, PANES.map(pane => shots[pane]?.map?.get(target)?.state)]);
   }
 }
 
 /** Popups and disclosures: whole panes, and a reload after each one. */
-async function openJob(context, worker, { component, theme, rows }) {
-  const push = (example, renderer, result) => context.states.push({ component, example, theme, renderer, state: 'open', n: 0, result });
+async function openJob(context, worker, { component, theme, rows }, out) {
+  const where = `${component} ${theme} open:`;
+  const push = (example, renderer, result) => out.states.push({ component, example, theme, renderer, state: 'open', n: 0, result });
   const load = async pane => loadPane(context, await worker.page(), pane, component, theme, rows);
   let targets, loaded;
   try {
     loaded = await load('reference');
     targets = targetsOf(loaded.rows, await loaded.controls(), ['open']);
   } catch (error) {
-    const reason = `reference: ${reasonOf(error)}`;
+    const reason = `reference: ${reasonOf(error, where)}`;
     for (const renderer of RENDERERS) push('*', renderer, notMeasured(reason));
     return;
   }
@@ -561,14 +584,18 @@ async function openJob(context, worker, { component, theme, rows }) {
       reference = { rest, state: await loaded.stable(wholeOf(loaded)) };
       popup = await loaded.page.evaluate(POPUP_BOX);
     } catch (error) {
-      const reason = `reference: ${reasonOf(error)}`;
+      const reason = `reference: ${reasonOf(error, where)}`;
       for (const renderer of RENDERERS) push(id, renderer, notMeasured(reason));
       loaded = null;
       continue;
     }
     loaded = null;
-    // Nothing opened in the reference: not applicable, the panes need no run.
-    if (compareState('open', reference, reference).status === 'not-applicable') continue;
+    // Nothing opened in the reference: the panes need no run.
+    const opened = compareState('open', reference, reference);
+    if (opened.status === 'not-applicable') {
+      for (const renderer of RENDERERS) push(id, renderer, opened);
+      continue;
+    }
     const images = { reference: reference.state };
     let differs = false;
     for (const renderer of RENDERERS) {
@@ -586,12 +613,12 @@ async function openJob(context, worker, { component, theme, rows }) {
         images[renderer] = state;
         result = compareState('open', reference, { rest, state }, popup);
       } catch (error) {
-        result = notMeasured(reasonOf(error));
+        result = notMeasured(reasonOf(error, where));
       }
       differs ||= Boolean(result.differs);
       push(id, renderer, result);
     }
-    if (differs) saveImages(context, component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]));
+    if (differs) out.images.push([component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane])]);
   }
 }
 
@@ -660,9 +687,9 @@ export async function runComparison(input = {}) {
         if (session?.page.dead) { await session.close(); session = null; }
         for (let attempt = 1; !session; attempt++) {
           // A launch can fail once on a busy machine.
-          try { session = await openBrowser({ withPage, evaluate }); }
+          try { session = await openBrowser({ withPage, evaluate }, Math.max(30000, context.loadTimeout)); }
           catch (error) {
-            reasonOf(error);
+            reasonOf(error, 'browser start:');
             if (attempt === 3) throw new PaneError('browser did not start');
           }
         }
@@ -672,15 +699,22 @@ export async function runComparison(input = {}) {
     };
     try {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
-        const mark = [context.rows.length, context.states.length];
-        try { await job.run(context, own, job); }
-        catch (error) {
-          // The job itself failed: whatever it did not fill stays "not measured".
-          const result = notMeasured(reasonOf(error));
-          if (context.states.length === mark[1]) {
-            for (const renderer of RENDERERS) context.states.push({ component: job.component, example: '*', theme: job.theme, renderer, state: 'all', n: 0, result });
+        let out;
+        for (let attempt = 1; ; attempt++) {
+          out = { rows: [], states: [], images: [] };
+          try { await job.run(context, own, job, out); }
+          catch (error) {
+            // The job itself failed: whatever it did not fill stays "not measured".
+            const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
+            const state = options.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
+            if (state) for (const renderer of RENDERERS) out.states.push({ component: job.component, example: '*', theme: job.theme, renderer, state, n: 0, result });
           }
+          // Once more in a new browser when this one stopped.
+          if (attempt === 2 || context.expired() || ![...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED))) break;
         }
+        context.rows.push(...out.rows);
+        context.states.push(...out.states);
+        for (const image of out.images) saveImages(context, image);
         report(job.component);
       }
     } finally { await session?.close(); }
@@ -701,7 +735,7 @@ export async function runComparison(input = {}) {
   return {
     schema: 'mikui-viewer-comparison/1', revision, browser: context.browser, adapter: context.adapter,
     platform: process.platform, date: new Date().toISOString().slice(0, 10), width: options.width, thresholds: THRESHOLDS,
-    partial, themes: options.themes,
+    partial, themes: options.themes, stateKinds: options.states,
     registered: Object.fromEntries(options.components.map(c => [c, rows.filter(r => r.component === c).map(r => r.id)])),
     rows: context.rows.sort(order), states: context.states.sort(order),
     unstable: [...context.unstable].sort(), brokenImages: [...context.brokenImages].sort(),
