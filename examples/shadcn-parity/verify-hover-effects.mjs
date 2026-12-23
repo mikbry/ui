@@ -18,6 +18,8 @@
 // narrow a run; `HOVER_VERBOSE=1` prints every difference with its values.
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import {batchRows, loadRows, MAX_PANE_HEIGHT} from './viewer-diff.mjs';
 
 // Headless Linux can report no pointing device, and then no hover style
 // applies. Set before measure-input-text.mjs, which reads the variable, loads.
@@ -30,6 +32,7 @@ const {closeServer, evaluate, port, withPage} = await import('./measure-input-te
 const components = ['accordion', 'attachment', 'bubble', 'code-block', 'combobox', 'empty', 'field',
   'input-group', 'message-scroller', 'progress'];
 const only = process.env.HOVER_ONLY?.split(',');
+const here = fileURLToPath(new URL('.', import.meta.url));
 const themes = process.env.HOVER_THEME ? [process.env.HOVER_THEME] : ['light', 'dark'];
 const viewport = {width: 1270, height: 900, deviceScaleFactor: 1, mobile: false};
 // Without this a Spinner repaints the canvas on every frame, and on a software
@@ -441,8 +444,8 @@ async function domPage(path, component, theme, rowSelector, rowName, work) {
   });
 }
 
-async function canvasPage(component, theme, work) {
-  const url = `http://127.0.0.1:${port}/webgpu.html?component=${component}&theme=${theme}&canvasRenderMode=readable`;
+async function canvasPage(component, theme, rows, work) {
+  const url = `http://127.0.0.1:${port}/webgpu.html?component=${component}&theme=${theme}&canvasRenderMode=readable&rows=${rows.join(',')}`;
   return withPage(url, async cdp => {
     const read = expression => evaluate(cdp, expression, {awaitPromise: true});
     await read(`(${trackPaint})()`);
@@ -457,6 +460,8 @@ async function canvasPage(component, theme, work) {
       previous = now;
       await delay(150);
     }, `${component} canvas controls`);
+    const height = await read('document.querySelector("canvas").height');
+    assert.ok(height <= MAX_PANE_HEIGHT, `${component}: a canvas of ${height} px is cut off on some adapters`);
     const frames = () => read('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
     const controls = () => read(canvasControls);
     const stable = async (box, label) => {
@@ -695,27 +700,33 @@ try {
         }
       });
       lap('dom');
-      await canvasPage(component, theme, async ({controls, hover}) => {
-        for (const ref of reference.found) {
-          const got = await hover(ref.key);
-          if (!got) {
-            if (process.env.HOVER_VERBOSE) console.log(ref.key, (await controls()).filter(p => p.key.startsWith(ref.key.split('/')[0] + '/')).map(p => p.key).join(' | '));
-            report(component, theme, ref.key, 'canvas', ['control not found']); continue;
+      // The texture of a taller page is cut off on some adapters.
+      const batches = batchRows(loadRows(here, [component])).map(batch => batch.map(row => row.id));
+      const unplaced = reference.found.filter(ref => !batches.flat().includes(ref.key.split('/')[0]));
+      assert.deepEqual(unplaced.map(ref => ref.key), [], `${component}: examples without a row`);
+      for (const batch of batches) {
+        await canvasPage(component, theme, batch, async ({controls, hover}) => {
+          for (const ref of reference.found.filter(ref => batch.includes(ref.key.split('/')[0]))) {
+            const got = await hover(ref.key);
+            if (!got) {
+              if (process.env.HOVER_VERBOSE) console.log(ref.key, (await controls()).filter(p => p.key.startsWith(ref.key.split('/')[0] + '/')).map(p => p.key).join(' | '));
+              report(component, theme, ref.key, 'canvas', ['control not found']); continue;
+            }
+            count.canvas++;
+            const failures = compareCanvas(ref, got);
+            if (!sameImage(got.rest, await got.leave())) failures.push('still changed after leaving');
+            report(component, theme, ref.key, 'canvas', failures);
           }
-          count.canvas++;
-          const failures = compareCanvas(ref, got);
-          if (!sameImage(got.rest, await got.leave())) failures.push('still changed after leaving');
-          report(component, theme, ref.key, 'canvas', failures);
-        }
-        if (component === 'accordion') {
-          const disabled = (await controls()).filter(p => p.disabled);
-          assert.ok(disabled.length, 'the canvas has a disabled Accordion trigger');
-          for (const {key} of disabled) {
-            const got = await hover(key);
-            assert.ok(sameImage(got.rest, got.over), `${key}: a disabled trigger has no hover effect`);
+          if (component === 'accordion') {
+            const disabled = (await controls()).filter(p => p.disabled);
+            assert.ok(disabled.length, 'the canvas has a disabled Accordion trigger');
+            for (const {key} of disabled) {
+              const got = await hover(key);
+              assert.ok(sameImage(got.rest, got.over), `${key}: a disabled trigger has no hover effect`);
+            }
           }
-        }
-      });
+        });
+      }
       console.log(`${component} ${theme}: ${JSON.stringify(count)}`);
   };
   // Each job has its own browsers; a few run side by side.
@@ -724,12 +735,15 @@ try {
   }));
   unexpected.sort();
   if (process.env.HOVER_VERBOSE) console.log(unexpected.join('\n'));
-  if (!only && !process.env.HOVER_THEME) {
-    const stale = [...listed].flatMap(([key, [, aspects]]) => aspects.map(aspect => `${key}: ${aspect}`))
-  .filter(entry => !used.has(entry));
-    assert.deepEqual(stale, [], 'listed differences that no longer differ');
-  }
-  assert.equal(unexpected.length, 0, `hover differences:\n${unexpected.join('\n')}`);
+  // A narrowed run tests the entries it covers; one theme cannot settle an
+  // entry for both.
+  const covered = key => (!only || only.includes(key.split('/')[0]))
+    && (themes.length > 1 || key.endsWith('/' + themes[0]));
+  const stale = [...listed].filter(([key]) => covered(key))
+    .flatMap(([key, [, aspects]]) => aspects.map(aspect => `${key}: ${aspect}`))
+    .filter(entry => !used.has(entry));
+  assert.ok(!unexpected.length && !stale.length, `hover differences:\n${unexpected.join('\n')}\n`
+    + `listed differences that no longer differ:\n${stale.join('\n')}`);
   console.log(`PASS hover effects in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 } finally {
   closeServer();
