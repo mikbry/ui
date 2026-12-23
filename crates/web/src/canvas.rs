@@ -261,6 +261,11 @@ struct CanvasApp {
     config: wgpu::SurfaceConfiguration,
     renderer: EmbeddedRenderer,
     readable: Option<ReadableCanvas>,
+    /// Direct mode's readable attachment, held only while a scrim is painted.
+    scrim_present: Option<OpaqueSrgbPresent>,
+    /// Whether the canvas format can be sampled. Without it a scrim paints its
+    /// flat fallback.
+    scrim_target_supported: bool,
     active_render_mode: CanvasRenderMode,
     core: mikui_core::components::Mikui,
     retired: Retired,
@@ -1478,12 +1483,28 @@ impl CanvasApp {
             .readable
             .as_mut()
             .filter(|_| mode == CanvasRenderMode::ReadableSrgb);
-        let (renderer, target) = match &mut readable {
-            Some(readable) => (
+        // A scrim samples what is under it, and the canvas itself cannot be
+        // sampled: draw into an attachment of its format while one is open.
+        let has_scrim = scene
+            .primitives
+            .iter()
+            .any(|primitive| matches!(primitive, Primitive::Scrim(_)));
+        if !has_scrim || readable.is_some() {
+            self.scrim_present = None;
+        } else if self.scrim_target_supported && self.scrim_present.is_none() {
+            self.scrim_present = Some(OpaqueSrgbPresent::unchanged(
+                &self.device,
+                self.config.format,
+            ));
+        }
+        let sampleable = readable.is_some() || self.scrim_present.is_some();
+        let (renderer, target) = match (&mut readable, &mut self.scrim_present) {
+            (Some(readable), _) => (
                 &mut readable.renderer,
                 readable.present.target(&self.device, physical),
             ),
-            None => (&mut self.renderer, &view),
+            (None, Some(present)) => (&mut self.renderer, present.target(&self.device, physical)),
+            (None, None) => (&mut self.renderer, &view),
         };
         let surface = self.theme.tokens.surface;
         let [r, g, b, a] = match mode {
@@ -1516,18 +1537,32 @@ impl CanvasApp {
             });
         }
 
-        renderer.render_into(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            target,
-            physical,
-            scene,
-            self.text_system.as_ref(),
-        );
+        if sampleable {
+            renderer.render_into_readable(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                target,
+                physical,
+                scene,
+                self.text_system.as_ref(),
+            );
+        } else {
+            renderer.render_into(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                target,
+                physical,
+                scene,
+                self.text_system.as_ref(),
+            );
+        }
 
         if let Some(readable) = readable {
             readable.present.present(&mut encoder, &view);
+        } else if let Some(present) = &self.scrim_present {
+            present.present(&mut encoder, &view);
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
@@ -7652,6 +7687,11 @@ pub async fn mount_with_render_mode(
         present: OpaqueSrgbPresent::new(&device, surface_format),
     });
 
+    let scrim_target_supported = adapter
+        .get_texture_format_features(surface_format)
+        .allowed_usages
+        .contains(OpaqueSrgbPresent::USAGE);
+
     let app = CanvasApp {
         canvas: canvas.clone(),
         editor_semantics: editor_semantics::EditorSemantics::default(),
@@ -7661,6 +7701,8 @@ pub async fn mount_with_render_mode(
         config,
         renderer,
         readable,
+        scrim_present: None,
+        scrim_target_supported,
         active_render_mode: CanvasRenderMode::Direct,
         core,
         retired: Retired::default(),

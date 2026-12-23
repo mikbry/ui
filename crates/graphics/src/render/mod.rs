@@ -77,6 +77,8 @@ use disabled_layer::DisabledLayerCompositor;
 #[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 #[cfg(not(target_arch = "wasm32"))]
+use scrim::{ScrimDraw, ScrimRenderer};
+#[cfg(not(target_arch = "wasm32"))]
 use shadow::{
     build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices,
     shadow_vertices_for_range,
@@ -525,6 +527,9 @@ enum LaneDraw {
     /// Close the most recently opened `PushLayer` scope and composite the
     /// scratch layer back. See [`crate::types::Primitive::PopLayer`].
     PopLayer,
+    /// Dim and blur the frame so far. Like `Backdrop`, drawn by the dispatch
+    /// loop between pass segments.
+    Scrim(ScrimDraw),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -538,7 +543,10 @@ impl LaneDraw {
             | LaneDraw::Shadow { clip, .. } => Some(*clip),
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip, _) => Some(*clip),
-            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => None,
+            LaneDraw::Backdrop { .. }
+            | LaneDraw::PushLayer(_, _, _)
+            | LaneDraw::PopLayer
+            | LaneDraw::Scrim(_) => None,
         }
     }
 }
@@ -564,6 +572,13 @@ mod backdrop;
 /// encoded embedded renderer can isolate a layer in its own scratch target.
 #[cfg(not(target_arch = "wasm32"))]
 mod disabled_layer;
+
+/// `Primitive::Scrim` over a sampleable target. Cross-platform: the windowed
+/// and embedded renderers share it.
+mod scrim;
+
+#[cfg(all(test, feature = "gpu-tests"))]
+mod scrim_gpu;
 #[cfg(not(target_arch = "wasm32"))]
 mod shared;
 #[cfg(all(test, feature = "gpu-tests", not(target_arch = "wasm32")))]
@@ -890,6 +905,8 @@ struct NativeFrame {
     /// [`Self::shadow_pipeline`] issue). Resized alongside
     /// [`Self::intermediate_view`].
     disabled_layer: DisabledLayerCompositor,
+    /// Built on the first scrim, so a window without a modal pays nothing.
+    scrim: Option<ScrimRenderer>,
     /// Textured-quad pipeline for `Primitive::Image` (#196), built against
     /// the linear intermediate's format — same reasoning as
     /// [`Self::ui_pipeline`].
@@ -1472,6 +1489,7 @@ impl NativeFrame {
             msaa_color_view,
             backdrop_blur,
             disabled_layer,
+            scrim: None,
             image_pipeline: scene.image.clone(),
             image_textures: shared.image_textures.clone(),
             shadow_pipeline: scene.shadow.clone(),
@@ -1947,6 +1965,27 @@ impl NativeFrame {
                         });
                     }
                 }
+                RenderCommand::Scrim(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                    for primitive in &primitives[range] {
+                        let crate::types::Primitive::Scrim(scrim) = primitive else {
+                            continue;
+                        };
+                        lane_draws.push(LaneDraw::Scrim(ScrimDraw {
+                            rect: transform_layer_rect(scrim.rect, transform_stack.last()),
+                            color: scrim.color,
+                            sigma: scrim.sigma,
+                            clip: clip_stack.last().copied(),
+                        }));
+                    }
+                }
                 RenderCommand::Image(_) => {
                     // Flush any open triangle run so each image composites
                     // over exactly the primitives that preceded it — same
@@ -2267,6 +2306,35 @@ impl NativeFrame {
                         i = children_end + 1;
                         segment_start = i;
                     }
+                    LaneDraw::Scrim(scrim) => {
+                        draw_segment(&mut encoder, &lane_draws[segment_start..i]);
+                        let dpr = [device_pixel_ratio, device_pixel_ratio_y];
+                        if let Some(region) = scrim.region(dpr, (width, height)) {
+                            if let Some(msaa) = msaa {
+                                force_msaa_resolve(&mut encoder, msaa, &self.intermediate_view);
+                            }
+                            let renderer = self.scrim.get_or_insert_with(|| {
+                                ScrimRenderer::new(
+                                    &self.device,
+                                    self.intermediate_texture.format(),
+                                    self.sample_count,
+                                    true,
+                                )
+                            });
+                            renderer.prepare(&self.device, (width, height));
+                            renderer.draw(
+                                &self.device,
+                                &mut encoder,
+                                &self.intermediate_view,
+                                draw_target,
+                                region,
+                                dpr.map(|ratio| scrim.sigma * ratio),
+                                scrim.color,
+                            );
+                        }
+                        i += 1;
+                        segment_start = i;
+                    }
                     LaneDraw::PopLayer => {
                         unreachable!(
                             "every LaneDraw::PopLayer is consumed by its own PushLayer's \
@@ -2462,7 +2530,10 @@ fn draw_pass_segment(
             LaneDraw::Slug(prepared, _, mask_bind_group) => {
                 slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop { .. } | LaneDraw::PushLayer(_, _, _) | LaneDraw::PopLayer => {}
+            LaneDraw::Backdrop { .. }
+            | LaneDraw::PushLayer(_, _, _)
+            | LaneDraw::PopLayer
+            | LaneDraw::Scrim(_) => {}
             LaneDraw::Image {
                 buffer,
                 bind_group,
@@ -2934,7 +3005,7 @@ fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(
                     )));
                 }
             }
-            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. } => {
+            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. } | Primitive::Scrim(_) => {
                 if let Some(outer) = open_at {
                     return Err(MikuiError::rendering(format!(
                         "scene primitive {index}: backdrop effect drawn inside an open \
@@ -3030,6 +3101,11 @@ fn cull_offscreen_layers_and_backdrops(
                 if resolved_scissor(*clip, target_width, target_height).is_none() {
                     keep[i] = false;
                 }
+                i += 1;
+            }
+            LaneDraw::Scrim(scrim) => {
+                let dpr = [device_pixel_ratio_x, device_pixel_ratio_y];
+                keep[i] = scrim.region(dpr, (target_width, target_height)).is_some();
                 i += 1;
             }
             LaneDraw::PushLayer(rect, _, clip) => {
