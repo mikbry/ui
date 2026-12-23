@@ -21,7 +21,7 @@ pub fn choice(checked: bool) -> ChoiceRecipe {
         labels: "flex flex-col flex-1 gap-1",
         heading: "flex items-center gap-2",
         title: "text-sm font-medium",
-        description: "text-sm text-muted-foreground",
+        description: "text-sm leading-normal text-muted-foreground",
         indicator: "w-4 h-4 shrink-0",
         card: Surface {
             radius: 18.,

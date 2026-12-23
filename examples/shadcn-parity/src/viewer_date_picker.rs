@@ -130,7 +130,7 @@ fn trigger(kind: Example, label: &str, class: &str) -> Button {
 fn column(class: &str, label: &str, button: Button) -> View {
     View::new()
         .class(format!("flex flex-col gap-2 {class}"))
-        .child(Label::new(label).class("text-sm font-medium"))
+        .child(Label::new(label).class("text-sm leading-snug font-medium"))
         .child(button)
 }
 
@@ -181,7 +181,11 @@ fn editor(kind: Example, label: &str, value: &str, placeholder: &str, class: &st
     );
     View::new()
         .class(format!("flex flex-col gap-2 {class}"))
-        .child(Label::new(label).class("text-sm font-medium").for_id(id))
+        .child(
+            Label::new(label)
+                .class("text-sm leading-snug font-medium")
+                .for_id(id),
+        )
         .child(group)
 }
 
@@ -209,7 +213,7 @@ fn time() -> View {
                 .class("w-32 flex flex-col gap-2")
                 .child(
                     Label::new("Time")
-                        .class("text-sm font-medium")
+                        .class("text-sm leading-snug font-medium")
                         .for_id("time-picker-optional"),
                 )
                 .child(

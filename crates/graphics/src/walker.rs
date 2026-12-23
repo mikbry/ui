@@ -119,6 +119,7 @@ use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
     NodeId, NodeKind, ResolvedStyle, TextVariant,
 };
+use mikui_style::element::Paragraph;
 use mikui_text::{
     FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
 };
@@ -132,7 +133,7 @@ use crate::components::{
 };
 use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::scroll::ScrollState;
-use crate::tessellation::map_align;
+use crate::tessellation::{line_budget, map_align};
 use crate::theme::{
     ButtonSize, ButtonStyle, ButtonVariant as ThemeButtonVariant, CardStyle, InputStyle,
     ShadowStyle, TextVariant as ThemeTextVariant, WgpuTheme,
@@ -810,6 +811,7 @@ impl WgpuLeafMeasure<'_> {
         text: &mikui_runtime::rich_text::RichText,
         variant: TextVariant,
         style: &ResolvedStyle,
+        paragraph: Option<&Paragraph>,
     ) -> PreparedRichText {
         let font_size = text_font_size_px(variant, style);
         PreparedRichText::new(
@@ -818,7 +820,26 @@ impl WgpuLeafMeasure<'_> {
             self.text_faces(),
             resolved_font_weight(style),
             font_size,
-            leading_none_line_height_px(font_size, style),
+            resolved_line_height_px(font_size, style, paragraph),
+        )
+    }
+
+    fn measure_rich_paragraph(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+        paragraph: Option<&Paragraph>,
+    ) -> Measured {
+        let layout = self
+            .prepare_rich_text(text, variant, style, paragraph)
+            .layout(max_width_px, TextAlign::Start);
+        let (top, bottom) =
+            text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
+        Measured::new(
+            max_width_px.map_or(layout.width, |width| width.max(0.0)),
+            layout.height + top + bottom,
         )
     }
 
@@ -851,9 +872,10 @@ impl WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
         weight: FontWeight,
+        paragraph: Option<&Paragraph>,
     ) -> Measured {
         let font_size = text_font_size_px(variant, style);
-        let line_height = leading_none_line_height_px(font_size, style);
+        let line_height = resolved_line_height_px(font_size, style, paragraph);
         let align = if style.text_center {
             TextAlign::Center
         } else {
@@ -986,6 +1008,25 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             style,
             max_width_px,
             resolved_font_weight(style),
+            None,
+        )
+    }
+
+    fn measure_text_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.measure_text_inner(
+            &text.content,
+            text.variant,
+            style,
+            max_width_px,
+            resolved_font_weight(style),
+            tree.presentation::<Paragraph>(id),
         )
     }
 
@@ -996,15 +1037,20 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        let layout = self
-            .prepare_rich_text(text, variant, style)
-            .layout(max_width_px, TextAlign::Start);
-        let (top, bottom) =
-            text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
-        Measured::new(
-            max_width_px.map_or(layout.width, |width| width.max(0.0)),
-            layout.height + top + bottom,
-        )
+        self.measure_rich_paragraph(text, variant, style, max_width_px, None)
+    }
+
+    fn measure_rich_text_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let paragraph = tree.presentation::<Paragraph>(id);
+        self.measure_rich_paragraph(text, variant, style, max_width_px, paragraph)
     }
 
     fn min_content_rich_text_width(
@@ -1013,7 +1059,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         variant: TextVariant,
         style: &ResolvedStyle,
     ) -> f32 {
-        self.prepare_rich_text(text, variant, style)
+        self.prepare_rich_text(text, variant, style, None)
             .min_content_width()
     }
 
@@ -1041,8 +1087,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         } else {
             label_style.font_size_px
         };
-        let line_height = if style.leading_none || style.text_size.is_some() {
-            leading_none_line_height_px(font_size, style)
+        let line_height = if style.leading_variant().is_some() || style.text_size.is_some() {
+            resolved_line_height_px(font_size, style, None)
         } else {
             label_style.line_height_px
         };
@@ -1908,12 +1954,17 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             let metrics = preformatted::viewport(text, max_width_px);
             return Measured::new(metrics.width, metrics.height);
         }
-        let mut measured = self.measure_text_node(id, text, style, max_width_px);
+        let mut measured = if self.labels.is_some_and(|labels| labels.contains_key(&id)) {
+            self.measure_text_node(id, text, style, max_width_px)
+        } else {
+            self.leaf
+                .measure_text_leaf(tree, id, text, style, max_width_px)
+        };
         // The text backend derives the paint line budget from the inner height.
         // Leave intrinsic width and the full semantic text unchanged.
         if let Some(lines) = tree.presentation::<mikui_style::element::LineClamp>(id) {
             let font = text_font_size_px(text.variant, style);
-            let line = leading_none_line_height_px(font, style);
+            let line = resolved_line_height_px(font, style, tree.presentation::<Paragraph>(id));
             let (top, bottom) =
                 text_border_insets_px(style, self.leaf.theme.tokens.spacing.stroke_width_hairline);
             measured.size.height = measured
@@ -1951,6 +2002,19 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
     ) -> Measured {
         self.leaf
             .measure_rich_text(text, variant, style, max_width_px)
+    }
+
+    fn measure_rich_text_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_rich_text_leaf(tree, id, text, variant, style, max_width_px)
     }
 
     fn min_content_rich_text_width(
@@ -3089,13 +3153,17 @@ fn paint_alert_dialog_link(
         return;
     };
     let font_size = text_font_size_px(text.variant, &description.resolved);
-    let line_height = leading_none_line_height_px(font_size, &description.resolved);
+    let line_height = resolved_line_height_px(
+        font_size,
+        &description.resolved,
+        ctx.tree.presentation::<Paragraph>(description.id),
+    );
     let spec = LayoutSpec {
         font_id: ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         font_size_px: font_size,
         line_height_px: line_height,
         align: mikui_text::TextAlign::Center,
-        max_lines: Some((rect.size.height / line_height).floor().max(1.0) as usize),
+        max_lines: Some(line_budget(rect.size.height, line_height)),
         ..LayoutSpec::default()
     };
     let start = before.chars().count() as u32;
@@ -6260,10 +6328,10 @@ fn render_text(
     }
     let style = &node.resolved;
     let font_size = text_font_size_px(text.variant, style);
-    let line_height = leading_none_line_height_px(font_size, style);
+    let paragraph = ctx.tree.presentation::<Paragraph>(node.id);
+    let line_height = resolved_line_height_px(font_size, style, paragraph);
 
     let group = mikui_core::components::input_group::slot_parent(ctx.tree, node);
-    let line_height = if group.is_some() { 20.0 } else { line_height };
     let body_style = ctx.theme.body_style();
     let color = resolve_text_color(style, ctx.theme, ctx.current_foreground);
 
@@ -6401,7 +6469,7 @@ fn render_text(
     } else if let Some(rich) = ctx.tree.rich_text(node.id) {
         let rich_layout = layout
             .text_measure
-            .prepare_rich_text(rich, text.variant, style)
+            .prepare_rich_text(rich, text.variant, style, paragraph)
             .layout(Some(inner_width), align);
         ctx.scene
             .primitives
@@ -6427,7 +6495,7 @@ fn render_text(
             font_size_px: font_size,
             line_height_px: line_height,
             align: map_align(align),
-            max_lines: Some((content_rect.size.height / line_height).floor().max(1.) as usize),
+            max_lines: Some(line_budget(content_rect.size.height, line_height)),
             ..LayoutSpec::default()
         };
         let mut runs = ctx
@@ -8037,28 +8105,18 @@ fn resolved_font_weight(style: &ResolvedStyle) -> FontWeight {
     }
 }
 
-/// Resolves a generic `Text` leaf's line height from its font size (#505).
-/// `font_size * 1.25` is a reasonable catch-all, but a plain `Text` leaf at
-/// 14px (`TextSize::Sm`, or `TextVariant::Caption`/`Label`) does *not* use
-/// shadcn's Tailwind `text-sm` recipe (`--text-sm--line-height: calc(1.25 /
-/// 0.875)`, 20px) — that ratio is specific to `WgpuTheme::
-/// input_text_style_for_width`'s own narrower `.text-field.parity-input`
-/// rule (#505 review round 1 conflated the two). A bare `Text` leaf instead
-/// inherits `examples/shadcn-parity/tokens.css`'s own `body { font-size:
-/// 14px; line-height: 1.5 }` baseline — a *unitless* line-height, which CSS
-/// recomputes against each descendant's own font-size rather than fixing it
-/// once at the ancestor's — landing at `14.0 * 1.5 = 21.0`, not `20.0` or
-/// the flat-1.25 catch-all's `17.5`. This special-cases exactly that font
-/// size rather than changing the catch-all ratio for every other size too
-/// (#505's own regression was a list row's line pitch, not headings/body
-/// copy, which stay on the pre-existing approximation).
-fn text_line_height_px(font_size_px: f32) -> f32 {
-    const TEXT_SM_PX: f32 = 14.0;
-    const TEXT_SM_LINE_HEIGHT_PX: f32 = 21.0;
-    if (font_size_px - TEXT_SM_PX).abs() < f32::EPSILON {
-        return TEXT_SM_LINE_HEIGHT_PX;
+/// The line that goes with a font size when nothing else asks for one.
+fn paired_line_height_px(font_size_px: f32) -> f32 {
+    match font_size_px {
+        12.0 => 16.0,
+        14.0 => 20.0,
+        16.0 => 24.0,
+        18.0 | 20.0 => 28.0,
+        24.0 => 32.0,
+        30.0 => 36.0,
+        36.0 => 40.0,
+        size => (size * 1.25).max(size + 2.0),
     }
-    (font_size_px * 1.25).max(font_size_px + 2.0)
 }
 
 /// `(top_inset, bottom_inset)` a `Text` leaf's own `border`/`border-t`/
@@ -8113,24 +8171,23 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
     }
 }
 
-/// #528: `ResolvedStyle::leading_none` (`leading-none`, Tailwind's
-/// `line-height: 1`) was parsed by `mikui_runtime::style::StyleClass` but
-/// had no consumer here — every `Text` line-height fell back to the generic
-/// ratio regardless. shadcn's real `CardTitle` recipe carries `leading-none`
-/// explicitly (not inherited, unlike its missing text-size utility), so a
-/// font-size-only fix left the canvas pane's title row taller than shadcn's
-/// (17.5px vs. an exact 14px at `text-sm`), shifting the description/footer
-/// rows below it down relative to shadcn's layout even once the glyph size
-/// itself matched. #513's `text_line_height_px` is the pre-existing generic
-/// ratio call (its own 14px special-case included) — folded in here as the
-/// `else` branch rather than duplicated, per that function's own doc for
-/// why it isn't just `font_size * 1.25` outright.
-pub(crate) fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle) -> f32 {
-    if style.leading_none {
-        font_size
-    } else {
-        text_line_height_px(font_size)
-    }
+/// The line height of a text, shared by measurement and paint: the element's
+/// paragraph rhythm, else its `leading-*` class, else the font size's pair.
+/// Rounded to 1/64 px so that whole lines add up exactly, and at least the
+/// 1 px that paint advances by.
+pub(crate) fn resolved_line_height_px(
+    font_size: f32,
+    style: &ResolvedStyle,
+    paragraph: Option<&Paragraph>,
+) -> f32 {
+    let factor = paragraph
+        .map(|paragraph| paragraph.line_height_em)
+        .or_else(|| style.leading_variant().map(|leading| leading.factor()));
+    let line = factor.map_or_else(
+        || paired_line_height_px(font_size),
+        |factor| font_size * factor,
+    );
+    ((line * 64.0).round() / 64.0).max(1.0)
 }
 
 // allow: forward-compat scaffold — the runtime→theme `TextVariant` mapping is
@@ -9554,14 +9611,8 @@ mod tests {
         assert_eq!(texts[1].style.weight, FontWeight::Regular);
     }
 
-    /// #528: `leading-none` (Tailwind's `line-height: 1`) was parsed into
-    /// `ResolvedStyle::leading_none` but had no consumer in this walker —
-    /// every `Text` line-height fell back to the generic `font_size * 1.25`
-    /// ratio regardless. shadcn's real `CardTitle` recipe carries
-    /// `leading-none` explicitly, so matching its font-size alone (`text-sm`
-    /// → 14px) still left the canvas pane's line-height at 17.5px instead
-    /// of an exact 14px, growing the title row and shifting everything
-    /// below it down relative to shadcn's layout.
+    /// #528: `leading-none` makes the line exactly the font size; without
+    /// it a 14px text takes its paired 20px line.
     #[test]
     fn leading_none_class_resolves_line_height_to_exactly_the_font_size() {
         let core = CoreMikui::new()
@@ -9576,26 +9627,12 @@ mod tests {
             "leading-none must make line-height exactly the font-size, got {}",
             texts[0].style.line_height_px
         );
-        // Without `leading-none`, the generic (#513 `text_line_height_px`)
-        // ratio still applies — this guards against a future refactor
-        // accidentally making `leading_none` the unconditional default. A
-        // bare `text-sm` leaf's generic ratio is `text_line_height_px`'s own
-        // 14px special case (21.0, shadcn's unitless `body { line-height:
-        // 1.5 }` baseline), not the flat `1.25x` catch-all (17.5) — see
-        // that function's own doc comment for why.
-        assert_eq!(
-            texts[1].style.line_height_px, 21.0,
-            "a text-sm node without leading-none should keep the generic \
-             ratio (#513's 14px special case), got {}",
-            texts[1].style.line_height_px
-        );
+        assert_eq!(texts[1].style.line_height_px, 20.0);
     }
 
-    /// #528: end-to-end header-layout coverage for the `leading-none` fix —
-    /// the title's own box shrinks to exactly its font-size (no longer
-    /// `font_size * 1.25`), so the description sits `title_line_height +
-    /// gap-2` below the header's top, not further down as the generic ratio
-    /// would place it.
+    /// #528: end-to-end header-layout coverage for `leading-none`: the
+    /// title's box is exactly its font size, so the description sits
+    /// `title_line_height + gap-2` below the header's top.
     #[test]
     fn leading_none_title_shrinks_the_header_box_the_description_sits_in() {
         let core = CoreMikui::new().child(
@@ -9752,48 +9789,13 @@ mod tests {
         );
     }
 
-    /// #505 review follow-up: a bare 14px `Text` leaf's line height must
-    /// be `21.0` (`tokens.css`'s own inherited `body { line-height: 1.5 }`
-    /// baseline, `14.0 * 1.5`), not `20.0` (shadcn's Tailwind `text-sm`
-    /// recipe, which only governs `WgpuTheme::input_text_style_for_width`'s
-    /// own distinct rule) nor the flat-1.25 catch-all's `17.5`. Every other
-    /// font size must stay on that pre-existing catch-all, unaffected.
     #[test]
-    fn text_line_height_px_special_cases_14px_to_the_body_baseline_ratio() {
-        assert_eq!(text_line_height_px(14.0), 21.0);
-        assert_eq!(
-            text_line_height_px(16.0),
-            20.0,
-            "16px stays on font_size * 1.25"
-        );
-        assert_eq!(
-            text_line_height_px(32.0),
-            40.0,
-            "32px stays on font_size * 1.25"
-        );
-    }
-
-    /// #513 review round 10: `leading_none_line_height_px` must check
-    /// `style.leading_none` *before* falling into `text_line_height_px`'s
-    /// own 14px special case, not after — otherwise a node carrying both
-    /// `text-sm` and `leading-none` (shadcn's real `CardTitle` recipe, #528/
-    /// #530) would resolve to `text_line_height_px(14.0)`'s `21.0` instead
-    /// of `leading-none`'s exact-font-size `14.0`, regressing #530's title
-    /// back to a too-tall line box.
-    #[test]
-    fn leading_none_wins_over_the_text_sm_line_height_special_case() {
-        let text_sm_and_leading_none = ResolvedStyle {
-            text_size: Some(mikui_runtime::style::TextSize::Sm),
+    fn leading_none_wins_over_the_paired_line() {
+        let style = ResolvedStyle {
             leading_none: true,
             ..ResolvedStyle::default()
         };
-        let font_size = text_font_size_px(TextVariant::Body, &text_sm_and_leading_none);
-        assert_eq!(font_size, 14.0, "text-sm must resolve to 14px");
-        assert_eq!(
-            leading_none_line_height_px(font_size, &text_sm_and_leading_none),
-            14.0,
-            "leading-none must win over text_line_height_px's 14px -> 21px special case"
-        );
+        assert_eq!(resolved_line_height_px(14.0, &style, None), 14.0);
     }
 
     /// #505 review follow-up: `text_border_insets_px` must add the
@@ -11461,11 +11463,11 @@ mod tests {
             measure.measure_text(content, TextVariant::Body, &ResolvedStyle::default(), None);
 
         assert!(
-            (measured.size.height - 20.0).abs() < 0.01,
+            (measured.size.height - 24.0).abs() < 0.01,
             "a single visual line split into multiple runs (one per \
              Slug/bitmap-fallback segment) must measure as exactly ONE \
-             20px line at 16px body text, not `line_height * run_count` \
-             (3 runs would wrongly read as 60px / 3 lines) — got height={}",
+             24px line at 16px body text, not `line_height * run_count` \
+             (3 runs would wrongly read as 72px / 3 lines) — got height={}",
             measured.size.height
         );
         assert!(
@@ -13853,9 +13855,9 @@ mod tests {
             let mut area = ScrollArea::new().class("h-48 w-80");
             for n in 1..=10 {
                 let class = if n < 10 {
-                    "text-sm py-2 px-3 border-b"
+                    "text-sm leading-normal py-2 px-3 border-b"
                 } else {
-                    "text-sm py-2 px-3"
+                    "text-sm leading-normal py-2 px-3"
                 };
                 area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
             }
@@ -14015,9 +14017,9 @@ mod tests {
             let mut area = ScrollArea::new().class("h-48 w-80");
             for n in 1..=10 {
                 let class = if n < 10 {
-                    "text-sm py-2 px-3 border-b"
+                    "text-sm leading-normal py-2 px-3 border-b"
                 } else {
-                    "text-sm py-2 px-3"
+                    "text-sm leading-normal py-2 px-3"
                 };
                 area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
             }

@@ -149,6 +149,8 @@ pub mod retained_label;
 
 mod rich_text;
 mod tessellation;
+#[cfg(all(test, feature = "slug"))]
+mod text_line_height_tests;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]

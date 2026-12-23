@@ -85,6 +85,21 @@ pub trait LeafMeasure {
         self.measure_text(text.as_str(), variant, style, max_width_px)
     }
 
+    /// Measure the parsed inline text of a specific node, for backends that
+    /// read its resolved element properties.
+    fn measure_rich_text_leaf(
+        &self,
+        tree: &mikui_runtime::AppTree,
+        id: mikui_runtime::NodeId,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let _ = (tree, id);
+        self.measure_rich_text(text, variant, style, max_width_px)
+    }
+
     /// The width of the widest unbreakable word in parsed inline text.
     fn min_content_rich_text_width(
         &self,

@@ -136,7 +136,7 @@ impl Empty {
         self.support = Some(
             View::new()
                 .class(recipe.support)
-                .child(Text::new(prefix).class(recipe.description))
+                .child(Text::new(prefix).class(format!("{} leading-relaxed", recipe.description)))
                 .child(
                     Button::new(label)
                         .variant(ButtonVariant::Link)

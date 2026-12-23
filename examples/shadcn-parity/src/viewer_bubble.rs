@@ -44,7 +44,7 @@ fn variants() -> View {
             "Ghost bubbles work for assistant text, <strong>markdown</strong>, and other content that should not be framed.<br><br>",
             "This is perfect for assistant messages that should not have a frame and can take the full width of the container. You can also render <code>code</code> in it.<br><br>",
             "Ghost bubbles are full width and can take the full width of the container."
-        )).class("text-sm")))
+        )).class("text-sm leading-relaxed")))
 }
 
 fn alignment() -> View {
