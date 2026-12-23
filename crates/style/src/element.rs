@@ -156,6 +156,35 @@ pub struct PreformattedText {
     pub vertical_scroll: bool,
 }
 
+/// What a modal overlay does to the page behind it: CSS
+/// `background-color: rgb(0 0 0 / alpha)` with `backdrop-filter: blur(blur)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scrim {
+    /// Alpha of the black, as CSS states it (composited on sRGB values).
+    pub alpha: f32,
+    /// The CSS `blur()` length: the Gaussian's standard deviation, in
+    /// logical px.
+    pub blur: f32,
+}
+
+impl Scrim {
+    /// The page stays as it is.
+    pub const NONE: Self = Self {
+        alpha: 0.,
+        blur: 0.,
+    };
+    /// A modal dialog: `bg-black/10 backdrop-blur-xs`.
+    pub const MODAL: Self = Self {
+        alpha: 0.10,
+        blur: 4.,
+    };
+    /// A floating panel, such as a drawer: `bg-black/30 backdrop-blur-sm`.
+    pub const FLOATING_PANEL: Self = Self {
+        alpha: 0.30,
+        blur: 8.,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PanelRecipe {
     pub inset: f32,
@@ -167,7 +196,7 @@ pub struct PanelRecipe {
     pub height: f32,
     pub center_width: f32,
     pub center_margin: f32,
-    pub backdrop_alpha: f32,
+    pub scrim: Scrim,
     pub radius: f32,
     pub stack_offset: f32,
 }

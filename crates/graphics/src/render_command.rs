@@ -86,6 +86,8 @@ pub enum RenderLane {
     /// that whole layer back at `PopLayer`. See [`crate::types::
     /// DisabledLayerMarker`].
     Layer,
+    /// [`Primitive::Scrim`]: its own passes over the live target.
+    Scrim,
 }
 
 /// One ordered draw command: a lane plus the contiguous `Scene::primitives`
@@ -113,6 +115,8 @@ pub enum RenderCommand {
     Transform(Range<usize>),
     /// Layer markers (#533) for `primitives[range]`.
     Layer(Range<usize>),
+    /// Scrims for `primitives[range]`.
+    Scrim(Range<usize>),
 }
 
 impl RenderCommand {
@@ -129,6 +133,7 @@ impl RenderCommand {
             RenderCommand::Clip(_) => RenderLane::Clip,
             RenderCommand::Transform(_) => RenderLane::Transform,
             RenderCommand::Layer(_) => RenderLane::Layer,
+            RenderCommand::Scrim(_) => RenderLane::Scrim,
         }
     }
 
@@ -144,7 +149,8 @@ impl RenderCommand {
             | RenderCommand::Shadow(r)
             | RenderCommand::Clip(r)
             | RenderCommand::Transform(r)
-            | RenderCommand::Layer(r) => r.clone(),
+            | RenderCommand::Layer(r)
+            | RenderCommand::Scrim(r) => r.clone(),
         }
     }
 
@@ -160,6 +166,7 @@ impl RenderCommand {
             RenderLane::Clip => RenderCommand::Clip(range),
             RenderLane::Transform => RenderCommand::Transform(range),
             RenderLane::Layer => RenderCommand::Layer(range),
+            RenderLane::Scrim => RenderCommand::Scrim(range),
         }
     }
 }
@@ -218,6 +225,10 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // them — so they get their own lane rather than riding along with
         // `UiTriangles` or `Clip`.
         Primitive::PushLayer(_) | Primitive::PopLayer => RenderLane::Layer,
+        // A scrim samples what was painted before it, so it splits the
+        // frame. A renderer that cannot sample its target classifies it as
+        // `UiTriangles` instead, where it tessellates to its fallback quad.
+        Primitive::Scrim(_) => RenderLane::Scrim,
     }
 }
 

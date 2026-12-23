@@ -1,5 +1,5 @@
 //! Base Rhea floating panel and part recipes. Sizes are logical pixels.
-use crate::element::{Paint, PanelRecipe, Surface};
+use crate::element::{Paint, PanelRecipe, Scrim, Surface};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawerRecipe {
     pub round_controls: bool,
@@ -43,7 +43,7 @@ pub fn drawer() -> DrawerRecipe {
             height: 630.,
             center_width: 425.,
             center_margin: 16.,
-            backdrop_alpha: 0.30,
+            scrim: Scrim::FLOATING_PANEL,
             radius: 24.,
             stack_offset: 12.,
         },

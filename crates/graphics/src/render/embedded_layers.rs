@@ -183,6 +183,7 @@ impl EmbeddedRenderer {
             None,
             None,
             Some(target),
+            false,
         );
         Ok(())
     }

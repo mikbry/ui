@@ -123,6 +123,29 @@ pub(super) fn project_view_hit(
     hits.push(view_hit(node, rect, radius, disabled));
 }
 
+/// Dim and blur everything painted so far. `backdrop` is the page colour the
+/// flat fallback is solved against.
+pub(super) fn emit_scrim(
+    scene: &mut Scene,
+    rect: Rect,
+    scrim: mikui_style::element::Scrim,
+    backdrop: Color,
+    space: BlendSpace,
+) {
+    let alpha = scrim.alpha.clamp(0.0, 1.0);
+    let sigma = scrim.blur.max(0.0);
+    if alpha == 0.0 && sigma == 0.0 {
+        return;
+    }
+    let color = Color::rgba(0.0, 0.0, 0.0, alpha);
+    scene.push(Primitive::Scrim(crate::types::Scrim {
+        rect,
+        color,
+        sigma,
+        fallback: crate::theme::css_neutral_fill(color, backdrop, space),
+    }));
+}
+
 pub(super) fn paint(
     tree: &AppTree,
     layers: &[Layer],
@@ -154,19 +177,7 @@ pub(super) fn paint(
         if layer.modal {
             ctx.hits.clear();
         }
-        let alpha = layer.backdrop_alpha.clamp(0.0, 1.0);
-        if alpha > 0.0 {
-            ctx.scene.quad(Quad {
-                rect: visible,
-                fill: crate::theme::css_neutral_fill(
-                    Color::rgba(0.0, 0.0, 0.0, alpha),
-                    backdrop,
-                    ctx.blend_space,
-                ),
-                corner_radii: CornerRadii::all(0.0),
-                stroke: None,
-            });
-        }
+        emit_scrim(ctx.scene, visible, layer.scrim, backdrop, ctx.blend_space);
         let radii = CornerRadii::all(layer.radius.max(0.0));
         if let Some(elevation) = tree.presentation::<mikui_style::element::Elevation>(layer.panel) {
             use crate::components::shadow::{emit_shadow, painter_falloff};

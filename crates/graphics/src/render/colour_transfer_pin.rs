@@ -47,6 +47,18 @@ struct Copy {
 /// here, which is what the scan test enforces.
 const COPIES: &[Copy] = &[
     Copy {
+        file: "crates/graphics/src/render/scrim.wgsl",
+        source: include_str!("scrim.wgsl"),
+        function: Some("linear_to_srgb"),
+        shape: Shape::LinearToSrgb,
+    },
+    Copy {
+        file: "crates/graphics/src/render/scrim.wgsl",
+        source: include_str!("scrim.wgsl"),
+        function: Some("srgb_to_linear"),
+        shape: Shape::SrgbToLinear,
+    },
+    Copy {
         file: "crates/graphics/src/render/present.wgsl",
         source: include_str!("present.wgsl"),
         function: Some("linear_to_srgb"),

@@ -1222,7 +1222,7 @@ mod tests {
                 width: 120.0,
                 height: 100.0,
             },
-            backdrop_alpha: 0.4,
+            scrim: mikui_style::element::Scrim::MODAL,
             radius: 0.0,
             swipe: Some(overlay::Edge::Bottom),
             focus: None,

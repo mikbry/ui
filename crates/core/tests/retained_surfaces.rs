@@ -73,7 +73,7 @@ fn non_modal_and_responsive_placement_use_live_bounds() {
     let wide = overlay::layers(tree, large)[0];
     assert_eq!(wide.rect.x + wide.rect.width, large.x + large.width - 8.);
     assert!(!wide.modal);
-    assert_eq!(wide.backdrop_alpha, 0.);
+    assert_eq!(wide.scrim, mikui_style::element::Scrim::NONE);
     assert_eq!(overlay::dismiss(tree, true), None);
     assert_eq!(overlay::swipe(tree, 120., 0., large), Some(id));
 }

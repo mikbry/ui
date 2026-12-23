@@ -3153,19 +3153,26 @@ fn paint_alert_dialog_link(
     });
 }
 
-fn paint_alert_dialog(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, footer: Option<f32>) {
+fn paint_alert_dialog(
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    footer: Option<f32>,
+    scrim: mikui_style::element::Scrim,
+) {
     let theme = ctx.theme;
     let radius = theme.card().corner_radius;
     let stroke = Stroke {
         color: theme.tokens.border,
         width: theme.tokens.spacing.stroke_width_hairline,
     };
-    ctx.scene.quad(Quad {
-        rect: Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport),
-        fill: Color::from_srgb_a(0.0, 0.0, 0.0, 0.10),
-        corner_radii: CornerRadii::all(0.0),
-        stroke: None,
-    });
+    let page = Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport);
+    fixed_layers::emit_scrim(
+        ctx.scene,
+        page,
+        scrim,
+        ctx.current_background,
+        ctx.blend_space,
+    );
     ctx.scene.quad(Quad {
         rect,
         fill: theme.dialog().panel.fill,
@@ -3697,7 +3704,11 @@ fn walk_app_tree_inner_with_snapshot(
                     Size::new(rect.size.width, rect.size.height),
                 );
                 ctx.hits.clear();
-                paint_alert_dialog(&mut ctx, rect, footer);
+                let scrim = tree
+                    .presentation::<mikui_style::element::Scrim>(panel.id)
+                    .copied()
+                    .unwrap_or(mikui_style::element::Scrim::NONE);
+                paint_alert_dialog(&mut ctx, rect, footer, scrim);
                 ctx.scene.push_clip(rect);
                 render_view(
                     tree,
@@ -8401,6 +8412,156 @@ mod tests {
         assert!(frameless.hit_tests.iter().all(|hit| hit.node != third));
     }
 
+    /// Open each overlay of `core` in tree order, on a page scrolled inside a
+    /// canvas taller than its visible part, and return the scrims of each
+    /// state: closed first, then after each opening.
+    fn scrims_while_opening(core: CoreMikui, visible: Rect) -> Vec<Vec<crate::types::Scrim>> {
+        use mikui_core::components::{alert_dialog, overlay};
+
+        let mut core = core;
+        let tree = core.tree_mut();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(500.0, 1200.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let bounds = overlay::Bounds {
+            x: visible.origin.x,
+            y: visible.origin.y,
+            width: visible.size.width,
+            height: visible.size.height,
+        };
+        let scrims = |tree: &mut AppTree| {
+            let (out, _) =
+                walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible).unwrap();
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Primitive::Scrim(scrim) => Some(*scrim),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut states = vec![scrims(tree)];
+        let mut ids: Vec<NodeId> = tree.nodes().map(|node| node.id).collect();
+        ids.sort_by_key(|id| {
+            let mut depth = 0;
+            let mut at = *id;
+            while let Some(parent) = tree.get(at).and_then(|node| node.parent) {
+                depth += 1;
+                at = parent;
+            }
+            depth
+        });
+        for id in ids {
+            let opened = if let Some((trigger, _)) = overlay::parts(tree, id) {
+                overlay::activate(tree, trigger, bounds).is_some()
+            } else {
+                alert_dialog::open_alert_dialog(tree, id)
+            };
+            if opened {
+                states.push(scrims(tree));
+            }
+        }
+        states
+    }
+
+    #[test]
+    fn modal_overlays_emit_one_shared_scrim_each_over_the_viewport() {
+        use mikui_core::components::{
+            alert_dialog::AlertDialogSize, AlertDialog, Dialog, Drawer, Questionnaire,
+            QuestionnaireLayout,
+        };
+        use mikui_core::headless::questionnaire::{Choice, Item};
+        use mikui_style::element::Scrim;
+
+        let visible = Rect::new(Point::new(0.0, 300.0), Size::new(500.0, 500.0));
+        let tall = || View::new().class("h-128");
+        let page = |overlay: CoreMikui| overlay.child(tall()).child(tall());
+        let cases: [(&str, CoreMikui, Scrim); 4] = [
+            (
+                "alert dialog",
+                page(
+                    CoreMikui::new()
+                        .child(AlertDialog::new("Delete").size(AlertDialogSize::Default)),
+                ),
+                Scrim::MODAL,
+            ),
+            (
+                "dialog",
+                page(CoreMikui::new().child(Dialog::new("Open", "Title"))),
+                Scrim::MODAL,
+            ),
+            (
+                "drawer",
+                page(CoreMikui::new().child(Drawer::new(Button::new("Open"), "Title"))),
+                Scrim::FLOATING_PANEL,
+            ),
+            (
+                "questionnaire dialog",
+                page(
+                    CoreMikui::new().child(
+                        Questionnaire::new(vec![Item::new("detail").choice(Choice::new("brief"))])
+                            .layout(QuestionnaireLayout::Dialog),
+                    ),
+                ),
+                Scrim::MODAL,
+            ),
+        ];
+        for (name, core, expected) in cases {
+            let states = scrims_while_opening(core, visible);
+            assert_eq!(states.len(), 2, "{name}: one overlay opens");
+            assert!(states[0].is_empty(), "{name}: nothing while closed");
+            let [scrim] = states[1][..] else {
+                panic!("{name}: {} scrims", states[1].len());
+            };
+            assert_eq!(
+                scrim.color,
+                Color::rgba(0., 0., 0., expected.alpha),
+                "{name}"
+            );
+            assert_eq!(scrim.sigma, expected.blur, "{name}");
+            assert_eq!(scrim.rect.intersect(visible), visible, "{name}: covers");
+            assert_eq!(
+                scrim.fallback,
+                crate::theme::css_neutral_fill(
+                    scrim.color,
+                    seed_ambient_background(&WgpuTheme::default(), None),
+                    BlendSpace::Linear,
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_modal_overlays_emit_a_scrim_each() {
+        use mikui_core::components::Drawer;
+
+        let core = CoreMikui::new().child(
+            Drawer::new(Button::new("Open"), "Outer")
+                .child(Drawer::new(Button::new("Open inner"), "Inner")),
+        );
+        let visible = Rect::new(Point::new(0.0, 0.0), Size::new(500.0, 800.0));
+        let states = scrims_while_opening(core, visible);
+        assert_eq!(states.iter().map(Vec::len).collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
     #[test]
     fn fixed_layers_preserve_viewport_origin_and_only_modal_layers_drop_underlying_hits() {
         use mikui_core::components::{overlay, Drawer};
@@ -8494,13 +8655,8 @@ mod tests {
             assert_eq!(close_hit.clip_rect, Some(rect));
             assert!(close_hit.rounded_clip.is_some());
             assert_eq!(open.hit_tests.iter().any(|hit| hit.node == outside), !modal);
-            let dim = crate::theme::css_neutral_fill(
-                Color::rgba(0., 0., 0., layer.backdrop_alpha),
-                seed_ambient_background(&options.theme, options.root_backdrop),
-                options.blend_space,
-            );
             assert_eq!(open.scene.primitives.iter().filter(|primitive| {
-                matches!(primitive, Primitive::Quad(quad) if quad.rect == visible && quad.fill == dim)
+                matches!(primitive, Primitive::Scrim(scrim) if scrim.rect == visible && scrim.color.a == layer.scrim.alpha)
             }).count(), usize::from(modal));
         }
     }

@@ -136,6 +136,7 @@ impl Dialog {
             format!("alert-dialog-panel dialog-panel dialog-width-{width} hidden"),
         )?;
         tree.set_presentation(panel, mikui_runtime::view_geometry::OutOfFlow);
+        tree.set_presentation(panel, mikui_style::element::Scrim::MODAL);
         let limit = match self.width {
             DialogWidth::Small => mikui_style::dialog::SMALL,
             DialogWidth::Medium => mikui_style::dialog::MEDIUM,

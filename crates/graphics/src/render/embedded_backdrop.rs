@@ -342,6 +342,9 @@ impl EmbeddedRenderer {
             None,
             Some(&source),
             None,
+            // The source is a caller's snapshot without the UI: a scrim must not
+            // sample it.
+            false,
         );
         if let Some(blur) = &mut self.backdrop {
             blur.host_region_4k = false;

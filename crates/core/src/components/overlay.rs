@@ -10,7 +10,7 @@ use mikui_runtime::{
     view_geometry::{ElementAttributes, OutOfFlow},
     AppTree, NodeId, NodeKind,
 };
-use mikui_style::element::PanelRecipe;
+use mikui_style::element::{PanelRecipe, Scrim};
 /// An edge-aligned popup can open above its trigger while retaining
 /// logical alignment and the ordinary viewport collision policy.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,8 @@ pub struct Layer {
     pub modal: bool,
     pub dismiss_outside: bool,
     pub rect: Bounds,
-    pub backdrop_alpha: f32,
+    /// [`Scrim::NONE`] when the layer is not modal.
+    pub scrim: Scrim,
     pub radius: f32,
     pub swipe: Option<Edge>,
     pub focus: Option<NodeId>,
@@ -336,7 +337,7 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
             width,
             height,
         },
-        backdrop_alpha: if b.modal { recipe.backdrop_alpha } else { 0. },
+        scrim: if b.modal { recipe.scrim } else { Scrim::NONE },
         radius: recipe.radius,
         swipe: (!center).then_some(edge),
         focus: owned(tree, panel, viewport_width).first().copied(),
