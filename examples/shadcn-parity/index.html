@@ -4,9 +4,42 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Component parity · Mik/ui</title>
-  <link rel="stylesheet" href="./tokens.css">
-  <link rel="stylesheet" href="./viewer.css">
-  <script type="module" src="./viewer.mjs"></script>
+  <style>.loading body { visibility: hidden; }</style>
+  <script>
+    // Load everything through the newest build's address, so that a normal
+    // reload after a rebuild cannot show files cached from an earlier one.
+    (async () => {
+      const root = document.documentElement;
+      root.classList.add('loading');
+      if (new URLSearchParams(location.search).get('theme') === 'dark') root.classList.add('dark');
+      let base = './';
+      try {
+        const response = await fetch('./dist/build.json', { cache: 'no-store' });
+        const { stamp } = response.ok ? await response.json() : {};
+        if (/^[\w-]+$/.test(stamp ?? '')) base = `./dist/b/${stamp}/`;
+      } catch { /* No stamp: use the unstamped files. */ }
+      await Promise.all(['tokens.css', 'viewer.css'].map(file => new Promise(done => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.onload = link.onerror = done;
+        link.href = base + file;
+        document.head.append(link);
+      })));
+      if (document.readyState === 'loading') {
+        await new Promise(done => document.addEventListener('DOMContentLoaded', done, { once: true }));
+      }
+      root.classList.remove('loading');
+      try {
+        await import(base + 'viewer.mjs');
+      } catch (error) {
+        root.dataset.smoke = 'fail';
+        document.querySelector('.comparison').hidden = true;
+        const message = document.querySelector('.viewer-error');
+        message.textContent = 'Could not load the viewer: ' + error.message;
+        message.hidden = false;
+      }
+    })();
+  </script>
 </head>
 <body>
   <header class="top-bar">
@@ -29,19 +62,31 @@
     </nav>
     <main class="workspace-main" aria-labelledby="component-title">
       <header class="component-header">
-        <h2 id="component-title" aria-live="polite">Button</h2>
-        <div class="documentation" aria-label="Upstream documentation"></div>
+        <div class="component-heading">
+          <h2 id="component-title" aria-live="polite">Button</h2>
+          <span class="component-source"></span>
+        </div>
+        <div class="component-notices"></div>
       </header>
       <p class="viewer-error" role="alert" hidden></p>
-      <div class="comparison-scroll" tabindex="0" role="region" aria-label="Renderer comparison">
-        <div class="comparison-board">
-          <h3 class="pane-title">Mik/ui DOM</h3>
-          <h3 class="pane-title">shadcn/ui</h3>
-          <h3 class="pane-title">Mik/ui WebGPU</h3>
-          <div class="frame-cell" data-renderer="Mik/ui DOM"><iframe id="mikui-frame" title="Mik/ui DOM"></iframe></div>
-          <div class="frame-cell" data-renderer="shadcn/ui"><iframe id="shadcn-frame" title="shadcn/ui"></iframe></div>
-          <div class="frame-cell" data-renderer="Mik/ui WebGPU"><iframe id="webgpu-frame" title="Mik/ui WebGPU"></iframe></div>
-          <div class="row-headings"></div>
+      <div class="comparison">
+        <div class="comparison-head">
+          <div class="comparison-columns">
+            <div class="pane-head"><h3 class="pane-title">Mik/ui DOM</h3></div>
+            <div class="pane-head">
+              <h3 class="pane-title">shadcn/ui</h3>
+              <div class="documentation" role="group" aria-label="Upstream documentation"></div>
+            </div>
+            <div class="pane-head"><h3 class="pane-title">Mik/ui WebGPU</h3></div>
+          </div>
+        </div>
+        <div class="comparison-scroll" tabindex="0" role="region" aria-label="Renderer comparison">
+          <div class="comparison-board">
+            <div class="frame-cell" data-renderer="Mik/ui DOM"><iframe id="mikui-frame" title="Mik/ui DOM"></iframe></div>
+            <div class="frame-cell" data-renderer="shadcn/ui"><iframe id="shadcn-frame" title="shadcn/ui"></iframe></div>
+            <div class="frame-cell" data-renderer="Mik/ui WebGPU"><iframe id="webgpu-frame" title="Mik/ui WebGPU"></iframe></div>
+            <div class="row-headings"></div>
+          </div>
         </div>
       </div>
       <noscript><p>Enable JavaScript to compare components.</p></noscript>
