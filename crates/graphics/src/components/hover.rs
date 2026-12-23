@@ -11,7 +11,7 @@ pub(crate) fn within(tree: &AppTree, pointer: Option<NodeId>, node: NodeId) -> b
 
 /// Whether the pointer arriving on `id` changes paint that a shared hover
 /// presentation describes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native_shell)]
 pub(crate) fn reacts(tree: &AppTree, id: NodeId) -> bool {
     use mikui_style::element::{HoverFill, HoverForeground, HoverRing, HoverUnderline};
     if crate::walker::view_disabled(tree, id) {
@@ -25,7 +25,7 @@ pub(crate) fn reacts(tree: &AppTree, id: NodeId) -> bool {
     })
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native_shell))]
 mod tests {
     use super::*;
     use mikui_style::element::{HoverFill, Paint};
