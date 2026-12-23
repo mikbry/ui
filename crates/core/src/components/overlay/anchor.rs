@@ -91,7 +91,7 @@ impl AnchorSpec {
             panel,
             modal: false,
             dismiss_outside: true,
-            backdrop_alpha: 0.,
+            scrim: mikui_style::element::Scrim::NONE,
             rect: Bounds {
                 width: width.min(safe.width),
                 height: self.height.min(safe.height),

@@ -5,12 +5,13 @@ use super::{
     create_present_sampler,
 };
 
-/// An opaque SDR present pass and its size-matched, readable sRGB attachment.
+/// An opaque SDR present pass and its size-matched, readable attachment.
 pub struct OpaqueSrgbPresent {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     flags: wgpu::Buffer,
+    format: wgpu::TextureFormat,
     attachment: Option<Attachment>,
 }
 
@@ -37,8 +38,20 @@ impl OpaqueSrgbPresent {
             layout,
             sampler: create_present_sampler(device),
             flags: create_present_flags_buffer(device, canvas_format.is_srgb(), false),
+            format: Self::FORMAT,
             attachment: None,
         }
+    }
+
+    /// A readable attachment in the canvas's own format, presented unchanged:
+    /// for UI that draws as it would into the canvas but has to sample what it
+    /// drew. The format must support [`Self::USAGE`].
+    pub fn unchanged(device: &wgpu::Device, canvas_format: wgpu::TextureFormat) -> Self {
+        let mut present = Self::new(device, canvas_format);
+        // The shader passes texels through when it does not encode.
+        present.flags = create_present_flags_buffer(device, true, false);
+        present.format = canvas_format;
+        present
     }
 
     /// Returns the UI attachment, replacing it only when the physical size changes.
@@ -59,7 +72,7 @@ impl OpaqueSrgbPresent {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: Self::FORMAT,
+                    format: self.format,
                     usage: Self::USAGE,
                     view_formats: &[],
                 })

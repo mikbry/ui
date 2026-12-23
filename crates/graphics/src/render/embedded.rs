@@ -107,6 +107,7 @@ use mikui_vector::{SlugBlobCache, SlugConfig};
 use mikui_vector2d_wgpu::{SlugAdapter, SlugDrawList, SlugRun};
 
 use super::image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
+use super::scrim::{ScrimDraw, ScrimRenderer};
 use super::shadow::{
     build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range,
 };
@@ -347,6 +348,8 @@ const MAX_BITMAP_TEXT_BYTES: usize = 16 * 1024;
 struct TriangleGeometry {
     viewport: crate::Size,
     target_size: (u32, u32),
+    /// Decides where a scrim ends a triangle run.
+    readable: bool,
     revision: FontRegistryRevision,
     primitives: Box<[Option<crate::Primitive>]>,
     // One slot per triangle flush, even when a run emitted no vertices.
@@ -386,7 +389,8 @@ impl TriangleGeometry {
                 | PushLayer(_)
                 | PopLayer
                 | Backdrop(_)
-                | BackdropWithShadow { .. } => {}
+                | BackdropWithShadow { .. }
+                | Scrim(_) => {}
                 _ => return false,
             }
         }
@@ -459,6 +463,8 @@ pub struct EmbeddedRenderer {
     /// One lazy full-resolution scratch texture, separate from #722's
     /// per-frame analytic shadow allocation counter.
     backdrop: Option<super::backdrop::BackdropBlur>,
+    /// Built on the first scrim drawn over a readable target.
+    scrim: Option<super::scrim::ScrimRenderer>,
     // #250 production-seam feasibility only; absent from non-GPU-test builds.
     #[cfg(all(test, feature = "gpu-tests"))]
     pub(super) study_host_regions: bool,
@@ -589,6 +595,7 @@ impl EmbeddedRenderer {
             image_textures,
             target_format,
             backdrop: None,
+            scrim: None,
             #[cfg(all(test, feature = "gpu-tests"))]
             study_host_regions: false,
             #[cfg(all(test, feature = "gpu-tests"))]
@@ -615,6 +622,12 @@ impl EmbeddedRenderer {
             #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
             last_frame_slug_prepare_time: std::time::Duration::ZERO,
         }
+    }
+
+    /// Size of the scrim scratch, `None` while nothing has been allocated.
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) fn scrim_scratch_size(&self) -> Option<(u32, u32)> {
+        self.scrim.as_ref().and_then(|scrim| scrim.scratch_size())
     }
 
     /// The host target format this renderer's pipeline was built against.
@@ -806,6 +819,43 @@ impl EmbeddedRenderer {
         );
     }
 
+    /// [`render_into`](Self::render_into) for a caller whose live target can
+    /// also be sampled: [`Primitive::Scrim`](crate::Primitive::Scrim) then
+    /// dims and blurs what is under it, instead of painting its flat
+    /// fallback.
+    ///
+    /// `view` must be a single-sample attachment of
+    /// [`Self::target_format`] whose texture has both `RENDER_ATTACHMENT` and
+    /// `TEXTURE_BINDING` usage, `target_size` its full size. It is read and
+    /// written in separate passes, so the caller must hold no open pass on it.
+    /// A scene without a scrim records what `render_into` records and
+    /// allocates nothing more.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_into_readable(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        target_size: (u32, u32),
+        scene: &Scene,
+        text_system: &dyn TextSystem,
+    ) {
+        self.render_into_internal(
+            device,
+            queue,
+            encoder,
+            view,
+            target_size,
+            scene,
+            text_system,
+            None,
+            None,
+            None,
+            true,
+        );
+    }
+
     /// Same as [`render_into`](Self::render_into), with optional GPU timestamp
     /// writes at the beginning and end of the UI work. Disabled layers can
     /// split that work across multiple passes.
@@ -842,6 +892,7 @@ impl EmbeddedRenderer {
             timestamp_writes,
             None,
             None,
+            false,
         );
     }
 
@@ -858,6 +909,7 @@ impl EmbeddedRenderer {
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
         backdrop_source: Option<&wgpu::TextureView>,
         layer_target: Option<&wgpu::Texture>,
+        readable: bool,
     ) {
         #[cfg(target_arch = "wasm32")]
         let _ = layer_target;
@@ -949,6 +1001,7 @@ impl EmbeddedRenderer {
             Some(cached.revision) != revision
                 || !cached.viewport.bitmap_key_eq(&scene.viewport)
                 || cached.target_size != target_size
+                || cached.readable != readable
                 || !TriangleGeometry::matches(&cached.primitives, primitives)
         });
         let mut replay = self
@@ -1009,7 +1062,13 @@ impl EmbeddedRenderer {
         // Without `slug`, vector commands disappear but the ordered lane
         // boundaries remain. Legacy calls skip backdrop interiors; a
         // supplied snapshot enables them in both feature lanes.
-        let commands = build_render_commands(primitives, classify_primitive);
+        let commands = build_render_commands(primitives, |primitive| {
+            match classify_primitive(primitive) {
+                // Unreadable target: the fallback quad, in scene order.
+                RenderLane::Scrim if !readable => RenderLane::UiTriangles,
+                lane => lane,
+            }
+        });
         #[cfg(feature = "slug")]
         let mut slug_draws = SlugDrawList::new(
             &self.slug_adapter,
@@ -1025,7 +1084,9 @@ impl EmbeddedRenderer {
                 .iter()
                 .any(|command| matches!(command, RenderCommand::Layer(_)))
             && validate_layer_primitives(primitives).is_ok();
-        let mut layers = Vec::new();
+        // Where the pass has to be split, in scene order. A scrim is never
+        // inside a layer: `validate_layer_primitives` refuses that.
+        let mut breaks: Vec<(Range<usize>, PassBreak)> = Vec::new();
         let mut open_layer = None;
         let mut pending_triangles: Option<Range<usize>> = None;
         // #336: see `super::Renderer::render`'s own `clip_stack` for the
@@ -1271,6 +1332,34 @@ impl EmbeddedRenderer {
                         }
                     }
                 }
+                RenderCommand::Scrim(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                    for primitive in &primitives[range] {
+                        let crate::types::Primitive::Scrim(scrim) = primitive else {
+                            continue;
+                        };
+                        let draw = ScrimDraw {
+                            rect: transform_layer_rect(scrim.rect, transform_stack.last()),
+                            color: scrim.color,
+                            sigma: scrim.sigma,
+                            clip: clip_stack.last().copied(),
+                        };
+                        if draw
+                            .region([device_pixel_ratio, device_pixel_ratio_y], target_size)
+                            .is_some()
+                        {
+                            breaks
+                                .push((lane_draws.len()..lane_draws.len(), PassBreak::Scrim(draw)));
+                        }
+                    }
+                }
                 RenderCommand::Layer(_) => {
                     if let Some(open) = pending_triangles.take() {
                         lane_draws.extend(make_triangles(
@@ -1301,10 +1390,9 @@ impl EmbeddedRenderer {
                                 Primitive::PopLayer => {
                                     if let Some((start, scissor, opacity)) = open_layer.take() {
                                         if start < lane_draws.len() {
-                                            layers.push((
+                                            breaks.push((
                                                 start..lane_draws.len(),
-                                                scissor,
-                                                opacity,
+                                                PassBreak::Layer(scissor, opacity),
                                             ));
                                         }
                                     }
@@ -1370,6 +1458,7 @@ impl EmbeddedRenderer {
                 self.triangle_geometry = Some(TriangleGeometry {
                     viewport: scene.viewport,
                     target_size,
+                    readable,
                     revision,
                     primitives: primitives
                         .iter()
@@ -1391,12 +1480,31 @@ impl EmbeddedRenderer {
         // `timestamp_writes` needs this pass recorded regardless — see this
         // method's own doc for why an unwritten query slot is worse than a
         // zero-draw pass.
-        if lane_draws.is_empty() && timestamp_writes.is_none() {
+        if lane_draws.is_empty() && breaks.is_empty() && timestamp_writes.is_none() {
             return;
         }
 
+        if breaks
+            .iter()
+            .any(|(_, brk)| matches!(brk, PassBreak::Scrim(_)))
+        {
+            self.scrim
+                .get_or_insert_with(|| {
+                    ScrimRenderer::new(
+                        device,
+                        self.target_format,
+                        1,
+                        self.color_space == EmbeddedColorSpace::Linear,
+                    )
+                })
+                .prepare(device, target_size);
+        }
+        let visible_layer = breaks
+            .iter()
+            .any(|(_, brk)| matches!(brk, PassBreak::Layer(Some(_), _)));
+
         if layer_target.is_none()
-            && layers.iter().any(|(_, scissor, _)| scissor.is_some())
+            && visible_layer
             && self
                 .disabled_layer
                 .as_ref()
@@ -1405,7 +1513,7 @@ impl EmbeddedRenderer {
             self.disabled_layer = Some(DisabledLayer::new(device, self.target_format, target_size));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if layer_target.is_some() && layers.iter().any(|(_, scissor, _)| scissor.is_some()) {
+        if layer_target.is_some() && visible_layer {
             let layer = self.linear_layer.get_or_insert_with(|| {
                 super::disabled_layer::DisabledLayerCompositor::new(
                     device,
@@ -1593,7 +1701,10 @@ impl EmbeddedRenderer {
             // The public texture seam validates the native flat-layer policy
             // before any draw preparation or encoder mutation.
             let mut start = 0;
-            for (range, scissor, opacity) in layers {
+            for (range, brk) in breaks {
+                let PassBreak::Layer(scissor, opacity) = brk else {
+                    unreachable!("a layer target is not sampled for scrims");
+                };
                 draw_pass(
                     encoder,
                     view,
@@ -1632,7 +1743,7 @@ impl EmbeddedRenderer {
         let mut start = 0;
         let mut composite = None;
         let mut timestamp_writes = timestamp_writes;
-        for (range, scissor, opacity) in layers {
+        for (range, brk) in breaks {
             let beginning = timestamp_writes.as_mut().and_then(|writes| {
                 let index = writes.beginning_of_pass_write_index.take()?;
                 Some(wgpu::RenderPassTimestampWrites {
@@ -1647,8 +1758,27 @@ impl EmbeddedRenderer {
                 &lane_draws[start..range.start],
                 wgpu::LoadOp::Load,
                 beginning,
+                // A layer that ended here lands under whatever comes next.
                 composite.take(),
             );
+            start = range.end;
+            let (scissor, opacity) = match brk {
+                PassBreak::Layer(scissor, opacity) => (scissor, opacity),
+                PassBreak::Scrim(scrim) => {
+                    let dpr = [device_pixel_ratio, device_pixel_ratio_y];
+                    let region = scrim.region(dpr, target_size).expect("visible scrim");
+                    self.scrim.as_ref().expect("prepared scrim").draw(
+                        device,
+                        encoder,
+                        view,
+                        view,
+                        region,
+                        dpr.map(|ratio| scrim.sigma * ratio),
+                        scrim.color,
+                    );
+                    continue;
+                }
+            };
             if let Some(scissor) = scissor {
                 let layer = self
                     .disabled_layer
@@ -1669,7 +1799,6 @@ impl EmbeddedRenderer {
                 };
                 composite = Some((layer, scissor, bind_group));
             }
-            start = range.end;
         }
         draw_pass(
             encoder,
@@ -1683,6 +1812,14 @@ impl EmbeddedRenderer {
             composite,
         );
     }
+}
+
+/// A point where the frame's main pass ends for another kind of pass.
+enum PassBreak {
+    /// The draws in the break's range composite as one group.
+    Layer(Option<ClipBox>, f32),
+    /// The target so far is dimmed and blurred. The range is empty.
+    Scrim(ScrimDraw),
 }
 
 /// Scratch uses the host format so existing draw pipelines can render into

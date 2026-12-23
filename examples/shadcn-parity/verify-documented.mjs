@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {documented} from './viewer.mjs';
 
 const additional = new Map([
-  ['dialog', ['dialog', 'viewer-overlays']],
+  ['dialog', ['dialog', 'viewer-overlays', 'modal-backdrop']],
   ['button', ['button-canvas']],
   ['field', ['field', 'field-slider']],
   ['input', ['input', 'input-form']],

@@ -92,6 +92,12 @@ impl BitmapKeyEq for Primitive {
                     shadow: sb,
                 },
             ) => a.bitmap_key_eq(b) && sa.bitmap_key_eq(sb),
+            (Scrim(a), Scrim(b)) => {
+                a.rect.bitmap_key_eq(&b.rect)
+                    && a.fallback.bitmap_key_eq(&b.fallback)
+                    && a.color.bitmap_key_eq(&b.color)
+                    && a.sigma.to_bits() == b.sigma.to_bits()
+            }
             (PopClip, PopClip) | (PopTransform, PopTransform) | (PopLayer, PopLayer) => true,
             // Different variants and anything outside TriangleGeometry::eligible.
             _ => false,

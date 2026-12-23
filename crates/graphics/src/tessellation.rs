@@ -377,6 +377,18 @@ pub(crate) fn tessellate_primitives_with_scale(
             // it already does for `SlugGlyph`/`VectorPath` below — see that
             // module's doc comment.
             Primitive::Backdrop(_) => {}
+            // Only reaches the tessellator where the target cannot be
+            // sampled: the fallback is one flat quad.
+            Primitive::Scrim(scrim) => tessellate_quad(
+                &mut emitted,
+                Quad {
+                    rect: scrim.rect,
+                    fill: scrim.fallback,
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                },
+                feather_px,
+            ),
             // Slug glyphs are not tessellated to triangles — they draw on the
             // Slug coverage lane (#66). The ordered render path routes them
             // there directly, so the triangle tessellator skips them.
