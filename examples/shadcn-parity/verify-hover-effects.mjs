@@ -126,6 +126,7 @@ const listed = new Map([
   ].map(key => [key, ["the reference's link is muted at rest and on hover; this one takes the primary colour",
     ['over color', 'rest color']]]),
   ...[
+    'field/demo/select/canvas/dark',
     'field/demo/select#1/canvas/dark', 'field/rtl/select#1/canvas/dark', 'field/rtl/select#2/canvas/dark',
     'field/select/select/canvas/dark',
   ].map(key => [key, ["the reference's select shows its value in muted ink; this one uses the foreground",
@@ -190,6 +191,10 @@ const listed = new Map([
   ].map(key => [key, ["Mik/ui gives this button the secondary fill; the reference's is white, then muted",
     ['over bg', 'over color', 'rest bg', 'rest color']]]),
 ]);
+
+// Listed differences so close to the tolerance that only some adapters show
+// them: 18 levels on a software one, up to 16 on a hardware one.
+const borderline = new Set(['field/demo/select/canvas/dark']);
 
 async function until(read, label, timeout = 60000) {
   const deadline = Date.now() + timeout;
@@ -739,7 +744,7 @@ try {
   // entry for both.
   const covered = key => (!only || only.includes(key.split('/')[0]))
     && (themes.length > 1 || key.endsWith('/' + themes[0]));
-  const stale = [...listed].filter(([key]) => covered(key))
+  const stale = [...listed].filter(([key]) => covered(key) && !borderline.has(key))
     .flatMap(([key, [, aspects]]) => aspects.map(aspect => `${key}: ${aspect}`))
     .filter(entry => !used.has(entry));
   assert.ok(!unexpected.length && !stale.length, `hover differences:\n${unexpected.join('\n')}\n`
