@@ -286,6 +286,28 @@ impl ResponsiveOverride {
     }
 }
 
+/// A `leading-*` line height, as a multiple of the font size.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum Leading {
+    None,
+    Tight,
+    Snug,
+    Normal,
+    Relaxed,
+}
+
+impl Leading {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::None => 1.0,
+            Self::Tight => 1.25,
+            Self::Snug => 1.375,
+            Self::Normal => 1.5,
+            Self::Relaxed => 1.625,
+        }
+    }
+}
+
 /// Parsed structural view of a class string.
 ///
 /// Every field is `Option` / `bool` / small numeric — the renderer reads
@@ -388,7 +410,11 @@ pub struct ResolvedStyle {
     pub font_bold: bool,
     pub text_center: bool,
     pub tracking_tight: bool,
+    /// Whether `leading-none` is the winning `leading-*` token.
     pub leading_none: bool,
+    /// The winning `leading-*` token; read it through [`Self::leading_variant`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leading: Option<Leading>,
     /// Borders. `border` is all-sides, `border_top` / `border_bottom` directional.
     pub border: bool,
     pub border_top: bool,
@@ -429,6 +455,13 @@ pub struct ResolvedStyle {
 }
 
 impl ResolvedStyle {
+    /// The requested line height, also honouring a style that only sets
+    /// [`Self::leading_none`].
+    pub fn leading_variant(&self) -> Option<Leading> {
+        self.leading
+            .or_else(|| self.leading_none.then_some(Leading::None))
+    }
+
     /// Background/foreground override declared by a `hover:` state variant,
     /// if the class string carried one. `None` when no `hover:` token was
     /// present.
@@ -658,7 +691,11 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "font-bold" => out.font_bold = true,
         "text-center" => out.text_center = true,
         "tracking-tight" => out.tracking_tight = true,
-        "leading-none" => out.leading_none = true,
+        "leading-none" => set_leading(out, Leading::None),
+        "leading-tight" => set_leading(out, Leading::Tight),
+        "leading-snug" => set_leading(out, Leading::Snug),
+        "leading-normal" => set_leading(out, Leading::Normal),
+        "leading-relaxed" => set_leading(out, Leading::Relaxed),
         "border" => out.border = true,
         "border-b" => out.border_bottom = true,
         "border-t" => out.border_top = true,
@@ -704,6 +741,11 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
             }
         }
     }
+}
+
+fn set_leading(out: &mut ResolvedStyle, leading: Leading) {
+    out.leading = Some(leading);
+    out.leading_none = leading == Leading::None;
 }
 
 /// Resolve the suffix of a `hover:`/`focus:`/`disabled:`/`active:` token
@@ -983,6 +1025,37 @@ mod tests {
             "T1_TOKENS list above contains the 44 utility classes used in the showcase \
              (43 pre-#63, plus `justify-center` — the README's own example)"
         );
+    }
+
+    #[test]
+    fn leading_tokens_are_known_and_the_last_one_wins() {
+        for (token, leading) in [
+            ("leading-none", Leading::None),
+            ("leading-tight", Leading::Tight),
+            ("leading-snug", Leading::Snug),
+            ("leading-normal", Leading::Normal),
+            ("leading-relaxed", Leading::Relaxed),
+        ] {
+            for class in [
+                format!("{token} text-sm"),
+                format!("leading-none leading-tight {token}"),
+            ] {
+                let style = StyleClass::from_str(class).parse().unwrap();
+                assert_eq!(style.unknown_count, 0, "{token}");
+                assert_eq!(style.leading, Some(leading));
+                assert_eq!(style.leading_variant(), Some(leading));
+                assert_eq!(style.leading_none, leading == Leading::None);
+            }
+        }
+        assert_eq!(
+            StyleClass::from_str("text-sm").parse().unwrap().leading,
+            None
+        );
+        let flag_only = ResolvedStyle {
+            leading_none: true,
+            ..Default::default()
+        };
+        assert_eq!(flag_only.leading_variant(), Some(Leading::None));
     }
 
     #[test]

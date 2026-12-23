@@ -187,7 +187,9 @@ impl Card {
         self.child(
             View::new()
                 .class("card-header w-full flex flex-col gap-1")
-                .child(Text::new(title).class("card-title w-full text-base font-medium"))
+                .child(
+                    Text::new(title).class("card-title w-full text-base leading-snug font-medium"),
+                )
                 .child(
                     Text::new(description)
                         .class("card-description w-full text-sm text-muted-foreground"),
@@ -330,17 +332,17 @@ impl LowerToTree for Card {
                     };
                     slot(tree, header_id, "card-header");
                     tree.set_presentation(header_id, mikui_style::element::SectionInset::Inline);
-                    let copy = View::new()
-                        .class(format!("{width} flex flex-col gap-1"))
-                        .child(
-                            Text::new(&header.title)
-                                .class(format!("card-title {title_class} font-medium")),
-                        )
-                        .child(
-                            Text::new(&header.description)
-                                .class("card-description text-sm text-muted-foreground"),
-                        )
-                        .lower_to_tree(tree, header_id, registry)?;
+                    let copy =
+                        View::new()
+                            .class(format!("{width} flex flex-col gap-1"))
+                            .child(Text::new(&header.title).class(format!(
+                                "card-title {title_class} leading-snug font-medium"
+                            )))
+                            .child(
+                                Text::new(&header.description)
+                                    .class("card-description text-sm text-muted-foreground"),
+                            )
+                            .lower_to_tree(tree, header_id, registry)?;
                     if let Some([title, description]) =
                         tree.get(copy).map(|node| node.children.as_slice())
                     {

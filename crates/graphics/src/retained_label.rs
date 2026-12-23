@@ -19,8 +19,8 @@ use mikui_text::{CompositeTextSystem, FontId, HintingMode, LayoutSpec, TextSyste
 
 use crate::bidi_text::{prepare_bidi_text, GuardedBidiText};
 use crate::walker::{
-    leading_none_line_height_px, text_font_size_px, walk_app_tree_with_snapshot,
-    walk_prepared_labels, PreparedLabel, WalkOptions, WalkOutput, WalkSnapshot,
+    resolved_line_height_px, text_font_size_px, walk_app_tree_with_snapshot, walk_prepared_labels,
+    PreparedLabel, WalkOptions, WalkOutput, WalkSnapshot,
 };
 #[cfg(native_shell)]
 use crate::{walker::WgpuLeafMeasure, Point, Size};
@@ -93,8 +93,13 @@ pub fn walk_root_label(
     let Some(text) = plain_text(tree, node) else {
         return fallback();
     };
-    let Some(shaped) = prepare_label(text, &label_spec(node, text), system, candidates, direction)
-    else {
+    let Some(shaped) = prepare_label(
+        text,
+        &label_spec(tree, node, text),
+        system,
+        candidates,
+        direction,
+    ) else {
         return fallback();
     };
     let prepared = [(node.id, prepared_label(&shaped))].into();
@@ -140,6 +145,7 @@ fn plain_text<'a>(tree: &AppTree, node: &'a Node) -> Option<&'a TextProps> {
     let supported = ResolvedStyle {
         text_size: style.text_size,
         leading_none: style.leading_none,
+        leading: style.leading,
         foreground: style.foreground,
         padding: style.padding,
         padding_x: style.padding_x,
@@ -153,11 +159,15 @@ fn plain_text<'a>(tree: &AppTree, node: &'a Node) -> Option<&'a TextProps> {
         .then_some(text)
 }
 
-fn label_spec(node: &Node, text: &TextProps) -> LayoutSpec {
+fn label_spec(tree: &AppTree, node: &Node, text: &TextProps) -> LayoutSpec {
     let size = text_font_size_px(text.variant, &node.resolved);
     LayoutSpec {
         font_size_px: size,
-        line_height_px: leading_none_line_height_px(size, &node.resolved),
+        line_height_px: resolved_line_height_px(
+            size,
+            &node.resolved,
+            tree.presentation::<mikui_style::element::Paragraph>(node.id),
+        ),
         ..Default::default()
     }
 }
@@ -283,7 +293,7 @@ impl ViewLabelRequest {
                 if self.node.is_some_and(|id| id != node.id) {
                     return None;
                 }
-                let spec = label_spec(node, text);
+                let spec = label_spec(tree, node, text);
                 let scope = tree.direction_scope(node.id);
                 let key = (
                     scope,

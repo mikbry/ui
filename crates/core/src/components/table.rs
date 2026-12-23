@@ -270,19 +270,19 @@ impl TableCell {
 
     /// Convenience: a plain body cell wrapping a single [`Text`] child.
     pub fn text(content: impl Into<String>) -> Self {
-        Self::new().child(Text::new(content))
+        Self::new().child(Text::new(content).class("text-sm"))
     }
 
     /// Convenience: a plain column-header cell wrapping a single [`Text`]
     /// child.
     pub fn header_text(content: impl Into<String>) -> Self {
-        Self::header().child(Text::new(content))
+        Self::header().child(Text::new(content).class("text-sm"))
     }
 
     /// Convenience: a plain row-header cell wrapping a single [`Text`]
     /// child.
     pub fn row_header_text(content: impl Into<String>) -> Self {
-        Self::row_header().child(Text::new(content))
+        Self::row_header().child(Text::new(content).class("text-sm"))
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {

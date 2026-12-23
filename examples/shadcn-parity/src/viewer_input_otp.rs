@@ -28,7 +28,7 @@ fn grouped_otp(id: &str, name: &str, width: usize) -> InputOtp {
 }
 
 fn otp_label(id: &str, name: &str) -> Label {
-    Label::new(name).for_id(id)
+    Label::new(name).for_id(id).class("leading-snug")
 }
 
 fn demo() -> InputOtp {

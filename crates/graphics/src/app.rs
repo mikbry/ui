@@ -13183,7 +13183,7 @@ mod tests {
         );
 
         assert!(
-            app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0.0, -3.0)),
+            app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0.0, -4.0)),
             "a wheel event over the ScrollArea must change its stored offset"
         );
         assert!(

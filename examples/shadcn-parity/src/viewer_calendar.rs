@@ -117,7 +117,7 @@ fn time_field(label: &str, id: &str, value: &str) -> View {
         .color(IconColor::Role(mikui_runtime::ColorRole::MutedForeground));
     View::new()
         .class("flex flex-col gap-2 w-full")
-        .child(Label::new(label).for_id(id))
+        .child(Label::new(label).for_id(id).class("leading-snug"))
         .child(
             InputGroup::new(TextField::new(value).id(id).kind(TextFieldKind::Time))
                 .addon_icon(InputGroupAlign::InlineEnd, clock),

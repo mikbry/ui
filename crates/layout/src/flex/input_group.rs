@@ -41,9 +41,11 @@ pub(super) fn layout(
                     measure.measure_text(&button.label, TextVariant::Label, &child.resolved, None);
                 ComputedNode::leaf(Size::new(label.size.width + 16.0, 24.0))
             }
-            NodeKind::Text(_) => {
+            NodeKind::Text(text) => {
                 let basis = natural_width(tree, measure, viewport, id);
-                ComputedNode::text_leaf(Size::new(basis, 20.0), basis)
+                let line = measure_node_text(tree, id, measure, text, &child.resolved, None);
+                let height = line.size.height + leaf_padding_px(&child.resolved).1 * 2.0;
+                ComputedNode::text_leaf(Size::new(basis, height), basis)
             }
             // Preserve a passive leaf's measured box. Only the flexible
             // editor should receive the remaining width and viewport height.

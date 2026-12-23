@@ -119,7 +119,7 @@ pub fn attachment() -> AttachmentRecipe {
         media: "flex items-center justify-center shrink-0 w-10 h-10",
         column: "flex flex-col min-w-0 wrap-anywhere",
         actions: "flex items-center shrink-0",
-        title: "text-sm font-medium",
+        title: "text-sm leading-tight font-medium",
         description: "text-xs text-muted-foreground",
         surface: Surface {
             fill: Paint::Background,

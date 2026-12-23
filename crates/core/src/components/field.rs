@@ -356,6 +356,8 @@ fn normalize_errors(errors: impl IntoIterator<Item = impl Into<String>>) -> Vec<
 #[derive(Clone, Debug, Default, PartialEq)]
 struct LabelStyle {
     normal: bool,
+    /// A card or slider title keeps its size's paired line.
+    title: bool,
     classes: String,
 }
 
@@ -366,9 +368,11 @@ impl LabelStyle {
         label: NodeId,
         invalid: bool,
     ) -> Result<(), ClassParseError> {
+        let recipe = field_recipe();
+        let leading = if self.title { "" } else { recipe.label_leading };
         let class = format!(
-            "{} {}",
-            field_recipe().label(invalid, self.normal),
+            "{} {leading} {}",
+            recipe.label(invalid, self.normal),
             self.classes
         );
         tree.set_class(label, class.trim_end())?;
@@ -426,6 +430,7 @@ impl LowerToTree for Field {
             && self.orientation != FieldOrientation::Vertical;
         let checkbox_card =
             self.checkbox_card && matches!(&self.control, FieldControl::Checkbox(_));
+        let title = checkbox_card || matches!(self.control, FieldControl::Slider(_));
         let externally_named = matches!(
             self.control,
             FieldControl::Toggle(_) | FieldControl::Slider(_)
@@ -625,6 +630,7 @@ impl LowerToTree for Field {
         mark(tree, caption, FieldSlot::Label);
         let label_style = LabelStyle {
             normal: self.normal_label,
+            title,
             classes: std::mem::take(&mut self.label_classes),
         };
         label_style.apply(tree, caption, invalid)?;
