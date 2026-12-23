@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loadRows, PANE_NAMES, RENDERERS, runKey, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
+import { loadRows, PANE_NAMES, RENDERERS, runKey, THRESHOLDS, UNREAD, WIDTH } from './viewer-diff.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
 export const LOCK_FILE = 'viewer-lock.json';
@@ -17,7 +17,7 @@ const KEY = new RegExp(`^(${RENDERERS.join('|')})/[a-z0-9-]+/[a-z0-9-]+/(light|d
 
 /** Entries that are never added, whatever the runs say. */
 export const NEVER_ADDED = [
-  { reason: "the control driven is the example's language picker", is: ({ example, slot }) => example === 'rtl' && /^(focus|open)-/.test(slot) },
+  { reason: "the control driven is the example's language picker", is: ({ example, slot }) => example === 'rtl' && ['hover-0', 'focus-0', 'open-0'].includes(slot) },
   { reason: 'the example moves by itself', is: ({ component, example }) => component === 'carousel' && example === 'plugin' },
 ];
 
@@ -129,6 +129,9 @@ export function judge(lock, run, { registered, renderers = RENDERERS }) {
 
 const unsteady = (run, key) => {
   const { renderer, component, theme } = parts(key);
+  // One late read in a pane: its other entries are the next to miss.
+  if ([...run.rows, ...run.states].some(item => item.renderer === renderer && item.component === component && item.theme === theme
+    && item.result.reason === UNREAD)) return 'the canvas of this pane was not read in time in a run';
   const sides = [PANE_NAMES.reference, PANE_NAMES[renderer]];
   if (sides.some(side => run.unstable.includes(`${component} ${theme} ${side}`))) return 'the pane never held still';
   if (sides.some(side => run.brokenImages.some(text => text.startsWith(`${component} ${side}: `)))) return 'images in the pane did not load';

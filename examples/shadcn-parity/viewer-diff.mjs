@@ -50,6 +50,9 @@ export function batchRows(rows, limit = MAX_PANE_HEIGHT) {
   return batches;
 }
 
+/** The reason when the canvas pane's pixels did not arrive. */
+export const UNREAD = 'canvas not read in time';
+
 export const notMeasured = reason => ({ status: 'not-measured', reason });
 
 /** PIL's convert('L') of the absolute difference. */

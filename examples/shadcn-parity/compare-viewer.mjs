@@ -11,7 +11,7 @@ import { trackMessagePaint } from './canvas-paint.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
   batchRows, compareRest, compareState, crop, encodePng, isOneColour, loadRows, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
-  RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS, WIDTH,
+  RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS, UNREAD, WIDTH,
 } from './viewer-diff.mjs';
 import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
@@ -287,7 +287,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   const capture = async region => {
     if (canvas) {
       // A canvas that stays silent must not use up the time of the others.
-      if (unread === 2) throw new PaneError('canvas not read in time');
+      if (unread === 2) throw new PaneError(UNREAD);
       let got;
       for (let attempt = 1; !got; attempt++) {
         // A busy software adapter can miss the deadline of one read.
@@ -296,7 +296,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
           if (page.dead || !/Timed out reading/.test(error.message)) throw error;
           if (attempt === 3) {
             unread++;
-            throw new PaneError('canvas not read in time');
+            throw new PaneError(UNREAD);
           }
         }
       }

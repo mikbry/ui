@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { compareRest, THRESHOLDS, WIDTH } from './viewer-diff.mjs';
+import { compareRest, THRESHOLDS, UNREAD, WIDTH } from './viewer-diff.mjs';
 import { addEntries, formatLock, growth, growthSince, judge, LOCK_FILE, lockReport, MIN_RUNS, parseLock } from './viewer-lock.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
@@ -130,6 +130,20 @@ test('add refuses a pane that never held still or had broken images, on either s
     assert.equal(got.added.length, added, JSON.stringify(extra));
     assert.equal(Object.keys(got.lock.notProtected).length, 1 - added);
   }
+});
+
+test('add leaves out a whole canvas pane that was read late once', () => {
+  const same = 'webgpu/alert/demo/light/hover-0', other = 'webgpu/alert/demo/dark/hover-0', dom = 'dom/alert/demo/light/hover-0';
+  const late = run([same, other, dom].map(key => item(key)).concat(item('webgpu/alert/rtl/light/hover-1', { status: 'not-measured', reason: UNREAD })));
+  const good = () => run([same, other, dom].map(key => item(key)));
+  const got = addEntries(lock(), [good(), late, good()]);
+  assert.deepEqual(got.added, [dom, other]);
+  assert.match(got.lock.notProtected[same], /not read in time/);
+});
+
+test('the first hover of an RTL example is never added, the second is', () => {
+  const got = addEntries(lock(), runs([item('dom/alert/rtl/light/hover-0'), item('dom/alert/rtl/light/hover-1')]));
+  assert.deepEqual(got.added, ['dom/alert/rtl/light/hover-1']);
 });
 
 test('add needs enough runs of one clean revision, adapter, width and thresholds', () => {

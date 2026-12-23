@@ -213,8 +213,9 @@ has none of its own. So **a colour change under that limit (a luminance
 difference of 40) is not seen**, nor is anything else the comparison never
 measures. Not protected: what differs, what the software adapter cannot measure
 or does not draw the same way every time (listed in `notProtected` with the
-reason), focus and opening of the RTL examples (the control driven there is the
-language picker), and `carousel/plugin` (it moves by itself).
+reason), a canvas pane that was read late in any run, the first hover, focus and
+opening of the RTL examples (the control driven there is the language picker),
+and `carousel/plugin` (it moves by itself).
 
 **A failure.** The report (job summary, `dist/viewer-lock/lock.md`, and the
 `viewer-lock-<renderer>` artifact with `images/`) names each failing entry and
