@@ -331,21 +331,41 @@
   }
   :where([data-equal-children] > [hidden]) { display: none; }
 
-  :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; line-height: 1.2; }
+  /* The line of text without a size class. Everything Mik/ui mounts sets it, so
+     a host page's own line height never changes a component's height. These
+     three dialogs are mounted on the body, outside the root. */
+  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) { line-height: 1.5; }
+  /* Each size sets its own line, so a text keeps its height in any host page.
+     A `leading-*` class overrides it: keep those rules after the sizes. */
+  :where(.text-xs) { line-height: calc(1 / .75); }
+  :where(.text-sm, .table) { line-height: calc(1.25 / .875); }
+  :where(.text-base) { line-height: 1.5; }
+  :where(.text-lg) { line-height: calc(1.75 / 1.125); }
+  :where(.text-xl) { line-height: calc(1.75 / 1.25); }
+  :where(.text-2xl) { line-height: calc(2 / 1.5); }
+  :where(.text-3xl) { line-height: calc(2.25 / 1.875); }
+  :where(.text-4xl) { line-height: calc(2.5 / 2.25); }
+  :where(.leading-none) { line-height: 1; }
+  :where(.leading-tight) { line-height: 1.25; }
+  :where(.leading-snug) { line-height: 1.375; }
+  :where(.leading-normal) { line-height: 1.5; }
+  :where(.leading-relaxed) { line-height: 1.625; }
+  :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; }
   :where(p.text-4xl) { font-size: 2.25rem; }
   :where(p.text-3xl) { font-size: 1.875rem; }
   :where(p.text-2xl) { font-size: 1.5rem; }
+  :where(p.text-xl, span.text-xl) { font-size: 1.25rem; }
+  :where(p.text-lg, span.text-lg) { font-size: 1.125rem; }
   :where(p.font-semibold) { font-weight: 600; }
   :where(p.text-center) { text-align: center; }
   :where(span.text-muted-foreground, p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
   :where(span.text-destructive, p.text-destructive) { color: var(--destructive); }
   :where(span.font-medium, p.font-medium, label.font-medium) { font-weight: 500; }
-  :where(span.text-xs, p.text-xs) { font-size: .75rem; line-height: 1rem; }
+  :where(span.text-xs, p.text-xs) { font-size: .75rem; }
   :where(span.text-sm, p.text-sm, label.text-sm) { font-size: .875rem; }
-  :where(label.leading-none) { line-height: 1; }
-  :where(p.text-base, span.text-base) { font-size: 1rem; line-height: 1.5rem; }
-  :where(h3.text-lg) { margin: 0; font-size: 1.125rem; line-height: 1.75rem; }
-  :where(h3.text-sm) { margin: 0; font-size: .875rem; line-height: 1.25rem; }
+  :where(p.text-base, span.text-base) { font-size: 1rem; }
+  :where(h3.text-lg) { margin: 0; font-size: 1.125rem; }
+  :where(h3.text-sm) { margin: 0; font-size: .875rem; }
   :where(h3.font-medium) { font-weight: 500; }
   :where(h3.tracking-tight) { letter-spacing: -.025em; }
   :where(.mb-2) { margin-block-end: 0.5rem; }
@@ -1051,6 +1071,7 @@
 
   :where(.radio-group-option) {
     display: inline-flex;
+    line-height: 1.375;
     align-items: center;
     gap: 0.5rem;
     cursor: pointer;

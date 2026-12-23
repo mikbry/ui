@@ -156,7 +156,7 @@ impl LowerToTree for Collapsible {
             });
         if let Some((full, None, _)) = preview.as_ref().filter(|_| self.content.is_empty()) {
             super::Text::new(full)
-                .class("text-sm")
+                .class("text-sm leading-relaxed")
                 .lower_to_tree(tree, wrapper_id, registry)?;
             return Ok(wrapper_id);
         }
@@ -166,7 +166,7 @@ impl LowerToTree for Collapsible {
         });
         if let Some((full, short, _)) = &preview {
             super::Text::new(if self.open { full } else { short })
-                .class("text-sm")
+                .class("text-sm leading-relaxed")
                 .lower_to_tree(tree, wrapper_id, registry)?;
         }
 
