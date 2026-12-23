@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { collectSources } from './build-viewer-sources.mjs';
 import { readCatalogue } from './generate-viewer-catalogue.mjs';
+import { stampBuild } from './stamp-build.mjs';
+import { componentExample } from './viewer-source.mjs';
 import { documented, documentationLinks, paneUrls, pendingExamples, viewerState } from './viewer.mjs';
 
 const readJson = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
@@ -50,6 +54,50 @@ test('every selection and theme targets the same component in three live panes',
   }
   assert.equal(viewerState(new URLSearchParams('component=button-group'), ids).component, 'button');
   assert.equal(viewerState(new URLSearchParams('component=conversation'), ids).component, 'message');
+});
+
+test('documentation links name each upstream page by its component', () => {
+  const base = 'https://ui.shadcn.com/docs/components/base/';
+  assert.deepEqual(documentationLinks('accordion'), [['Accordion', base + 'accordion']]);
+  assert.deepEqual(documentationLinks('button'), [['Button', base + 'button'], ['Button Group', base + 'button-group']]);
+  for (const { id, label } of entries) assert.equal(documentationLinks(id)[0][0], label);
+});
+
+test('a documented component shows what its rows share, without their examples', () => {
+  const examples = {
+    'x/a': { rust: { Example: 'a', Recipe: 'first' }, ref: { Example: 'a', Component: 'c' } },
+    'x/b': { rust: { Example: 'b', Recipe: 'second', Editor: 'e' }, ref: { Example: 'b' } },
+  };
+  assert.deepEqual(componentExample(examples, 'x', [{ id: 'a' }, { id: 'b' }]),
+    { rust: { Recipe: 'first', Editor: 'e' }, ref: { Component: 'c' } });
+  const collected = collectSources().examples;
+  for (const component of documented) {
+    assert.equal(collected[component], undefined);
+    const { rust, ref } = componentExample(collected, component, readJson(`./viewer-${component}-rows.json`));
+    assert.ok(Object.keys(rust).length && Object.keys(ref).length, component);
+  }
+});
+
+test('each build gets a new address and only the ten newest are kept', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'mikui-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'pane.html'), 'pane');
+  const stamps = Array.from({ length: 12 }, (_, i) => {
+    const stamp = stampBuild(dir, { now: 1_000_000 + i });
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'dist/build.json'), 'utf8')), { stamp });
+    return stamp;
+  });
+  assert.equal(new Set(stamps).size, 12);
+  assert.deepEqual(readdirSync(join(dir, 'dist/b')).sort(), stamps.slice(2));
+  const link = join(dir, 'dist/b', stamps.at(-1));
+  assert.equal(readlinkSync(link), '../..');
+  assert.equal(realpathSync(link), realpathSync(dir));
+  assert.equal(readFileSync(join(link, 'pane.html'), 'utf8'), 'pane');
+  // A clock that went backwards must not remove the build it just made.
+  const earlier = stampBuild(dir, { now: 1 });
+  assert.ok(existsSync(join(dir, 'dist/b', earlier)));
+  assert.equal(readdirSync(join(dir, 'dist/b')).length, 10);
+  assert.equal(existsSync(join(dir, 'dist/build.json.tmp')), false);
 });
 
 test('unrecognised URL settings fall back to Button in light desktop mode', () => {

@@ -13,7 +13,14 @@ Open [Button](http://127.0.0.1:8000/?component=button) or
 Choose a component in the sidebar with a click, or move with the arrow
 keys, Home or End and press Enter. The URL keeps the component, theme
 and viewport. The three previews share a scroll position. Narrow mode
-sets each pane to 320 CSS pixels.
+sets each pane to 320 CSS pixels. The column titles stay above the panes.
+The icon beside **shadcn/ui** opens that component's documentation in a
+new tab. Button has a second one for Button Group.
+
+After a rebuild, reload the page as usual. `build.sh` ends by giving the
+build a new address (`dist/b/<stamp>`, a link to this directory), and the
+page loads everything through it. The ten newest addresses are kept, so a
+tab opened earlier still works.
 
 The sidebar lists the [shadcn/ui components](https://ui.shadcn.com/docs/components)
 alphabetically. The checked-in [catalogue](viewer-catalogue.json) keeps builds
@@ -55,6 +62,9 @@ a real Rust function per example, and the matching vendored reference.
 match establishes example coverage only. Browser tests separately check
 behavior, including keyboard handling and RTL.
 
+The [layout check](verify-viewer-layout.mjs) covers the header, borders,
+lines, icon buttons and reloading after a rebuild.
+
 The [interaction runner](verify-documented.mjs) starts a separate Chrome session
 for each component test. Static comparison checks live in [verify-viewer.mjs](verify-viewer.mjs).
 Set `VIEWER_OUT` to retain screenshots and `coverage.json`. Its `missingExamples`
@@ -66,7 +76,8 @@ new-york-v4 capture fixture and measurements.
 
 ### Inspect the examples
 
-Choose **Code** beside an example row or in the header of a single preview. The dialog shows the exact Rust call and the local reference used
+Choose the `<>` icon beside an example row, or beside the component's
+title for what its rows share. The dialog shows the exact Rust call and the local reference used
 by the browser, with repository paths, line ranges and a copy action.
 Expand the source sections to inspect shared helpers, size metrics,
 DOM styles, WebGPU rendering, layout and theme. A missing reference has no
@@ -91,6 +102,7 @@ Run the catalogue check and Chrome verification after building.
 ```sh
 node --test examples/shadcn-parity/viewer.test.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-layout.mjs
 # Requires a WebGPU adapter
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
 cargo test --locked -p shadcn-parity --features webgpu-canvas --lib viewer_
