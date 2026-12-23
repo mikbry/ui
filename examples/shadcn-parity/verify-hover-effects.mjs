@@ -137,7 +137,7 @@ const listed = new Map([
     'message-scroller/anchoring/Anchor assistant messages/canvas/dark',
     'message-scroller/anchoring/Anchor assistant messages/dom/dark',
   ].map(key => [key, ["in dark the card under these toggles is the page colour",
-    ['over bg', 'rest bg']]]),
+    ['rest bg']]]),
   ...[
     'message-scroller/demo/Add files/canvas/dark', 'message-scroller/demo/Add files/dom/dark',
     'message-scroller/demo/Reset conversation/canvas/dark',
