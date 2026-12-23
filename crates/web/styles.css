@@ -336,26 +336,40 @@
      three dialogs are mounted on the body, outside the root. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) { line-height: 1.5; }
   /* Each size sets its own line, so a text keeps its height in any host page.
-     A `leading-*` class overrides it: keep those rules after the sizes. */
-  :where(.text-xs) { line-height: calc(1 / .75); }
-  :where(.text-sm, .table) { line-height: calc(1.25 / .875); }
-  :where(.text-base) { line-height: 1.5; }
-  :where(.text-lg) { line-height: calc(1.75 / 1.125); }
-  :where(.text-xl) { line-height: calc(1.75 / 1.25); }
-  :where(.text-2xl) { line-height: calc(2 / 1.5); }
-  :where(.text-3xl) { line-height: calc(2.25 / 1.875); }
-  :where(.text-4xl) { line-height: calc(2.5 / 2.25); }
-  :where(.leading-none) { line-height: 1; }
-  :where(.leading-tight) { line-height: 1.25; }
-  :where(.leading-snug) { line-height: 1.375; }
-  :where(.leading-normal) { line-height: 1.5; }
-  :where(.leading-relaxed) { line-height: 1.625; }
+     Only inside what Mik/ui mounts: a host's own markup keeps its style. The
+     `leading-*` classes are at the end of this file. */
+  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) {
+    /* The size and line of a table, row or cell reach the plain text of a cell
+       through these, and nothing nested deeper: the column plan measures that
+       text at that size, and any other content at its own. */
+    :where(.table) { --mikui-cell-text: initial; --mikui-cell-line: initial; }
+    :where(:is(td, th) > :is(p, span)) {
+      font-size: var(--mikui-cell-text, inherit);
+      line-height: var(--mikui-cell-line, inherit);
+    }
+    :where(.text-xs) { --mikui-cell-text: .75rem; --mikui-cell-line: calc(1 / .75); line-height: calc(1 / .75); }
+    :where(.text-sm) { --mikui-cell-text: .875rem; --mikui-cell-line: calc(1.25 / .875); line-height: calc(1.25 / .875); }
+    :where(.text-base) { --mikui-cell-text: 1rem; --mikui-cell-line: 1.5; line-height: 1.5; }
+    :where(.text-lg) { --mikui-cell-text: 1.125rem; --mikui-cell-line: calc(1.75 / 1.125); line-height: calc(1.75 / 1.125); }
+    :where(.text-xl) { --mikui-cell-text: 1.25rem; --mikui-cell-line: calc(1.75 / 1.25); line-height: calc(1.75 / 1.25); }
+    :where(.text-2xl) { --mikui-cell-text: 1.5rem; --mikui-cell-line: calc(2 / 1.5); line-height: calc(2 / 1.5); }
+    :where(.text-3xl) { --mikui-cell-text: 1.875rem; --mikui-cell-line: calc(2.25 / 1.875); line-height: calc(2.25 / 1.875); }
+    :where(.text-4xl) { --mikui-cell-text: 2.25rem; --mikui-cell-line: calc(2.5 / 2.25); line-height: calc(2.5 / 2.25); }
+    :where(.table) { line-height: calc(1.25 / .875); }
+    :where(.table :is(thead, tbody, tfoot, tr, th, td)) { line-height: inherit; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-xs) { font-size: .75rem; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-sm) { font-size: .875rem; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-base) { font-size: 1rem; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-lg) { font-size: 1.125rem; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-xl) { font-size: 1.25rem; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-2xl) { font-size: 1.5rem; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-3xl) { font-size: 1.875rem; }
+    :where(:is(p, span, h1, h2, h3, h4, label, code).text-4xl) { font-size: 2.25rem; }
+  }
   :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; }
   :where(p.text-4xl) { font-size: 2.25rem; }
   :where(p.text-3xl) { font-size: 1.875rem; }
   :where(p.text-2xl) { font-size: 1.5rem; }
-  :where(p.text-xl, span.text-xl) { font-size: 1.25rem; }
-  :where(p.text-lg, span.text-lg) { font-size: 1.125rem; }
   :where(p.font-semibold) { font-weight: 600; }
   :where(p.text-center) { text-align: center; }
   :where(span.text-muted-foreground, p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
@@ -669,17 +683,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-
-  /* A size on the table, a row or a cell reaches its text, which the column
-     plan already measures at that size. After `.table`, to win over its own. */
-  :where(.text-xs:is(table, tr, th, td)) { font-size: .75rem; }
-  :where(.text-sm:is(table, tr, th, td)) { font-size: .875rem; }
-  :where(.text-base:is(table, tr, th, td)) { font-size: 1rem; }
-  :where(.text-lg:is(table, tr, th, td)) { font-size: 1.125rem; }
-  :where(.text-xl:is(table, tr, th, td)) { font-size: 1.25rem; }
-  :where(.text-2xl:is(table, tr, th, td)) { font-size: 1.5rem; }
-  :where(.text-3xl:is(table, tr, th, td)) { font-size: 1.875rem; }
-  :where(.text-4xl:is(table, tr, th, td)) { font-size: 2.25rem; }
 
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
@@ -3022,5 +3025,17 @@
         &.dialog-footer-start { justify-content: flex-start; }
       }
     }
+  }
+}
+
+@layer mikui-defaults {
+  /* An explicit `leading-*` wins over a size and over a recipe's own line, so
+     these come last and count one class. */
+  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) {
+    .leading-none { --mikui-cell-line: 1; line-height: 1; }
+    .leading-tight { --mikui-cell-line: 1.25; line-height: 1.25; }
+    .leading-snug { --mikui-cell-line: 1.375; line-height: 1.375; }
+    .leading-normal { --mikui-cell-line: 1.5; line-height: 1.5; }
+    .leading-relaxed { --mikui-cell-line: 1.625; line-height: 1.625; }
   }
 }
