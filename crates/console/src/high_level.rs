@@ -1161,7 +1161,8 @@ impl Mikui {
     /// transient-state pattern `mikui-graphics`/`mikui-web` already drive
     /// their own text-field key handling through (#449) — then write the
     /// result back into the tree via
-    /// `mikui_runtime::AppTree::set_text_field_value` and re-walk. A no-op
+    /// `mikui_runtime::AppTree::edit_text_field`, fire its change reports
+    /// and re-walk. A no-op
     /// if the selection isn't an enabled `TextField` — e.g. a stray
     /// character key pressed while `editing` is somehow still set but the
     /// cursor has moved (shouldn't happen since `editing` only ever
@@ -1178,13 +1179,25 @@ impl Mikui {
         };
         let mut state = TextEditState::from_parts(&field.value, field.caret, field.anchor);
         edit(&mut state);
-        self.core.tree_mut().set_text_field_value(
-            node,
-            state.text(),
-            state.caret(),
-            state.anchor(),
-        );
+        self.core
+            .tree_mut()
+            .edit_text_field(node, state.text(), state.caret(), state.anchor());
+        self.fire_action_reports();
         self.build_layout();
+    }
+
+    /// Fire the change handlers that user edits queued.
+    fn fire_action_reports(&mut self) {
+        while let Some((action, value)) = self.core.tree_mut().take_action_report() {
+            if self
+                .core
+                .tree_mut()
+                .fire_action_with(action, value)
+                .is_dirty()
+            {
+                self.core.tree_mut().mark_dirty();
+            }
+        }
     }
 
     /// Apply `key` to the currently-selected `InputOtp`'s live value
@@ -4326,6 +4339,30 @@ mod tests {
             panic!("expected a TextField selectable")
         };
         assert_eq!(field.value, "ab");
+    }
+
+    #[test]
+    fn typing_reports_each_change_and_moving_the_caret_does_not() {
+        let seen: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::TextField::new("")
+                .on_change(move |text| log.borrow_mut().push(text)),
+        );
+        app.build_layout();
+        app.editing = true;
+        for code in [
+            KeyCode::Char('a'),
+            KeyCode::Char('b'),
+            KeyCode::Left,
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::Backspace,
+        ] {
+            app.apply_text_field_editing_key(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+        assert_eq!(*seen.borrow(), ["a", "ab", "a"]);
     }
 
     #[test]

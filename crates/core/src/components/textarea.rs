@@ -17,12 +17,9 @@ use crate::headless::TextareaEditState;
 /// every backend drives them through [`edit`], the one write-back path,
 /// rather than each backend reimplementing caret/selection logic.
 ///
-/// Like [`super::TextField`], there is deliberately no `.on_change(...)`:
-/// `mikui_runtime::ActionRegistry` actions are `FnMut(&mut RuntimeCtx)`
-/// with no argument slot for the new value, so there's no existing
-/// mechanism to hang one on without inventing a new, payload-carrying
-/// action shape. The current value lives in the tree itself — any code
-/// holding a `NodeId` and the tree reads it back directly.
+/// Unlike [`super::TextField`], it has no `.on_change(...)` yet. The current
+/// value lives in the tree itself — any code holding a `NodeId` and the tree
+/// reads it back directly.
 pub struct Textarea {
     value: String,
     placeholder: String,
