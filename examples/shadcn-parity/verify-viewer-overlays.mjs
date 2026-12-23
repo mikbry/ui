@@ -291,7 +291,7 @@ async function verify(cdp, id) {
   await screenshot(cdp, id + '-closed');
   await verifyClosed(cdp, id, rows, gpuPixels);
   await verifyOverlays(cdp, id, rows, gpuPixels);
-  if (id === 'dialog' || id === 'dropdown-menu') await verifyCodeButtons(cdp, id, rows);
+  await verifyCodeButtons(cdp, id, rows);
 }
 
 try {
