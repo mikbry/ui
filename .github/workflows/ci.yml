@@ -1269,6 +1269,10 @@ jobs:
       # Chrome steps below to fail fast on a logic regression.
       - name: Run compare-lib.mjs unit tests
         run: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs
+      # The viewer's example names and texts come from a pinned upstream commit,
+      # so this comparison is deterministic. It fetches the pages and writes nothing.
+      - name: Compare the viewer's stored texts with the pinned upstream pages
+        run: node examples/shadcn-parity/generate-viewer-examples.mjs --check
       # webgpu-smoke.mjs needs a real WebGPU adapter, and Chrome's ANGLE
       # Vulkan backend needs a system Vulkan loader + ICD to reach even its
       # own bundled SwiftShader software implementation through — a bare
@@ -1328,6 +1332,7 @@ jobs:
           node --test examples/shadcn-parity/viewer.test.mjs
           node examples/shadcn-parity/verify-viewer.mjs
           node examples/shadcn-parity/verify-viewer-layout.mjs
+          node examples/shadcn-parity/verify-viewer-texts.mjs
       - name: Browser launcher lifecycle controls
         run: node examples/shadcn-parity/verify-browser-startup.mjs
       - name: Checkbox reference readiness, late mount and failure paths

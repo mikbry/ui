@@ -1,7 +1,8 @@
-// The viewer's header, edges, lines, icon buttons and fresh panes after a
-// rebuild, in real Chrome. VIEWER_OUT retains screenshots, VIEWER_KEEP_GOING=1
+// The viewer's header, edges, lines, icon buttons, their placement and fresh
+// panes after a rebuild, in real Chrome. VIEWER_OUT retains screenshots, VIEWER_KEEP_GOING=1
 // reports every failure, and VIEWER_ROOT serves another copy of the fixture.
-// Check names (header, edge, buttons, lines, stale) as arguments limit the run.
+// Check names (header, edge, buttons, actions, lines, stale) as arguments limit
+// the run.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -439,6 +440,99 @@ async function verifyButtons(cdp) {
   await until(async () => !(await tooltip(cdp)), 'buttons: tooltip stays after scrolling', 2000);
 }
 
+// Every title with its actions: the three kinds of place. `edge` is where the
+// actions must end: the padding edge of the cell, or the table's right edge.
+const titled = cdp => evaluate(cdp, `[...document.querySelectorAll('.titled')].map(group => {
+  const title = group.querySelector('.title'), actions = group.querySelector('.actions');
+  const head = group.closest('.pane-head'), row = group.closest('.row-heading');
+  const cell = head ?? row;
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const lines = [...range.getClientRects()].filter(r => r.width);
+  return {
+    place: row ? 'row ' + group.dataset.example : head ? 'column ' + title.textContent.slice(0, 40) : 'component',
+    edge: cell ? cell.getBoundingClientRect().right - parseFloat(getComputedStyle(cell).paddingRight) : document.querySelector('.comparison').getBoundingClientRect().right,
+    first: lines[0]?.y + lines[0]?.height / 2,
+    lines: new Set(lines.map(r => Math.round(r.y))).size,
+    textRight: Math.max(...lines.map(r => r.right)),
+    actions: actions && { ...actions.getBoundingClientRect().toJSON(), gap: getComputedStyle(actions).columnGap },
+    buttons: [...actions?.querySelectorAll('.icon-button') ?? []].map(b => b.getBoundingClientRect().toJSON()),
+  };
+})`);
+
+function placed(list, label) {
+  for (const { place, edge, first, textRight, actions, buttons } of list) {
+    if (!buttons.length) continue;
+    const at = `actions: ${label}: ${place}`;
+    check(Math.abs(buttons.at(-1).right - edge) <= 0.5, `${at}: the icons end at ${buttons.at(-1).right}, not at the right edge ${edge}`);
+    check(buttons.every(b => Math.abs(b.y + b.height / 2 - first) <= 0.5), `${at}: centres ${buttons.map(b => b.y + b.height / 2)} are off the title's line ${first}`);
+    check(buttons.every(b => b.width === 24 && b.height === 24) && actions.gap === '2px' &&
+      buttons.slice(1).every((b, i) => Math.abs(b.x - buttons[i].right - 2) <= 0.5), `${at}: icons differ in size or distance`);
+    check(textRight <= actions.x + 0.5, `${at}: the title reaches the icons`);
+  }
+}
+
+async function verifyActions(cdp) {
+  await size(cdp, 1440, 900);
+  await panesReady(cdp, 'button');
+  await classicScrollbars(cdp);
+  const long = 'A title that is much longer than any component has and has to wrap before the icons '.repeat(3);
+  for (const theme of ['light', 'dark']) {
+    await evaluate(cdp, `document.querySelector('[data-theme="${theme}"]').click()`);
+    await panesReady(cdp, 'button', theme);
+    for (const viewport of ['desktop', 'narrow']) {
+      await evaluate(cdp, `document.querySelector('button[data-viewport="${viewport}"]').click()`);
+      await evaluate(cdp, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
+      await settle(cdp);
+      const label = `${theme} ${viewport}`;
+      const list = await titled(cdp);
+      const kinds = new Set(list.filter(item => item.buttons.length).map(item => item.place.split(' ')[0]));
+      check(kinds.size === 3, `setup: actions: ${label}: icons seen only in ${[...kinds]}`);
+      placed(list, label);
+      await screenshot(cdp, `layout-actions-${theme}-${viewport}`);
+      await evaluate(cdp, `for (const title of document.querySelectorAll('.titled .title')) {
+        if (!title.parentElement.querySelector('.icon-button')) continue;
+        title.dataset.short = title.textContent;
+        title.textContent = ${JSON.stringify(long)};
+      }`);
+      await settle(cdp);
+      const wrapped = await titled(cdp);
+      check(wrapped.filter(item => item.buttons.length).every(item => item.lines > 1), `setup: actions: ${label}: a long title did not wrap`);
+      placed(wrapped, `${label}, long title`);
+      await screenshot(cdp, `layout-actions-${theme}-${viewport}-long`);
+      await evaluate(cdp, `for (const title of document.querySelectorAll('[data-short]')) title.textContent = title.dataset.short`);
+    }
+  }
+}
+
+// Tab follows the reading order: a title's actions, then what is below it.
+async function verifyOrder(cdp) {
+  await size(cdp, 1440, 900);
+  await panesReady(cdp, 'alert-dialog');
+  await evaluate(cdp, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
+  await settle(cdp);
+  // The panes come between the column titles and the rows. Which row is cut
+  // depends on the fonts, so it is looked up: its code button, the links in the
+  // part shown, "More", then the next row.
+  const cut = await evaluate(cdp, `(() => {
+    const rows = [...document.querySelectorAll('.row-heading')];
+    const index = rows.findIndex((row, i) => i + 1 < rows.length && row.querySelector('.text-more:not([hidden])'));
+    const nth = i => '.row-heading:nth-child(' + (i + 1) + ') ';
+    return index < 0 ? null : [nth(index) + '.show-source',
+      ...[...rows[index].querySelectorAll('.row-text a:not([tabindex="-1"])')].map(a => nth(index) + '.row-text a[href="' + a.href + '"]'),
+      nth(index) + '.text-more', nth(index + 1) + '.show-source'];
+  })()`);
+  assert.ok(cut, 'setup: Tab order: no cut row');
+  for (const expected of [['.component-source button', '.documentation a', '.comparison-scroll'], cut]) {
+    await evaluate(cdp, `document.querySelector('${expected[0]}').focus()`);
+    for (const [i, selector] of expected.entries()) {
+      if (i) await tab(cdp);
+      const reached = await evaluate(cdp, `document.activeElement.matches(${JSON.stringify(selector)}) ? '' : document.activeElement.outerHTML.slice(0, 120)`);
+      check(!reached, `Tab order: expected ${selector}, reached ${reached}`);
+    }
+  }
+}
+
 // A copy of the fixture made of links, so that a "rebuild" never touches it.
 async function copyFixture() {
   const copy = await mkdtemp(join(tmpdir(), 'mikui-viewer-'));
@@ -470,7 +564,8 @@ async function verifyStale(cdp, server, copy) {
   await panesReady(cdp, 'marker');
   const kinds = ['mikui.html', 'viewer-reference/index.html', 'webgpu.html', 'viewer-reference/dist/reference.css',
     'viewer-reference/dist/reference.js', 'pkg/shadcn_parity.js', 'pkg/shadcn_parity_bg.wasm',
-    'viewer-marker-rows.json', 'viewer.css', 'viewer.mjs'];
+    'viewer-marker-rows.json', 'viewer.css', 'viewer.mjs',
+    'viewer-texts.json', 'viewer-texts.mjs'];
   await delay(500);
   // Without a usable WebGPU adapter the canvas bundle is never fetched.
   const files = [...kinds, ...['pkg-canvas/shadcn_parity.js', 'pkg-canvas/shadcn_parity_bg.wasm']
@@ -541,6 +636,8 @@ const page = (id, run, base = site.base) => withPage(`${base}/index.html?compone
 const tasks = [
   ['header', () => page('accordion', verifyHeader)],
   ['lines', () => page('accordion', verifyLines)],
+  ['actions', () => page('button', verifyActions)],
+  ['actions', () => page('alert-dialog', verifyOrder)],
   ['buttons', () => page('button', verifyButtons)],
   ['edge', () => page('alert-dialog', cdp => verifyEdge(cdp, 'alert-dialog', 1440, 3200, false))],
   ['edge', () => page('accordion', cdp => verifyEdge(cdp, 'accordion', 1440, 700, true))],

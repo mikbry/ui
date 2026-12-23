@@ -1,5 +1,6 @@
 import { documentationLink, installTooltips, syncScroll } from './viewer-controls.mjs';
 import { codeInspector } from './viewer-source.mjs';
+import { describe, installRowTexts, rowHeading, rowTexts } from './viewer-texts.mjs';
 
 const baseDocs = 'https://ui.shadcn.com/docs/components/base/';
 export const documented = ['accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'badge', 'breadcrumb', 'bubble', 'button', 'calendar', 'card', 'carousel', 'chart', 'checkbox', 'code-block', 'collapsible', 'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction', 'drawer', 'dropdown-menu', 'empty', 'field', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'questionnaire', 'radio-group'];
@@ -35,7 +36,7 @@ async function fetchJson(file) {
   return response.json();
 }
 
-function mountViewer(entries, sections, sources) {
+function mountViewer(entries, sections, sources, texts) {
   const codeButton = codeInspector(sources, sections);
   const byId = new Map(entries.map(entry => [entry.id, entry]));
   const ids = [...byId.keys()];
@@ -47,6 +48,7 @@ function mountViewer(entries, sections, sources) {
   const docs = document.querySelector('.documentation');
   const componentSource = document.querySelector('.component-source');
   const notices = document.querySelector('.component-notices');
+  const description = document.querySelector('.component-description');
   const scrollport = document.querySelector('.comparison-scroll');
   const board = document.querySelector('.comparison-board');
   const rowHeadings = document.querySelector('.row-headings');
@@ -58,6 +60,7 @@ function mountViewer(entries, sections, sources) {
 
   syncScroll(scrollport, document.querySelector('.comparison-head'));
   installTooltips();
+  const fitRows = installRowTexts(rowHeadings);
 
   for (const entry of entries) {
     const item = document.createElement('li');
@@ -103,16 +106,14 @@ function mountViewer(entries, sections, sources) {
       notice.textContent = `${pending.length} pinned examples are pending, including ${labels}.`;
       notices.append(notice);
     }
-    rowHeadings.replaceChildren(...(sections[component] ?? []).map(row => {
-      const heading = document.createElement('h4');
-      const label = document.createElement('span');
-      heading.dataset.example = row.id;
-      heading.style.setProperty('--row-height', `${row.height}px`);
-      label.textContent = row.label;
-      label.append(codeButton(component + '/' + row.id, byId.get(component).label + ' · ' + row.label));
-      heading.append(label);
-      return heading;
+    describe(description, component, texts);
+    const rows = sections[component] ?? [];
+    const explained = rows.length ? rowTexts(component, rows, sources, texts) : [];
+    rowHeadings.replaceChildren(...rows.map((row, index) => {
+      const name = byId.get(component).label + ' · ' + row.label;
+      return rowHeading({ row, component, text: explained[index], name, actions: [codeButton(component + '/' + row.id, name)] });
     }));
+    fitRows();
   }
 
   function updateHeight() {
@@ -231,12 +232,13 @@ function mountViewer(entries, sections, sources) {
 
 if (typeof document !== 'undefined') {
   try {
-    const [entries, sections, sources] = await Promise.all([
+    const [entries, sections, sources, texts] = await Promise.all([
       fetchJson('./viewer-catalogue.json'),
       Promise.all(documented.map(async id => [id, await fetchJson(`./viewer-${id}-rows.json`)])).then(Object.fromEntries),
       fetchJson('./dist/viewer-sources.json'),
+      fetchJson('./viewer-texts.json'),
     ]);
-    mountViewer(entries, sections, sources);
+    mountViewer(entries, sections, sources, texts);
     document.documentElement.dataset.smoke = 'pass';
   } catch (error) {
     document.documentElement.dataset.smoke = 'fail';
