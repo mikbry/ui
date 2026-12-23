@@ -193,6 +193,10 @@ impl LowerToTree for Collapsible {
                 serde_json::json!({"full": full, "short": short, "expanded_label": expanded_label});
             tree.set_custom_props(trigger_id, &props);
             tree.set_class(trigger_id, "disclosure-trigger disclosure-preview-trigger")?;
+            tree.set_presentation(
+                trigger_id,
+                mikui_style::collapsible::PREVIEW_HOVER_UNDERLINE,
+            );
         }
         registry.lower_children(&mut self.content, &mut self.retired.scope(tree), content_id)?;
 

@@ -284,6 +284,11 @@
   :where([data-mikui-hover-foreground]:hover:not(:disabled, [aria-disabled="true"])) {
     color: var(--mikui-hover-color);
   }
+  :where([data-mikui-hover-underline]:hover:not(:disabled, [aria-disabled="true"])) {
+    text-decoration-line: underline;
+    text-decoration-thickness: var(--mikui-underline-thickness);
+    text-underline-offset: var(--mikui-underline-offset);
+  }
   @keyframes mikui-shimmer {
     from { background-position: 100% 0; }
     to { background-position: 0 0; }
@@ -2246,7 +2251,6 @@
     font-weight: 500;
     text-align: start;
   }
-  :where([data-slot="accordion-trigger"]:not([aria-disabled="true"]):hover) { text-decoration: underline; }
   :where([data-slot="accordion-trigger"][aria-disabled="true"]) { opacity: .5; }
   :where([data-slot="accordion-trigger"]:focus-visible) {
     outline: 2px solid transparent;
@@ -2609,7 +2613,6 @@
     color: var(--muted-foreground);
     font: inherit;
     cursor: pointer;
-    &:hover { text-decoration: underline; }
     & > svg { width: 1rem; height: 1rem; }
   }
   .mikui-tooltip-automatic.mikui-tooltip {

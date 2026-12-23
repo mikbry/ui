@@ -562,8 +562,8 @@ pub struct WgpuApp {
     /// Focus, hover, scroll offsets and text-gesture state of this window.
     #[cfg(not(target_arch = "wasm32"))]
     interaction: InteractionState,
-    /// Set when the tree was replaced, so the next frame rebuilds even if the
-    /// new tree is not dirty.
+    /// Set when the tree was replaced or the hovered node changed, so the
+    /// next frame rebuilds even if the tree is not dirty.
     #[cfg(not(target_arch = "wasm32"))]
     tree_repaint: bool,
     /// `(node, rect)` for every `ScrollArea` the last rebuild walked,
@@ -1897,9 +1897,6 @@ impl WgpuApp {
         if let Some(core) = &self.core {
             self.interaction.prune(core.borrow().tree());
         }
-        if rebuilt {
-            self.tree_repaint = false;
-        }
         rebuilt
     }
 
@@ -2288,6 +2285,9 @@ impl WgpuApp {
             // Clear dirty after the walk completes so a future action
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
+            // Before the hover check below, so a change it finds on the last
+            // pass still repaints on the next frame.
+            self.tree_repaint = false;
             self.scene = output.scene;
             let surface = self
                 .state
@@ -3669,12 +3669,12 @@ impl WgpuApp {
     /// Recompute `interaction.hovered_node` from the live cursor against the
     /// last rebuild's `hit_tests` (#294) and update it if it changed.
     /// Returns `true` exactly when it changed — the caller's signal to
-    /// `mark_dirty` + rebuild, the same "something changed outside the
-    /// tracked setters" escape hatch `AppTree::mark_dirty`'s own docs
-    /// describe (hover is host-side view state no `subtree_revision`
-    /// tracks, same category as #328's scroll offsets).
+    /// rebuild. Hover is view state the tree does not hold, so the tree is
+    /// not dirtied: a repaint is requested and [`WalkCache`] drops only the
+    /// entries the change can reach.
     ///
-    /// Only invalidate retained paint for nodes with hover chrome. For
+    /// Only nodes with hover chrome are admitted: a shared hover
+    /// presentation on an enabled node, or one of the cases below. For
     /// sliders the thumb has a halo, but the wider track is just a target.
     #[cfg(not(target_arch = "wasm32"))]
     fn update_hovered_node(&mut self) -> bool {
@@ -3707,7 +3707,14 @@ impl WgpuApp {
                         });
                 }
             }
-            matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
+            use mikui_style::element::{HoverFill, HoverForeground, HoverUnderline};
+            let tree = core_ref.tree();
+            let presented = (tree.presentation::<HoverUnderline>(id).is_some()
+                || tree.presentation::<HoverFill>(id).is_some()
+                || tree.presentation::<HoverForeground>(id).is_some())
+                && !crate::walker::view_disabled(tree, id);
+            presented
+                || matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
                 || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger" || type_name == "chart")
                 || mikui_core::components::overlay::routed(core_ref.tree(), id)
                 || node.resolved.hover.is_some()
@@ -3716,9 +3723,7 @@ impl WgpuApp {
             return false;
         }
         self.interaction.hovered_node = filtered_hover;
-        if let Some(core) = self.core.as_ref() {
-            core.borrow_mut().tree_mut().mark_dirty();
-        }
+        self.tree_repaint = true;
         true
     }
 
@@ -3727,10 +3732,9 @@ impl WgpuApp {
     /// held keyboard Enter/Space both arm the same visual, so the renderer
     /// never needs to know which one is live) and update it if it changed
     /// (#366) — mirrors [`WgpuApp::update_hovered_node`] exactly, including
-    /// the enabled Button/Toggle filter and the `mark_dirty`-on-change
-    /// contract, since `armed_node` rides the same `WalkCache` epoch-flush
-    /// escape hatch `hovered_node` does. Returns `true` exactly when it
-    /// changed — the caller's signal to rebuild.
+    /// the enabled Button/Toggle filter. Unlike hover, a change calls
+    /// `mark_dirty`: `armed_node` rides `WalkCache`'s epoch flush. Returns
+    /// `true` exactly when it changed — the caller's signal to rebuild.
     #[cfg(not(target_arch = "wasm32"))]
     fn update_armed_node(&mut self) -> bool {
         let raw_armed = self
@@ -9871,6 +9875,114 @@ mod tests {
         assert_eq!(app.hovered_node, None);
     }
 
+    /// A shared hover presentation admits a node, a disabled one excepted,
+    /// and the change repaints without dirtying the tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hover_presentations_are_admitted_and_repaint_without_dirtying_the_tree() {
+        use mikui_core::components::{
+            view_input::ViewInput, Accordion, AccordionItem, Mikui as CoreMikui, RadioCards,
+        };
+        use mikui_style::element::{HoverFill, Paint, Surface};
+
+        let core = CoreMikui::new().child(
+            Accordion::new()
+                .item(AccordionItem::new("Open me"))
+                .item(AccordionItem::new("Closed").disabled(true)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let at = |app: &mut WgpuApp, hit: &HitTestEntry| {
+            let scale = app.cursor_scale_factor();
+            app.pointer.update_cursor_raw(
+                (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * scale,
+                (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * scale,
+            );
+        };
+        let [open, closed] = [app.hit_tests[0].clone(), app.hit_tests[1].clone()];
+        assert!(closed.disabled);
+        at(&mut app, &closed);
+        assert!(!app.update_hovered_node(), "a disabled trigger");
+
+        let rest = app.scene().primitives.len();
+        at(&mut app, &open);
+        assert!(app.update_hovered_node(), "a trigger");
+        assert!(!app.core().unwrap().borrow().tree().is_dirty());
+        assert!(app.update_frame(), "the change still repaints");
+        assert_eq!(app.scene().primitives.len(), rest + 1, "the underline");
+        app.pointer.on_cursor_left();
+        assert!(app.update_hovered_node());
+        assert!(app.update_frame());
+        assert_eq!(app.scene().primitives.len(), rest);
+
+        // A View whose only hover chrome is a `HoverFill`, with its own hit
+        // region: a radio card's control.
+        let mut core = CoreMikui::new().child(RadioCards::new("plan").option("Pro", "All of it"));
+        let control = core
+            .tree()
+            .nodes()
+            .find_map(|node| {
+                let input = core.tree().binding::<ViewInput>(node.id)?;
+                input.interactive.first().copied()
+            })
+            .expect("a control");
+        core.tree_mut().set_presentation(
+            control,
+            Surface {
+                fill: Paint::Background,
+                radius: 0.0,
+                stroke: None,
+            },
+        );
+        core.tree_mut()
+            .set_presentation(control, HoverFill(Paint::Muted));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == control)
+            .expect("the View's own hit entry")
+            .clone();
+        {
+            let owner = app.core().unwrap().borrow();
+            let node = owner.tree().get(control).unwrap();
+            assert!(matches!(node.kind, NodeKind::View(_)));
+            assert!(node.resolved.hover.is_none());
+        }
+        let fills = |app: &WgpuApp| -> Vec<_> {
+            use crate::types::Primitive;
+            app.scene()
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .collect()
+        };
+        let rest = fills(&app);
+        at(&mut app, &hit);
+        assert!(app.update_hovered_node(), "a HoverFill View");
+        assert!(app.update_frame());
+        assert_ne!(fills(&app), rest, "the hover fill");
+        app.pointer.on_cursor_left();
+        assert!(app.update_hovered_node());
+        assert!(app.update_frame());
+        assert_eq!(fills(&app), rest);
+
+        at(&mut app, &hit);
+        assert!(app.update_hovered_node());
+        {
+            let mut owner = app.core().unwrap().borrow_mut();
+            let tree = owner.tree_mut();
+            let root = tree.root();
+            tree.set_presentation(root, mikui_runtime::view_geometry::DisabledScope);
+        }
+        assert!(app.update_hovered_node(), "a disabled View lets go");
+        assert_eq!(app.hovered_node, None);
+    }
+
     /// #382: the other half of the widened filter — a `Card` with *no*
     /// `hover:` class declared must never become [`WgpuApp::hovered_node`],
     /// even while the cursor sits directly over its hit-test entry. A
@@ -9878,7 +9990,7 @@ mod tests {
     /// does, so admitting one here would flip `hovered_node`'s *input* on
     /// every plain mouse move over otherwise-unstyled content without ever
     /// changing a painted pixel — exactly the wasted
-    /// `mark_dirty`/`WalkCache`-flush case the filter exists to avoid.
+    /// rebuild the filter exists to avoid.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_hovered_node_ignores_a_card_with_no_hover_class() {
@@ -9939,10 +10051,8 @@ mod tests {
             (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
         );
         assert!(app.update_hovered_node());
-        // `update_hovered_node` already called `mark_dirty` on the change
-        // (mirroring the `CursorMoved`/`CursorLeft` handlers' own
-        // `rebuild_scene_from_tree` call right after it) — `update_frame`
-        // must therefore see the tree dirty and actually rebuild.
+        // The change requested a repaint without dirtying the tree, so
+        // `update_frame` must still rebuild.
         assert!(app.update_frame());
         let hovered_fill = app
             .scene()

@@ -1,5 +1,11 @@
 //! The optional open-state highlight belongs to the collapsible recipe.
 
+use crate::element::{HoverUnderline, Underline};
+
+/// The preview's "Show more" trigger is the reference's link button:
+/// `underline-offset-4 hover:underline`.
+pub const PREVIEW_HOVER_UNDERLINE: HoverUnderline = HoverUnderline(Underline::offset(4.));
+
 pub fn collapsible(highlight: bool, open: bool, class: &str) -> String {
     let appearance = if highlight {
         "collapsible-highlight"

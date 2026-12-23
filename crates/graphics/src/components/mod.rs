@@ -126,6 +126,7 @@ mod textarea;
 mod toast;
 mod toggle;
 mod tooltip;
+pub(crate) mod underline;
 
 pub(crate) use alert::paint_alert_container;
 pub use alert::{alert, AlertVariant};

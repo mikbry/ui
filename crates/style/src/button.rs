@@ -61,6 +61,10 @@ pub fn sized(size: Option<&str>, adorned: bool) -> Option<ButtonMetrics> {
     (size.is_some() || adorned).then(|| button(size.unwrap_or("default")))
 }
 
+/// The line a link button shows where [`ButtonColors::underline_on_hover`]
+/// is set: the reference's `underline-offset-4`.
+pub const LINK_UNDERLINE: crate::element::Underline = crate::element::Underline::offset(4.);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonPaint {
     pub fill: Color,

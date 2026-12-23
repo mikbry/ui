@@ -56,9 +56,64 @@ pub struct Foreground(pub Paint);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoverForeground(pub Paint);
 
-/// Underline offset in logical pixels relative to the text baseline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Underline(pub u32);
+/// The offset or the thickness of a text decoration.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DecorationLength {
+    /// CSS `auto`: each renderer follows the browser's choice.
+    Auto,
+    /// A fixed length in logical pixels.
+    Px(f32),
+}
+
+/// An underline, as CSS `text-underline-offset` and
+/// `text-decoration-thickness` describe it. On a Text element it is always
+/// shown; [`HoverUnderline`] shows it under the pointer only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Underline {
+    /// From the text baseline down to the top of the line.
+    pub offset: DecorationLength,
+    pub thickness: DecorationLength,
+}
+
+impl Underline {
+    pub const AUTO: Self = Self {
+        offset: DecorationLength::Auto,
+        thickness: DecorationLength::Auto,
+    };
+
+    /// A fixed offset with the automatic thickness.
+    pub const fn offset(px: f32) -> Self {
+        Self {
+            offset: DecorationLength::Px(px),
+            thickness: DecorationLength::Auto,
+        }
+    }
+
+    /// The offset and thickness in logical pixels, for a renderer that draws
+    /// the line itself.
+    ///
+    /// The text system exposes no underline metrics of a font, so `auto` is
+    /// what Chrome drew for the reference's font (Lato) at 10 to 48 px: a
+    /// thickness of a tenth of the font size rounded down, and a distance
+    /// below the baseline of a twentieth of it rounded up, each at least 1.
+    pub fn resolve(self, font_size: f32) -> (f32, f32) {
+        let offset = match self.offset {
+            DecorationLength::Auto => (font_size / 20.).ceil().max(1.),
+            DecorationLength::Px(px) => px,
+        };
+        let thickness = match self.thickness {
+            DecorationLength::Auto => (font_size / 10.).floor().max(1.),
+            DecorationLength::Px(px) => px,
+        };
+        (offset, thickness)
+    }
+}
+
+/// An underline on the element's text while the pointer is over the element.
+/// A disabled element shows none. Web applies it to any element; Graphics
+/// draws it under Text elements and disclosure triggers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverUnderline(pub Underline);
 
 /// An animated highlight across the glyphs of a text element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,4 +370,35 @@ pub struct SectionSpacing(pub u32);
 pub enum SectionInset {
     Inline,
     All,
+}
+
+#[cfg(test)]
+mod underline_tests {
+    use super::*;
+
+    /// The values Chrome computes for the reference's triggers, and what it
+    /// drew for `auto`.
+    #[test]
+    fn hover_underlines_carry_the_reference_values() {
+        assert_eq!(
+            crate::accordion::accordion(false).hover_underline,
+            HoverUnderline(Underline::AUTO)
+        );
+        assert_eq!(
+            crate::collapsible::PREVIEW_HOVER_UNDERLINE,
+            HoverUnderline(Underline::offset(4.))
+        );
+        assert_eq!(crate::button::LINK_UNDERLINE, Underline::offset(4.));
+        for (size, offset, thickness) in [
+            (10., 1., 1.),
+            (14., 1., 1.),
+            (20., 1., 2.),
+            (24., 2., 2.),
+            (30., 2., 3.),
+            (48., 3., 4.),
+        ] {
+            assert_eq!(Underline::AUTO.resolve(size), (offset, thickness), "{size}");
+        }
+        assert_eq!(Underline::offset(4.).resolve(14.), (4., 1.));
+    }
 }

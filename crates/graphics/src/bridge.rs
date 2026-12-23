@@ -249,9 +249,10 @@ pub struct WgpuRenderCtx<'a> {
     pub scroll_viewports: &'a HashMap<NodeId, crate::components::ScrollAreaViewport>,
     /// The real pointer's currently-hovered `NodeId`, if any (#294) —
     /// threaded straight through from [`crate::walker::WalkOptions::hovered_node`],
-    /// see that field's doc for the full contract. `render_button` is the
-    /// only built-in reader today; exposed to custom renderers too for the
-    /// same reason `scroll_offsets` is.
+    /// see that field's doc for the full contract. A built-in paint reads it for
+    /// its own node or one inside it; see [`crate::walker::WalkCache`].
+    /// Exposed to custom renderers too for the same reason `scroll_offsets`
+    /// is.
     pub hovered_node: Option<NodeId>,
     /// The real pointer's currently-armed (pressed-and-awaiting-release)
     /// `NodeId`, if any (#366) — threaded straight through from
@@ -278,6 +279,9 @@ pub struct WgpuRenderCtx<'a> {
     /// paints — `None` means the bitmap default, same as every other
     /// slug_font_id-shaped field in this crate.
     pub slug_font_id: Option<mikui_text::FontId>,
+    /// The registered face of each weight, for a built-in renderer that
+    /// places a decoration under a label.
+    pub(crate) text_faces: crate::rich_text::TextFaces,
     /// Mirrors [`crate::walker::WalkOptions::caret_visible`] (#351) — see
     /// its doc comment.
     pub caret_visible: bool,
@@ -1481,21 +1485,27 @@ pub mod builtins {
                 }
             };
             let label_height = label_style.line_height_px;
-            crate::components::label(
-                ctx.scene,
-                Rect::new(
-                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
-                    Size::new(
-                        if preview {
-                            (width - 20.0).max(0.0)
-                        } else {
-                            width
-                        },
-                        label_height,
+            let underline =
+                crate::components::underline::hovered(ctx.tree, ctx.hovered_node, node.id)
+                    .filter(|_| !disabled);
+            crate::components::underline::label(
+                ctx,
+                crate::types::Text {
+                    rect: Rect::new(
+                        Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                        Size::new(
+                            if preview {
+                                (width - 20.0).max(0.0)
+                            } else {
+                                width
+                            },
+                            label_height,
+                        ),
                     ),
-                ),
-                &label,
-                label_style,
+                    content: label.clone(),
+                    style: label_style,
+                },
+                underline,
             );
 
             if preview && width >= 20.0 {
@@ -3400,6 +3410,7 @@ mod tests {
             highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
+            text_faces: Default::default(),
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,
@@ -3482,6 +3493,7 @@ mod tests {
             highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
+            text_faces: Default::default(),
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,
@@ -3549,6 +3561,7 @@ mod tests {
             highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
+            text_faces: Default::default(),
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,

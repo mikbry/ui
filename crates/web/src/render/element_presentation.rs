@@ -3,7 +3,9 @@ use mikui_core::components::element_command::{
 };
 use mikui_core::platform::PlatformHost;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use mikui_style::element::{Paint, PreformattedText, Surface, TextRun};
+use mikui_style::element::{
+    DecorationLength, HoverUnderline, Paint, PreformattedText, Surface, TextRun, Underline,
+};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, HtmlElement};
@@ -69,6 +71,32 @@ pub(super) fn dashed_border(
         &format!("{}px dashed {}", border.width, paint(border.color)),
     )?;
     css.set_property("outline-offset", &format!("{}px", -border.width))
+}
+
+fn css_length(length: DecorationLength) -> String {
+    match length {
+        DecorationLength::Auto => "auto".into(),
+        DecorationLength::Px(px) => format!("{px}px"),
+    }
+}
+
+/// An underline that is always shown.
+pub(super) fn underline(el: &Element, line: Underline) -> Result<(), JsValue> {
+    let css = super::table_element_style(el)?;
+    css.set_property("text-decoration-line", "underline")?;
+    css.set_property("text-decoration-thickness", &css_length(line.thickness))?;
+    css.set_property("text-underline-offset", &css_length(line.offset))
+}
+
+/// The attribute and variables `styles.css` reads for a [`HoverUnderline`].
+pub(super) fn hover_underline(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
+    let Some(HoverUnderline(line)) = tree.presentation::<HoverUnderline>(id) else {
+        return Ok(());
+    };
+    el.set_attribute("data-mikui-hover-underline", "")?;
+    let css = super::table_element_style(el)?;
+    css.set_property("--mikui-underline-offset", &css_length(line.offset))?;
+    css.set_property("--mikui-underline-thickness", &css_length(line.thickness))
 }
 
 pub(super) fn foreground(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {

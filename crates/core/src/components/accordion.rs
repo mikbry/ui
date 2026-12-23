@@ -257,6 +257,34 @@ mod tests {
     use crate::components::{Mikui, Text};
     use mikui_runtime::NodeKind;
 
+    #[test]
+    fn accordion_and_preview_triggers_carry_their_recipes_hover_underline() {
+        use crate::components::Collapsible;
+        use mikui_style::element::HoverUnderline;
+
+        let app = Mikui::new()
+            .child(Accordion::new().item(AccordionItem::new("One")))
+            .child(Collapsible::new("Show more").text_preview("A long answer", 4, "Show less"))
+            .child(Collapsible::new("Plain"));
+        let lines: Vec<_> = app
+            .tree()
+            .nodes()
+            .filter(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                    if type_name == "disclosure_trigger")
+            })
+            .map(|node| app.tree().presentation::<HoverUnderline>(node.id).copied())
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                Some(mikui_style::accordion::accordion(false).hover_underline),
+                Some(mikui_style::collapsible::PREVIEW_HOVER_UNDERLINE),
+                None,
+            ]
+        );
+    }
+
     fn wrapper_id(app: &Mikui) -> NodeId {
         app.tree().get(app.tree().root()).unwrap().children[0]
     }

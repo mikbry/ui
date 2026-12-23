@@ -2077,8 +2077,8 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     };
     use mikui_style::element::{
         DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill, HoverForeground,
-        InlineRadii, IntrinsicWidth, Outline, PaintMotion, Paragraph, PreformattedText,
-        SectionSpacing, Shimmer, Surface, Underline,
+        HoverUnderline, InlineRadii, IntrinsicWidth, Outline, PaintMotion, Paragraph,
+        PreformattedText, SectionSpacing, Shimmer, Surface, Underline,
     };
     copy::<FollowChildVisibility>(source, id, target, new_id);
     copy::<ViewGeometry>(source, id, target, new_id);
@@ -2113,6 +2113,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<Shimmer>(source, id, target, new_id);
     copy::<HoverForeground>(source, id, target, new_id);
     copy::<HoverFill>(source, id, target, new_id);
+    copy::<HoverUnderline>(source, id, target, new_id);
     copy::<ExpandedFill>(source, id, target, new_id);
     copy::<mikui_style::element::SectionInset>(source, id, target, new_id);
     copy::<SectionSpacing>(source, id, target, new_id);
@@ -2386,8 +2387,8 @@ mod insertion_presentation_tests {
         TextVariant,
     };
     use mikui_style::element::{
-        DashedBorder, ExpandedFill, FallbackWidth, HoverFill, IntrinsicWidth, Outline, Paint,
-        PreformattedText, TextRow, TextRun,
+        DashedBorder, ExpandedFill, FallbackWidth, HoverFill, HoverUnderline, IntrinsicWidth,
+        Outline, Paint, PreformattedText, TextRow, TextRun, Underline,
     };
     use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -2417,6 +2418,7 @@ mod insertion_presentation_tests {
             },
         );
         source.set_presentation(view, HoverFill(Paint::Muted));
+        source.set_presentation(view, HoverUnderline(Underline::offset(4.)));
         source.set_presentation(view, ExpandedFill(Paint::Primary));
         source.set_presentation(
             view,
@@ -2462,6 +2464,10 @@ mod insertion_presentation_tests {
         assert_eq!(
             target.presentation::<FallbackWidth>(inserted),
             Some(&FallbackWidth(150))
+        );
+        assert_eq!(
+            target.presentation::<HoverUnderline>(inserted),
+            Some(&HoverUnderline(Underline::offset(4.)))
         );
         assert_eq!(
             target.presentation::<HoverFill>(inserted),
