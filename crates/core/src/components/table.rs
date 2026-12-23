@@ -164,38 +164,9 @@ fn lower_section(
             let _ = cell_style.parse()?;
             let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
             registry.lower_children(&mut cell.children, tree, cell_id)?;
-            if cell.plain_text {
-                inherit_text_style(tree, cell_id);
-            }
         }
     }
     Ok(())
-}
-
-/// Give a cell's plain text the size and leading of its cell, row or table,
-/// else the table's 14px on its paired line.
-fn inherit_text_style(tree: &mut AppTree, cell: NodeId) {
-    use mikui_runtime::style::{InheritedText, TextSize};
-    let mut inherited = InheritedText::default();
-    let mut at = Some(cell);
-    while let Some(node) = at.and_then(|id| tree.get(id)) {
-        // A nearer size brings its own line, so a leading further out is lost.
-        if inherited.size.is_none() && inherited.leading.is_none() {
-            inherited.leading = node.resolved.leading_variant();
-        }
-        inherited.size = inherited.size.or(node.resolved.text_size);
-        if inherited.size.is_some() || matches!(node.kind, mikui_runtime::NodeKind::Table(_)) {
-            break;
-        }
-        at = node.parent;
-    }
-    inherited.size = inherited.size.or(Some(TextSize::Sm));
-    let text = tree
-        .get(cell)
-        .and_then(|node| node.children.first().copied());
-    if let Some(text) = text {
-        tree.set_inherited_text(text, inherited);
-    }
 }
 
 /// One row of a [`Table`] — holds [`TableCell`]s side by side. Not itself a
@@ -264,8 +235,6 @@ pub struct TableCell {
     kind: TableCellKind,
     class: String,
     children: Vec<Box<dyn Component>>,
-    /// The first child is the text of a convenience constructor.
-    plain_text: bool,
 }
 
 impl TableCell {
@@ -275,7 +244,6 @@ impl TableCell {
             kind: TableCellKind::Data,
             class: String::new(),
             children: Vec::new(),
-            plain_text: false,
         }
     }
 
@@ -286,7 +254,6 @@ impl TableCell {
             kind: TableCellKind::ColumnHeader,
             class: String::new(),
             children: Vec::new(),
-            plain_text: false,
         }
     }
 
@@ -298,30 +265,24 @@ impl TableCell {
             kind: TableCellKind::RowHeader,
             class: String::new(),
             children: Vec::new(),
-            plain_text: false,
         }
     }
 
     /// Convenience: a plain body cell wrapping a single [`Text`] child.
     pub fn text(content: impl Into<String>) -> Self {
-        Self::new().plain_text(content)
+        Self::new().child(Text::new(content))
     }
 
     /// Convenience: a plain column-header cell wrapping a single [`Text`]
     /// child.
     pub fn header_text(content: impl Into<String>) -> Self {
-        Self::header().plain_text(content)
+        Self::header().child(Text::new(content))
     }
 
     /// Convenience: a plain row-header cell wrapping a single [`Text`]
     /// child.
     pub fn row_header_text(content: impl Into<String>) -> Self {
-        Self::row_header().plain_text(content)
-    }
-
-    fn plain_text(mut self, content: impl Into<String>) -> Self {
-        self.plain_text = true;
-        self.child(Text::new(content))
+        Self::row_header().child(Text::new(content))
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -381,6 +342,7 @@ mod tests {
                 TableCell::text("a"),
                 TableCell::header_text("a"),
                 TableCell::row_header_text("a"),
+                TableCell::new().child(Text::new("a")),
             ] {
                 let app = Mikui::new().child(
                     Table::new()
@@ -399,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_cell_text_follows_the_nearest_leading_and_keeps_both_in_set_class() {
+    fn plain_cell_text_follows_the_nearest_leading_and_later_class_changes() {
         use mikui_runtime::style::{Leading, TextSize};
         for (table, cell, size, leading) in [
             (
@@ -437,6 +399,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn plain_cell_text_follows_a_later_change_of_its_table_or_variant() {
+        use mikui_runtime::{
+            style::{Leading, TextSize},
+            TextVariant,
+        };
+        let mut app = Mikui::new().child(
+            Table::new().class("text-xs leading-none").row(
+                TableRow::new()
+                    .cell(TableCell::text("a"))
+                    .cell(TableCell::new().child(Text::new("b").class("text-xl"))),
+            ),
+        );
+        let ids = |app: &Mikui, wanted: fn(&NodeKind) -> bool| {
+            let nodes = app.tree().nodes().filter(|node| wanted(&node.kind));
+            nodes.map(|node| node.id).collect::<Vec<_>>()
+        };
+        let table = ids(&app, |kind| matches!(kind, NodeKind::Table(_)))[0];
+        let row = ids(&app, |kind| matches!(kind, NodeKind::TableRow(_)))[0];
+        let texts = ids(&app, |kind| matches!(kind, NodeKind::Text(_)));
+        let style = |app: &Mikui, index: usize| {
+            let style = &app.tree().get(texts[index]).unwrap().resolved;
+            (style.text_size, style.leading_variant())
+        };
+        assert_eq!(style(&app, 0), (Some(TextSize::Xs), Some(Leading::None)));
+        app.tree_mut().set_class(row, "text-lg").unwrap();
+        assert_eq!(style(&app, 0), (Some(TextSize::Lg), None));
+        app.tree_mut().set_class(row, "").unwrap();
+        app.tree_mut().set_class(table, "leading-relaxed").unwrap();
+        assert_eq!(style(&app, 0), (Some(TextSize::Sm), Some(Leading::Relaxed)));
+        // Its own size wins throughout, and a heading keeps its own.
+        assert_eq!(style(&app, 1), (Some(TextSize::Xl), None));
+        let tree = app.tree_mut();
+        tree.set_text_props(texts[0], "a", TextVariant::Heading2);
+        assert_eq!(style(&app, 0), (None, None));
     }
 
     fn sample_table() -> Table {

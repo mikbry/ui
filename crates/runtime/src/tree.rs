@@ -20,7 +20,7 @@ use crate::actions::{ActionId, ActionRegistry, RuntimeCtx};
 use crate::props::{
     ButtonVariant, ImageFit, ImageFormat, TableCellKind, TableSectionKind, TextVariant,
 };
-use crate::style::{ClassParseError, ColorRole, ResolvedStyle, StyleClass};
+use crate::style::{ClassParseError, ColorRole, ResolvedStyle, StyleClass, TextSize};
 
 /// Opaque handle to a node in the [`AppTree`].
 ///
@@ -1777,13 +1777,60 @@ impl AppTree {
         changed
     }
 
-    /// Give a node the text size and leading of its ancestors, for what its
-    /// own class leaves open. Only the resolved style changes: the DOM inherits
-    /// both through CSS. A later [`AppTree::set_class`] keeps them.
-    pub fn set_inherited_text(&mut self, id: NodeId, inherited: crate::style::InheritedText) {
-        self.set_presentation(id, inherited);
-        if let Some(node) = self.get_mut(id) {
-            node.resolved.inherit_text(inherited);
+    /// The class of a node, with what plain text directly in a table cell
+    /// inherits: the size and leading of its cell, row or table, else the
+    /// table's 14px on its paired line. The DOM gets both through CSS.
+    fn resolve_style(
+        &self,
+        parent: Option<NodeId>,
+        kind: &NodeKind,
+        class: &StyleClass,
+    ) -> Result<ResolvedStyle, ClassParseError> {
+        let mut style = class.parse()?;
+        let cell = parent.and_then(|id| self.get(id));
+        if !matches!(kind, NodeKind::Text(text) if text.variant == TextVariant::Body)
+            || !matches!(cell, Some(node) if matches!(node.kind, NodeKind::TableCell(_)))
+        {
+            return Ok(style);
+        }
+        let (mut size, mut leading, mut at) = (None, None, cell);
+        while let Some(node) = at {
+            // A nearer size brings its own line, hiding a leading further out.
+            leading = leading.or(node.resolved.leading_variant());
+            size = node.resolved.text_size;
+            if size.is_some() || matches!(node.kind, NodeKind::Table(_)) {
+                break;
+            }
+            at = node.parent.and_then(|id| self.get(id));
+        }
+        style.inherit_text(size.unwrap_or(TextSize::Sm), leading);
+        Ok(style)
+    }
+
+    /// Resolve again the text that inherits from `id`, or `id` itself.
+    fn refresh_inherited_text(&mut self, id: NodeId) {
+        let Some(node) = self.get(id) else { return };
+        match &node.kind {
+            NodeKind::Text(_) => {
+                let Ok(style) = self.resolve_style(node.parent, &node.kind, &node.class) else {
+                    return;
+                };
+                if node.resolved != style {
+                    if let Some(node) = self.get_mut(id) {
+                        node.resolved = style;
+                    }
+                    self.touch(id);
+                }
+            }
+            NodeKind::Table(_)
+            | NodeKind::TableSection(_)
+            | NodeKind::TableRow(_)
+            | NodeKind::TableCell(_) => {
+                for child in node.children.clone() {
+                    self.refresh_inherited_text(child);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1794,9 +1841,6 @@ impl AppTree {
     /// stale/missing, or on a parse error (never today — see
     /// [`StyleClass::parse`]).
     pub fn set_class(&mut self, id: NodeId, class: &str) -> Result<bool, ClassParseError> {
-        let inherited = self
-            .presentation::<crate::style::InheritedText>(id)
-            .copied();
         let changed = {
             let Some(node) = self.get_mut(id) else {
                 return Ok(false);
@@ -1806,14 +1850,12 @@ impl AppTree {
             } else {
                 node.class.set_raw(class);
                 node.resolved = node.class.parse()?;
-                if let Some(inherited) = inherited {
-                    node.resolved.inherit_text(inherited);
-                }
                 true
             }
         };
         if changed {
             self.touch(id);
+            self.refresh_inherited_text(id);
         }
         Ok(changed)
     }
@@ -1847,6 +1889,7 @@ impl AppTree {
             self.nodes[id.index as usize].rich_text = None;
         }
         self.touch(id);
+        self.refresh_inherited_text(id);
         true
     }
 
@@ -2302,7 +2345,9 @@ impl AppTree {
     }
 
     fn alloc_node(&mut self, parent: Option<NodeId>, kind: NodeKind, class: StyleClass) -> NodeId {
-        let resolved = class.parse().unwrap_or_default();
+        let resolved = self
+            .resolve_style(parent, &kind, &class)
+            .unwrap_or_default();
         if let Some(idx) = self.free.pop() {
             let slot = &mut self.nodes[idx as usize];
             // Generation was already bumped by `free_subtree` when this slot
