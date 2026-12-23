@@ -1160,6 +1160,91 @@ click into the page, then `Tab`; `.focus()` is this fixture's reproducible
 stand-in for CI/headless use, consistent with how `.click()` stands in for
 a trusted click in `web-recipe-smoke`.
 
+## Capture matrix (#1214)
+
+One command captures Card, Button, Input, Badge, Scroll Area and Toggle Group
+from three sources, after `./build.sh` (needs Chrome, Cargo and a GPU adapter):
+
+```sh
+node examples/shadcn-parity/capture-matrix.mjs --out-dir <dir>
+```
+
+| Source | What is captured |
+|---|---|
+| `reference` | [`shadcn.html`](shadcn.html), shadcn/ui `new-york-v4` at the pinned commit, in Chrome |
+| `web` | [`mikui.html`](mikui.html), the Web renderer, in Chrome |
+| `graphics` | the Graphics renderer, offscreen, by [`shadcn-parity-screenshot`](../wgpu-screenshot/src/bin/shadcn-parity-screenshot.rs) |
+
+States come from one table, `MATRIX_FAMILIES` in
+[`parity-targets.mjs`](parity-targets.mjs): `idle` for all six and
+`focus-visible` for Button and Input. Each is taken light and dark, at width
+1280, scale 1, left to right, in Lato: 48 images. A focused Input is captured
+without its caret, in all three sources: the caret stands in the measured text
+line and would count as ink.
+
+In these captures only (`?matrix=1`), the Web page removes the `mikui.css`
+rules that restyle Button and Badge themselves, and the Input's height,
+radius and font size, so the images show the renderer. The production
+stylesheet styles a Button only when it has an explicit size; these have none,
+so they appear with the browser's own look. Layout rules stay. The manifest
+lists what was removed.
+
+`<dir>` receives `manifest.json`, `metrics.json`, `metrics.md`, `images/` and
+one contact sheet `<family>.png` per family (rows: state and theme; columns:
+source; 1:1). Nothing is measured until every image passes validation: a
+missing image, or a font (file digest or resolved face of the measured text,
+placeholder included), scale, state, theme,
+viewport, direction, text string or line count that differs from the request is
+reported by source and field, and the command exits non-zero. So is a browser
+bundle that was not built from the current source.
+
+### Metrics
+
+Each image is cropped by the bounds its own source recorded.
+
+- **Text ink**, over the bounds of one named text line per family: the sum of
+  `|pixel - background|` divided by `|text colour - background|`, with RGB
+  distances. The background is the most frequent colour in the bounds; the
+  text colour is the one the source reports, muted or placeholder colours
+  included. The result counts fully covered pixels. The ratio is to the
+  reference.
+- **Corner curvature**, for each corner of one measured box: on each pixel row
+  (16 at most, and no more than half the box height), the inset at which the
+  edge (border, or fill) first covers 50% of the way from the outside colour,
+  measured from the same point on the middle row. The value is the inset per
+  row and their sum; the difference is from the reference. Top corners take the
+  outside colour beside the box on the same row. Bottom corners take it just
+  below the middle of the bottom side, where a downward shadow is darkest, so
+  the shadow never counts as the edge.
+
+  Card and Input have a 1px border. Where any of the three sources cannot be
+  measured on that outer contour, all three take the border's inner contour for
+  that corner (`contour: inner`): from a column clear of text, outward to half
+  way from the fill to the border, skipping the row of the horizontal border.
+  Its radius is the border radius minus 1px, so inner and outer sums are not
+  comparable with each other.
+
+A metric that cannot apply carries a reason, never a blank or 0.
+
+### Limits
+
+- A corner is not measured when edge and outside differ by less than 8 (RGB
+  distance), or when a row never reaches 50%.
+- The offscreen capture renders into an 8-bit linear target, which rounds dark
+  colours: the dark page reads 13 where the pages have 10, and dark fills can
+  differ by 1. Dark `graphics` values include that.
+- An ink ratio also reflects font size and weight, not only how light the text
+  is drawn.
+- `mikui.css` also sets the layout of the families, and the border and radius
+  of the Scroll Area box and the type of its items, as the reference page does.
+  Those rules stay in the `web` capture.
+- The Toggle Group box is the selected option as painted: the button in the two
+  pages, the inset highlight in the Graphics renderer.
+- Scale 1 only. The `graphics` images come from one adapter and are not
+  comparable byte for byte across machines. One recorded run is kept in
+  [`docs/parity-captures`](../../docs/parity-captures/2026-12-22/README.md); no
+  threshold grades it.
+
 ## Parity runner result contract (#276)
 
 ```sh
@@ -1200,9 +1285,10 @@ backend and capture/diff images.
 
 `--out-dir <dir>` (opt-in, local files only) also writes paired PNGs of the
 pinned reference and the Mikui DOM for the selected component, plus
-`<component>-captures.json` (`mikui-parity-captures/1`). Only `input-group`
-has paired captures so far; any other component prints that nothing was
-written. Each pair uses the same theme, viewport width (1280 and 500) and
+`<component>-captures.json` (`mikui-parity-captures/1`). `input-group` and the
+six families of the [capture matrix](#capture-matrix-1214) have paired
+captures; any other component fails. These pairs keep `mikui.css` as it is,
+unlike the matrix. Each pair uses the same theme, viewport width (1280 and 500) and
 scripted `?focus=` mode as the measured styles: states `idle` and
 `focus-visible`, direction `ltr`, scale 1, DOM backend. Pages load with
 `?shot=<selector>` which hides everything outside the component after the

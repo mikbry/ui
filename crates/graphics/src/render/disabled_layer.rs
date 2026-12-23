@@ -43,6 +43,19 @@ struct BackdropSnapshotMsaa {
     height: u32,
 }
 
+/// The pipelines of a [`DisabledLayerCompositor`]. Clones are handles on the
+/// same GPU objects.
+#[derive(Debug, Clone)]
+pub(super) struct DisabledLayerPipelines {
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+    composite_pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    backdrop_copy_pipeline: Option<wgpu::RenderPipeline>,
+    backdrop_copy_bind_group_layout: Option<wgpu::BindGroupLayout>,
+    sampler: wgpu::Sampler,
+}
+
 /// Real offscreen-layer-compositing GPU resources (#533). See this module's
 /// own doc.
 #[derive(Debug)]
@@ -131,6 +144,61 @@ impl DisabledLayerCompositor {
         width: u32,
         height: u32,
         sample_count: u32,
+    ) -> Self {
+        let pipelines = DisabledLayerPipelines::new(
+            device,
+            format,
+            sample_count,
+            DisabledLayerPipelines::sampler(device),
+        );
+        Self::from_pipelines(&pipelines, width, height)
+    }
+
+    /// One target's textures over `pipelines`. Nothing is allocated yet.
+    pub(super) fn from_pipelines(
+        pipelines: &DisabledLayerPipelines,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let (width, height) = (width.max(1), height.max(1));
+
+        Self {
+            format: pipelines.format,
+            composite_pipeline: pipelines.composite_pipeline.clone(),
+            bind_group_layout: pipelines.bind_group_layout.clone(),
+            backdrop_copy_pipeline: pipelines.backdrop_copy_pipeline.clone(),
+            backdrop_copy_bind_group_layout: pipelines.backdrop_copy_bind_group_layout.clone(),
+            sampler: pipelines.sampler.clone(),
+            layer_view: None,
+            layer_msaa_view: None,
+            backdrop_snapshot: None,
+            backdrop_snapshot_msaa: None,
+            width,
+            height,
+            sample_count: pipelines.sample_count,
+        }
+    }
+}
+
+impl DisabledLayerPipelines {
+    pub(super) fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mikui-graphics Disabled Layer Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+        sampler: wgpu::Sampler,
     ) -> Self {
         // #533 review round 6: two *separate* shader modules, not two entry
         // points in one (which is what these were through round 5) — only
@@ -381,36 +449,19 @@ impl DisabledLayerCompositor {
             });
             (Some(copy_pipeline), Some(copy_bind_group_layout))
         };
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("mikui-graphics Disabled Layer Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
-        });
-
-        let (width, height) = (width.max(1), height.max(1));
-
         Self {
             format,
+            sample_count,
             composite_pipeline,
             bind_group_layout,
             backdrop_copy_pipeline,
             backdrop_copy_bind_group_layout,
             sampler,
-            layer_view: None,
-            layer_msaa_view: None,
-            backdrop_snapshot: None,
-            backdrop_snapshot_msaa: None,
-            width,
-            height,
-            sample_count,
         }
     }
+}
 
+impl DisabledLayerCompositor {
     /// Drop every lazily-allocated scratch texture so the next
     /// [`Self::ensure_layer_target`]/[`Self::ensure_backdrop_snapshot`]
     /// rebuilds them at the new size — no-op (keeps whatever is already

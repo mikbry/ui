@@ -4,6 +4,13 @@
 
 Accepted (Sprint 1, 2026-05-12).
 
+Amended by [ADR 0023](0023-component-ownership.md) (proposed, 2026-12-22): Core
+stays the contract crate, but concrete controls move out of it, and once
+`mikui-basic` and `mikui-kit` exist no new one is built in it. That changes
+`components` in "What `mkui-core` owns" and the consequence about adding a
+component: Core keeps state, actions, semantics and named parts, while Basic
+builds the control and Kit styles it.
+
 ## Context
 
 mkui targets multiple backend renderers (web, console, wgpu, native) from a single

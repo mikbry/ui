@@ -21,9 +21,12 @@
 //! - **Style classes** ([`style::StyleClass`]) — the utility-class string
 //!   format shared by every backend.
 //! - **Error types** ([`error::MikuiError`]).
-//! - **Platform services** ([`platform::PlatformHost`]) — the contract a
-//!   host implements so mikui can reach the OS clipboard / native share sheet
-//!   without touching platform APIs itself.
+//! - **Platform services** ([`platform::Platform`]) — the contract each
+//!   environment implements for windows, the event loop, cross-thread wake,
+//!   clipboard and the other services, so mikui touches no platform API
+//!   itself. [`platform::TestPlatform`] implements it without a window system.
+//!   [`platform::PlatformHost`] (clipboard and share only) stays until the
+//!   last host is ported.
 //! - **Animation primitive** ([`animation::Animation`], [`animation::advance`])
 //!   — a backend-agnostic state-transition value type + pure per-tick
 //!   driver (#425), re-exported from `mikui-runtime` the same way
@@ -57,6 +60,7 @@ pub mod geometry;
 pub mod headless;
 pub mod image;
 pub mod input;
+pub mod interaction;
 pub mod layout;
 pub mod menu_conformance;
 pub mod overlay;

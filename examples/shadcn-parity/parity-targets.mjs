@@ -15,6 +15,10 @@
 // each selector matches exactly one element for the same reason: a renamed
 // class must fail loudly, not silently drop coverage.
 
+/** The pinned shadcn/ui reference of this fixture (README.md "Pinned reference"). */
+export const SHADCN_PIN = 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4';
+export const SHADCN_STYLE = 'new-york-v4';
+
 /** Longhand-only: shorthand properties (`padding`, `border-radius`, ...)
  * resolve inconsistently across engines when the four sides/corners
  * differ, and per-corner `border-radius` is explicitly what #406 asks for. */
@@ -336,6 +340,17 @@ export function disableTransitionsForCapture(el) {
 }
 
 /**
+ * #1214: matrix captures only. The caret of a focused field stands in the
+ * measured text line, where it would count as ink. The Graphics tool leaves
+ * it out with `--hide-caret`. Focus and the ring are unchanged.
+ */
+export function hideCaretForCapture() {
+  const style = document.createElement('style');
+  style.textContent = '* { caret-color: transparent !important; }';
+  document.head.appendChild(style);
+}
+
+/**
  * Independently-authored focus-ring recipes for the "equals the actual
  * expected value" check below — not derived from the element being
  * tested, so a regression in its real CSS/markup shows up as a mismatch
@@ -569,6 +584,79 @@ export const PLANNED_COMPONENTS = [
 ];
 
 /**
+ * #1214: the capture matrix, one row per compared family (key: the runner's
+ * component name). `states` are the captured states and the `?focus=` mode
+ * that produces each one (`focus`): the page always focuses something, so a
+ * family's idle state focuses a control that the shot then hides. `wrapper`
+ * isolates the family; `box` is the measured box (corner curvature) and `text`
+ * the measured text line, per page (the Graphics renderer's counterpart is
+ * `examples/wgpu-screenshot/src/shadcn_parity_measure.rs`). `height` is the
+ * window height of all three sources and `sheetWidth` the part of it (from
+ * x = 0) a contact sheet shows. `border` marks a bordered box: its width and
+ * how far inside the box a row is still clear of text.
+ */
+const both = (selector) => ({ mikui: selector, shadcn: selector });
+export const MATRIX_FAMILIES = {
+  card: {
+    focus: { idle: 'button' },
+    height: 300,
+    sheetWidth: 440,
+    wrapper: '.parity-card',
+    border: { width: 1, clear: 20 },
+    box: both('.parity-card'),
+    text: { mikui: '.parity-card-title', shadcn: '[data-slot="card-title"]' },
+    string: 'Team members',
+  },
+  button: {
+    focus: { idle: 'input', 'focus-visible': 'button' },
+    height: 140,
+    sheetWidth: 520,
+    wrapper: '.parity-button-row',
+    box: { mikui: '.parity-btn-focus-target', shadcn: '#focus-target' },
+    text: { mikui: '.parity-btn-focus-target', shadcn: '#focus-target' },
+    string: 'Keyboard focus',
+  },
+  input: {
+    focus: { idle: 'button', 'focus-visible': 'input' },
+    height: 260,
+    sheetWidth: 380,
+    wrapper: '.parity-input-row',
+    border: { width: 1, clear: 12 },
+    box: { mikui: '.parity-input-focus-target', shadcn: '#input-focus-target' },
+    text: { mikui: '.parity-input-focus-target', shadcn: '#input-focus-target' },
+    string: 'Keyboard focus',
+    placeholder: true,
+  },
+  badge: {
+    focus: { idle: 'button' },
+    height: 100,
+    sheetWidth: 440,
+    wrapper: '.parity-badge-row',
+    box: both('.parity-badge-row > span:nth-child(1)'),
+    text: both('.parity-badge-row > span:nth-child(1)'),
+    string: 'New',
+  },
+  scroll: {
+    focus: { idle: 'button' },
+    height: 290,
+    sheetWidth: 380,
+    wrapper: '.parity-scroll',
+    box: both('.parity-scroll'),
+    text: both('.parity-scroll-item:first-child'),
+    string: 'Item 01',
+  },
+  toggle: {
+    focus: { idle: 'button' },
+    height: 120,
+    sheetWidth: 520,
+    wrapper: '.parity-toggle-group-row',
+    box: both('.parity-toggle-group > button:nth-child(1)'),
+    text: both('.parity-toggle-group > button:nth-child(1)'),
+    string: 'List',
+  },
+};
+
+/**
  * #276: components whose paired reference/Mikui screenshots the runner can
  * write (`--out-dir`). `selector` is the wrapper both pages share, `focus`
  * maps each captured state to the `?focus=` mode that produces it (the same
@@ -576,12 +664,59 @@ export const PLANNED_COMPONENTS = [
  * that fits the isolated component at every captured viewport.
  */
 export const SHOT_TARGETS = {
+  // #1214: the six compared families, derived from the one matrix table.
+  ...Object.fromEntries(Object.entries(MATRIX_FAMILIES).map(([name, f]) => [
+    name,
+    { selector: f.wrapper, focus: f.focus, height: f.height },
+  ])),
   'input-group': {
     selector: '.parity-input-groups',
     focus: { idle: 'button', 'focus-visible': 'input-group' },
     height: 420,
   },
 };
+
+/** The family whose wrapper a `?shot=` selector names, or `null`. */
+export const matrixFamilyOf = (selector) => Object.keys(MATRIX_FAMILIES).find((name) => MATRIX_FAMILIES[name].wrapper === selector) ?? null;
+
+/** Selectors of mikui.css rules that restyle Button and Badge themselves. */
+const FIXTURE_SKIN = /\.(btn|badge)(-[a-z]+)?\.parity-(btn|badge)(?![-\w])/;
+/** The Input rules mix layout (`width`, kept) with these properties of the Input itself. */
+const FIXTURE_INPUT = '.text-field.parity-input';
+const FIXTURE_INPUT_SKIN = ['height', 'border-radius', 'font-size', 'line-height'];
+
+/**
+ * #1214: matrix captures only (`?matrix=1`). Removes from the loaded
+ * stylesheets every rule that restyles Button or Badge, and the properties that
+ * restyle Input, so a capture shows the renderer rather than the fixture's own
+ * stylesheet. Returns what was removed (for Input, selector and properties) and
+ * fails when either is not found.
+ */
+export async function removeFixtureSkinRules() {
+  const links = [...document.querySelectorAll('link[rel="stylesheet"]')];
+  await Promise.all(links.map((link) => link.sheet ?? new Promise((done, fail) => {
+    link.addEventListener('load', done, { once: true });
+    link.addEventListener('error', () => fail(new Error(`stylesheet ${link.href} did not load`)), { once: true });
+  })));
+  const removed = [];
+  const strip = (owner) => {
+    for (let i = owner.cssRules.length - 1; i >= 0; i -= 1) {
+      const rule = owner.cssRules[i];
+      if (rule.selectorText !== undefined && rule.selectorText.split(',').every((part) => FIXTURE_SKIN.test(part))) {
+        removed.unshift(rule.selectorText);
+        owner.deleteRule(i);
+      } else if (rule.selectorText === FIXTURE_INPUT) {
+        const present = FIXTURE_INPUT_SKIN.filter((name) => rule.style.getPropertyValue(name) !== '');
+        for (const name of present) rule.style.removeProperty(name);
+        if (present.length) removed.unshift(`${FIXTURE_INPUT} { ${present.join(', ')} }`);
+      } else if (rule.cssRules?.length) strip(rule);
+    }
+  };
+  for (const sheet of document.styleSheets) strip(sheet);
+  if (!removed.some((rule) => FIXTURE_SKIN.test(rule))) throw new Error('matrix: found no Button or Badge fixture rule to remove');
+  if (!removed.some((rule) => rule.startsWith(FIXTURE_INPUT))) throw new Error('matrix: found no Input fixture rule to remove');
+  return removed;
+}
 
 /**
  * Screenshot mode (`?shot=<selector>` on either page): after the page's own
@@ -591,7 +726,7 @@ export const SHOT_TARGETS = {
  * here simply loses focus, which is how the `idle` state drops the focus
  * ring of the (otherwise unrelated) button focus target.
  */
-export function isolateForShot(selector, dir = null, side = 'mikui') {
+export function isolateForShot(selector, dir = null, side = 'mikui', removedRules = []) {
   const target = document.querySelector(selector);
   if (!target) throw new Error(`shot: selector "${selector}" matched nothing`);
   // #276: `?dir=rtl|ltr` scopes the component like the shared Direction
@@ -605,6 +740,11 @@ export function isolateForShot(selector, dir = null, side = 'mikui') {
   // What this very page instance observes, recomputed on demand so the runner
   // can read it after it has set the viewport and just before the screenshot
   // of the same instance (no separate probe launch).
+  const family = matrixFamilyOf(selector);
+  if (family) {
+    window.__shotReport = () => familyShotReport(family, side, removedRules);
+    return;
+  }
   const named = (name) => document.querySelector(TARGETS.find((t) => t.name === name)[side]);
   const rect = (el) => {
     const r = el.getBoundingClientRect();
@@ -631,6 +771,94 @@ export function isolateForShot(selector, dir = null, side = 'mikui') {
       editorFamily: getComputedStyle(editor).fontFamily,
       fonts: captureFonts(),
     };
+  };
+}
+
+const rectOf = (r) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
+
+const only = (selector) => {
+  const found = document.querySelectorAll(selector);
+  if (found.length !== 1) throw new Error(`shot: selector "${selector}" matched ${found.length} elements, expected 1`);
+  return found[0];
+};
+
+/** Any computed CSS colour as sRGB bytes, painted over `under`. */
+function paintedColor(colors) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  for (const color of colors) {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+  }
+  return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+}
+
+/** Background colours from the page down to `el`, painted in order. */
+function backgroundsOf(el) {
+  const chain = [];
+  for (let node = el; node; node = node.parentElement) chain.unshift(getComputedStyle(node).backgroundColor);
+  return ['#fff', ...chain];
+}
+
+/** The style that paints the measured glyphs: a placeholder has its own, which the field's does not show. */
+const glyphStyle = (el, placeholder) => getComputedStyle(el, placeholder ? '::placeholder' : null);
+
+/** The measured text line: its bounds, string, line count and colours. */
+function textLine(el, placeholder) {
+  const style = glyphStyle(el, placeholder);
+  let bounds;
+  let lineCount;
+  let string;
+  if (placeholder) {
+    // A placeholder has no text node: its line is laid out in the content box.
+    const box = el.getBoundingClientRect();
+    const own = getComputedStyle(el);
+    const context = document.createElement('canvas').getContext('2d');
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    string = el.placeholder;
+    const px = (v) => parseFloat(v) || 0;
+    const left = box.x + px(own.borderLeftWidth) + px(own.paddingLeft);
+    const height = px(own.lineHeight) || px(own.fontSize) * 1.2;
+    bounds = { x: left, y: box.y + (box.height - height) / 2, width: context.measureText(string).width, height };
+    lineCount = 1;
+  } else {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = [...range.getClientRects()];
+    bounds = rectOf(range.getBoundingClientRect());
+    lineCount = new Set(rects.map((r) => Math.round(r.top))).size;
+    string = el.textContent.trim();
+  }
+  const background = paintedColor(backgroundsOf(el));
+  const color = paintedColor([`rgb(${background.join(' ')})`, style.color]);
+  return { bounds, string, lineCount, color, background, fontWeight: style.fontWeight };
+}
+
+/**
+ * #1214: what this page observes for one matrix family, read just before the
+ * screenshot of the same page instance.
+ */
+export function familyShotReport(family, side, removedRules = []) {
+  const entry = MATRIX_FAMILIES[family];
+  const wrapper = only(entry.wrapper);
+  const box = only(entry.box[side]);
+  const textElement = only(entry.text[side]);
+  const active = document.activeElement;
+  const state = box.matches(':focus-visible') ? 'focus-visible' : wrapper.contains(active) || wrapper.matches(':focus-within') ? 'focus-elsewhere' : 'idle';
+  return {
+    component: family,
+    ready: document.documentElement.dataset.smoke === 'pass',
+    theme: box.closest('.dark') ? 'dark' : 'light',
+    state,
+    direction: getComputedStyle(box).direction,
+    viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+    editorFamily: glyphStyle(textElement, Boolean(entry.placeholder)).fontFamily,
+    fonts: captureFonts(),
+    box: rectOf(box.getBoundingClientRect()),
+    text: textLine(textElement, Boolean(entry.placeholder)),
+    removedRules,
   };
 }
 

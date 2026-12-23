@@ -349,8 +349,9 @@ impl Owner {
         match dispatch {
             Dispatch::Focus(id) => {
                 let mut app = app.borrow_mut();
+                app.bind_interaction();
                 app.blur_focused_text_field();
-                if app.focused_node != Some(id) {
+                if app.interaction.focused_node != Some(id) {
                     app.set_focused_node(Some(id));
                     app.invalidate_focus_paint();
                 }
@@ -412,9 +413,7 @@ impl Owner {
                 let identity = core.borrow().tree().identity();
                 if !self.identity.ptr_eq(&identity) {
                     self.identity = identity;
-                    app.walk_cache = crate::walker::WalkCache::new();
-                    app.focused_node = None;
-                    app.cancel_pending_activation_key();
+                    app.bind_interaction();
                 }
                 if app.last_surface_size
                     != Some((surface.width, surface.height, surface.dpi_scale.into()))

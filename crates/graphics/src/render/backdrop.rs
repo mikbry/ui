@@ -54,7 +54,7 @@
 //! Embedded hosts may explicitly choose the half-resolution snapshot tier.
 //! It shares the physical tap spacing and full-resolution composite geometry.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -131,6 +131,18 @@ pub struct BackdropCompositeTarget<'a> {
     pub resolve_target: Option<&'a wgpu::TextureView>,
 }
 
+/// The pipelines of a [`BackdropBlur`]. Clones are handles on the same GPU
+/// objects, and on the same lazily built reduced-resolution pipelines.
+#[derive(Debug, Clone)]
+pub(super) struct BackdropPipelines {
+    format: wgpu::TextureFormat,
+    blur_pipeline: wgpu::RenderPipeline,
+    composite_pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    reduced: Arc<OnceLock<reduced::ReducedPipelines>>,
+}
+
 /// Real backdrop-blur GPU resources (#187). See the module docs.
 #[derive(Debug)]
 pub struct BackdropBlur {
@@ -161,6 +173,7 @@ pub struct BackdropBlur {
     sampler: wgpu::Sampler,
     scratch_view: OnceLock<wgpu::TextureView>,
     reduced: OnceLock<Box<ReducedBackdrop>>,
+    reduced_pipelines: Arc<OnceLock<reduced::ReducedPipelines>>,
     width: u32,
     height: u32,
 }
@@ -182,6 +195,7 @@ impl BackdropBlur {
     /// (pass 1, which blurs the *unclipped* frame — see `backdrop.wgsl`'s
     /// own doc on `clip_mask`) keeps its original single-bind-group layout.
     #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(not(all(test, feature = "gpu-tests")), allow(dead_code))]
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -209,6 +223,72 @@ impl BackdropBlur {
         height: u32,
         sample_count: u32,
         clip_mask_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let pipelines = BackdropPipelines::new(
+            device,
+            format,
+            sample_count,
+            clip_mask_layout,
+            BackdropPipelines::sampler(device),
+        );
+        Self::from_pipelines(&pipelines, width, height)
+    }
+
+    /// One target's textures over `pipelines`. Nothing is allocated yet.
+    pub(super) fn from_pipelines(pipelines: &BackdropPipelines, width: u32, height: u32) -> Self {
+        let (width, height) = (width.max(1), height.max(1));
+
+        Self {
+            host_region_4k: false,
+            host_half_resolution: false,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            timing_queries: None,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            timing_indices: (Some(0), Some(1)),
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_selective_horizontal: false,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_host_region: false,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_region_draws: std::cell::Cell::new(0),
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_transient_bytes: std::cell::Cell::new(0),
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_host_timing: None,
+            format: pipelines.format,
+            blur_pipeline: pipelines.blur_pipeline.clone(),
+            composite_pipeline: pipelines.composite_pipeline.clone(),
+            bind_group_layout: pipelines.bind_group_layout.clone(),
+            sampler: pipelines.sampler.clone(),
+            scratch_view: OnceLock::new(),
+            reduced: OnceLock::new(),
+            reduced_pipelines: Arc::clone(&pipelines.reduced),
+            width,
+            height,
+        }
+    }
+}
+
+impl BackdropPipelines {
+    pub(super) fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mikui-graphics Backdrop Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+        clip_mask_layout: &wgpu::BindGroupLayout,
+        sampler: wgpu::Sampler,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mikui-graphics Backdrop Shader"),
@@ -322,48 +402,18 @@ impl BackdropBlur {
             cache: None,
         });
 
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("mikui-graphics Backdrop Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
-
-        let (width, height) = (width.max(1), height.max(1));
-
         Self {
-            host_region_4k: false,
-            host_half_resolution: false,
-            #[cfg(all(test, feature = "gpu-tests"))]
-            timing_queries: None,
-            #[cfg(all(test, feature = "gpu-tests"))]
-            timing_indices: (Some(0), Some(1)),
-            #[cfg(all(test, feature = "gpu-tests"))]
-            study_selective_horizontal: false,
-            #[cfg(all(test, feature = "gpu-tests"))]
-            study_host_region: false,
-            #[cfg(all(test, feature = "gpu-tests"))]
-            study_region_draws: std::cell::Cell::new(0),
-            #[cfg(all(test, feature = "gpu-tests"))]
-            study_transient_bytes: std::cell::Cell::new(0),
-            #[cfg(all(test, feature = "gpu-tests"))]
-            study_host_timing: None,
             format,
             blur_pipeline,
             composite_pipeline,
             bind_group_layout,
             sampler,
-            scratch_view: OnceLock::new(),
-            reduced: OnceLock::new(),
-            width,
-            height,
+            reduced: Arc::default(),
         }
     }
+}
 
+impl BackdropBlur {
     /// Recreate the scratch texture for a new target size. No-op if the
     /// (clamped) size is unchanged.
     #[cfg(not(target_arch = "wasm32"))]

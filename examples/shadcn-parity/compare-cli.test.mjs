@@ -160,7 +160,7 @@ test('--out-dir for a component without paired screenshots fails instead of fini
   try {
     const path = join(dir, 'result.json');
     writeFileSync(path, JSON.stringify(seeded));
-    const r = spawnSync(process.execPath, [script, '--component', 'button', '--out-dir', join(dir, 'shots'), '--report', path], { encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' } });
+    const r = spawnSync(process.execPath, [script, '--component', 'switch', '--out-dir', join(dir, 'shots'), '--report', path], { encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' } });
     assert.notEqual(r.status, 0);
     const out = JSON.parse(readFileSync(path, 'utf8'));
     assert.notEqual(out.run.outcome, 'clean');
@@ -209,7 +209,7 @@ const withTmp = (name, fn) => {
 };
 
 test('a requested --out-dir fails for planned and unimplemented components and the full matrix, creating nothing', () => {
-  for (const args of [['--component', 'popover'], ['--component', 'button'], []]) {
+  for (const args of [['--component', 'popover'], ['--component', 'switch'], []]) {
     withTmp('parity-planned-out-', (dir) => {
       const report = join(dir, 'result.json');
       writeFileSync(report, JSON.stringify(seeded));

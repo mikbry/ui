@@ -28,6 +28,8 @@ use crate::bridge::WgpuRendererRegistry;
 use crate::components::BlendSpace;
 use crate::theme::WgpuTheme;
 use crate::types::{Scene, Size};
+#[cfg(not(target_arch = "wasm32"))]
+use mikui_core::interaction::InteractionState;
 use mikui_core::theme::ThemeMode;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -106,6 +108,8 @@ mod overlays;
 mod sidebar;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab;
+#[cfg(not(target_arch = "wasm32"))]
+mod tree_binding;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
@@ -153,6 +157,10 @@ mod slider_chrome_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_hit_transform_tests.rs"]
 mod hit_transform_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app/interaction_store_tests.rs"]
+mod interaction_store_tests;
 
 // #1206: select-all follows the logical key and the host's chord.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -327,6 +335,9 @@ pub struct WgpuApp {
     surface_occluded: bool,
     #[cfg(not(target_arch = "wasm32"))]
     surface_zero_sized: bool,
+    /// Outlives every window in `state`, so a later one reuses its caches.
+    #[cfg(not(target_arch = "wasm32"))]
+    application_renderer: crate::render::ApplicationRenderer,
     #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -548,20 +559,13 @@ pub struct WgpuApp {
     alt_held: bool,
     #[cfg(not(target_arch = "wasm32"))]
     sidebar: Option<crate::sidebar::MountedSidebar>,
-    /// Live scroll offset per `ScrollArea` node (#328), in logical pixels
-    /// down from the top. `NodeId`s are stable across frames (the tree
-    /// persists; frames re-render a dirty tree rather than rebuilding it
-    /// — see `AppTree::mark_dirty`), so keying on them directly (rather
-    /// than, say, a per-frame rebuilt index) is safe. Threaded into
-    /// [`WalkOptions::scroll_offsets`] every rebuild. `WindowEvent::MouseWheel`
-    /// (#328), a scrollbar-thumb drag (`WindowEvent::MouseInput` +
-    /// `CursorMoved`), and arrow/Page Up/Down/Home/End keys
-    /// (`WindowEvent::KeyboardInput`) all write here now (#335); gamepad
-    /// stick/d-pad input remains a follow-up — `apply_stick` has no
-    /// device-polling abstraction to read from yet (`ScrollState` itself
-    /// already implements all four, #194).
+    /// Focus, hover, scroll offsets and text-gesture state of this window.
     #[cfg(not(target_arch = "wasm32"))]
-    scroll_offsets: HashMap<NodeId, f32>,
+    interaction: InteractionState,
+    /// Set when the tree was replaced, so the next frame rebuilds even if the
+    /// new tree is not dirty.
+    #[cfg(not(target_arch = "wasm32"))]
+    tree_repaint: bool,
     /// `(node, rect)` for every `ScrollArea` the last rebuild walked,
     /// in document order — `WindowEvent::MouseWheel` hit-tests the
     /// latched cursor against these to find which one to scroll; (#335)
@@ -610,34 +614,6 @@ pub struct WgpuApp {
     /// itself is read from the current frame on every move.
     #[cfg(not(target_arch = "wasm32"))]
     slider_drag: Option<(NodeId, f32)>,
-    /// `Some((node, anchor))` from [`WgpuApp::begin_text_field_drag`]
-    /// landing on an enabled `TextField`, until the matching
-    /// `MouseInput::Released` (#446) — `anchor` is the caret byte offset
-    /// the press itself resolved. Every `CursorMoved` while this is `Some`
-    /// extends that field's selection from the fixed anchor to the drag's
-    /// current position ([`WgpuApp::extend_text_field_drag_selection`]) —
-    /// the same anchor/caret mechanics keyboard Shift+Arrow already drives
-    /// through `TextEditState`, just driven by mouse position instead of a
-    /// key repeat. Mirrors `mikui-web`'s `canvas::CanvasApp::text_field_drag`
-    /// exactly — the two backends share the hit-test
-    /// ([`crate::pointer::text_field_caret_hit`]) but each keeps its own
-    /// copy of this transient drag state, same as `scroll_drag` above.
-    ///
-    /// Needs no `mikui-web`-style pointer-capture equivalent (codex
-    /// review follow-up, verified rather than assumed): unlike a DOM
-    /// `pointerup`, which the Pointer Events spec dispatches to whatever
-    /// element is actually under the cursor unless the page opts in via
-    /// `setPointerCapture`, winit's `WindowEvent::MouseInput` keeps
-    /// targeting the window a button was pressed over for the rest of
-    /// that press/release cycle regardless of where the cursor visually
-    /// ends up — the OS-level implicit capture every native GUI drag
-    /// gesture already relies on. `scroll_drag`'s own doc above already
-    /// depends on exactly this guarantee (a release arriving after
-    /// `CursorLeft` still ends that drag normally), and this field is
-    /// deliberately not cleared on `CursorLeft` for the identical reason
-    /// — see [`WgpuApp::handle_cursor_left`]'s own doc.
-    #[cfg(not(target_arch = "wasm32"))]
-    text_field_drag: Option<(NodeId, usize)>,
     /// `(node, cursor, instant, click_count)` from the most recent
     /// `MouseInput::Pressed` that resolved to a live, enabled `TextField`
     /// — a plain single click via [`WgpuApp::begin_text_field_drag`], a
@@ -656,36 +632,6 @@ pub struct WgpuApp {
     /// the same field be treated as a continuation of this chain.
     #[cfg(not(target_arch = "wasm32"))]
     last_text_field_press: Option<(NodeId, crate::types::Point, std::time::Instant, u8)>,
-    /// The `TextField` that owns the in-progress press/release gesture
-    /// (#571 follow-up review), independent of
-    /// [`WgpuApp::text_field_drag`] — `Some(node)` for every press that
-    /// resolves to a live, enabled `TextField` (a plain single click
-    /// *and* a double-/triple-click alike), until the matching
-    /// `MouseInput::Released`. `text_field_drag` is only ever `Some` for
-    /// a plain single click — a word-/select-all-click deliberately
-    /// never begins a drag (see [`WgpuApp::handle_mouse_press`]'s own
-    /// doc) — so [`WgpuApp::handle_mouse_release`]'s focus-retention
-    /// decision (a release landing outside the field's own hit-test
-    /// rect must still keep it focused, not blur it — #446's own fix)
-    /// can't derive that decision from `text_field_drag` alone: doing so
-    /// dropped focus, and the selection a double-/triple-click had just
-    /// made, whenever such a release landed outside the field. Cleared
-    /// alongside `text_field_drag` on `Escape` (same cancel semantics);
-    /// deliberately not cleared on `CursorLeft`, for the identical
-    /// reason `text_field_drag` isn't — see that field's own doc.
-    #[cfg(not(target_arch = "wasm32"))]
-    text_field_click_gesture: Option<NodeId>,
-    /// The real pointer's currently-hovered `NodeId` (#294), as last
-    /// computed by [`WgpuApp::update_hovered_node`] — threaded into
-    /// [`WalkOptions::hovered_node`] every rebuild, same lifetime as
-    /// `scroll_offsets`. Only ever `Some` for an enabled `Button` whose own
-    /// `ResolvedStyle::hover` carries a color override — see
-    /// `update_hovered_node`'s doc for why that filter matters (an
-    /// unfiltered hover `NodeId` would mark the tree dirty, and so flush
-    /// [`crate::walker::WalkCache`] wholesale, on every plain mouse move
-    /// over *any* node, not just a `hover:`-styled `Button`).
-    #[cfg(not(target_arch = "wasm32"))]
-    hovered_node: Option<NodeId>,
     /// The real pointer's currently-armed `NodeId` (#366), as last computed
     /// by [`WgpuApp::update_armed_node`] from [`crate::pointer::PointerState::armed`]
     /// — threaded into [`WalkOptions::armed_node`] every rebuild, same
@@ -705,15 +651,6 @@ pub struct WgpuApp {
     /// pure window chrome, nothing in the tree depends on it.
     #[cfg(not(target_arch = "wasm32"))]
     current_cursor: PointerCursor,
-    /// The keyboard Tab-focus cycle's current `NodeId`, if any (#388), as
-    /// last set by [`WgpuApp::apply_tab_press`] — threaded into
-    /// [`WalkOptions::focused_node`] every rebuild, same lifetime and
-    /// `WalkCache`-epoch-flush contract as `hovered_node`/`armed_node`
-    /// above. `None` until the first Tab press. Unlike those two, nothing
-    /// filters this down from a wider pointer-derived signal — it *is*
-    /// the signal, written directly by `apply_tab_press`.
-    #[cfg(not(target_arch = "wasm32"))]
-    focused_node: Option<NodeId>,
     /// Focused release target and physical key awaiting a matching release.
     /// Both input sources feed `armed_node` for pressed paint.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1058,6 +995,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             surface_zero_sized: false,
             #[cfg(not(target_arch = "wasm32"))]
+            application_renderer: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
             window_title: "mikui".to_string(),
@@ -1128,7 +1067,9 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             sidebar: None,
             #[cfg(not(target_arch = "wasm32"))]
-            scroll_offsets: HashMap::new(),
+            interaction: InteractionState::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            tree_repaint: false,
             #[cfg(not(target_arch = "wasm32"))]
             scroll_areas: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1140,19 +1081,11 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             slider_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
-            text_field_drag: None,
-            #[cfg(not(target_arch = "wasm32"))]
             last_text_field_press: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            text_field_click_gesture: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             armed_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             current_cursor: PointerCursor::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            focused_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             key_pressed_button: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1695,6 +1628,13 @@ impl WgpuApp {
         self.registry.as_ref()
     }
 
+    /// The renderer state this application's windows share.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    pub fn application_renderer(&self) -> &crate::render::ApplicationRenderer {
+        &self.application_renderer
+    }
+
     /// Override the window title used on the next `resumed` event.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_window_title(mut self, title: impl Into<String>) -> Self {
@@ -1935,6 +1875,24 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn try_rebuild_scene_with_snapshot(
         &mut self,
+        snapshot: Option<&mut Option<WalkSnapshot>>,
+    ) -> bool {
+        // Bind before anything reads the state, prune after every repair that
+        // reads a dead id has run.
+        self.bind_interaction();
+        let rebuilt = self.walk_scene_with_snapshot(snapshot);
+        if let Some(core) = &self.core {
+            self.interaction.prune(core.borrow().tree());
+        }
+        if rebuilt {
+            self.tree_repaint = false;
+        }
+        rebuilt
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn walk_scene_with_snapshot(
+        &mut self,
         mut snapshot: Option<&mut Option<WalkSnapshot>>,
     ) -> bool {
         if let Some(snapshot) = snapshot.as_deref_mut() {
@@ -2012,7 +1970,7 @@ impl WgpuApp {
         // so the hidden button stayed both focused and activatable in the
         // meantime. `cancel_pending_activation_key` cancels any pending
         // press and refreshes the stale pressed visual in the same step.
-        let hidden_node_focus = match (self.focused_node, self.core.as_ref()) {
+        let hidden_node_focus = match (self.interaction.focused_node, self.core.as_ref()) {
             (Some(id), Some(core)) => {
                 let core = core.borrow();
                 core.tree()
@@ -2135,10 +2093,10 @@ impl WgpuApp {
                 slug_font_id_medium: self.slug_font_id_medium,
                 #[cfg(not(feature = "slug"))]
                 slug_font_id_medium: None,
-                scroll_offsets: &self.scroll_offsets,
-                hovered_node: self.hovered_node,
+                scroll_offsets: &self.interaction.scroll_offsets,
+                hovered_node: self.interaction.hovered_node,
                 armed_node: self.armed_node,
-                focused_node: self.focused_node,
+                focused_node: self.interaction.focused_node,
                 // #351: freshly computed from wall-clock elapsed time on
                 // every rebuild, not from `caret_blink_last_visible` (which
                 // exists only to decide whether `on_about_to_wait_tick` owes
@@ -2178,8 +2136,11 @@ impl WgpuApp {
             registry.spinner_slots.replace(Some(Vec::new()));
             let (output, scroll_areas, menubar_closed) = {
                 let mut core_ref = core.borrow_mut();
-                self.menubars
-                    .reconcile(core_ref.tree(), options.viewport.width, self.focused_node);
+                self.menubars.reconcile(
+                    core_ref.tree(),
+                    options.viewport.width,
+                    self.interaction.focused_node,
+                );
                 let menubars = self.owns_menubars().then_some(&self.menubars);
                 // Only a live windowed Renderer can composite layer markers.
                 let preedit =
@@ -2294,7 +2255,7 @@ impl WgpuApp {
                     &mut out.scene,
                     &mut out.hit_tests,
                     &metrics,
-                    self.focused_node,
+                    self.interaction.focused_node,
                     backdrop,
                 );
                 context_menu::paint(
@@ -2303,7 +2264,7 @@ impl WgpuApp {
                     &mut out.scene,
                     &mut out.hit_tests,
                     &metrics,
-                    self.focused_node,
+                    self.interaction.focused_node,
                     backdrop,
                 );
                 (out, scroll_areas, menubar_closed)
@@ -2344,15 +2305,12 @@ impl WgpuApp {
             self.layouts = output.layouts;
             self.sync_popover_bounds();
             self.scroll_areas = scroll_areas;
-            // #328: write back the *clamped* offsets this walk actually
-            // used, not the raw ones `options.scroll_offsets` fed in —
-            // otherwise an over-scroll (a fast wheel flick past the
-            // content's end, or a resize that shrank `content_len`) would
-            // only ever grow in `self.scroll_offsets`, and scrolling the
-            // other way would do nothing visible until the stored value
-            // worked its way back under the real max. This also drops any
-            // id for a `ScrollArea` that no longer exists in the tree.
-            self.scroll_offsets = output.scroll_offsets;
+            // #328: write back the *clamped* offsets this walk used, so an
+            // over-scroll does not accumulate. An area that was not laid out
+            // keeps its offset; `prune` drops dead areas.
+            self.interaction
+                .scroll_offsets
+                .extend(output.scroll_offsets);
             self.scroll_content_lens = output.scroll_content_lens;
             self.scroll_viewports = output.scroll_viewports;
             // #335: a `ScrollArea` being dragged can disappear from the
@@ -2437,10 +2395,11 @@ impl WgpuApp {
         #[cfg(feature = "slug")]
         self.apply_font_preference();
         self.apply_contrast_preference();
+        self.bind_interaction();
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        if !core.borrow().tree().is_dirty() {
+        if !core.borrow().tree().is_dirty() && !self.tree_repaint {
             return self
                 .spinners
                 .tick(&mut self.scene, std::time::Instant::now());
@@ -2599,6 +2558,7 @@ impl WgpuApp {
         session: &mikui_native::appkit::AppKitInputSession<'_>,
         snapshot: Option<&mikui_native::appkit::AppKitInputSnapshot>,
     ) {
+        self.bind_interaction();
         use mikui_native::appkit::AppKitInput;
 
         let Some(snapshot) = snapshot else {
@@ -2610,7 +2570,8 @@ impl WgpuApp {
             self.appkit_key_owner.clear();
             self.toasts.cancel();
             self.reset_resizable_input();
-            self.menubars.lose_window_focus(self.focused_node);
+            self.menubars
+                .lose_window_focus(self.interaction.focused_node);
             return;
         };
         if !session.accepts(snapshot) {
@@ -2656,6 +2617,7 @@ impl WgpuApp {
     /// One AppKit pointer event, through the same layers as the winit shell.
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub(crate) fn dispatch_appkit_pointer(&mut self, input: mikui_native::appkit::AppKitInput) {
+        self.bind_interaction();
         use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
 
         if input == AppKitInput::PointerLeft {
@@ -2694,7 +2656,7 @@ impl WgpuApp {
                 let dragging = self.resizable_input.press.is_some()
                     || self.slider_drag.is_some()
                     || self.scroll_drag.is_some()
-                    || self.text_field_drag.is_some();
+                    || self.interaction.text_field_drag.is_some();
                 if !dragging
                     && (cursor.x < 0.0
                         || cursor.y < 0.0
@@ -2712,7 +2674,7 @@ impl WgpuApp {
                 self.update_slider_drag(cursor);
                 self.extend_text_field_drag_selection(cursor.x);
                 self.update_navigation_hover();
-                let previous = self.hovered_node;
+                let previous = self.interaction.hovered_node;
                 self.update_hovered_node();
                 self.route_anchored_hover(previous);
                 self.update_chart_hover();
@@ -3263,7 +3225,7 @@ impl WgpuApp {
                 // but harmless) never having scrolled its newly-open
                 // highlight into view at all, unlike every keyboard
                 // path since round 9.
-                if clicked_a_select && self.focused_node == Some(click_hit.node) {
+                if clicked_a_select && self.interaction.focused_node == Some(click_hit.node) {
                     self.rebuild_scene_from_tree();
                     if self.select_is_open(click_hit.node) {
                         self.scroll_select_highlight_into_view(click_hit.node);
@@ -3399,6 +3361,7 @@ impl WgpuApp {
         cursor: crate::Point,
         wheel_delta: crate::scroll::WheelDelta,
     ) -> bool {
+        self.bind_interaction();
         if self.combobox_wheel(cursor, wheel_delta) {
             return true;
         }
@@ -3422,7 +3385,12 @@ impl WgpuApp {
         let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
             return false;
         };
-        let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let current = self
+            .interaction
+            .scroll_offsets
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(0.0);
         let mut state = crate::scroll::ScrollState::new(f32::MAX / 4.0, 0.0);
         state.scroll_to(current);
         state.apply_wheel(wheel_delta, WHEEL_LINE_HEIGHT_PX);
@@ -3430,7 +3398,9 @@ impl WgpuApp {
         if (new_offset - current).abs() < f32::EPSILON {
             return false;
         }
-        self.scroll_offsets.insert(scroll_id, new_offset);
+        self.interaction
+            .scroll_offsets
+            .insert(scroll_id, new_offset);
         true
     }
 
@@ -3480,6 +3450,7 @@ impl WgpuApp {
     /// input.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn scroll_area_by(&mut self, node: NodeId, delta: f32) -> bool {
+        self.bind_interaction();
         if !delta.is_finite() {
             return false;
         }
@@ -3510,7 +3481,12 @@ impl WgpuApp {
             .get(&node)
             .copied()
             .unwrap_or(viewport_height);
-        let current = self.scroll_offsets.get(&node).copied().unwrap_or(0.0);
+        let current = self
+            .interaction
+            .scroll_offsets
+            .get(&node)
+            .copied()
+            .unwrap_or(0.0);
         let mut state = crate::scroll::ScrollState::new(content_len, viewport_height);
         state.scroll_to(current);
         let clamped_current = state.offset();
@@ -3519,7 +3495,7 @@ impl WgpuApp {
         if (new_offset - clamped_current).abs() < f32::EPSILON {
             return false;
         }
-        self.scroll_offsets.insert(node, new_offset);
+        self.interaction.scroll_offsets.insert(node, new_offset);
         self.rebuild_scene_from_tree();
         self.redraw_requested = true;
         true
@@ -3580,7 +3556,13 @@ impl WgpuApp {
                 .copied()
                 .unwrap_or(viewport.rect.size.height);
             let mut state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
-            state.scroll_to(self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0));
+            state.scroll_to(
+                self.interaction
+                    .scroll_offsets
+                    .get(&scroll_id)
+                    .copied()
+                    .unwrap_or(0.0),
+            );
             if !state.is_scrollable() {
                 continue;
             }
@@ -3665,11 +3647,13 @@ impl WgpuApp {
             regions.thumb_rect.size.height,
             cursor.y - regions.track_rect.origin.y,
         );
-        self.scroll_offsets.insert(scroll_id, state.offset());
+        self.interaction
+            .scroll_offsets
+            .insert(scroll_id, state.offset());
         true
     }
 
-    /// Recompute [`WgpuApp::hovered_node`] from the live cursor against the
+    /// Recompute `interaction.hovered_node` from the live cursor against the
     /// last rebuild's `hit_tests` (#294) and update it if it changed.
     /// Returns `true` exactly when it changed — the caller's signal to
     /// `mark_dirty` + rebuild, the same "something changed outside the
@@ -3715,10 +3699,10 @@ impl WgpuApp {
                 || mikui_core::components::overlay::routed(core_ref.tree(), id)
                 || node.resolved.hover.is_some()
         });
-        if filtered_hover == self.hovered_node {
+        if filtered_hover == self.interaction.hovered_node {
             return false;
         }
-        self.hovered_node = filtered_hover;
+        self.interaction.hovered_node = filtered_hover;
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
         }
@@ -3979,8 +3963,8 @@ impl WgpuApp {
         }
         self.comboboxes.press = None;
         self.pointer.cancel();
-        self.text_field_drag = None;
-        self.text_field_click_gesture = None;
+        self.interaction.text_field_drag = None;
+        self.interaction.text_field_click_gesture = None;
         self.key_pressed_button = None;
         let slider_ended = self.end_slider_drag();
         self.update_armed_node() || slider_ended
@@ -3999,6 +3983,7 @@ impl WgpuApp {
     /// outside winit itself.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_escape_press(&mut self) -> bool {
+        self.bind_interaction();
         self.menubars.cancel_press();
         if self.preedit.is_some() {
             self.reset_native_text_field_ime(self.ime_target);
@@ -4058,7 +4043,7 @@ impl WgpuApp {
         // applied) before scrolling the trigger itself into view.
         if select_closed {
             self.rebuild_scene_from_tree();
-            if let Some(focused) = self.focused_node {
+            if let Some(focused) = self.interaction.focused_node {
                 self.scroll_into_view(focused);
             }
         }
@@ -4340,7 +4325,7 @@ impl WgpuApp {
     /// reads-`self.focused_node`-itself shape.
     #[cfg(not(target_arch = "wasm32"))]
     fn close_focused_open_select(&mut self) -> bool {
-        match self.focused_node {
+        match self.interaction.focused_node {
             Some(focused) => self.close_select_if_open(focused),
             None => false,
         }
@@ -4362,17 +4347,18 @@ impl WgpuApp {
     /// Returns whether the focus change can affect layout. A caller that
     /// scrolls the new target into view must rebuild first in that case.
     fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
-        if new_focus == self.focused_node {
+        if new_focus == self.interaction.focused_node {
             return false;
         }
         let combo_closed =
             self.comboboxes.overlay.focus_loss_dismisses(new_focus) && self.dismiss_combobox();
-        let closed_a_select = match self.focused_node {
+        let closed_a_select = match self.interaction.focused_node {
             Some(leaving) => self.close_select_if_open(leaving),
             None => false,
         };
-        let closed_a_menu = self.menubars.close(self.focused_node) | self.dismiss_context_popup();
-        self.focused_node = new_focus;
+        let closed_a_menu =
+            self.menubars.close(self.interaction.focused_node) | self.dismiss_context_popup();
+        self.interaction.focused_node = new_focus;
         if self.navigation_pointer_press && self.pointer.armed().is_some() {
             self.pointer.cancel();
             self.update_armed_node();
@@ -4393,7 +4379,7 @@ impl WgpuApp {
     /// since button paint reads `focused_node` without a tracked mutation.
     #[cfg(not(target_arch = "wasm32"))]
     fn restore_modal_focus(&mut self, new_focus: Option<NodeId>) {
-        self.focused_node = new_focus;
+        self.interaction.focused_node = new_focus;
         self.invalidate_focus_paint();
     }
 
@@ -4434,7 +4420,7 @@ impl WgpuApp {
     fn clear_retired_focus(&mut self) -> bool {
         let Some(core) = &self.core else { return false };
         let retired = |id| core.borrow().tree().get(id).is_none();
-        let focus_retired = self.focused_node.is_some_and(|id| {
+        let focus_retired = self.interaction.focused_node.is_some_and(|id| {
             let core = core.borrow();
             let tree = core.tree();
             tree.get(id).is_none_or(|node| {
@@ -4477,13 +4463,13 @@ impl WgpuApp {
                 )
             });
             editor.or_else(|| {
-                self.focused_node.filter(|&id| {
+                self.interaction.focused_node.filter(|&id| {
                     tree.get(id)
                         .is_some_and(|node| !matches!(node.kind, NodeKind::TextField(_)))
                 })
             })
         };
-        if focus != self.focused_node {
+        if focus != self.interaction.focused_node {
             self.set_focused_node(focus);
             self.focus_ring_fade_anchor = None;
             self.invalidate_focus_paint();
@@ -4503,7 +4489,8 @@ impl WgpuApp {
             order.retain(|&id| {
                 toggle_group::group(tree, id).is_none_or(|parent| {
                     let stop = stops.entry(parent).or_insert_with(|| {
-                        self.focused_node
+                        self.interaction
+                            .focused_node
                             .filter(|&focused| {
                                 toggle_group::group(tree, focused) == Some(parent)
                                     && toggle_group::enabled(tree, focused)
@@ -4521,7 +4508,14 @@ impl WgpuApp {
     /// replacing a subtree and restore focus to the corresponding new stop.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn focused_node(&self) -> Option<NodeId> {
-        self.focused_node
+        let Some(core) = &self.core else {
+            return self.interaction.focused_node;
+        };
+        // A caller can hold the tree mutably; the stored id is all there is then.
+        core.try_borrow()
+            .map_or(self.interaction.focused_node, |core| {
+                self.interaction.focused(core.tree())
+            })
     }
 
     /// Move keyboard focus to a Tab stop in the current layout. After changing
@@ -4529,6 +4523,7 @@ impl WgpuApp {
     /// needs to redraw. Disabled, unmounted and out-of-scope targets are ignored.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn focus_node(&mut self, node: NodeId) -> bool {
+        self.bind_interaction();
         self.focus_order().contains(&node) && self.focus_tab_stop(node)
     }
 
@@ -4549,6 +4544,7 @@ impl WgpuApp {
     /// windowed probe can change the frame and its hit targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn apply_tab_press(&mut self, shift: bool) -> bool {
+        self.bind_interaction();
         self.menubars.cancel_press();
         let closed_anchor = self.dismiss_anchored_on_tab();
         // #588: Tab explicitly moves focus — cancel any in-flight keyboard
@@ -4559,7 +4555,7 @@ impl WgpuApp {
         // target) has already moved elsewhere.
         self.key_pressed_button = None;
         let armed_changed = self.update_armed_node();
-        let previous = self.focused_node;
+        let previous = self.interaction.focused_node;
         let (target, edited) = self.tab_target(shift);
         let changed = match target {
             Some(id) => {
@@ -4569,12 +4565,16 @@ impl WgpuApp {
             }
             None => self.clear_tab_focus(),
         };
-        closed_anchor || changed || previous != self.focused_node || armed_changed || edited
+        closed_anchor
+            || changed
+            || previous != self.interaction.focused_node
+            || armed_changed
+            || edited
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn clear_tab_focus(&mut self) -> bool {
-        let focused = self.focused_node.is_some();
+        let focused = self.interaction.focused_node.is_some();
         self.set_focused_node(None);
         let blurred = self.handle_text_field_focus_click(None);
         self.sync_native_text_field_ime();
@@ -4587,7 +4587,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn focus_tab_stop(&mut self, new_focus: NodeId) -> bool {
         self.dismiss_popovers_for_focus(new_focus);
-        if Some(new_focus) == self.focused_node {
+        if Some(new_focus) == self.interaction.focused_node {
             // #388 review follow-up: this is the single-focusable-entry
             // wrap-around case (Tab lands back on the node that's already
             // focused). The tree-level focus state genuinely doesn't need
@@ -4612,7 +4612,9 @@ impl WgpuApp {
             self.rebuild_scene_from_tree();
             // Closing a control can itself run callbacks or retire rows.
             // Don't start another traversal if this last stop disappeared.
-            if self.focused_node != Some(new_focus) || !self.focus_order().contains(&new_focus) {
+            if self.interaction.focused_node != Some(new_focus)
+                || !self.focus_order().contains(&new_focus)
+            {
                 self.clear_tab_focus();
                 return true;
             }
@@ -4632,7 +4634,7 @@ impl WgpuApp {
     /// Current release-activation target, read from live runtime state.
     #[cfg(not(target_arch = "wasm32"))]
     fn focused_activation_target(&self) -> Option<NodeId> {
-        let id = self.focused_node?;
+        let id = self.interaction.focused_node?;
         let core = self.core.as_ref()?.borrow();
         let tree = core.tree();
         if (self.ctrl_held || self.alt_held || self.shift_held || self.cmd_held)
@@ -4659,7 +4661,7 @@ impl WgpuApp {
                     !press.is_valid(
                         core.borrow().tree(),
                         *id,
-                        self.focused_node,
+                        self.interaction.focused_node,
                         self.scene.viewport.width,
                     )
                 })
@@ -4679,6 +4681,7 @@ impl WgpuApp {
         pressed: bool,
         repeat: bool,
     ) -> bool {
+        self.bind_interaction();
         if pressed {
             if repeat || self.key_pressed_button.is_some() {
                 return false;
@@ -4706,7 +4709,7 @@ impl WgpuApp {
             let outcome = press.release(
                 core.borrow_mut().tree_mut(),
                 id,
-                self.focused_node,
+                self.interaction.focused_node,
                 self.scene.viewport.width,
                 key,
             );
@@ -4760,7 +4763,8 @@ impl WgpuApp {
         all(test, not(target_arch = "wasm32"))
     ))]
     fn begin_native_press(&mut self, id: NodeId) -> Option<std::sync::Weak<()>> {
-        if self.focused_node != Some(id) {
+        self.bind_interaction();
+        if self.interaction.focused_node != Some(id) {
             self.sync_focused_node_on_click(Some(id));
             self.handle_text_field_focus_click(Some(id));
         }
@@ -4849,6 +4853,7 @@ impl WgpuApp {
         repeat: bool,
         is_synthetic: bool,
     ) -> Option<bool> {
+        self.bind_interaction();
         // #588 review: winit synthesizes a `KeyDown` for keys already held
         // when a window *gains* focus, and (on X11) a synthetic `KeyUp` for
         // keys still held when it *loses* focus — neither is a real
@@ -5032,7 +5037,12 @@ impl WgpuApp {
             let viewport_bottom = viewport_top + viewport.size.height;
             let target_top = target_rect.origin.y;
             let target_bottom = target_top + target_rect.size.height;
-            let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+            let current = self
+                .interaction
+                .scroll_offsets
+                .get(&scroll_id)
+                .copied()
+                .unwrap_or(0.0);
             let desired = if target_top < viewport_top {
                 current - (viewport_top - target_top)
             } else if target_bottom > viewport_bottom {
@@ -5052,7 +5062,9 @@ impl WgpuApp {
             if applied.abs() < f32::EPSILON {
                 continue;
             }
-            self.scroll_offsets.insert(scroll_id, new_offset);
+            self.interaction
+                .scroll_offsets
+                .insert(scroll_id, new_offset);
             target_rect.origin.y -= applied;
             changed = true;
         }
@@ -5164,14 +5176,14 @@ impl WgpuApp {
                     .core
                     .as_ref()
                     .and_then(|core| core.borrow().tree().focused_text_field());
-                if editing.is_some() && editing == self.focused_node {
+                if editing.is_some() && editing == self.interaction.focused_node {
                     self.focus_sidebar_button(sidebar.close);
                     return true;
                 }
                 return false;
             }
         }
-        if new_focus == self.focused_node {
+        if new_focus == self.interaction.focused_node {
             return false;
         }
         self.set_focused_node(new_focus);
@@ -5202,7 +5214,7 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Escape) => "Escape",
             _ => return false,
         };
-        let (Some(core), Some(focused)) = (&self.core, self.focused_node) else {
+        let (Some(core), Some(focused)) = (&self.core, self.interaction.focused_node) else {
             return false;
         };
         if !mikui_core::components::chart::select_key(core.borrow_mut().tree_mut(), focused, key) {
@@ -5216,7 +5228,7 @@ impl WgpuApp {
     fn update_chart_hover(&self) -> bool {
         if self.slider_drag.is_some()
             || self.scroll_drag.is_some()
-            || self.text_field_drag.is_some()
+            || self.interaction.text_field_drag.is_some()
             || self.over_toast()
         {
             return false;
@@ -5344,7 +5356,7 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::PageDown) => slider::page_decrement,
             _ => return false,
         };
-        let (Some(core), Some(id)) = (&self.core, self.focused_node) else {
+        let (Some(core), Some(id)) = (&self.core, self.interaction.focused_node) else {
             return false;
         };
         let mut core = core.borrow_mut();
@@ -5395,7 +5407,7 @@ impl WgpuApp {
             let core_ref = core.borrow();
             let tree = core_ref.tree();
 
-            if let Some(focused) = self.focused_node {
+            if let Some(focused) = self.interaction.focused_node {
                 if self.overlay_allows(tree, focused)
                     && matches!(
                         tree.get(focused).map(|node| &node.kind),
@@ -5449,7 +5461,8 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Space) if !repeat => " ",
             _ => return false,
         };
-        self.focused_node
+        self.interaction
+            .focused_node
             .is_some_and(|id| self.dispatch_view_input(id, ViewEvent::Key(id, key)))
     }
 
@@ -5503,7 +5516,7 @@ impl WgpuApp {
         if overlay_changed {
             self.rebuild_scene_from_tree();
         }
-        if let Some(next) = next.filter(|&next| Some(next) != self.focused_node) {
+        if let Some(next) = next.filter(|&next| Some(next) != self.interaction.focused_node) {
             self.focus_tab_stop(next);
         }
         if let Some(notify) = notify {
@@ -5583,7 +5596,7 @@ impl WgpuApp {
     /// registered to fire.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_custom_control_key_down(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
-        let Some(focused) = self.focused_node else {
+        let Some(focused) = self.interaction.focused_node else {
             return false;
         };
         let Some(core) = self.core.as_ref() else {
@@ -5809,7 +5822,12 @@ impl WgpuApp {
             .get(&scroll_id)
             .copied()
             .unwrap_or(viewport_height);
-        let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let current = self
+            .interaction
+            .scroll_offsets
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(0.0);
         let mut state = crate::scroll::ScrollState::new(content_len, viewport_height);
         state.scroll_to(current);
         match physical_key {
@@ -5825,7 +5843,9 @@ impl WgpuApp {
         if (new_offset - current).abs() < f32::EPSILON {
             return false;
         }
-        self.scroll_offsets.insert(scroll_id, new_offset);
+        self.interaction
+            .scroll_offsets
+            .insert(scroll_id, new_offset);
         true
     }
 
@@ -5959,7 +5979,7 @@ impl WgpuApp {
     /// [`WgpuApp::handle_text_field_focus_click`] (on release) touched a
     /// clicked field at all, and only to focus it — never to move the
     /// caret under the click point. Returns `Some((armed, caret))` to seed
-    /// [`WgpuApp::text_field_drag`]'s anchor, or `None` when `armed` missed
+    /// `interaction.text_field_drag`'s anchor, or `None` when `armed` missed
     /// every `TextField` (nothing to drag-select) or no tree is mounted.
     /// Shares the actual hit-test with `mikui-web`'s `canvas::CanvasApp::
     /// begin_text_field_drag` via [`crate::pointer::text_field_caret_hit`]
@@ -6113,7 +6133,7 @@ impl WgpuApp {
     /// this resolve at all" contract `begin_text_field_drag` has — and
     /// deliberately returns no anchor byte offset of its own: unlike a
     /// plain click, a word-select never seeds
-    /// [`WgpuApp::text_field_drag`] (the issue's own fix bullet — "rather
+    /// `interaction.text_field_drag` (the issue's own fix bullet — "rather
     /// than starting a drag from a single caret position").
     ///
     /// #459: restarts the caret blink whenever this actually changes the
@@ -6214,6 +6234,7 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        self.bind_interaction();
         // Keep ownership of this press even after resetting marked text.
         // The popup still shows results for the last committed query.
         let had_preedit = self.preedit.is_some();
@@ -6330,15 +6351,15 @@ impl WgpuApp {
                 // not just once release's own click-to-focus decision
                 // runs — and seeds `text_field_drag` so a drag before
                 // release extends a selection from this same point.
-                self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
-                self.text_field_drag.map(|(node, _)| node)
+                self.interaction.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
+                self.interaction.text_field_drag.map(|(node, _)| node)
             }
             2 => {
-                self.text_field_drag = None;
+                self.interaction.text_field_drag = None;
                 self.select_word_at_text_field_click(armed, cursor.x)
             }
             _ => {
-                self.text_field_drag = None;
+                self.interaction.text_field_drag = None;
                 self.select_all_at_text_field_click(armed)
             }
         };
@@ -6347,7 +6368,7 @@ impl WgpuApp {
         // whether it began a drag, so a release landing outside the
         // field still knows which one to keep focused — see
         // `text_field_click_gesture`'s own doc.
-        self.text_field_click_gesture = text_field_hit;
+        self.interaction.text_field_click_gesture = text_field_hit;
         // #581: a press landing on an enabled `"textarea"` node places
         // its caret immediately, same reasoning as the `TextField` case
         // above — but with no drag-selection/double-click tracking of
@@ -6368,7 +6389,7 @@ impl WgpuApp {
             || navigation_closed
     }
 
-    /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
+    /// #446: while `interaction.text_field_drag` holds a `(node, anchor)`
     /// from the matching `MouseInput::Pressed`, every subsequent
     /// `CursorMoved` before release extends the field's selection from
     /// that fixed anchor to the drag's current position — the same
@@ -6386,7 +6407,7 @@ impl WgpuApp {
     /// the blink cycle right where the user's attention is.
     #[cfg(not(target_arch = "wasm32"))]
     fn extend_text_field_drag_selection(&mut self, x: f32) -> bool {
-        let Some((node_id, anchor)) = self.text_field_drag else {
+        let Some((node_id, anchor)) = self.interaction.text_field_drag else {
             return false;
         };
         let Some(core) = self.core.as_ref() else {
@@ -6430,6 +6451,7 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
+        self.bind_interaction();
         // Retire both owners before any early return or dispatch. A release
         // can itself toggle the Sidebar or dismiss a dialog and cancel input.
         let navigation_press = std::mem::take(&mut self.navigation_pointer_press);
@@ -6457,7 +6479,11 @@ impl WgpuApp {
         // that case is handled as completing the drag rather than
         // falling through to the ordinary click-miss path below, which
         // would otherwise blur it.
-        let drag_node = self.text_field_drag.take().map(|(node, _)| node);
+        let drag_node = self
+            .interaction
+            .text_field_drag
+            .take()
+            .map(|(node, _)| node);
         // #571 follow-up: a word-/select-all-click (double-/triple-
         // click) never sets `text_field_drag` (see
         // `WgpuApp::handle_mouse_press`'s own doc) — without this
@@ -6466,7 +6492,7 @@ impl WgpuApp {
         // focused, and fell through to the click-miss path below,
         // wrongly blurring the field and dropping the selection the
         // double-/triple-click had just made.
-        let gesture_node = self.text_field_click_gesture.take();
+        let gesture_node = self.interaction.text_field_click_gesture.take();
         // #335: ending a drag is not a click — it must not fire an
         // action or blur a focused text field just because the release
         // landed outside every hit-test entry.
@@ -6664,7 +6690,7 @@ impl WgpuApp {
     /// painted just before the mouse left would stick forever (`cancel`
     /// alone never clears `cursor_present`).
     ///
-    /// Deliberately does NOT clear [`WgpuApp::text_field_drag`] (#446
+    /// Deliberately does NOT clear `interaction.text_field_drag` (#446
     /// follow-up, codex review): a real text-selection drag (as in a
     /// browser or native `<input>`) survives moving briefly outside the
     /// window while the button is still held. Dropping it here meant
@@ -6680,6 +6706,7 @@ impl WgpuApp {
     /// rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_cursor_left(&mut self) -> bool {
+        self.bind_interaction();
         if self.comboboxes.press.take().is_some() {
             self.left_press = LeftPress::Cancelled;
         }
@@ -6749,7 +6776,7 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let Some(id) = self.focused_node else {
+        let Some(id) = self.interaction.focused_node else {
             return false;
         };
         // #329, mirrored from `apply_focused_text_field_key`'s own
@@ -6995,6 +7022,7 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_text_field_ime(&mut self, event: Ime) -> bool {
+        self.bind_interaction();
         if self.pending_ime_target.is_some() {
             return false;
         }
@@ -7113,7 +7141,7 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let Some(id) = self.focused_node else {
+        let Some(id) = self.interaction.focused_node else {
             return false;
         };
         let is_command_query = {
@@ -7218,7 +7246,7 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let Some(id) = self.focused_node else {
+        let Some(id) = self.interaction.focused_node else {
             return false;
         };
         let is_trigger = {
@@ -7290,7 +7318,7 @@ impl WgpuApp {
         if physical_key != PhysicalKey::Code(KeyCode::Enter) {
             return false;
         }
-        let Some(id) = self.focused_node else {
+        let Some(id) = self.interaction.focused_node else {
             return false;
         };
         self.open_alert_dialog_if_trigger(id)
@@ -7331,7 +7359,7 @@ impl WgpuApp {
         ) {
             return false;
         }
-        let Some(id) = self.focused_node else {
+        let Some(id) = self.interaction.focused_node else {
             return false;
         };
         self.toggle_disclosure_if_trigger(id)
@@ -7609,7 +7637,7 @@ impl WgpuApp {
         // that, not `apply_key`, is the right entry point for "a whole
         // string just arrived, not one keystroke").
         if ch.eq_ignore_ascii_case("v") {
-            let otp_target = self.focused_node.filter(|&id| {
+            let otp_target = self.interaction.focused_node.filter(|&id| {
                 core.borrow().tree().get(id).is_some_and(|node| {
                     matches!(&node.kind, NodeKind::Custom { type_name, props } if type_name == "input_otp"
                         && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
@@ -8208,7 +8236,8 @@ impl ApplicationHandler for WgpuApp {
         // one-shot at window creation, not a per-frame cost, so blocking the
         // resumed-event handler here is cheaper than threading an async runtime
         // through the winit `ApplicationHandler` (ADR 0004).
-        match pollster::block_on(Renderer::new(
+        match pollster::block_on(Renderer::new_in(
+            &self.application_renderer,
             window.clone(),
             self.wants_transparent_surface(),
         )) {
@@ -8289,6 +8318,9 @@ impl ApplicationHandler for WgpuApp {
             .state
             .as_ref()
             .is_some_and(|state| state.window.id() == window_id);
+        if window_matches {
+            self.bind_interaction();
+        }
         if !window_matches
             || self.route_toast(&event)
             || self.route_resizable(&event)
@@ -8421,7 +8453,7 @@ impl ApplicationHandler for WgpuApp {
                 // every other cursor motion. Independent of the M2 bridge
                 // above: this must redraw on every platform, not just
                 // macOS during an active resize.
-                let previous = self.hovered_node;
+                let previous = self.interaction.hovered_node;
                 let hovered = self.update_hovered_node();
                 if self.update_navigation_hover()
                     | hovered
@@ -8722,6 +8754,7 @@ impl ApplicationHandler for WgpuApp {
                     .as_ref()
                     .map(|c| c.borrow().tree().is_dirty())
                     .unwrap_or(false)
+                    || self.tree_repaint
                     || self.caret_blink_redraw_pending
                     // #457: the focus-ring fade is a continuous function of
                     // elapsed time, not an edge-triggered flag — rebuild
@@ -8814,6 +8847,7 @@ impl ApplicationHandler for WgpuApp {
 impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn set_surface_suspended(&mut self, suspended: bool) {
+        self.bind_interaction();
         if self.surface_suspended == suspended {
             return;
         }
@@ -8821,7 +8855,11 @@ impl WgpuApp {
         if suspended {
             self.toasts.suspend();
             self.reset_resizable_input();
-            if self.menubars.lose_window_focus(self.focused_node) | self.dismiss_context_popup() {
+            if self
+                .menubars
+                .lose_window_focus(self.interaction.focused_node)
+                | self.dismiss_context_popup()
+            {
                 self.rebuild_scene_from_tree();
             }
         } else {
@@ -8854,6 +8892,7 @@ impl WgpuApp {
     /// due now and the next deadline still to arm.
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub(crate) fn owner_tick(&mut self) -> (bool, Option<std::time::Instant>) {
+        self.bind_interaction();
         let now = std::time::Instant::now();
         let (hover_changed, hover_deadline) = self.update_hover_cards(now);
         let mut due = hover_changed || std::mem::take(&mut self.redraw_requested);
@@ -8912,6 +8951,7 @@ impl WgpuApp {
     /// sets `caret_blink_redraw_pending`, even when other timers fire.
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
+        self.bind_interaction();
         if self.surface_suspended || self.surface_zero_sized {
             return None;
         }
@@ -10780,12 +10820,12 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn field_controls_keep_keyboard_behavior_and_native_relationships() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_a11y::native::{HostActions, NativeProjection};
         use mikui_core::components::{
             Field, FieldGroup, FieldSet, Mikui, RadioGroup, Select, Textarea,
         };
         use mikui_runtime::AccessRole;
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         for width in [180, 640] {
             let group = FieldGroup::new()
@@ -11074,10 +11114,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn chart_pointer_keyboard_and_signed_geometry_share_the_retained_plot() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use crate::types::{Color, Point, Primitive};
         use mikui_core::components::{Chart, Mikui as CoreMikui};
         use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let data = ChartData::new(
             ["A", "B", "C"],
@@ -11223,8 +11263,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn native_select_popup_windows_long_lists_without_moving_siblings() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         let record = seen.clone();
@@ -11271,8 +11311,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn clicking_a_trigger_exposed_under_a_rounded_list_closes_without_selecting() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let seen = Rc::new(RefCell::new(Vec::new()));
         let record = seen.clone();
@@ -11318,8 +11358,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn native_select_requires_matching_enabled_pointer_targets() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         let record = Rc::clone(&seen);

@@ -62,7 +62,7 @@ impl WgpuApp {
     pub(super) fn popover_outside(&self, cursor: Point) -> bool {
         self.popovers.top().is_some()
             && !self.has_open_alert_dialog()
-            && !self.menubars.is_open(self.focused_node)
+            && !self.menubars.is_open(self.interaction.focused_node)
             && self.popovers.outside(
                 geo::Point::new(cursor.x, cursor.y),
                 hit_entry(&self.hit_tests, cursor).map(|hit| hit.node),
@@ -84,9 +84,9 @@ impl WgpuApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::{KeyCode, PhysicalKey};
     use crate::{Size, WgpuRendererRegistry};
     use mikui_core::components::{Button, Checkbox, Mikui, Popover, TextField};
-    use winit::keyboard::{KeyCode, PhysicalKey};
 
     fn activate(app: &mut WgpuApp, code: KeyCode) {
         for pressed in [true, false] {
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn disabling_a_trigger_retires_focus_and_ime_without_unmounting_the_field() {
-        use winit::event::Ime;
+        use crate::platform::Ime;
 
         let core =
             Mikui::new().child(Popover::new("Show", "Settings").child(TextField::new("abc")));

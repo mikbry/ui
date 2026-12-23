@@ -1,9 +1,22 @@
 //! Shared comparison geometry. The same row descriptor drives all three panes.
-use mikui_core::components::{Component, View};
+use mikui_core::components::{Component, Separator, View};
 
 pub(super) struct Rows {
     remaining: std::vec::IntoIter<serde_json::Value>,
     column: View,
+    first: bool,
+}
+
+/// The space above an example. Every row but the first starts with a line,
+/// drawn here so that an open overlay covers it. The canvas gives a separator
+/// only a numeric width, so it is wider than any pane and clipped.
+pub(super) fn row_top(first: bool) -> View {
+    let top = View::new().class("overflow-hidden w-full shrink-0 h-6");
+    if first {
+        top
+    } else {
+        top.child(Separator::new().class("w-360"))
+    }
 }
 
 impl Rows {
@@ -13,6 +26,7 @@ impl Rows {
         Self {
             remaining: rows.into_iter(),
             column: View::new().class("flex flex-col w-full"),
+            first: true,
         }
     }
 
@@ -43,11 +57,12 @@ impl Rows {
         };
         let container = View::new()
             .class(format!(
-                "sample-row sample-id-{id} flex flex-col w-full shrink-0 px-2 h-{}",
+                "sample-row sample-id-{id} flex flex-col w-full shrink-0 h-{}",
                 height / 4
             ))
-            .child(View::new().class("shrink-0 h-6"))
-            .child(body);
+            .child(row_top(self.first))
+            .child(View::new().class("flex flex-col w-full px-2").child(body));
+        self.first = false;
         self.column = self.column.child(container);
         self
     }

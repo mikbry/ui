@@ -388,10 +388,17 @@ impl OverlayStack {
                 .invalidated_triggers
                 .iter()
                 .any(|&(node, trigger)| node == entry.node && entry.trigger == Some(trigger));
+            let gained: Vec<NodeId> = entry
+                .owned
+                .iter()
+                .filter(|node| !existing.owned.contains(node))
+                .copied()
+                .collect();
             *existing = entry;
             if stale {
                 existing.trigger = None;
             }
+            self.restore_triggers(&gained);
             if !dropped.is_empty() {
                 for other in &mut self.entries {
                     if let Some(trigger) = other.trigger.filter(|trigger| dropped.contains(trigger))
@@ -414,6 +421,24 @@ impl OverlayStack {
             self.top_revision += 1;
             Vec::new()
         }
+    }
+
+    /// Lifts the invalidation of every trigger in `gained`, the controls a
+    /// refresh of a still-open entry owns again. A control that was only
+    /// ineligible for a while (disabled, say) is not a vanished one: node
+    /// identity is generational, so the same `NodeId` is the same control.
+    /// An entry that got another trigger in between keeps that one.
+    fn restore_triggers(&mut self, gained: &[NodeId]) {
+        let entries = &mut self.entries;
+        self.invalidated_triggers.retain(|&(node, trigger)| {
+            if !gained.contains(&trigger) {
+                return true;
+            }
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.node == node) {
+                entry.trigger.get_or_insert(trigger);
+            }
+            false
+        });
     }
 
     /// Close whichever overlay is topmost (by any means — a button, a
@@ -968,6 +993,9 @@ impl OverlayBinding {
             };
         }
 
+        // A menu the host closed on its own can still have its entry here:
+        // the entry is dropped below, but nothing is confirmed.
+        let was_open = menu.is_open();
         let selected_before = menu.selected_index();
         // `as_str_in`, not `as_str`: a typed non-ASCII character (`'é'`,
         // say) must still reach the menu's own query — `as_str` can only
@@ -989,7 +1017,7 @@ impl OverlayBinding {
         // `top_node() == Some(self.node)` above guarantees this pop is
         // ours.
         let popped = stack.pop();
-        let confirmed = if key.is_activation() {
+        let confirmed = if was_open && key.is_activation() {
             selected_before
         } else {
             None
@@ -1453,6 +1481,53 @@ mod tests {
         );
     }
 
+    /// A parent (node 1) owning control 20, and a child (node 2) opened from it.
+    fn parent_with_child_opened_from_its_control() -> (OverlayStack, OverlayEntry, OverlayEntry) {
+        let parent = popover_entry(node(1), rect(0.0, 0.0, 80.0, 40.0), vec![node(20)]);
+        let child = OverlayEntry {
+            trigger: Some(node(20)),
+            ..popover_entry(node(2), rect(0.0, 0.0, 80.0, 40.0), vec![])
+        };
+        let mut stack = OverlayStack::new();
+        stack.push(parent.clone());
+        stack.push(child.clone());
+        (stack, parent, child)
+    }
+
+    #[test]
+    fn a_trigger_its_parent_owns_again_is_restored_whatever_the_refresh_order() {
+        for child_refreshes in [false, true] {
+            let (mut stack, parent, child) = parent_with_child_opened_from_its_control();
+            stack.push(OverlayEntry {
+                owned: vec![],
+                ..parent.clone()
+            });
+            if child_refreshes {
+                stack.push(child);
+            }
+            assert_eq!(stack.top().unwrap().trigger, None, "not owned for now");
+
+            stack.push(parent);
+            assert_eq!(stack.top().unwrap().trigger, Some(node(20)));
+            assert!(stack.invalidated_triggers.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_trigger_its_parent_owns_again_does_not_replace_a_newer_one() {
+        let (mut stack, parent, child) = parent_with_child_opened_from_its_control();
+        stack.push(OverlayEntry {
+            owned: vec![],
+            ..parent.clone()
+        });
+        stack.push(OverlayEntry {
+            trigger: Some(node(30)),
+            ..child
+        });
+        stack.push(parent);
+        assert_eq!(stack.top().unwrap().trigger, Some(node(30)));
+    }
+
     #[test]
     fn an_invalidation_record_does_not_outlive_its_own_entrys_removal_or_pop() {
         // Review (#271, this round): a node whose trigger was
@@ -1622,6 +1697,20 @@ mod tests {
             !after.consumed,
             "nothing is open — a stale duplicate must not still claim this key"
         );
+    }
+
+    #[test]
+    fn an_activation_key_on_a_menu_the_host_already_closed_confirms_nothing() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        menu.close();
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Enter);
+        assert_eq!(outcome.confirmed, None);
+        assert_eq!(outcome.refocus, Some(node(5)));
+        assert!(stack.is_empty(), "the stale entry is dropped");
     }
 
     #[test]

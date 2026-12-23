@@ -314,8 +314,13 @@ impl WebSheet {
             if !pointer.is_primary() || pointer.button() != 0 || !p.model.is_open() {
                 return Ok(());
             }
-            // The browser retargets backdrop input to the dialog. Geometry
-            // distinguishes its backdrop from inert interior chrome.
+            // The browser retargets backdrop input to the dialog. A press on a
+            // descendant is inside the Sheet wherever it is painted: a fixed
+            // popup can lie outside the panel rectangle (#1244).
+            if event.target().as_ref() != Some(p.dialog.as_ref()) {
+                return Ok(());
+            }
+            // Geometry distinguishes the backdrop from inert interior chrome.
             p.layout()?;
             if p.stack.outside_press_dismisses(
                 Point::new(pointer.client_x() as f32, pointer.client_y() as f32),

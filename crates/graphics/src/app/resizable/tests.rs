@@ -517,3 +517,47 @@ fn divider_is_the_raw_token_on_srgb_direct_and_solved_on_linear() {
     assert!(solved.a < token.a, "Linear solves the 10% border down");
     assert_eq!(walk(BlendSpace::Linear), [solved, solved]);
 }
+
+/// #1236: a replaced tree takes its dividers with it, not what the mouse and
+/// the keyboard are doing. The next press needs no mouse move first.
+#[cfg(winit_shell)]
+#[test]
+fn a_replaced_tree_keeps_the_mouse_and_the_modifiers() {
+    let (mut app, _, split) = scroll_fixture("h-16");
+    let start = divider(&app, split).center();
+    let device_id = DeviceId::dummy();
+    let scale = app.cursor_scale_factor();
+    let position = PhysicalPosition::new(f64::from(start.x) * scale, f64::from(start.y) * scale);
+    let mouse = |state| WindowEvent::MouseInput {
+        device_id,
+        button: MouseButton::Left,
+        state,
+    };
+    app.route_resizable(&WindowEvent::CursorMoved {
+        device_id,
+        position,
+    });
+    app.pointer.update_cursor(position);
+    assert!(app.route_resizable(&mouse(ElementState::Pressed)));
+    app.resizable_input.modifiers = ModifiersState::ALT;
+    app.menubars.escape_held = true;
+
+    let mut next = Mikui::new();
+    let tree = next.tree_mut();
+    let scroll = tree.push_scroll_area(tree.root(), "h-16").unwrap();
+    *app.core().unwrap().borrow_mut() = next;
+    let split = mount(&mut app, scroll, ResizableOrientation::Vertical, false);
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .set_class(split, "h-32 shrink-0")
+        .unwrap();
+    assert!(app.update_frame());
+
+    assert!(app.resizable_input.press.is_none());
+    assert_eq!(app.resizable_input.modifiers, ModifiersState::ALT);
+    assert!(app.menubars.escape_held);
+    assert_eq!(divider(&app, split).center(), start);
+    assert!(app.route_resizable(&mouse(ElementState::Pressed)));
+}

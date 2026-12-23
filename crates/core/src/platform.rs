@@ -1,4 +1,15 @@
-//! Platform services the embedding host provides to mikui.
+//! Platform services, and the platform an application runs on.
+//!
+//! [`Platform`] is the contract of ADR 0022: windows, the event loop, the
+//! cross-thread wake ([`WakeHandle`]), clipboard, IME, cursor, timers, menus
+//! and share. [`TestPlatform`] implements it without a window system, and
+//! [`cut_focused_selection`] is the Cut rule on top of it.
+//!
+//! # `PlatformHost`
+//!
+//! [`PlatformHost`] is a compatibility contract. [`Platform`] replaces it.
+//! Today's hosts use it until each is ported, and it is removed when the last
+//! host is ported.
 //!
 //! The OS clipboard and the native share sheet are host/platform
 //! capabilities — `mikui-core` cannot reach them directly today, and once a
@@ -31,6 +42,19 @@
 //! the call happens inside application-authored code when the action fires.
 
 use crate::error::MikuiError;
+
+mod clipboard;
+mod contract;
+pub mod test_platform;
+mod wake;
+
+pub use clipboard::{cut_focused_selection, CutOutcome};
+pub use contract::{
+    ApplicationState, CursorKind, Menu, MenuItem, MenuItemId, Platform, PlatformError,
+    PlatformEvent, TimerToken, WindowId, WindowOptions,
+};
+pub use test_platform::{ClipboardCompletion, TestPlatform, TestWindow};
+pub use wake::{WakeClosed, WakeHandle, WakeReceiver, WakeSender, WakeSource};
 
 /// A native-share request. Every field is optional; a [`PlatformHost`]
 /// implementation decides how to honor whichever subset is populated (for
@@ -67,6 +91,9 @@ impl ShareRequest {
 }
 
 /// Platform services an mikui host implements on behalf of the UI.
+///
+/// A compatibility contract: [`Platform`] replaces it. Today's hosts use it
+/// until each is ported, and it is removed when the last host is ported.
 ///
 /// `mikui-core` deliberately ships no implementation of this trait beyond
 /// [`NoopPlatformHost`] — per the crate's own contract-crate rule (no

@@ -335,6 +335,12 @@
       // any clock behavior — see parity-targets.mjs's
       // `disableTransitionsForCapture` doc for why.
       if (computedMode) parityTargets.disableTransitionsForCapture(focusTarget);
+      // #1214: matrix captures are taken with no transition left to finish.
+      if (params.get('matrix') === '1') {
+        const matrix = await import('./parity-targets.mjs');
+        matrix.disableTransitionsForCapture(focusTarget);
+        matrix.hideCaretForCapture();
+      }
       // #276: the Input Group ring is painted on the group, not the editor.
       const ringElement = (el) => (focusMode === 'input-group' ? el.closest('[data-slot="input-group"]') : el);
       const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(ringElement(focusTarget)) : null;

@@ -56,6 +56,7 @@ async function exercise(evaluate, send, direct) {
     region.focus();
     return {
       labels: controls.map(control => control.getAttribute('aria-label')),
+      sizes: controls.map(control => control.dataset.size),
       heights: controls.map(control => control.getBoundingClientRect().height),
       groups: [...fruit.querySelectorAll('optgroup')].map(group => group.label),
       disabled: [...fruit.options].filter(option => option.disabled).map(option => option.text),
@@ -64,7 +65,9 @@ async function exercise(evaluate, send, direct) {
     };
   })()`);
   assert.deepEqual(setup, {
-    labels: ['Fruit', 'Delivery', 'Region'], heights: [36, 32, 36],
+    labels: ['Fruit', 'Delivery', 'Region'],
+    // The pinned Native Select uses h-8 by default and h-7 for small.
+    sizes: ['default', 'sm', 'default'], heights: [32, 28, 32],
     groups: ['Orchard', 'Citrus'], disabled: ['Choose a fruit', 'Pear'],
     required: true, focused: true, data: [['delivery', 'express']],
   });
