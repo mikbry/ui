@@ -1,5 +1,6 @@
-//! Tests for a reported tree Tooltip defect on the Web renderer; each is
-//! either a regression test or marked confirmed.
+//! When a tree Tooltip opens on the Web renderer: by itself when it is
+//! attached to a button with `Tooltip::trigger`; otherwise only when its host
+//! sets `visible` or attaches a `TooltipBinding`.
 #![cfg(target_arch = "wasm32")]
 
 use mikui_core::components::{Button, Mikui, Tooltip};
@@ -113,31 +114,18 @@ async fn sleep(ms: i32) {
     JsFuture::from(promise).await.unwrap();
 }
 
-#[ignore = "confirmed, fixed by a later change"]
+// A tooltip that only follows a button in the tree is not tied to it: its host
+// owns the anchor, and may show it with `visible` or its own binding.
 #[wasm_bindgen_test(async)]
-async fn tree_tooltip_opens_on_anchor_hover() {
+async fn unattached_tree_tooltip_stays_closed_on_hover_and_focus() {
     let row = Row::new(false);
     assert!(!row.shown());
     row.event("pointerenter");
-    sleep(1000).await;
-    assert!(
-        row.shown(),
-        "tooltip bubble never opened after anchor hover"
-    );
-}
-
-#[ignore = "confirmed, fixed by a later change"]
-#[wasm_bindgen_test(async)]
-async fn tree_tooltip_opens_on_anchor_focus() {
-    let row = Row::new(false);
-    assert!(!row.shown());
     row.anchor.focus().unwrap();
     row.event("focus");
     sleep(300).await;
-    assert!(
-        row.shown(),
-        "tooltip bubble never opened after anchor focus"
-    );
+    assert!(!row.shown(), "a tooltip with no trigger opened by itself");
+    assert_eq!(row.anchor.get_attribute("aria-describedby"), None);
 }
 
 // `Mikui::mount` goes through the same `render_tree` call as above and adds
@@ -175,4 +163,102 @@ fn visible_tree_tooltip_renders_shown() {
         false,
     );
     assert!(!hidden.shown(), "visible(false) must render hidden");
+}
+
+/// A tooltip attached to its button with `Tooltip::trigger`, rendered with no
+/// binding made by the test.
+struct Attached {
+    root: Element,
+    button: HtmlElement,
+    bubble: HtmlElement,
+    _tree: Rc<RefCell<AppTree>>,
+}
+
+impl Attached {
+    fn new(button: Button) -> Self {
+        let doc = web_sys::window().unwrap().document().unwrap();
+        let tooltip = Tooltip::new("Save the file").trigger(button);
+        let (tree, _) = Mikui::new().child(tooltip).into_parts();
+        let tree = Rc::new(RefCell::new(tree));
+        let root = render_tree(
+            &tree.borrow(),
+            &doc,
+            &WebRendererRegistry::with_defaults(),
+            "",
+            &tree,
+        )
+        .unwrap();
+        doc.body().unwrap().append_child(&root).unwrap();
+        let find = |selector: &str| {
+            root.query_selector(selector)
+                .unwrap()
+                .expect(selector)
+                .dyn_into::<HtmlElement>()
+                .unwrap()
+        };
+        let (button, bubble) = (find("button"), find("[role=tooltip]"));
+        Self {
+            root,
+            button,
+            bubble,
+            _tree: tree,
+        }
+    }
+
+    fn event(&self, name: &str) {
+        self.button
+            .dispatch_event(&Event::new(name).unwrap())
+            .unwrap();
+    }
+
+    /// Whether the bubble takes up room on the page, whatever hides it.
+    fn shown(&self) -> bool {
+        self.bubble.offset_width() > 0 && self.bubble.offset_height() > 0
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        self.root.remove();
+    }
+}
+
+#[wasm_bindgen_test(async)]
+async fn attached_tree_tooltip_opens_on_hover() {
+    let row = Attached::new(Button::new("Save"));
+    assert!(!row.shown());
+    row.event("pointerenter");
+    sleep(300).await;
+    assert!(row.shown(), "tooltip never opened after hover");
+    assert_eq!(row.bubble.text_content().unwrap(), "Save the file");
+    row.event("pointerleave");
+    sleep(100).await;
+    assert!(!row.shown(), "tooltip stayed open after pointer leave");
+}
+
+#[wasm_bindgen_test(async)]
+async fn attached_tree_tooltip_opens_on_focus() {
+    let row = Attached::new(Button::new("Save"));
+    assert!(!row.shown());
+    row.button.focus().unwrap();
+    let doc = web_sys::window().unwrap().document().unwrap();
+    assert!(doc.active_element().as_ref() == Some(row.button.as_ref()));
+    // A page without window focus moves the active element but sends no event.
+    row.event("focus");
+    assert!(row.shown(), "tooltip never opened after focus");
+    assert_eq!(
+        row.button.get_attribute("aria-describedby").as_deref(),
+        Some(row.bubble.id().as_str())
+    );
+    row.event("blur");
+    assert!(!row.shown(), "tooltip stayed open after blur");
+}
+
+#[wasm_bindgen_test(async)]
+async fn attached_tree_tooltip_stays_closed_on_a_disabled_button() {
+    let row = Attached::new(Button::new("Save").disabled(true));
+    row.event("pointerenter");
+    row.event("focus");
+    sleep(300).await;
+    assert!(!row.shown(), "tooltip opened on a disabled button");
 }
