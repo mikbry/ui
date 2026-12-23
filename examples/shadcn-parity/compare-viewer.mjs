@@ -64,6 +64,9 @@ const SETTLE = still => `(async () => {
     } catch {}
   }
   await frames();
+  // Without this a software adapter collects frames faster than it draws them,
+  // and the next read of the canvas waits for all of them.
+  await Promise.race([window.messagePaintDone?.(), new Promise(done => setTimeout(done, 15000))]);
 })()`;
 
 function domRows(ids) {
