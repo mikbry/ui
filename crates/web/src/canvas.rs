@@ -1394,6 +1394,8 @@ impl CanvasApp {
         let mut combo_paint = combobox::Paint {
             scene: &mut scene,
             theme: &self.theme,
+            cursor: self.pointer.cursor_logical(self.device_pixel_ratio),
+            blend: blend_space,
             system: self.text_system.as_ref(),
             font: self.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
             caret: combo_caret,

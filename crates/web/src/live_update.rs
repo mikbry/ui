@@ -2113,6 +2113,8 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<Shimmer>(source, id, target, new_id);
     copy::<HoverForeground>(source, id, target, new_id);
     copy::<HoverFill>(source, id, target, new_id);
+    copy::<mikui_style::element::HoverRing>(source, id, target, new_id);
+    copy::<mikui_style::element::ActionHover>(source, id, target, new_id);
     copy::<HoverUnderline>(source, id, target, new_id);
     copy::<ExpandedFill>(source, id, target, new_id);
     copy::<mikui_style::element::SectionInset>(source, id, target, new_id);
@@ -2387,8 +2389,9 @@ mod insertion_presentation_tests {
         TextVariant,
     };
     use mikui_style::element::{
-        DashedBorder, ExpandedFill, FallbackWidth, HoverFill, HoverUnderline, IntrinsicWidth,
-        Outline, Paint, PreformattedText, TextRow, TextRun, Underline,
+        ActionHover, DashedBorder, ExpandedFill, FallbackWidth, HoverFill, HoverRing,
+        HoverUnderline, IntrinsicWidth, Outline, Paint, PreformattedText, TextRow, TextRun,
+        Underline,
     };
     use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -2418,6 +2421,18 @@ mod insertion_presentation_tests {
             },
         );
         source.set_presentation(view, HoverFill(Paint::Muted));
+        let ring = HoverRing(Outline {
+            color: Paint::Primary,
+            width: 3.,
+        });
+        let actions = ActionHover {
+            foreground: Paint::MutedForeground,
+            hover_foreground: Paint::Foreground,
+            hover_fill: Paint::Muted,
+            rest_opacity: 0.5,
+        };
+        source.set_presentation(view, ring);
+        source.set_presentation(view, actions);
         source.set_presentation(view, HoverUnderline(Underline::offset(4.)));
         source.set_presentation(view, ExpandedFill(Paint::Primary));
         source.set_presentation(
@@ -2478,6 +2493,8 @@ mod insertion_presentation_tests {
             Some(&ExpandedFill(Paint::Primary))
         );
         assert!(target.presentation::<DashedBorder>(inserted).is_some());
+        assert_eq!(target.presentation::<HoverRing>(inserted), Some(&ring));
+        assert_eq!(target.presentation::<ActionHover>(inserted), Some(&actions));
         // The copy checks run under Node too. Compare actual elements in Chrome.
         if web_sys::window().is_none() {
             return;
@@ -2491,6 +2508,8 @@ mod insertion_presentation_tests {
             crate::render::render_ordinary_child(&target.borrow(), inserted, &document, &target)
                 .unwrap();
         assert_eq!(copy.get_attribute("style"), baseline.get_attribute("style"));
+        assert!(copy.has_attribute("data-mikui-hover-ring"));
+        assert!(copy.has_attribute("data-mikui-hover-fill"));
         let style = copy.unchecked_ref::<web_sys::HtmlElement>().style();
         assert_eq!(
             style.get_property_value("flex-direction").unwrap(),

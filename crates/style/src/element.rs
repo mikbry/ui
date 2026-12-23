@@ -126,9 +126,27 @@ impl Shimmer {
     pub const SPREAD_CH: f32 = 3.;
 }
 
-/// Alternate surface fill when the pointer is over the element.
+/// Alternate surface fill when the pointer is over the element or inside it,
+/// as CSS `:hover` matches. A disabled element shows none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoverFill(pub Paint);
+
+/// A ring around the element while the pointer is over it: CSS
+/// `box-shadow: 0 0 0 width color`. It does not change the layout bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverRing(pub Outline);
+
+/// The appearance of an element's built-in action buttons, for a control that
+/// a renderer draws as one unit: the glyph colour at rest and under the
+/// pointer, the fill under the pointer, and the opacity at rest (1 under the
+/// pointer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActionHover {
+    pub foreground: Paint,
+    pub hover_foreground: Paint,
+    pub hover_fill: Paint,
+    pub rest_opacity: f32,
+}
 
 /// Alternate fill for the trigger of an expanded surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -371,6 +389,13 @@ pub enum SectionInset {
     Inline,
     All,
 }
+
+/// The fill of a ghost button under the pointer:
+/// `hover:bg-muted dark:hover:bg-muted/50`.
+pub const GHOST_HOVER_FILL: Paint = Paint::Themed {
+    light: crate::recipe::Color::Token(crate::recipe::Token::Muted),
+    dark: crate::recipe::Color::Tint(crate::recipe::Token::Muted, 0.5),
+};
 
 #[cfg(test)]
 mod underline_tests {

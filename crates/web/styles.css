@@ -1822,7 +1822,7 @@
       color: var(--muted-foreground, oklch(0.556 0 0));
       @media (prefers-reduced-motion: no-preference) { animation: mikui-attachment 1.6s ease-in-out infinite alternate; }
     }
-    &:has(> :is(button:enabled, a[href])):hover { background: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent); }
+    &[data-mikui-hover-fill]:hover { background: var(--mikui-hover-fill); }
     &:focus-within { box-shadow: 0 0 0 1px var(--ring, oklch(0.708 0 0)); }
     & [data-slot="attachment-media"] {
       display: grid;
@@ -2092,13 +2092,6 @@
   background: transparent;
   color: inherit;
   border: 0;
-}
-.input-group > div > button.btn-ghost:enabled:hover {
-  background: var(--accent, oklch(0.97 0 0));
-  color: var(--accent-foreground, oklch(0.205 0 0));
-}
-.dark .input-group > div > button.btn-ghost:enabled:hover {
-  background: color-mix(in oklab, var(--accent) 50%, transparent);
 }
 .input-group > div > button.btn:focus-visible {
   outline: 2px solid transparent;
@@ -2591,10 +2584,6 @@
       border-radius: 0;
       padding: 0;
     }
-    &[data-variant="tinted"] > .bubble-content-button:hover {
-      background: oklch(from var(--primary) .88 calc(c * .5) h);
-      .dark & { background: oklch(from var(--primary) .35 calc(c * .5) h); }
-    }
     &:has([data-side="top"], [data-side="bottom"]) { margin-block: 0; }
     & > .bubble-reaction-content[data-slot="bubble-reactions"] {
       padding: 0;
@@ -2994,4 +2983,22 @@
       }
     }
   }
+}
+
+/* Shared hover presentations whose values the element carries as variables.
+   They stand outside the layers: they replace a component's own colours. */
+[data-mikui-tone]:not(:disabled, [aria-pressed="true"]) { color: var(--mikui-tone); }
+[data-mikui-tone]:not(:disabled, [aria-disabled="true"]):hover { color: var(--mikui-tone-hover); }
+[data-mikui-tone-fill]:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--mikui-tone-fill); }
+[data-mikui-tone-fill="none"] { background-color: transparent; }
+[data-mikui-hover-ring] { --mikui-active-ring: 0 0 #0000; }
+[data-mikui-hover-ring]:not([aria-disabled="true"]):hover { --mikui-active-ring: var(--mikui-hover-ring); }
+[data-mikui-action-hover] :is(.combobox-field, .combobox-chip) button:enabled {
+  color: var(--mikui-action);
+  opacity: var(--mikui-action-opacity);
+}
+[data-mikui-action-hover] :is(.combobox-field, .combobox-chip) button:enabled:hover {
+  color: var(--mikui-action-hover);
+  background-color: var(--mikui-action-fill);
+  opacity: 1;
 }

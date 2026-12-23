@@ -65,6 +65,18 @@ pub fn sized(size: Option<&str>, adorned: bool) -> Option<ButtonMetrics> {
 /// is set: the reference's `underline-offset-4`.
 pub const LINK_UNDERLINE: crate::element::Underline = crate::element::Underline::offset(4.);
 
+/// A link inside a description:
+/// `underline underline-offset-4 hover:text-primary`.
+pub const DESCRIPTION_LINK: (
+    crate::element::Underline,
+    crate::element::Foreground,
+    crate::element::HoverForeground,
+) = (
+    LINK_UNDERLINE,
+    crate::element::Foreground(crate::element::Paint::MutedForeground),
+    crate::element::HoverForeground(crate::element::Paint::Primary),
+);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonPaint {
     pub fill: Color,

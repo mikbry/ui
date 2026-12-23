@@ -1449,6 +1449,14 @@ pub mod builtins {
                     blend_space: ctx.blend_space,
                 },
             );
+            let [mut fill, mut stroke_color, mut label_color] = [fill, stroke_color, label_color];
+            if !disabled {
+                crate::walker::shared_colors(
+                    ctx,
+                    node.id,
+                    [&mut fill, &mut stroke_color, &mut label_color],
+                );
+            }
             let corner_radii = CornerRadii::all(style.corner_radius);
             if !preview {
                 ctx.scene.quad(Quad {

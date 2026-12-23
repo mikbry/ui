@@ -165,6 +165,8 @@ mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
 #[cfg(test)]
+mod hover_presentation_tests;
+#[cfg(test)]
 mod hover_underline_tests;
 pub(crate) mod preformatted;
 mod shimmer;
@@ -4972,15 +4974,25 @@ fn render_view(
         );
     #[cfg(not(target_arch = "wasm32"))]
     project_view_input_hit(tree, node.id, rect, radii, ctx.hits);
+    // What the view's contents are painted on, when it paints a surface.
+    let mut surface_backdrop = None;
     if let Some(surface) = surface {
-        if let Some(outline) = tree
-            .presentation::<mikui_style::element::Outline>(node.id)
+        let ring = tree
+            .presentation::<mikui_style::element::HoverRing>(node.id)
+            .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id))
+            .map(|ring| &ring.0);
+        if let Some(outline) = ring
+            .or_else(|| tree.presentation::<mikui_style::element::Outline>(node.id))
             .filter(|o| o.width > 0.0)
         {
             let outer = |r: f32| r + outline.width;
             ctx.scene.quad(Quad {
                 rect: rect.expand(outline.width),
-                fill: preformatted::color(outline.color, ctx.theme),
+                fill: crate::theme::css_neutral_fill(
+                    preformatted::color(outline.color, ctx.theme),
+                    ctx.current_background,
+                    ctx.blend_space,
+                ),
                 corner_radii: CornerRadii {
                     top_left: outer(radii.top_left),
                     bottom_left: outer(radii.bottom_left),
@@ -4992,7 +5004,7 @@ fn render_view(
         }
         let hover = tree
             .presentation::<mikui_style::element::HoverFill>(node.id)
-            .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id));
+            .filter(|_| crate::components::hover::within(tree, ctx.hovered_node, node.id));
         let expanded = tree
             .presentation::<mikui_style::element::ExpandedFill>(node.id)
             .filter(|_| mikui_core::components::overlay::expanded(tree, node.id));
@@ -5001,6 +5013,7 @@ fn render_view(
             .or_else(|| hover.map(|fill| fill.0))
             .unwrap_or(surface.fill);
         let fill = preformatted::color(paint, ctx.theme);
+        surface_backdrop = Some(crate::theme::srgb_over(fill, ctx.current_background));
         ctx.scene.quad(Quad {
             rect,
             fill: crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space),
@@ -5099,11 +5112,13 @@ fn render_view(
     let saved_foreground = ctx.current_foreground;
     ctx.current_foreground = if let Some(color) = tree
         .presentation::<mikui_style::element::HoverForeground>(node.id)
-        .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id))
+        .filter(|_| crate::components::hover::within(tree, ctx.hovered_node, node.id))
     {
         preformatted::color(color.0, ctx.theme)
     } else if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(node.id) {
-        preformatted::color(color.0, ctx.theme)
+        // A translucent one is composited as CSS does.
+        let ground = surface_backdrop.unwrap_or(ctx.current_background);
+        crate::theme::srgb_over(preformatted::color(color.0, ctx.theme), ground)
     } else if destructive_media {
         ctx.theme.tokens.destructive
     } else if let Some((_, foreground)) = bubble {
@@ -5119,7 +5134,14 @@ fn render_view(
     // see straight through to whatever's already inherited.
     let saved_background = ctx.current_background;
     ctx.current_background = bubble.map_or_else(
-        || view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space),
+        || {
+            view_ambient_background(
+                style,
+                ctx.theme,
+                surface_backdrop.unwrap_or(ctx.current_background),
+                ctx.blend_space,
+            )
+        },
         |(fill, _)| fill,
     );
 
@@ -6994,6 +7016,62 @@ impl SizedButton {
     }
 }
 
+/// Apply an enabled control's shared colour presentations to its `[fill,
+/// stroke, label]`, reporting which of them were replaced.
+pub(crate) fn shared_colors(
+    ctx: &crate::bridge::WgpuRenderCtx<'_>,
+    id: NodeId,
+    [fill, stroke, label]: [&mut Color; 3],
+) -> [bool; 3] {
+    use mikui_style::element::{Foreground, HoverFill, HoverForeground};
+    let (tree, theme) = (ctx.tree, ctx.theme);
+    let composite = |color: Color, under: Color| {
+        // The linear-light approximation holds for greys; a coloured fill
+        // over an opaque ground is composited per channel.
+        let channels = [color.r, color.g, color.b];
+        let grey = channels.iter().all(|c| (c - color.r).abs() < 0.1);
+        if !grey && under.a >= 1.0 {
+            crate::theme::srgb_over(color, under)
+        } else {
+            crate::theme::css_neutral_fill(color, under, ctx.blend_space)
+        }
+    };
+    let mut replaced = [false; 3];
+    // A pressed toggle keeps its own ink at rest.
+    let pressed = tree
+        .presentation::<mikui_core::components::element_command::ButtonState>(id)
+        .is_some_and(|state| state.pressed == Some(true));
+    if let Some(color) = tree.presentation::<Foreground>(id).filter(|_| !pressed) {
+        *label = preformatted::color(color.0, theme);
+        replaced[2] = true;
+    }
+    let hover_fill = tree
+        .presentation::<HoverFill>(id)
+        .map(|paint| preformatted::color(paint.0, theme));
+    if crate::components::hover::within(tree, ctx.hovered_node, id) {
+        if let Some(color) = tree.presentation::<HoverForeground>(id) {
+            *label = preformatted::color(color.0, theme);
+            replaced[2] = true;
+        }
+        if let Some(color) = hover_fill {
+            *fill = composite(color, ctx.current_background);
+            replaced[0] = true;
+        }
+    }
+    // A transparent hover fill is a control that is never filled.
+    if hover_fill.is_some_and(|color| color.a == 0.0) {
+        (*fill, *stroke) = (Color::TRANSPARENT, Color::TRANSPARENT);
+        (replaced[0], replaced[1]) = (true, true);
+    }
+    // Translucent text, blended over its ground as CSS does.
+    if tree.presentation::<Foreground>(id).is_some() && label.a < 1.0 {
+        let under = crate::theme::srgb_over(*fill, ctx.current_background);
+        *label = crate::theme::srgb_over(*label, under);
+        replaced[2] = true;
+    }
+    replaced
+}
+
 /// Renders [`mikui_runtime::NodeKind::Button`] — resolves its colors via
 /// [`resolve_button_colors`] (#589), then paints them.
 #[allow(clippy::too_many_arguments)]
@@ -7098,6 +7176,23 @@ fn render_button(
         style.label_style.weight = FontWeight::Regular;
         style.label_style.font_size_px = 14.0;
         style.label_style.line_height_px = 18.0;
+    }
+    // Shared colour presentations replace the variant's own.
+    if !button.disabled {
+        let [filled, stroked, labelled] = shared_colors(
+            ctx,
+            node.id,
+            [&mut fill, &mut stroke_color, &mut label_color],
+        );
+        if filled {
+            base_fill = fill;
+        }
+        if stroked {
+            base_stroke = stroke_color;
+        }
+        if labelled {
+            base_label = label_color;
+        }
     }
     let inline = details.and_then(|d| d.size) == Some(mikui_runtime::ButtonSize::Inline);
     if inline {
@@ -7232,17 +7327,22 @@ fn render_button(
     // at all), but the *disabled* compositor only read back pixels inside
     // (`rect` + 1px), silently losing whatever glyph ink actually spilled
     // further than that.
-    let text_color = if inline && !button.disabled && button.variant == ButtonVariant::Link {
-        let colors = mikui_style::button::colors("link", false, true);
-        let paint = if ctx.hovered_node == Some(node.id) {
-            colors.hover
+    let toned = ctx
+        .tree
+        .presentation::<mikui_style::element::HoverForeground>(node.id)
+        .is_some();
+    let text_color =
+        if inline && !toned && !button.disabled && button.variant == ButtonVariant::Link {
+            let colors = mikui_style::button::colors("link", false, true);
+            let paint = if ctx.hovered_node == Some(node.id) {
+                colors.hover
+            } else {
+                colors.idle
+            };
+            crate::theme::recipe_color(paint.text, &theme.tokens)
         } else {
-            colors.idle
+            text_color
         };
-        crate::theme::recipe_color(paint.text, &theme.tokens)
-    } else {
-        text_color
-    };
     let label_style = TextStyle {
         color: text_color,
         align: TextAlign::Center,
@@ -7420,7 +7520,10 @@ fn render_button(
                     content: button.label.clone(),
                     style: label_style,
                 },
-                link_hovered.then_some(mikui_style::button::LINK_UNDERLINE),
+                ctx.tree
+                    .presentation::<mikui_style::element::Underline>(node.id)
+                    .copied()
+                    .or(link_hovered.then_some(mikui_style::button::LINK_UNDERLINE)),
             );
         }
         for (position, icon) in [

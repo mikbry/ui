@@ -300,6 +300,7 @@ impl Description {
                 Some(tree.push_text(row, text, TextVariant::Body, style.description)?)
             };
             let link = link.lower_to_tree(tree, row, registry)?;
+            super::button::description_link(tree, link);
             mark(tree, prefix.unwrap_or(link), FieldSlot::Description);
         } else {
             let id = tree.push_text(parent, text, TextVariant::Body, style.description)?;

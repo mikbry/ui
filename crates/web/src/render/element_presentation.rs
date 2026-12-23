@@ -99,6 +99,63 @@ pub(super) fn hover_underline(tree: &AppTree, id: NodeId, el: &Element) -> Resul
     css.set_property("--mikui-underline-thickness", &css_length(line.thickness))
 }
 
+/// The variables `styles.css` reads for a button whose colours are shared
+/// presentations.
+pub(super) fn button_tone(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
+    use mikui_style::element::{Foreground, HoverFill, HoverForeground, Underline};
+    let css = super::table_element_style(el)?;
+    if let (Some(rest), Some(hover)) = (
+        tree.presentation::<Foreground>(id),
+        tree.presentation::<HoverForeground>(id),
+    ) {
+        el.set_attribute("data-mikui-tone", "")?;
+        css.set_property("--mikui-tone", &paint(rest.0))?;
+        css.set_property("--mikui-tone-hover", &paint(hover.0))?;
+    }
+    if let Some(fill) = tree.presentation::<HoverFill>(id) {
+        // A transparent hover fill is a control that is never filled.
+        use mikui_style::recipe::Color;
+        let none = mikui_style::element::Paint::Themed {
+            light: Color::Transparent,
+            dark: Color::Transparent,
+        };
+        el.set_attribute(
+            "data-mikui-tone-fill",
+            if fill.0 == none { "none" } else { "" },
+        )?;
+        css.set_property("--mikui-tone-fill", &paint(fill.0))?;
+    }
+    if let Some(line) = tree.presentation::<Underline>(id) {
+        underline(el, *line)?;
+    }
+    Ok(())
+}
+
+/// The thumb's ring; [`surface`] composes it with the element's stroke.
+pub(super) fn hover_ring(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
+    let Some(ring) = tree.presentation::<mikui_style::element::HoverRing>(id) else {
+        return Ok(());
+    };
+    el.set_attribute("data-mikui-hover-ring", "")?;
+    super::table_element_style(el)?.set_property(
+        "--mikui-hover-ring",
+        &format!("0 0 0 {}px {}", ring.0.width, paint(ring.0.color)),
+    )
+}
+
+/// The attribute and variables for a control's built-in action buttons.
+pub(super) fn action_hover(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
+    let Some(tone) = tree.presentation::<mikui_style::element::ActionHover>(id) else {
+        return Ok(());
+    };
+    el.set_attribute("data-mikui-action-hover", "")?;
+    let css = super::table_element_style(el)?;
+    css.set_property("--mikui-action", &paint(tone.foreground))?;
+    css.set_property("--mikui-action-hover", &paint(tone.hover_foreground))?;
+    css.set_property("--mikui-action-fill", &paint(tone.hover_fill))?;
+    css.set_property("--mikui-action-opacity", &tone.rest_opacity.to_string())
+}
+
 pub(super) fn foreground(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
     if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(id) {
         let property = if tree
@@ -124,11 +181,17 @@ pub(super) fn surface(el: &Element, style: &Surface) -> Result<(), JsValue> {
     } else {
         css.set_property("background", &paint(style.fill))?;
     }
+    let ring = el
+        .has_attribute("data-mikui-hover-ring")
+        .then_some("var(--mikui-active-ring)");
     if let Some((color, width)) = style.stroke {
-        css.set_property(
-            "box-shadow",
-            &format!("inset 0 0 0 {width}px {}", paint(color)),
-        )?;
+        let mut shadow = format!("inset 0 0 0 {width}px {}", paint(color));
+        if let Some(ring) = ring {
+            shadow = format!("{shadow}, {ring}");
+        }
+        css.set_property("box-shadow", &shadow)?;
+    } else if let Some(ring) = ring {
+        css.set_property("box-shadow", ring)?;
     } else {
         css.remove_property("box-shadow")?;
     }

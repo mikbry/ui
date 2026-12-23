@@ -3707,13 +3707,7 @@ impl WgpuApp {
                         });
                 }
             }
-            use mikui_style::element::{HoverFill, HoverForeground, HoverUnderline};
-            let tree = core_ref.tree();
-            let presented = (tree.presentation::<HoverUnderline>(id).is_some()
-                || tree.presentation::<HoverFill>(id).is_some()
-                || tree.presentation::<HoverForeground>(id).is_some())
-                && !crate::walker::view_disabled(tree, id);
-            presented
+            crate::components::hover::reacts(core_ref.tree(), id)
                 || matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
                 || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger" || type_name == "chart")
                 || mikui_core::components::overlay::routed(core_ref.tree(), id)

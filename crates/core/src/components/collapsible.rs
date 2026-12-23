@@ -39,6 +39,7 @@ pub struct Collapsible {
     retired: mikui_runtime::tree::Retired,
     content: Vec<Box<dyn Component>>,
     preview: Option<(String, usize, String)>,
+    quiet_trigger: bool,
     layout: Option<Box<dyn Component>>,
     highlight_open: bool,
     on_toggle: Option<std::rc::Rc<dyn Fn()>>,
@@ -54,6 +55,7 @@ impl Collapsible {
             retired: Default::default(),
             content: Vec::new(),
             preview: None,
+            quiet_trigger: false,
             layout: None,
             highlight_open: false,
             on_toggle: None,
@@ -71,6 +73,13 @@ impl Collapsible {
     /// Give an expanded composition the theme's muted background.
     pub fn highlight_open(mut self, highlight: bool) -> Self {
         self.highlight_open = highlight;
+        self
+    }
+
+    /// A trigger that brightens its text under the pointer and has no fill,
+    /// as a trace step's.
+    pub fn quiet_trigger(mut self) -> Self {
+        self.quiet_trigger = true;
         self
     }
 
@@ -182,6 +191,13 @@ impl LowerToTree for Collapsible {
                 accordion: None,
             },
         )?;
+
+        if self.quiet_trigger {
+            let (rest, hover, fill) = mikui_style::collapsible::QUIET_TRIGGER;
+            tree.set_presentation(trigger_id, rest);
+            tree.set_presentation(trigger_id, hover);
+            tree.set_presentation(trigger_id, fill);
+        }
 
         if let Some((full, short, expanded_label)) = preview {
             let Some(NodeKind::Custom { props, .. }) = tree.get(trigger_id).map(|node| &node.kind)

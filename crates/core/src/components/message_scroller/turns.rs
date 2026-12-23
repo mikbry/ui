@@ -163,6 +163,7 @@ impl Mount<'_> {
                 .lower_to_tree(tree, footer, registry)?
         };
         part(tree, send, "message-scroller-send");
+        crate::components::input_group::action_hover(tree, send);
         let mut controls = vec![self.reset, send];
         controls.extend(toggles.iter().map(|&(id, _)| id));
         let mut outputs = controls.clone();

@@ -1,5 +1,6 @@
 //! Appearance of a labelled range and its ordinary track and thumb views.
-use crate::element::{Paint, Surface};
+use crate::element::{Outline, Paint, Surface};
+use crate::recipe::{Color, Token};
 
 pub const DISABLED_OPACITY: f32 = 0.5;
 pub const GROUP: &str = "flex flex-col gap-3 w-full max-w-80";
@@ -91,7 +92,18 @@ pub struct Rail {
     pub bar: fn(bool) -> Surface,
     pub thumb: &'static str,
     pub surface: Surface,
+    /// The thumb's ring under the pointer.
+    pub hover_ring: Option<Outline>,
 }
+
+/// `hover:ring-3 hover:ring-ring/50`.
+pub const THUMB_RING: Outline = Outline {
+    color: Paint::Themed {
+        light: Color::Tint(Token::Ring, 0.5),
+        dark: Color::Tint(Token::Ring, 0.5),
+    },
+    width: 3.,
+};
 
 pub fn inline_rail(recipe: &InlineSlider) -> Rail {
     Rail {
@@ -100,6 +112,10 @@ pub fn inline_rail(recipe: &InlineSlider) -> Rail {
         bar: inline_bar,
         thumb: INLINE_THUMB,
         surface: inline_thumb(),
+        hover_ring: Some(Outline {
+            width: 4.,
+            ..THUMB_RING
+        }),
     }
 }
 
@@ -118,5 +134,24 @@ pub fn rail() -> Rail {
             },
             ..thumb()
         },
+        hover_ring: Some(THUMB_RING),
+    }
+}
+
+#[cfg(test)]
+mod hover_tests {
+    use super::*;
+
+    #[test]
+    fn the_thumb_ring_is_three_pixels_of_half_the_ring_colour() {
+        let half = Color::Tint(Token::Ring, 0.5);
+        assert_eq!(THUMB_RING.width, 3.0);
+        assert_eq!(
+            THUMB_RING.color,
+            Paint::Themed {
+                light: half,
+                dark: half
+            }
+        );
     }
 }

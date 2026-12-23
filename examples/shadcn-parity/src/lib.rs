@@ -1781,7 +1781,7 @@ mod canvas_demo {
                         }
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
-                            "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
+                            "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],"label":props["label"],
                         })),
                         NodeKind::View(_) | NodeKind::Text(_)=>{
                             let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
