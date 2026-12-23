@@ -10,7 +10,7 @@ import { documented } from './viewer.mjs';
 
 export const THRESHOLDS = {
   wrong: 40, // luminance difference above which a pixel is wrong
-  changed: 3, // ... above which a state changed a pixel (a dark outline Button changes by 7)
+  changed: 3, // ... above which a state changed a pixel (a dark outline Button changes by 7 or 8)
   titlePx: 24, // the viewer's title space at the top of a row
   rowShare: 0.002,
   stateShare: 0.002,
@@ -328,7 +328,7 @@ function tableOf(current, baseline) {
       worst(allWorst(column.renderer)),
     ];
   })]);
-  const size = run => RENDERERS.reduce((s, renderer) => s + run.summary.missing[renderer].length, 0);
+  const size = run => RENDERERS.reduce((s, renderer) => s + run.summary.missing[renderer].filter(key => components[key.split('/')[0]]).length, 0);
   const note = base
     ? `Changes in brackets are against the committed run at ${baseline.revision?.head?.slice(0, 9) ?? 'an unknown revision'}, over the results both runs have. Left out: ${size(current)} not measured in this run, ${size(base)} not measured in that one.`
     : 'There is no committed run on this kind of adapter; no change is shown.';
