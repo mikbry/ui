@@ -335,6 +335,9 @@ pub struct WgpuApp {
     surface_occluded: bool,
     #[cfg(not(target_arch = "wasm32"))]
     surface_zero_sized: bool,
+    /// Outlives every window in `state`, so a later one reuses its caches.
+    #[cfg(not(target_arch = "wasm32"))]
+    application_renderer: crate::render::ApplicationRenderer,
     #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -992,6 +995,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             surface_zero_sized: false,
             #[cfg(not(target_arch = "wasm32"))]
+            application_renderer: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
             window_title: "mikui".to_string(),
@@ -1621,6 +1626,13 @@ impl WgpuApp {
 
     pub fn registry(&self) -> Option<&WgpuRendererRegistry> {
         self.registry.as_ref()
+    }
+
+    /// The renderer state this application's windows share.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    pub fn application_renderer(&self) -> &crate::render::ApplicationRenderer {
+        &self.application_renderer
     }
 
     /// Override the window title used on the next `resumed` event.
@@ -8224,7 +8236,8 @@ impl ApplicationHandler for WgpuApp {
         // one-shot at window creation, not a per-frame cost, so blocking the
         // resumed-event handler here is cheaper than threading an async runtime
         // through the winit `ApplicationHandler` (ADR 0004).
-        match pollster::block_on(Renderer::new(
+        match pollster::block_on(Renderer::new_in(
+            &self.application_renderer,
             window.clone(),
             self.wants_transparent_surface(),
         )) {

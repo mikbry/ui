@@ -13,6 +13,13 @@ pub(in crate::render) struct ReducedBackdropFrame {
     radius: Option<f32>,
 }
 
+/// Built on first use and shared with every clone of the backdrop pipelines.
+#[derive(Debug)]
+pub(super) struct ReducedPipelines {
+    passes: [wgpu::RenderPipeline; 3],
+    reconstruct: wgpu::RenderPipeline,
+}
+
 #[derive(Debug)]
 pub(super) struct ReducedBackdrop {
     passes: [wgpu::RenderPipeline; 3],
@@ -20,7 +27,7 @@ pub(super) struct ReducedBackdrop {
     scratch: OnceLock<([wgpu::TextureView; 2], u64)>,
 }
 
-impl ReducedBackdrop {
+impl ReducedPipelines {
     fn new(
         device: &wgpu::Device,
         blur: &BackdropBlur,
@@ -83,6 +90,22 @@ impl ReducedBackdrop {
                 "vs_composite",
                 &vertex_layout,
             ),
+        }
+    }
+}
+
+impl ReducedBackdrop {
+    fn new(
+        device: &wgpu::Device,
+        blur: &BackdropBlur,
+        clip_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let shared = blur
+            .reduced_pipelines
+            .get_or_init(|| ReducedPipelines::new(device, blur, clip_layout));
+        Self {
+            passes: shared.passes.clone(),
+            reconstruct: shared.reconstruct.clone(),
             scratch: OnceLock::new(),
         }
     }
