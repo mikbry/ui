@@ -3,7 +3,7 @@
 import { inflateSync } from 'node:zlib';
 import { decodePng } from './compare-lib.mjs';
 
-/** Decodes a non-interlaced 8-bit RGB/RGBA PNG to `{ width, height, at(x, y) -> [r, g, b] }`. */
+/** Decodes a non-interlaced 8-bit RGB/RGBA PNG to `{ width, height, channels, data, at(x, y) -> [r, g, b] }`. */
 export function decodePixels(bytes) {
   const info = decodePng(bytes);
   if (!info.ok) throw new Error(`cannot decode PNG: ${info.reason}`);
@@ -41,6 +41,8 @@ export function decodePixels(bytes) {
   return {
     width,
     height,
+    channels,
+    data,
     at(x, y) {
       if (x < 0 || y < 0 || x >= width || y >= height) return null;
       const i = y * stride + x * channels;

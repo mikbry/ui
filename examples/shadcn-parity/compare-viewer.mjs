@@ -1,0 +1,783 @@
+// #1303: compares every registered viewer example with the reference, on the DOM
+// and WebGPU panes. It reports; it never gates. Rules: viewer-diff.mjs.
+// Run ./build.sh first. Usage: README.md "Compare every viewer example".
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { inflateSync } from 'node:zlib';
+import { trackMessagePaint } from './canvas-paint.mjs';
+import { decodePixels } from './matrix-metrics.mjs';
+import {
+  compareRest, compareState, crop, encodePng, isOneColour, loadRows, notMeasured, PANE_NAMES, record, recordRefusal,
+  RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS,
+} from './viewer-diff.mjs';
+import { documented, paneUrls } from './viewer.mjs';
+
+const here = resolve(fileURLToPath(import.meta.url), '..');
+// Without these a few image pixels are rasterised differently from one repaint to
+// the next. Set before measure-input-text.mjs, which reads the variable, loads.
+process.env.CHROME_EXTRA_ARGS = `${process.env.CHROME_EXTRA_ARGS ?? ''} --disable-partial-raster --disable-gpu-rasterization --disable-checker-imaging`;
+const STATES = ['hover', 'focus', 'open'];
+const THEMES = ['light', 'dark'];
+const RECORDS = ['viewer-comparison.json', 'VIEWER-COMPARISON.md'];
+const PANES = ['reference', ...RENDERERS];
+const BUDGET = 'time budget used up';
+const TAB_CAP = 90;
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+
+/** A reason from a fixed list: error text can hold local paths. */
+class PaneError extends Error {}
+const reasonOf = error => {
+  if (error instanceof PaneError) return error.message;
+  console.warn(String(error.stack ?? error).split('\n').slice(0, 3).join('\n'));
+  return 'capture failed';
+};
+
+// ---- in the page ----
+
+const LOADED = `(async () => {
+  const limit = ms => new Promise(done => setTimeout(done, ms));
+  for (let i = 0; i < 40 && window.__timers?.size; i++) await limit(50);
+  await Promise.race([document.fonts.ready, limit(5000)]);
+  await Promise.race([Promise.all([...document.images].map(i => i.decode().catch(() => {}))), limit(5000)]);
+})()`;
+
+const SETTLE = still => `(async () => {
+  const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  if (${still}) for (const a of document.getAnimations()) {
+    try {
+      if (a.effect?.getComputedTiming().iterations !== Infinity) { a.finish(); continue; }
+      a.pause();
+      a.currentTime = 0;
+      // A compositor can keep showing another angle: write the rewound frame into the element.
+      if (!a.effect.pseudoElement) { a.commitStyles(); a.cancel(); }
+    } catch {}
+  }
+  await frames();
+})()`;
+
+function domRows(ids) {
+  return ids.map(id => {
+    const row = document.querySelector(`[data-example="${id}"], .sample-id-${id}, .button-sample-${id}`);
+    if (!row) return null;
+    const r = row.getBoundingClientRect();
+    return { id, x: r.x, y: r.y, width: r.width, height: r.height };
+  }).filter(Boolean);
+}
+
+function domControls(ids) {
+  const selector = 'button,a[href],input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=checkbox],'
+    + '[role=radio],[role=switch],[role=menuitem],[role=combobox],[role=slider],[tabindex]:not([tabindex="-1"]),[data-slot*="trigger"]';
+  window.__controls = [];
+  const out = [];
+  for (const id of ids) {
+    const row = document.querySelector(`[data-example="${id}"], .sample-id-${id}, .button-sample-${id}`);
+    for (const el of row?.querySelectorAll(selector) ?? []) {
+      const r = el.getBoundingClientRect();
+      if (el instanceof SVGElement || r.width <= 4 || r.height <= 4 || el.matches(':disabled,[aria-disabled="true"]') || el.closest('[aria-hidden="true"],[inert]')
+        || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const tag = el.localName, role = el.getAttribute('role'), slot = el.dataset.slot ?? '';
+      const link = tag === 'a' || role === 'link';
+      // What the element is, however it is written: a native checkbox and a span with that role are alike.
+      const acts = role ?? (tag === 'input' ? { checkbox: 'checkbox', radio: 'radio', range: 'slider' }[el.type] ?? 'textbox'
+        : { a: 'link', select: 'combobox', textarea: 'textbox' }[tag] ?? tag);
+      out.push({
+        row: id, index: window.__controls.push(el) - 1, acts, slot, native: tag === 'select',
+        label: el.getAttribute('aria-label') || el.textContent.trim() || el.placeholder || el.value || el.title || '',
+        kind: role ?? (tag === 'input' ? `input:${el.type}` : tag),
+        popup: !link && (el.hasAttribute('aria-haspopup') || el.getAttribute('aria-expanded') === 'false' || slot.includes('trigger')),
+        x: r.x, y: r.y, width: r.width, height: r.height,
+      });
+    }
+  }
+  return out;
+}
+
+const canvasApi = body => `import('./pkg-canvas/shadcn_parity.js').then(api => {
+  const at = document.querySelector('canvas').getBoundingClientRect();
+  const place = item => ({ ...item, x: item.x + at.x, y: item.y + at.y });
+  ${body}
+})`;
+const CANVAS_ROWS = canvasApi('return JSON.parse(api.debug_example_rows()).map(place);');
+const CANVAS_CONTROLS = canvasApi(`return JSON.parse(api.debug_example_controls())
+  .filter(c => !['icon', 'image', 'scroll-area'].includes(c.kind) && c.width > 0 && c.height > 0)
+  .map(c => place({ kind: c.kind, slot: c.slot, label: c.label || c.text || c.placeholder || '', x: c.x, y: c.y, width: c.width, height: c.height }));`);
+const CANVAS_FOCUS = canvasApi(`const c = api.debug_focused_control_center();
+  return c.length ? { x: c[0] + at.x, y: c[1] + at.y } : null;`);
+
+const CANVAS_REGION = ({ x, y, width, height }) => `(async () => {
+  const image = await readMessagePaint(${x}, ${y}, ${width}, ${height});
+  const stream = new Blob([image.data]).stream().pipeThrough(new CompressionStream('deflate'));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return { width: image.width, height: image.height, data: btoa(text) };
+})()`;
+
+// Examples may move on a timer after mounting (the Progress demo, at 500 ms): the
+// pane is read once its short timers have run.
+const TRACK_TIMERS = `{
+  const pending = window.__timers = new Set();
+  const set = setTimeout.bind(window), clear = clearTimeout.bind(window);
+  window.setTimeout = (run, ms, ...args) => {
+    if (!(ms >= 100 && ms <= 1000) || typeof run !== 'function') return set(run, ms, ...args);
+    const id = set(() => { pending.delete(id); run(...args); }, ms);
+    pending.add(id);
+    return id;
+  };
+  window.clearTimeout = id => { pending.delete(id); clear(id); };
+}`;
+
+const RECORD_ADAPTER = `if (navigator.gpu) {
+  const request = navigator.gpu.requestAdapter.bind(navigator.gpu);
+  navigator.gpu.requestAdapter = async options => {
+    const adapter = await request(options);
+    if (adapter?.info) {
+      const { vendor, architecture, device, description, isFallbackAdapter } = adapter.info;
+      window.__adapter = { vendor, architecture, device, description, isFallbackAdapter };
+    }
+    return adapter;
+  };
+}`;
+
+const NO_CARET = `addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'),
+  { textContent: '*{caret-color:transparent!important}' })));`;
+
+const MARK_VISIBLE = `window.__before = new Set([...document.querySelectorAll('body *')]
+  .filter(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })))`;
+
+// The largest newly visible painted element that does not cover the pane.
+const POPUP_BOX = `(() => {
+  let best = null;
+  for (const el of document.querySelectorAll('body *')) {
+    if (window.__before.has(el) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const s = getComputedStyle(el), r = el.getBoundingClientRect();
+    if (s.backgroundColor === 'rgba(0, 0, 0, 0)' && s.boxShadow === 'none' && !parseFloat(s.borderTopWidth)) continue;
+    const area = r.width * r.height;
+    if (area > 0 && area < 0.9 * innerWidth * innerHeight && area > (best?.area ?? 0)) best = { area, x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) };
+  }
+  return best;
+})()`;
+
+// ---- one browser ----
+
+async function openBrowser({ withPage, evaluate }) {
+  let release, ready, failed;
+  const opened = new Promise((done, fail) => { ready = done; failed = fail; });
+  const url = `data:text/html,${encodeURIComponent('<html data-smoke="pass"><body></body></html>')}`;
+  const session = withPage(url, cdp => new Promise(done => { release = done; ready(cdp); }), { coldStart: true });
+  session.catch(failed);
+  const cdp = await opened;
+  const page = {
+    dead: false,
+    // Every call has a deadline: a hung or crashed browser must not hang the run.
+    async send(method, params = {}, ms = 30000) {
+      if (page.dead) throw new PaneError('browser stopped responding');
+      let timer;
+      try {
+        return await Promise.race([cdp.send(method, params), new Promise((_, fail) => {
+          timer = setTimeout(() => { page.dead = true; fail(new PaneError('browser stopped responding')); }, ms);
+        })]);
+      } finally { clearTimeout(timer); }
+    },
+    evaluate: expression => evaluate(page, expression, { awaitPromise: true }),
+    scripts: [],
+    product: null,
+  };
+  // Only the local server is reachable.
+  cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
+    const local = /^(http:\/\/127\.0\.0\.1[:/]|data:|blob:)/.test(request.url);
+    page.send(local ? 'Fetch.continueRequest' : 'Fetch.failRequest', local ? { requestId } : { requestId, errorReason: 'BlockedByClient' })
+      .catch(() => {});
+  });
+  await page.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  await page.send('Page.enable');
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  page.product = (await page.send('Browser.getVersion')).product;
+  return { page, close: () => { release(); return session.catch(() => {}); } };
+}
+
+// ---- one loaded pane ----
+
+const mouse = (page, type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
+const park = page => mouse(page, 'mouseMoved', 1, 1);
+
+async function loadPane(context, page, pane, component, theme, heights) {
+  const { options, port, loadTimeout } = context;
+  if (context.expired()) throw new PaneError(BUDGET);
+  const canvas = pane === 'webgpu';
+  const override = options.panes?.[pane] ?? {};
+  const [dom, reference, webgpu] = paneUrls({ component, theme });
+  const path = override.url?.(component, theme) ?? { reference, dom, webgpu }[pane];
+  for (const identifier of page.scripts.splice(0)) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  const sources = canvas ? [`if (globalThis.GPUDevice) (${trackMessagePaint})();`, RECORD_ADAPTER] : [NO_CARET];
+  sources.push(TRACK_TIMERS);
+  if (override.script) sources.push(override.script);
+  for (const source of sources) page.scripts.push((await page.send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier);
+
+  const width = options.width;
+  let height = heights.reduce((sum, row) => sum + row.height, 0);
+  const resize = () => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await resize();
+  await park(page);
+  const before = await page.evaluate('performance.timeOrigin');
+  const { errorText } = await page.send('Page.navigate', { url: new URL(path, `http://127.0.0.1:${port}/`).href });
+  if (errorText) throw new PaneError('pane failed to load');
+  const deadline = Date.now() + loadTimeout;
+  let state;
+  for (;;) {
+    try {
+      state = await page.evaluate(`({ origin: performance.timeOrigin, smoke: document.documentElement?.dataset.smoke ?? null })`);
+    } catch (error) {
+      if (page.dead) throw error;
+      state = null; // the old context went away during navigation
+    }
+    if (state && state.origin !== before && state.smoke) break;
+    if (Date.now() > deadline) throw new PaneError('pane did not load in time');
+    await sleep(40);
+  }
+  if (state.smoke !== 'pass') {
+    throw new PaneError({ unsupported: 'WebGPU unavailable', gap: 'pane reports a gap' }[state.smoke] ?? 'pane failed to load');
+  }
+
+  const ids = heights.map(row => row.id);
+  const settle = () => page.evaluate(SETTLE(!canvas));
+  const readRows = () => page.evaluate(canvas ? CANVAS_ROWS : `(${domRows})(${JSON.stringify(ids)})`);
+  await page.evaluate(LOADED);
+  await settle();
+  let rows = await readRows();
+  const bottom = Math.ceil(Math.max(0, ...rows.map(row => row.y + row.height)));
+  if (bottom > height) {
+    height = bottom;
+    await resize();
+    await settle();
+    rows = await readRows();
+  }
+  if (canvas) {
+    const [w, h, cssW, cssH] = await page.evaluate(`(c => { const r = c.getBoundingClientRect(); return [c.width, c.height, r.width, r.height]; })(document.querySelector('canvas'))`);
+    if (w !== Math.round(cssW) || h !== Math.round(cssH)) throw new PaneError('canvas backing size differs from its CSS size');
+    context.adapter ??= await page.evaluate('window.__adapter ?? null');
+  }
+  const broken = await page.evaluate('[...document.images].filter(i => !i.complete || !i.naturalWidth).length');
+  if (broken) context.brokenImages.add(`${component} ${PANE_NAMES[pane]}: ${broken}`);
+
+  const capture = async region => {
+    if (canvas) {
+      const got = await page.evaluate(CANVAS_REGION(region));
+      return { width: got.width, height: got.height, channels: 4, data: inflateSync(Buffer.from(got.data, 'base64')) };
+    }
+    const shot = await page.send('Page.captureScreenshot', { format: 'png', clip: { ...region, scale: 1 }, optimizeForSpeed: true });
+    return decodePixels(Buffer.from(shot.data, 'base64'));
+  };
+  return {
+    page, canvas, width, height, rows,
+    settle,
+    capture,
+    /** Two identical consecutive frames, with a limit. */
+    async stable(region) {
+      await settle();
+      let previous = await capture(region);
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await settle();
+        const next = await capture(region);
+        if (previous.data.equals(next.data)) return next;
+        previous = next;
+      }
+      context.unstable.add(`${component} ${theme} ${PANE_NAMES[pane]}`);
+      return previous;
+    },
+    controls: () => page.evaluate(canvas ? CANVAS_CONTROLS : `(${domControls})(${JSON.stringify(ids)})`),
+  };
+}
+
+// ---- finding the same control in another pane ----
+
+// The canvas is read as RGBA and a screenshot may be RGB: compare colours, not bytes.
+function samePixels(a, b) {
+  for (let i = 0, j = 0; i < a.data.length; i += a.channels, j += b.channels) {
+    if (a.data[i] !== b.data[j] || a.data[i + 1] !== b.data[j + 1] || a.data[i + 2] !== b.data[j + 2]) return false;
+  }
+  return true;
+}
+
+const centre = c => ({ x: c.x + c.width / 2, y: c.y + c.height / 2 });
+const contains = (box, p) => p.x >= box.x && p.x < box.x + box.width && p.y >= box.y && p.y < box.y + box.height;
+const squash = text => String(text).replace(/\s+/g, '');
+// A box much larger than the reference's control is a container, not that control.
+const near = (c, control) => c.width <= 2 * control.width + 16 && c.height <= 2 * control.height + 16;
+
+/** By row + label + index among equal labels, then by place. Never the reference's own position. */
+function findControl(target, pane, controls) {
+  const { control, row, index } = target;
+  const paneRow = pane.rows.find(r => r.id === row.id);
+  if (!paneRow) return null;
+  const inRow = controls.filter(c => (pane.canvas ? contains(paneRow, centre(c)) : c.row === row.id));
+  const label = squash(control.label);
+  let same = label ? inRow.filter(c => squash(c.label) === label) : [];
+  if (pane.canvas && same.some(c => ['button', 'input', 'select'].includes(c.kind))) same = same.filter(c => ['button', 'input', 'select'].includes(c.kind));
+  if (same[index]) return same[index];
+  const at = { x: paneRow.x + centre(control).x - row.x, y: paneRow.y + centre(control).y - row.y };
+  if (!pane.canvas) {
+    const alike = inRow.filter(c => (c.acts === control.acts || (control.slot && c.slot === control.slot))
+      && (Math.hypot(centre(c).x - at.x, centre(c).y - at.y) <= 16 || (contains(c, at) && near(c, control))));
+    return alike.sort((a, b) => Math.hypot(centre(a).x - at.x, centre(a).y - at.y) - Math.hypot(centre(b).x - at.x, centre(b).y - at.y))[0] ?? null;
+  }
+  return inRow.filter(c => contains(c, at) && near(c, control))
+    .sort((a, b) => a.width * a.height - b.width * b.height)[0] ?? null;
+}
+
+function targetsOf(rows, controls, states) {
+  const targets = [];
+  for (const row of rows) {
+    const own = controls.filter(c => c.row === row.id);
+    const sample = {
+      hover: own.filter((c, i) => own.findIndex(other => other.kind === c.kind) === i).slice(0, 2),
+      focus: own.slice(0, 1),
+      open: own.filter(c => c.popup).slice(0, 1),
+    };
+    for (const state of states) {
+      sample[state].forEach((control, n) => targets.push({
+        state, n, row, control, index: own.filter(c => squash(c.label) === squash(control.label)).indexOf(control),
+      }));
+    }
+  }
+  return targets;
+}
+
+/** The control box grown by 10 px, clipped to the pane. */
+function regionAround(control, pane) {
+  const x = Math.max(0, Math.floor(control.x) - 10), y = Math.max(0, Math.floor(control.y) - 10);
+  const right = Math.min(pane.width, Math.ceil(control.x + control.width) + 10);
+  const bottom = Math.min(pane.height, Math.ceil(control.y + control.height) + 10);
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+}
+
+// ---- hover and focus ----
+
+/** `{ rest, state }` or `{ reason }` for every hover and focus target of a loaded pane. */
+async function captureStates(context, pane, whole, targets, reference) {
+  const { page, canvas } = pane;
+  const name = PANE_NAMES[reference ? 'reference' : canvas ? 'webgpu' : 'dom'];
+  const shots = new Map();
+  const controls = reference ? null : await pane.controls();
+  const found = [];
+  for (const target of targets) {
+    const control = reference ? target.control : findControl(target, pane, controls);
+    if (!control) { shots.set(target, { reason: `control not found in ${name}` }); continue; }
+    const around = reference ? regionAround(control, pane) : {
+      ...target.region,
+      x: Math.max(0, Math.min(pane.width - target.region.width, Math.floor(control.x) - target.offset.x)),
+      y: Math.max(0, Math.min(pane.height - target.region.height, Math.floor(control.y) - target.offset.y)),
+    };
+    if (!around) { shots.set(target, { reason: `control outside ${name}` }); continue; }
+    if (reference) {
+      target.region = around;
+      target.offset = { x: Math.floor(control.x) - around.x, y: Math.floor(control.y) - around.y };
+    }
+    found.push({ target, control, region: around });
+  }
+  const hoverable = await page.evaluate("matchMedia('(hover: hover)').matches");
+  const restOf = region => crop(whole, region.x, region.y, region.width, region.height);
+  const walk = [];
+  for (const item of found) {
+    const { target, control, region } = item;
+    if (context.expired()) { shots.set(target, { reason: BUDGET }); continue; }
+    if (target.state === 'hover') {
+      if (!hoverable) { shots.set(target, { reason: `hover media query is false in ${name}` }); continue; }
+      const rest = restOf(region);
+      const { x, y } = centre(control);
+      let state;
+      // A busy browser can miss a hover: "nothing changed" is only kept on a second try.
+      for (let attempt = 0; attempt < 2 && (!state || samePixels(state, rest)); attempt++) {
+        if (attempt) await sleep(300);
+        await mouse(page, 'mouseMoved', x, y);
+        state = await pane.stable(region);
+        await park(page);
+      }
+      shots.set(target, { rest, state });
+    } else if (canvas) {
+      walk.push({ ...item, rest: restOf(region) });
+    } else {
+      const rest = restOf(region);
+      await page.evaluate(`window.__controls[${control.index}].focus({ focusVisible: true, preventScroll: true })`);
+      shots.set(target, { rest, state: await pane.stable(region) });
+      await page.evaluate('document.activeElement?.blur()');
+    }
+  }
+  if (walk.length) {
+    // One walk with Tab, capturing each target as it is reached.
+    await page.evaluate("document.querySelector('canvas').focus({ preventScroll: true })");
+    for (let steps = 0; steps < TAB_CAP && walk.length && !context.expired(); steps++) {
+      for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      await pane.settle();
+      const at = await page.evaluate(CANVAS_FOCUS);
+      for (let i = walk.length - 1; at && i >= 0; i--) {
+        if (!contains(walk[i].control, at)) continue;
+        shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) });
+        walk.splice(i, 1);
+        steps = -1;
+      }
+    }
+    for (const { target } of walk) shots.set(target, { reason: context.expired() ? BUDGET : `focus did not reach the control in ${name}` });
+  }
+  return shots;
+}
+
+async function openControl(page, component, control) {
+  const { x, y } = centre(control);
+  await mouse(page, 'mouseMoved', x, y);
+  if (component === 'hover-card' || control.slot?.includes('hover-card')) return sleep(1200);
+  const right = component === 'context-menu' || control.slot?.includes('context-menu');
+  const button = right ? 'right' : 'left';
+  await mouse(page, 'mousePressed', x, y, { button, buttons: right ? 2 : 1, clickCount: 1 });
+  await mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 });
+  await sleep(150);
+}
+
+// ---- jobs ----
+
+const wholeOf = pane => ({ x: 0, y: 0, width: pane.width, height: pane.height });
+
+function saveImages(context, component, name, images) {
+  const dir = join(context.options.outDir, 'images', component);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${name}.png`), encodePng(sideBySide(images)));
+}
+
+/** Rows at rest, hover and focus of one component in one theme. */
+async function restJob(context, worker, { component, theme, rows }) {
+  const states = context.options.states.filter(state => state !== 'open');
+  const records = Object.fromEntries(RENDERERS.map(renderer => [renderer, new Map(rows.map(row => {
+    const item = { component, example: row.id, theme, renderer, result: notMeasured('not reached') };
+    context.rows.push(item);
+    return [row.id, item];
+  }))]));
+  const crops = {}, shots = {};
+  let targets = [], referenceReason = null;
+
+  for (const pane of PANES) {
+    const reference = pane === 'reference';
+    crops[pane] = new Map();
+    if (referenceReason) break;
+    let loaded = null, whole = null;
+    try {
+      loaded = await loadPane(context, await worker.page(), pane, component, theme, rows);
+      whole = await loaded.stable(wholeOf(loaded));
+      if (loaded.canvas && isOneColour(whole)) throw new PaneError('canvas capture is blank');
+      for (const row of rows) {
+        const box = loaded.rows.find(r => r.id === row.id);
+        const image = box && crop(whole, 0, Math.round(box.y), whole.width, Math.min(row.height, whole.height - Math.round(box.y)));
+        if (image) crops[pane].set(row.id, { image, height: box.height });
+        if (reference) continue;
+        const item = records[pane].get(row.id);
+        const expected = crops.reference.get(row.id);
+        if (!expected) item.result = notMeasured('row missing in reference');
+        else if (!image) item.result = notMeasured(`row missing in ${PANE_NAMES[pane]}`);
+        else {
+          item.result = compareRest(expected.image, image);
+          if (item.result.status === 'measured' && Math.abs(box.height - row.height) > 0.5) {
+            Object.assign(item.result, { differs: true, height: { expected: row.height, actual: box.height } });
+          }
+        }
+      }
+    } catch (error) {
+      const reason = reasonOf(error);
+      if (reference) referenceReason = `reference: ${reason}`;
+      else for (const item of records[pane].values()) item.result = notMeasured(reason);
+      shots[pane] = { reason: reference ? referenceReason : reason };
+      continue;
+    }
+    if (!states.length) continue;
+    try {
+      if (reference) {
+        targets = targetsOf(loaded.rows, await loaded.controls(), states);
+      }
+      shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference) };
+    } catch (error) {
+      shots[pane] = { reason: reference ? `reference: ${reasonOf(error)}` : reasonOf(error) };
+    }
+  }
+
+  if (referenceReason) {
+    for (const renderer of RENDERERS) {
+      for (const item of records[renderer].values()) item.result = notMeasured(referenceReason);
+      if (states.length) context.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(referenceReason) });
+    }
+    return;
+  }
+
+  for (const row of rows) {
+    if (!RENDERERS.some(r => records[r].get(row.id).result.differs)) continue;
+    saveImages(context, component, `${row.id}-${theme}`, PANES.map(pane => crops[pane].get(row.id)?.image));
+  }
+  if (states.length && !shots.reference?.map) {
+    for (const renderer of RENDERERS) {
+      context.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(shots.reference?.reason ?? 'not reached') });
+    }
+    return;
+  }
+  for (const target of targets) {
+    const { state, n, row } = target;
+    const expected = shots.reference.map.get(target);
+    let differs = false;
+    for (const renderer of RENDERERS) {
+      const own = shots[renderer]?.map?.get(target);
+      const reason = expected?.reason ?? shots[renderer]?.reason ?? own?.reason ?? (own ? null : 'not reached');
+      const result = reason ? notMeasured(reason) : compareState(state, expected, own);
+      differs ||= Boolean(result.differs);
+      context.states.push({ component, example: row.id, theme, renderer, state, n, result });
+    }
+    if (differs) saveImages(context, component, `${row.id}-${theme}-${state}-${n}`, PANES.map(pane => shots[pane]?.map?.get(target)?.state));
+  }
+}
+
+/** Popups and disclosures: whole panes, and a reload after each one. */
+async function openJob(context, worker, { component, theme, rows }) {
+  const push = (example, renderer, result) => context.states.push({ component, example, theme, renderer, state: 'open', n: 0, result });
+  const load = async pane => loadPane(context, await worker.page(), pane, component, theme, rows);
+  let targets, loaded;
+  try {
+    loaded = await load('reference');
+    targets = targetsOf(loaded.rows, await loaded.controls(), ['open']);
+  } catch (error) {
+    const reason = `reference: ${reasonOf(error)}`;
+    for (const renderer of RENDERERS) push('*', renderer, notMeasured(reason));
+    return;
+  }
+  for (const target of targets) {
+    const id = target.row.id;
+    let reference, popup;
+    try {
+      if (!loaded) loaded = await load('reference');
+      const controls = await loaded.controls();
+      const control = findControl(target, loaded, controls);
+      if (!control) throw new PaneError('control not found after reload');
+      await loaded.page.evaluate(MARK_VISIBLE);
+      const rest = await loaded.stable(wholeOf(loaded));
+      await openControl(loaded.page, component, control);
+      reference = { rest, state: await loaded.stable(wholeOf(loaded)) };
+      popup = await loaded.page.evaluate(POPUP_BOX);
+    } catch (error) {
+      const reason = `reference: ${reasonOf(error)}`;
+      for (const renderer of RENDERERS) push(id, renderer, notMeasured(reason));
+      loaded = null;
+      continue;
+    }
+    loaded = null;
+    // Nothing opened in the reference: not applicable, the panes need no run.
+    if (compareState('open', reference, reference).status === 'not-applicable') continue;
+    const images = { reference: reference.state };
+    let differs = false;
+    for (const renderer of RENDERERS) {
+      let result;
+      try {
+        const pane = await load(renderer);
+        const control = findControl(target, pane, await pane.controls());
+        if (!control) throw new PaneError(`control not found in ${PANE_NAMES[renderer]}`);
+        // The browser draws this popup outside the page: no capture can show it.
+        if (control.native) throw new PaneError('a native select opens outside the page');
+        const fit = image => crop(image, 0, 0, reference.rest.width, reference.rest.height);
+        const rest = fit(await pane.stable(wholeOf(pane)));
+        await openControl(pane.page, component, control);
+        const state = fit(await pane.stable(wholeOf(pane)));
+        images[renderer] = state;
+        result = compareState('open', reference, { rest, state }, popup);
+      } catch (error) {
+        result = notMeasured(reasonOf(error));
+      }
+      differs ||= Boolean(result.differs);
+      push(id, renderer, result);
+    }
+    if (differs) saveImages(context, component, `${id}-${theme}-open-0`, PANES.map(pane => images[pane]));
+  }
+}
+
+function revisionOf(dir) {
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const quietly = run => { try { return run(); } catch { return null; } };
+  const root = quietly(() => git('rev-parse', '--show-toplevel'));
+  const own = root && relative(root, here);
+  const status = quietly(() => git('status', '--porcelain', '--', `:/crates`, `:/${own}`,
+    ...RECORDS.map(name => `:(exclude,top)${own}/${name}`)));
+  return {
+    head: quietly(() => git('rev-parse', 'HEAD')),
+    dirty: status === null ? null : status !== '',
+    mergeBase: quietly(() => git('merge-base', 'HEAD', 'origin/main')),
+    // CI checks out a temporary merge commit: keep the two commits it was made of.
+    merged: quietly(() => git('log', '-1', '--format=%s').match(/^Merge ([0-9a-f]{40}) into ([0-9a-f]{40})$/)?.slice(1)) ?? null,
+  };
+}
+
+/**
+ * Runs the comparison and returns the run (also written by the command).
+ * `panes.<reference|dom|webgpu>` may override `url(component, theme)` and add a
+ * `script` that runs before the page's own.
+ */
+export async function runComparison(input = {}) {
+  const options = {
+    components: documented, themes: THEMES, states: STATES, width: 640, jobs: 4, budgetMinutes: 0,
+    outDir: join(here, 'dist/viewer-comparison'), log: console.log, ...input,
+  };
+  const rows = loadRows(here, options.components);
+  if (!rows.length) throw new Error('no rows to compare');
+  // Imported here: it starts the server and needs a built viewer.
+  const { withPage, evaluate, port } = await import('./measure-input-text.mjs');
+  rmSync(join(options.outDir, 'images'), { recursive: true, force: true });
+  mkdirSync(options.outDir, { recursive: true });
+  const revision = revisionOf(here);
+  const end = options.budgetMinutes ? Date.now() + options.budgetMinutes * 60000 : Infinity;
+  const context = {
+    options, port, adapter: null, browser: null, rows: [], states: [], brokenImages: new Set(), unstable: new Set(),
+    loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
+    expired: () => Date.now() > end,
+  };
+
+  const jobs = [];
+  for (const run of options.states.includes('open') ? [restJob, openJob] : [restJob]) {
+    for (const component of options.components) {
+      for (const theme of options.themes) jobs.push({ run, component, theme, rows: rows.filter(r => r.component === component) });
+    }
+  }
+  const remaining = Object.fromEntries(options.components.map(c => [c, jobs.filter(j => j.component === c).length]));
+  const report = component => {
+    if (--remaining[component]) return;
+    const of = renderer => {
+      const own = context.rows.filter(r => r.component === component && r.renderer === renderer);
+      const states = context.states.filter(r => r.component === component && r.renderer === renderer && r.result.status === 'measured');
+      return `${PANE_NAMES[renderer]} ${own.filter(r => r.result.differs).length}/${own.filter(r => r.result.status === 'measured').length} rows, `
+        + `${states.filter(r => r.result.differs).length}/${states.length} states differ`;
+    };
+    options.log(`${component}: ${RENDERERS.map(of).join('; ')}`);
+  };
+
+  const worker = async () => {
+    let session = null;
+    const own = {
+      async page() {
+        if (session?.page.dead) { await session.close(); session = null; }
+        for (let attempt = 1; !session; attempt++) {
+          // A launch can fail once on a busy machine.
+          try { session = await openBrowser({ withPage, evaluate }); }
+          catch (error) {
+            reasonOf(error);
+            if (attempt === 3) throw new PaneError('browser did not start');
+          }
+        }
+        context.browser ??= session.page.product;
+        return session.page;
+      },
+    };
+    try {
+      for (let job = jobs.shift(); job; job = jobs.shift()) {
+        const mark = [context.rows.length, context.states.length];
+        try { await job.run(context, own, job); }
+        catch (error) {
+          // The job itself failed: whatever it did not fill stays "not measured".
+          const result = notMeasured(reasonOf(error));
+          if (context.states.length === mark[1]) {
+            for (const renderer of RENDERERS) context.states.push({ component: job.component, example: '*', theme: job.theme, renderer, state: 'all', n: 0, result });
+          }
+        }
+        report(job.component);
+      }
+    } finally { await session?.close(); }
+  };
+  await Promise.all(Array.from({ length: options.jobs }, worker));
+
+  const partial = [];
+  if (options.components.length !== documented.length || documented.some(c => !options.components.includes(c))) partial.push('components');
+  if (options.themes.length !== THEMES.length) partial.push('themes');
+  if (options.states.length !== STATES.length) partial.push('states');
+  if ([...context.rows, ...context.states].some(r => r.result.reason?.endsWith(BUDGET))) partial.push('time budget');
+  if (options.panes) partial.push('replaced panes');
+
+  const order = (a, b) => `${a.component}/${a.example}/${a.theme}/${a.renderer}/${a.state}/${a.n}`
+    .localeCompare(`${b.component}/${b.example}/${b.theme}/${b.renderer}/${b.state}/${b.n}`);
+  if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
+  if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);
+  return {
+    schema: 'mikui-viewer-comparison/1', revision, browser: context.browser, adapter: context.adapter,
+    platform: process.platform, date: new Date().toISOString().slice(0, 10), width: options.width, thresholds: THRESHOLDS,
+    partial, themes: options.themes,
+    registered: Object.fromEntries(options.components.map(c => [c, rows.filter(r => r.component === c).map(r => r.id)])),
+    rows: context.rows.sort(order), states: context.states.sort(order),
+    unstable: [...context.unstable].sort(), brokenImages: [...context.brokenImages].sort(),
+  };
+}
+
+const readRecords = () => {
+  const file = join(here, RECORDS[0]);
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { runs: {} };
+};
+
+/** Writes the run under its run key, and regenerates the markdown from all of them. */
+export function recordRun(run, dir = here) {
+  const refusal = recordRefusal(run);
+  if (refusal) throw new Error(`not recorded: ${refusal}`);
+  const file = join(dir, RECORDS[0]);
+  const records = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { runs: {} };
+  records.runs[runKey(run)] = record(run);
+  writeFileSync(file, `${JSON.stringify(records, null, 1)}\n`);
+  writeFileSync(join(dir, RECORDS[1]), renderRecords(records));
+}
+
+function arguments_(argv) {
+  const { values } = parseArgs({
+    args: argv,
+    options: Object.fromEntries(['components', 'themes', 'states', 'width', 'jobs', 'budget-minutes', 'out', 'from'].map(name => [name, { type: 'string' }])
+      .concat([['record', { type: 'boolean' }]])),
+  });
+  const list = (name, known, fallback) => {
+    if (values[name] === undefined) return fallback;
+    const items = values[name].split(',').filter(Boolean);
+    const unknown = items.filter(item => !known.includes(item));
+    if (unknown.length || !items.length) throw new Error(`--${name}: unknown value ${unknown.join(', ') || '(empty)'}`);
+    return items;
+  };
+  const number = (name, fallback) => {
+    if (values[name] === undefined) return fallback;
+    const n = Number(values[name]);
+    if (!(n > 0)) throw new Error(`--${name} needs a positive number`);
+    return n;
+  };
+  return {
+    record: values.record, from: values.from,
+    options: {
+      components: list('components', documented, documented),
+      themes: list('themes', THEMES, THEMES),
+      states: values.states === 'none' ? [] : list('states', STATES, STATES),
+      width: Math.round(number('width', 640)),
+      jobs: Math.round(number('jobs', 4)),
+      budgetMinutes: number('budget-minutes', 0),
+      outDir: resolve(values.out ?? join(here, 'dist/viewer-comparison')),
+    },
+  };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const { record: keep, from, options } = arguments_(process.argv.slice(2));
+    if (from) {
+      if (!keep) throw new Error('--from needs --record');
+      recordRun(JSON.parse(readFileSync(from, 'utf8')));
+      console.log(`recorded in ${RECORDS.join(' and ')}`);
+    } else {
+      const started = Date.now();
+      const run = await runComparison(options);
+      (await import('./measure-input-text.mjs')).closeServer();
+      const key = runKey(run);
+      const table = renderTable(run, key ? readRecords().runs[key] ?? null : null);
+      writeFileSync(join(options.outDir, 'result.json'), `${JSON.stringify(run)}\n`);
+      writeFileSync(join(options.outDir, 'table.md'), table);
+      console.log(`\n${table}\ntook ${Math.round((Date.now() - started) / 1000)} s; written to ${relative(process.cwd(), options.outDir) || '.'}`);
+      if (![...run.rows, ...run.states].some(r => r.result.status === 'measured')) throw new Error('nothing was measured');
+      if (keep) recordRun(run);
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}

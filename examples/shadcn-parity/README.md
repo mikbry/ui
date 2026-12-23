@@ -103,6 +103,58 @@ The GPU check records the open submenu, Login focus and both RTL languages.
 A pane marked `pass` mounted a preview. A `gap` identifies an unavailable preview and
 `unsupported` means the browser could not start WebGPU.
 
+### Compare every viewer example (#1303)
+
+After `./build.sh`, one command compares every registered example with the
+viewer's own reference, on the DOM and WebGPU panes, at 640 px and scale 1:
+
+```sh
+node examples/shadcn-parity/compare-viewer.mjs
+```
+
+It reports and never gates: it exits 0 with differences and with examples it
+could not measure, and fails only when it cannot run. The rows are `documented`
+in `viewer.mjs` plus each `viewer-<component>-rows.json`, so a new example is
+included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
+(one row per component), `result.json`, and `images/` with reference, DOM and
+WebGPU side by side for what differs. Options: `--components a,b`,
+`--themes light,dark`, `--states hover,focus,open|none`, `--width`, `--jobs`,
+`--budget-minutes`, `--out`.
+
+**A difference.** A pixel is wrong when its luminance difference is above 40. An
+example differs at rest when wrong pixels below the 24 px title space exceed
+0.2 % of the row, or when its height differs from the row file.
+
+**States**, driven with real pointer and keyboard input, on controls sampled from
+the reference: hover on up to two of different kind, focus-visible on the first,
+opening on the first popup or disclosure trigger. A state differs when the pane
+does not react, reacts where the reference does not, changes under 0.4 or over
+2.5 times as many pixels, lacks the hover underline, draws the changed region
+differently (over 0.2 %), or lacks the backdrop blur. A state to which neither
+side reacts (for opening: the reference does not) is not counted. The rules are
+in [viewer-diff.mjs](viewer-diff.mjs).
+
+**Not measured** is never counted as equal: a pane that does not load, a missing
+row or control, no WebGPU adapter, a blank canvas, a native select (the
+browser draws its popup outside the page), a browser that stops, or the time
+budget running out. The table lists each reason with its count, and what
+the check never measures: motion, the pressed state, unsampled controls, other
+widths, right-to-left beyond the RTL examples, differences under the threshold
+and anything the page draws over the canvas. "Does not differ" is not
+"identical". The canvas is read from its render attachment.
+
+**Recording.** `--record` stores the summary in `viewer-comparison.json` under
+`<platform>-<hardware|software>` and regenerates `VIEWER-COMPARISON.md`; later
+runs on the same kind of adapter show the change in each count. It refuses a
+partial run, an unknown adapter, and uncommitted changes under `crates/` or
+this example. To record a finished run, for example from a CI artifact:
+`node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.
+
+**CI.** The `shadcn-parity-compare` job tests the tool
+(`viewer-diff.test.mjs`, `verify-viewer-comparison.mjs`), runs the comparison
+without gating, adds the table to the job summary and keeps the output for 14
+days as the `viewer-comparison` artifact.
+
 ## Capture fixture
 
 A runnable, side-by-side comparison of the production `mikui-web` DOM
