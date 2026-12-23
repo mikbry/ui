@@ -55,6 +55,11 @@
   padding: 24px 8px 0;
 }
 
+/* The line between rows. It takes no space and stays under open overlays. */
+[data-row-layout] > [data-example] + [data-example] {
+  background: linear-gradient(var(--border), var(--border)) top / 100% 1px no-repeat;
+}
+
 [data-row-layout="center"] > [data-example] {
   align-items: center;
 }

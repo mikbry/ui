@@ -29,7 +29,9 @@ for left and right examples and the Chromium interaction probe.
 
 ## Native WGPU
 
-Install a `mikui_graphics::sidebar::WgpuSidebar` with `Mikui::with_sidebar`.
+Add a `mikui::graphics::WgpuSidebar` as a child of a `mikui::Window`. With the
+Graphics renderer's own `Mikui`, install
+`mikui_graphics::sidebar::WgpuSidebar` with `with_sidebar`.
 Below 768 logical pixels, the panel opens as a modal drawer. Opening moves
 focus to **Close sidebar**. When a nested Navigation Menu disclosure has
 focus, Escape closes the disclosure and returns focus to its trigger.

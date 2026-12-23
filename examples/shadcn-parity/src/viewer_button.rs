@@ -63,13 +63,12 @@ fn pair() -> View {
 }
 
 fn row(id: &str, height: u32, body: impl mikui_core::components::Component + 'static) -> View {
-    let heading = View::new().class("h-6 shrink-0 flex items-center justify-center");
     View::new()
         .class(format!(
             "button-sample-row button-sample-{id} flex flex-col w-full shrink-0 h-{}",
             height / 4
         ))
-        .child(heading)
+        .child(super::viewer_rows::row_top(id == "demo"))
         .child(
             View::new()
                 .class(format!(
