@@ -7085,7 +7085,7 @@ impl CanvasHandle {
             for item in &app.layouts {
                 if item.node == id || alert_dialog::trigger_for(tree, item.node) != Some(id) { continue; }
                 match &tree.get(item.node)?.kind {
-                    NodeKind::TextField(field) => fields.push(serde_json::json!({"value":field.value,"focused": tree.focused_text_field() == Some(item.node), "bounds": bounds(item.node)})),
+                    NodeKind::TextField(field) => fields.push(dialog_field_json(field, tree.focused_text_field() == Some(item.node), bounds(item.node))),
                     NodeKind::Button(button) => buttons.push(serde_json::json!({"label":button.label,"focused":app.interaction.focused_node == Some(item.node), "bounds":bounds(item.node)})),
                     NodeKind::ScrollArea(_) => scroll = Some(serde_json::json!({"bounds":bounds(item.node),"offset": app.interaction.scroll_offsets.get(&item.node).copied().unwrap_or_default()})),
                     _ => {}
@@ -8518,6 +8518,15 @@ fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFram
     app.borrow_mut().focus_ring_fade_raf_handle = next_handle;
 }
 
+/// One field of [`debug_dialogs`](CanvasHandle::debug_dialogs).
+fn dialog_field_json(
+    field: &mikui_runtime::TextFieldProps,
+    focused: bool,
+    bounds: Option<serde_json::Value>,
+) -> serde_json::Value {
+    serde_json::json!({"value": field.display_value(), "focused": focused, "bounds": bounds})
+}
+
 #[cfg(test)]
 #[path = "canvas_menu_list_tests.rs"]
 mod menu_list_tests;
@@ -8549,6 +8558,18 @@ mod tests {
     // function with no real `web_sys`/DOM/GPU call, so `wasm-pack test
     // --node crates/web --features webgpu` is what actually runs them
     // (confirmed empirically, #391 review).
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_dialog_debug_dump_masks_a_password_and_keeps_a_plain_value() {
+        let mut field = mikui_runtime::TextFieldProps::new("pä日ss-Zq9");
+        let plain = dialog_field_json(&field, true, None);
+        assert_eq!(plain["value"], "pä日ss-Zq9");
+        assert_eq!(plain["focused"], true);
+        field.kind = mikui_runtime::TextFieldKind::Password;
+        let password = dialog_field_json(&field, false, None);
+        assert_eq!(password["value"], "•".repeat(9));
+        assert!(!password.to_string().contains("Zq9"));
+    }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn a_target_a_scrim_samples_is_cleared_opaque_under_a_translucent_surface() {

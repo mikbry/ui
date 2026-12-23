@@ -420,7 +420,8 @@ pub enum TextFieldKind {
     File,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Serialization round trips the user's value, a password's included.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextFieldProps {
     pub value: String,
     #[serde(default)]
@@ -501,6 +502,34 @@ impl TextFieldProps {
             invalid: false,
             id: None,
         }
+    }
+}
+
+/// As derived, except that a password shows its masked value and offsets.
+impl std::fmt::Debug for TextFieldProps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            value: _,
+            kind,
+            required,
+            placeholder,
+            caret,
+            anchor,
+            disabled,
+            invalid,
+            id,
+        } = self;
+        f.debug_struct("TextFieldProps")
+            .field("value", &self.display_value())
+            .field("kind", kind)
+            .field("required", required)
+            .field("placeholder", placeholder)
+            .field("caret", &self.display_offset(*caret))
+            .field("anchor", &anchor.map(|at| self.display_offset(at)))
+            .field("disabled", disabled)
+            .field("invalid", invalid)
+            .field("id", id)
+            .finish()
     }
 }
 
