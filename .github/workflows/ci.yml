@@ -1100,6 +1100,8 @@ jobs:
         run: cargo test -p mikui-web --target wasm32-unknown-unknown --no-run --locked
       - name: Build mikui bridge (web backend, wasm32-unknown-unknown)
         run: cargo build -p mikui --no-default-features --features web --target wasm32-unknown-unknown --locked
+      - name: Compile mikui bridge tests (web backend, wasm32-unknown-unknown)
+        run: cargo test -p mikui --no-default-features --features web --target wasm32-unknown-unknown --no-run --locked
       - name: Build web-showcase (wasm32-unknown-unknown)
         run: cargo build -p web-showcase --target wasm32-unknown-unknown --locked
       # #277: the opt-in WebGPU `<canvas>` path. `mikui-graphics --no-default-

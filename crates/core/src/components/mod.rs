@@ -495,6 +495,19 @@ impl Default for LoweringRegistry {
     }
 }
 
+/// Lower `children`, in order, under the root of a new tree.
+pub(crate) fn lower_tree(
+    registry: &LoweringRegistry,
+    children: Vec<Box<dyn Component>>,
+) -> Result<AppTree, ClassParseError> {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    for child in children {
+        registry.lower_boxed(child, &mut tree, root)?;
+    }
+    Ok(tree)
+}
+
 /// Top-level app container. Holds the [`AppTree`] and the
 /// [`LoweringRegistry`] used to convert builder values into nodes.
 pub struct Mikui {
@@ -522,6 +535,15 @@ impl Mikui {
             tree,
             registry: LoweringRegistry::with_defaults(),
         }
+    }
+
+    /// A tree of `children` that owns `registry`.
+    pub(crate) fn from_registry(
+        registry: LoweringRegistry,
+        children: Vec<Box<dyn Component>>,
+    ) -> Result<Self, ClassParseError> {
+        let tree = lower_tree(&registry, children)?;
+        Ok(Self { tree, registry })
     }
 
     /// Append a child to this UI tree.

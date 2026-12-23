@@ -1642,6 +1642,19 @@ impl WgpuApp {
         self
     }
 
+    /// The title the window is created with.
+    #[cfg(any(test, all(target_os = "macos", feature = "appkit-host")))]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn window_title(&self) -> &str {
+        &self.window_title
+    }
+
+    /// Set the viewport the window is first created with.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_initial_viewport(&mut self, viewport: Size) {
+        self.scene.viewport = viewport;
+    }
+
     /// Whether the "modern Mac app" embedded-traffic-lights window chrome
     /// (#557) is armed for the next `resumed` event. See
     /// [`WgpuApp::set_embedded_titlebar`].

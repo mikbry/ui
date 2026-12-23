@@ -12,8 +12,8 @@
 //! ```text
 //!                  +------------------------+
 //!                  |          mikui          |  Bridge: picks a backend via
-//!                  |  (this crate, re-       features, hands users a single
-//!                  |   exports Mikui)        |  `mikui::Mikui` type.
+//!                  |  (this crate,           |  features, hands users
+//!                  |   Application, Window)  |  `mikui::Application`.
 //!                  +-----------+------------+
 //!                              |
 //!                +-------------+-------------+
@@ -40,8 +40,8 @@
 //!   (backend-specific projections of the contract), `high_level` (the
 //!   `Mikui` entry point), and `prelude`. Depends on [`mikui_core`] only.
 //! - **Bridge crate** (this crate) — picks **exactly one** backend at compile
-//!   time via Cargo features (`web`, `console`, or `wgpu`) and re-exports its
-//!   `Mikui` type plus the shared contract. Enabling more than one primary
+//!   time via Cargo features (`web`, `console`, or `wgpu`) and exports
+//!   `Application` and `Window` plus the shared contract. Enabling more than one primary
 //!   backend feature is a hard compile error (see ADR 0006): there is no
 //!   silent precedence, so feature unification cannot quietly swap the backend
 //!   a consumer intended.
@@ -53,38 +53,49 @@
 //!
 //! ## Using the bridge
 //!
-//! End users typically write:
+//! An application is an [`Application`] with a [`Window`] (ADR 0022). The same
+//! names come from `use mikui::*;` and `use mikui::prelude::*;`:
 //!
-//! ```ignore
-//! use mikui::prelude::*; // brings Mikui + mikui_core::prelude::*
+//! ```no_run
+//! use mikui::prelude::*;
 //!
-//! fn create_ui() -> Result<Mikui, MikuiError> {
-//!     Ok(Mikui::new()?.child(Text::new("hello")))
+//! fn main() -> Result<(), MikuiError> {
+//!     Application::new()?
+//!         .window(Window::new().title("Hello").child(Text::new("hello")))
+//!         .run()
 //! }
 //! ```
 //!
-//! With `--features web`, [`Mikui`] resolves to `mikui_web::Mikui` (DOM
-//! rendering via `wasm-bindgen`). With `--features console`, it resolves to
-//! `mikui_console::Mikui` (terminal rendering via `crossterm`). With
-//! `--features wgpu`, it resolves to `mikui_graphics::Mikui` (GPU scene rendering).
-//! Enabling more than one of these is a compile-time error. Without any
-//! backend feature, [`Mikui::new`] returns an [`MikuiError`] explaining what
-//! to enable — library consumers get a clear runtime message instead of an
-//! opaque link error.
+//! [`run()`](fn@crate::run) is the short form for one view.
 //!
-//! The [`run!`] macro takes care of converting backend-specific errors into
-//! the `Result` type the host platform expects (`JsValue` on web,
-//! `io::Error` on console), so showcase binaries can stay one-liners.
+//! With `--features web` the window is mounted into the DOM, with `--features
+//! console` it is drawn in the terminal, and with `--features wgpu` it is a
+//! native window. Enabling more than one of these is a compile-time error.
+//! Without any, [`Application::new`] returns a [`MikuiError`] that says what
+//! to enable. For now an application runs exactly one window.
+//!
+//! Names that belong to one renderer are in `mikui::graphics` and
+//! `mikui::console`, each behind that renderer's feature.
+//!
+//! `Mikui`, `app()` and `run!` still work and are deprecated.
 
-// #311: `Mikui::with_slug_font`'s parameter types. Re-exported here (rather
-// than requiring a direct `mikui-text` dependency) so a caller building the
-// pair — e.g. `examples/native-showcase` — names only `mikui`, the same single
-// dependency it already has.
-#[cfg(all(feature = "wgpu", feature = "slug"))]
-pub use mikui_graphics::{CompositeTextSystem, FontId};
+/// Names that belong to the Graphics renderer.
+#[cfg(feature = "wgpu")]
+pub mod graphics {
+    // #311: `Mikui::with_slug_font`'s parameter types, so a caller needs no
+    // direct `mikui-text` dependency.
+    #[cfg(feature = "slug")]
+    pub use mikui_graphics::{CompositeTextSystem, FontId};
 
-#[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
-pub use mikui_graphics::sidebar::WgpuSidebar;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use mikui_graphics::sidebar::WgpuSidebar;
+}
+
+/// Names that belong to the Console renderer.
+#[cfg(feature = "console")]
+pub mod console {
+    pub use mikui_console::ConsoleResizable;
+}
 
 // Mirrors `prelude::*` at the crate root (#565) so `use mikui::*;` and
 // `use mikui::prelude::*;` resolve to the same set of names. The explicit
@@ -113,6 +124,23 @@ pub use mikui_core::prelude::*;
 ))]
 compile_error!("mikui: enable exactly one primary backend feature: `web`, `console`, or `wgpu`");
 
+#[cfg(not(any(
+    all(feature = "web", feature = "console"),
+    all(feature = "web", feature = "wgpu"),
+    all(feature = "console", feature = "wgpu"),
+)))]
+mod application;
+// `application::run`, not `crate::run`: that would also name the `run!` macro.
+#[cfg(not(any(
+    all(feature = "web", feature = "console"),
+    all(feature = "web", feature = "wgpu"),
+    all(feature = "console", feature = "wgpu"),
+)))]
+pub use application::{run, Application, Window};
+
+#[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+const NO_RENDERER: &str = "No mikui backend feature enabled (enable `web`, `console`, or `wgpu`)";
+
 /// Cross-backend `Mikui` app.
 ///
 /// The component tree is built from the shared `mikui-core` model and dispatched
@@ -125,6 +153,9 @@ compile_error!("mikui: enable exactly one primary backend feature: `web`, `conso
     all(feature = "web", feature = "wgpu"),
     all(feature = "console", feature = "wgpu"),
 )))]
+#[deprecated(
+    note = "use `mikui::Application` and `mikui::Window`; the font, platform host, theme toggle and retained-run settings have no replacement yet"
+)]
 pub struct Mikui {
     #[cfg(feature = "console")]
     inner: mikui_console::prelude::Mikui,
@@ -141,6 +172,7 @@ pub struct Mikui {
     all(feature = "web", feature = "wgpu"),
     all(feature = "console", feature = "wgpu"),
 )))]
+#[allow(deprecated)] // the deprecated type's own methods
 impl Mikui {
     /// Create a new [`Mikui`] app for the backend selected by Cargo features.
     ///
@@ -209,9 +241,7 @@ impl Mikui {
 
         #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
         {
-            Err(MikuiError::initialization(
-                "No mikui backend feature enabled (enable `web`, `console`, or `wgpu`)",
-            ))
+            Err(MikuiError::initialization(NO_RENDERER))
         }
     }
 
@@ -260,7 +290,7 @@ impl Mikui {
 
     /// Mount responsive navigation and main content in a native WGPU window.
     #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
-    pub fn with_sidebar(self, sidebar: WgpuSidebar) -> Self {
+    pub fn with_sidebar(self, sidebar: graphics::WgpuSidebar) -> Self {
         Self {
             inner: self.inner.with_sidebar(sidebar),
         }
@@ -278,7 +308,7 @@ impl Mikui {
     ///   trees.
     ///
     /// It is the terminal call in the `new` → `child` → `run` builder
-    /// flow. Showcase binaries usually go through the [`run!`](crate::run)
+    /// flow. Showcase binaries usually go through the [`run!`](macro@crate::run)
     /// macro instead, which wraps this with platform-specific error
     /// conversion.
     ///
@@ -332,7 +362,7 @@ impl Mikui {
         Ok(())
     }
 
-    /// Pair a Slug-registered [`CompositeTextSystem`] with the [`FontId`]
+    /// Pair a Slug-registered [`CompositeTextSystem`](graphics::CompositeTextSystem) with the [`FontId`](graphics::FontId)
     /// component text should route through the Slug lane against (#311) —
     /// forwards to the wgpu backend's own `Mikui::with_slug_font`.
     ///
@@ -344,8 +374,8 @@ impl Mikui {
     #[cfg(all(feature = "wgpu", feature = "slug"))]
     pub fn with_slug_font(
         self,
-        text_system: CompositeTextSystem,
-        font_id: FontId,
+        text_system: graphics::CompositeTextSystem,
+        font_id: graphics::FontId,
     ) -> Result<Self, MikuiError> {
         Ok(Self {
             inner: self.inner.with_slug_font(text_system, font_id)?,
@@ -353,8 +383,8 @@ impl Mikui {
     }
 
     /// Bold/medium-aware sibling of [`Mikui::with_slug_font`] (#434) —
-    /// pairs a Slug-registered [`CompositeTextSystem`] with up to three
-    /// [`FontId`]s at once (regular, plus optional bold/medium
+    /// pairs a Slug-registered [`CompositeTextSystem`](graphics::CompositeTextSystem) with up to three
+    /// [`FontId`](graphics::FontId)s at once (regular, plus optional bold/medium
     /// counterparts) — forwards to the wgpu backend's own
     /// `Mikui::with_slug_font_weights`.
     ///
@@ -362,10 +392,10 @@ impl Mikui {
     #[cfg(all(feature = "wgpu", feature = "slug"))]
     pub fn with_slug_font_weights(
         self,
-        text_system: CompositeTextSystem,
-        font_id: FontId,
-        bold_font_id: Option<FontId>,
-        medium_font_id: Option<FontId>,
+        text_system: graphics::CompositeTextSystem,
+        font_id: graphics::FontId,
+        bold_font_id: Option<graphics::FontId>,
+        medium_font_id: Option<graphics::FontId>,
     ) -> Result<Self, MikuiError> {
         Ok(Self {
             inner: self.inner.with_slug_font_weights(
@@ -463,6 +493,8 @@ impl Mikui {
     all(feature = "web", feature = "wgpu"),
     all(feature = "console", feature = "wgpu"),
 )))]
+#[deprecated(note = "use `mikui::Application::new`")]
+#[allow(deprecated)] // returns the deprecated type
 pub fn app() -> Result<Mikui, MikuiError> {
     Mikui::new()
 }
@@ -490,6 +522,7 @@ fn js_value_to_mikui_error(value: wasm_bindgen::JsValue) -> MikuiError {
 ///
 /// `mikui::run!(create_ui, web)` returns `Result<(), wasm_bindgen::JsValue>`;
 /// `mikui::run!(create_ui, console)` returns `std::io::Result<()>`.
+#[deprecated(note = "use `mikui::run(view)` or `mikui::Application`")]
 #[macro_export]
 macro_rules! run {
     ($create_ui_fn:expr, web) => {{
@@ -559,24 +592,28 @@ macro_rules! run {
 }
 
 pub mod prelude {
-    // `Mikui` only exists when the one-backend invariant holds; on a conflicting
-    // feature set it is gated out so the sole error is the top-level
+    // These only exist when the one-backend invariant holds; on a conflicting
+    // feature set they are gated out so the sole error is the top-level
     // `compile_error!` rather than an additional unresolved-import (E0432).
     #[cfg(not(any(
         all(feature = "web", feature = "console"),
         all(feature = "web", feature = "wgpu"),
         all(feature = "console", feature = "wgpu"),
     )))]
+    #[allow(deprecated)] // still exported while deprecated
     pub use crate::app;
     #[cfg(not(any(
         all(feature = "web", feature = "console"),
         all(feature = "web", feature = "wgpu"),
         all(feature = "console", feature = "wgpu"),
     )))]
+    pub use crate::application::{run, Application, Window};
+    #[cfg(not(any(
+        all(feature = "web", feature = "console"),
+        all(feature = "web", feature = "wgpu"),
+        all(feature = "console", feature = "wgpu"),
+    )))]
+    #[allow(deprecated)] // still exported while deprecated
     pub use crate::Mikui;
-    #[cfg(all(feature = "wgpu", feature = "slug"))]
-    pub use crate::{CompositeTextSystem, FontId};
-    #[cfg(feature = "console")]
-    pub use mikui_console::ConsoleResizable;
     pub use mikui_core::prelude::*;
 }

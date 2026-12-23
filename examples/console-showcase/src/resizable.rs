@@ -1,5 +1,7 @@
+use mikui::console::ConsoleResizable;
 use mikui::prelude::*;
 
+#[allow(deprecated)] // the showcase still runs on `Mikui`
 pub fn run() -> Result<(), mikui::MikuiError> {
     let limits = PanelLimits {
         min: 20.0,

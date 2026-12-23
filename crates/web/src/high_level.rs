@@ -37,6 +37,7 @@ pub struct Mikui {
     app: Rc<RefCell<WebApp>>,
     core: mikui_core::components::Mikui,
     registry: WebRendererRegistry,
+    title: Option<String>,
 }
 
 impl Mikui {
@@ -52,7 +53,23 @@ impl Mikui {
             app,
             core: mikui_core::components::Mikui::new(),
             registry: WebRendererRegistry::with_defaults(),
+            title: None,
         })
+    }
+
+    /// Wrap a pre-built [`mikui_core::components::Mikui`], mounted like
+    /// [`Mikui::new`] in the element with the ID `app`.
+    pub fn from_core(core: mikui_core::components::Mikui) -> Result<Self, JsValue> {
+        let mut mikui = Self::new()?;
+        mikui.core = core;
+        Ok(mikui)
+    }
+
+    /// Set the page's `document.title` when the app mounts. Without it the
+    /// title is left alone.
+    pub fn with_window_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
     }
 
     pub fn child(mut self, child: impl Component + 'static) -> Self {
@@ -106,6 +123,9 @@ impl Mikui {
         self.app.borrow().mount()?;
 
         let document = crate::utils::document();
+        if let Some(title) = &self.title {
+            document.set_title(title);
+        }
         let (tree, _registry_unused) = self.core.into_parts();
         let tree_rc = Rc::new(RefCell::new(tree));
 

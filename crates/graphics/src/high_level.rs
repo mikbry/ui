@@ -133,6 +133,14 @@ pub struct Mikui {
     /// native-only.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     vibrancy: bool,
+    /// Window title set with [`Mikui::with_window_title`]; `None` keeps the
+    /// `WgpuApp`'s own.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    window_title: Option<String>,
+    /// Window size set with [`Mikui::with_window_size`]; `None` keeps the
+    /// scene's viewport.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    window_size: Option<Size>,
 }
 
 impl Mikui {
@@ -153,6 +161,8 @@ impl Mikui {
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
             vibrancy: false,
+            window_title: None,
+            window_size: None,
         })
     }
 
@@ -178,6 +188,8 @@ impl Mikui {
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
             vibrancy: false,
+            window_title: None,
+            window_size: None,
         })
     }
 
@@ -212,6 +224,8 @@ impl Mikui {
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
             vibrancy: false,
+            window_title: None,
+            window_size: None,
         })
     }
 
@@ -384,6 +398,18 @@ impl Mikui {
         self
     }
 
+    /// Set the window's title. Without it the title is "mikui".
+    pub fn with_window_title(mut self, title: impl Into<String>) -> Self {
+        self.window_title = Some(title.into());
+        self
+    }
+
+    /// Set the window's content size in logical pixels.
+    pub fn with_window_size(mut self, size: Size) -> Self {
+        self.window_size = Some(size);
+        self
+    }
+
     /// Shared handle for a showcase's own visible theme-toggle button
     /// (#569) — give the clone to that button's `Button::on_press`
     /// handler (`move || flag.set(true)`; a plain `Fn()` has no
@@ -430,6 +456,8 @@ impl Mikui {
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
             vibrancy: false,
+            window_title: None,
+            window_size: None,
         }
     }
 
@@ -504,20 +532,8 @@ impl Mikui {
         if appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref())
             .map_err(MikuiError::initialization)?
         {
-            let chrome = if app.embedded_titlebar() {
-                mikui_native::appkit::AppKitWindowChrome::Compact
-            } else {
-                mikui_native::appkit::AppKitWindowChrome::Standard
-            };
-            let size = app.scene().viewport;
-            return crate::appkit_host::run(
-                app,
-                crate::appkit_host::AppKitHostOptions {
-                    chrome,
-                    content_size: [f64::from(size.width), f64::from(size.height)],
-                    ..Default::default()
-                },
-            );
+            let options = appkit_options(&app);
+            return crate::appkit_host::run(app, options);
         }
 
         #[cfg(winit_shell)]
@@ -599,7 +615,7 @@ impl Mikui {
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app.set_embedded_titlebar(self.embedded_titlebar);
             app.set_vibrancy(self.vibrancy);
-            app
+            apply_window(app, self.window_title.take(), self.window_size)
         } else {
             let mut app = self.app;
             if let Some(text_system) = self.text_system.take() {
@@ -618,8 +634,36 @@ impl Mikui {
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app.set_embedded_titlebar(self.embedded_titlebar);
             app.set_vibrancy(self.vibrancy);
-            app
+            apply_window(app, self.window_title.take(), self.window_size)
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_window(mut app: WgpuApp, title: Option<String>, size: Option<Size>) -> WgpuApp {
+    if let Some(size) = size {
+        app.set_initial_viewport(size);
+    }
+    match title {
+        Some(title) => app.with_window_title(title),
+        None => app,
+    }
+}
+
+/// The AppKit window `app` asks for.
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+fn appkit_options(app: &WgpuApp) -> crate::appkit_host::AppKitHostOptions {
+    let chrome = if app.embedded_titlebar() {
+        mikui_native::appkit::AppKitWindowChrome::Compact
+    } else {
+        mikui_native::appkit::AppKitWindowChrome::Standard
+    };
+    let size = app.scene().viewport;
+    crate::appkit_host::AppKitHostOptions {
+        title: app.window_title().to_string(),
+        chrome,
+        content_size: [f64::from(size.width), f64::from(size.height)],
+        ..Default::default()
     }
 }
 
@@ -636,6 +680,57 @@ mod tests {
         // observable through the test build of the rebuild path.
         assert!(mikui.core.is_some());
         assert!(mikui.registry.is_some());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn into_app_applies_the_window_title_and_size() {
+        let app = Mikui::new()
+            .expect("Mikui::new")
+            .with_window_title("Hello")
+            .with_window_size(Size::new(320.0, 200.0))
+            .into_app();
+        assert_eq!(app.window_title(), "Hello");
+        assert_eq!(app.scene().viewport, Size::new(320.0, 200.0));
+
+        let app = Mikui::with_scene(Scene::new(Size::new(640.0, 480.0)))
+            .with_window_title("Scene")
+            .with_window_size(Size::new(320.0, 200.0))
+            .into_app();
+        assert_eq!(app.window_title(), "Scene");
+        assert_eq!(app.scene().viewport, Size::new(320.0, 200.0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn into_app_without_title_or_size_keeps_the_defaults() {
+        let app = Mikui::new().expect("Mikui::new").into_app();
+        assert_eq!(app.window_title(), "mikui");
+        assert_eq!(app.scene().viewport, Size::new(1280.0, 720.0));
+
+        let app = Mikui::with_scene(Scene::new(Size::new(640.0, 480.0))).into_app();
+        assert_eq!(app.window_title(), "mikui");
+        assert_eq!(app.scene().viewport, Size::new(640.0, 480.0));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn appkit_options_carry_the_apps_title_and_size() {
+        let app = Mikui::new()
+            .expect("Mikui::new")
+            .with_window_title("Hello")
+            .with_window_size(Size::new(320.0, 200.0))
+            .into_app();
+        let options = appkit_options(&app);
+        assert_eq!(options.title, "Hello");
+        assert_eq!(options.content_size, [320.0, 200.0]);
+
+        let options = appkit_options(&WgpuApp::new(Scene::new(Size::new(10.0, 20.0))));
+        assert_eq!(options.title, "mikui");
+        let options = appkit_options(
+            &WgpuApp::new(Scene::new(Size::new(10.0, 20.0))).with_window_title("Direct"),
+        );
+        assert_eq!(options.title, "Direct");
     }
 
     #[test]

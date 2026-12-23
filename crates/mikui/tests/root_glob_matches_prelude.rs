@@ -20,6 +20,7 @@ fn root_glob_exposes_the_same_contract_types_as_prelude() {
 }
 
 #[cfg(feature = "console")]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn root_glob_console_backend_accepts_a_component_tree() {
     let app = Mikui::new().expect("console init should succeed without a real TTY");
@@ -32,6 +33,7 @@ fn root_glob_console_backend_accepts_a_component_tree() {
 /// through `use mikui::prelude::*;` — the free function follows the same
 /// root/prelude mirroring contract #565 already established for `Mikui`.
 #[cfg(feature = "console")]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn root_glob_exposes_the_app_free_function() {
     let app = app().expect("console init should succeed without a real TTY");
@@ -40,8 +42,8 @@ fn root_glob_exposes_the_app_free_function() {
 
 #[cfg(all(feature = "wgpu", feature = "slug"))]
 #[test]
-fn root_glob_exposes_the_slug_font_types() {
+fn graphics_module_exposes_the_slug_font_types() {
     fn assert_send_or_anything<T>() {}
-    assert_send_or_anything::<CompositeTextSystem>();
-    assert_send_or_anything::<FontId>();
+    assert_send_or_anything::<mikui::graphics::CompositeTextSystem>();
+    assert_send_or_anything::<mikui::graphics::FontId>();
 }

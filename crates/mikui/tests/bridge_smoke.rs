@@ -18,6 +18,7 @@
 use mikui::prelude::*;
 
 #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn without_a_backend_feature_init_reports_a_clear_error() {
     let err = match Mikui::new() {
@@ -36,6 +37,7 @@ fn without_a_backend_feature_init_reports_a_clear_error() {
 /// semantics. This pins down that it actually returns a usable `Mikui`
 /// rather than a distinct or stub type.
 #[cfg(feature = "console")]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn app_free_function_mirrors_mikui_new() {
     let app = mikui::app().expect("console init should succeed without a real TTY");
@@ -45,6 +47,7 @@ fn app_free_function_mirrors_mikui_new() {
 }
 
 #[cfg(feature = "console")]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn console_backend_accepts_a_component_tree() {
     let app = Mikui::new().expect("console init should succeed without a real TTY");
@@ -66,12 +69,13 @@ fn console_backend_accepts_a_component_tree() {
 /// `mikui_graphics::Mikui::with_slug_font` directly. No font fixture needed: the
 /// rejection fires before any SFNT bytes would be touched.
 #[cfg(all(feature = "wgpu", feature = "slug"))]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn with_slug_font_forwards_the_wgpu_backends_rejection() {
-    let text_system = mikui::CompositeTextSystem::new();
+    let text_system = mikui::graphics::CompositeTextSystem::new();
     let result = Mikui::new()
         .expect("wgpu init should succeed headlessly")
-        .with_slug_font(text_system, mikui::FontId::BITMAP);
+        .with_slug_font(text_system, mikui::graphics::FontId::BITMAP);
     let message = match result {
         Ok(_) => panic!("FontId::BITMAP is never a Slug-class face"),
         Err(e) => e.to_string(),

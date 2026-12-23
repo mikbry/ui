@@ -65,6 +65,7 @@ fn toggles(group: bool) -> std::io::Result<()> {
     result
 }
 
+#[allow(deprecated)] // the showcase still runs on `Mikui` and `run!`
 fn main() -> std::io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     for arg in &args {

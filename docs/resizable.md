@@ -93,8 +93,10 @@ cancellation. Route unmodified keys while the divider has focus.
 
 ## Console
 
-Use `ConsoleResizable::new(model, rows, primary, secondary)` with the Console
-`Mikui` entry point. Each pane accepts a component subtree. The row count is a
+Use `ConsoleResizable::new(model, rows, primary, secondary)` in a
+`mikui::Window`, or with the Console renderer's `Mikui`. In the `mikui` crate the
+type is `mikui::console::ConsoleResizable`. Each pane accepts a component
+subtree. The row count is a
 preferred height, including the divider row in a vertical split. Console
 rounds the model's percentages to terminal cells, then clips content to each
 pane. Child nodes and edited values survive divider and terminal resizes.
