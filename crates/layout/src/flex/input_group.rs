@@ -44,7 +44,7 @@ pub(super) fn layout(
             NodeKind::Text(text) => {
                 let line = measure_node_text(tree, id, measure, text, &child.resolved, None);
                 let (pad_x, pad_y) = leaf_padding_px(&child.resolved);
-                let basis = line.size.width + pad_x * 2.0;
+                let basis = square_side(tree, child).unwrap_or(line.size.width + pad_x * 2.0);
                 let height = line.size.height + pad_y * 2.0;
                 ComputedNode::text_leaf(Size::new(basis, height), basis)
             }

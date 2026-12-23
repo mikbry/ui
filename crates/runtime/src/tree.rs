@@ -1777,6 +1777,16 @@ impl AppTree {
         changed
     }
 
+    /// Give a node the text size and leading of its ancestors, for what its
+    /// own class leaves open. Only the resolved style changes: the DOM inherits
+    /// both through CSS. A later [`AppTree::set_class`] keeps them.
+    pub fn set_inherited_text(&mut self, id: NodeId, inherited: crate::style::InheritedText) {
+        self.set_presentation(id, inherited);
+        if let Some(node) = self.get_mut(id) {
+            node.resolved.inherit_text(inherited);
+        }
+    }
+
     /// Replace a node's class string in place, re-resolving its style —
     /// same no-op-on-equal, same-`NodeId`-survives contract as
     /// [`AppTree::set_text`] (#268). Returns `false` (no mutation) when
@@ -1784,6 +1794,9 @@ impl AppTree {
     /// stale/missing, or on a parse error (never today — see
     /// [`StyleClass::parse`]).
     pub fn set_class(&mut self, id: NodeId, class: &str) -> Result<bool, ClassParseError> {
+        let inherited = self
+            .presentation::<crate::style::InheritedText>(id)
+            .copied();
         let changed = {
             let Some(node) = self.get_mut(id) else {
                 return Ok(false);
@@ -1793,6 +1806,9 @@ impl AppTree {
             } else {
                 node.class.set_raw(class);
                 node.resolved = node.class.parse()?;
+                if let Some(inherited) = inherited {
+                    node.resolved.inherit_text(inherited);
+                }
                 true
             }
         };

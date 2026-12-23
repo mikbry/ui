@@ -165,31 +165,36 @@ fn lower_section(
             let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
             registry.lower_children(&mut cell.children, tree, cell_id)?;
             if cell.plain_text {
-                inherit_text_size(tree, cell_id);
+                inherit_text_style(tree, cell_id);
             }
         }
     }
     Ok(())
 }
 
-/// Give a cell's plain text the size of its cell, row or table, else the
-/// table's 14px. Only the resolved style: the DOM inherits it through CSS, and
-/// a class on the text would override that.
-fn inherit_text_size(tree: &mut AppTree, cell: NodeId) {
-    let mut size = None;
+/// Give a cell's plain text the size and leading of its cell, row or table,
+/// else the table's 14px on its paired line.
+fn inherit_text_style(tree: &mut AppTree, cell: NodeId) {
+    use mikui_runtime::style::{InheritedText, TextSize};
+    let mut inherited = InheritedText::default();
     let mut at = Some(cell);
     while let Some(node) = at.and_then(|id| tree.get(id)) {
-        size = node.resolved.text_size;
-        if size.is_some() || matches!(node.kind, mikui_runtime::NodeKind::Table(_)) {
+        // A nearer size brings its own line, so a leading further out is lost.
+        if inherited.size.is_none() && inherited.leading.is_none() {
+            inherited.leading = node.resolved.leading_variant();
+        }
+        inherited.size = inherited.size.or(node.resolved.text_size);
+        if inherited.size.is_some() || matches!(node.kind, mikui_runtime::NodeKind::Table(_)) {
             break;
         }
         at = node.parent;
     }
+    inherited.size = inherited.size.or(Some(TextSize::Sm));
     let text = tree
         .get(cell)
         .and_then(|node| node.children.first().copied());
-    if let Some(text) = text.and_then(|id| tree.get_mut(id)) {
-        text.resolved.text_size = size.or(Some(mikui_runtime::style::TextSize::Sm));
+    if let Some(text) = text {
+        tree.set_inherited_text(text, inherited);
     }
 }
 
@@ -389,6 +394,47 @@ mod tests {
                     .unwrap();
                 assert_eq!(node.resolved.text_size, Some(expected));
                 assert_eq!(node.class.raw(), "");
+            }
+        }
+    }
+
+    #[test]
+    fn plain_cell_text_follows_the_nearest_leading_and_keeps_both_in_set_class() {
+        use mikui_runtime::style::{Leading, TextSize};
+        for (table, cell, size, leading) in [
+            (
+                "text-lg leading-tight",
+                "",
+                TextSize::Lg,
+                Some(Leading::Tight),
+            ),
+            ("leading-tight", "", TextSize::Sm, Some(Leading::Tight)),
+            ("text-lg", "leading-none", TextSize::Lg, Some(Leading::None)),
+            // The nearer size brings its own line.
+            ("leading-tight", "text-lg", TextSize::Lg, None),
+        ] {
+            let mut app = Mikui::new().child(
+                Table::new()
+                    .class(table)
+                    .row(TableRow::new().cell(TableCell::text("a").class(cell))),
+            );
+            let find = |node: &&mikui_runtime::Node| matches!(node.kind, NodeKind::Text(_));
+            let id = app.tree().nodes().find(find).unwrap().id;
+            for (class, size, leading) in [
+                ("", size, leading),
+                ("font-bold", size, leading),
+                ("leading-relaxed", size, Some(Leading::Relaxed)),
+                ("text-xl", TextSize::Xl, None),
+                ("", size, leading),
+            ] {
+                app.tree_mut().set_class(id, class).unwrap();
+                let style = &app.tree().get(id).unwrap().resolved;
+                assert_eq!(style.text_size, Some(size), "{table} / {cell} / {class}");
+                assert_eq!(
+                    style.leading_variant(),
+                    leading,
+                    "{table} / {cell} / {class}"
+                );
             }
         }
     }

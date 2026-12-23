@@ -308,6 +308,14 @@ impl Leading {
     }
 }
 
+/// Text size and leading a node takes from its ancestors; see
+/// [`crate::AppTree::set_inherited_text`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct InheritedText {
+    pub size: Option<TextSize>,
+    pub leading: Option<Leading>,
+}
+
 /// Parsed structural view of a class string.
 ///
 /// Every field is `Option` / `bool` / small numeric — the renderer reads
@@ -460,6 +468,18 @@ impl ResolvedStyle {
     pub fn leading_variant(&self) -> Option<Leading> {
         self.leading
             .or_else(|| self.leading_none.then_some(Leading::None))
+    }
+
+    /// Fill in what the node's own class leaves open, as CSS inheritance does.
+    /// A size brings its paired line, so it also stops an inherited leading.
+    pub(crate) fn inherit_text(&mut self, inherited: InheritedText) {
+        if self.text_size.is_some() {
+            return;
+        }
+        self.text_size = inherited.size;
+        if let (None, Some(leading)) = (self.leading_variant(), inherited.leading) {
+            set_leading(self, leading);
+        }
     }
 
     /// Background/foreground override declared by a `hover:` state variant,

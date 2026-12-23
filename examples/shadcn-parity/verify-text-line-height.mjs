@@ -20,7 +20,8 @@ const components = {
 };
 const panes = { gpu: 'webgpu.html' };
 // The canvas has its own Arabic face and the reference the system's, so a text
-// can wrap to another number of lines: count whole lines there, and no boxes.
+// can wrap to another number of lines: count whole lines there, also in the
+// height of a box, and report the box positions that are not compared.
 const wrapsApart = (pane, id) => pane === 'gpu' && id === 'rtl';
 const chosen = process.argv.slice(2);
 for (const id of chosen) assert.ok(components[id], 'unknown component ' + id);
@@ -84,7 +85,7 @@ try {
     ]);
     for (const [index, pane] of Object.keys(panes).entries()) {
       const { result } = drawn[index];
-      let top = 0, pairs = 0;
+      let top = 0, pairs = 0, apartBoxes = 0;
       const before = failures.length;
       for (const { id, height } of reference.rows) {
         const actual = pane !== 'gpu' ? result.texts[id] : result.texts
@@ -114,15 +115,19 @@ try {
         const got = result.boxes[index];
         let end = 0;
         const row = reference.rows.find(({ height }) => want.y < (end += height)).id;
-        if (wrapsApart(pane, row)) return;
+        const apart = wrapsApart(pane, row);
         const where = `${component}/${row} ${pane} ${boxes} ${index + 1}`;
-        if (Math.abs(want.y - got.y) > 0.6) failures.push(`${where}: starts at ${want.y}px in the reference, ${got.y}px here`);
-        const tall = pane === 'gpu' ? want.withDivider : want.height;
+        if (apart) apartBoxes += 1;
+        else if (Math.abs(want.y - got.y) > 0.6) failures.push(`${where}: starts at ${want.y}px in the reference, ${got.y}px here`);
+        const line = reference.result.texts[row][0].line;
+        const wanted = pane === 'gpu' ? want.withDivider : want.height;
+        const tall = apart ? wanted + Math.round((got.height - wanted) / line) * line : wanted;
         if (heights && Math.abs(tall - got.height) > 0.6)
           failures.push(`${where}: ${tall}px tall in the reference, ${got.height}px here`);
       });
       if (pairs < matched) failures.push(`${component} ${pane}: only ${pairs} texts matched, expected at least ${matched}`);
-      console.log(`${component} ${pane}: ${pairs} texts matched, ${failures.length - before} failure(s)`);
+      console.log(`${component} ${pane}: ${pairs} texts matched, ${failures.length - before} failure(s)`
+        + (apartBoxes ? `; positions of ${apartBoxes} RTL boxes not compared: the Arabic face can wrap differently` : ''));
     }
   }
 } finally {
