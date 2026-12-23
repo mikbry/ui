@@ -220,6 +220,18 @@ struct ReadableCanvas {
     present: OpaqueSrgbPresent,
 }
 
+/// What the frame's target is cleared with. The canvas is opaque and ignores
+/// alpha, but a scrim reads the target back as premultiplied values: a target
+/// that is sampled is cleared opaque, or a translucent theme surface would
+/// turn dark under a modal.
+fn clear_color(surface: mikui_graphics::Color, mode: CanvasRenderMode, sampled: bool) -> [f32; 4] {
+    let [r, g, b, a] = match mode {
+        CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
+        CanvasRenderMode::ReadableSrgb => surface.to_linear_rgba(),
+    };
+    [r, g, b, if sampled { 1.0 } else { a }]
+}
+
 fn supports_readable_srgb(
     config: &wgpu::SurfaceConfiguration,
     features: wgpu::TextureFormatFeatures,
@@ -261,6 +273,11 @@ struct CanvasApp {
     config: wgpu::SurfaceConfiguration,
     renderer: EmbeddedRenderer,
     readable: Option<ReadableCanvas>,
+    /// Direct mode's readable attachment, held only while a scrim is painted.
+    scrim_present: Option<OpaqueSrgbPresent>,
+    /// Whether the canvas format can be sampled. Without it a scrim paints its
+    /// flat fallback.
+    scrim_target_supported: bool,
     active_render_mode: CanvasRenderMode,
     core: mikui_core::components::Mikui,
     retired: Retired,
@@ -1478,18 +1495,31 @@ impl CanvasApp {
             .readable
             .as_mut()
             .filter(|_| mode == CanvasRenderMode::ReadableSrgb);
-        let (renderer, target) = match &mut readable {
-            Some(readable) => (
+        // A scrim samples what is under it, and the canvas itself cannot be
+        // sampled: draw into an attachment of its format while one is open.
+        let has_scrim = scene
+            .primitives
+            .iter()
+            .any(|primitive| matches!(primitive, Primitive::Scrim(_)));
+        if !has_scrim || readable.is_some() {
+            self.scrim_present = None;
+        } else if self.scrim_target_supported && self.scrim_present.is_none() {
+            self.scrim_present = Some(OpaqueSrgbPresent::unchanged(
+                &self.device,
+                self.config.format,
+            ));
+        }
+        let sampleable = readable.is_some() || self.scrim_present.is_some();
+        let (renderer, target) = match (&mut readable, &mut self.scrim_present) {
+            (Some(readable), _) => (
                 &mut readable.renderer,
                 readable.present.target(&self.device, physical),
             ),
-            None => (&mut self.renderer, &view),
+            (None, Some(present)) => (&mut self.renderer, present.target(&self.device, physical)),
+            (None, None) => (&mut self.renderer, &view),
         };
         let surface = self.theme.tokens.surface;
-        let [r, g, b, a] = match mode {
-            CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
-            CanvasRenderMode::ReadableSrgb => surface.to_linear_rgba(),
-        };
+        let [r, g, b, a] = clear_color(surface, mode, sampleable);
 
         // EmbeddedRenderer loads its target. Initialize it before drawing.
         {
@@ -1516,18 +1546,32 @@ impl CanvasApp {
             });
         }
 
-        renderer.render_into(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            target,
-            physical,
-            scene,
-            self.text_system.as_ref(),
-        );
+        if sampleable {
+            renderer.render_into_readable(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                target,
+                physical,
+                scene,
+                self.text_system.as_ref(),
+            );
+        } else {
+            renderer.render_into(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                target,
+                physical,
+                scene,
+                self.text_system.as_ref(),
+            );
+        }
 
         if let Some(readable) = readable {
             readable.present.present(&mut encoder, &view);
+        } else if let Some(present) = &self.scrim_present {
+            present.present(&mut encoder, &view);
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
@@ -7652,6 +7696,11 @@ pub async fn mount_with_render_mode(
         present: OpaqueSrgbPresent::new(&device, surface_format),
     });
 
+    let scrim_target_supported = adapter
+        .get_texture_format_features(surface_format)
+        .allowed_usages
+        .contains(OpaqueSrgbPresent::USAGE);
+
     let app = CanvasApp {
         canvas: canvas.clone(),
         editor_semantics: editor_semantics::EditorSemantics::default(),
@@ -7661,6 +7710,8 @@ pub async fn mount_with_render_mode(
         config,
         renderer,
         readable,
+        scrim_present: None,
+        scrim_target_supported,
         active_render_mode: CanvasRenderMode::Direct,
         core,
         retired: Retired::default(),
@@ -8498,6 +8549,18 @@ mod tests {
     // function with no real `web_sys`/DOM/GPU call, so `wasm-pack test
     // --node crates/web --features webgpu` is what actually runs them
     // (confirmed empirically, #391 review).
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_target_a_scrim_samples_is_cleared_opaque_under_a_translucent_surface() {
+        let surface = mikui_graphics::Color::rgba(1.0, 0.5, 0.25, 0.5);
+        for mode in [CanvasRenderMode::Direct, CanvasRenderMode::ReadableSrgb] {
+            let sampled = clear_color(surface, mode, true);
+            let unsampled = clear_color(surface, mode, false);
+            assert_eq!(sampled[3], 1.0, "{mode:?}");
+            assert_eq!(unsampled[3], 0.5, "{mode:?}");
+            assert_eq!(sampled[..3], unsampled[..3], "{mode:?}");
+        }
+    }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn readable_srgb_requires_an_opaque_sdr_surface_and_readable_blendable_storage() {
