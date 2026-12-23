@@ -12,14 +12,16 @@ const components = {
   accordion: { matched: 8, boxes: 'accordion-trigger' },
   alert: { matched: 14, boxes: 'alert', heights: true },
   item: { matched: 30 },
-  // Another Arabic face wraps one description to a second line.
-  card: { matched: 15, skip: ['rtl'] },
+  card: { matched: 15 },
   // Its headings are legends and its description is split around a link.
   field: { matched: 30, skip: ['group'] },
   empty: { matched: 14 },
   'data-table': { matched: 8 },
 };
 const panes = { gpu: 'webgpu.html' };
+// The canvas has its own Arabic face and the reference the system's, so a text
+// can wrap to another number of lines: count whole lines there, and no boxes.
+const wrapsApart = (pane, id) => pane === 'gpu' && id === 'rtl';
 const chosen = process.argv.slice(2);
 for (const id of chosen) assert.ok(components[id], 'unknown component ' + id);
 
@@ -94,7 +96,8 @@ try {
             const wanted = want.line * want.lines, found = got.height ?? got.line * got.lines;
             pairs += 1;
             const where = `${component}/${id} ${pane} "${text.slice(0, 40)}"`;
-            if (Math.abs(wanted - found) > 0.3)
+            const lines = Math.max(1, Math.round(found / want.line));
+            if (Math.abs((wrapsApart(pane, id) ? lines * want.line : wanted) - found) > 0.3)
               failures.push(`${where}: ${want.lines} line(s) of ${want.line}px are ${wanted}px in the reference, ${found}px here`);
           });
         }
@@ -106,6 +109,7 @@ try {
         const got = result.boxes[index];
         let end = 0;
         const row = reference.rows.find(({ height }) => want.y < (end += height)).id;
+        if (wrapsApart(pane, row)) return;
         const where = `${component}/${row} ${pane} ${boxes} ${index + 1}`;
         if (Math.abs(want.y - got.y) > 0.6) failures.push(`${where}: starts at ${want.y}px in the reference, ${got.y}px here`);
         if (heights && Math.abs(want.height - got.height) > 0.6)
