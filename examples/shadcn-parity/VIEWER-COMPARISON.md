@@ -78,3 +78,82 @@ Never measured by this check:
 - right-to-left beyond the RTL examples
 - differences below the threshold: a small example in a tall row can stay under 0.2 %, so "does not differ" is not "identical"
 - anything the page draws over the canvas: the canvas is read from its render attachment
+
+## linux-software
+
+- Revision: db641d2aece96a77c7fa2d51a5b29f4129f1c35a; a test merge of 44b8ddd1b8ec093b6fb71abebf2e955141175a35 into 840c261d457404bff29c979376cd3ca900e6c209
+- Browser: Chrome/159.0.8154.58
+- Graphics adapter: google swiftshader (software)
+- Platform: linux; date: 2026-12-23; pane width: 640
+- Thresholds: wrong 40, changed 3, titlePx 24, rowShare 0.002, stateShare 0.002, reactionPx 6, openPx 200, extentLow 0.4, extentHigh 2.5, blurReference 0.75, blurMargin 0.2
+
+| Component | DOM measured | DOM differ light | DOM differ dark | DOM states differ | DOM worst | WebGPU measured | WebGPU differ light | WebGPU differ dark | WebGPU states differ | WebGPU worst |
+|---|---|---|---|---|---|---|---|---|---|---|
+| accordion | 14/14 | 1 | 1 | 4/41 | 4.9 % card (dark) | 14/14 | 7 | 7 | 40/43 | 5.2 % borders (dark) |
+| alert | 12/12 | 6 | 6 | 0/7 | 1.4 % demo (light) | 12/12 | 6 | 6 | 2/9 | 4.7 % demo (dark) |
+| alert-dialog | 14/14 | 0 | 0 | 11/41 | – | 14/14 | 6 | 6 | 23/43 | 1.7 % rtl (dark) |
+| aspect-ratio | 8/8 | 0 | 0 | 0/3 | – | 8/8 | 1 | 1 | 2/5 | 0.5 % rtl (dark) |
+| attachment | 12/12 | 6 | 6 | 12/20 | 3.1 % image (light) | 12/12 | 6 | 6 | 15/24 | 4.3 % image (light) |
+| avatar | 20/20 | 0 | 0 | 2/7 | – | 20/20 | 6 | 6 | 5/9 | 1.4 % rtl (light) |
+| badge | 14/14 | 0 | 0 | 2/7 | – | 14/14 | 7 | 7 | 5/9 | 2.5 % rtl (dark) |
+| breadcrumb | 14/14 | 7 | 7 | 18/37 | 1.8 % demo (dark) | 14/14 | 7 | 7 | 34/39 | 1.9 % ellipsis (dark) |
+| bubble | 18/18 | 9 | 9 | 24/24 | 5.6 % group (light) | 18/18 | 9 | 9 | 14/14 | 7.7 % reactions (dark) |
+| button | 30/30 | 1 | 1 | 10/59 | 0.8 % spinner (light) | 30/30 | 8 | 8 | 23/61 | 1.2 % rtl (light) |
+| calendar | 22/22 | 11 | 11 | 20/45 | 5.6 % custom-days (dark) | 22/22 | 11 | 11 | 18/39 | 5.6 % custom-days (dark) |
+| card | 12/12 | 6 | 6 | 3/23 | 7.3 % spacing (dark) | 12/12 | 6 | 6 | 9/23 | 8.6 % edge-to-edge (dark) |
+| carousel | 14/14 | 1 | 1 | 6/29 | 0.3 % orientation (dark) | 14/14 | 2 | 2 | 10/31 | 0.3 % orientation (dark) |
+| chart | 16/16 | 8 | 8 | 2/5 | 38.3 % axis (light) | 16/16 | 8 | 8 | 1/5 | 38.8 % axis (dark) |
+| checkbox | 16/16 | 8 | 8 | 4/11 | 4.6 % description (dark) | 16/16 | 8 | 8 | 10/13 | 5.6 % table (dark) |
+| code-block | 50/50 | 25 | 25 | 67/73 | 7.9 % typeset (dark) | 50/50 | 25 | 25 | 71/75 | 7.2 % typeset (dark) |
+| collapsible | 10/10 | 3 | 4 | 10/27 | 1.3 % file-tree (dark) | 10/10 | 4 | 4 | 12/29 | 1.3 % settings (dark) |
+| combobox | 24/24 | 11 | 11 | 42/63 | 2.4 % invalid (dark) | 24/24 | 11 | 12 | 44/47 | 3.3 % invalid (dark) |
+| command | 12/12 | 2 | 2 | 6/21 | 2.5 % demo (dark) | 12/12 | 2 | 2 | 8/23 | 2.5 % demo (dark) |
+| context-menu | 22/22 | 11 | 11 | 20/23 | 2.4 % sides (dark) | 22/22 | 11 | 11 | 21/24 | 2.9 % sides (dark) |
+| data-table | 4/4 | 2 | 2 | 4/9 | 5.2 % demo (dark) | 4/4 | 2 | 2 | 6/11 | 5.4 % demo (dark) |
+| date-picker | 16/16 | 8 | 8 | 30/47 | 3.7 % natural-language (dark) | 16/16 | 8 | 8 | 32/49 | 3.6 % natural-language (dark) |
+| dialog | 12/12 | 0 | 0 | 15/35 | – | 12/12 | 5 | 5 | 21/37 | 0.7 % rtl (light) |
+| direction | 2/2 | 1 | 1 | 0/5 | 5.2 % rtl (dark) | 2/2 | 1 | 1 | 4/7 | 6.3 % rtl (dark) |
+| drawer | 14/14 | 0 | 0 | 28/42 | – | 14/14 | 3 | 3 | 28/42 | 0.3 % sides (light) |
+| dropdown-menu | 26/26 | 0 | 0 | 35/75 | – | 26/26 | 2 | 1 | 38/77 | 1.2 % rtl (dark) |
+| empty | 14/14 | 3 | 3 | 11/29 | 1.8 % input-group (dark) | 14/14 | 7 | 7 | 17/31 | 2.4 % input-group (dark) |
+| field | 26/26 | 13 | 13 | 26/36 | 4.1 % group (dark) | 26/26 | 13 | 13 | 24/33 | 4.3 % checkbox (dark) |
+| hover-card | 8/8 | 0 | 0 | 8/23 | – | 8/8 | 1 | 1 | 14/24 | 0.9 % rtl (dark) |
+| input | 30/30 | 15 | 15 | 25/33 | 4.2 % invalid (dark) | 30/30 | 15 | 15 | 34/39 | 4.0 % invalid (dark) |
+| input-group | 28/28 | 14 | 14 | 30/41 | 3.6 % block-end (dark) | 28/28 | 14 | 14 | 33/43 | 3.5 % spinner (dark) |
+| input-otp | 20/20 | 7 | 7 | 4/7 | 5.4 % form (dark) | 20/20 | 6 | 6 | 4/7 | 4.2 % form (dark) |
+| item | 22/22 | 1 | 1 | 13/37 | 1.8 % image (dark) | 22/22 | 10 | 10 | 15/31 | 2.3 % image (dark) |
+| kbd | 12/12 | 2 | 2 | 5/15 | 1.4 % group (dark) | 12/12 | 5 | 5 | 10/17 | 1.6 % input-group (dark) |
+| label | 6/6 | 1 | 1 | 2/7 | 3.5 % field (dark) | 6/6 | 3 | 3 | 8/12 | 4.1 % field (dark) |
+| marker | 16/16 | 8 | 8 | 6/6 | 0.9 % border (dark) | 16/16 | 8 | 8 | 4/4 | 1.0 % border (dark) |
+| menubar | 12/12 | 6 | 6 | 20/35 | 0.8 % rtl (light) | 12/12 | 3 | 4 | 23/37 | 1.7 % rtl (dark) |
+| message | 12/12 | 2 | 2 | 5/8 | 0.6 % demo (dark) | 12/12 | 6 | 6 | 6/8 | 2.6 % attachment (light) |
+| message-scroller | 22/22 | 11 | 11 | 42/58 | 7.5 % visibility (dark) | 22/22 | 11 | 11 | 46/58 | 8.2 % previous-context (dark) |
+| native-select | 10/10 | 0 | 0 | 0/11 | – | 10/10 | 4 | 3 | 4/13 | 1.0 % rtl (dark) |
+| navigation-menu | 4/4 | 2 | 2 | 4/13 | 0.3 % demo (dark) | 4/4 | 2 | 2 | 9/15 | 0.5 % rtl (dark) |
+| pagination | 8/8 | 4 | 4 | 4/18 | 1.1 % icons-only (dark) | 8/8 | 3 | 3 | 11/22 | 1.3 % rtl (dark) |
+| popover | 10/10 | 1 | 1 | 12/29 | 0.5 % alignments (dark) | 10/10 | 5 | 5 | 16/31 | 1.6 % rtl (dark) |
+| progress | 8/8 | 0 | 0 | 4/7 | – | 8/8 | 2 | 2 | 8/9 | 2.1 % rtl (dark) |
+| questionnaire | 28/28 | 13 | 13 | 17/55 | 2.3 % controlled (dark) | 28/28 | 13 | 13 | 21/55 | 4.2 % demo (dark) |
+| radio-group | 14/14 | 0 | 0 | 0/3 | – | 14/14 | 7 | 7 | 6/7 | 3.4 % rtl (dark) |
+| **Total** | 738/738 | 230 | 231 | 613/1250 | 38.3 % chart/axis (light) | 738/738 | 310 | 310 | 809/1284 | 38.8 % chart/axis (dark) |
+
+Not measured in this run:
+
+- DOM states: a native select opens outside the page: 82
+- DOM states: control not found in DOM: 148
+- WebGPU states: control not found in WebGPU: 76
+- WebGPU states: focus did not reach the control in WebGPU: 54
+
+Not counted, because neither side reacts (for opening: the reference does not): DOM 254, WebGPU 320 states.
+
+Measured, but the pane never held still: carousel dark WebGPU, carousel dark reference, carousel light WebGPU, carousel light reference.
+
+Never measured by this check:
+
+- motion and transitions (animations are held still)
+- the pressed state
+- controls beyond those sampled per example (hover on two of different kind, focus and open on the first)
+- other pane widths
+- right-to-left beyond the RTL examples
+- differences below the threshold: a small example in a tall row can stay under 0.2 %, so "does not differ" is not "identical"
+- anything the page draws over the canvas: the canvas is read from its render attachment
