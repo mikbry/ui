@@ -1016,20 +1016,38 @@ cover.
 ## Build
 
 ```sh
-npm ci --prefix examples/web-showcase   # once, for the locked Tailwind 4 CLI
-npm ci --prefix examples/shadcn-parity/reference # locked real Checkbox runtime
-npm ci --prefix examples/shadcn-parity/viewer-reference # locked Base UI Button examples
 examples/shadcn-parity/build.sh
 ```
 
-This builds the `mikui-web` wasm module (`pkg/`, via `wasm-pack`), the
-WebGPU canvas pane's own wasm module (`pkg-canvas/`, `--features
-webgpu-canvas`), and compiles the shadcn reference pane's CSS
-(`dist/shadcn.css`, via the Tailwind 4 CLI already locked in
-`examples/web-showcase/node_modules` — `shadcn-source.css`'s `@import
-"tailwindcss"` resolves against a `node_modules` symlink `build.sh`
-creates and never commits; see `.gitignore`). Set `TAILWIND_NODE_MODULES`
-to use a different install.
+The first build runs `npm ci` with development and optional dependencies in
+`examples/web-showcase`, `reference/`, and `viewer-reference/` as needed.
+Each project keeps a copy of its verified lockfile in its ignored
+`node_modules` directory. A lockfile change refreshes only that project.
+The build also checks npm's installed package metadata when available, so a
+separate install cannot silently substitute a different pinned version.
+An installed package from a registry mirror is accepted when its version
+and integrity match the lockfile. Without an integrity value the resolved
+URL must match too.
+Clean installs replace that project's local packages, including manual edits.
+They need registry access unless all required packages are cached.
+
+Before compiling WebAssembly, the script checks the dependency trees,
+runs esbuild and compiles a small CSS input with Tailwind. A broken native
+tool triggers one clean install and a second check. If the affected
+`node_modules` is a symlink, the build stops so you can repair the shared
+install or unlink it safely.
+
+Set `TAILWIND_NODE_MODULES` to an existing
+`node_modules` directory to use its Tailwind CLI and skip the web-showcase
+install. The script checks that the override can compile both
+`tailwindcss` and `tailwindcss/utilities.css` before installing the references
+or compiling WebAssembly. It leaves the override untouched.
+
+The script uses `wasm-pack` to build the DOM pane in `pkg/` and the WebGPU
+pane in `pkg-canvas/` with `--features webgpu-canvas`. It also bundles the
+viewer reference and compiles `dist/shadcn.css` with the Tailwind 4 CLI.
+An ignored `node_modules` symlink lets `shadcn-source.css` resolve
+`@import "tailwindcss"` from the selected install.
 
 The Checkbox row in `shadcn.html` mounts the unmodified pinned
 [`reference/checkbox.tsx`](reference/checkbox.tsx) with actual React,
