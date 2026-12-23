@@ -639,6 +639,7 @@ async function openJob(context, worker, job, out) {
         if (control.native) throw new PaneError('a native select opens outside the page');
         const fit = image => crop(image, 0, 0, reference.rest.width, reference.rest.height);
         const rest = await pane.stable(wholeOf(pane));
+        if (pane.canvas && isOneColour(rest)) throw new PaneError('canvas capture is blank');
         const state = fit(await openedPane(pane, component, control, rest));
         images[renderer] = state;
         result = compareState('open', reference, { rest: fit(rest), state }, popup);
@@ -806,7 +807,7 @@ function arguments_(argv) {
   });
   const list = (name, known, fallback) => {
     if (values[name] === undefined) return fallback;
-    const items = values[name].split(',').filter(Boolean);
+    const items = [...new Set(values[name].split(',').filter(Boolean))];
     const unknown = items.filter(item => !known.includes(item));
     if (unknown.length || !items.length) throw new Error(`--${name}: unknown value ${unknown.join(', ') || '(empty)'}`);
     return items;

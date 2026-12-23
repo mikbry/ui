@@ -74,6 +74,9 @@ Never measured by this check:
 - motion and transitions (animations are held still)
 - the pressed state
 - controls beyond those sampled per example (hover on two of different kind, focus and open on the first)
+- opening, and mostly focus, of the component in an RTL example: the first control there is the example's language picker, so that is what is driven
+- opening a disclosure that starts open: its first trigger closes it instead
+- a small popup that is missing where the hover of its trigger alone changes about as many pixels
 - other pane widths
 - right-to-left beyond the RTL examples
 - differences below the threshold: a small example in a tall row can stay under 0.2 %, so "does not differ" is not "identical"
@@ -153,6 +156,9 @@ Never measured by this check:
 - motion and transitions (animations are held still)
 - the pressed state
 - controls beyond those sampled per example (hover on two of different kind, focus and open on the first)
+- opening, and mostly focus, of the component in an RTL example: the first control there is the example's language picker, so that is what is driven
+- opening a disclosure that starts open: its first trigger closes it instead
+- a small popup that is missing where the hover of its trigger alone changes about as many pixels
 - other pane widths
 - right-to-left beyond the RTL examples
 - differences below the threshold: a small example in a tall row can stay under 0.2 %, so "does not differ" is not "identical"
