@@ -69,6 +69,11 @@ impl MountedResizables {
             .is_some_and(|mount| f(&mut mount.split))
     }
 
+    /// Drop every mount, for a host whose tree was replaced.
+    pub(crate) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
     pub(crate) fn reconcile(&self, tree: &AppTree, layouts: &[NodeLayout]) {
         self.0.borrow_mut().retain(|id, mount| {
             if tree.get(*id).is_none() {

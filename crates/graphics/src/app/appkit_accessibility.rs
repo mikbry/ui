@@ -278,10 +278,7 @@ impl<'window> AppKitAccessibility<'window> {
                 change(&mut app);
                 let identity = app.core().map(|core| core.borrow().tree().identity());
                 if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
-                    app.walk_cache = crate::walker::WalkCache::new();
-                    app.menubars = Default::default();
-                    app.focused_node = None;
-                    app.cancel_pending_activation_key();
+                    app.bind_interaction();
                     *tree_identity = identity;
                 }
             }
@@ -418,11 +415,12 @@ impl Published {
 }
 
 fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
+    app.borrow_mut().bind_interaction();
     match action {
         Some(Dispatch::Menubar(request)) => return request.apply(app),
         Some(Dispatch::Focus(node)) => {
             let mut app = app.borrow_mut();
-            if app.focused_node == Some(node) {
+            if app.interaction.focused_node == Some(node) {
                 // The host can move the editor independently of keyboard
                 // focus. Repair only that handoff, preserving live preedit.
                 app.handle_text_field_focus_click(Some(node));

@@ -276,7 +276,7 @@ impl WgpuApp {
                 mikui_core::geometry::Point::new(point.x, point.y),
                 hit_entry(&self.hit_tests, point).map(|hit| hit.node),
             )
-            && self.menubars.close(self.focused_node)
+            && self.menubars.close(self.interaction.focused_node)
     }
 
     pub(super) fn route_menubar_press(&mut self, point: Point) -> Option<bool> {
@@ -373,7 +373,9 @@ impl WgpuApp {
         let (consumed, changed) = match event {
             WindowEvent::Focused(false) => (
                 false,
-                self.menubars.lose_window_focus(self.focused_node) | self.dismiss_context_popup(),
+                self.menubars
+                    .lose_window_focus(self.interaction.focused_node)
+                    | self.dismiss_context_popup(),
             ),
             WindowEvent::KeyboardInput {
                 event,
@@ -458,7 +460,7 @@ impl WgpuApp {
             PhysicalKey::Code(KeyCode::Tab) => Key::Tab,
             _ => return None,
         };
-        let id = self.focused_node?;
+        let id = self.interaction.focused_node?;
         if key == Key::Escape && self.menubars.overlays.escape_target() != Some(id) {
             return None;
         }

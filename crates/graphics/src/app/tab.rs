@@ -93,7 +93,7 @@ impl WgpuApp {
         };
         let cursor = TabCursor {
             order: self.tab_order(),
-            origin: self.focused_node,
+            origin: self.interaction.focused_node,
             reverse,
         };
         let gaps = crate::windowed_tab_gaps(
@@ -128,9 +128,11 @@ impl WgpuApp {
             while let Some(target) = retirement.next(&mut gap, width) {
                 original_offsets.get_or_insert_with(|| {
                     core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
-                    self.scroll_offsets.clone()
+                    self.interaction.scroll_offsets.clone()
                 });
-                self.scroll_offsets.insert(gap.area, target.offset);
+                self.interaction
+                    .scroll_offsets
+                    .insert(gap.area, target.offset);
                 if !self.try_rebuild_scene_from_tree()
                     || target
                         .focus(core.borrow().tree(), &self.tab_order(), reverse)
@@ -149,7 +151,7 @@ impl WgpuApp {
                 }
             }
             if let Some(offsets) = original_offsets {
-                self.scroll_offsets = offsets;
+                self.interaction.scroll_offsets = offsets;
                 self.rebuild_scene_from_tree();
                 retirement.run(|tree| tree.release_windowed_rows(gap.area));
             }

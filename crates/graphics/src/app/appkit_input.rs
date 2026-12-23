@@ -43,6 +43,7 @@ impl WgpuApp {
     /// Retire the held-key bookkeeping of every owner for a release that
     /// never reached [`Self::appkit_key`] (an editor took it).
     pub(super) fn release_held_key(&mut self, key: PhysicalKey) {
+        self.bind_interaction();
         use crate::platform::{ElementState, Key, NamedKey};
         self.appkit_key_owner.remove(&key);
         let _ = self.route_overlay_key(key, false, false, false);
@@ -126,7 +127,7 @@ impl WgpuApp {
         let owner = self
             .text_field_ime_target()
             .map(|(node, _)| node)
-            .or(self.focused_node);
+            .or(self.interaction.focused_node);
         if repeat {
             // A repeat needs the press that started it, on the same control
             // (or on no control, for page-level keys such as scrolling).
@@ -175,7 +176,7 @@ impl WgpuApp {
             _ if self.apply_chart_key(key) => {}
             _ => {
                 if self.apply_slider_key(key) {
-                    return self.focused_node;
+                    return self.interaction.focused_node;
                 }
                 if !self.navigate_toggle_group(key)
                     && self

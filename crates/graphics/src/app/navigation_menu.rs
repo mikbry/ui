@@ -25,6 +25,7 @@ impl WgpuApp {
         menu: WgpuNavigationMenu,
         on_navigate: impl Fn(&mut Self, NavigationTarget, &NavigationLink) + 'static,
     ) -> Result<NodeId, MikuiError> {
+        self.bind_interaction();
         let core = self.core.as_ref().ok_or_else(|| {
             MikuiError::initialization("Navigation Menu requires a retained app tree")
         })?;
@@ -132,7 +133,7 @@ impl WgpuApp {
     }
 
     pub(super) fn dismiss_drawer_navigation(&mut self) -> bool {
-        let (Some(node), Some(core)) = (self.focused_node, &self.core) else {
+        let (Some(node), Some(core)) = (self.interaction.focused_node, &self.core) else {
             return false;
         };
         if !self.sidebar_allows(core.borrow().tree(), node) {
@@ -155,7 +156,7 @@ impl WgpuApp {
         let mut changed = false;
         let mut restore = None;
         for menu in &mut self.navigation_menus {
-            let focus = self.focused_node.and_then(|id| menu.target(id));
+            let focus = self.interaction.focused_node.and_then(|id| menu.target(id));
             let outcome = menu.model.dismiss(focus);
             if outcome.handled && menu.is_live(tree) {
                 menu.sync(tree);
@@ -174,6 +175,7 @@ impl WgpuApp {
 
     pub(super) fn blur_navigation_menus(&mut self) -> bool {
         let focused = self
+            .interaction
             .focused_node
             .is_some_and(|id| self.navigation_menu_index(id).is_some());
         if focused {
@@ -215,7 +217,7 @@ impl WgpuApp {
         if self.pointer.armed().is_some()
             || self.key_pressed_button.is_some()
             || self.context_popup.is_some()
-            || self.menubars.is_open(self.focused_node)
+            || self.menubars.is_open(self.interaction.focused_node)
         {
             return false;
         }
@@ -229,7 +231,7 @@ impl WgpuApp {
                 continue;
             }
             let old = menu.model.open_group();
-            menu.hover(hovered, self.focused_node);
+            menu.hover(hovered, self.interaction.focused_node);
             if menu.model.open_group() != old {
                 menu.sync(tree);
                 changed = true;
@@ -249,7 +251,8 @@ impl WgpuApp {
         let mut changed = false;
         let mut cancel_pointer = false;
         let mut clear_focus = None;
-        let popup_open = self.context_popup.is_some() || self.menubars.is_open(self.focused_node);
+        let popup_open =
+            self.context_popup.is_some() || self.menubars.is_open(self.interaction.focused_node);
         for menu in &mut self.navigation_menus {
             let bounds = self
                 .layouts
@@ -274,8 +277,10 @@ impl WgpuApp {
                     .set_layout(layout(bounds, menu.model.items().len()));
             } else {
                 menu.model.dismiss(None);
-                clear_focus =
-                    clear_focus.or(self.focused_node.filter(|&id| menu.target(id).is_some()));
+                clear_focus = clear_focus.or(self
+                    .interaction
+                    .focused_node
+                    .filter(|&id| menu.target(id).is_some()));
             }
             if menu.model.open_group() != old {
                 menu.sync(tree);

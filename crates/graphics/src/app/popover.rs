@@ -62,7 +62,7 @@ impl WgpuApp {
     pub(super) fn popover_outside(&self, cursor: Point) -> bool {
         self.popovers.top().is_some()
             && !self.has_open_alert_dialog()
-            && !self.menubars.is_open(self.focused_node)
+            && !self.menubars.is_open(self.interaction.focused_node)
             && self.popovers.outside(
                 geo::Point::new(cursor.x, cursor.y),
                 hit_entry(&self.hit_tests, cursor).map(|hit| hit.node),

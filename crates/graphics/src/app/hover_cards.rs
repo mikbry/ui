@@ -106,7 +106,8 @@ impl WgpuApp {
         let cards = &mut self.hover_cards;
         let sources = [
             pointer_trigger,
-            self.focused_node
+            self.interaction
+                .focused_node
                 .filter(|&id| hover_card::enabled(tree, id)),
         ];
         let ingress = sources

@@ -166,8 +166,9 @@ impl WgpuApp {
                 self.comboboxes.editing = Some((editor, display(&state).to_owned()));
             }
         }
-        let removed =
-            last.is_some_and(|(id, _)| self.focused_node == Some(id) && tree.get(id).is_none());
+        let removed = last.is_some_and(|(id, _)| {
+            self.interaction.focused_node == Some(id) && tree.get(id).is_none()
+        });
         drop(core);
         if removed {
             self.set_focused_node(None);

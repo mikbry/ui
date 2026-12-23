@@ -113,7 +113,7 @@ impl CanvasHandle {
 
 impl CanvasApp {
     pub(super) fn sync_date_picker_for_focused_input(&self) {
-        let Some(focused) = self.focused_node else {
+        let Some(focused) = self.interaction.focused_node else {
             return;
         };
         let Some(picker) = self
@@ -133,7 +133,7 @@ impl CanvasApp {
     }
 
     pub(super) fn open_date_picker_for_focused_input(&self) -> bool {
-        let Some(focused) = self.focused_node else {
+        let Some(focused) = self.interaction.focused_node else {
             return false;
         };
         if let Some((&trigger, _)) = self
@@ -237,7 +237,12 @@ impl CanvasApp {
             .find(|layout| layout.node == group)?
             .rect;
         let max = (self.scroll_content_lens.get(&group)? - rect.size.width).max(0.0);
-        let offset = self.scroll_offsets.get(&group).copied().unwrap_or_default();
+        let offset = self
+            .interaction
+            .scroll_offsets
+            .get(&group)
+            .copied()
+            .unwrap_or_default();
         let rtl = self.core.tree().direction(group) == mikui_runtime::Direction::Rtl;
         (max > 0.0).then_some((rect, offset, max, rtl))
     }
@@ -279,7 +284,7 @@ impl CanvasApp {
         if (target - offset).abs() <= 0.5 {
             return false;
         }
-        self.scroll_offsets.insert(group, target);
+        self.interaction.scroll_offsets.insert(group, target);
         true
     }
 
@@ -301,7 +306,7 @@ impl CanvasApp {
                     if shift < -0.5 || shift + bounds.rect.size.width > rect.size.width + 0.5 {
                         let position = (offset + shift).clamp(0.0, max);
                         if (position - offset).abs() > 0.5 {
-                            self.scroll_offsets.insert(parent, position);
+                            self.interaction.scroll_offsets.insert(parent, position);
                             return true;
                         }
                     }
@@ -313,7 +318,7 @@ impl CanvasApp {
     }
 
     pub(super) fn handle_attachment_key(&mut self, key: &str) -> bool {
-        let Some(group) = self.focused_node else {
+        let Some(group) = self.interaction.focused_node else {
             return false;
         };
         let Some((_, _, _, rtl)) = self.attachment_track(group) else {

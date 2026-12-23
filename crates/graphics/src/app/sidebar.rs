@@ -19,6 +19,7 @@ impl WgpuApp {
             self.sidebar = None;
             self.cancel_pending_gestures();
             let stale_focus = self
+                .interaction
                 .focused_node
                 .is_some_and(|id| core.borrow().tree().get(id).is_none());
             if stale_focus {
@@ -38,6 +39,7 @@ impl WgpuApp {
             };
             let was_modal = sidebar.is_modal();
             let was_in_panel = self
+                .interaction
                 .focused_node
                 .is_some_and(|id| contains(tree, sidebar.panel, id));
             let mode_changed = sidebar.update_mode(self.scene.viewport.width);
@@ -67,7 +69,7 @@ impl WgpuApp {
             Some(sidebar.close)
         } else if dismissed_dialog
             || (was_in_panel && !sidebar.is_open())
-            || (was_modal && self.focused_node == Some(sidebar.close))
+            || (was_modal && self.interaction.focused_node == Some(sidebar.close))
         {
             Some(sidebar.trigger)
         } else {
@@ -135,6 +137,7 @@ impl WgpuApp {
                 return false;
             }
             let focus_in_panel = self
+                .interaction
                 .focused_node
                 .is_some_and(|id| contains(tree, sidebar.panel, id));
             sidebar.toggle();
@@ -143,7 +146,7 @@ impl WgpuApp {
                 Some(sidebar.close)
             } else if was_modal
                 || (!sidebar.is_open() && focus_in_panel)
-                || self.focused_node.is_none()
+                || self.interaction.focused_node.is_none()
             {
                 Some(sidebar.trigger)
             } else {
@@ -173,7 +176,7 @@ impl WgpuApp {
         synthetic: bool,
     ) -> bool {
         let (Some(sidebar), Some(core), Some(focus)) =
-            (&self.sidebar, &self.core, self.focused_node)
+            (&self.sidebar, &self.core, self.interaction.focused_node)
         else {
             return false;
         };
@@ -183,7 +186,7 @@ impl WgpuApp {
             || self.alt_held
             || self.ctrl_held == self.cmd_held
             || self.preedit.is_some()
-            || self.menubars.is_open(self.focused_node)
+            || self.menubars.is_open(self.interaction.focused_node)
             || !matches!(key, Key::Character(value) if value.eq_ignore_ascii_case("b"))
         {
             return false;
