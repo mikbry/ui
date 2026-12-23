@@ -441,6 +441,39 @@ fn second_window_builds_no_pipeline_atlas_or_cache_again() {
     assert_eq!(a.frame.present_sampler, b.frame.present_sampler);
 }
 
+/// The request every window constructor makes, without a surface: the second
+/// one gets the first one's device and caches, also once that window closed.
+#[test]
+fn application_requests_its_device_once() {
+    let application = ApplicationRenderer::default();
+    assert!(application.device().is_none());
+    let open = || {
+        let instance = application.instance(|| {
+            let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+            descriptor.backends = if cfg!(target_os = "macos") {
+                wgpu::Backends::METAL
+            } else {
+                wgpu::Backends::VULKAN
+            };
+            wgpu::Instance::new(descriptor)
+        });
+        let (_, shared) = pollster::block_on(application.gpu(instance, None)).unwrap();
+        Window::new(shared, SURFACE, false, SMALL, &fonts())
+    };
+    let a = open();
+    let device = a.frame.device.clone();
+    assert_eq!(application.device(), Some(&device));
+    let built = objects(&device);
+    assert!(built.render_pipelines > 0, "counters are not enabled");
+    let b = open();
+    assert_eq!(b.frame.device, device);
+    assert_eq!(objects(&device), built);
+    assert_same_scene_handles(&a, &b);
+    drop((a, b));
+    assert_eq!(open().frame.device, device);
+    assert_eq!(objects(&device), built);
+}
+
 #[test]
 fn new_surface_format_adds_only_its_present_pipeline() {
     let host = host();
@@ -455,9 +488,8 @@ fn new_surface_format_adds_only_its_present_pipeline() {
     b.draw(&fonts);
     let after = objects(host.device());
     assert_eq!(after.render_pipelines, before.render_pipelines + 1);
-    // The pipeline keeps its own module and layout alive.
-    assert_eq!(after.shader_modules, before.shader_modules + 1);
-    assert_eq!(after.pipeline_layouts, before.pipeline_layouts + 1);
+    assert_eq!(after.shader_modules, before.shader_modules);
+    assert_eq!(after.pipeline_layouts, before.pipeline_layouts);
     assert_eq!(after.bind_group_layouts, before.bind_group_layouts);
     assert_eq!(after.samplers, before.samplers);
     assert_eq!(content(&b), cached);

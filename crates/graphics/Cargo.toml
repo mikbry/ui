@@ -230,6 +230,14 @@ required-features = ["appkit-host"]
 harness = false
 path = "tests/macos_password_accessibility.rs"
 
+# Two real windows of one application over one device (#1237); AppKit and
+# winit need process main. The AppKit host half runs with `appkit-host`.
+[[test]]
+name = "macos_shared_renderer"
+required-features = ["winit"]
+harness = false
+path = "tests/macos_shared_renderer.rs"
+
 # These examples drive the winit shell or compare against winit events.
 [[example]]
 name = "appkit_input_probe"

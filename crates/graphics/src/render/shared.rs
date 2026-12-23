@@ -2,11 +2,16 @@
 //! application draws with (ADR 0022, "Renderer split"). A window's own part is
 //! `NativeFrame`: its targets, bind groups and settings.
 //!
+//! The application keeps an [`ApplicationRenderer`]; window constructors borrow
+//! it, so closing a window drops none of this.
+//!
 //! Immutable GPU objects are cloned handles. Only the caches that change while
 //! drawing are behind a lock, and no lock is held while the caller's code runs.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use mikui_core::error::MikuiError;
 
 #[cfg(feature = "slug")]
 use mikui_vector::{SlugBlobCache, SlugConfig};
@@ -18,8 +23,9 @@ use super::disabled_layer::DisabledLayerPipelines;
 use super::{
     build_clip_mask_bind_group, build_clip_mask_bind_group_layout,
     build_image_pipeline_clip_masked, build_present_bind_group_layout,
-    build_present_pipeline_with_layout, build_shadow_pipeline_clip_masked,
-    build_ui_pipeline_clip_masked, create_present_sampler, ImageTextures,
+    build_present_pipeline_variant, build_present_shader_and_layout,
+    build_shadow_pipeline_clip_masked, build_ui_pipeline_clip_masked, create_present_sampler,
+    ImageTextures,
 };
 use crate::types::ImageSource;
 
@@ -61,6 +67,63 @@ impl SharedImageTextures {
     }
 }
 
+/// The renderer state an application keeps for all its windows. Empty until
+/// the first window opens, because the adapter is chosen for its surface.
+/// Clones are handles on the same state.
+#[derive(Debug, Clone, Default)]
+pub struct ApplicationRenderer(Arc<Retained>);
+
+#[derive(Debug, Default)]
+struct Retained {
+    /// Every surface must come from the instance that owns the device.
+    instance: OnceLock<wgpu::Instance>,
+    gpu: OnceLock<(wgpu::Adapter, ApplicationGpu)>,
+}
+
+impl ApplicationRenderer {
+    /// The application's instance, made by `create` for the first window.
+    #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
+    pub(super) fn instance(&self, create: impl FnOnce() -> wgpu::Instance) -> &wgpu::Instance {
+        self.0.instance.get_or_init(create)
+    }
+
+    /// The application's adapter and GPU state, requested once. A later
+    /// surface the adapter cannot present to reports no formats, which the
+    /// window constructor turns into an error.
+    pub(super) async fn gpu(
+        &self,
+        instance: &wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<&(wgpu::Adapter, ApplicationGpu), MikuiError> {
+        if let Some(gpu) = self.0.gpu.get() {
+            return Ok(gpu);
+        }
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: surface,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .map_err(|e| MikuiError::initialization(format!("request_adapter failed: {e}")))?;
+        let (device, queue) = adapter
+            .request_device(&super::device_descriptor())
+            .await
+            .map_err(|e| MikuiError::initialization(format!("request_device failed: {e}")))?;
+        Ok(self
+            .0
+            .gpu
+            .get_or_init(|| (adapter, ApplicationGpu::new(device, queue))))
+    }
+
+    /// The shared device, once a window has opened. For tests.
+    #[doc(hidden)]
+    pub fn device(&self) -> Option<&wgpu::Device> {
+        self.0.gpu.get().map(|(_, gpu)| &gpu.device)
+    }
+}
+
 /// The pipelines that draw into an intermediate of one format and sample count.
 #[derive(Debug)]
 pub(super) struct ScenePipelines {
@@ -80,6 +143,8 @@ pub(super) struct ApplicationGpu {
     pub(super) clip_mask_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) noop_clip_mask_bind_group: wgpu::BindGroup,
     pub(super) present_bind_group_layout: wgpu::BindGroupLayout,
+    present_shader: wgpu::ShaderModule,
+    present_pipeline_layout: wgpu::PipelineLayout,
     pub(super) present_sampler: wgpu::Sampler,
     backdrop_sampler: wgpu::Sampler,
     disabled_layer_sampler: wgpu::Sampler,
@@ -100,11 +165,16 @@ impl ApplicationGpu {
         let clip_mask_bind_group_layout = build_clip_mask_bind_group_layout(&device);
         let noop_clip_mask_bind_group =
             build_clip_mask_bind_group(&device, &clip_mask_bind_group_layout, &[], 1.0, 1.0);
+        let present_bind_group_layout = build_present_bind_group_layout(&device);
+        let (present_shader, present_pipeline_layout) =
+            build_present_shader_and_layout(&device, &present_bind_group_layout);
         let image_textures = ImageTextures::new(&device);
         Self {
             noop_clip_mask_bind_group,
             clip_mask_bind_group_layout,
-            present_bind_group_layout: build_present_bind_group_layout(&device),
+            present_bind_group_layout,
+            present_shader,
+            present_pipeline_layout,
             present_sampler: create_present_sampler(&device),
             backdrop_sampler: BackdropPipelines::sampler(&device),
             disabled_layer_sampler: DisabledLayerPipelines::sampler(&device),
@@ -136,10 +206,11 @@ impl ApplicationGpu {
         lock(&self.present_variants)
             .entry(format)
             .or_insert_with(|| {
-                build_present_pipeline_with_layout(
+                build_present_pipeline_variant(
                     &self.device,
                     format,
-                    &self.present_bind_group_layout,
+                    &self.present_shader,
+                    &self.present_pipeline_layout,
                 )
             })
             .clone()

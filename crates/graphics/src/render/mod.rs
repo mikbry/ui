@@ -82,6 +82,8 @@ use shadow::{
     shadow_vertices_for_range,
 };
 #[cfg(not(target_arch = "wasm32"))]
+pub use shared::ApplicationRenderer;
+#[cfg(not(target_arch = "wasm32"))]
 use shared::{ApplicationGpu, SharedImageTextures};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -967,17 +969,38 @@ impl Renderer {
     /// window every caller got before this parameter existed. **Breaking
     /// (pre-1.0):** this constructor gained a parameter; every caller must
     /// pass a value (`false` reproduces the old behavior exactly).
+    ///
+    /// The window is an application of its own; see [`Self::new_in`].
     pub async fn new(window: Arc<Window>, transparent: bool) -> Result<Self, MikuiError> {
+        Self::new_in(&ApplicationRenderer::default(), window, transparent).await
+    }
+
+    /// [`Self::new`] for a window of `application`, reusing the device and
+    /// caches its earlier windows built.
+    #[doc(hidden)]
+    pub async fn new_in(
+        application: &ApplicationRenderer,
+        window: Arc<Window>,
+        transparent: bool,
+    ) -> Result<Self, MikuiError> {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
 
-        let instance = wgpu::Instance::default();
+        let instance = application.instance(wgpu::Instance::default);
         let surface = instance
             .create_surface(window.clone())
             .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
 
-        Self::from_surface(window, instance, surface, (width, height), transparent).await
+        Self::from_surface(
+            application,
+            window,
+            instance,
+            surface,
+            (width, height),
+            transparent,
+        )
+        .await
     }
 }
 
@@ -985,8 +1008,20 @@ impl Renderer {
 impl<'window> AppKitRenderer<'window> {
     /// Attach to the retained content view at its current backing extent.
     /// Call on process main with a visible, nonempty window.
-    #[allow(unsafe_code)]
+    ///
+    /// The window is an application of its own; see [`Self::for_appkit_in`].
     pub fn for_appkit(
+        window: &'window mikui_native::appkit::AppKitWindow,
+    ) -> Result<Self, MikuiError> {
+        Self::for_appkit_in(&ApplicationRenderer::default(), window)
+    }
+
+    /// [`Self::for_appkit`] for a window of `application`, reusing the device
+    /// and caches its earlier windows built.
+    #[doc(hidden)]
+    #[allow(unsafe_code)]
+    pub fn for_appkit_in(
+        application: &ApplicationRenderer,
         window: &'window mikui_native::appkit::AppKitWindow,
     ) -> Result<Self, MikuiError> {
         use wgpu::rwh::{
@@ -998,9 +1033,11 @@ impl<'window> AppKitRenderer<'window> {
         if window.is_occluded() || width == 0 || height == 0 {
             return Err(MikuiError::initialization("AppKit window unavailable"));
         }
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::METAL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        let instance = application.instance(|| {
+            wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::METAL,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            })
         });
         // SAFETY: AppKitWindow retains this NSView even after close. The
         // typed lease ties surface use and destruction to that borrow and
@@ -1013,6 +1050,7 @@ impl<'window> AppKitRenderer<'window> {
         }
         .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
         let mut renderer = pollster::block_on(Self::from_surface(
+            application,
             window,
             instance,
             surface,
@@ -1039,28 +1077,16 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     // other platforms has neither owner, but still shares the frame helpers.
     #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
     async fn from_surface(
+        application: &ApplicationRenderer,
         window: W,
-        instance: wgpu::Instance,
+        instance: &wgpu::Instance,
         surface: wgpu::Surface<'window>,
         (width, height): (u32, u32),
         transparent: bool,
     ) -> Result<Self, MikuiError> {
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|e| MikuiError::initialization(format!("request_adapter failed: {e}")))?;
+        let (adapter, shared) = application.gpu(instance, Some(&surface)).await?;
 
-        let (device, queue) = adapter
-            .request_device(&device_descriptor())
-            .await
-            .map_err(|e| MikuiError::initialization(format!("request_device failed: {e}")))?;
-
-        let capabilities = surface.get_capabilities(&adapter);
+        let capabilities = surface.get_capabilities(adapter);
         let default_format =
             capabilities.formats.first().copied().ok_or_else(|| {
                 MikuiError::initialization("surface advertised no supported formats")
@@ -1113,7 +1139,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
-        surface.configure(&device, &config);
+        surface.configure(&shared.device, &config);
 
         // #101 root-cause fix (macOS only): switch the CAMetalLayer backing
         // this surface into synchronous-present mode so the fast-resize jerk
@@ -1148,9 +1174,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
              on {intermediate_format:?}"
         );
 
-        let frame = NativeFrame::new(
-            device,
-            queue,
+        let frame = NativeFrame::with_shared(
+            shared,
             format,
             transparent,
             intermediate_format,
@@ -1372,6 +1397,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl NativeFrame {
+    #[cfg(all(test, feature = "gpu-tests"))]
     fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
@@ -3922,7 +3948,8 @@ fn build_present_pipeline(
     surface_format: wgpu::TextureFormat,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
     let bind_group_layout = build_present_bind_group_layout(device);
-    let pipeline = build_present_pipeline_with_layout(device, surface_format, &bind_group_layout);
+    let (shader, layout) = build_present_shader_and_layout(device, &bind_group_layout);
+    let pipeline = build_present_pipeline_variant(device, surface_format, &shader, &layout);
     (pipeline, bind_group_layout)
 }
 
@@ -3960,11 +3987,11 @@ fn build_present_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayo
     })
 }
 
-fn build_present_pipeline_with_layout(
+/// The parts of the present pipeline that do not depend on the surface format.
+fn build_present_shader_and_layout(
     device: &wgpu::Device,
-    surface_format: wgpu::TextureFormat,
     bind_group_layout: &wgpu::BindGroupLayout,
-) -> wgpu::RenderPipeline {
+) -> (wgpu::ShaderModule, wgpu::PipelineLayout) {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("mikui-graphics Present Shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("present.wgsl").into()),
@@ -3974,6 +4001,15 @@ fn build_present_pipeline_with_layout(
         bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
+    (shader, layout)
+}
+
+fn build_present_pipeline_variant(
+    device: &wgpu::Device,
+    surface_format: wgpu::TextureFormat,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
     let targets = [Some(wgpu::ColorTargetState {
         format: surface_format,
         // Opaque overwrite — the present pass fully replaces the surface.
@@ -3982,9 +4018,9 @@ fn build_present_pipeline_with_layout(
     })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("mikui-graphics Present Pipeline"),
-        layout: Some(&layout),
+        layout: Some(layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some("vs_present"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[],
@@ -3993,7 +4029,7 @@ fn build_present_pipeline_with_layout(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some("fs_present"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &targets,
