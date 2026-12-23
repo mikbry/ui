@@ -97,7 +97,7 @@ Errors have names, the same for states, resources, tasks and remote handles:
 | expected | replaced | newer work took its place |
 | a mistake | another application | a handle is used in an application that is not its own |
 | a mistake | already borrowed | a state is used inside its own `update`, or changed inside its own `read` |
-| a mistake | change during a view run | a view changes a state while it runs |
+| a mistake | change during a view run | a view changes a state, or starts, reloads or cancels work, while it runs |
 
 ### Views
 
@@ -150,8 +150,8 @@ rows.map(|project| cx.component(project.id, move |cx| project_row(cx, project)))
 - **Two equal keys under one parent are an error.**
 - **Without a key,** a component is matched by its parent, its kind and its
   position.
-- **Inside one component,** states are matched by the order of the calls to
-  `cx.state`, as hooks are in React. The calls must not depend on a condition or
+- **Inside one component,** states and resources are matched by the order of the
+  calls that declare them, as hooks are in React. The calls must not depend on a condition or
   a loop; when their order changes between two runs, the error names the
   component.
 
@@ -208,7 +208,8 @@ it when it opens.
   applied. Later runs and moves by key do not start it again. The run that
   declares it, or gives it a new key, already reads it as loading, without a
   value or an error. Others see that once the run is applied.
-- **The view reads** `loading()`, `value()` and `error()`. The last two copy what
+- **The view reads** `loading()`, `value()` and `error()`, and runs again when one
+  of them changes, as with a state. The last two copy what
   they return, as `get` does; `read(|value| …)` borrows (proposed). `reload()`
   starts a new request, and `cancel()` stops the running one.
 - **A reload with the same key keeps the last value visible,** also when it
@@ -219,7 +220,9 @@ it when it opens.
 - **It ends with its owner.** A resource of the application goes on when one
   window closes.
 - **It is for reading,** because its work may be cancelled or repeated. A write
-  that must finish uses a task.
+  uses a task, which is never repeated by itself. A write that must outlive its
+  window uses a task of the application; that one still stops when the
+  application ends.
 
 `load` returns a future with a `Result`, and runs as a task does. `reload` uses
 the `load` of the last applied run.
@@ -255,7 +258,9 @@ and `Clone`.
   sender.
 - **Each sender has one place reserved for its latest value,** outside both
   limits. So a sender that only uses `set` never gets "full", also when the
-  application's limit is reached: simple progress code cannot fail that way.
+  application's limit is reached: simple progress code cannot fail that way. An
+  `update` behind a waiting value moves that value into the queue, and is
+  accepted only if both fit within the limits.
 - **When the owner is gone,** both return "closed".
 - **`set` and `update` of one sender keep their order.** Only values that wait
   directly after one another are merged. An `update` keeps the value that was set
@@ -363,7 +368,7 @@ Accordion, DropdownMenu and Table:
    without `moveBefore`, a move that would interrupt a composition waits until
    it ends. Focus and selection may be lost there; that is measured and
    reported, and does not fail the trial.
-4. The handler that fires is always the one of the last run, with the right
+4. The handler that fires is always the one of the last applied run, with the right
    value.
 5. An ignored report changes nothing on screen.
 6. 10,000 runs do not grow the action table, and each replaced handler is
