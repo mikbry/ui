@@ -1859,6 +1859,34 @@ mod canvas_demo {
         })
     }
 
+    /// Boxes of the viewer example rows, in canvas CSS pixels (#1303).
+    #[wasm_bindgen]
+    pub fn debug_example_rows() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "[]".into();
+            };
+            canvas.inspect(|tree, layouts| {
+                let rows = layouts.iter().filter_map(|layout| {
+                    let node = tree.get(layout.node)?;
+                    let mut classes = node.class.raw().split_whitespace();
+                    let button_row = classes.clone().any(|class| class == "button-sample-row");
+                    let id = classes.find_map(|class| {
+                        class.strip_prefix("sample-id-").or_else(|| {
+                            class
+                                .strip_prefix("button-sample-")
+                                .filter(|&id| button_row && id != "row")
+                        })
+                    })?;
+                    let r = layout.rect;
+                    Some(serde_json::json!({"id":id,"x":r.origin.x,"y":r.origin.y,
+                        "width":r.size.width,"height":r.size.height}))
+                });
+                serde_json::Value::Array(rows.collect()).to_string()
+            })
+        })
+    }
+
     #[wasm_bindgen]
     pub fn debug_dropdown_menus() -> String {
         debug_anchored_overlays()

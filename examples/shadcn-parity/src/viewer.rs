@@ -8,6 +8,14 @@ pub(super) fn selected() -> Option<String> {
     document.document_element()?.get_attribute("data-component")
 }
 
+/// The examples to show (#1303), or `None` for all of them.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn rows() -> Option<Vec<String>> {
+    let document = web_sys::window()?.document()?;
+    let ids = document.document_element()?.get_attribute("data-rows")?;
+    Some(ids.split(',').map(str::to_owned).collect())
+}
+
 pub(super) fn scene(id: &str) -> View {
     let view = content(id);
     let direction = web_sys::window()

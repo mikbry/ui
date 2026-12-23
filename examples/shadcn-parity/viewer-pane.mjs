@@ -2,8 +2,11 @@
 // remains the input to the capture, style and browser regression scripts.
 export function preparePane(id, content) {
   document.documentElement.dataset.component = id;
-  const dir = new URLSearchParams(location.search).get('dir');
+  const params = new URLSearchParams(location.search);
+  const dir = params.get('dir');
   if (dir === 'rtl' || dir === 'ltr') document.documentElement.dir = dir;
+  // #1303: show only these examples (ids separated by commas).
+  if (params.has('rows')) document.documentElement.dataset.rows = params.get('rows');
   document.querySelector('#result').hidden = true;
   content.setAttribute('data-viewer-content', '');
   if (id === 'button') document.body.style.padding = '0';
