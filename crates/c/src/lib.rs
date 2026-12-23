@@ -3204,4 +3204,55 @@ mod tests {
             mikui_app_free(app);
         }
     }
+
+    #[test]
+    fn a_password_field_is_masked_in_the_snapshot_json() {
+        use mikui_runtime::{snapshot::TreeSnapshot, NodeKind, TextFieldKind};
+
+        let secret = "pä日ss-Zq9";
+        let make_password = |tree: &mut AppTree, id| {
+            let NodeKind::TextField(field) = &mut tree.get_mut(id).unwrap().kind else {
+                panic!("not a text field");
+            };
+            field.kind = TextFieldKind::Password;
+            tree.set_text_field_value(id, secret, 7, Some(9));
+        };
+
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let id = tree
+            .push_text_field(root, "", "Password", "", false, false, None)
+            .unwrap();
+        make_password(&mut tree, id);
+
+        // SAFETY: every pointer below is owned by this test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let placeholder = CString::new("Password").unwrap();
+            let empty = CString::new("").unwrap();
+            let field = mikui_app_text_field_child(
+                app,
+                root,
+                empty.as_ptr(),
+                placeholder.as_ptr(),
+                empty.as_ptr(),
+                0,
+                0,
+                ptr::null(),
+            );
+            assert_ne!(field, invalid_node());
+            make_password(&mut (*app).tree.borrow_mut(), field.into());
+
+            let json_ptr = mikui_app_snapshot_json(app);
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap();
+            for part in ["pä", "日", "Zq9"] {
+                assert!(!json.contains(part), "{part:?} is in {json}");
+            }
+            assert!(json.contains(r#""field_kind":"password""#));
+            assert_eq!(json, TreeSnapshot::of(&tree).to_json());
+            mikui_free_error_message(json_ptr);
+            mikui_app_free(app);
+        }
+    }
 }

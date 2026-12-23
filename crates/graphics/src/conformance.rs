@@ -1235,4 +1235,42 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn conformance_snapshot_masks_a_password_and_still_themes_it() {
+        let mut app = Mikui::new().child(TextField::new("pä日ss-Zq9").placeholder("Secret"));
+        let tree = app.tree_mut();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        let mikui_runtime::NodeKind::TextField(field) = &mut tree.get_mut(id).unwrap().kind else {
+            panic!("not a text field");
+        };
+        field.kind = mikui_runtime::TextFieldKind::Password;
+        tree.set_text_field_value(id, "pä日ss-Zq9", 7, Some(9));
+
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+        for text in [snapshot.to_json(), format!("{snapshot:?}")] {
+            for part in ["pä", "日", "Zq9"] {
+                assert!(!text.contains(part), "{part:?} is in {text}");
+            }
+        }
+        let json = snapshot.to_json();
+        assert!(json.contains(r#""field_kind":"password""#));
+        assert!(json.contains(&format!(r#""value":"{}","#, "•".repeat(9))));
+        assert!(json.contains(r#""caret":12,"anchor":18,"#));
+        let mut themed = false;
+        snapshot.for_each_node_mut(&mut |node| {
+            if matches!(&node.kind, KindSnapshot::TextField { .. }) {
+                themed = node.theme.is_some_and(|theme| theme.placeholder.is_some());
+            }
+        });
+        assert!(themed);
+    }
 }

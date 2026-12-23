@@ -32,7 +32,8 @@
 use mikui_py::{App, PyNodeId, PySelector};
 use mikui_runtime::snapshot::TreeSnapshot;
 use mikui_runtime::{
-    ButtonVariant, ImageFit, ImageFormat, ImageSource, TextVariant, TextureHandle,
+    AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeKind, TextFieldKind,
+    TextVariant, TextureHandle,
 };
 use pyo3::prelude::*;
 
@@ -554,4 +555,32 @@ fn press_raises_python_value_error_on_a_disabled_button() {
         let err = app.press(py, &PySelector::label("Cancel")).unwrap_err();
         assert!(err.to_string().contains("disabled"));
     });
+}
+
+#[test]
+fn a_password_field_is_masked_in_the_snapshot_json() {
+    let secret = "pä日ss-Zq9";
+    let app = App::new_for_test();
+    let field = app
+        .text_field_child(app.root(), "", "Password", "", false, false, None)
+        .unwrap();
+    app.set_password_for_test(field, secret, 7, Some(9));
+
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let id = tree
+        .push_text_field(root, "", "Password", "", false, false, None)
+        .unwrap();
+    let Some(NodeKind::TextField(props)) = tree.get_mut(id).map(|node| &mut node.kind) else {
+        panic!("not a text field");
+    };
+    props.kind = TextFieldKind::Password;
+    tree.set_text_field_value(id, secret, 7, Some(9));
+
+    let json = app.snapshot_json();
+    for part in ["pä", "日", "Zq9"] {
+        assert!(!json.contains(part), "{part:?} is in {json}");
+    }
+    assert!(json.contains(r#""field_kind":"password""#));
+    assert_eq!(json, TreeSnapshot::of(&tree).to_json());
 }
