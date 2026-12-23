@@ -2,8 +2,7 @@ use mikui_core::components::Mikui;
 
 #[test]
 fn only_the_selected_examples_mount() {
-    let descriptor =
-        r#"[{"id":"a","height":40},{"id":"b","height":48},{"id":"c","height":56}]"#;
+    let descriptor = r#"[{"id":"a","height":40},{"id":"b","height":48},{"id":"c","height":56}]"#;
     let mut rows = super::Rows::new(descriptor);
     rows.only = Some(vec!["b".into(), "c".into()]);
     let rows = ["a", "b", "c"].into_iter().fold(rows, |rows, id| {
