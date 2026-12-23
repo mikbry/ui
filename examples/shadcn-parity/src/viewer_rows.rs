@@ -5,6 +5,9 @@ pub(super) struct Rows {
     remaining: std::vec::IntoIter<serde_json::Value>,
     column: View,
     first: bool,
+    /// Mount only these examples: a component taller than a WebGPU texture is
+    /// compared in parts (#1303).
+    only: Option<Vec<String>>,
 }
 
 /// The space above an example. Every row but the first starts with a line,
@@ -27,6 +30,10 @@ impl Rows {
             remaining: rows.into_iter(),
             column: View::new().class("flex flex-col w-full"),
             first: true,
+            #[cfg(target_arch = "wasm32")]
+            only: super::viewer::rows(),
+            #[cfg(not(target_arch = "wasm32"))]
+            only: None,
         }
     }
 
@@ -35,6 +42,13 @@ impl Rows {
         assert_eq!(row["id"], id);
         let height = row["height"].as_u64().expect("row height");
         assert!(height >= 24 && height.is_multiple_of(4));
+        if self
+            .only
+            .as_ref()
+            .is_some_and(|only| !only.iter().any(|kept| kept == id))
+        {
+            return self;
+        }
         let frame = row["frame"].as_str();
         let body = View::new()
             .class("w-full flex flex-col items-center")
@@ -77,6 +91,27 @@ impl Rows {
 mod tests {
     use mikui_core::components::Mikui;
     use mikui_runtime::NodeKind;
+
+    #[test]
+    fn only_the_selected_examples_mount() {
+        let descriptor =
+            r#"[{"id":"a","height":40},{"id":"b","height":48},{"id":"c","height":56}]"#;
+        let mut rows = super::Rows::new(descriptor);
+        rows.only = Some(vec!["b".into(), "c".into()]);
+        let rows = ["a", "b", "c"].into_iter().fold(rows, |rows, id| {
+            rows.sample(id, mikui_core::components::Text::new(id))
+        });
+        let app = Mikui::new().child(rows.finish());
+        let ids: Vec<_> = app
+            .tree()
+            .nodes()
+            .filter_map(|node| {
+                let mut classes = node.class.raw().split_whitespace();
+                classes.find_map(|class| class.strip_prefix("sample-id-"))
+            })
+            .collect();
+        assert_eq!(ids, ["b", "c"]);
+    }
 
     #[test]
     fn attachment_examples_mount_real_controls() {

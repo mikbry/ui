@@ -10,7 +10,7 @@ import { inflateSync } from 'node:zlib';
 import { trackMessagePaint } from './canvas-paint.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
-  compareRest, compareState, crop, encodePng, isOneColour, loadRows, notMeasured, PANE_NAMES, record, recordRefusal,
+  batchRows, compareRest, compareState, crop, encodePng, isOneColour, loadRows, notMeasured, PANE_NAMES, record, recordRefusal,
   RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS,
 } from './viewer-diff.mjs';
 import { documented, paneUrls } from './viewer.mjs';
@@ -207,7 +207,7 @@ async function openBrowser({ withPage, evaluate }, deadline) {
 const mouse = (page, type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
 const park = page => mouse(page, 'mouseMoved', 1, 1);
 
-async function loadPane(context, page, pane, component, theme, heights) {
+async function loadPane(context, page, pane, { component, theme, rows: heights, split }) {
   const { options, port, loadTimeout } = context;
   if (context.expired()) throw new PaneError(BUDGET);
   const canvas = pane === 'webgpu';
@@ -226,7 +226,9 @@ async function loadPane(context, page, pane, component, theme, heights) {
   await resize();
   await park(page);
   const before = await page.evaluate('performance.timeOrigin');
-  const { errorText } = await page.send('Page.navigate', { url: new URL(path, `http://127.0.0.1:${port}/`).href });
+  const url = new URL(path, `http://127.0.0.1:${port}/`);
+  if (split) url.searchParams.set('rows', heights.map(row => row.id).join());
+  const { errorText } = await page.send('Page.navigate', { url: url.href });
   if (errorText) throw new PaneError('pane failed to load');
   const deadline = Date.now() + loadTimeout;
   let state;
@@ -460,6 +462,9 @@ async function openControl(page, component, control) {
 
 // ---- jobs ----
 
+/** What a result about every control in a job's pane is filed under. */
+const wholePane = ({ component, theme, rows, split }) => ({ component, example: '*', theme, ...(split && { examples: rows.map(row => row.id) }) });
+
 const wholeOf = pane => ({ x: 0, y: 0, width: pane.width, height: pane.height });
 
 function saveImages(context, [component, name, images]) {
@@ -469,7 +474,8 @@ function saveImages(context, [component, name, images]) {
 }
 
 /** Rows at rest, hover and focus of one component in one theme. */
-async function restJob(context, worker, { component, theme, rows }, out) {
+async function restJob(context, worker, job, out) {
+  const { component, theme, rows } = job;
   const states = context.options.states.filter(state => state !== 'open');
   const records = Object.fromEntries(RENDERERS.map(renderer => [renderer, new Map(rows.map(row => {
     const item = { component, example: row.id, theme, renderer, result: notMeasured('not reached') };
@@ -485,7 +491,7 @@ async function restJob(context, worker, { component, theme, rows }, out) {
     if (referenceReason) break;
     let loaded = null, whole = null;
     try {
-      loaded = await loadPane(context, await worker.page(), pane, component, theme, rows);
+      loaded = await loadPane(context, await worker.page(), pane, job);
       whole = await loaded.stable(wholeOf(loaded));
       if (loaded.canvas && isOneColour(whole)) throw new PaneError('canvas capture is blank');
       for (const row of rows) {
@@ -526,7 +532,7 @@ async function restJob(context, worker, { component, theme, rows }, out) {
   if (referenceReason) {
     for (const renderer of RENDERERS) {
       for (const item of records[renderer].values()) item.result = notMeasured(referenceReason);
-      if (states.length) out.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(referenceReason) });
+      if (states.length) out.states.push({ ...wholePane(job), renderer, state: states.join('+'), n: 0, result: notMeasured(referenceReason) });
     }
     return;
   }
@@ -537,7 +543,7 @@ async function restJob(context, worker, { component, theme, rows }, out) {
   }
   if (states.length && !shots.reference?.map) {
     for (const renderer of RENDERERS) {
-      out.states.push({ component, example: '*', theme, renderer, state: states.join('+'), n: 0, result: notMeasured(shots.reference?.reason ?? 'not reached') });
+      out.states.push({ ...wholePane(job), renderer, state: states.join('+'), n: 0, result: notMeasured(shots.reference?.reason ?? 'not reached') });
     }
     return;
   }
@@ -557,17 +563,18 @@ async function restJob(context, worker, { component, theme, rows }, out) {
 }
 
 /** Popups and disclosures: whole panes, and a reload after each one. */
-async function openJob(context, worker, { component, theme, rows }, out) {
+async function openJob(context, worker, job, out) {
+  const { component, theme } = job;
   const where = `${component} ${theme} open:`;
   const push = (example, renderer, result) => out.states.push({ component, example, theme, renderer, state: 'open', n: 0, result });
-  const load = async pane => loadPane(context, await worker.page(), pane, component, theme, rows);
+  const load = async pane => loadPane(context, await worker.page(), pane, job);
   let targets, loaded;
   try {
     loaded = await load('reference');
     targets = targetsOf(loaded.rows, await loaded.controls(), ['open']);
   } catch (error) {
     const reason = `reference: ${reasonOf(error, where)}`;
-    for (const renderer of RENDERERS) push('*', renderer, notMeasured(reason));
+    for (const renderer of RENDERERS) out.states.push({ ...wholePane(job), renderer, state: 'open', n: 0, result: notMeasured(reason) });
     return;
   }
   for (const target of targets) {
@@ -665,7 +672,11 @@ export async function runComparison(input = {}) {
   const jobs = [];
   for (const run of options.states.includes('open') ? [restJob, openJob] : [restJob]) {
     for (const component of options.components) {
-      for (const theme of options.themes) jobs.push({ run, component, theme, rows: rows.filter(r => r.component === component) });
+      // A component taller than a WebGPU texture is compared in batches of rows, the same in all three panes.
+      const batches = batchRows(rows.filter(r => r.component === component));
+      for (const theme of options.themes) {
+        for (const batch of batches) jobs.push({ run, component, theme, rows: batch, split: batches.length > 1 });
+      }
     }
   }
   const remaining = Object.fromEntries(options.components.map(c => [c, jobs.filter(j => j.component === c).length]));
@@ -707,7 +718,7 @@ export async function runComparison(input = {}) {
             // The job itself failed: whatever it did not fill stays "not measured".
             const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
             const state = options.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
-            if (state) for (const renderer of RENDERERS) out.states.push({ component: job.component, example: '*', theme: job.theme, renderer, state, n: 0, result });
+            if (state) for (const renderer of RENDERERS) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
           }
           // Once more in a new browser when this one stopped.
           if (attempt === 2 || context.expired() || ![...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED))) break;

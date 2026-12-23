@@ -133,6 +133,10 @@ WebGPU side by side for what differs. Options: `--components a,b`,
 `--themes light,dark`, `--states hover,focus,open|none`, `--width`, `--jobs`,
 `--budget-minutes`, `--out`.
 
+A component taller than 8192 px, the largest texture every WebGPU adapter
+supports, is compared in batches of rows. All three pages get the same batch
+(`?rows=<id>,<id>`), at the same width and scale.
+
 **A difference.** A pixel is wrong when its luminance difference is above 40. An
 example differs at rest when wrong pixels below the 24 px title space exceed
 0.2 % of the row, or when its height differs from the row file.
@@ -147,7 +151,7 @@ side reacts (for opening: the reference does not) is not a difference; the table
 gives their number. The rules are in [viewer-diff.mjs](viewer-diff.mjs).
 
 **Not measured** is never counted as equal: a pane that does not load, a missing
-row or control, no WebGPU adapter, a blank canvas, a pane taller than the
+row or control, no WebGPU adapter, a blank canvas, an example taller than the
 adapter's largest texture, a native select (the browser draws its popup outside
 the page), a browser that stops twice, or the time budget running out. The table lists each reason with its count, and what
 the check never measures: motion, the pressed state, unsampled controls, other

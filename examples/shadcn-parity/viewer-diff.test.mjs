@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
-  adapterKind, compareRest, compareState, crop, encodePng, hasUnderline, isOneColour, loadRows, record, recordRefusal,
+  adapterKind, batchRows, compareRest, compareState, crop, encodePng, hasUnderline, isOneColour, loadRows, MAX_PANE_HEIGHT, record, recordRefusal,
   renderRecords, renderTable, runKey, sideBySide, summarise, THRESHOLDS,
 } from './viewer-diff.mjs';
 
@@ -219,6 +219,26 @@ test('an added row is compared without a change to the command', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('rows are batched to fit the texture of every WebGPU adapter', () => {
+  const total = rows => rows.reduce((sum, row) => sum + row.height, 0);
+  const rows = loadRows(here, ['code-block']);
+  assert.ok(total(rows) > MAX_PANE_HEIGHT);
+  const batches = batchRows(rows);
+  assert.ok(batches.length > 1);
+  assert.ok(batches.every(batch => batch.length && total(batch) <= MAX_PANE_HEIGHT));
+  assert.deepEqual(batches.flat(), rows);
+  const of = (...heights) => batchRows(heights.map(height => ({ height })), 100).map(batch => batch.map(row => row.height));
+  assert.deepEqual(of(60, 40, 1), [[60, 40], [1]]);
+  assert.deepEqual(of(10, 150, 20, 30), [[10], [150], [20, 30]]);
+});
+
+test('a batch that was not measured does not change the count of the other one', () => {
+  const states = [state({}, true), state({ example: 'y' }, true)];
+  const lost = [state({}, true), state({ example: '*', examples: ['y'], state: 'hover+focus', ...missed })];
+  assert.equal(cells(run(both(), { states: lost }), run(both(), { states }))[4], '1/1 (+0)');
+  assert.equal(cells(run(both(), { states }), run(both(), { states: lost }))[4], '2/2 (+0)');
 });
 
 test('report images are real PNGs, and a missing pane is grey', () => {

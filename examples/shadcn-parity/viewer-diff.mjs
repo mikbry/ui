@@ -30,6 +30,24 @@ export function loadRows(directory, components = documented) {
     .map(({ id, height }) => ({ component, id, height })));
 }
 
+/** The largest texture that every WebGPU adapter supports: `maxTextureDimension2D` by default. */
+export const MAX_PANE_HEIGHT = 8192;
+
+/** Consecutive rows that fit in one pane. A taller row is alone in its batch. */
+export function batchRows(rows, limit = MAX_PANE_HEIGHT) {
+  const batches = [];
+  let height = Infinity;
+  for (const row of rows) {
+    if (height + row.height > limit) {
+      batches.push([]);
+      height = 0;
+    }
+    batches.at(-1).push(row);
+    height += row.height;
+  }
+  return batches;
+}
+
 export const notMeasured = reason => ({ status: 'not-measured', reason });
 
 /** PIL's convert('L') of the absolute difference. */
@@ -204,13 +222,17 @@ export function summarise(run) {
     }
   }
   for (const [list, isState] of [[run.rows, false], [run.states, true]]) {
-    for (const { component, example, theme, renderer, state, n, result } of list) {
+    for (const { component, example, theme, renderer, state, n, examples, result } of list) {
       if (result.status === 'not-measured') {
         const reason = `${PANE_NAMES[renderer]} ${isState ? 'states' : 'rows'}: ${result.reason}`;
         unmeasured[reason] = (unmeasured[reason] ?? 0) + 1;
-        // Example "*": no control of that state was reached in the whole pane.
-        if (example === '*') for (const kind of state.split('+')) missing[renderer].add(`${component}/*/${theme}/${kind}`);
-        else missing[renderer].add(keyOf({ component, example, theme, state, n }));
+        // Example "*": no control of that state was reached in the whole pane, which
+        // holds only `examples` when the component is compared in batches.
+        if (example === '*') {
+          for (const id of examples ?? ['*']) {
+            for (const kind of state.split('+')) missing[renderer].add(`${component}/${id}/${theme}/${kind}`);
+          }
+        } else missing[renderer].add(keyOf({ component, example, theme, state, n }));
         continue;
       }
       if (result.status !== 'measured') {
@@ -267,7 +289,7 @@ function answered({ registered, stateKinds, summary }) {
     const [component, example, theme, state] = key.split('/');
     const kind = state?.split('-')[0];
     return Boolean(registered[component]?.includes(example)) && summary.themes.includes(theme) && !missing[renderer].has(key)
-      && (!state || (stateKinds.includes(kind) && !missing[renderer].has(`${component}/*/${theme}/${kind}`)));
+      && (!state || (stateKinds.includes(kind) && !['*', example].some(id => missing[renderer].has(`${component}/${id}/${theme}/${kind}`))));
   };
 }
 

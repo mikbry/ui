@@ -48,6 +48,21 @@ try {
     assert.ok(canvas.length && canvas.every(r => r.result.status === 'measured'), unmeasured(canvas).join('\n'));
   });
 
+  await check('a component taller than the largest texture is measured in batches', async () => {
+    // Every adapter gets the limit of the software one.
+    const limit = "Object.defineProperty(window, '__maxTexture', { get: () => 8192, set() {} });";
+    const got = await run({ components: ['code-block'], states: ['hover'], webgpu: { script: limit } });
+    const ids = got.registered['code-block'];
+    const canvas = of(got.rows, 'webgpu');
+    assert.deepEqual(canvas.map(r => r.example).sort(), [...ids].sort());
+    assert.deepEqual(unmeasured(canvas), []);
+    assert.ok(of(got.states, 'webgpu').some(r => r.example === ids.at(-1) && r.result.status === 'measured'), 'no hover measured in the last row');
+    for (const list of [of(got.rows, 'dom'), of(got.states, 'dom')]) {
+      assert.deepEqual(differing(list), []);
+      assert.deepEqual(unmeasured(list), []);
+    }
+  });
+
   await check('a 21px line height on the 14px/20px text is reported', async () => {
     const got = await run({ components: ['alert'], dom: { script: style('.text-sm, .text-sm * { line-height: 21px !important }') } });
     assert.ok(differing(of(got.rows, 'dom', 'alert')).length, 'no alert row differs');
