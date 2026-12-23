@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
-  adapterKind, batchRows, compareRest, compareState, crop, encodePng, hasUnderline, isOneColour, loadRows, MAX_PANE_HEIGHT, record, recordRefusal,
+  adapterKind, batchRows, compareRest, compareState, crop, encodePng, hasUnderline, isOneColour, loadRows, MAX_PANE_HEIGHT, openedOutside, record, recordRefusal,
   renderRecords, renderTable, runKey, sideBySide, summarise, THRESHOLDS,
 } from './viewer-diff.mjs';
 
@@ -123,7 +123,7 @@ test('adapterKind', () => {
 const both = () => [measuredRow(false), measuredRow(false, { example: 'y' })];
 const measuredRow = (differs, extra = {}) => ({ component: 'a', example: 'x', theme: 'light', renderer: 'dom', result: { status: 'measured', differs, share: differs ? 0.05 : 0 }, ...extra });
 const run = (rows, over = {}) => ({
-  revision: { head: 'abcdef0123456789', dirty: false, mergeBase: null }, browser: 'Chrome/1', adapter: { vendor: 'apple' },
+  revision: { head: 'abcdef0123456789', dirty: false, built: true, mergeBase: null }, browser: 'Chrome/1', adapter: { vendor: 'apple' },
   platform: 'darwin', date: '2026-01-01', width: 640, thresholds: THRESHOLDS, partial: [], themes: ['light'],
   registered: { a: ['x', 'y'] }, stateKinds: ['hover', 'focus', 'open'], unstable: [], rows, states: [], ...over,
 });
@@ -179,11 +179,20 @@ test('a state that no longer applies is an improvement, and an unreached one is 
   const unreached = run(both(), { states: [state({ example: '*', state: 'hover+focus', ...missed })] });
   assert.equal(cells(unreached, extra)[4], '0/0 (+0)');
   assert.equal(cells(run(both(), { states: [], stateKinds: ['open'] }), extra)[4], '0/0 (+0)');
+  // The control is gone from the reference: nothing was sampled, and nothing says so.
+  assert.equal(cells(run(both(), { states: [] }), extra)[4], '0/0 (+0)');
+  assert.equal(cells(extra, run(both(), { states: [] }))[4], '2/2 (+0)');
 });
 
 test('a dark hover of seven levels is a reaction', () => {
   const rest = image(100, 40, [10, 10, 80, 20, 21]), hovered = image(100, 40, [10, 10, 80, 20, 28]);
   assert.deepEqual(compareState('hover', { rest, state: hovered }, { rest, state: rest }).findings, ['no reaction']);
+});
+
+test('a control that only looks hovered has not opened', () => {
+  const rest = image(200, 100), control = { x: 20, y: 20, width: 60, height: 30 };
+  assert.equal(openedOutside(rest, image(200, 100, [20, 20, 60, 30]), control), false);
+  assert.equal(openedOutside(rest, image(200, 100, [20, 55, 100, 40]), control), true);
 });
 
 test('a run on a temporary merge commit names the two commits it was made of', () => {
@@ -198,6 +207,8 @@ test('only a whole run from a clean tree on a known adapter is recorded', () => 
   assert.match(recordRefusal(run([], { adapter: null })), /adapter/);
   assert.match(recordRefusal(run([], { revision: { head: 'a', dirty: true } })), /uncommitted/);
   assert.match(recordRefusal(run([], { revision: { head: null, dirty: null } })), /uncommitted/);
+  assert.match(recordRefusal(run([], { revision: { head: 'a', dirty: false, built: false } })), /not built from this revision/);
+  assert.match(recordRefusal(run([], { width: 800 })), /width/);
 });
 
 test('the committed table is what the committed runs render', t => {

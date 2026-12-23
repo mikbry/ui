@@ -142,8 +142,8 @@ example differs at rest when wrong pixels below the 24 px title space exceed
 0.2 % of the row, or when its height differs from the row file.
 
 **States**, driven with real pointer and keyboard input, on controls sampled from
-the reference: hover on up to two of different kind, focus-visible on the first,
-opening on the first popup or disclosure trigger. A state differs when the pane
+the reference: hover on up to two of different kind, focus-visible on the first
+that can take focus, opening on the first popup or disclosure trigger. A state differs when the pane
 does not react, reacts where the reference does not, changes under 0.4 or over
 2.5 times as many pixels, lacks the hover underline, draws the changed region
 differently (over 0.2 %), or lacks the backdrop blur. A state to which neither
@@ -163,8 +163,8 @@ and anything the page draws over the canvas. "Does not differ" is not
 `<platform>-<hardware|software>` and regenerates `VIEWER-COMPARISON.md`; later
 runs on the same kind of adapter show the change in each count, over the results
 that both runs have, and say how many are left out. It refuses a
-partial run, an unknown adapter, and uncommitted changes under `crates/` or
-this example. To record a finished run, for example from a CI artifact:
+partial run, another width than 640 px, an unknown adapter, uncommitted changes
+under `crates/` or this example, and a viewer built from another revision. To record a finished run, for example from a CI artifact:
 `node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.
 
 **CI.** The `shadcn-parity-compare` job tests the tool

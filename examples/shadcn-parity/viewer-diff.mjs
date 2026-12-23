@@ -21,6 +21,8 @@ export const THRESHOLDS = {
   blurReference: 0.75,
   blurMargin: 0.2,
 };
+/** The pane width of a recorded run: CI compares at this one. */
+export const WIDTH = 640;
 export const RENDERERS = ['dom', 'webgpu'];
 export const PANE_NAMES = { reference: 'reference', dom: 'DOM', webgpu: 'WebGPU' };
 
@@ -124,6 +126,19 @@ function boundingBox(masks, width) {
   return right < 0 ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
 }
 
+/** Whether opening a control changed more than the control itself (it is hovered and pressed). */
+export function openedOutside(rest, state, control) {
+  const changed = mask(rest, state, THRESHOLDS.changed);
+  const left = control.x - 10, right = control.x + control.width + 10, top = control.y - 10, bottom = control.y + control.height + 10;
+  let n = 0;
+  for (let p = 0; p < changed.length; p++) {
+    if (!changed[p]) continue;
+    const x = p % rest.width, y = (p - x) / rest.width;
+    if (x < left || x >= right || y < top || y >= bottom) n++;
+  }
+  return n >= THRESHOLDS.openPx;
+}
+
 /** Horizontal edge energy outside `box` (all of the image without one). */
 function edgeEnergy({ width, height, channels, data }, box) {
   let sum = 0;
@@ -214,6 +229,7 @@ export function summarise(run) {
   const unmeasured = {};
   const missing = { dom: new Set(), webgpu: new Set() };
   const notApplicable = { dom: 0, webgpu: 0 };
+  const sampled = {};
   const empty = () => ({ measured: {}, differs: {}, states: { measured: 0, differs: 0 }, worst: null });
   for (const [name, ids] of Object.entries(run.registered)) {
     components[name] = { registered: ids.length, dom: empty(), webgpu: empty() };
@@ -223,6 +239,7 @@ export function summarise(run) {
   }
   for (const [list, isState] of [[run.rows, false], [run.states, true]]) {
     for (const { component, example, theme, renderer, state, n, examples, result } of list) {
+      if (isState && example !== '*') (sampled[`${component}/${example}/${theme}`] ??= new Set()).add(`${state}-${n}`);
       if (result.status === 'not-measured') {
         const reason = `${PANE_NAMES[renderer]} ${isState ? 'states' : 'rows'}: ${result.reason}`;
         unmeasured[reason] = (unmeasured[reason] ?? 0) + 1;
@@ -257,6 +274,8 @@ export function summarise(run) {
     components,
     differing: sorted(differing),
     missing: sorted(missing),
+    // The states looked for: one that is in neither list of a run was never sampled in it.
+    sampled: Object.fromEntries(Object.entries(sampled).sort().map(([key, states]) => [key, [...states].sort().join(' ')])),
     notApplicable,
     notMeasured: Object.fromEntries(Object.entries(unmeasured).sort()),
   };
@@ -283,13 +302,12 @@ const comparable = (a, b) => a.platform === b.platform && a.width === b.width
   && JSON.stringify(a.thresholds) === JSON.stringify(b.thresholds);
 
 /** Whether a run had an answer for one result ("neither side reacts" is one). */
-function answered({ registered, stateKinds, summary }) {
+function answered({ registered, summary }) {
   const missing = Object.fromEntries(RENDERERS.map(renderer => [renderer, new Set(summary.missing[renderer])]));
   return (renderer, key) => {
     const [component, example, theme, state] = key.split('/');
-    const kind = state?.split('-')[0];
     return Boolean(registered[component]?.includes(example)) && summary.themes.includes(theme) && !missing[renderer].has(key)
-      && (!state || (stateKinds.includes(kind) && !['*', example].some(id => missing[renderer].has(`${component}/${id}/${theme}/${kind}`))));
+      && (!state || Boolean(summary.sampled[`${component}/${example}/${theme}`]?.split(' ').includes(state)));
   };
 }
 
@@ -408,8 +426,10 @@ export function renderRecords({ runs }) {
 /** Why a run may not be recorded, or null. */
 export function recordRefusal(run) {
   if (run.partial?.length) return `partial run (${run.partial.join(', ')})`;
+  if (run.width !== WIDTH) return `the recorded pane width is ${WIDTH}`;
   if (!runKey(run)) return 'unknown graphics adapter';
   if (run.revision?.dirty !== false) return 'uncommitted changes under crates/ or examples/shadcn-parity';
+  if (run.revision.built !== true) return 'the viewer was not built from this revision; run ./build.sh';
   return null;
 }
 

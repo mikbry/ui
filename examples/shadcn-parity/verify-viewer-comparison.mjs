@@ -63,6 +63,19 @@ try {
     }
   });
 
+  await check('a popup that opens late is not a difference', async () => {
+    const late = `addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      setTimeout(() => event.target.click(), 1000);
+    }, true);`;
+    const got = await run({ components: ['alert-dialog'], themes: ['dark'], states: ['open'], dom: { script: late } });
+    const list = of(got.states, 'dom');
+    assert.ok(list.some(r => r.result.status === 'measured'), 'no open state measured');
+    assert.deepEqual(differing(list), []);
+    assert.deepEqual(unmeasured(list), []);
+  });
+
   await check('a 21px line height on the 14px/20px text is reported', async () => {
     const got = await run({ components: ['alert'], dom: { script: style('.text-sm, .text-sm * { line-height: 21px !important }') } });
     assert.ok(differing(of(got.rows, 'dom', 'alert')).length, 'no alert row differs');

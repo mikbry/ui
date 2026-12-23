@@ -10,15 +10,20 @@ import { inflateSync } from 'node:zlib';
 import { trackMessagePaint } from './canvas-paint.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
-  batchRows, compareRest, compareState, crop, encodePng, isOneColour, loadRows, notMeasured, PANE_NAMES, record, recordRefusal,
-  RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS,
+  batchRows, compareRest, compareState, crop, encodePng, isOneColour, loadRows, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
+  RENDERERS, renderRecords, renderTable, runKey, sideBySide, THRESHOLDS, WIDTH,
 } from './viewer-diff.mjs';
+import { bundleIdentity, readBuildStamp } from './provenance.mjs';
 import { documented, paneUrls } from './viewer.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
 // Without these a few image pixels are rasterised differently from one repaint to
 // the next. Set before measure-input-text.mjs, which reads the variable, loads.
 process.env.CHROME_EXTRA_ARGS = `${process.env.CHROME_EXTRA_ARGS ?? ''} --disable-partial-raster --disable-gpu-rasterization --disable-checker-imaging`;
+// Headless Linux can report no pointing device, and then no hover style applies.
+if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
+  process.env.CHROME_EXTRA_ARGS += ' --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+}
 const STATES = ['hover', 'focus', 'open'];
 const THEMES = ['light', 'dark'];
 const RECORDS = ['viewer-comparison.json', 'VIEWER-COMPARISON.md'];
@@ -86,6 +91,7 @@ function domControls(ids) {
         : { a: 'link', select: 'combobox', textarea: 'textbox' }[tag] ?? tag);
       out.push({
         row: id, index: window.__controls.push(el) - 1, acts, slot, native: tag === 'select',
+        focusable: el.tabIndex >= 0,
         label: el.getAttribute('aria-label') || el.textContent.trim() || el.placeholder || el.value || el.title || '',
         kind: role ?? (tag === 'input' ? `input:${el.type}` : tag),
         popup: !link && (el.hasAttribute('aria-haspopup') || el.getAttribute('aria-expanded') === 'false' || slot.includes('trigger')),
@@ -194,12 +200,18 @@ async function openBrowser({ withPage, evaluate }, deadline) {
     page.send(local ? 'Fetch.continueRequest' : 'Fetch.failRequest', local ? { requestId } : { requestId, errorReason: 'BlockedByClient' })
       .catch(() => {});
   });
-  await page.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
-  await page.send('Page.enable');
-  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  page.product = (await page.send('Browser.getVersion')).product;
-  return { page, close: () => { release(); return session.catch(() => {}); } };
+  const close = () => { release(); return session.catch(() => {}); };
+  try {
+    await page.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    await page.send('Page.enable');
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    page.product = (await page.send('Browser.getVersion')).product;
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return { page, close };
 }
 
 // ---- one loaded pane ----
@@ -354,7 +366,7 @@ function targetsOf(rows, controls, states) {
     const own = controls.filter(c => c.row === row.id);
     const sample = {
       hover: own.filter((c, i) => own.findIndex(other => other.kind === c.kind) === i).slice(0, 2),
-      focus: own.slice(0, 1),
+      focus: own.filter(c => c.focusable).slice(0, 1),
       open: own.filter(c => c.popup).slice(0, 1),
     };
     for (const state of states) {
@@ -423,7 +435,8 @@ async function captureStates(context, pane, whole, targets, reference) {
         walk.push({ ...item, rest: restOf(region) });
       } else {
         const rest = restOf(region);
-        await page.evaluate(`window.__controls[${control.index}].focus({ focusVisible: true, preventScroll: true })`);
+        const reached = await page.evaluate(`(el => { el.focus({ focusVisible: true, preventScroll: true }); return document.activeElement === el; })(window.__controls[${control.index}])`);
+        if (!reached) { shots.set(target, { reason: `focus did not reach the control in ${name}` }); continue; }
         shots.set(target, { rest, state: await pane.stable(region) });
         await page.evaluate('document.activeElement?.blur()');
       }
@@ -458,6 +471,18 @@ async function openControl(page, component, control) {
   await mouse(page, 'mousePressed', x, y, { button, buttons: right ? 2 : 1, clickCount: 1 });
   await mouse(page, 'mouseReleased', x, y, { button, buttons: 0, clickCount: 1 });
   await sleep(150);
+}
+
+/** The pane after opening. A busy browser can open late: until then only the control itself has changed. */
+async function openedPane(pane, component, control, rest) {
+  await openControl(pane.page, component, control);
+  let state = await pane.stable(wholeOf(pane));
+  for (const wait of [500, 1500]) {
+    if (openedOutside(rest, state, control)) break;
+    await sleep(wait);
+    state = await pane.stable(wholeOf(pane));
+  }
+  return state;
 }
 
 // ---- jobs ----
@@ -587,8 +612,7 @@ async function openJob(context, worker, job, out) {
       if (!control) throw new PaneError('control not found after reload');
       await loaded.page.evaluate(MARK_VISIBLE);
       const rest = await loaded.stable(wholeOf(loaded));
-      await openControl(loaded.page, component, control);
-      reference = { rest, state: await loaded.stable(wholeOf(loaded)) };
+      reference = { rest, state: await openedPane(loaded, component, control, rest) };
       popup = await loaded.page.evaluate(POPUP_BOX);
     } catch (error) {
       const reason = `reference: ${reasonOf(error, where)}`;
@@ -614,11 +638,10 @@ async function openJob(context, worker, job, out) {
         // The browser draws this popup outside the page: no capture can show it.
         if (control.native) throw new PaneError('a native select opens outside the page');
         const fit = image => crop(image, 0, 0, reference.rest.width, reference.rest.height);
-        const rest = fit(await pane.stable(wholeOf(pane)));
-        await openControl(pane.page, component, control);
-        const state = fit(await pane.stable(wholeOf(pane)));
+        const rest = await pane.stable(wholeOf(pane));
+        const state = fit(await openedPane(pane, component, control, rest));
         images[renderer] = state;
-        result = compareState('open', reference, { rest, state }, popup);
+        result = compareState('open', reference, { rest: fit(rest), state }, popup);
       } catch (error) {
         result = notMeasured(reasonOf(error, where));
       }
@@ -634,11 +657,17 @@ function revisionOf(dir) {
   const quietly = run => { try { return run(); } catch { return null; } };
   const root = quietly(() => git('rev-parse', '--show-toplevel'));
   const own = root && relative(root, here);
-  const status = quietly(() => git('status', '--porcelain', '--', `:/crates`, `:/${own}`,
-    ...RECORDS.map(name => `:(exclude,top)${own}/${name}`)));
+  const sources = [':/crates', `:/${own}`, ...RECORDS.map(name => `:(exclude,top)${own}/${name}`)];
+  const status = quietly(() => git('status', '--porcelain', '--', ...sources));
+  // The viewer served is the one build.sh made from these sources.
+  const stamp = readBuildStamp(dir);
+  const built = Boolean(stamp?.source?.head) && stamp.bundle?.digest === bundleIdentity(dir).digest
+    && ['production', 'fixture'].every(part => stamp.source[part].dirtyPaths.every(path => RECORDS.some(name => path === `${own}/${name}`)))
+    && quietly(() => git('diff', '--name-only', stamp.source.head, 'HEAD', '--', ...sources)) === '';
   return {
     head: quietly(() => git('rev-parse', 'HEAD')),
     dirty: status === null ? null : status !== '',
+    built,
     mergeBase: quietly(() => git('merge-base', 'HEAD', 'origin/main')),
     // CI checks out a temporary merge commit: keep the two commits it was made of.
     merged: quietly(() => git('log', '-1', '--format=%s').match(/^Merge ([0-9a-f]{40}) into ([0-9a-f]{40})$/)?.slice(1)) ?? null,
@@ -652,7 +681,7 @@ function revisionOf(dir) {
  */
 export async function runComparison(input = {}) {
   const options = {
-    components: documented, themes: THEMES, states: STATES, width: 640, jobs: 4, budgetMinutes: 0,
+    components: documented, themes: THEMES, states: STATES, width: WIDTH, jobs: 4, budgetMinutes: 0,
     outDir: join(here, 'dist/viewer-comparison'), log: console.log, ...input,
   };
   const rows = loadRows(here, options.components);
@@ -794,7 +823,7 @@ function arguments_(argv) {
       components: list('components', documented, documented),
       themes: list('themes', THEMES, THEMES),
       states: values.states === 'none' ? [] : list('states', STATES, STATES),
-      width: Math.round(number('width', 640)),
+      width: Math.round(number('width', WIDTH)),
       jobs: Math.round(number('jobs', 4)),
       budgetMinutes: number('budget-minutes', 0),
       outDir: resolve(values.out ?? join(here, 'dist/viewer-comparison')),
