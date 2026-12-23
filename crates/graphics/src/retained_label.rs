@@ -556,7 +556,7 @@ mod tests {
                 *id
             })
             .collect();
-        assert_eq!(selected, view.children[..8]);
+        assert_eq!(selected, view.children[..9]);
         let shaped_runs: usize = frame
             .shaped
             .iter()
@@ -566,7 +566,7 @@ mod tests {
         assert!(positioned
             .iter()
             .all(|p| matches!(p, Primitive::PositionedText { .. })));
-        assert_eq!(fallback, &ordinary.scene.primitives[8..]);
+        assert_eq!(fallback, &ordinary.scene.primitives[9..]);
         for &id in &view.children {
             assert_eq!(frame.snapshot.layout.get(id), baseline.layout.get(id));
             assert_eq!(

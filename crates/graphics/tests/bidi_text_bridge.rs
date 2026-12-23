@@ -806,6 +806,15 @@ mod shaped {
             })
             .collect()
     }
+    /// The line of the text classes these tests use.
+    fn paired_line(size: f32) -> f32 {
+        match size {
+            14.0 => 20.0,
+            24.0 => 32.0,
+            36.0 => 40.0,
+            _ => panic!("no line for {size}"),
+        }
+    }
     fn near(a: f32, b: f32) {
         assert!((a - b).abs() < 0.001, "{a} != {b}");
     }
@@ -1005,7 +1014,7 @@ mod shaped {
             };
             let (system, mut spec, lato) = setup(size);
             let options = label_options(&*system);
-            spec.line_height_px = if size == 14.0 { 21.0 } else { size * 1.25 };
+            spec.line_height_px = paired_line(size);
             for &(source, oracle) in CASES {
                 for app in [
                     Mikui::new().child(Label::new(source).for_id("source-control").class(class)),
@@ -1107,7 +1116,7 @@ mod shaped {
     fn host_view_shapes_only_the_selected_label_in_the_committed_frame() {
         use mikui_graphics::WgpuApp;
         let (system, mut spec, lato) = setup(14.0);
-        spec.line_height_px = 21.0;
+        spec.line_height_px = paired_line(14.0);
         let app = view_host::setup_app(view_host::tree(), &system);
         let (_, baseline) = WgpuApp::update_owner_frame(&app, || {}, || {});
         let baseline = baseline.unwrap();
@@ -1241,7 +1250,7 @@ mod shaped {
             for ((node, shape), ((source, oracle), (size, leading, padding))) in app
                 .shaped_view_labels()
                 .iter()
-                .zip(CASES.iter().zip([(14.0, 21.0, 8.0), (20.0, 20.0, 0.0)]))
+                .zip(CASES.iter().zip([(14.0, 20.0, 8.0), (20.0, 20.0, 0.0)]))
             {
                 let layout = shape.layout();
                 assert_eq!(layout.source(), *source);
@@ -1407,7 +1416,7 @@ mod shaped {
     #[test]
     fn host_view_gpu_readback_matches_independent_positions_and_ordinary_sibling() {
         let (system, mut spec, lato) = setup(14.0);
-        spec.line_height_px = 21.0;
+        spec.line_height_px = paired_line(14.0);
         let app = view_host::setup_app(view_host::tree(), &system);
         let request = view_host::request(&app.borrow(), &system, [lato, spec.font_id]);
         let mut app = app.borrow_mut();
@@ -1508,7 +1517,7 @@ mod shaped {
         use mikui_core::components::{Label, Mikui};
         use mikui_graphics::retained_label::RootLabelScope;
         let (system, mut spec, _) = setup(14.0);
-        spec.line_height_px = 21.0;
+        spec.line_height_px = paired_line(14.0);
         let bridge = prepare_bidi_text(
             system.clone(),
             MIXED,
@@ -1550,7 +1559,7 @@ mod shaped {
         ] {
             let (system, mut spec, lato) = setup(size);
             let options = label_options(&*system);
-            spec.line_height_px = if size == 14.0 { 21.0 } else { size * 1.25 };
+            spec.line_height_px = paired_line(size);
             for &(source, oracle) in CASES {
                 let app = Mikui::new().child(Label::new(source).class(class));
                 let result = walk_root_label(

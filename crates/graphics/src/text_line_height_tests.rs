@@ -244,7 +244,7 @@ fn input_group_text_measures_the_line_it_paints() {
 fn retained_labels_use_the_resolved_line() {
     use crate::retained_label::{RetainedViewLabels, RootLabelScope, ViewLabelRequest};
     use mikui_core::components::View;
-    use mikui_text::ParagraphDirection;
+    use mikui_text::shaping::opentype::bidi::ParagraphDirection;
 
     let (system, face) = system();
     let system = Arc::new(system);
@@ -259,7 +259,11 @@ fn retained_labels_use_the_resolved_line() {
             22.75,
         ),
     ] {
-        let (mut tree, view) = mount(View::new().child(Text::new("office").class(class)));
+        let (mut tree, view) = mount(
+            View::new()
+                .class("p-2")
+                .child(Text::new("office").class(class)),
+        );
         let id = tree.get(view).unwrap().children[0];
         if let Some(paragraph) = paragraph {
             tree.set_presentation(id, paragraph);
