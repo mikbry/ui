@@ -550,6 +550,27 @@ fn cut_deletes_after_an_immediate_success() {
 }
 
 #[test]
+fn a_cut_reports_once_and_its_handler_can_borrow_the_app() {
+    let holder: Rc<RefCell<Option<Rc<RefCell<Mikui>>>>> = Rc::default();
+    let seen = log();
+    let (app, reports) = (Rc::clone(&holder), Rc::clone(&seen));
+    let (core, id) = focused(TextField::new("hello world").on_change(move |text| {
+        let app = app.borrow().clone().unwrap();
+        app.borrow_mut().tree_mut().mark_dirty();
+        reports.borrow_mut().push(text);
+    }));
+    *holder.borrow_mut() = Some(Rc::clone(&core));
+    core.borrow_mut()
+        .tree_mut()
+        .set_text_field_value(id, "hello world", 0, Some(6));
+    let mut platform = TestPlatform::new();
+    let (started, _) = cut(&core, &mut platform);
+    assert!(started);
+    assert_eq!(*seen.borrow(), ["world"]);
+    holder.borrow_mut().take();
+}
+
+#[test]
 fn cut_deletes_only_once_a_deferred_write_succeeds() {
     let (core, id) = field();
     let before = state(&core, id);
