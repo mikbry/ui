@@ -173,8 +173,9 @@ may hold `State` handles and need not be `Send`.
 - **The owner keeps the task.** Ignoring the returned `Task` is safe, and
   dropping it does not stop the work. The task stops when its owner goes, or
   earlier with `task.cancel()`. A cancelled task is not polled again and its
-  result is not delivered. When a task cancels or replaces itself, the code up
-  to its next `await` still runs, and what it wrote stays.
+  result is not delivered. A poll that is running is not interrupted: a task that
+  cancels or replaces itself goes on until it next yields, which an `await` on
+  something already finished does not do. What it wrote stays.
 - **A task may have a name.** A new task under the same name in the same owner
   replaces the running one, so a newer request cancels the older.
 
@@ -191,7 +192,8 @@ and `Clone`.
 | `remote.update(\|value\| …)` | every change, in order for each sender | events, appended text |
 | `remote.set(value)` | the latest value; it replaces one that is still waiting right before it | snapshots, progress |
 
-- **The queue is bounded.** `update` and `set` return an error when it is full or
+- **Each sender has its own queue, and it is bounded.** Every handle from
+  `remote()` or from a clone is one sender. `update` and `set` return an error when it is full or
   when the owner is gone. A `set` that replaces a waiting value needs no room, so
   a sender that only uses `set` never fills it. A producer learns
   that way that it should slow down or stop.
@@ -292,9 +294,11 @@ Accordion, DropdownMenu and Table:
 1. A run after which nothing differs leaves the tree's revision unchanged.
 2. A component's own state, focus, selection, typed text and a running
    composition survive a run.
-3. Rows that move keep their state, and a removed row frees its own. On the Web,
-   also in a browser without `moveBefore`: the trial shows what can be kept
-   there.
+3. Rows that move keep their state, and a removed row frees its own. In a browser
+   without `moveBefore`, states follow their key and no composition is
+   interrupted: a move that would do so waits until the composition ends. Loss
+   of focus and selection there is measured and reported, and does not fail the
+   trial.
 4. The handler that fires is always the one of the last run, with the right
    value.
 5. An ignored report changes nothing on screen.
@@ -487,9 +491,9 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
   a `Component` today, so `cx.component` cannot return one. `key` in the example
   above is a proposal.
 - **Moving rows in a browser without `moveBefore`:** whether the Web renderer
-  requires it or falls back and loses focus. States follow the key either way,
-  because they are not kept in the DOM.
-- **The size of the queue of a `remote`** and the limit of work per turn.
+  requires it, or falls back and loses focus and selection. What the trial
+  measures settles it.
+- **The size of a sender's queue** and the limit of work per turn.
   Measurements settle them.
 - **Long texts and conversations.** They need layout of the visible part only,
   with rows of different heights. The windowed lists have rows of one fixed
