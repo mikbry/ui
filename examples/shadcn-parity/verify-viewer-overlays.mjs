@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
+import { hideCaretForCapture } from './parity-targets.mjs';
 
 const output = process.env.VIEWER_OUT;
 const keepGoing = process.env.VIEWER_KEEP_GOING === '1';
@@ -128,7 +129,8 @@ const panelState = (cdp, pane, selector) => inPane(cdp, pane, `
     doc.getAnimations().some(a => a.playState === 'running' && a.timeline instanceof doc.defaultView.DocumentTimeline);
   return { box: panel.getBoundingClientRect().toJSON(), moving };`);
 
-// Retried: a blinking caret may differ between two captures, a layer always does.
+// Retried while the pane still settles; a layer always differs. Nothing in a
+// pane may blink: captures can stay in step with it through every attempt.
 async function samePair(cdp, rect, take) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const [a, b] = await take();
@@ -282,6 +284,8 @@ async function verify(cdp, id) {
   for (const [pane, name] of panes.entries()) {
     await until(() => inPane(cdp, pane, `const root = doc?.documentElement;
       return root?.dataset.component === '${id}' && root.dataset.smoke === 'pass';`), `setup: ${id} ${name}: never passed`, 30000);
+    // An open combobox keeps its input focused, so its caret blinks.
+    await evaluate(cdp, `document.querySelectorAll('iframe')[${pane}].contentWindow.eval(${JSON.stringify(`(${hideCaretForCapture})()`)})`);
   }
   await delay(500);
   await park(cdp);
