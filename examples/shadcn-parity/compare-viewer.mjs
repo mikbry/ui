@@ -27,6 +27,8 @@ if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
 const STATES = ['hover', 'focus', 'open'];
 const THEMES = ['light', 'dark'];
 const RECORDS = ['viewer-comparison.json', 'VIEWER-COMPARISON.md'];
+// Committing these does not change what is built.
+const NOT_BUILT = [...RECORDS, 'viewer-lock.json'];
 const PANES = ['reference', ...RENDERERS];
 const BUDGET = 'time budget used up';
 const STOPPED = 'browser stopped responding';
@@ -388,8 +390,8 @@ function regionAround(control, pane) {
 
 // ---- hover and focus ----
 
-/** `{ rest, state }` or `{ reason }` for every hover and focus target of a loaded pane. */
-async function captureStates(context, pane, whole, targets, reference) {
+/** `{ rest, state }` or `{ reason }` for every wanted hover and focus target of a loaded pane. */
+async function captureStates(context, pane, whole, targets, reference, wanted) {
   const { page, canvas, where } = pane;
   const name = PANE_NAMES[reference ? 'reference' : canvas ? 'webgpu' : 'dom'];
   const shots = new Map();
@@ -415,6 +417,11 @@ async function captureStates(context, pane, whole, targets, reference) {
   const walk = [];
   for (const item of found) {
     const { target, control, region } = item;
+    if (!wanted(target)) {
+      // Tab still goes through it, as when it is captured.
+      if (canvas && target.state === 'focus') walk.push({ ...item, skip: true });
+      continue;
+    }
     if (context.expired()) { shots.set(target, { reason: BUDGET }); continue; }
     // One control that cannot be captured does not cost the others.
     try {
@@ -442,22 +449,25 @@ async function captureStates(context, pane, whole, targets, reference) {
       }
     } catch (error) { shots.set(target, { reason: reasonOf(error, where) }); }
   }
-  if (walk.length) {
+  const waiting = () => walk.some(item => !item.skip);
+  if (waiting()) {
     // One walk with Tab, capturing each target as it is reached.
     await page.evaluate("document.querySelector('canvas').focus({ preventScroll: true })");
-    for (let steps = 0; steps < TAB_CAP && walk.length && !context.expired(); steps++) {
+    for (let steps = 0; steps < TAB_CAP && waiting() && !context.expired(); steps++) {
       for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
       await pane.settle();
       const at = await page.evaluate(CANVAS_FOCUS);
       for (let i = walk.length - 1; at && i >= 0; i--) {
         if (!contains(walk[i].control, at)) continue;
-        try { shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) }); }
-        catch (error) { shots.set(walk[i].target, { reason: reasonOf(error, where) }); }
+        if (!walk[i].skip) {
+          try { shots.set(walk[i].target, { rest: walk[i].rest, state: await pane.stable(walk[i].region) }); }
+          catch (error) { shots.set(walk[i].target, { reason: reasonOf(error, where) }); }
+        }
         walk.splice(i, 1);
         steps = -1;
       }
     }
-    for (const { target } of walk) shots.set(target, { reason: context.expired() ? BUDGET : `focus did not reach the control in ${name}` });
+    for (const { target } of walk.filter(item => !item.skip)) shots.set(target, { reason: context.expired() ? BUDGET : `focus did not reach the control in ${name}` });
   }
   return shots;
 }
@@ -501,16 +511,19 @@ function saveImages(context, [component, name, images]) {
 /** Rows at rest, hover and focus of one component in one theme. */
 async function restJob(context, worker, job, out) {
   const { component, theme, rows } = job;
-  const states = context.options.states.filter(state => state !== 'open');
-  const records = Object.fromEntries(RENDERERS.map(renderer => [renderer, new Map(rows.map(row => {
+  const { renderers } = job;
+  const states = job.states.filter(state => state !== 'open');
+  const records = Object.fromEntries(renderers.map(renderer => [renderer, new Map(rows.map(row => {
     const item = { component, example: row.id, theme, renderer, result: notMeasured('not reached') };
-    out.rows.push(item);
+    if (context.wants(renderer, component, row.id, theme, 'rest')) out.rows.push(item);
     return [row.id, item];
   }))]));
   const crops = {}, shots = {};
   let targets = [], referenceReason = null;
 
-  for (const pane of PANES) {
+  const wants = (renderer, { row, state, n }) => context.wants(renderer, component, row.id, theme, `${state}-${n}`);
+
+  for (const pane of ['reference', ...renderers]) {
     const reference = pane === 'reference';
     crops[pane] = new Map();
     if (referenceReason) break;
@@ -547,7 +560,8 @@ async function restJob(context, worker, job, out) {
       if (reference) {
         targets = targetsOf(loaded.rows, await loaded.controls(), states);
       }
-      shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference) };
+      const wanted = target => (reference ? renderers : [pane]).some(renderer => wants(renderer, target));
+      shots[pane] = { map: await captureStates(context, loaded, whole, targets, reference, wanted) };
     } catch (error) {
       const reason = reasonOf(error, loaded.where);
       shots[pane] = { reason: reference ? `reference: ${reason}` : reason };
@@ -555,7 +569,7 @@ async function restJob(context, worker, job, out) {
   }
 
   if (referenceReason) {
-    for (const renderer of RENDERERS) {
+    for (const renderer of renderers) {
       for (const item of records[renderer].values()) item.result = notMeasured(referenceReason);
       if (states.length) out.states.push({ ...wholePane(job), renderer, state: states.join('+'), n: 0, result: notMeasured(referenceReason) });
     }
@@ -563,11 +577,11 @@ async function restJob(context, worker, job, out) {
   }
 
   for (const row of rows) {
-    if (!RENDERERS.some(r => records[r].get(row.id).result.differs)) continue;
-    out.images.push([component, `${row.id}-${theme}`, PANES.map(pane => crops[pane].get(row.id)?.image)]);
+    if (!renderers.some(r => context.wants(r, component, row.id, theme, 'rest') && records[r].get(row.id).result.differs)) continue;
+    out.images.push([component, `${row.id}-${theme}`, PANES.map(pane => crops[pane]?.get(row.id)?.image)]);
   }
   if (states.length && !shots.reference?.map) {
-    for (const renderer of RENDERERS) {
+    for (const renderer of renderers) {
       out.states.push({ ...wholePane(job), renderer, state: states.join('+'), n: 0, result: notMeasured(shots.reference?.reason ?? 'not reached') });
     }
     return;
@@ -576,7 +590,7 @@ async function restJob(context, worker, job, out) {
     const { state, n, row } = target;
     const expected = shots.reference.map.get(target);
     let differs = false;
-    for (const renderer of RENDERERS) {
+    for (const renderer of renderers.filter(r => wants(r, target))) {
       const own = shots[renderer]?.map?.get(target);
       const reason = expected?.reason ?? shots[renderer]?.reason ?? own?.reason ?? (own ? null : 'not reached');
       const result = reason ? notMeasured(reason) : compareState(state, expected, own);
@@ -599,11 +613,13 @@ async function openJob(context, worker, job, out) {
     targets = targetsOf(loaded.rows, await loaded.controls(), ['open']);
   } catch (error) {
     const reason = `reference: ${reasonOf(error, where)}`;
-    for (const renderer of RENDERERS) out.states.push({ ...wholePane(job), renderer, state: 'open', n: 0, result: notMeasured(reason) });
+    for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state: 'open', n: 0, result: notMeasured(reason) });
     return;
   }
   for (const target of targets) {
     const id = target.row.id;
+    const renderers = job.renderers.filter(renderer => context.wants(renderer, component, id, theme, 'open-0'));
+    if (!renderers.length) continue;
     let reference, popup;
     try {
       if (!loaded) loaded = await load('reference');
@@ -616,7 +632,7 @@ async function openJob(context, worker, job, out) {
       popup = await loaded.page.evaluate(POPUP_BOX);
     } catch (error) {
       const reason = `reference: ${reasonOf(error, where)}`;
-      for (const renderer of RENDERERS) push(id, renderer, notMeasured(reason));
+      for (const renderer of renderers) push(id, renderer, notMeasured(reason));
       loaded = null;
       continue;
     }
@@ -624,12 +640,12 @@ async function openJob(context, worker, job, out) {
     // Nothing opened in the reference: the panes need no run.
     const opened = compareState('open', reference, reference);
     if (opened.status === 'not-applicable') {
-      for (const renderer of RENDERERS) push(id, renderer, opened);
+      for (const renderer of renderers) push(id, renderer, opened);
       continue;
     }
     const images = { reference: reference.state };
     let differs = false;
-    for (const renderer of RENDERERS) {
+    for (const renderer of renderers) {
       let result;
       try {
         const pane = await load(renderer);
@@ -658,12 +674,12 @@ function revisionOf(dir) {
   const quietly = run => { try { return run(); } catch { return null; } };
   const root = quietly(() => git('rev-parse', '--show-toplevel'));
   const own = root && relative(root, here);
-  const sources = [':/crates', `:/${own}`, ...RECORDS.map(name => `:(exclude,top)${own}/${name}`)];
+  const sources = [':/crates', `:/${own}`, ...NOT_BUILT.map(name => `:(exclude,top)${own}/${name}`)];
   const status = quietly(() => git('status', '--porcelain', '--', ...sources));
   // The viewer served is the one build.sh made from these sources.
   const stamp = readBuildStamp(dir);
   const built = Boolean(stamp?.source?.head) && stamp.bundle?.digest === bundleIdentity(dir).digest
-    && ['production', 'fixture'].every(part => stamp.source[part].dirtyPaths.every(path => RECORDS.some(name => path === `${own}/${name}`)))
+    && ['production', 'fixture'].every(part => stamp.source[part].dirtyPaths.every(path => NOT_BUILT.some(name => path === `${own}/${name}`)))
     && quietly(() => git('diff', '--name-only', stamp.source.head, 'HEAD', '--', ...sources)) === '';
   return {
     head: quietly(() => git('rev-parse', 'HEAD')),
@@ -675,10 +691,27 @@ function revisionOf(dir) {
   };
 }
 
+// A run without the canvas pane still says which adapter it was on.
+const ADAPTER = `navigator.gpu?.requestAdapter().then(adapter => {
+  if (!adapter?.info) return null;
+  const { vendor, architecture, device, description, isFallbackAdapter } = adapter.info;
+  return { vendor, architecture, device, description, isFallbackAdapter };
+}) ?? null`;
+
+async function adapterOf(context, browser) {
+  const session = await openBrowser(browser, Math.max(30000, context.loadTimeout));
+  try {
+    await session.page.send('Page.navigate', { url: `http://127.0.0.1:${context.port}/viewer-catalogue.json` });
+    for (let i = 0; i < 100 && !await session.page.evaluate("location.protocol === 'http:' && document.readyState === 'complete'").catch(() => false); i++) await sleep(50);
+    return await session.page.evaluate(ADAPTER);
+  } finally { await session.close(); }
+}
+
 /**
  * Runs the comparison and returns the run (also written by the command).
  * `panes.<reference|dom|webgpu>` may override `url(component, theme)` and add a
- * `script` that runs before the page's own.
+ * `script` that runs before the page's own. `renderers` and `only` (a Set of
+ * `renderer/component/example/theme/rest|state-n` keys) select what is run.
  */
 export async function runComparison(input = {}) {
   const options = {
@@ -693,7 +726,10 @@ export async function runComparison(input = {}) {
   mkdirSync(options.outDir, { recursive: true });
   const revision = revisionOf(here);
   const end = options.budgetMinutes ? Date.now() + options.budgetMinutes * 60000 : Infinity;
+  const renderers = options.renderers ?? RENDERERS;
   const context = {
+    wants: (renderer, component, example, theme, slot) => renderers.includes(renderer)
+      && (!options.only || options.only.has(`${renderer}/${component}/${example}/${theme}/${slot}`)),
     options, port, adapter: null, browser: null, rows: [], states: [], brokenImages: new Set(), unstable: new Set(),
     loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
     expired: () => Date.now() > end,
@@ -705,7 +741,14 @@ export async function runComparison(input = {}) {
       // A component taller than a WebGPU texture is compared in batches of rows, the same in all three panes.
       const batches = batchRows(rows.filter(r => r.component === component));
       for (const theme of options.themes) {
-        for (const batch of batches) jobs.push({ run, component, theme, rows: batch, split: batches.length > 1 });
+        for (const batch of batches) {
+          // Only the renderers and states something is wanted of; the rows of the pane stay the same.
+          const slots = run === openJob ? ['open-0'] : ['rest', 'hover-0', 'hover-1', 'focus-0'];
+          const want = (renderer, slot) => batch.some(row => context.wants(renderer, component, row.id, theme, slot));
+          const wanted = renderers.filter(renderer => slots.some(slot => want(renderer, slot)));
+          const states = options.states.filter(state => slots.some(slot => slot.startsWith(state) && wanted.some(renderer => want(renderer, slot))));
+          if (wanted.length) jobs.push({ run, component, theme, rows: batch, split: batches.length > 1, renderers: wanted, states });
+        }
       }
     }
   }
@@ -747,8 +790,8 @@ export async function runComparison(input = {}) {
           catch (error) {
             // The job itself failed: whatever it did not fill stays "not measured".
             const result = notMeasured(reasonOf(error, `${job.component} ${job.theme}:`));
-            const state = options.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
-            if (state) for (const renderer of RENDERERS) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
+            const state = job.states.filter(s => (s === 'open') === (job.run === openJob)).join('+');
+            if (state) for (const renderer of job.renderers) out.states.push({ ...wholePane(job), renderer, state, n: 0, result });
           }
           // Once more in a new browser when this one stopped.
           if (attempt === 2 || context.expired() || ![...out.rows, ...out.states].some(r => r.result.reason?.endsWith(STOPPED))) break;
@@ -761,6 +804,10 @@ export async function runComparison(input = {}) {
     } finally { await session?.close(); }
   };
   await Promise.all(Array.from({ length: options.jobs }, worker));
+  if ((options.renderers || options.only) && !context.adapter) {
+    try { context.adapter = await adapterOf(context, { withPage, evaluate }); }
+    catch (error) { reasonOf(error, 'adapter:'); }
+  }
 
   const partial = [];
   if (options.components.length !== documented.length || documented.some(c => !options.components.includes(c))) partial.push('components');
@@ -768,6 +815,7 @@ export async function runComparison(input = {}) {
   if (options.states.length !== STATES.length) partial.push('states');
   if ([...context.rows, ...context.states].some(r => r.result.reason?.endsWith(BUDGET))) partial.push('time budget');
   if (options.panes) partial.push('replaced panes');
+  if (options.renderers || options.only) partial.push('selection');
 
   const order = (a, b) => `${a.component}/${a.example}/${a.theme}/${a.renderer}/${a.state}/${a.n}`
     .localeCompare(`${b.component}/${b.example}/${b.theme}/${b.renderer}/${b.state}/${b.n}`);
@@ -802,7 +850,7 @@ export function recordRun(run, dir = here) {
 function arguments_(argv) {
   const { values } = parseArgs({
     args: argv,
-    options: Object.fromEntries(['components', 'themes', 'states', 'width', 'jobs', 'budget-minutes', 'out', 'from'].map(name => [name, { type: 'string' }])
+    options: Object.fromEntries(['components', 'themes', 'states', 'renderers', 'width', 'jobs', 'budget-minutes', 'out', 'from'].map(name => [name, { type: 'string' }])
       .concat([['record', { type: 'boolean' }]])),
   });
   const list = (name, known, fallback) => {
@@ -824,6 +872,7 @@ function arguments_(argv) {
       components: list('components', documented, documented),
       themes: list('themes', THEMES, THEMES),
       states: values.states === 'none' ? [] : list('states', STATES, STATES),
+      renderers: list('renderers', RENDERERS, undefined),
       width: Math.round(number('width', WIDTH)),
       jobs: Math.round(number('jobs', 4)),
       budgetMinutes: number('budget-minutes', 0),
@@ -844,7 +893,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const run = await runComparison(options);
       (await import('./measure-input-text.mjs')).closeServer();
       const key = runKey(run);
-      const table = renderTable(run, key ? readRecords().runs[key] ?? null : null);
+      // No change against the record for a renderer that did not run.
+      const table = renderTable(run, key && !options.renderers ? readRecords().runs[key] ?? null : null);
       writeFileSync(join(options.outDir, 'result.json'), `${JSON.stringify(run)}\n`);
       writeFileSync(join(options.outDir, 'table.md'), table);
       console.log(`\n${table}\ntook ${Math.round((Date.now() - started) / 1000)} s; written to ${relative(process.cwd(), options.outDir) || '.'}`);

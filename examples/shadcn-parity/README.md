@@ -154,7 +154,8 @@ included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
 (one row per component), `result.json`, and `images/` with reference, DOM and
 WebGPU side by side for what differs. Options: `--components a,b`,
 `--themes light,dark`, `--states hover,focus,open|none`, `--width`, `--jobs`,
-`--budget-minutes`, `--out`.
+`--budget-minutes`, `--out`, `--renderers dom,webgpu` (a run with it cannot be
+recorded).
 
 A component taller than 8192 px, the largest texture every WebGPU adapter
 supports, is compared in batches of rows. All three pages get the same batch
@@ -194,6 +195,52 @@ under `crates/` or this example, and a viewer built from another revision. To re
 (`viewer-diff.test.mjs`, `verify-viewer-comparison.mjs`), runs the comparison
 without gating, adds the table to the job summary and keeps the output for 14
 days as the `viewer-comparison` artifact.
+
+### Lock the matching examples (#1320)
+
+The examples that match are listed in [viewer-lock.json](viewer-lock.json), and
+a change that makes one differ fails CI (`shadcn-parity-lock`, one job per
+renderer). After `./build.sh`:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs check [--renderer dom|webgpu]
+```
+
+**Protected** is one entry per
+`renderer/component/example/theme/rest|hover-0|hover-1|focus-0|open-0`. Only
+those are run, by the comparison above with its rules and thresholds: the list
+has none of its own. So **a colour change under that limit (a luminance
+difference of 40) is not seen**, nor is anything else the comparison never
+measures. Not protected: what differs, what the software adapter cannot measure
+or does not draw the same way every time (listed in `notProtected` with the
+reason), focus and opening of the RTL examples (the control driven there is the
+language picker), and `carousel/plugin` (it moves by itself).
+
+**A failure.** The report (job summary, `dist/viewer-lock/lock.md`, and the
+`viewer-lock-<renderer>` artifact with `images/`) names each failing entry and
+why: `differs` with the share of wrong pixels or the findings, or why there is
+no answer. A missing, unloadable or unmeasured example fails; it never counts as
+matching. A run on another kind of adapter than the list's (`linux-software`),
+at another width or with other thresholds fails as a whole, so on a desktop with
+a graphics card `check` reports the differences but cannot pass.
+
+**Adding after a fix.** Run the `parity-lock-measure` workflow on the branch
+(mode `compare`), download the `viewer-comparison-<n>` artifacts into separate
+directories, then:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs add --from 1/result.json --from 2/result.json --from 3/result.json
+```
+
+and commit the list. It needs at least 3 runs of one committed revision and adds
+only what matches in all of them. `--only dom/alert` (repeatable) limits it to
+keys under that prefix, or to one key, which is an error if refused. It never
+takes an entry off.
+
+**Removing** an entry: move it from `protected` to `removed` with the reason,
+for example `"removed": { "dom/alert/demo/light/rest": "why" }`.
+`viewer-lock.mjs growth --base <ref>` fails in CI if an entry disappears without
+one, and every report shows the removals.
 
 ## Capture fixture
 
