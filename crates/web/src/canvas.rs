@@ -1005,6 +1005,7 @@ impl CanvasApp {
                             self.dropdowns.contains(point) || !self.overlay_hit_allowed(id, point)
                         })
             });
+        self.interaction.hovered_node = hovered_node;
         if self
             .dismissed_tooltip
             .is_some_and(|id| hovered_node != Some(id) && self.interaction.focused_node != Some(id))
@@ -1084,7 +1085,7 @@ impl CanvasApp {
             caret_visible,
             focus_ring_fade_delta,
             scroll_offsets: &self.interaction.scroll_offsets,
-            hovered_node,
+            hovered_node: self.interaction.hovered_node,
             armed_node,
             // #391: the canvas-pane half of #388's native Tab-focus
             // traversal — see [`CanvasApp::apply_tab_press`]'s own doc

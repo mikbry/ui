@@ -28,6 +28,15 @@ pub(super) struct ResizableInput {
     keys: HashMap<PhysicalKey, NodeId>,
 }
 
+impl ResizableInput {
+    /// Forget the dividers of a replaced tree. The mouse over the window and
+    /// the held modifiers have not changed.
+    pub(super) fn tree_replaced(&mut self) {
+        self.press = None;
+        self.keys.clear();
+    }
+}
+
 impl WgpuApp {
     /// Mount a two-panel split in this app's retained tree. Give the node a
     /// definite height with its layout class. Its panel callback receives the

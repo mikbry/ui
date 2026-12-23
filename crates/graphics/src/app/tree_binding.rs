@@ -14,7 +14,8 @@ impl WgpuApp {
     }
 
     /// Drop what the host holds for the previous tree outside the store. The
-    /// new tree can use the same ids, so nothing here may act on one.
+    /// new tree can use the same ids, so nothing here may act on one. What the
+    /// mouse and keyboard are doing now is not the tree's, and stays.
     fn tree_replaced(&mut self) {
         // A held press loses its target; its release must do nothing else.
         if self.navigation_pointer_press
@@ -42,14 +43,16 @@ impl WgpuApp {
 
         // Popups and mounts keyed by node id.
         self.comboboxes = Default::default();
+        let escape_held = self.menubars.escape_held;
         self.menubars = Default::default();
+        self.menubars.escape_held = escape_held;
         self.context_popup = None;
         self.popovers = Default::default();
         self.hover_cards = Default::default();
         self.navigation_menus.clear();
         self.navigation_pointer_press = false;
         self.sidebar = None;
-        self.resizable_input = Default::default();
+        self.resizable_input.tree_replaced();
         if let Some(registry) = &self.registry {
             registry.resizable.clear();
         }

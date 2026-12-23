@@ -63,8 +63,11 @@ impl InteractionState {
     /// Drop every id that no longer names a node of `tree`. A node that is
     /// hidden, clipped or not laid out keeps its state.
     ///
-    /// This does not change which tree the state is bound to.
+    /// Does nothing when the state is bound to another tree.
     pub fn prune(&mut self, tree: &AppTree) {
+        if !self.reads(tree) {
+            return;
+        }
         let live = |id: NodeId| tree.get(id).is_some();
         self.focused_node = self.focused_node.filter(|&id| live(id));
         self.hovered_node = self.hovered_node.filter(|&id| live(id));
@@ -76,12 +79,16 @@ impl InteractionState {
         self.focused_scroll_area = self.focused_scroll_area.filter(|&id| live(id));
     }
 
-    /// Whether `id` can be answered for: a live node of the bound tree.
-    fn answers(&self, tree: &AppTree, id: NodeId) -> bool {
+    /// Whether `tree` is the bound tree, or none is bound yet.
+    fn reads(&self, tree: &AppTree) -> bool {
         self.tree
             .as_ref()
             .is_none_or(|bound| bound.ptr_eq(&tree.identity()))
-            && tree.get(id).is_some()
+    }
+
+    /// Whether `id` can be answered for: a live node of the bound tree.
+    fn answers(&self, tree: &AppTree, id: NodeId) -> bool {
+        self.reads(tree) && tree.get(id).is_some()
     }
 
     pub fn focused(&self, tree: &AppTree) -> Option<NodeId> {

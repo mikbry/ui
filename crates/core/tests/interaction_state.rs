@@ -152,11 +152,12 @@ fn another_tree_clears_although_the_ids_are_equal() {
 }
 
 #[test]
-fn pruning_against_another_tree_does_not_rebind() {
+fn pruning_against_another_tree_changes_nothing() {
     let (first, nodes) = tree();
-    let (second, _) = tree();
+    let second = AppTree::new();
     let mut state = seeded(&first, &nodes);
     state.prune(&second);
+    assert_kept(&state, &first, &nodes);
     assert!(state.bind(&second));
 }
 
