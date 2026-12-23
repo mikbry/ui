@@ -1,0 +1,5221 @@
+{
+ "runs": {
+  "darwin-hardware": {
+   "revision": {
+    "head": "22ea5fbef8532984b4e5ec27848428e4b308ac98",
+    "dirty": false,
+    "mergeBase": "9e45a6e5f8b682e7e06ed236b53798c889220604",
+    "merged": null
+   },
+   "browser": "Chrome/159.0.8154.113",
+   "adapter": {
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "device": "",
+    "description": "",
+    "isFallbackAdapter": false
+   },
+   "platform": "darwin",
+   "date": "2026-12-23",
+   "width": 640,
+   "thresholds": {
+    "wrong": 40,
+    "changed": 3,
+    "titlePx": 24,
+    "rowShare": 0.002,
+    "stateShare": 0.002,
+    "reactionPx": 6,
+    "openPx": 200,
+    "extentLow": 0.4,
+    "extentHigh": 2.5,
+    "blurReference": 0.75,
+    "blurMargin": 0.2
+   },
+   "registered": {
+    "accordion": [
+     "demo",
+     "basic",
+     "multiple",
+     "disabled",
+     "borders",
+     "card",
+     "rtl"
+    ],
+    "alert": [
+     "demo",
+     "basic",
+     "destructive",
+     "action",
+     "custom-colors",
+     "rtl"
+    ],
+    "alert-dialog": [
+     "demo",
+     "basic",
+     "small",
+     "media",
+     "small-with-media",
+     "destructive",
+     "rtl"
+    ],
+    "aspect-ratio": [
+     "demo",
+     "square",
+     "portrait",
+     "rtl"
+    ],
+    "attachment": [
+     "demo",
+     "image",
+     "states",
+     "sizes",
+     "group",
+     "trigger"
+    ],
+    "avatar": [
+     "demo",
+     "basic",
+     "badge",
+     "badge-with-icon",
+     "group",
+     "group-count",
+     "group-count-icon",
+     "sizes",
+     "dropdown",
+     "rtl"
+    ],
+    "badge": [
+     "demo",
+     "variants",
+     "icon",
+     "spinner",
+     "link",
+     "colors",
+     "rtl"
+    ],
+    "breadcrumb": [
+     "demo",
+     "basic",
+     "separator",
+     "dropdown",
+     "ellipsis",
+     "link",
+     "rtl"
+    ],
+    "bubble": [
+     "demo",
+     "variants",
+     "alignment",
+     "group",
+     "link-button",
+     "reactions",
+     "collapsible",
+     "tooltip",
+     "popover"
+    ],
+    "button": [
+     "demo",
+     "size",
+     "default",
+     "outline",
+     "secondary",
+     "ghost",
+     "destructive",
+     "link",
+     "icon",
+     "with-icon",
+     "rounded",
+     "spinner",
+     "button-group",
+     "as-link",
+     "rtl"
+    ],
+    "calendar": [
+     "demo",
+     "hijri",
+     "basic",
+     "range",
+     "caption",
+     "presets",
+     "time",
+     "booked-dates",
+     "custom-days",
+     "week-numbers",
+     "rtl"
+    ],
+    "card": [
+     "demo",
+     "small",
+     "spacing",
+     "edge-to-edge",
+     "image",
+     "rtl"
+    ],
+    "carousel": [
+     "demo",
+     "size",
+     "spacing",
+     "orientation",
+     "api",
+     "plugin",
+     "rtl"
+    ],
+    "chart": [
+     "demo",
+     "basic",
+     "grid",
+     "axis",
+     "tooltip",
+     "legend",
+     "tooltip-anatomy",
+     "rtl"
+    ],
+    "checkbox": [
+     "demo",
+     "invalid",
+     "basic",
+     "description",
+     "disabled",
+     "group",
+     "table",
+     "rtl"
+    ],
+    "code-block": [
+     "demo",
+     "basic",
+     "header",
+     "actions",
+     "floating-actions",
+     "line-numbers",
+     "start-line",
+     "wrap",
+     "highlighted-lines",
+     "diff",
+     "height",
+     "show-more",
+     "show-more-scroll",
+     "size",
+     "destructive",
+     "trace",
+     "tabs",
+     "chat",
+     "typeset",
+     "rtl",
+     "highlighting",
+     "languages",
+     "ansi",
+     "streaming",
+     "markdown"
+    ],
+    "collapsible": [
+     "demo",
+     "basic",
+     "settings",
+     "file-tree",
+     "rtl"
+    ],
+    "combobox": [
+     "demo",
+     "basic",
+     "multiple",
+     "clear",
+     "groups",
+     "custom",
+     "invalid",
+     "disabled",
+     "auto-highlight",
+     "popup",
+     "input-group",
+     "rtl"
+    ],
+    "command": [
+     "demo",
+     "basic",
+     "shortcuts",
+     "groups",
+     "scrollable",
+     "rtl"
+    ],
+    "context-menu": [
+     "demo",
+     "basic",
+     "submenu",
+     "shortcuts",
+     "groups",
+     "icons",
+     "checkboxes",
+     "radio",
+     "destructive",
+     "sides",
+     "rtl"
+    ],
+    "data-table": [
+     "demo",
+     "rtl"
+    ],
+    "date-picker": [
+     "demo",
+     "basic",
+     "range",
+     "dob",
+     "input",
+     "time",
+     "natural-language",
+     "rtl"
+    ],
+    "dialog": [
+     "demo",
+     "close-button",
+     "no-close-button",
+     "sticky-footer",
+     "scrollable-content",
+     "rtl"
+    ],
+    "direction": [
+     "rtl"
+    ],
+    "drawer": [
+     "demo",
+     "sides",
+     "swipe-handle",
+     "nested",
+     "non-modal",
+     "snap-points",
+     "dialog"
+    ],
+    "dropdown-menu": [
+     "demo",
+     "basic",
+     "submenu",
+     "shortcuts",
+     "icons",
+     "checkboxes",
+     "checkboxes-icons",
+     "radio-group",
+     "radio-icons",
+     "destructive",
+     "avatar",
+     "complex",
+     "rtl"
+    ],
+    "empty": [
+     "demo",
+     "outline",
+     "background",
+     "avatar",
+     "avatar-group",
+     "input-group",
+     "rtl"
+    ],
+    "field": [
+     "demo",
+     "input",
+     "textarea",
+     "select",
+     "slider",
+     "fieldset",
+     "checkbox",
+     "radio",
+     "switch",
+     "choice-card",
+     "group",
+     "rtl",
+     "responsive"
+    ],
+    "hover-card": [
+     "demo",
+     "basic",
+     "sides",
+     "rtl"
+    ],
+    "input": [
+     "demo",
+     "basic",
+     "field",
+     "fieldgroup",
+     "disabled",
+     "invalid",
+     "file",
+     "inline",
+     "grid",
+     "required",
+     "badge",
+     "input-group",
+     "button-group",
+     "form",
+     "rtl"
+    ],
+    "input-group": [
+     "demo",
+     "inline-start",
+     "inline-end",
+     "block-start",
+     "block-end",
+     "icon",
+     "text",
+     "button",
+     "kbd",
+     "dropdown",
+     "spinner",
+     "textarea",
+     "custom",
+     "rtl"
+    ],
+    "input-otp": [
+     "demo",
+     "pattern",
+     "separator",
+     "disabled",
+     "controlled",
+     "invalid",
+     "four-digits",
+     "alphanumeric",
+     "form",
+     "rtl"
+    ],
+    "item": [
+     "demo",
+     "variant",
+     "size",
+     "icon",
+     "avatar",
+     "image",
+     "group",
+     "header",
+     "link",
+     "dropdown",
+     "rtl"
+    ],
+    "kbd": [
+     "demo",
+     "group",
+     "button",
+     "tooltip",
+     "input-group",
+     "rtl"
+    ],
+    "label": [
+     "demo",
+     "field",
+     "rtl"
+    ],
+    "marker": [
+     "demo",
+     "variants",
+     "status",
+     "shimmer",
+     "separator",
+     "border",
+     "icon",
+     "link-button"
+    ],
+    "menubar": [
+     "demo",
+     "checkbox",
+     "radio",
+     "submenu",
+     "icons",
+     "rtl"
+    ],
+    "message": [
+     "demo",
+     "avatar",
+     "group",
+     "header-footer",
+     "actions",
+     "attachment"
+    ],
+    "message-scroller": [
+     "demo",
+     "anchoring",
+     "group-chat",
+     "previous-context",
+     "streaming",
+     "opening-position",
+     "load-history",
+     "animation",
+     "commands",
+     "visibility",
+     "scrollable"
+    ],
+    "native-select": [
+     "demo",
+     "groups",
+     "disabled",
+     "invalid",
+     "rtl"
+    ],
+    "navigation-menu": [
+     "demo",
+     "rtl"
+    ],
+    "pagination": [
+     "demo",
+     "simple",
+     "icons-only",
+     "rtl"
+    ],
+    "popover": [
+     "demo",
+     "basic",
+     "alignments",
+     "form",
+     "rtl"
+    ],
+    "progress": [
+     "demo",
+     "label",
+     "controlled",
+     "rtl"
+    ],
+    "questionnaire": [
+     "demo",
+     "multiple",
+     "freeform",
+     "skip",
+     "shortcuts",
+     "validation",
+     "controlled",
+     "resume",
+     "conditional",
+     "navigation-state",
+     "progress",
+     "animated",
+     "card",
+     "dialog"
+    ],
+    "radio-group": [
+     "demo",
+     "description",
+     "choice-card",
+     "fieldset",
+     "disabled",
+     "invalid",
+     "rtl"
+    ]
+   },
+   "stateKinds": [
+    "hover",
+    "focus",
+    "open"
+   ],
+   "unstable": [],
+   "summary": {
+    "themes": [
+     "light",
+     "dark"
+    ],
+    "components": {
+     "accordion": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 41,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.04555013020833333,
+        "id": "card",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 6,
+        "dark": 7
+       },
+       "states": {
+        "measured": 43,
+        "differs": 40
+       },
+       "worst": {
+        "share": 0.0485110294117647,
+        "id": "borders",
+        "theme": "dark"
+       }
+      }
+     },
+     "alert": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 7,
+        "differs": 0
+       },
+       "worst": {
+        "share": 0.014412006578947369,
+        "id": "rtl",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 9,
+        "differs": 2
+       },
+       "worst": {
+        "share": 0.04603515625,
+        "id": "demo",
+        "theme": "dark"
+       }
+      }
+     },
+     "alert-dialog": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 41,
+        "differs": 11
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 43,
+        "differs": 23
+       },
+       "worst": {
+        "share": 0.011787109375,
+        "id": "rtl",
+        "theme": "light"
+       }
+      }
+     },
+     "aspect-ratio": {
+      "registered": 4,
+      "dom": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 3,
+        "differs": 0
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 5,
+        "differs": 2
+       },
+       "worst": {
+        "share": 0.003671875,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      }
+     },
+     "attachment": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 20,
+        "differs": 12
+       },
+       "worst": {
+        "share": 0.030741159539473685,
+        "id": "image",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 24,
+        "differs": 15
+       },
+       "worst": {
+        "share": 0.04369346217105263,
+        "id": "image",
+        "theme": "light"
+       }
+      }
+     },
+     "avatar": {
+      "registered": 10,
+      "dom": {
+       "measured": {
+        "light": 10,
+        "dark": 10
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 7,
+        "differs": 2
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 10,
+        "dark": 10
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 9,
+        "differs": 5
+       },
+       "worst": {
+        "share": 0.013513764880952382,
+        "id": "rtl",
+        "theme": "light"
+       }
+      }
+     },
+     "badge": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 7,
+        "differs": 2
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 7,
+        "dark": 7
+       },
+       "states": {
+        "measured": 9,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.01809375,
+        "id": "variants",
+        "theme": "light"
+       }
+      }
+     },
+     "breadcrumb": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 7,
+        "dark": 7
+       },
+       "states": {
+        "measured": 37,
+        "differs": 18
+       },
+       "worst": {
+        "share": 0.016629464285714286,
+        "id": "demo",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 7,
+        "dark": 7
+       },
+       "states": {
+        "measured": 39,
+        "differs": 34
+       },
+       "worst": {
+        "share": 0.01861049107142857,
+        "id": "ellipsis",
+        "theme": "dark"
+       }
+      }
+     },
+     "bubble": {
+      "registered": 9,
+      "dom": {
+       "measured": {
+        "light": 9,
+        "dark": 9
+       },
+       "differs": {
+        "light": 9,
+        "dark": 9
+       },
+       "states": {
+        "measured": 24,
+        "differs": 24
+       },
+       "worst": {
+        "share": 0.054036458333333336,
+        "id": "group",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 9,
+        "dark": 9
+       },
+       "differs": {
+        "light": 9,
+        "dark": 9
+       },
+       "states": {
+        "measured": 14,
+        "differs": 14
+       },
+       "worst": {
+        "share": 0.07550223214285715,
+        "id": "reactions",
+        "theme": "dark"
+       }
+      }
+     },
+     "button": {
+      "registered": 15,
+      "dom": {
+       "measured": {
+        "light": 15,
+        "dark": 15
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 59,
+        "differs": 10
+       },
+       "worst": {
+        "share": 0.00828125,
+        "id": "spinner",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 15,
+        "dark": 15
+       },
+       "differs": {
+        "light": 8,
+        "dark": 6
+       },
+       "states": {
+        "measured": 61,
+        "differs": 19
+       },
+       "worst": {
+        "share": 0.009671875,
+        "id": "spinner",
+        "theme": "dark"
+       }
+      }
+     },
+     "calendar": {
+      "registered": 11,
+      "dom": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 11,
+        "dark": 11
+       },
+       "states": {
+        "measured": 45,
+        "differs": 20
+       },
+       "worst": {
+        "share": 0.052188974056603776,
+        "id": "custom-days",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 11,
+        "dark": 11
+       },
+       "states": {
+        "measured": 39,
+        "differs": 18
+       },
+       "worst": {
+        "share": 0.053018130896226416,
+        "id": "custom-days",
+        "theme": "dark"
+       }
+      }
+     },
+     "card": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 23,
+        "differs": 3
+       },
+       "worst": {
+        "share": 0.07070025275735294,
+        "id": "spacing",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 23,
+        "differs": 9
+       },
+       "worst": {
+        "share": 0.09592447916666667,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      }
+     },
+     "carousel": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 29,
+        "differs": 6
+       },
+       "worst": {
+        "share": 0.002542550223214286,
+        "id": "orientation",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 31,
+        "differs": 8
+       },
+       "worst": {
+        "share": 0.0025251116071428573,
+        "id": "orientation",
+        "theme": "light"
+       }
+      }
+     },
+     "chart": {
+      "registered": 8,
+      "dom": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 8,
+        "dark": 8
+       },
+       "states": {
+        "measured": 5,
+        "differs": 2
+       },
+       "worst": {
+        "share": 0.38281693892045454,
+        "id": "axis",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 8,
+        "dark": 8
+       },
+       "states": {
+        "measured": 5,
+        "differs": 2
+       },
+       "worst": {
+        "share": 0.38822354403409093,
+        "id": "axis",
+        "theme": "dark"
+       }
+      }
+     },
+     "checkbox": {
+      "registered": 8,
+      "dom": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 8,
+        "dark": 8
+       },
+       "states": {
+        "measured": 11,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.04236607142857143,
+        "id": "description",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 8,
+        "dark": 8
+       },
+       "states": {
+        "measured": 13,
+        "differs": 10
+       },
+       "worst": {
+        "share": 0.052934126420454544,
+        "id": "table",
+        "theme": "dark"
+       }
+      }
+     },
+     "code-block": {
+      "registered": 25,
+      "dom": {
+       "measured": {
+        "light": 25,
+        "dark": 25
+       },
+       "differs": {
+        "light": 23,
+        "dark": 23
+       },
+       "states": {
+        "measured": 73,
+        "differs": 67
+       },
+       "worst": {
+        "share": 0.07433252427184465,
+        "id": "typeset",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 25,
+        "dark": 25
+       },
+       "differs": {
+        "light": 25,
+        "dark": 25
+       },
+       "states": {
+        "measured": 75,
+        "differs": 71
+       },
+       "worst": {
+        "share": 0.06868173543689321,
+        "id": "typeset",
+        "theme": "light"
+       }
+      }
+     },
+     "collapsible": {
+      "registered": 5,
+      "dom": {
+       "measured": {
+        "light": 5,
+        "dark": 5
+       },
+       "differs": {
+        "light": 3,
+        "dark": 4
+       },
+       "states": {
+        "measured": 27,
+        "differs": 10
+       },
+       "worst": {
+        "share": 0.011383351293103448,
+        "id": "file-tree",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 5,
+        "dark": 5
+       },
+       "differs": {
+        "light": 4,
+        "dark": 4
+       },
+       "states": {
+        "measured": 29,
+        "differs": 12
+       },
+       "worst": {
+        "share": 0.013174715909090908,
+        "id": "settings",
+        "theme": "dark"
+       }
+      }
+     },
+     "combobox": {
+      "registered": 12,
+      "dom": {
+       "measured": {
+        "light": 12,
+        "dark": 12
+       },
+       "differs": {
+        "light": 11,
+        "dark": 12
+       },
+       "states": {
+        "measured": 49,
+        "differs": 43
+       },
+       "worst": {
+        "share": 0.023626077586206898,
+        "id": "invalid",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 12,
+        "dark": 12
+       },
+       "differs": {
+        "light": 11,
+        "dark": 12
+       },
+       "states": {
+        "measured": 45,
+        "differs": 42
+       },
+       "worst": {
+        "share": 0.033054956896551725,
+        "id": "invalid",
+        "theme": "dark"
+       }
+      }
+     },
+     "command": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 21,
+        "differs": 6
+       },
+       "worst": {
+        "share": 0.024129464285714285,
+        "id": "demo",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 23,
+        "differs": 8
+       },
+       "worst": {
+        "share": 0.024523809523809524,
+        "id": "demo",
+        "theme": "dark"
+       }
+      }
+     },
+     "context-menu": {
+      "registered": 11,
+      "dom": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 11,
+        "dark": 11
+       },
+       "states": {
+        "measured": 43,
+        "differs": 40
+       },
+       "worst": {
+        "share": 0.02161847014925373,
+        "id": "sides",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 11,
+        "dark": 11
+       },
+       "states": {
+        "measured": 44,
+        "differs": 41
+       },
+       "worst": {
+        "share": 0.028037546641791044,
+        "id": "sides",
+        "theme": "dark"
+       }
+      }
+     },
+     "data-table": {
+      "registered": 2,
+      "dom": {
+       "measured": {
+        "light": 2,
+        "dark": 2
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 9,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.04654327876984127,
+        "id": "demo",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 2,
+        "dark": 2
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 11,
+        "differs": 6
+       },
+       "worst": {
+        "share": 0.05127108134920635,
+        "id": "demo",
+        "theme": "dark"
+       }
+      }
+     },
+     "date-picker": {
+      "registered": 8,
+      "dom": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 7,
+        "dark": 7
+       },
+       "states": {
+        "measured": 47,
+        "differs": 30
+       },
+       "worst": {
+        "share": 0.03421688988095238,
+        "id": "natural-language",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 8,
+        "dark": 8
+       },
+       "states": {
+        "measured": 49,
+        "differs": 31
+       },
+       "worst": {
+        "share": 0.0347563244047619,
+        "id": "natural-language",
+        "theme": "dark"
+       }
+      }
+     },
+     "dialog": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 35,
+        "differs": 15
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 37,
+        "differs": 20
+       },
+       "worst": {
+        "share": 0.00565625,
+        "id": "rtl",
+        "theme": "light"
+       }
+      }
+     },
+     "direction": {
+      "registered": 1,
+      "dom": {
+       "measured": {
+        "light": 1,
+        "dark": 1
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 5,
+        "differs": 0
+       },
+       "worst": {
+        "share": 0.04718098958333333,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 1,
+        "dark": 1
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 7,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.09592447916666667,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      }
+     },
+     "drawer": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 42,
+        "differs": 29
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 42,
+        "differs": 28
+       },
+       "worst": null
+      }
+     },
+     "dropdown-menu": {
+      "registered": 13,
+      "dom": {
+       "measured": {
+        "light": 13,
+        "dark": 13
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 75,
+        "differs": 35
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 13,
+        "dark": 13
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 77,
+        "differs": 38
+       },
+       "worst": {
+        "share": 0.009375,
+        "id": "rtl",
+        "theme": "light"
+       }
+      }
+     },
+     "empty": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 3,
+        "dark": 3
+       },
+       "states": {
+        "measured": 29,
+        "differs": 9
+       },
+       "worst": {
+        "share": 0.017459405637254902,
+        "id": "input-group",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 7,
+        "dark": 7
+       },
+       "states": {
+        "measured": 31,
+        "differs": 17
+       },
+       "worst": {
+        "share": 0.024463848039215686,
+        "id": "input-group",
+        "theme": "dark"
+       }
+      }
+     },
+     "field": {
+      "registered": 13,
+      "dom": {
+       "measured": {
+        "light": 13,
+        "dark": 13
+       },
+       "differs": {
+        "light": 13,
+        "dark": 13
+       },
+       "states": {
+        "measured": 36,
+        "differs": 26
+       },
+       "worst": {
+        "share": 0.03719494047619048,
+        "id": "group",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 13,
+        "dark": 13
+       },
+       "differs": {
+        "light": 13,
+        "dark": 13
+       },
+       "states": {
+        "measured": 33,
+        "differs": 24
+       },
+       "worst": {
+        "share": 0.04056189903846154,
+        "id": "checkbox",
+        "theme": "dark"
+       }
+      }
+     },
+     "hover-card": {
+      "registered": 4,
+      "dom": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 23,
+        "differs": 10
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 24,
+        "differs": 16
+       },
+       "worst": {
+        "share": 0.005582303779069767,
+        "id": "rtl",
+        "theme": "light"
+       }
+      }
+     },
+     "input": {
+      "registered": 15,
+      "dom": {
+       "measured": {
+        "light": 15,
+        "dark": 15
+       },
+       "differs": {
+        "light": 15,
+        "dark": 15
+       },
+       "states": {
+        "measured": 33,
+        "differs": 25
+       },
+       "worst": {
+        "share": 0.0404296875,
+        "id": "invalid",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 15,
+        "dark": 15
+       },
+       "differs": {
+        "light": 15,
+        "dark": 15
+       },
+       "states": {
+        "measured": 39,
+        "differs": 35
+       },
+       "worst": {
+        "share": 0.0395805027173913,
+        "id": "invalid",
+        "theme": "dark"
+       }
+      }
+     },
+     "input-group": {
+      "registered": 14,
+      "dom": {
+       "measured": {
+        "light": 14,
+        "dark": 14
+       },
+       "differs": {
+        "light": 14,
+        "dark": 14
+       },
+       "states": {
+        "measured": 41,
+        "differs": 30
+       },
+       "worst": {
+        "share": 0.03393973214285714,
+        "id": "block-end",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 14,
+        "dark": 14
+       },
+       "differs": {
+        "light": 14,
+        "dark": 14
+       },
+       "states": {
+        "measured": 43,
+        "differs": 33
+       },
+       "worst": {
+        "share": 0.034586148648648646,
+        "id": "spinner",
+        "theme": "dark"
+       }
+      }
+     },
+     "input-otp": {
+      "registered": 10,
+      "dom": {
+       "measured": {
+        "light": 10,
+        "dark": 10
+       },
+       "differs": {
+        "light": 7,
+        "dark": 7
+       },
+       "states": {
+        "measured": 7,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.05157800099206349,
+        "id": "form",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 10,
+        "dark": 10
+       },
+       "differs": {
+        "light": 5,
+        "dark": 7
+       },
+       "states": {
+        "measured": 7,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.040848214285714286,
+        "id": "form",
+        "theme": "dark"
+       }
+      }
+     },
+     "item": {
+      "registered": 11,
+      "dom": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 37,
+        "differs": 13
+       },
+       "worst": {
+        "share": 0.01711028343023256,
+        "id": "image",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 10,
+        "dark": 10
+       },
+       "states": {
+        "measured": 31,
+        "differs": 14
+       },
+       "worst": {
+        "share": 0.02167514534883721,
+        "id": "image",
+        "theme": "dark"
+       }
+      }
+     },
+     "kbd": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 15,
+        "differs": 5
+       },
+       "worst": {
+        "share": 0.013295200892857142,
+        "id": "group",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 5,
+        "dark": 5
+       },
+       "states": {
+        "measured": 17,
+        "differs": 10
+       },
+       "worst": {
+        "share": 0.016002604166666667,
+        "id": "input-group",
+        "theme": "dark"
+       }
+      }
+     },
+     "label": {
+      "registered": 3,
+      "dom": {
+       "measured": {
+        "light": 3,
+        "dark": 3
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 7,
+        "differs": 2
+       },
+       "worst": {
+        "share": 0.032786566390041495,
+        "id": "field",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 3,
+        "dark": 3
+       },
+       "differs": {
+        "light": 3,
+        "dark": 3
+       },
+       "states": {
+        "measured": 12,
+        "differs": 8
+       },
+       "worst": {
+        "share": 0.039435295643153526,
+        "id": "field",
+        "theme": "dark"
+       }
+      }
+     },
+     "marker": {
+      "registered": 8,
+      "dom": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 8,
+        "dark": 8
+       },
+       "states": {
+        "measured": 6,
+        "differs": 6
+       },
+       "worst": {
+        "share": 0.00816470286885246,
+        "id": "border",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 8,
+        "dark": 8
+       },
+       "differs": {
+        "light": 8,
+        "dark": 8
+       },
+       "states": {
+        "measured": 4,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.009611936475409836,
+        "id": "border",
+        "theme": "dark"
+       }
+      }
+     },
+     "menubar": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 35,
+        "differs": 20
+       },
+       "worst": {
+        "share": 0.0066015625,
+        "id": "demo",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 37,
+        "differs": 22
+       },
+       "worst": {
+        "share": 0.012239583333333333,
+        "id": "rtl",
+        "theme": "light"
+       }
+      }
+     },
+     "message": {
+      "registered": 6,
+      "dom": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 8,
+        "differs": 5
+       },
+       "worst": {
+        "share": 0.005945542279411764,
+        "id": "demo",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 6,
+        "dark": 6
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 8,
+        "differs": 6
+       },
+       "worst": {
+        "share": 0.025686383928571428,
+        "id": "attachment",
+        "theme": "light"
+       }
+      }
+     },
+     "message-scroller": {
+      "registered": 11,
+      "dom": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 11,
+        "dark": 11
+       },
+       "states": {
+        "measured": 58,
+        "differs": 42
+       },
+       "worst": {
+        "share": 0.07201003086419754,
+        "id": "visibility",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 11,
+        "dark": 11
+       },
+       "differs": {
+        "light": 11,
+        "dark": 11
+       },
+       "states": {
+        "measured": 58,
+        "differs": 46
+       },
+       "worst": {
+        "share": 0.0818142361111111,
+        "id": "previous-context",
+        "theme": "dark"
+       }
+      }
+     },
+     "native-select": {
+      "registered": 5,
+      "dom": {
+       "measured": {
+        "light": 5,
+        "dark": 5
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 11,
+        "differs": 0
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 5,
+        "dark": 5
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 13,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.00719150641025641,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      }
+     },
+     "navigation-menu": {
+      "registered": 2,
+      "dom": {
+       "measured": {
+        "light": 2,
+        "dark": 2
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 13,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.0030215992647058825,
+        "id": "demo",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 2,
+        "dark": 2
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 15,
+        "differs": 9
+       },
+       "worst": {
+        "share": 0.003852634803921569,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      }
+     },
+     "pagination": {
+      "registered": 4,
+      "dom": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 4,
+        "dark": 4
+       },
+       "states": {
+        "measured": 18,
+        "differs": 4
+       },
+       "worst": {
+        "share": 0.010337611607142857,
+        "id": "icons-only",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 22,
+        "differs": 10
+       },
+       "worst": {
+        "share": 0.009375,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      }
+     },
+     "popover": {
+      "registered": 5,
+      "dom": {
+       "measured": {
+        "light": 5,
+        "dark": 5
+       },
+       "differs": {
+        "light": 1,
+        "dark": 1
+       },
+       "states": {
+        "measured": 29,
+        "differs": 12
+       },
+       "worst": {
+        "share": 0.005008370535714286,
+        "id": "alignments",
+        "theme": "light"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 5,
+        "dark": 5
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 31,
+        "differs": 16
+       },
+       "worst": {
+        "share": 0.010188137755102042,
+        "id": "rtl",
+        "theme": "light"
+       }
+      }
+     },
+     "progress": {
+      "registered": 4,
+      "dom": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 7,
+        "differs": 4
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 4,
+        "dark": 4
+       },
+       "differs": {
+        "light": 2,
+        "dark": 2
+       },
+       "states": {
+        "measured": 9,
+        "differs": 8
+       },
+       "worst": {
+        "share": 0.017843191964285715,
+        "id": "rtl",
+        "theme": "dark"
+       }
+      }
+     },
+     "questionnaire": {
+      "registered": 14,
+      "dom": {
+       "measured": {
+        "light": 14,
+        "dark": 14
+       },
+       "differs": {
+        "light": 13,
+        "dark": 13
+       },
+       "states": {
+        "measured": 55,
+        "differs": 17
+       },
+       "worst": {
+        "share": 0.02170840992647059,
+        "id": "controlled",
+        "theme": "dark"
+       }
+      },
+      "webgpu": {
+       "measured": {
+        "light": 14,
+        "dark": 14
+       },
+       "differs": {
+        "light": 13,
+        "dark": 13
+       },
+       "states": {
+        "measured": 55,
+        "differs": 21
+       },
+       "worst": {
+        "share": 0.04015946061643835,
+        "id": "demo",
+        "theme": "dark"
+       }
+      }
+     },
+     "radio-group": {
+      "registered": 7,
+      "dom": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 0,
+        "dark": 0
+       },
+       "states": {
+        "measured": 3,
+        "differs": 0
+       },
+       "worst": null
+      },
+      "webgpu": {
+       "measured": {
+        "light": 7,
+        "dark": 7
+       },
+       "differs": {
+        "light": 6,
+        "dark": 6
+       },
+       "states": {
+        "measured": 7,
+        "differs": 6
+       },
+       "worst": {
+        "share": 0.028922526041666667,
+        "id": "invalid",
+        "theme": "dark"
+       }
+      }
+     }
+    },
+    "differing": {
+     "dom": [
+      "accordion/card/dark",
+      "accordion/card/dark/focus-0",
+      "accordion/card/dark/open-0",
+      "accordion/card/light",
+      "accordion/card/light/focus-0",
+      "accordion/card/light/open-0",
+      "alert-dialog/basic/dark/focus-0",
+      "alert-dialog/basic/dark/open-0",
+      "alert-dialog/demo/dark/focus-0",
+      "alert-dialog/demo/dark/open-0",
+      "alert-dialog/destructive/dark/open-0",
+      "alert-dialog/media/dark/focus-0",
+      "alert-dialog/media/dark/open-0",
+      "alert-dialog/small-with-media/dark/focus-0",
+      "alert-dialog/small-with-media/dark/open-0",
+      "alert-dialog/small/dark/focus-0",
+      "alert-dialog/small/dark/open-0",
+      "alert/action/dark",
+      "alert/action/light",
+      "alert/basic/dark",
+      "alert/basic/light",
+      "alert/custom-colors/dark",
+      "alert/custom-colors/light",
+      "alert/demo/dark",
+      "alert/demo/light",
+      "alert/destructive/dark",
+      "alert/destructive/light",
+      "alert/rtl/dark",
+      "alert/rtl/light",
+      "attachment/demo/dark",
+      "attachment/demo/dark/focus-0",
+      "attachment/demo/light",
+      "attachment/demo/light/focus-0",
+      "attachment/group/dark",
+      "attachment/group/dark/focus-0",
+      "attachment/group/light",
+      "attachment/group/light/focus-0",
+      "attachment/image/dark",
+      "attachment/image/dark/focus-0",
+      "attachment/image/dark/hover-0",
+      "attachment/image/light",
+      "attachment/image/light/focus-0",
+      "attachment/image/light/hover-0",
+      "attachment/sizes/dark",
+      "attachment/sizes/light",
+      "attachment/states/dark",
+      "attachment/states/dark/focus-0",
+      "attachment/states/light",
+      "attachment/states/light/focus-0",
+      "attachment/trigger/dark",
+      "attachment/trigger/dark/focus-0",
+      "attachment/trigger/light",
+      "attachment/trigger/light/focus-0",
+      "avatar/dropdown/dark/open-0",
+      "avatar/dropdown/light/open-0",
+      "badge/link/dark/focus-0",
+      "badge/link/light/focus-0",
+      "breadcrumb/basic/dark",
+      "breadcrumb/basic/dark/focus-0",
+      "breadcrumb/basic/light",
+      "breadcrumb/basic/light/focus-0",
+      "breadcrumb/demo/dark",
+      "breadcrumb/demo/dark/focus-0",
+      "breadcrumb/demo/dark/open-0",
+      "breadcrumb/demo/light",
+      "breadcrumb/demo/light/focus-0",
+      "breadcrumb/demo/light/open-0",
+      "breadcrumb/dropdown/dark",
+      "breadcrumb/dropdown/dark/focus-0",
+      "breadcrumb/dropdown/dark/hover-1",
+      "breadcrumb/dropdown/dark/open-0",
+      "breadcrumb/dropdown/light",
+      "breadcrumb/dropdown/light/focus-0",
+      "breadcrumb/dropdown/light/hover-1",
+      "breadcrumb/dropdown/light/open-0",
+      "breadcrumb/ellipsis/dark",
+      "breadcrumb/ellipsis/dark/focus-0",
+      "breadcrumb/ellipsis/light",
+      "breadcrumb/ellipsis/light/focus-0",
+      "breadcrumb/link/dark",
+      "breadcrumb/link/dark/focus-0",
+      "breadcrumb/link/light",
+      "breadcrumb/link/light/focus-0",
+      "breadcrumb/rtl/dark",
+      "breadcrumb/rtl/light",
+      "breadcrumb/separator/dark",
+      "breadcrumb/separator/dark/focus-0",
+      "breadcrumb/separator/light",
+      "breadcrumb/separator/light/focus-0",
+      "bubble/alignment/dark",
+      "bubble/alignment/light",
+      "bubble/collapsible/dark",
+      "bubble/collapsible/dark/focus-0",
+      "bubble/collapsible/dark/hover-0",
+      "bubble/collapsible/dark/open-0",
+      "bubble/collapsible/light",
+      "bubble/collapsible/light/focus-0",
+      "bubble/collapsible/light/hover-0",
+      "bubble/collapsible/light/open-0",
+      "bubble/demo/dark",
+      "bubble/demo/light",
+      "bubble/group/dark",
+      "bubble/group/light",
+      "bubble/link-button/dark",
+      "bubble/link-button/dark/focus-0",
+      "bubble/link-button/dark/hover-0",
+      "bubble/link-button/light",
+      "bubble/link-button/light/focus-0",
+      "bubble/link-button/light/hover-0",
+      "bubble/popover/dark",
+      "bubble/popover/dark/focus-0",
+      "bubble/popover/dark/hover-0",
+      "bubble/popover/dark/open-0",
+      "bubble/popover/light",
+      "bubble/popover/light/focus-0",
+      "bubble/popover/light/hover-0",
+      "bubble/popover/light/open-0",
+      "bubble/reactions/dark",
+      "bubble/reactions/dark/focus-0",
+      "bubble/reactions/dark/hover-0",
+      "bubble/reactions/light",
+      "bubble/reactions/light/focus-0",
+      "bubble/reactions/light/hover-0",
+      "bubble/tooltip/dark",
+      "bubble/tooltip/dark/focus-0",
+      "bubble/tooltip/dark/hover-0",
+      "bubble/tooltip/light",
+      "bubble/tooltip/light/focus-0",
+      "bubble/tooltip/light/hover-0",
+      "bubble/variants/dark",
+      "bubble/variants/light",
+      "button/as-link/dark/focus-0",
+      "button/as-link/light/focus-0",
+      "button/button-group/dark/focus-0",
+      "button/button-group/dark/open-0",
+      "button/button-group/light/open-0",
+      "button/demo/dark/focus-0",
+      "button/icon/dark/focus-0",
+      "button/outline/dark/focus-0",
+      "button/size/dark/focus-0",
+      "button/spinner/dark",
+      "button/spinner/light",
+      "button/with-icon/dark/focus-0",
+      "calendar/basic/dark",
+      "calendar/basic/dark/focus-0",
+      "calendar/basic/light",
+      "calendar/basic/light/focus-0",
+      "calendar/booked-dates/dark",
+      "calendar/booked-dates/dark/focus-0",
+      "calendar/booked-dates/light",
+      "calendar/booked-dates/light/focus-0",
+      "calendar/caption/dark",
+      "calendar/caption/dark/focus-0",
+      "calendar/caption/light",
+      "calendar/caption/light/focus-0",
+      "calendar/custom-days/dark",
+      "calendar/custom-days/dark/focus-0",
+      "calendar/custom-days/light",
+      "calendar/custom-days/light/focus-0",
+      "calendar/demo/dark",
+      "calendar/demo/dark/focus-0",
+      "calendar/demo/light",
+      "calendar/demo/light/focus-0",
+      "calendar/hijri/dark",
+      "calendar/hijri/dark/focus-0",
+      "calendar/hijri/light",
+      "calendar/hijri/light/focus-0",
+      "calendar/presets/dark",
+      "calendar/presets/dark/focus-0",
+      "calendar/presets/light",
+      "calendar/presets/light/focus-0",
+      "calendar/range/dark",
+      "calendar/range/dark/focus-0",
+      "calendar/range/light",
+      "calendar/range/light/focus-0",
+      "calendar/rtl/dark",
+      "calendar/rtl/light",
+      "calendar/time/dark",
+      "calendar/time/dark/focus-0",
+      "calendar/time/light",
+      "calendar/time/light/focus-0",
+      "calendar/week-numbers/dark",
+      "calendar/week-numbers/dark/focus-0",
+      "calendar/week-numbers/light",
+      "calendar/week-numbers/light/focus-0",
+      "card/demo/dark",
+      "card/demo/light",
+      "card/edge-to-edge/dark",
+      "card/edge-to-edge/dark/focus-0",
+      "card/edge-to-edge/light",
+      "card/image/dark",
+      "card/image/light",
+      "card/rtl/dark",
+      "card/rtl/light",
+      "card/small/dark",
+      "card/small/light",
+      "card/spacing/dark",
+      "card/spacing/dark/focus-0",
+      "card/spacing/light",
+      "card/spacing/light/focus-0",
+      "carousel/api/dark/focus-0",
+      "carousel/demo/dark/focus-0",
+      "carousel/orientation/dark",
+      "carousel/orientation/dark/focus-0",
+      "carousel/orientation/light",
+      "carousel/plugin/dark/focus-0",
+      "carousel/size/dark/focus-0",
+      "carousel/spacing/dark/focus-0",
+      "chart/axis/dark",
+      "chart/axis/light",
+      "chart/basic/dark",
+      "chart/basic/light",
+      "chart/demo/dark",
+      "chart/demo/dark/focus-0",
+      "chart/demo/light",
+      "chart/demo/light/focus-0",
+      "chart/grid/dark",
+      "chart/grid/light",
+      "chart/legend/dark",
+      "chart/legend/light",
+      "chart/rtl/dark",
+      "chart/rtl/light",
+      "chart/tooltip-anatomy/dark",
+      "chart/tooltip-anatomy/light",
+      "chart/tooltip/dark",
+      "chart/tooltip/light",
+      "checkbox/basic/dark",
+      "checkbox/basic/light",
+      "checkbox/demo/dark",
+      "checkbox/demo/dark/focus-0",
+      "checkbox/demo/light",
+      "checkbox/demo/light/focus-0",
+      "checkbox/description/dark",
+      "checkbox/description/light",
+      "checkbox/disabled/dark",
+      "checkbox/disabled/light",
+      "checkbox/group/dark",
+      "checkbox/group/light",
+      "checkbox/invalid/dark",
+      "checkbox/invalid/light",
+      "checkbox/rtl/dark",
+      "checkbox/rtl/light",
+      "checkbox/table/dark",
+      "checkbox/table/dark/focus-0",
+      "checkbox/table/light",
+      "checkbox/table/light/focus-0",
+      "code-block/actions/dark",
+      "code-block/actions/dark/focus-0",
+      "code-block/actions/dark/hover-0",
+      "code-block/actions/light",
+      "code-block/actions/light/focus-0",
+      "code-block/actions/light/hover-0",
+      "code-block/ansi/dark",
+      "code-block/ansi/dark/focus-0",
+      "code-block/ansi/dark/hover-0",
+      "code-block/ansi/light",
+      "code-block/ansi/light/focus-0",
+      "code-block/ansi/light/hover-0",
+      "code-block/chat/dark",
+      "code-block/chat/dark/focus-0",
+      "code-block/chat/dark/hover-0",
+      "code-block/chat/light",
+      "code-block/chat/light/focus-0",
+      "code-block/chat/light/hover-0",
+      "code-block/demo/dark",
+      "code-block/demo/dark/focus-0",
+      "code-block/demo/dark/hover-0",
+      "code-block/demo/light",
+      "code-block/demo/light/focus-0",
+      "code-block/demo/light/hover-0",
+      "code-block/destructive/dark",
+      "code-block/destructive/dark/focus-0",
+      "code-block/destructive/light",
+      "code-block/destructive/light/focus-0",
+      "code-block/diff/dark",
+      "code-block/diff/dark/focus-0",
+      "code-block/diff/dark/hover-0",
+      "code-block/diff/light",
+      "code-block/diff/light/focus-0",
+      "code-block/diff/light/hover-0",
+      "code-block/floating-actions/dark",
+      "code-block/floating-actions/light",
+      "code-block/header/dark",
+      "code-block/header/dark/focus-0",
+      "code-block/header/dark/hover-0",
+      "code-block/header/light",
+      "code-block/header/light/focus-0",
+      "code-block/header/light/hover-0",
+      "code-block/height/dark",
+      "code-block/height/dark/focus-0",
+      "code-block/height/dark/hover-0",
+      "code-block/height/light",
+      "code-block/height/light/focus-0",
+      "code-block/height/light/hover-0",
+      "code-block/highlighted-lines/dark",
+      "code-block/highlighted-lines/light",
+      "code-block/highlighting/dark",
+      "code-block/highlighting/light",
+      "code-block/languages/dark",
+      "code-block/languages/light",
+      "code-block/line-numbers/dark",
+      "code-block/line-numbers/light",
+      "code-block/markdown/dark",
+      "code-block/markdown/dark/focus-0",
+      "code-block/markdown/dark/hover-0",
+      "code-block/markdown/light",
+      "code-block/markdown/light/focus-0",
+      "code-block/markdown/light/hover-0",
+      "code-block/rtl/dark",
+      "code-block/rtl/dark/hover-1",
+      "code-block/rtl/light",
+      "code-block/rtl/light/hover-1",
+      "code-block/show-more-scroll/dark",
+      "code-block/show-more-scroll/dark/focus-0",
+      "code-block/show-more-scroll/dark/hover-0",
+      "code-block/show-more-scroll/dark/open-0",
+      "code-block/show-more-scroll/light",
+      "code-block/show-more-scroll/light/focus-0",
+      "code-block/show-more-scroll/light/hover-0",
+      "code-block/show-more-scroll/light/open-0",
+      "code-block/show-more/dark",
+      "code-block/show-more/dark/focus-0",
+      "code-block/show-more/dark/hover-0",
+      "code-block/show-more/dark/open-0",
+      "code-block/show-more/light",
+      "code-block/show-more/light/focus-0",
+      "code-block/show-more/light/hover-0",
+      "code-block/show-more/light/open-0",
+      "code-block/size/dark",
+      "code-block/size/dark/focus-0",
+      "code-block/size/dark/hover-0",
+      "code-block/size/light",
+      "code-block/size/light/focus-0",
+      "code-block/size/light/hover-0",
+      "code-block/start-line/dark",
+      "code-block/start-line/light",
+      "code-block/streaming/dark",
+      "code-block/streaming/dark/focus-0",
+      "code-block/streaming/dark/hover-0",
+      "code-block/streaming/light",
+      "code-block/streaming/light/focus-0",
+      "code-block/streaming/light/hover-0",
+      "code-block/tabs/dark",
+      "code-block/tabs/dark/focus-0",
+      "code-block/tabs/light",
+      "code-block/tabs/light/focus-0",
+      "code-block/trace/dark",
+      "code-block/trace/dark/hover-0",
+      "code-block/trace/dark/open-0",
+      "code-block/trace/light",
+      "code-block/trace/light/focus-0",
+      "code-block/trace/light/hover-0",
+      "code-block/trace/light/open-0",
+      "code-block/typeset/dark",
+      "code-block/typeset/dark/focus-0",
+      "code-block/typeset/dark/hover-0",
+      "code-block/typeset/light",
+      "code-block/typeset/light/focus-0",
+      "code-block/typeset/light/hover-0",
+      "collapsible/basic/dark/open-0",
+      "collapsible/basic/light/open-0",
+      "collapsible/demo/dark",
+      "collapsible/demo/dark/open-0",
+      "collapsible/demo/light",
+      "collapsible/demo/light/open-0",
+      "collapsible/file-tree/dark",
+      "collapsible/file-tree/dark/focus-0",
+      "collapsible/file-tree/light",
+      "collapsible/file-tree/light/focus-0",
+      "collapsible/rtl/dark",
+      "collapsible/rtl/light",
+      "collapsible/settings/dark",
+      "collapsible/settings/dark/focus-0",
+      "collapsible/settings/dark/open-0",
+      "collapsible/settings/light/focus-0",
+      "collapsible/settings/light/open-0",
+      "combobox/auto-highlight/dark",
+      "combobox/auto-highlight/dark/focus-0",
+      "combobox/auto-highlight/dark/open-0",
+      "combobox/auto-highlight/light",
+      "combobox/auto-highlight/light/focus-0",
+      "combobox/auto-highlight/light/open-0",
+      "combobox/basic/dark",
+      "combobox/basic/dark/focus-0",
+      "combobox/basic/dark/open-0",
+      "combobox/basic/light",
+      "combobox/basic/light/focus-0",
+      "combobox/basic/light/open-0",
+      "combobox/clear/dark",
+      "combobox/clear/dark/focus-0",
+      "combobox/clear/dark/open-0",
+      "combobox/clear/light",
+      "combobox/clear/light/focus-0",
+      "combobox/clear/light/open-0",
+      "combobox/custom/dark",
+      "combobox/custom/dark/focus-0",
+      "combobox/custom/dark/open-0",
+      "combobox/custom/light",
+      "combobox/custom/light/focus-0",
+      "combobox/custom/light/open-0",
+      "combobox/demo/dark",
+      "combobox/demo/dark/focus-0",
+      "combobox/demo/dark/open-0",
+      "combobox/demo/light",
+      "combobox/demo/light/focus-0",
+      "combobox/demo/light/open-0",
+      "combobox/disabled/dark",
+      "combobox/groups/dark",
+      "combobox/groups/dark/focus-0",
+      "combobox/groups/dark/open-0",
+      "combobox/groups/light",
+      "combobox/groups/light/focus-0",
+      "combobox/groups/light/open-0",
+      "combobox/input-group/dark",
+      "combobox/input-group/dark/focus-0",
+      "combobox/input-group/dark/open-0",
+      "combobox/input-group/light",
+      "combobox/input-group/light/focus-0",
+      "combobox/input-group/light/open-0",
+      "combobox/invalid/dark",
+      "combobox/invalid/dark/focus-0",
+      "combobox/invalid/dark/open-0",
+      "combobox/invalid/light",
+      "combobox/invalid/light/focus-0",
+      "combobox/invalid/light/open-0",
+      "combobox/multiple/dark",
+      "combobox/multiple/dark/focus-0",
+      "combobox/multiple/dark/hover-0",
+      "combobox/multiple/dark/open-0",
+      "combobox/multiple/light",
+      "combobox/multiple/light/focus-0",
+      "combobox/multiple/light/hover-0",
+      "combobox/multiple/light/open-0",
+      "combobox/popup/dark",
+      "combobox/popup/dark/focus-0",
+      "combobox/popup/dark/hover-0",
+      "combobox/popup/dark/open-0",
+      "combobox/popup/light",
+      "combobox/popup/light/focus-0",
+      "combobox/popup/light/open-0",
+      "combobox/rtl/dark",
+      "combobox/rtl/light",
+      "command/basic/dark/focus-0",
+      "command/demo/dark",
+      "command/demo/dark/focus-0",
+      "command/demo/light",
+      "command/demo/light/focus-0",
+      "command/groups/dark/focus-0",
+      "command/rtl/dark",
+      "command/rtl/light",
+      "command/scrollable/dark/focus-0",
+      "command/shortcuts/dark/focus-0",
+      "context-menu/basic/dark",
+      "context-menu/basic/dark/focus-0",
+      "context-menu/basic/dark/open-0",
+      "context-menu/basic/light",
+      "context-menu/basic/light/focus-0",
+      "context-menu/basic/light/open-0",
+      "context-menu/checkboxes/dark",
+      "context-menu/checkboxes/dark/focus-0",
+      "context-menu/checkboxes/dark/open-0",
+      "context-menu/checkboxes/light",
+      "context-menu/checkboxes/light/focus-0",
+      "context-menu/checkboxes/light/open-0",
+      "context-menu/demo/dark",
+      "context-menu/demo/dark/focus-0",
+      "context-menu/demo/dark/open-0",
+      "context-menu/demo/light",
+      "context-menu/demo/light/focus-0",
+      "context-menu/demo/light/open-0",
+      "context-menu/destructive/dark",
+      "context-menu/destructive/dark/focus-0",
+      "context-menu/destructive/dark/open-0",
+      "context-menu/destructive/light",
+      "context-menu/destructive/light/focus-0",
+      "context-menu/destructive/light/open-0",
+      "context-menu/groups/dark",
+      "context-menu/groups/dark/focus-0",
+      "context-menu/groups/dark/open-0",
+      "context-menu/groups/light",
+      "context-menu/groups/light/focus-0",
+      "context-menu/groups/light/open-0",
+      "context-menu/icons/dark",
+      "context-menu/icons/dark/focus-0",
+      "context-menu/icons/dark/open-0",
+      "context-menu/icons/light",
+      "context-menu/icons/light/focus-0",
+      "context-menu/icons/light/open-0",
+      "context-menu/radio/dark",
+      "context-menu/radio/dark/focus-0",
+      "context-menu/radio/dark/open-0",
+      "context-menu/radio/light",
+      "context-menu/radio/light/focus-0",
+      "context-menu/radio/light/open-0",
+      "context-menu/rtl/dark",
+      "context-menu/rtl/light",
+      "context-menu/shortcuts/dark",
+      "context-menu/shortcuts/dark/focus-0",
+      "context-menu/shortcuts/dark/open-0",
+      "context-menu/shortcuts/light",
+      "context-menu/shortcuts/light/focus-0",
+      "context-menu/shortcuts/light/open-0",
+      "context-menu/sides/dark",
+      "context-menu/sides/dark/focus-0",
+      "context-menu/sides/dark/open-0",
+      "context-menu/sides/light",
+      "context-menu/sides/light/focus-0",
+      "context-menu/sides/light/open-0",
+      "context-menu/submenu/dark",
+      "context-menu/submenu/dark/focus-0",
+      "context-menu/submenu/dark/open-0",
+      "context-menu/submenu/light",
+      "context-menu/submenu/light/focus-0",
+      "context-menu/submenu/light/open-0",
+      "data-table/demo/dark",
+      "data-table/demo/dark/focus-0",
+      "data-table/demo/dark/open-0",
+      "data-table/demo/light",
+      "data-table/demo/light/focus-0",
+      "data-table/demo/light/open-0",
+      "data-table/rtl/dark",
+      "data-table/rtl/light",
+      "date-picker/basic/dark",
+      "date-picker/basic/dark/focus-0",
+      "date-picker/basic/dark/open-0",
+      "date-picker/basic/light",
+      "date-picker/basic/light/open-0",
+      "date-picker/demo/dark",
+      "date-picker/demo/dark/focus-0",
+      "date-picker/demo/dark/open-0",
+      "date-picker/demo/light",
+      "date-picker/demo/light/focus-0",
+      "date-picker/demo/light/open-0",
+      "date-picker/dob/dark",
+      "date-picker/dob/dark/focus-0",
+      "date-picker/dob/dark/open-0",
+      "date-picker/dob/light",
+      "date-picker/dob/light/open-0",
+      "date-picker/input/dark",
+      "date-picker/input/dark/focus-0",
+      "date-picker/input/dark/hover-1",
+      "date-picker/input/dark/open-0",
+      "date-picker/input/light",
+      "date-picker/input/light/focus-0",
+      "date-picker/input/light/hover-1",
+      "date-picker/input/light/open-0",
+      "date-picker/natural-language/dark",
+      "date-picker/natural-language/dark/focus-0",
+      "date-picker/natural-language/dark/hover-1",
+      "date-picker/natural-language/dark/open-0",
+      "date-picker/natural-language/light",
+      "date-picker/natural-language/light/focus-0",
+      "date-picker/natural-language/light/hover-1",
+      "date-picker/natural-language/light/open-0",
+      "date-picker/range/dark",
+      "date-picker/range/dark/focus-0",
+      "date-picker/range/dark/open-0",
+      "date-picker/range/light",
+      "date-picker/range/light/focus-0",
+      "date-picker/range/light/open-0",
+      "date-picker/time/dark",
+      "date-picker/time/dark/focus-0",
+      "date-picker/time/dark/open-0",
+      "date-picker/time/light",
+      "date-picker/time/light/focus-0",
+      "date-picker/time/light/open-0",
+      "dialog/close-button/dark/focus-0",
+      "dialog/close-button/dark/open-0",
+      "dialog/close-button/light/open-0",
+      "dialog/demo/dark/focus-0",
+      "dialog/demo/dark/open-0",
+      "dialog/demo/light/open-0",
+      "dialog/no-close-button/dark/focus-0",
+      "dialog/no-close-button/dark/open-0",
+      "dialog/no-close-button/light/open-0",
+      "dialog/scrollable-content/dark/focus-0",
+      "dialog/scrollable-content/dark/open-0",
+      "dialog/scrollable-content/light/open-0",
+      "dialog/sticky-footer/dark/focus-0",
+      "dialog/sticky-footer/dark/open-0",
+      "dialog/sticky-footer/light/open-0",
+      "direction/rtl/dark",
+      "direction/rtl/light",
+      "drawer/demo/dark/focus-0",
+      "drawer/demo/dark/open-0",
+      "drawer/demo/light/focus-0",
+      "drawer/demo/light/open-0",
+      "drawer/dialog/dark/focus-0",
+      "drawer/dialog/dark/open-0",
+      "drawer/dialog/light/focus-0",
+      "drawer/dialog/light/open-0",
+      "drawer/nested/dark/focus-0",
+      "drawer/nested/dark/open-0",
+      "drawer/nested/light/focus-0",
+      "drawer/nested/light/open-0",
+      "drawer/non-modal/dark/focus-0",
+      "drawer/non-modal/dark/hover-0",
+      "drawer/non-modal/dark/open-0",
+      "drawer/non-modal/light/focus-0",
+      "drawer/non-modal/light/open-0",
+      "drawer/sides/dark/focus-0",
+      "drawer/sides/dark/open-0",
+      "drawer/sides/light/focus-0",
+      "drawer/sides/light/open-0",
+      "drawer/snap-points/dark/focus-0",
+      "drawer/snap-points/dark/open-0",
+      "drawer/snap-points/light/focus-0",
+      "drawer/snap-points/light/open-0",
+      "drawer/swipe-handle/dark/focus-0",
+      "drawer/swipe-handle/dark/open-0",
+      "drawer/swipe-handle/light/focus-0",
+      "drawer/swipe-handle/light/open-0",
+      "dropdown-menu/avatar/dark/open-0",
+      "dropdown-menu/avatar/light/open-0",
+      "dropdown-menu/basic/dark/focus-0",
+      "dropdown-menu/basic/dark/open-0",
+      "dropdown-menu/basic/light/open-0",
+      "dropdown-menu/checkboxes-icons/dark/focus-0",
+      "dropdown-menu/checkboxes-icons/dark/open-0",
+      "dropdown-menu/checkboxes-icons/light/open-0",
+      "dropdown-menu/checkboxes/dark/focus-0",
+      "dropdown-menu/checkboxes/dark/open-0",
+      "dropdown-menu/checkboxes/light/open-0",
+      "dropdown-menu/complex/dark/focus-0",
+      "dropdown-menu/complex/dark/open-0",
+      "dropdown-menu/complex/light/open-0",
+      "dropdown-menu/demo/dark/focus-0",
+      "dropdown-menu/demo/dark/open-0",
+      "dropdown-menu/demo/light/open-0",
+      "dropdown-menu/destructive/dark/focus-0",
+      "dropdown-menu/destructive/dark/open-0",
+      "dropdown-menu/destructive/light/open-0",
+      "dropdown-menu/icons/dark/focus-0",
+      "dropdown-menu/icons/dark/open-0",
+      "dropdown-menu/icons/light/open-0",
+      "dropdown-menu/radio-group/dark/focus-0",
+      "dropdown-menu/radio-group/dark/open-0",
+      "dropdown-menu/radio-group/light/open-0",
+      "dropdown-menu/radio-icons/dark/focus-0",
+      "dropdown-menu/radio-icons/dark/open-0",
+      "dropdown-menu/radio-icons/light/open-0",
+      "dropdown-menu/shortcuts/dark/focus-0",
+      "dropdown-menu/shortcuts/dark/open-0",
+      "dropdown-menu/shortcuts/light/open-0",
+      "dropdown-menu/submenu/dark/focus-0",
+      "dropdown-menu/submenu/dark/open-0",
+      "dropdown-menu/submenu/light/open-0",
+      "empty/avatar-group/dark",
+      "empty/avatar-group/dark/focus-0",
+      "empty/avatar-group/light",
+      "empty/avatar-group/light/focus-0",
+      "empty/background/dark",
+      "empty/background/dark/focus-0",
+      "empty/background/light",
+      "empty/background/light/focus-0",
+      "empty/input-group/dark",
+      "empty/input-group/dark/focus-0",
+      "empty/input-group/dark/hover-1",
+      "empty/input-group/light",
+      "empty/input-group/light/focus-0",
+      "empty/input-group/light/hover-1",
+      "empty/outline/dark/focus-0",
+      "field/checkbox/dark",
+      "field/checkbox/light",
+      "field/choice-card/dark",
+      "field/choice-card/light",
+      "field/demo/dark",
+      "field/demo/dark/focus-0",
+      "field/demo/light",
+      "field/demo/light/focus-0",
+      "field/fieldset/dark",
+      "field/fieldset/dark/focus-0",
+      "field/fieldset/light",
+      "field/fieldset/light/focus-0",
+      "field/group/dark",
+      "field/group/dark/focus-0",
+      "field/group/dark/hover-0",
+      "field/group/light",
+      "field/group/light/focus-0",
+      "field/group/light/hover-0",
+      "field/input/dark",
+      "field/input/dark/focus-0",
+      "field/input/light",
+      "field/input/light/focus-0",
+      "field/radio/dark",
+      "field/radio/dark/focus-0",
+      "field/radio/dark/hover-0",
+      "field/radio/light",
+      "field/radio/light/focus-0",
+      "field/radio/light/hover-0",
+      "field/responsive/dark",
+      "field/responsive/dark/focus-0",
+      "field/responsive/light",
+      "field/responsive/light/focus-0",
+      "field/rtl/dark",
+      "field/rtl/light",
+      "field/select/dark",
+      "field/select/light",
+      "field/slider/dark",
+      "field/slider/dark/focus-0",
+      "field/slider/dark/hover-0",
+      "field/slider/light",
+      "field/slider/light/focus-0",
+      "field/slider/light/hover-0",
+      "field/switch/dark",
+      "field/switch/dark/focus-0",
+      "field/switch/dark/hover-0",
+      "field/switch/light",
+      "field/switch/light/focus-0",
+      "field/switch/light/hover-0",
+      "field/textarea/dark",
+      "field/textarea/dark/focus-0",
+      "field/textarea/light",
+      "field/textarea/light/focus-0",
+      "hover-card/basic/dark/open-0",
+      "hover-card/basic/light/open-0",
+      "hover-card/demo/dark/open-0",
+      "hover-card/demo/light/open-0",
+      "hover-card/rtl/dark/focus-0",
+      "hover-card/rtl/light/focus-0",
+      "hover-card/sides/dark/focus-0",
+      "hover-card/sides/dark/open-0",
+      "hover-card/sides/light/focus-0",
+      "hover-card/sides/light/open-0",
+      "input-group/block-end/dark",
+      "input-group/block-end/dark/focus-0",
+      "input-group/block-end/light",
+      "input-group/block-end/light/focus-0",
+      "input-group/block-start/dark",
+      "input-group/block-start/light",
+      "input-group/button/dark",
+      "input-group/button/dark/focus-0",
+      "input-group/button/dark/hover-1",
+      "input-group/button/dark/open-0",
+      "input-group/button/light",
+      "input-group/button/light/focus-0",
+      "input-group/button/light/hover-1",
+      "input-group/button/light/open-0",
+      "input-group/custom/dark",
+      "input-group/custom/light",
+      "input-group/demo/dark",
+      "input-group/demo/dark/focus-0",
+      "input-group/demo/light",
+      "input-group/demo/light/focus-0",
+      "input-group/dropdown/dark",
+      "input-group/dropdown/dark/focus-0",
+      "input-group/dropdown/dark/hover-1",
+      "input-group/dropdown/dark/open-0",
+      "input-group/dropdown/light",
+      "input-group/dropdown/light/focus-0",
+      "input-group/dropdown/light/hover-1",
+      "input-group/dropdown/light/open-0",
+      "input-group/icon/dark",
+      "input-group/icon/dark/focus-0",
+      "input-group/icon/light",
+      "input-group/icon/light/focus-0",
+      "input-group/inline-end/dark",
+      "input-group/inline-end/dark/focus-0",
+      "input-group/inline-end/light",
+      "input-group/inline-end/light/focus-0",
+      "input-group/inline-start/dark",
+      "input-group/inline-start/dark/focus-0",
+      "input-group/inline-start/light",
+      "input-group/inline-start/light/focus-0",
+      "input-group/kbd/dark",
+      "input-group/kbd/dark/focus-0",
+      "input-group/kbd/light",
+      "input-group/kbd/light/focus-0",
+      "input-group/rtl/dark",
+      "input-group/rtl/dark/focus-0",
+      "input-group/rtl/light",
+      "input-group/rtl/light/focus-0",
+      "input-group/spinner/dark",
+      "input-group/spinner/dark/focus-0",
+      "input-group/spinner/light",
+      "input-group/spinner/light/focus-0",
+      "input-group/text/dark",
+      "input-group/text/dark/focus-0",
+      "input-group/text/light",
+      "input-group/text/light/focus-0",
+      "input-group/textarea/dark",
+      "input-group/textarea/light",
+      "input-otp/controlled/dark",
+      "input-otp/controlled/light",
+      "input-otp/demo/dark",
+      "input-otp/demo/light",
+      "input-otp/disabled/dark",
+      "input-otp/disabled/light",
+      "input-otp/form/dark",
+      "input-otp/form/dark/focus-0",
+      "input-otp/form/light",
+      "input-otp/form/light/focus-0",
+      "input-otp/invalid/dark",
+      "input-otp/invalid/light",
+      "input-otp/pattern/dark",
+      "input-otp/pattern/light",
+      "input-otp/rtl/dark",
+      "input-otp/rtl/dark/focus-0",
+      "input-otp/rtl/light",
+      "input-otp/rtl/light/focus-0",
+      "input/badge/dark",
+      "input/badge/dark/focus-0",
+      "input/badge/light",
+      "input/badge/light/focus-0",
+      "input/basic/dark",
+      "input/basic/dark/focus-0",
+      "input/basic/light",
+      "input/basic/light/focus-0",
+      "input/button-group/dark",
+      "input/button-group/light",
+      "input/button-group/light/focus-0",
+      "input/demo/dark",
+      "input/demo/dark/focus-0",
+      "input/demo/light",
+      "input/demo/light/focus-0",
+      "input/disabled/dark",
+      "input/disabled/light",
+      "input/field/dark",
+      "input/field/dark/focus-0",
+      "input/field/light",
+      "input/field/light/focus-0",
+      "input/fieldgroup/dark",
+      "input/fieldgroup/dark/focus-0",
+      "input/fieldgroup/light",
+      "input/fieldgroup/light/focus-0",
+      "input/file/dark",
+      "input/file/dark/focus-0",
+      "input/file/light",
+      "input/file/light/focus-0",
+      "input/form/dark",
+      "input/form/dark/focus-0",
+      "input/form/light",
+      "input/form/light/focus-0",
+      "input/grid/dark",
+      "input/grid/dark/focus-0",
+      "input/grid/light",
+      "input/grid/light/focus-0",
+      "input/inline/dark",
+      "input/inline/dark/focus-0",
+      "input/inline/light",
+      "input/inline/light/focus-0",
+      "input/input-group/dark",
+      "input/input-group/dark/focus-0",
+      "input/input-group/light",
+      "input/input-group/light/focus-0",
+      "input/invalid/dark",
+      "input/invalid/dark/focus-0",
+      "input/invalid/light",
+      "input/invalid/light/focus-0",
+      "input/required/dark",
+      "input/required/dark/focus-0",
+      "input/required/light",
+      "input/required/light/focus-0",
+      "input/rtl/dark",
+      "input/rtl/light",
+      "item/avatar/dark/focus-0",
+      "item/demo/dark/focus-0",
+      "item/dropdown/dark/focus-0",
+      "item/dropdown/dark/open-0",
+      "item/dropdown/light/focus-0",
+      "item/dropdown/light/open-0",
+      "item/icon/dark/focus-0",
+      "item/image/dark",
+      "item/image/dark/focus-0",
+      "item/image/light",
+      "item/image/light/focus-0",
+      "item/link/dark/focus-0",
+      "item/link/light/focus-0",
+      "item/rtl/dark/focus-0",
+      "item/rtl/light/focus-0",
+      "kbd/button/dark/focus-0",
+      "kbd/group/dark",
+      "kbd/group/light",
+      "kbd/input-group/dark",
+      "kbd/input-group/dark/focus-0",
+      "kbd/input-group/light",
+      "kbd/input-group/light/focus-0",
+      "kbd/tooltip/dark/focus-0",
+      "kbd/tooltip/light/focus-0",
+      "label/field/dark",
+      "label/field/dark/focus-0",
+      "label/field/light",
+      "label/field/light/focus-0",
+      "marker/border/dark",
+      "marker/border/light",
+      "marker/demo/dark",
+      "marker/demo/light",
+      "marker/icon/dark",
+      "marker/icon/light",
+      "marker/link-button/dark",
+      "marker/link-button/dark/focus-0",
+      "marker/link-button/dark/hover-0",
+      "marker/link-button/dark/hover-1",
+      "marker/link-button/light",
+      "marker/link-button/light/focus-0",
+      "marker/link-button/light/hover-0",
+      "marker/link-button/light/hover-1",
+      "marker/separator/dark",
+      "marker/separator/light",
+      "marker/shimmer/dark",
+      "marker/shimmer/light",
+      "marker/status/dark",
+      "marker/status/light",
+      "marker/variants/dark",
+      "marker/variants/light",
+      "menubar/checkbox/dark",
+      "menubar/checkbox/dark/focus-0",
+      "menubar/checkbox/dark/open-0",
+      "menubar/checkbox/light",
+      "menubar/checkbox/light/focus-0",
+      "menubar/checkbox/light/open-0",
+      "menubar/demo/dark",
+      "menubar/demo/dark/focus-0",
+      "menubar/demo/dark/open-0",
+      "menubar/demo/light",
+      "menubar/demo/light/focus-0",
+      "menubar/demo/light/open-0",
+      "menubar/icons/dark",
+      "menubar/icons/dark/focus-0",
+      "menubar/icons/dark/open-0",
+      "menubar/icons/light",
+      "menubar/icons/light/focus-0",
+      "menubar/icons/light/open-0",
+      "menubar/radio/dark",
+      "menubar/radio/dark/focus-0",
+      "menubar/radio/dark/open-0",
+      "menubar/radio/light",
+      "menubar/radio/light/focus-0",
+      "menubar/radio/light/open-0",
+      "menubar/rtl/dark",
+      "menubar/rtl/light",
+      "menubar/submenu/dark",
+      "menubar/submenu/dark/focus-0",
+      "menubar/submenu/dark/open-0",
+      "menubar/submenu/light",
+      "menubar/submenu/light/focus-0",
+      "menubar/submenu/light/open-0",
+      "message-scroller/anchoring/dark",
+      "message-scroller/anchoring/dark/focus-0",
+      "message-scroller/anchoring/light",
+      "message-scroller/anchoring/light/focus-0",
+      "message-scroller/animation/dark",
+      "message-scroller/animation/dark/focus-0",
+      "message-scroller/animation/dark/hover-0",
+      "message-scroller/animation/dark/open-0",
+      "message-scroller/animation/light",
+      "message-scroller/animation/light/focus-0",
+      "message-scroller/animation/light/hover-0",
+      "message-scroller/animation/light/open-0",
+      "message-scroller/commands/dark",
+      "message-scroller/commands/dark/focus-0",
+      "message-scroller/commands/dark/open-0",
+      "message-scroller/commands/light",
+      "message-scroller/commands/light/focus-0",
+      "message-scroller/commands/light/open-0",
+      "message-scroller/demo/dark",
+      "message-scroller/demo/dark/focus-0",
+      "message-scroller/demo/dark/hover-0",
+      "message-scroller/demo/light",
+      "message-scroller/demo/light/focus-0",
+      "message-scroller/demo/light/hover-0",
+      "message-scroller/group-chat/dark",
+      "message-scroller/group-chat/dark/focus-0",
+      "message-scroller/group-chat/light",
+      "message-scroller/group-chat/light/focus-0",
+      "message-scroller/load-history/dark",
+      "message-scroller/load-history/light",
+      "message-scroller/load-history/light/focus-0",
+      "message-scroller/opening-position/dark",
+      "message-scroller/opening-position/dark/hover-1",
+      "message-scroller/opening-position/dark/open-0",
+      "message-scroller/opening-position/light",
+      "message-scroller/opening-position/light/focus-0",
+      "message-scroller/opening-position/light/hover-1",
+      "message-scroller/opening-position/light/open-0",
+      "message-scroller/previous-context/dark",
+      "message-scroller/previous-context/dark/focus-0",
+      "message-scroller/previous-context/dark/hover-0",
+      "message-scroller/previous-context/dark/open-0",
+      "message-scroller/previous-context/light",
+      "message-scroller/previous-context/light/focus-0",
+      "message-scroller/previous-context/light/hover-0",
+      "message-scroller/previous-context/light/open-0",
+      "message-scroller/scrollable/dark",
+      "message-scroller/scrollable/dark/focus-0",
+      "message-scroller/scrollable/light",
+      "message-scroller/scrollable/light/focus-0",
+      "message-scroller/streaming/dark",
+      "message-scroller/streaming/dark/hover-0",
+      "message-scroller/streaming/dark/open-0",
+      "message-scroller/streaming/light",
+      "message-scroller/streaming/light/hover-0",
+      "message-scroller/streaming/light/open-0",
+      "message-scroller/visibility/dark",
+      "message-scroller/visibility/dark/focus-0",
+      "message-scroller/visibility/dark/hover-1",
+      "message-scroller/visibility/dark/open-0",
+      "message-scroller/visibility/light",
+      "message-scroller/visibility/light/focus-0",
+      "message-scroller/visibility/light/hover-1",
+      "message-scroller/visibility/light/open-0",
+      "message/actions/dark/focus-0",
+      "message/actions/light/focus-0",
+      "message/actions/light/hover-0",
+      "message/attachment/dark",
+      "message/attachment/dark/focus-0",
+      "message/attachment/light",
+      "message/attachment/light/focus-0",
+      "message/demo/dark",
+      "message/demo/light",
+      "navigation-menu/demo/dark",
+      "navigation-menu/demo/dark/focus-0",
+      "navigation-menu/demo/dark/hover-0",
+      "navigation-menu/demo/light",
+      "navigation-menu/demo/light/focus-0",
+      "navigation-menu/rtl/dark/hover-1",
+      "pagination/demo/dark",
+      "pagination/demo/dark/focus-0",
+      "pagination/demo/light",
+      "pagination/demo/light/focus-0",
+      "pagination/icons-only/dark",
+      "pagination/icons-only/light",
+      "pagination/rtl/dark",
+      "pagination/rtl/light",
+      "pagination/simple/dark",
+      "pagination/simple/dark/focus-0",
+      "pagination/simple/light",
+      "pagination/simple/light/focus-0",
+      "popover/alignments/dark",
+      "popover/alignments/dark/focus-0",
+      "popover/alignments/dark/open-0",
+      "popover/alignments/light",
+      "popover/alignments/light/open-0",
+      "popover/basic/dark/focus-0",
+      "popover/basic/dark/open-0",
+      "popover/basic/light/open-0",
+      "popover/demo/dark/focus-0",
+      "popover/demo/dark/open-0",
+      "popover/demo/light/open-0",
+      "popover/form/dark/focus-0",
+      "popover/form/dark/open-0",
+      "popover/form/light/open-0",
+      "progress/controlled/dark/focus-0",
+      "progress/controlled/dark/hover-0",
+      "progress/controlled/light/focus-0",
+      "progress/controlled/light/hover-0",
+      "questionnaire/animated/dark",
+      "questionnaire/animated/dark/focus-0",
+      "questionnaire/animated/light",
+      "questionnaire/animated/light/focus-0",
+      "questionnaire/card/dark",
+      "questionnaire/card/dark/focus-0",
+      "questionnaire/card/light",
+      "questionnaire/card/light/focus-0",
+      "questionnaire/conditional/dark",
+      "questionnaire/conditional/light",
+      "questionnaire/controlled/dark",
+      "questionnaire/controlled/light",
+      "questionnaire/demo/dark",
+      "questionnaire/demo/light",
+      "questionnaire/dialog/dark/focus-0",
+      "questionnaire/dialog/dark/open-0",
+      "questionnaire/dialog/light/open-0",
+      "questionnaire/freeform/dark",
+      "questionnaire/freeform/light",
+      "questionnaire/multiple/dark",
+      "questionnaire/multiple/light",
+      "questionnaire/navigation-state/dark",
+      "questionnaire/navigation-state/light",
+      "questionnaire/progress/dark",
+      "questionnaire/progress/dark/focus-0",
+      "questionnaire/progress/light",
+      "questionnaire/progress/light/focus-0",
+      "questionnaire/resume/dark",
+      "questionnaire/resume/dark/focus-0",
+      "questionnaire/resume/light",
+      "questionnaire/resume/light/focus-0",
+      "questionnaire/shortcuts/dark",
+      "questionnaire/shortcuts/dark/focus-0",
+      "questionnaire/shortcuts/light",
+      "questionnaire/shortcuts/light/focus-0",
+      "questionnaire/skip/dark",
+      "questionnaire/skip/dark/focus-0",
+      "questionnaire/skip/light",
+      "questionnaire/skip/light/focus-0",
+      "questionnaire/validation/dark",
+      "questionnaire/validation/dark/focus-0",
+      "questionnaire/validation/light",
+      "questionnaire/validation/light/focus-0"
+     ],
+     "webgpu": [
+      "accordion/basic/dark",
+      "accordion/basic/dark/focus-0",
+      "accordion/basic/dark/hover-0",
+      "accordion/basic/dark/open-0",
+      "accordion/basic/light",
+      "accordion/basic/light/focus-0",
+      "accordion/basic/light/hover-0",
+      "accordion/basic/light/open-0",
+      "accordion/borders/dark",
+      "accordion/borders/dark/focus-0",
+      "accordion/borders/dark/hover-0",
+      "accordion/borders/dark/open-0",
+      "accordion/borders/light",
+      "accordion/borders/light/focus-0",
+      "accordion/borders/light/hover-0",
+      "accordion/borders/light/open-0",
+      "accordion/card/dark",
+      "accordion/card/dark/focus-0",
+      "accordion/card/dark/hover-0",
+      "accordion/card/dark/open-0",
+      "accordion/card/light",
+      "accordion/card/light/focus-0",
+      "accordion/card/light/hover-0",
+      "accordion/card/light/open-0",
+      "accordion/demo/dark",
+      "accordion/demo/dark/focus-0",
+      "accordion/demo/dark/hover-0",
+      "accordion/demo/dark/open-0",
+      "accordion/demo/light",
+      "accordion/demo/light/focus-0",
+      "accordion/demo/light/hover-0",
+      "accordion/demo/light/open-0",
+      "accordion/disabled/dark",
+      "accordion/disabled/dark/focus-0",
+      "accordion/disabled/dark/hover-0",
+      "accordion/disabled/dark/open-0",
+      "accordion/disabled/light/focus-0",
+      "accordion/disabled/light/hover-0",
+      "accordion/disabled/light/open-0",
+      "accordion/multiple/dark",
+      "accordion/multiple/dark/focus-0",
+      "accordion/multiple/dark/hover-0",
+      "accordion/multiple/dark/open-0",
+      "accordion/multiple/light",
+      "accordion/multiple/light/focus-0",
+      "accordion/multiple/light/hover-0",
+      "accordion/multiple/light/open-0",
+      "accordion/rtl/dark",
+      "accordion/rtl/dark/hover-1",
+      "accordion/rtl/dark/open-0",
+      "accordion/rtl/light",
+      "accordion/rtl/light/hover-1",
+      "accordion/rtl/light/open-0",
+      "alert-dialog/basic/dark/focus-0",
+      "alert-dialog/basic/dark/open-0",
+      "alert-dialog/basic/light/focus-0",
+      "alert-dialog/basic/light/open-0",
+      "alert-dialog/demo/dark/focus-0",
+      "alert-dialog/demo/dark/open-0",
+      "alert-dialog/demo/light/focus-0",
+      "alert-dialog/demo/light/open-0",
+      "alert-dialog/destructive/dark/open-0",
+      "alert-dialog/destructive/light/open-0",
+      "alert-dialog/media/dark/focus-0",
+      "alert-dialog/media/dark/open-0",
+      "alert-dialog/media/light/open-0",
+      "alert-dialog/rtl/dark",
+      "alert-dialog/rtl/dark/open-0",
+      "alert-dialog/rtl/light",
+      "alert-dialog/rtl/light/open-0",
+      "alert-dialog/small-with-media/dark/focus-0",
+      "alert-dialog/small-with-media/dark/open-0",
+      "alert-dialog/small-with-media/light/focus-0",
+      "alert-dialog/small-with-media/light/open-0",
+      "alert-dialog/small/dark/focus-0",
+      "alert-dialog/small/dark/open-0",
+      "alert-dialog/small/light/focus-0",
+      "alert-dialog/small/light/open-0",
+      "alert/action/dark",
+      "alert/action/light",
+      "alert/basic/dark",
+      "alert/basic/light",
+      "alert/custom-colors/dark",
+      "alert/custom-colors/light",
+      "alert/demo/dark",
+      "alert/demo/light",
+      "alert/destructive/dark",
+      "alert/destructive/light",
+      "alert/rtl/dark",
+      "alert/rtl/dark/open-0",
+      "alert/rtl/light",
+      "alert/rtl/light/open-0",
+      "aspect-ratio/rtl/dark",
+      "aspect-ratio/rtl/dark/open-0",
+      "aspect-ratio/rtl/light",
+      "aspect-ratio/rtl/light/open-0",
+      "attachment/demo/dark",
+      "attachment/demo/dark/focus-0",
+      "attachment/demo/light",
+      "attachment/demo/light/focus-0",
+      "attachment/group/dark",
+      "attachment/group/dark/focus-0",
+      "attachment/group/light",
+      "attachment/group/light/focus-0",
+      "attachment/image/dark",
+      "attachment/image/dark/hover-0",
+      "attachment/image/dark/hover-1",
+      "attachment/image/light",
+      "attachment/image/light/focus-0",
+      "attachment/image/light/hover-0",
+      "attachment/sizes/dark",
+      "attachment/sizes/light",
+      "attachment/states/dark",
+      "attachment/states/dark/focus-0",
+      "attachment/states/light",
+      "attachment/states/light/focus-0",
+      "attachment/trigger/dark",
+      "attachment/trigger/dark/focus-0",
+      "attachment/trigger/dark/open-0",
+      "attachment/trigger/light",
+      "attachment/trigger/light/focus-0",
+      "attachment/trigger/light/hover-0",
+      "attachment/trigger/light/open-0",
+      "avatar/demo/dark",
+      "avatar/demo/light",
+      "avatar/dropdown/dark/open-0",
+      "avatar/dropdown/light/focus-0",
+      "avatar/dropdown/light/open-0",
+      "avatar/group-count-icon/dark",
+      "avatar/group-count-icon/light",
+      "avatar/group-count/dark",
+      "avatar/group-count/light",
+      "avatar/group/dark",
+      "avatar/group/light",
+      "avatar/rtl/dark",
+      "avatar/rtl/dark/open-0",
+      "avatar/rtl/light",
+      "avatar/rtl/light/open-0",
+      "avatar/sizes/dark",
+      "avatar/sizes/light",
+      "badge/colors/dark",
+      "badge/colors/light",
+      "badge/demo/dark",
+      "badge/demo/light",
+      "badge/icon/dark",
+      "badge/icon/light",
+      "badge/link/dark",
+      "badge/link/dark/focus-0",
+      "badge/link/light",
+      "badge/link/light/focus-0",
+      "badge/rtl/dark",
+      "badge/rtl/dark/open-0",
+      "badge/rtl/light",
+      "badge/rtl/light/open-0",
+      "badge/spinner/dark",
+      "badge/spinner/light",
+      "badge/variants/dark",
+      "badge/variants/light",
+      "breadcrumb/basic/dark",
+      "breadcrumb/basic/dark/focus-0",
+      "breadcrumb/basic/dark/hover-0",
+      "breadcrumb/basic/light",
+      "breadcrumb/basic/light/focus-0",
+      "breadcrumb/basic/light/hover-0",
+      "breadcrumb/demo/dark",
+      "breadcrumb/demo/dark/focus-0",
+      "breadcrumb/demo/dark/hover-0",
+      "breadcrumb/demo/dark/open-0",
+      "breadcrumb/demo/light",
+      "breadcrumb/demo/light/focus-0",
+      "breadcrumb/demo/light/hover-0",
+      "breadcrumb/demo/light/open-0",
+      "breadcrumb/dropdown/dark",
+      "breadcrumb/dropdown/dark/focus-0",
+      "breadcrumb/dropdown/dark/hover-0",
+      "breadcrumb/dropdown/dark/hover-1",
+      "breadcrumb/dropdown/dark/open-0",
+      "breadcrumb/dropdown/light",
+      "breadcrumb/dropdown/light/focus-0",
+      "breadcrumb/dropdown/light/hover-0",
+      "breadcrumb/dropdown/light/hover-1",
+      "breadcrumb/dropdown/light/open-0",
+      "breadcrumb/ellipsis/dark",
+      "breadcrumb/ellipsis/dark/focus-0",
+      "breadcrumb/ellipsis/dark/hover-0",
+      "breadcrumb/ellipsis/light",
+      "breadcrumb/ellipsis/light/focus-0",
+      "breadcrumb/ellipsis/light/hover-0",
+      "breadcrumb/link/dark",
+      "breadcrumb/link/dark/focus-0",
+      "breadcrumb/link/dark/hover-0",
+      "breadcrumb/link/light",
+      "breadcrumb/link/light/focus-0",
+      "breadcrumb/link/light/hover-0",
+      "breadcrumb/rtl/dark",
+      "breadcrumb/rtl/dark/hover-1",
+      "breadcrumb/rtl/dark/open-0",
+      "breadcrumb/rtl/light",
+      "breadcrumb/rtl/light/hover-1",
+      "breadcrumb/rtl/light/open-0",
+      "breadcrumb/separator/dark",
+      "breadcrumb/separator/dark/focus-0",
+      "breadcrumb/separator/dark/hover-0",
+      "breadcrumb/separator/light",
+      "breadcrumb/separator/light/focus-0",
+      "breadcrumb/separator/light/hover-0",
+      "bubble/alignment/dark",
+      "bubble/alignment/light",
+      "bubble/collapsible/dark",
+      "bubble/collapsible/light",
+      "bubble/demo/dark",
+      "bubble/demo/light",
+      "bubble/group/dark",
+      "bubble/group/light",
+      "bubble/link-button/dark",
+      "bubble/link-button/dark/focus-0",
+      "bubble/link-button/dark/hover-0",
+      "bubble/link-button/light",
+      "bubble/link-button/light/focus-0",
+      "bubble/link-button/light/hover-0",
+      "bubble/popover/dark",
+      "bubble/popover/dark/focus-0",
+      "bubble/popover/dark/hover-0",
+      "bubble/popover/dark/open-0",
+      "bubble/popover/light",
+      "bubble/popover/light/focus-0",
+      "bubble/popover/light/hover-0",
+      "bubble/popover/light/open-0",
+      "bubble/reactions/dark",
+      "bubble/reactions/dark/focus-0",
+      "bubble/reactions/dark/hover-0",
+      "bubble/reactions/light",
+      "bubble/reactions/light/focus-0",
+      "bubble/reactions/light/hover-0",
+      "bubble/tooltip/dark",
+      "bubble/tooltip/light",
+      "bubble/variants/dark",
+      "bubble/variants/light",
+      "button/as-link/dark/focus-0",
+      "button/as-link/light/focus-0",
+      "button/button-group/dark",
+      "button/button-group/dark/focus-0",
+      "button/button-group/dark/open-0",
+      "button/button-group/light",
+      "button/button-group/light/focus-0",
+      "button/button-group/light/open-0",
+      "button/default/dark",
+      "button/default/light",
+      "button/demo/dark/focus-0",
+      "button/demo/light",
+      "button/demo/light/focus-0",
+      "button/ghost/dark/focus-0",
+      "button/icon/dark/focus-0",
+      "button/link/dark/hover-0",
+      "button/link/light/hover-0",
+      "button/outline/dark/focus-0",
+      "button/rounded/dark",
+      "button/rounded/dark/focus-0",
+      "button/rounded/light",
+      "button/rtl/dark",
+      "button/rtl/dark/open-0",
+      "button/rtl/light",
+      "button/rtl/light/open-0",
+      "button/size/dark",
+      "button/size/dark/focus-0",
+      "button/size/light",
+      "button/size/light/focus-0",
+      "button/spinner/dark",
+      "button/spinner/light",
+      "button/with-icon/dark/focus-0",
+      "button/with-icon/light",
+      "calendar/basic/dark",
+      "calendar/basic/dark/focus-0",
+      "calendar/basic/light",
+      "calendar/basic/light/focus-0",
+      "calendar/booked-dates/dark",
+      "calendar/booked-dates/light",
+      "calendar/caption/dark",
+      "calendar/caption/dark/focus-0",
+      "calendar/caption/light",
+      "calendar/caption/light/focus-0",
+      "calendar/custom-days/dark",
+      "calendar/custom-days/dark/focus-0",
+      "calendar/custom-days/light",
+      "calendar/custom-days/light/focus-0",
+      "calendar/demo/dark",
+      "calendar/demo/dark/focus-0",
+      "calendar/demo/light",
+      "calendar/demo/light/focus-0",
+      "calendar/hijri/dark",
+      "calendar/hijri/dark/focus-0",
+      "calendar/hijri/light",
+      "calendar/hijri/light/focus-0",
+      "calendar/presets/dark",
+      "calendar/presets/dark/focus-0",
+      "calendar/presets/light",
+      "calendar/presets/light/focus-0",
+      "calendar/range/dark",
+      "calendar/range/dark/focus-0",
+      "calendar/range/light",
+      "calendar/range/light/focus-0",
+      "calendar/rtl/dark",
+      "calendar/rtl/dark/open-0",
+      "calendar/rtl/light",
+      "calendar/rtl/light/open-0",
+      "calendar/time/dark",
+      "calendar/time/dark/focus-0",
+      "calendar/time/light",
+      "calendar/time/light/focus-0",
+      "calendar/week-numbers/dark",
+      "calendar/week-numbers/light",
+      "card/demo/dark",
+      "card/demo/dark/focus-0",
+      "card/demo/dark/hover-0",
+      "card/demo/light",
+      "card/demo/light/hover-0",
+      "card/edge-to-edge/dark",
+      "card/edge-to-edge/dark/focus-0",
+      "card/edge-to-edge/light",
+      "card/edge-to-edge/light/focus-0",
+      "card/image/dark",
+      "card/image/light",
+      "card/rtl/dark",
+      "card/rtl/dark/hover-1",
+      "card/rtl/dark/open-0",
+      "card/rtl/light",
+      "card/rtl/light/hover-1",
+      "card/rtl/light/open-0",
+      "card/small/dark",
+      "card/small/light",
+      "card/spacing/dark",
+      "card/spacing/light",
+      "carousel/api/dark/focus-0",
+      "carousel/demo/dark/focus-0",
+      "carousel/orientation/dark",
+      "carousel/orientation/dark/focus-0",
+      "carousel/orientation/light",
+      "carousel/plugin/dark/focus-0",
+      "carousel/rtl/dark/open-0",
+      "carousel/rtl/light/open-0",
+      "carousel/size/dark/focus-0",
+      "carousel/spacing/dark/focus-0",
+      "chart/axis/dark",
+      "chart/axis/light",
+      "chart/basic/dark",
+      "chart/basic/light",
+      "chart/demo/dark",
+      "chart/demo/light",
+      "chart/grid/dark",
+      "chart/grid/light",
+      "chart/legend/dark",
+      "chart/legend/light",
+      "chart/rtl/dark",
+      "chart/rtl/dark/open-0",
+      "chart/rtl/light",
+      "chart/rtl/light/open-0",
+      "chart/tooltip-anatomy/dark",
+      "chart/tooltip-anatomy/light",
+      "chart/tooltip/dark",
+      "chart/tooltip/light",
+      "checkbox/basic/dark",
+      "checkbox/basic/dark/focus-0",
+      "checkbox/basic/light",
+      "checkbox/basic/light/focus-0",
+      "checkbox/demo/dark",
+      "checkbox/demo/dark/focus-0",
+      "checkbox/demo/light",
+      "checkbox/demo/light/focus-0",
+      "checkbox/description/dark",
+      "checkbox/description/dark/focus-0",
+      "checkbox/description/light",
+      "checkbox/description/light/focus-0",
+      "checkbox/disabled/dark",
+      "checkbox/disabled/light",
+      "checkbox/group/dark",
+      "checkbox/group/light",
+      "checkbox/invalid/dark",
+      "checkbox/invalid/dark/focus-0",
+      "checkbox/invalid/light",
+      "checkbox/invalid/light/focus-0",
+      "checkbox/rtl/dark",
+      "checkbox/rtl/dark/open-0",
+      "checkbox/rtl/light",
+      "checkbox/rtl/light/open-0",
+      "checkbox/table/dark",
+      "checkbox/table/light",
+      "code-block/actions/dark",
+      "code-block/actions/dark/focus-0",
+      "code-block/actions/dark/hover-0",
+      "code-block/actions/light",
+      "code-block/actions/light/focus-0",
+      "code-block/actions/light/hover-0",
+      "code-block/ansi/dark",
+      "code-block/ansi/dark/focus-0",
+      "code-block/ansi/dark/hover-0",
+      "code-block/ansi/light",
+      "code-block/ansi/light/focus-0",
+      "code-block/ansi/light/hover-0",
+      "code-block/basic/dark",
+      "code-block/basic/light",
+      "code-block/chat/dark",
+      "code-block/chat/dark/focus-0",
+      "code-block/chat/dark/hover-0",
+      "code-block/chat/light",
+      "code-block/chat/light/focus-0",
+      "code-block/chat/light/hover-0",
+      "code-block/demo/dark",
+      "code-block/demo/dark/focus-0",
+      "code-block/demo/dark/hover-0",
+      "code-block/demo/light",
+      "code-block/demo/light/focus-0",
+      "code-block/demo/light/hover-0",
+      "code-block/destructive/dark",
+      "code-block/destructive/dark/focus-0",
+      "code-block/destructive/dark/hover-0",
+      "code-block/destructive/light",
+      "code-block/destructive/light/focus-0",
+      "code-block/destructive/light/hover-0",
+      "code-block/diff/dark",
+      "code-block/diff/dark/focus-0",
+      "code-block/diff/dark/hover-0",
+      "code-block/diff/light",
+      "code-block/diff/light/focus-0",
+      "code-block/diff/light/hover-0",
+      "code-block/floating-actions/dark",
+      "code-block/floating-actions/dark/hover-0",
+      "code-block/floating-actions/light",
+      "code-block/floating-actions/light/hover-0",
+      "code-block/header/dark",
+      "code-block/header/dark/focus-0",
+      "code-block/header/dark/hover-0",
+      "code-block/header/light",
+      "code-block/header/light/focus-0",
+      "code-block/header/light/hover-0",
+      "code-block/height/dark",
+      "code-block/height/dark/focus-0",
+      "code-block/height/dark/hover-0",
+      "code-block/height/light",
+      "code-block/height/light/focus-0",
+      "code-block/height/light/hover-0",
+      "code-block/highlighted-lines/dark",
+      "code-block/highlighted-lines/light",
+      "code-block/highlighting/dark",
+      "code-block/highlighting/light",
+      "code-block/languages/dark",
+      "code-block/languages/light",
+      "code-block/line-numbers/dark",
+      "code-block/line-numbers/light",
+      "code-block/markdown/dark",
+      "code-block/markdown/dark/focus-0",
+      "code-block/markdown/dark/hover-0",
+      "code-block/markdown/light",
+      "code-block/markdown/light/focus-0",
+      "code-block/markdown/light/hover-0",
+      "code-block/rtl/dark",
+      "code-block/rtl/dark/hover-1",
+      "code-block/rtl/dark/open-0",
+      "code-block/rtl/light",
+      "code-block/rtl/light/hover-1",
+      "code-block/rtl/light/open-0",
+      "code-block/show-more-scroll/dark",
+      "code-block/show-more-scroll/dark/focus-0",
+      "code-block/show-more-scroll/dark/hover-0",
+      "code-block/show-more-scroll/dark/open-0",
+      "code-block/show-more-scroll/light",
+      "code-block/show-more-scroll/light/focus-0",
+      "code-block/show-more-scroll/light/hover-0",
+      "code-block/show-more-scroll/light/open-0",
+      "code-block/show-more/dark",
+      "code-block/show-more/dark/focus-0",
+      "code-block/show-more/dark/hover-0",
+      "code-block/show-more/dark/open-0",
+      "code-block/show-more/light",
+      "code-block/show-more/light/focus-0",
+      "code-block/show-more/light/hover-0",
+      "code-block/show-more/light/open-0",
+      "code-block/size/dark",
+      "code-block/size/dark/focus-0",
+      "code-block/size/dark/hover-0",
+      "code-block/size/light",
+      "code-block/size/light/focus-0",
+      "code-block/size/light/hover-0",
+      "code-block/start-line/dark",
+      "code-block/start-line/light",
+      "code-block/streaming/dark",
+      "code-block/streaming/dark/focus-0",
+      "code-block/streaming/dark/hover-0",
+      "code-block/streaming/light",
+      "code-block/streaming/light/focus-0",
+      "code-block/streaming/light/hover-0",
+      "code-block/tabs/dark",
+      "code-block/tabs/light",
+      "code-block/trace/dark",
+      "code-block/trace/dark/focus-0",
+      "code-block/trace/dark/hover-0",
+      "code-block/trace/dark/open-0",
+      "code-block/trace/light",
+      "code-block/trace/light/hover-0",
+      "code-block/trace/light/open-0",
+      "code-block/typeset/dark",
+      "code-block/typeset/dark/focus-0",
+      "code-block/typeset/dark/hover-0",
+      "code-block/typeset/light",
+      "code-block/typeset/light/focus-0",
+      "code-block/typeset/light/hover-0",
+      "code-block/wrap/dark",
+      "code-block/wrap/light",
+      "collapsible/basic/dark/open-0",
+      "collapsible/basic/light/open-0",
+      "collapsible/demo/dark",
+      "collapsible/demo/dark/open-0",
+      "collapsible/demo/light",
+      "collapsible/demo/light/open-0",
+      "collapsible/file-tree/dark",
+      "collapsible/file-tree/dark/focus-0",
+      "collapsible/file-tree/light",
+      "collapsible/file-tree/light/focus-0",
+      "collapsible/rtl/dark",
+      "collapsible/rtl/dark/open-0",
+      "collapsible/rtl/light",
+      "collapsible/rtl/light/open-0",
+      "collapsible/settings/dark",
+      "collapsible/settings/dark/focus-0",
+      "collapsible/settings/dark/open-0",
+      "collapsible/settings/light",
+      "collapsible/settings/light/focus-0",
+      "collapsible/settings/light/open-0",
+      "combobox/auto-highlight/dark",
+      "combobox/auto-highlight/dark/focus-0",
+      "combobox/auto-highlight/dark/open-0",
+      "combobox/auto-highlight/light",
+      "combobox/auto-highlight/light/focus-0",
+      "combobox/auto-highlight/light/open-0",
+      "combobox/basic/dark",
+      "combobox/basic/dark/focus-0",
+      "combobox/basic/dark/open-0",
+      "combobox/basic/light",
+      "combobox/basic/light/focus-0",
+      "combobox/basic/light/open-0",
+      "combobox/clear/dark",
+      "combobox/clear/dark/focus-0",
+      "combobox/clear/dark/open-0",
+      "combobox/clear/light",
+      "combobox/clear/light/focus-0",
+      "combobox/clear/light/open-0",
+      "combobox/custom/dark",
+      "combobox/custom/dark/focus-0",
+      "combobox/custom/dark/open-0",
+      "combobox/custom/light",
+      "combobox/custom/light/focus-0",
+      "combobox/custom/light/open-0",
+      "combobox/demo/dark",
+      "combobox/demo/dark/focus-0",
+      "combobox/demo/dark/open-0",
+      "combobox/demo/light",
+      "combobox/demo/light/focus-0",
+      "combobox/demo/light/open-0",
+      "combobox/disabled/dark",
+      "combobox/groups/dark",
+      "combobox/groups/dark/focus-0",
+      "combobox/groups/dark/open-0",
+      "combobox/groups/light",
+      "combobox/groups/light/focus-0",
+      "combobox/groups/light/open-0",
+      "combobox/input-group/dark",
+      "combobox/input-group/dark/focus-0",
+      "combobox/input-group/dark/open-0",
+      "combobox/input-group/light",
+      "combobox/input-group/light/focus-0",
+      "combobox/input-group/light/open-0",
+      "combobox/invalid/dark",
+      "combobox/invalid/dark/focus-0",
+      "combobox/invalid/dark/open-0",
+      "combobox/invalid/light",
+      "combobox/invalid/light/focus-0",
+      "combobox/invalid/light/open-0",
+      "combobox/multiple/dark",
+      "combobox/multiple/dark/open-0",
+      "combobox/multiple/light",
+      "combobox/multiple/light/open-0",
+      "combobox/popup/dark",
+      "combobox/popup/dark/focus-0",
+      "combobox/popup/dark/hover-0",
+      "combobox/popup/dark/open-0",
+      "combobox/popup/light",
+      "combobox/popup/light/focus-0",
+      "combobox/popup/light/hover-0",
+      "combobox/popup/light/open-0",
+      "combobox/rtl/dark",
+      "combobox/rtl/dark/open-0",
+      "combobox/rtl/light",
+      "combobox/rtl/light/open-0",
+      "command/basic/dark/focus-0",
+      "command/demo/dark",
+      "command/demo/dark/focus-0",
+      "command/demo/light",
+      "command/demo/light/focus-0",
+      "command/groups/dark/focus-0",
+      "command/rtl/dark",
+      "command/rtl/dark/open-0",
+      "command/rtl/light",
+      "command/rtl/light/open-0",
+      "command/scrollable/dark/focus-0",
+      "command/shortcuts/dark/focus-0",
+      "context-menu/basic/dark",
+      "context-menu/basic/dark/focus-0",
+      "context-menu/basic/dark/open-0",
+      "context-menu/basic/light",
+      "context-menu/basic/light/focus-0",
+      "context-menu/basic/light/open-0",
+      "context-menu/checkboxes/dark",
+      "context-menu/checkboxes/dark/focus-0",
+      "context-menu/checkboxes/dark/open-0",
+      "context-menu/checkboxes/light",
+      "context-menu/checkboxes/light/focus-0",
+      "context-menu/checkboxes/light/open-0",
+      "context-menu/demo/dark",
+      "context-menu/demo/dark/focus-0",
+      "context-menu/demo/dark/open-0",
+      "context-menu/demo/light",
+      "context-menu/demo/light/focus-0",
+      "context-menu/demo/light/open-0",
+      "context-menu/destructive/dark",
+      "context-menu/destructive/dark/focus-0",
+      "context-menu/destructive/dark/open-0",
+      "context-menu/destructive/light",
+      "context-menu/destructive/light/focus-0",
+      "context-menu/destructive/light/open-0",
+      "context-menu/groups/dark",
+      "context-menu/groups/dark/focus-0",
+      "context-menu/groups/dark/open-0",
+      "context-menu/groups/light",
+      "context-menu/groups/light/focus-0",
+      "context-menu/groups/light/open-0",
+      "context-menu/icons/dark",
+      "context-menu/icons/dark/focus-0",
+      "context-menu/icons/dark/open-0",
+      "context-menu/icons/light",
+      "context-menu/icons/light/focus-0",
+      "context-menu/icons/light/open-0",
+      "context-menu/radio/dark",
+      "context-menu/radio/dark/focus-0",
+      "context-menu/radio/dark/open-0",
+      "context-menu/radio/light",
+      "context-menu/radio/light/focus-0",
+      "context-menu/radio/light/open-0",
+      "context-menu/rtl/dark",
+      "context-menu/rtl/dark/open-0",
+      "context-menu/rtl/light",
+      "context-menu/shortcuts/dark",
+      "context-menu/shortcuts/dark/focus-0",
+      "context-menu/shortcuts/dark/open-0",
+      "context-menu/shortcuts/light",
+      "context-menu/shortcuts/light/focus-0",
+      "context-menu/shortcuts/light/open-0",
+      "context-menu/sides/dark",
+      "context-menu/sides/dark/focus-0",
+      "context-menu/sides/dark/open-0",
+      "context-menu/sides/light",
+      "context-menu/sides/light/focus-0",
+      "context-menu/sides/light/open-0",
+      "context-menu/submenu/dark",
+      "context-menu/submenu/dark/focus-0",
+      "context-menu/submenu/dark/open-0",
+      "context-menu/submenu/light",
+      "context-menu/submenu/light/focus-0",
+      "context-menu/submenu/light/open-0",
+      "data-table/demo/dark",
+      "data-table/demo/dark/focus-0",
+      "data-table/demo/dark/open-0",
+      "data-table/demo/light",
+      "data-table/demo/light/focus-0",
+      "data-table/demo/light/open-0",
+      "data-table/rtl/dark",
+      "data-table/rtl/dark/open-0",
+      "data-table/rtl/light",
+      "data-table/rtl/light/open-0",
+      "date-picker/basic/dark",
+      "date-picker/basic/dark/focus-0",
+      "date-picker/basic/dark/open-0",
+      "date-picker/basic/light",
+      "date-picker/basic/light/open-0",
+      "date-picker/demo/dark",
+      "date-picker/demo/dark/focus-0",
+      "date-picker/demo/dark/open-0",
+      "date-picker/demo/light",
+      "date-picker/demo/light/focus-0",
+      "date-picker/demo/light/open-0",
+      "date-picker/dob/dark",
+      "date-picker/dob/dark/focus-0",
+      "date-picker/dob/dark/open-0",
+      "date-picker/dob/light",
+      "date-picker/dob/light/open-0",
+      "date-picker/input/dark",
+      "date-picker/input/dark/focus-0",
+      "date-picker/input/dark/hover-1",
+      "date-picker/input/dark/open-0",
+      "date-picker/input/light",
+      "date-picker/input/light/focus-0",
+      "date-picker/input/light/hover-1",
+      "date-picker/input/light/open-0",
+      "date-picker/natural-language/dark",
+      "date-picker/natural-language/dark/focus-0",
+      "date-picker/natural-language/dark/hover-1",
+      "date-picker/natural-language/dark/open-0",
+      "date-picker/natural-language/light",
+      "date-picker/natural-language/light/focus-0",
+      "date-picker/natural-language/light/hover-1",
+      "date-picker/natural-language/light/open-0",
+      "date-picker/range/dark",
+      "date-picker/range/dark/focus-0",
+      "date-picker/range/dark/open-0",
+      "date-picker/range/light",
+      "date-picker/range/light/open-0",
+      "date-picker/rtl/dark",
+      "date-picker/rtl/dark/open-0",
+      "date-picker/rtl/light",
+      "date-picker/rtl/light/open-0",
+      "date-picker/time/dark",
+      "date-picker/time/dark/focus-0",
+      "date-picker/time/dark/open-0",
+      "date-picker/time/light",
+      "date-picker/time/light/focus-0",
+      "date-picker/time/light/open-0",
+      "dialog/close-button/dark/focus-0",
+      "dialog/close-button/dark/open-0",
+      "dialog/close-button/light/focus-0",
+      "dialog/close-button/light/open-0",
+      "dialog/demo/dark/focus-0",
+      "dialog/demo/dark/open-0",
+      "dialog/demo/light/open-0",
+      "dialog/no-close-button/dark",
+      "dialog/no-close-button/dark/focus-0",
+      "dialog/no-close-button/dark/open-0",
+      "dialog/no-close-button/light",
+      "dialog/no-close-button/light/focus-0",
+      "dialog/no-close-button/light/open-0",
+      "dialog/rtl/dark",
+      "dialog/rtl/dark/open-0",
+      "dialog/rtl/light",
+      "dialog/rtl/light/open-0",
+      "dialog/scrollable-content/dark/focus-0",
+      "dialog/scrollable-content/dark/open-0",
+      "dialog/scrollable-content/light/open-0",
+      "dialog/sticky-footer/dark/focus-0",
+      "dialog/sticky-footer/dark/open-0",
+      "dialog/sticky-footer/light/focus-0",
+      "dialog/sticky-footer/light/open-0",
+      "direction/rtl/dark",
+      "direction/rtl/dark/hover-1",
+      "direction/rtl/dark/open-0",
+      "direction/rtl/light",
+      "direction/rtl/light/hover-1",
+      "direction/rtl/light/open-0",
+      "drawer/demo/dark/focus-0",
+      "drawer/demo/dark/open-0",
+      "drawer/demo/light/focus-0",
+      "drawer/demo/light/open-0",
+      "drawer/dialog/dark/focus-0",
+      "drawer/dialog/dark/open-0",
+      "drawer/dialog/light/focus-0",
+      "drawer/dialog/light/open-0",
+      "drawer/nested/dark/focus-0",
+      "drawer/nested/dark/open-0",
+      "drawer/nested/light/focus-0",
+      "drawer/nested/light/open-0",
+      "drawer/non-modal/dark/focus-0",
+      "drawer/non-modal/dark/open-0",
+      "drawer/non-modal/light/focus-0",
+      "drawer/non-modal/light/open-0",
+      "drawer/sides/dark/focus-0",
+      "drawer/sides/dark/open-0",
+      "drawer/sides/light/focus-0",
+      "drawer/sides/light/open-0",
+      "drawer/snap-points/dark/focus-0",
+      "drawer/snap-points/dark/open-0",
+      "drawer/snap-points/light/focus-0",
+      "drawer/snap-points/light/open-0",
+      "drawer/swipe-handle/dark/focus-0",
+      "drawer/swipe-handle/dark/open-0",
+      "drawer/swipe-handle/light/focus-0",
+      "drawer/swipe-handle/light/open-0",
+      "dropdown-menu/avatar/dark/open-0",
+      "dropdown-menu/avatar/light/focus-0",
+      "dropdown-menu/avatar/light/open-0",
+      "dropdown-menu/basic/dark/focus-0",
+      "dropdown-menu/basic/dark/open-0",
+      "dropdown-menu/basic/light/open-0",
+      "dropdown-menu/checkboxes-icons/dark/focus-0",
+      "dropdown-menu/checkboxes-icons/dark/open-0",
+      "dropdown-menu/checkboxes-icons/light/open-0",
+      "dropdown-menu/checkboxes/dark/focus-0",
+      "dropdown-menu/checkboxes/dark/open-0",
+      "dropdown-menu/checkboxes/light/open-0",
+      "dropdown-menu/complex/dark/focus-0",
+      "dropdown-menu/complex/dark/open-0",
+      "dropdown-menu/complex/light/open-0",
+      "dropdown-menu/demo/dark/focus-0",
+      "dropdown-menu/demo/dark/open-0",
+      "dropdown-menu/demo/light/open-0",
+      "dropdown-menu/destructive/dark/focus-0",
+      "dropdown-menu/destructive/dark/open-0",
+      "dropdown-menu/destructive/light/open-0",
+      "dropdown-menu/icons/dark/focus-0",
+      "dropdown-menu/icons/dark/open-0",
+      "dropdown-menu/icons/light/open-0",
+      "dropdown-menu/radio-group/dark/focus-0",
+      "dropdown-menu/radio-group/dark/open-0",
+      "dropdown-menu/radio-group/light/open-0",
+      "dropdown-menu/radio-icons/dark/focus-0",
+      "dropdown-menu/radio-icons/dark/open-0",
+      "dropdown-menu/radio-icons/light/open-0",
+      "dropdown-menu/rtl/dark",
+      "dropdown-menu/rtl/dark/open-0",
+      "dropdown-menu/rtl/light",
+      "dropdown-menu/rtl/light/open-0",
+      "dropdown-menu/shortcuts/dark/focus-0",
+      "dropdown-menu/shortcuts/dark/open-0",
+      "dropdown-menu/shortcuts/light/open-0",
+      "dropdown-menu/submenu/dark/focus-0",
+      "dropdown-menu/submenu/dark/open-0",
+      "dropdown-menu/submenu/light/open-0",
+      "empty/avatar-group/dark",
+      "empty/avatar-group/dark/focus-0",
+      "empty/avatar-group/light",
+      "empty/avatar-group/light/focus-0",
+      "empty/avatar/dark",
+      "empty/avatar/dark/focus-0",
+      "empty/avatar/light",
+      "empty/avatar/light/focus-0",
+      "empty/background/dark",
+      "empty/background/dark/focus-0",
+      "empty/background/light",
+      "empty/background/light/focus-0",
+      "empty/demo/dark",
+      "empty/demo/dark/focus-0",
+      "empty/demo/light",
+      "empty/demo/light/focus-0",
+      "empty/input-group/dark",
+      "empty/input-group/dark/focus-0",
+      "empty/input-group/dark/hover-1",
+      "empty/input-group/light",
+      "empty/input-group/light/focus-0",
+      "empty/input-group/light/hover-1",
+      "empty/outline/dark",
+      "empty/outline/dark/focus-0",
+      "empty/outline/light",
+      "empty/rtl/dark",
+      "empty/rtl/dark/focus-0",
+      "empty/rtl/dark/open-0",
+      "empty/rtl/light",
+      "empty/rtl/light/focus-0",
+      "empty/rtl/light/open-0",
+      "field/checkbox/dark",
+      "field/checkbox/dark/focus-0",
+      "field/checkbox/light",
+      "field/checkbox/light/focus-0",
+      "field/choice-card/dark",
+      "field/choice-card/light",
+      "field/demo/dark",
+      "field/demo/dark/focus-0",
+      "field/demo/dark/open-0",
+      "field/demo/light",
+      "field/demo/light/focus-0",
+      "field/demo/light/open-0",
+      "field/fieldset/dark",
+      "field/fieldset/dark/focus-0",
+      "field/fieldset/light",
+      "field/fieldset/light/focus-0",
+      "field/group/dark",
+      "field/group/dark/focus-0",
+      "field/group/dark/hover-0",
+      "field/group/light",
+      "field/group/light/focus-0",
+      "field/group/light/hover-0",
+      "field/input/dark",
+      "field/input/dark/focus-0",
+      "field/input/light",
+      "field/input/light/focus-0",
+      "field/radio/dark",
+      "field/radio/light",
+      "field/responsive/dark",
+      "field/responsive/dark/focus-0",
+      "field/responsive/light",
+      "field/responsive/light/focus-0",
+      "field/rtl/dark",
+      "field/rtl/dark/open-0",
+      "field/rtl/light",
+      "field/rtl/light/open-0",
+      "field/select/dark",
+      "field/select/dark/open-0",
+      "field/select/light",
+      "field/select/light/open-0",
+      "field/slider/dark",
+      "field/slider/light",
+      "field/switch/dark",
+      "field/switch/dark/focus-0",
+      "field/switch/light",
+      "field/switch/light/focus-0",
+      "field/textarea/dark",
+      "field/textarea/dark/focus-0",
+      "field/textarea/light",
+      "field/textarea/light/focus-0",
+      "hover-card/basic/dark/focus-0",
+      "hover-card/basic/dark/hover-0",
+      "hover-card/basic/dark/open-0",
+      "hover-card/basic/light/hover-0",
+      "hover-card/basic/light/open-0",
+      "hover-card/demo/dark/focus-0",
+      "hover-card/demo/dark/hover-0",
+      "hover-card/demo/dark/open-0",
+      "hover-card/demo/light/hover-0",
+      "hover-card/demo/light/open-0",
+      "hover-card/rtl/dark",
+      "hover-card/rtl/dark/focus-0",
+      "hover-card/rtl/light",
+      "hover-card/rtl/light/focus-0",
+      "hover-card/sides/dark/focus-0",
+      "hover-card/sides/dark/open-0",
+      "hover-card/sides/light/focus-0",
+      "hover-card/sides/light/open-0",
+      "input-group/block-end/dark",
+      "input-group/block-end/dark/focus-0",
+      "input-group/block-end/light",
+      "input-group/block-end/light/focus-0",
+      "input-group/block-start/dark",
+      "input-group/block-start/dark/focus-0",
+      "input-group/block-start/light",
+      "input-group/block-start/light/focus-0",
+      "input-group/button/dark",
+      "input-group/button/dark/focus-0",
+      "input-group/button/dark/hover-1",
+      "input-group/button/dark/open-0",
+      "input-group/button/light",
+      "input-group/button/light/focus-0",
+      "input-group/button/light/hover-1",
+      "input-group/button/light/open-0",
+      "input-group/custom/dark",
+      "input-group/custom/light",
+      "input-group/demo/dark",
+      "input-group/demo/dark/focus-0",
+      "input-group/demo/light",
+      "input-group/demo/light/focus-0",
+      "input-group/dropdown/dark",
+      "input-group/dropdown/dark/focus-0",
+      "input-group/dropdown/dark/open-0",
+      "input-group/dropdown/light",
+      "input-group/dropdown/light/focus-0",
+      "input-group/dropdown/light/hover-1",
+      "input-group/dropdown/light/open-0",
+      "input-group/icon/dark",
+      "input-group/icon/dark/focus-0",
+      "input-group/icon/light",
+      "input-group/icon/light/focus-0",
+      "input-group/inline-end/dark",
+      "input-group/inline-end/dark/focus-0",
+      "input-group/inline-end/light",
+      "input-group/inline-end/light/focus-0",
+      "input-group/inline-start/dark",
+      "input-group/inline-start/dark/focus-0",
+      "input-group/inline-start/light",
+      "input-group/inline-start/light/focus-0",
+      "input-group/kbd/dark",
+      "input-group/kbd/dark/focus-0",
+      "input-group/kbd/light",
+      "input-group/kbd/light/focus-0",
+      "input-group/rtl/dark",
+      "input-group/rtl/dark/focus-0",
+      "input-group/rtl/dark/open-0",
+      "input-group/rtl/light",
+      "input-group/rtl/light/focus-0",
+      "input-group/rtl/light/open-0",
+      "input-group/spinner/dark",
+      "input-group/spinner/dark/focus-0",
+      "input-group/spinner/light",
+      "input-group/spinner/light/focus-0",
+      "input-group/text/dark",
+      "input-group/text/dark/focus-0",
+      "input-group/text/light",
+      "input-group/text/light/focus-0",
+      "input-group/textarea/dark",
+      "input-group/textarea/light",
+      "input-otp/controlled/dark",
+      "input-otp/controlled/light",
+      "input-otp/demo/dark",
+      "input-otp/disabled/dark",
+      "input-otp/form/dark",
+      "input-otp/form/light",
+      "input-otp/invalid/dark",
+      "input-otp/invalid/light",
+      "input-otp/pattern/dark",
+      "input-otp/pattern/light",
+      "input-otp/rtl/dark",
+      "input-otp/rtl/dark/focus-0",
+      "input-otp/rtl/dark/open-0",
+      "input-otp/rtl/light",
+      "input-otp/rtl/light/focus-0",
+      "input-otp/rtl/light/open-0",
+      "input/badge/dark",
+      "input/badge/dark/focus-0",
+      "input/badge/light",
+      "input/badge/light/focus-0",
+      "input/basic/dark",
+      "input/basic/dark/focus-0",
+      "input/basic/light",
+      "input/basic/light/focus-0",
+      "input/button-group/dark",
+      "input/button-group/dark/focus-0",
+      "input/button-group/dark/hover-1",
+      "input/button-group/light",
+      "input/button-group/light/focus-0",
+      "input/demo/dark",
+      "input/demo/dark/focus-0",
+      "input/demo/light",
+      "input/demo/light/focus-0",
+      "input/disabled/dark",
+      "input/disabled/light",
+      "input/field/dark",
+      "input/field/dark/focus-0",
+      "input/field/light",
+      "input/field/light/focus-0",
+      "input/fieldgroup/dark",
+      "input/fieldgroup/dark/focus-0",
+      "input/fieldgroup/light",
+      "input/fieldgroup/light/focus-0",
+      "input/file/dark",
+      "input/file/dark/focus-0",
+      "input/file/light",
+      "input/file/light/focus-0",
+      "input/form/dark",
+      "input/form/dark/focus-0",
+      "input/form/dark/open-0",
+      "input/form/light",
+      "input/form/light/focus-0",
+      "input/form/light/open-0",
+      "input/grid/dark",
+      "input/grid/dark/focus-0",
+      "input/grid/light",
+      "input/grid/light/focus-0",
+      "input/inline/dark",
+      "input/inline/dark/focus-0",
+      "input/inline/dark/hover-0",
+      "input/inline/light",
+      "input/inline/light/focus-0",
+      "input/inline/light/hover-0",
+      "input/input-group/dark",
+      "input/input-group/dark/focus-0",
+      "input/input-group/light",
+      "input/input-group/light/focus-0",
+      "input/invalid/dark",
+      "input/invalid/dark/focus-0",
+      "input/invalid/light",
+      "input/invalid/light/focus-0",
+      "input/required/dark",
+      "input/required/dark/focus-0",
+      "input/required/light",
+      "input/required/light/focus-0",
+      "input/rtl/dark",
+      "input/rtl/dark/focus-0",
+      "input/rtl/dark/open-0",
+      "input/rtl/light",
+      "input/rtl/light/focus-0",
+      "input/rtl/light/open-0",
+      "item/avatar/dark",
+      "item/avatar/light",
+      "item/demo/dark",
+      "item/demo/dark/hover-1",
+      "item/demo/light",
+      "item/dropdown/dark/focus-0",
+      "item/dropdown/dark/open-0",
+      "item/dropdown/light/focus-0",
+      "item/dropdown/light/open-0",
+      "item/group/dark",
+      "item/group/light",
+      "item/header/dark",
+      "item/header/light",
+      "item/icon/dark",
+      "item/icon/light",
+      "item/image/dark",
+      "item/image/dark/focus-0",
+      "item/image/dark/hover-0",
+      "item/image/light",
+      "item/image/light/focus-0",
+      "item/link/dark",
+      "item/link/dark/focus-0",
+      "item/link/light",
+      "item/link/light/focus-0",
+      "item/rtl/dark",
+      "item/rtl/dark/focus-0",
+      "item/rtl/dark/open-0",
+      "item/rtl/light",
+      "item/rtl/light/focus-0",
+      "item/rtl/light/open-0",
+      "item/size/dark",
+      "item/size/light",
+      "item/variant/dark",
+      "item/variant/light",
+      "kbd/button/dark/focus-0",
+      "kbd/button/light/focus-0",
+      "kbd/demo/dark",
+      "kbd/demo/light",
+      "kbd/group/dark",
+      "kbd/group/light",
+      "kbd/input-group/dark",
+      "kbd/input-group/dark/focus-0",
+      "kbd/input-group/light",
+      "kbd/input-group/light/focus-0",
+      "kbd/rtl/dark",
+      "kbd/rtl/dark/focus-0",
+      "kbd/rtl/dark/open-0",
+      "kbd/rtl/light",
+      "kbd/rtl/light/focus-0",
+      "kbd/rtl/light/open-0",
+      "kbd/tooltip/dark",
+      "kbd/tooltip/dark/focus-0",
+      "kbd/tooltip/light",
+      "kbd/tooltip/light/focus-0",
+      "label/demo/dark",
+      "label/demo/dark/focus-0",
+      "label/demo/light",
+      "label/demo/light/focus-0",
+      "label/field/dark",
+      "label/field/dark/focus-0",
+      "label/field/dark/open-0",
+      "label/field/light",
+      "label/field/light/focus-0",
+      "label/field/light/open-0",
+      "label/rtl/dark",
+      "label/rtl/dark/open-0",
+      "label/rtl/light",
+      "label/rtl/light/open-0",
+      "marker/border/dark",
+      "marker/border/light",
+      "marker/demo/dark",
+      "marker/demo/light",
+      "marker/icon/dark",
+      "marker/icon/light",
+      "marker/link-button/dark",
+      "marker/link-button/dark/hover-0",
+      "marker/link-button/dark/hover-1",
+      "marker/link-button/light",
+      "marker/link-button/light/hover-0",
+      "marker/link-button/light/hover-1",
+      "marker/separator/dark",
+      "marker/separator/light",
+      "marker/shimmer/dark",
+      "marker/shimmer/light",
+      "marker/status/dark",
+      "marker/status/light",
+      "marker/variants/dark",
+      "marker/variants/light",
+      "menubar/checkbox/dark/focus-0",
+      "menubar/checkbox/dark/open-0",
+      "menubar/checkbox/light/focus-0",
+      "menubar/checkbox/light/open-0",
+      "menubar/demo/dark/focus-0",
+      "menubar/demo/dark/open-0",
+      "menubar/demo/light/focus-0",
+      "menubar/demo/light/open-0",
+      "menubar/icons/dark/focus-0",
+      "menubar/icons/dark/open-0",
+      "menubar/icons/light/focus-0",
+      "menubar/icons/light/open-0",
+      "menubar/radio/dark/focus-0",
+      "menubar/radio/dark/open-0",
+      "menubar/radio/light/focus-0",
+      "menubar/radio/light/open-0",
+      "menubar/rtl/dark",
+      "menubar/rtl/dark/open-0",
+      "menubar/rtl/light",
+      "menubar/rtl/light/open-0",
+      "menubar/submenu/dark/focus-0",
+      "menubar/submenu/dark/open-0",
+      "menubar/submenu/light/focus-0",
+      "menubar/submenu/light/open-0",
+      "message-scroller/anchoring/dark",
+      "message-scroller/anchoring/dark/focus-0",
+      "message-scroller/anchoring/light",
+      "message-scroller/anchoring/light/focus-0",
+      "message-scroller/animation/dark",
+      "message-scroller/animation/dark/focus-0",
+      "message-scroller/animation/dark/hover-0",
+      "message-scroller/animation/dark/open-0",
+      "message-scroller/animation/light",
+      "message-scroller/animation/light/focus-0",
+      "message-scroller/animation/light/hover-0",
+      "message-scroller/animation/light/open-0",
+      "message-scroller/commands/dark",
+      "message-scroller/commands/dark/focus-0",
+      "message-scroller/commands/dark/open-0",
+      "message-scroller/commands/light",
+      "message-scroller/commands/light/focus-0",
+      "message-scroller/commands/light/open-0",
+      "message-scroller/demo/dark",
+      "message-scroller/demo/dark/focus-0",
+      "message-scroller/demo/dark/hover-0",
+      "message-scroller/demo/light",
+      "message-scroller/demo/light/focus-0",
+      "message-scroller/demo/light/hover-0",
+      "message-scroller/group-chat/dark",
+      "message-scroller/group-chat/dark/focus-0",
+      "message-scroller/group-chat/light",
+      "message-scroller/group-chat/light/focus-0",
+      "message-scroller/load-history/dark",
+      "message-scroller/load-history/dark/focus-0",
+      "message-scroller/load-history/light",
+      "message-scroller/load-history/light/focus-0",
+      "message-scroller/opening-position/dark",
+      "message-scroller/opening-position/dark/focus-0",
+      "message-scroller/opening-position/dark/hover-1",
+      "message-scroller/opening-position/dark/open-0",
+      "message-scroller/opening-position/light",
+      "message-scroller/opening-position/light/focus-0",
+      "message-scroller/opening-position/light/hover-1",
+      "message-scroller/opening-position/light/open-0",
+      "message-scroller/previous-context/dark",
+      "message-scroller/previous-context/dark/focus-0",
+      "message-scroller/previous-context/dark/hover-0",
+      "message-scroller/previous-context/dark/open-0",
+      "message-scroller/previous-context/light",
+      "message-scroller/previous-context/light/focus-0",
+      "message-scroller/previous-context/light/hover-0",
+      "message-scroller/previous-context/light/open-0",
+      "message-scroller/scrollable/dark",
+      "message-scroller/scrollable/dark/focus-0",
+      "message-scroller/scrollable/light",
+      "message-scroller/scrollable/light/focus-0",
+      "message-scroller/streaming/dark",
+      "message-scroller/streaming/dark/focus-0",
+      "message-scroller/streaming/dark/hover-0",
+      "message-scroller/streaming/dark/open-0",
+      "message-scroller/streaming/light",
+      "message-scroller/streaming/light/focus-0",
+      "message-scroller/streaming/light/hover-0",
+      "message-scroller/streaming/light/open-0",
+      "message-scroller/visibility/dark",
+      "message-scroller/visibility/dark/focus-0",
+      "message-scroller/visibility/dark/hover-1",
+      "message-scroller/visibility/dark/open-0",
+      "message-scroller/visibility/light",
+      "message-scroller/visibility/light/focus-0",
+      "message-scroller/visibility/light/hover-1",
+      "message-scroller/visibility/light/open-0",
+      "message/actions/dark",
+      "message/actions/dark/focus-0",
+      "message/actions/dark/hover-0",
+      "message/actions/light",
+      "message/actions/light/focus-0",
+      "message/actions/light/hover-0",
+      "message/attachment/dark",
+      "message/attachment/dark/focus-0",
+      "message/attachment/light",
+      "message/attachment/light/focus-0",
+      "message/avatar/dark",
+      "message/avatar/light",
+      "message/demo/dark",
+      "message/demo/light",
+      "message/group/dark",
+      "message/group/light",
+      "message/header-footer/dark",
+      "message/header-footer/light",
+      "native-select/groups/dark/focus-0",
+      "native-select/groups/light/focus-0",
+      "native-select/rtl/dark",
+      "native-select/rtl/dark/open-0",
+      "native-select/rtl/light",
+      "native-select/rtl/light/open-0",
+      "navigation-menu/demo/dark/focus-0",
+      "navigation-menu/demo/dark/hover-0",
+      "navigation-menu/demo/dark/open-0",
+      "navigation-menu/demo/light/focus-0",
+      "navigation-menu/demo/light/open-0",
+      "navigation-menu/rtl/dark",
+      "navigation-menu/rtl/dark/hover-1",
+      "navigation-menu/rtl/dark/open-0",
+      "navigation-menu/rtl/light",
+      "navigation-menu/rtl/light/hover-1",
+      "navigation-menu/rtl/light/open-0",
+      "pagination/demo/dark/focus-0",
+      "pagination/demo/light/focus-0",
+      "pagination/icons-only/dark/focus-0",
+      "pagination/icons-only/dark/open-0",
+      "pagination/icons-only/light/focus-0",
+      "pagination/icons-only/light/open-0",
+      "pagination/rtl/dark",
+      "pagination/rtl/dark/open-0",
+      "pagination/rtl/light",
+      "pagination/rtl/light/open-0",
+      "pagination/simple/dark/focus-0",
+      "pagination/simple/light/focus-0",
+      "popover/alignments/dark",
+      "popover/alignments/dark/focus-0",
+      "popover/alignments/dark/open-0",
+      "popover/alignments/light",
+      "popover/alignments/light/focus-0",
+      "popover/alignments/light/open-0",
+      "popover/basic/dark/focus-0",
+      "popover/basic/dark/open-0",
+      "popover/basic/light/open-0",
+      "popover/demo/dark/focus-0",
+      "popover/demo/dark/open-0",
+      "popover/demo/light/focus-0",
+      "popover/demo/light/open-0",
+      "popover/form/dark/focus-0",
+      "popover/form/dark/open-0",
+      "popover/form/light/open-0",
+      "popover/rtl/dark",
+      "popover/rtl/dark/open-0",
+      "popover/rtl/light",
+      "popover/rtl/light/open-0",
+      "progress/controlled/dark/focus-0",
+      "progress/controlled/dark/hover-0",
+      "progress/controlled/light/focus-0",
+      "progress/controlled/light/hover-0",
+      "progress/label/dark",
+      "progress/label/light",
+      "progress/rtl/dark",
+      "progress/rtl/dark/focus-0",
+      "progress/rtl/dark/open-0",
+      "progress/rtl/light",
+      "progress/rtl/light/focus-0",
+      "progress/rtl/light/open-0",
+      "questionnaire/animated/dark",
+      "questionnaire/animated/dark/focus-0",
+      "questionnaire/animated/light",
+      "questionnaire/animated/light/focus-0",
+      "questionnaire/card/dark",
+      "questionnaire/card/dark/focus-0",
+      "questionnaire/card/light",
+      "questionnaire/card/light/focus-0",
+      "questionnaire/conditional/dark",
+      "questionnaire/conditional/light",
+      "questionnaire/controlled/dark",
+      "questionnaire/controlled/light",
+      "questionnaire/demo/dark",
+      "questionnaire/demo/dark/focus-0",
+      "questionnaire/demo/light",
+      "questionnaire/demo/light/focus-0",
+      "questionnaire/dialog/dark/focus-0",
+      "questionnaire/dialog/dark/open-0",
+      "questionnaire/dialog/light/open-0",
+      "questionnaire/freeform/dark",
+      "questionnaire/freeform/dark/focus-0",
+      "questionnaire/freeform/light",
+      "questionnaire/freeform/light/focus-0",
+      "questionnaire/multiple/dark",
+      "questionnaire/multiple/dark/focus-0",
+      "questionnaire/multiple/light",
+      "questionnaire/multiple/light/focus-0",
+      "questionnaire/navigation-state/dark",
+      "questionnaire/navigation-state/light",
+      "questionnaire/progress/dark",
+      "questionnaire/progress/light",
+      "questionnaire/resume/dark",
+      "questionnaire/resume/dark/focus-0",
+      "questionnaire/resume/light",
+      "questionnaire/resume/light/focus-0",
+      "questionnaire/shortcuts/dark",
+      "questionnaire/shortcuts/dark/focus-0",
+      "questionnaire/shortcuts/light",
+      "questionnaire/shortcuts/light/focus-0",
+      "questionnaire/skip/dark",
+      "questionnaire/skip/dark/focus-0",
+      "questionnaire/skip/light",
+      "questionnaire/skip/light/focus-0",
+      "questionnaire/validation/dark",
+      "questionnaire/validation/dark/focus-0",
+      "questionnaire/validation/light",
+      "questionnaire/validation/light/focus-0",
+      "radio-group/choice-card/dark",
+      "radio-group/choice-card/dark/hover-0",
+      "radio-group/choice-card/light",
+      "radio-group/choice-card/light/hover-0",
+      "radio-group/description/dark",
+      "radio-group/description/light",
+      "radio-group/disabled/dark",
+      "radio-group/disabled/light",
+      "radio-group/fieldset/dark",
+      "radio-group/fieldset/light",
+      "radio-group/invalid/dark",
+      "radio-group/invalid/light",
+      "radio-group/rtl/dark",
+      "radio-group/rtl/dark/focus-0",
+      "radio-group/rtl/dark/open-0",
+      "radio-group/rtl/light",
+      "radio-group/rtl/light/focus-0",
+      "radio-group/rtl/light/open-0"
+     ]
+    },
+    "missing": {
+     "dom": [
+      "accordion/rtl/dark/open-0",
+      "accordion/rtl/light/open-0",
+      "alert-dialog/rtl/dark/open-0",
+      "alert-dialog/rtl/light/open-0",
+      "alert/rtl/dark/open-0",
+      "alert/rtl/light/open-0",
+      "aspect-ratio/rtl/dark/open-0",
+      "aspect-ratio/rtl/light/open-0",
+      "attachment/image/dark/hover-1",
+      "attachment/image/light/hover-1",
+      "attachment/trigger/dark/open-0",
+      "attachment/trigger/light/open-0",
+      "avatar/rtl/dark/open-0",
+      "avatar/rtl/light/open-0",
+      "badge/rtl/dark/open-0",
+      "badge/rtl/light/open-0",
+      "breadcrumb/rtl/dark/open-0",
+      "breadcrumb/rtl/light/open-0",
+      "button/rtl/dark/open-0",
+      "button/rtl/light/open-0",
+      "calendar/rtl/dark/open-0",
+      "calendar/rtl/light/open-0",
+      "card/rtl/dark/open-0",
+      "card/rtl/light/open-0",
+      "carousel/rtl/dark/open-0",
+      "carousel/rtl/light/open-0",
+      "chart/rtl/dark/open-0",
+      "chart/rtl/light/open-0",
+      "checkbox/description/dark/focus-0",
+      "checkbox/description/dark/hover-0",
+      "checkbox/description/light/focus-0",
+      "checkbox/description/light/hover-0",
+      "checkbox/group/dark/focus-0",
+      "checkbox/group/dark/hover-0",
+      "checkbox/group/light/focus-0",
+      "checkbox/group/light/hover-0",
+      "checkbox/rtl/dark/open-0",
+      "checkbox/rtl/light/open-0",
+      "code-block/actions/dark/hover-1",
+      "code-block/actions/light/hover-1",
+      "code-block/ansi/dark/hover-1",
+      "code-block/ansi/light/hover-1",
+      "code-block/basic/dark/focus-0",
+      "code-block/basic/dark/hover-0",
+      "code-block/basic/light/focus-0",
+      "code-block/basic/light/hover-0",
+      "code-block/chat/dark/hover-1",
+      "code-block/chat/light/hover-1",
+      "code-block/demo/dark/hover-1",
+      "code-block/demo/light/hover-1",
+      "code-block/destructive/dark/hover-1",
+      "code-block/destructive/light/hover-1",
+      "code-block/diff/dark/hover-1",
+      "code-block/diff/light/hover-1",
+      "code-block/floating-actions/dark/focus-0",
+      "code-block/floating-actions/dark/hover-0",
+      "code-block/floating-actions/light/focus-0",
+      "code-block/floating-actions/light/hover-0",
+      "code-block/header/dark/hover-1",
+      "code-block/header/light/hover-1",
+      "code-block/height/dark/hover-1",
+      "code-block/height/light/hover-1",
+      "code-block/highlighted-lines/dark/focus-0",
+      "code-block/highlighted-lines/dark/hover-0",
+      "code-block/highlighted-lines/light/focus-0",
+      "code-block/highlighted-lines/light/hover-0",
+      "code-block/highlighting/dark/focus-0",
+      "code-block/highlighting/dark/hover-0",
+      "code-block/highlighting/light/focus-0",
+      "code-block/highlighting/light/hover-0",
+      "code-block/languages/dark/focus-0",
+      "code-block/languages/dark/hover-0",
+      "code-block/languages/light/focus-0",
+      "code-block/languages/light/hover-0",
+      "code-block/line-numbers/dark/focus-0",
+      "code-block/line-numbers/dark/hover-0",
+      "code-block/line-numbers/light/focus-0",
+      "code-block/line-numbers/light/hover-0",
+      "code-block/markdown/dark/hover-1",
+      "code-block/markdown/light/hover-1",
+      "code-block/rtl/dark/open-0",
+      "code-block/rtl/light/open-0",
+      "code-block/show-more-scroll/dark/hover-1",
+      "code-block/show-more-scroll/light/hover-1",
+      "code-block/show-more/dark/hover-1",
+      "code-block/show-more/light/hover-1",
+      "code-block/size/dark/hover-1",
+      "code-block/size/light/hover-1",
+      "code-block/start-line/dark/focus-0",
+      "code-block/start-line/dark/hover-0",
+      "code-block/start-line/light/focus-0",
+      "code-block/start-line/light/hover-0",
+      "code-block/streaming/dark/hover-1",
+      "code-block/streaming/light/hover-1",
+      "code-block/tabs/dark/hover-1",
+      "code-block/tabs/light/hover-1",
+      "code-block/trace/dark/hover-1",
+      "code-block/trace/light/hover-1",
+      "code-block/typeset/dark/hover-1",
+      "code-block/typeset/light/hover-1",
+      "code-block/wrap/dark/focus-0",
+      "code-block/wrap/dark/hover-0",
+      "code-block/wrap/light/focus-0",
+      "code-block/wrap/light/hover-0",
+      "collapsible/rtl/dark/open-0",
+      "collapsible/rtl/light/open-0",
+      "combobox/auto-highlight/dark/hover-1",
+      "combobox/auto-highlight/light/hover-1",
+      "combobox/basic/dark/hover-1",
+      "combobox/basic/light/hover-1",
+      "combobox/clear/dark/hover-1",
+      "combobox/clear/light/hover-1",
+      "combobox/custom/dark/hover-1",
+      "combobox/custom/light/hover-1",
+      "combobox/demo/dark/hover-1",
+      "combobox/demo/light/hover-1",
+      "combobox/groups/dark/hover-1",
+      "combobox/groups/light/hover-1",
+      "combobox/invalid/dark/hover-1",
+      "combobox/invalid/light/hover-1",
+      "combobox/rtl/dark/hover-1",
+      "combobox/rtl/dark/open-0",
+      "combobox/rtl/light/hover-1",
+      "combobox/rtl/light/open-0",
+      "command/rtl/dark/open-0",
+      "command/rtl/light/open-0",
+      "context-menu/rtl/dark/open-0",
+      "data-table/rtl/dark/open-0",
+      "data-table/rtl/light/open-0",
+      "date-picker/rtl/dark/open-0",
+      "date-picker/rtl/light/open-0",
+      "dialog/rtl/dark/open-0",
+      "dialog/rtl/light/open-0",
+      "direction/rtl/dark/open-0",
+      "direction/rtl/light/open-0",
+      "dropdown-menu/rtl/dark/open-0",
+      "dropdown-menu/rtl/light/open-0",
+      "empty/rtl/dark/open-0",
+      "empty/rtl/light/open-0",
+      "field/choice-card/dark/focus-0",
+      "field/choice-card/dark/hover-0",
+      "field/choice-card/light/focus-0",
+      "field/choice-card/light/hover-0",
+      "field/demo/dark/hover-1",
+      "field/demo/dark/open-0",
+      "field/demo/light/hover-1",
+      "field/demo/light/open-0",
+      "field/rtl/dark/open-0",
+      "field/rtl/light/open-0",
+      "field/select/dark/open-0",
+      "field/select/light/open-0",
+      "hover-card/rtl/dark/open-0",
+      "input-group/rtl/dark/open-0",
+      "input-group/rtl/light/open-0",
+      "input-otp/alphanumeric/dark/focus-0",
+      "input-otp/alphanumeric/dark/hover-0",
+      "input-otp/alphanumeric/light/focus-0",
+      "input-otp/alphanumeric/light/hover-0",
+      "input-otp/controlled/dark/focus-0",
+      "input-otp/controlled/dark/hover-0",
+      "input-otp/controlled/light/focus-0",
+      "input-otp/controlled/light/hover-0",
+      "input-otp/demo/dark/focus-0",
+      "input-otp/demo/dark/hover-0",
+      "input-otp/demo/light/focus-0",
+      "input-otp/demo/light/hover-0",
+      "input-otp/form/dark/hover-1",
+      "input-otp/form/light/hover-1",
+      "input-otp/four-digits/dark/focus-0",
+      "input-otp/four-digits/dark/hover-0",
+      "input-otp/four-digits/light/focus-0",
+      "input-otp/four-digits/light/hover-0",
+      "input-otp/invalid/dark/focus-0",
+      "input-otp/invalid/dark/hover-0",
+      "input-otp/invalid/light/focus-0",
+      "input-otp/invalid/light/hover-0",
+      "input-otp/pattern/dark/focus-0",
+      "input-otp/pattern/dark/hover-0",
+      "input-otp/pattern/light/focus-0",
+      "input-otp/pattern/light/hover-0",
+      "input-otp/rtl/dark/hover-1",
+      "input-otp/rtl/dark/open-0",
+      "input-otp/rtl/light/hover-1",
+      "input-otp/rtl/light/open-0",
+      "input-otp/separator/dark/focus-0",
+      "input-otp/separator/dark/hover-0",
+      "input-otp/separator/light/focus-0",
+      "input-otp/separator/light/hover-0",
+      "input/form/dark/open-0",
+      "input/form/light/open-0",
+      "input/rtl/dark/open-0",
+      "input/rtl/light/open-0",
+      "item/rtl/dark/open-0",
+      "item/rtl/light/open-0",
+      "kbd/rtl/dark/open-0",
+      "kbd/rtl/light/open-0",
+      "label/field/dark/hover-1",
+      "label/field/dark/open-0",
+      "label/field/light/hover-1",
+      "label/field/light/open-0",
+      "label/rtl/dark/open-0",
+      "label/rtl/light/open-0",
+      "menubar/rtl/dark/open-0",
+      "menubar/rtl/light/open-0",
+      "native-select/rtl/dark/open-0",
+      "native-select/rtl/light/open-0",
+      "navigation-menu/rtl/dark/open-0",
+      "navigation-menu/rtl/light/open-0",
+      "pagination/icons-only/dark/open-0",
+      "pagination/icons-only/light/open-0",
+      "pagination/rtl/dark/open-0",
+      "pagination/rtl/light/open-0",
+      "popover/rtl/dark/open-0",
+      "popover/rtl/light/open-0",
+      "progress/rtl/dark/open-0",
+      "progress/rtl/light/open-0",
+      "radio-group/choice-card/dark/focus-0",
+      "radio-group/choice-card/dark/hover-0",
+      "radio-group/choice-card/light/focus-0",
+      "radio-group/choice-card/light/hover-0",
+      "radio-group/demo/dark/focus-0",
+      "radio-group/demo/dark/hover-0",
+      "radio-group/demo/light/focus-0",
+      "radio-group/demo/light/hover-0",
+      "radio-group/description/dark/focus-0",
+      "radio-group/description/dark/hover-0",
+      "radio-group/description/light/focus-0",
+      "radio-group/description/light/hover-0",
+      "radio-group/disabled/dark/focus-0",
+      "radio-group/disabled/dark/hover-0",
+      "radio-group/disabled/light/focus-0",
+      "radio-group/disabled/light/hover-0",
+      "radio-group/fieldset/dark/focus-0",
+      "radio-group/fieldset/dark/hover-0",
+      "radio-group/fieldset/light/focus-0",
+      "radio-group/fieldset/light/hover-0",
+      "radio-group/invalid/dark/focus-0",
+      "radio-group/invalid/dark/hover-0",
+      "radio-group/invalid/light/focus-0",
+      "radio-group/invalid/light/hover-0",
+      "radio-group/rtl/dark/hover-1",
+      "radio-group/rtl/dark/open-0",
+      "radio-group/rtl/light/hover-1",
+      "radio-group/rtl/light/open-0"
+     ],
+     "webgpu": [
+      "bubble/collapsible/dark/focus-0",
+      "bubble/collapsible/dark/hover-0",
+      "bubble/collapsible/dark/open-0",
+      "bubble/collapsible/light/focus-0",
+      "bubble/collapsible/light/hover-0",
+      "bubble/collapsible/light/open-0",
+      "bubble/tooltip/dark/focus-0",
+      "bubble/tooltip/dark/hover-0",
+      "bubble/tooltip/light/focus-0",
+      "bubble/tooltip/light/hover-0",
+      "calendar/booked-dates/dark/focus-0",
+      "calendar/booked-dates/dark/hover-0",
+      "calendar/booked-dates/light/focus-0",
+      "calendar/booked-dates/light/hover-0",
+      "calendar/time/dark/hover-1",
+      "calendar/time/light/hover-1",
+      "calendar/week-numbers/dark/focus-0",
+      "calendar/week-numbers/dark/hover-0",
+      "calendar/week-numbers/light/focus-0",
+      "calendar/week-numbers/light/hover-0",
+      "card/spacing/dark/focus-0",
+      "card/spacing/dark/hover-0",
+      "card/spacing/light/focus-0",
+      "card/spacing/light/hover-0",
+      "chart/demo/dark/focus-0",
+      "chart/demo/dark/hover-0",
+      "chart/demo/light/focus-0",
+      "chart/demo/light/hover-0",
+      "checkbox/group/dark/focus-0",
+      "checkbox/group/dark/hover-0",
+      "checkbox/group/light/focus-0",
+      "checkbox/group/light/hover-0",
+      "checkbox/table/dark/focus-0",
+      "checkbox/table/dark/hover-0",
+      "checkbox/table/light/focus-0",
+      "checkbox/table/light/hover-0",
+      "code-block/basic/dark/focus-0",
+      "code-block/basic/light/focus-0",
+      "code-block/floating-actions/dark/focus-0",
+      "code-block/floating-actions/light/focus-0",
+      "code-block/highlighted-lines/dark/focus-0",
+      "code-block/highlighted-lines/light/focus-0",
+      "code-block/highlighting/dark/focus-0",
+      "code-block/highlighting/light/focus-0",
+      "code-block/languages/dark/focus-0",
+      "code-block/languages/light/focus-0",
+      "code-block/line-numbers/dark/focus-0",
+      "code-block/line-numbers/light/focus-0",
+      "code-block/start-line/dark/focus-0",
+      "code-block/start-line/light/focus-0",
+      "code-block/tabs/dark/focus-0",
+      "code-block/tabs/dark/hover-0",
+      "code-block/tabs/light/focus-0",
+      "code-block/tabs/light/hover-0",
+      "code-block/wrap/dark/focus-0",
+      "code-block/wrap/light/focus-0",
+      "combobox/auto-highlight/dark/hover-1",
+      "combobox/auto-highlight/light/hover-1",
+      "combobox/basic/dark/hover-1",
+      "combobox/basic/light/hover-1",
+      "combobox/clear/dark/hover-1",
+      "combobox/clear/light/hover-1",
+      "combobox/custom/dark/hover-1",
+      "combobox/custom/light/hover-1",
+      "combobox/demo/dark/hover-1",
+      "combobox/demo/light/hover-1",
+      "combobox/groups/dark/hover-1",
+      "combobox/groups/light/hover-1",
+      "combobox/input-group/dark/hover-1",
+      "combobox/input-group/light/hover-1",
+      "combobox/invalid/dark/hover-1",
+      "combobox/invalid/light/hover-1",
+      "combobox/multiple/dark/focus-0",
+      "combobox/multiple/dark/hover-0",
+      "combobox/multiple/light/focus-0",
+      "combobox/multiple/light/hover-0",
+      "combobox/rtl/dark/hover-1",
+      "combobox/rtl/light/hover-1",
+      "field/choice-card/dark/focus-0",
+      "field/choice-card/dark/hover-0",
+      "field/choice-card/light/focus-0",
+      "field/choice-card/light/hover-0",
+      "field/radio/dark/focus-0",
+      "field/radio/dark/hover-0",
+      "field/radio/light/focus-0",
+      "field/radio/light/hover-0",
+      "field/slider/dark/focus-0",
+      "field/slider/dark/hover-0",
+      "field/slider/light/focus-0",
+      "field/slider/light/hover-0",
+      "input-otp/alphanumeric/dark/focus-0",
+      "input-otp/alphanumeric/light/focus-0",
+      "input-otp/controlled/dark/focus-0",
+      "input-otp/controlled/light/focus-0",
+      "input-otp/demo/dark/focus-0",
+      "input-otp/demo/light/focus-0",
+      "input-otp/form/dark/focus-0",
+      "input-otp/form/light/focus-0",
+      "input-otp/four-digits/dark/focus-0",
+      "input-otp/four-digits/light/focus-0",
+      "input-otp/invalid/dark/focus-0",
+      "input-otp/invalid/light/focus-0",
+      "input-otp/pattern/dark/focus-0",
+      "input-otp/pattern/light/focus-0",
+      "input-otp/separator/dark/focus-0",
+      "input-otp/separator/light/focus-0",
+      "item/avatar/dark/focus-0",
+      "item/avatar/light/focus-0",
+      "item/demo/dark/focus-0",
+      "item/demo/light/focus-0",
+      "item/group/dark/focus-0",
+      "item/group/light/focus-0",
+      "item/icon/dark/focus-0",
+      "item/icon/light/focus-0",
+      "marker/link-button/dark/focus-0",
+      "marker/link-button/light/focus-0",
+      "radio-group/choice-card/dark/focus-0",
+      "radio-group/choice-card/light/focus-0",
+      "radio-group/demo/dark/focus-0",
+      "radio-group/demo/light/focus-0",
+      "radio-group/description/dark/focus-0",
+      "radio-group/description/light/focus-0",
+      "radio-group/disabled/dark/focus-0",
+      "radio-group/disabled/light/focus-0",
+      "radio-group/fieldset/dark/focus-0",
+      "radio-group/fieldset/light/focus-0",
+      "radio-group/invalid/dark/focus-0",
+      "radio-group/invalid/light/focus-0"
+     ]
+    },
+    "notApplicable": {
+     "dom": 254,
+     "webgpu": 324
+    },
+    "notMeasured": {
+     "DOM states: a native select opens outside the page": 82,
+     "DOM states: control not found in DOM": 162,
+     "WebGPU states: control not found in WebGPU": 74,
+     "WebGPU states: focus did not reach the control in WebGPU": 54
+    }
+   }
+  }
+ }
+}
