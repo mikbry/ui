@@ -7,9 +7,11 @@
   --viewer-focus: #466ed3;
   --catalogue-width: clamp(10rem, 17vw, 14rem);
   --pane-min-width: 320px;
-  --pane-gap: 1px;
+  --column-line: 1px;
   --row-title-width: 8rem;
-  --board-min-width: calc(var(--row-title-width) + 3 * (var(--pane-min-width) + var(--pane-gap)));
+  /* Each pane column holds its pane and the line before it. */
+  --column-min-width: calc(var(--pane-min-width) + var(--column-line));
+  --board-min-width: calc(var(--row-title-width) + 3 * var(--column-min-width));
 }
 
 :root.dark {
@@ -147,7 +149,7 @@ body {
   grid-template-rows: auto minmax(0, 1fr);
   gap: 1rem;
   min-height: 0;
-  padding: 1.25rem 1.25rem 0;
+  padding: 1.25rem;
 }
 
 .component-header {
@@ -159,6 +161,8 @@ body {
   min-width: 0;
 }
 
+.component-heading { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+
 .component-header h2 {
   margin: 0;
   font-size: 1.625rem;
@@ -166,59 +170,79 @@ body {
   overflow-wrap: anywhere;
 }
 
-.documentation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 0.875rem; }
-.documentation a { color: var(--viewer-accent); text-underline-offset: 0.15em; }
-
-.comparison-scroll {
-  overflow: auto;
-  border: 1px solid var(--viewer-divider);
-  border-bottom: 0;
-  border-radius: 0.625rem 0.625rem 0 0;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  scroll-padding-top: 2.75rem;
-}
-
-.comparison-board {
-  position: relative;
+/* The column titles stay above the scrolling panes. Both reserve the same
+   scrollbar gutter, so their columns line up. A short comparison ends under its
+   last row; a long one scrolls inside the border. */
+.comparison {
   display: grid;
-  grid-template-columns: var(--row-title-width) repeat(3, minmax(var(--pane-min-width), 1fr));
-  column-gap: var(--pane-gap);
-  min-width: var(--board-min-width);
-  background: var(--viewer-divider);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  align-self: start;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--viewer-divider);
+  border-radius: 0.625rem;
 }
 
-:root[data-viewport="narrow"] .comparison-board { width: var(--board-min-width); }
+.comparison[hidden] { display: none; }
 
-.pane-title, .comparison-board::before {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  grid-row: 1;
-}
-
-/* Continues the pane title bar over the row titles. */
-.comparison-board::before {
-  content: "";
-  grid-column: 1;
+/* An invisible scrollbar holds the gutter. With `overflow: hidden` and
+   `scrollbar-gutter`, Chrome reserves it but stops the sideways scroll one
+   scrollbar short of the panes. */
+.comparison-head {
+  overflow: hidden scroll;
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
   border-bottom: 1px solid var(--viewer-divider);
   background: var(--viewer-panel);
+}
+
+.comparison-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  /* Follows the wrapper's corners, so the focus outline is not cut there. */
+  border-radius: 0 0 calc(0.625rem - 1px) calc(0.625rem - 1px);
+}
+
+/* Inside the region, where the wrapper cannot clip it. */
+.comparison-scroll:focus-visible { outline-offset: -2px; }
+
+.comparison-columns, .comparison-board {
+  display: grid;
+  grid-template-columns: var(--row-title-width) repeat(3, minmax(var(--column-min-width), 1fr));
+  min-width: var(--board-min-width);
+}
+
+:root[data-viewport="narrow"] :is(.comparison-columns, .comparison-board) { width: var(--board-min-width); }
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  grid-row: 1;
+  padding: 0.5rem 0.875rem;
 }
 
 .pane-title {
   margin: 0;
-  padding: 0.625rem 0.875rem;
-  border-bottom: 1px solid var(--viewer-divider);
-  background: var(--viewer-panel);
   font-size: 0.875rem;
   font-weight: 700;
 }
 
-.pane-title:nth-child(1), .frame-cell:nth-child(4) { grid-column: 2; }
-.pane-title:nth-child(2), .frame-cell:nth-child(5) { grid-column: 3; }
-.pane-title:nth-child(3), .frame-cell:nth-child(6) { grid-column: 4; }
+.documentation { display: flex; gap: 0.125rem; }
 
-.frame-cell { grid-row: 2; background: var(--background); min-width: 0; }
+.pane-head:nth-child(1), .frame-cell:nth-child(1) { grid-column: 2; }
+.pane-head:nth-child(2), .frame-cell:nth-child(2) { grid-column: 3; }
+.pane-head:nth-child(3), .frame-cell:nth-child(3) { grid-column: 4; }
+
+/* A border, not a grid gap over a coloured board: a gap can vanish where the
+   columns land between pixels. */
+.pane-head, .frame-cell { border-inline-start: var(--column-line) solid var(--viewer-divider); }
+
+.frame-cell { grid-row: 1; background: var(--background); min-width: 0; }
 
 .frame-cell iframe {
   display: block;
@@ -232,10 +256,12 @@ body {
 /* Beside the panes, never over them: an overlay open in a pane cannot cover
    what the parent page draws above its iframe. Each pane draws its own row
    lines, under its overlays. */
-.row-headings { grid-area: 2 / 1; background: var(--background); }
+.row-headings { grid-area: 1 / 1; background: var(--background); }
 
 /* Pages without example rows give the space back to the panes. */
 :root:has(.row-headings:empty) { --row-title-width: 0px; }
+/* No title column, so nothing to separate the first pane from. */
+:root:has(.row-headings:empty) :is(.pane-head, .frame-cell):nth-child(1) { border-inline-start-color: transparent; }
 
 .row-headings h4 {
   margin: 0;
@@ -254,7 +280,8 @@ body {
   :root { --catalogue-width: clamp(6.75rem, 27vw, 10rem); --row-title-width: 6.5rem; }
   .top-bar { padding: 0.625rem; }
   .catalogue { padding-inline: 0.5rem; }
-  .workspace-main { padding: 0.75rem 0.5rem 0; }
+  .workspace-main { padding: 0.75rem 0.5rem; }
+  .row-headings h4 { padding-inline: 0.375rem 0.25rem; }
   .catalogue a, .catalogue h2 { padding-inline: 0.375rem; }
   .workspace-main { gap: 0.625rem; }
   .component-header h2 { font-size: 1.25rem; }
@@ -262,31 +289,50 @@ body {
 
 .row-headings h4 > span {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 0.25rem;
+  min-height: 1.5rem;
+  overflow-wrap: anywhere;
 }
 
-/* The button's label lines up with the title above it. */
-.row-headings .show-source { margin-inline-start: -0.375rem; }
+.icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+}
 
-.show-source, #source-dialog button {
+.icon-button svg { pointer-events: none; }
+
+.icon-button, #source-dialog button {
   font: inherit;
   color: var(--viewer-accent);
   background: transparent;
   cursor: pointer;
   border: 0;
   border-radius: 0.25rem;
-  padding: 0.0625rem 0.375rem;
   pointer-events: auto;
 }
 
-.show-source::before {
-  content: "</>";
-  font: 0.7rem ui-monospace, monospace;
-  margin-right: 0.25rem;
+.icon-button { padding: 0; }
+#source-dialog button { padding: 0.0625rem 0.375rem; }
+.icon-button:hover, #source-dialog button:hover { background: var(--viewer-selection); }
+
+.tooltip {
+  position: fixed;
+  z-index: 10;
+  width: max-content;
+  max-width: min(18rem, calc(100vw - 8px));
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 0.75rem;
+  pointer-events: none;
 }
-.show-source:hover, #source-dialog button:hover { background: var(--viewer-selection); }
+
+.tooltip[hidden] { display: none; }
 
 #source-dialog {
   width: min(76rem, 96vw);

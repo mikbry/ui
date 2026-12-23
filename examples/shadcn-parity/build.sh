@@ -125,6 +125,9 @@ node "$here/build-viewer-sources.mjs"
 # later run can tell whether the served bundle still matches the source.
 node "$here/provenance.mjs" --stamp
 
+# Last, once every output is in place: give this build its own viewer address.
+node "$here/stamp-build.mjs"
+
 echo ""
 echo "Done. Serve with:"
 echo "  python3 -m http.server 8000 --directory examples/shadcn-parity"

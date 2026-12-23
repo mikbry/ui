@@ -1327,6 +1327,7 @@ jobs:
         run: |
           node --test examples/shadcn-parity/viewer.test.mjs
           node examples/shadcn-parity/verify-viewer.mjs
+          node examples/shadcn-parity/verify-viewer-layout.mjs
       - name: Browser launcher lifecycle controls
         run: node examples/shadcn-parity/verify-browser-startup.mjs
       - name: Checkbox reference readiness, late mount and failure paths

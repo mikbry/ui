@@ -1,3 +1,19 @@
+import { icon } from './viewer-controls.mjs';
+
+// A documented component has no entry of its own: join what its rows share,
+// leaving out each row's example.
+export function componentExample(examples, component, rows) {
+  const entry = { rust: {}, ref: {} };
+  for (const { id } of rows) {
+    for (const [side, parts] of Object.entries(entry)) {
+      for (const [label, source] of Object.entries(examples[component + '/' + id]?.[side] ?? {})) {
+        if (label !== 'Example' && !Object.hasOwn(parts, label)) parts[label] = source;
+      }
+    }
+  }
+  return entry;
+}
+
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -37,7 +53,11 @@ function sourceBlock(label, { path, line, code }, open) {
   return section;
 }
 
-export function codeInspector({ examples, sources }) {
+export function codeInspector({ examples, sources }, sections = {}) {
+  const entries = { ...examples };
+  for (const [component, rows] of Object.entries(sections)) {
+    entries[component] ??= componentExample(examples, component, rows);
+  }
   const dialog = document.querySelector('#source-dialog');
   const title = dialog.querySelector('h2');
   const columns = dialog.querySelector('.source-columns');
@@ -46,13 +66,13 @@ export function codeInspector({ examples, sources }) {
   });
   function show(key, name) {
     title.textContent = name;
-    const { rust, ref } = examples[key];
+    const { rust, ref } = entries[key];
     const note = dialog.querySelector('header p');
     note.textContent = key.startsWith('button/')
       ? 'DOM and WebGPU share this Rust example. Explicit sizes and icons use Mik/ui’s sized Button styles.'
       : 'Source from this build. Expand a section to inspect its implementation.';
     columns.replaceChildren();
-    const reference = ref['Pinned HTML'] ? 'shadcn/ui · Pinned HTML' : ref.Example ? 'shadcn/ui · TSX' : 'shadcn/ui';
+    const reference = ref['Pinned HTML'] ? 'shadcn/ui · Pinned HTML' : ref.Example || ref.Component ? 'shadcn/ui · TSX' : 'shadcn/ui';
     for (const [heading, parts] of [['Mik/ui · Rust', rust], [reference, ref]]) {
       const panel = element('section');
       panel.append(element('h3', heading));
@@ -69,11 +89,13 @@ export function codeInspector({ examples, sources }) {
     columns.scrollTop = 0;
   }
   return (key, name) => {
-    if (!Object.hasOwn(examples, key)) return null;
-    const button = element('button', 'Code', 'show-source');
+    if (!Object.hasOwn(entries, key)) return null;
+    const button = element('button', null, 'icon-button show-source');
     button.type = 'button';
     button.dataset.source = key;
     button.setAttribute('aria-label', 'View code for ' + name);
+    button.dataset.tooltip = 'View code for ' + name;
+    button.append(icon('code'));
     button.setAttribute('aria-haspopup', 'dialog');
     button.addEventListener('click', () => show(key, name));
     return button;

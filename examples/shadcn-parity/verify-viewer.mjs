@@ -84,7 +84,8 @@ async function until(cdp, pane, condition) {
 
 async function verifySource(cdp, id, dom, reference) {
   const buttons = await evaluate(cdp, '[...document.querySelectorAll(".show-source")].map(b => b.dataset.source)');
-  const expected = sections[id] ? sections[id].map(row => id + '/' + row.id) : dom === 'pass' ? [id] : [];
+  // The component's own button first, then one per row.
+  const expected = sections[id] ? [id, ...sections[id].map(row => id + '/' + row.id)] : dom === 'pass' ? [id] : [];
   assert.deepEqual(buttons, expected);
   for (const sourceId of buttons) {
     const result = await evaluate(cdp, `(() => {
