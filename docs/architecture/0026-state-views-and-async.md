@@ -54,10 +54,10 @@ still move while it is implemented.
 | Owner | Created with | Freed when |
 |---|---|---|
 | the application | `app.state(value)` | the application ends |
-| a component | `cx.state(\|\| value)` | the component leaves the screen |
+| a component | `cx.state(\|\| value)` | the component leaves the screen; for a window's main view, when the window closes |
 
-A window's own state is made with `cx.state` in the window's main view, and
-lives as long as the window. Resources and tasks follow the same rule.
+So a window's own state is a state of its main view. Resources and tasks follow
+the same rule.
 
 - **`State<T>` is a small handle that is `Copy`,** so a handler captures it
   without a clone. It names its application, its slot and a generation. It
@@ -80,10 +80,9 @@ lives as long as the window. Resources and tasks follow the same rule.
   plain values, so an error ends the component, task or handler it happens in
   (see "Panics"). `try_get`, `try_read`, `try_set` and `try_update` return it,
   for a handle that may outlive its owner.
-- **Three uses are errors with a clear message:** changing any state while a view
-  runs; using a state inside its own `update`; and changing a state inside its
-  own `read`. Reading it again inside its own `read` is allowed, and so is any
-  use of another state inside `read` or `update`, outside a view run.
+- **Reading a state again inside its own `read` is allowed,** and so is any use of
+  another state inside `read` or `update`, outside a view run. The table of
+  errors below names what is not.
 - **A state never leaves the interface thread.** `State<T>` is not `Send`, so
   moving it to a thread does not compile, and `T` needs neither `Send` nor
   `Sync`.
@@ -208,15 +207,18 @@ it when it opens.
 | `cx.resource(load)` | when its component is on screen |
 | `cx.resource_for(key, load)` | the same, and again when the key changes |
 
-- **The handle is there at once, and the load starts once.** Later runs and moves
-  by key do not start it again.
+- **The handle is there at once, and the load starts once,** after the run is
+  applied. Later runs and moves by key do not start it again. The run that
+  declares the resource, or gives it a new key, already reads it as loading,
+  without a value or an error; for everyone else it changes when that run is
+  applied.
 - **The view reads** `loading()`, `value()` and `error()`. The last two copy what
   they return, as `get` does; `read(|value| …)` borrows (proposed). `reload()`
   starts a new request, and `cancel()` stops the running one.
 - **A reload with the same key keeps the last value visible,** also when it
   fails.
-- **A new key removes the old value and the old error at once.** The result of an
-  earlier request never shows, also when the key goes from A to B and back to A.
+- **A new key removes the old value and the old error at once.** A late result of
+  an earlier request never shows, also when the key goes from A to B and back to A.
 - **It ends with its owner.** A resource of the application goes on when one
   window closes.
 - **It is for reading,** because its work may be cancelled or repeated. A write
@@ -256,10 +258,8 @@ and `Clone`.
   that it should slow down. Every handle from `remote()` or from a clone is one
   sender.
 - **Each sender has one place reserved for its latest value,** outside both
-  limits. So `set` never returns "full", also when the application's limit is
-  reached, and simple progress code cannot fail for that reason. An `update`
-  sent after a waiting value takes that value into the queue with it, and needs
-  room for both.
+  limits. So a sender that only uses `set` never gets "full", also when the
+  application's limit is reached: simple progress code cannot fail that way.
 - **When the owner is gone,** both return "closed".
 - **`set` and `update` of one sender keep their order.** Only values that wait
   directly after one another are merged. An `update` keeps the value that was set
@@ -425,9 +425,11 @@ struct Quote {
     price: f64,
 }
 
-fn quotes_table(quotes: State<Vec<Quote>>) -> impl Component {
+fn quotes_table(cx: Cx, quotes: State<Vec<Quote>>) -> impl Component {
     quotes.read(|quotes| {
-        Table::new().rows(quotes, |quote| quote.id, |_cx, quote| {
+        // Proposed spelling: the records, their key, and a builder for one row
+        // with the row's own `Cx`.
+        Table::new().rows(cx, quotes, |quote| quote.id, |_row, quote| {
             TableRow::new()
                 .cell(TableCell::text(quote.symbol.clone()))
                 .cell(TableCell::text(format!("{:.2}", quote.price)))
@@ -446,7 +448,7 @@ fn main() -> Result<(), MikuiError> {
             }
         }
     });
-    app.window(Window::new().title("Quotes").view(move |_cx| quotes_table(quotes)))
+    app.window(Window::new().title("Quotes").view(move |cx| quotes_table(cx, quotes)))
         .run()
 }
 ```
@@ -501,7 +503,8 @@ use mikui::prelude::*;
 
 fn user(cx: Cx) -> impl Component {
     let id = cx.state(|| 1);
-    // Starts now, and again for another id; the older request is cancelled.
+    // Loads once this run is applied, and again for another id, which cancels
+    // the older request.
     let name = cx.resource_for(id.get(), |id| async move {
         match spawn_blocking(move |stop| fetch_user(id, stop)).await {
             Ok(answer) => answer,
@@ -510,12 +513,12 @@ fn user(cx: Cx) -> impl Component {
     });
     let status = if name.loading() {
         "Loading".to_string()
-    } else if let Some(error) = name.error() {
-        format!("Error: {error}")
     } else {
-        name.value().unwrap_or_default()
+        name.error().map(|error| format!("Error: {error}")).unwrap_or_default()
     };
     View::new()
+        // Stays during a reload, also when it fails.
+        .child(Text::new(name.value().unwrap_or_default()))
         .child(Text::new(status))
         .child(Button::new("User 1").on_press(move || id.set(1)))
         .child(Button::new("User 2").on_press(move || id.set(2)))
@@ -534,7 +537,7 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
 | ADR 0022 says | This ADR adds |
 |---|---|
 | Views are "a function from state to a tree, re-run and reconciled" | the function takes a `Cx`; when it runs again; what survives |
-| The application "owns the shared state; […] tasks and wake" | a component also owns states, resources and tasks; what belongs to one window belongs to its main view |
+| The application "owns the shared state; […] tasks and wake" | a component also owns states, resources and tasks |
 | "A single-window program may use the one-line form `mikui::run(view)`" | `view` may also be a view function |
 
 `Window` gains `view(…)` beside `child(…)`.
@@ -561,8 +564,8 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
   height and use the index as key
   ([windowed collections](../windowed-collections.md)). This needs its own
   design.
-- **Not in the first version:** `window.state` (a second way to make a window's
-  own state, which can be added without breaking anything); waiting for a
+- **Not in the first version:** `window.state`, which can be added without breaking
+  anything; waiting for a
   resource with `ready().await` and `reload_and_wait().await`, and a cache across
   its keys; finding a shared state from far away, such as `cx.get::<Theme>()`;
   skipping unchanged parts of a view; undo and saving; several windows on real
