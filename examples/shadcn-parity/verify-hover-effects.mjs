@@ -32,6 +32,9 @@ const components = ['accordion', 'attachment', 'bubble', 'code-block', 'combobox
 const only = process.env.HOVER_ONLY?.split(',');
 const themes = process.env.HOVER_THEME ? [process.env.HOVER_THEME] : ['light', 'dark'];
 const viewport = {width: 1270, height: 900, deviceScaleFactor: 1, mobile: false};
+// Without this a Spinner repaints the canvas on every frame, and on a software
+// adapter each read of the paint waits behind those frames.
+const still = {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]};
 
 // Differences that remain, each with its cause and what differs. A key is
 // `component/example/control/pane`, or with a trailing `/theme`. Any other
@@ -192,7 +195,7 @@ async function until(read, label, timeout = 60000) {
     if (value) return value;
     await delay(40);
   } while (Date.now() < deadline);
-  assert.fail(`timed out: ${label}`);
+  assert.fail(`timed out: ${typeof label === 'function' ? label() : label}`);
 }
 
 // Runs in the DOM panes. Finds controls by example and name, and reads the
@@ -400,6 +403,7 @@ async function domPage(path, component, theme, rowSelector, rowName, work) {
   return withPage(url, async cdp => {
     const read = expression => evaluate(cdp, expression, {awaitPromise: true});
     await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
+    await cdp.send('Emulation.setEmulatedMedia', still);
     await until(() => read(`!!document.querySelector('${rowSelector}')`), `${path} ${component} rows`);
     await read(`(${install})(${JSON.stringify(rowSelector)}, ${JSON.stringify(rowName)})`);
     const frames = () => read('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
@@ -444,6 +448,7 @@ async function canvasPage(component, theme, work) {
     await read(`(${trackPaint})()`);
     // A new width allocates a new attachment, which the hook then sees.
     await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
+    await cdp.send('Emulation.setEmulatedMedia', still);
     let previous;
     await until(async () => {
       const now = await read(`${canvasControls}.then(list => JSON.stringify(list.map(p => [p.key, p.y])))`)
@@ -455,14 +460,19 @@ async function canvasPage(component, theme, work) {
     const frames = () => read('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
     const controls = () => read(canvasControls);
     const stable = async (box, label) => {
-      let last;
+      let last, reads = 0, moving = 'nothing was painted';
+      const started = Date.now();
       return until(async () => {
         await frames();
         const now = await read(`readPaint(${box.join(',')})`);
-        const text = now && JSON.stringify(now.pixels);
-        if (text && text === last) return now;
-        last = text;
-      }, `${label} canvas paint settled`);
+        reads++;
+        if (now && last) {
+          const differ = now.pixels.flatMap((p, i) => distance(p, last.pixels[i]) ? [i] : []);
+          if (!differ.length) return now;
+          moving = `${differ.length} pixels still change, first at ${differ[0] % now.width},${Math.floor(differ[0] / now.width)}`;
+        }
+        last = now;
+      }, () => `${label} canvas paint settled: ${reads} reads in ${Date.now() - started} ms, ${moving}`);
     };
     const hover = async key => {
       await move(cdp, away);
