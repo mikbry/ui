@@ -36,6 +36,9 @@ use crate::terminal_text::{clip_to_columns, cluster_width, column_width, graphem
 
 mod combobox;
 mod context_menu;
+mod interaction;
+#[cfg(test)]
+mod interaction_tests;
 mod menubar;
 #[cfg(test)]
 mod nested_scroll_tests;
@@ -289,6 +292,7 @@ impl Mikui {
                     presenter.invalidate();
                 }
             }
+            self.publish_focus();
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {
@@ -314,6 +318,9 @@ impl Mikui {
             else {
                 continue;
             };
+            if self.input_is_stale() {
+                continue;
+            }
             // Do not reinterpret a queued press against a newly uncovered
             // control. Focus events still need to reach a blurred session.
             let (targets_toast, needs_geometry) = match input {
@@ -561,6 +568,9 @@ impl Mikui {
     }
 
     fn handle_toggle_key(&mut self, key: KeyEvent) -> bool {
+        if self.input_is_stale() {
+            return true;
+        }
         use mikui_core::{components::toggle_group, input::Key};
         let Some(Selectable::Toggle(toggle)) = self.selectables.get(self.app.selected_index())
         else {
@@ -631,6 +641,9 @@ impl Mikui {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.input_is_stale() {
+            return;
+        }
         // Respect paint order and keep both halves of a gesture with its owner.
         let held = self.toast.held_press();
         if held && mouse.kind == MouseEventKind::Down(MouseButton::Right) {
@@ -654,6 +667,9 @@ impl Mikui {
     /// starts typed-input edit mode (#312/#582); anything else activates
     /// normally.
     fn handle_enter(&mut self) {
+        if self.input_is_stale() {
+            return;
+        }
         match self.selectables.get(self.app.selected_index()) {
             Some(Selectable::TextField(field)) if !field.disabled => {
                 self.editing = true;
@@ -714,6 +730,9 @@ impl Mikui {
     /// precompute (it always returns `None` for a `Toggle`, see that
     /// method's doc).
     fn activate_selected(&mut self) {
+        if self.input_is_stale() {
+            return;
+        }
         if self.activate_popover() {
             return;
         }
@@ -867,6 +886,9 @@ impl Mikui {
     }
 
     fn step_cursor(&mut self, backwards: bool) {
+        if self.input_is_stale() {
+            return;
+        }
         if self.popovers.open() {
             return self.move_popover_cursor(backwards);
         }
@@ -885,6 +907,9 @@ impl Mikui {
     // Pointer targets are resolved against the painted layout. Move first,
     // then collapse the old rows before projecting the new popup.
     fn focus_control(&mut self, index: usize) {
+        if self.input_is_stale() {
+            return;
+        }
         let previous = self.selected_select();
         self.app.set_selected_index(index);
         self.sync_focused_scroll_area();
@@ -923,6 +948,7 @@ impl Mikui {
         {
             self.app.set_focused_scroll_area(area);
         }
+        self.publish_focus();
     }
 
     /// Whether Left/Right should adjust the currently-selected row's own
@@ -960,6 +986,9 @@ impl Mikui {
     /// unconditional rebuild keeps both rows consistent with one rule.
     /// No-op if nothing adjustable is selected.
     fn adjust_selected(&mut self, forward: bool) {
+        if self.input_is_stale() {
+            return;
+        }
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
             return;
         };
@@ -1548,6 +1577,8 @@ impl Mikui {
     }
 
     fn build_layout_following(&mut self, resize_focus: Option<NodeId>) {
+        // Before `selected_select` reads the previous rows.
+        self.bind_interaction();
         let previous = self.selected_select();
         self.build_layout_pass(resize_focus);
         let select_closed = self.close_departed_select(previous);
@@ -1572,9 +1603,13 @@ impl Mikui {
             focused,
             self.app.last_terminal_size(),
         );
+        // Last: drop dead ids, then publish the row the cursor is on.
+        self.app.interaction.prune(self.core.tree());
+        self.publish_focus();
     }
 
     fn build_layout_pass(&mut self, resize_focus: Option<NodeId>) {
+        self.bind_interaction();
         // Use the size already sampled by the session (or resize event),
         // keeping projection and output on the same viewport.
         let (width, height) = self.app.last_terminal_size();
@@ -1718,6 +1753,7 @@ impl Mikui {
     /// safer than tracking whether the specific field being edited
     /// survived the rebuild at the same index.
     fn handle_resize(&mut self, size: (u16, u16)) {
+        self.bind_interaction();
         self.cancel_combobox();
         self.context.armed = None;
         self.toast.resized();

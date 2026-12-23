@@ -523,7 +523,7 @@ pub(super) fn start(app: &Rc<RefCell<CanvasApp>>) {
                             .iter()
                             .any(|l| l.node == id && rect_contains(l.rect, p))
                     });
-                let focused = std::iter::successors(app.focused_node, |&node| {
+                let focused = std::iter::successors(app.interaction.focused_node, |&node| {
                     app.core.tree().get(node)?.parent
                 })
                 .any(|node| node == id);

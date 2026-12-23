@@ -28,6 +28,15 @@ pub(super) struct ResizableInput {
     keys: HashMap<PhysicalKey, NodeId>,
 }
 
+impl ResizableInput {
+    /// Forget the dividers of a replaced tree. The mouse over the window and
+    /// the held modifiers have not changed.
+    pub(super) fn tree_replaced(&mut self) {
+        self.press = None;
+        self.keys.clear();
+    }
+}
+
 impl WgpuApp {
     /// Mount a two-panel split in this app's retained tree. Give the node a
     /// definite height with its layout class. Its panel callback receives the
@@ -44,6 +53,7 @@ impl WgpuApp {
         reversed: bool,
         paint: impl Fn(&mut Scene, &WgpuTheme, usize, Rect) + 'static,
     ) -> Result<NodeId, MikuiError> {
+        self.bind_interaction();
         let (Some(core), Some(registry)) = (&self.core, &mut self.registry) else {
             return Err(MikuiError::initialization(
                 "Resizable requires a retained app tree",
@@ -172,7 +182,7 @@ impl WgpuApp {
             return self.resizable_input.keys.remove(&physical).is_some();
         }
         let owner = self.resizable_input.keys.get(&physical).copied();
-        let Some(node) = self.focused_node.filter(|&node| {
+        let Some(node) = self.interaction.focused_node.filter(|&node| {
             (if repeat {
                 owner == Some(node)
             } else {

@@ -60,6 +60,7 @@ pub mod geometry;
 pub mod headless;
 pub mod image;
 pub mod input;
+pub mod interaction;
 pub mod layout;
 pub mod menu_conformance;
 pub mod overlay;
