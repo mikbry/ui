@@ -81,10 +81,6 @@ Resources and tasks follow the same rule.
   for a handle that may outlive its owner.
 - **Inside `read` and `update`,** another state may be used, outside a view run,
   and a state may be read again inside its own `read`.
-- **A typed state lives inside one build of the program.** What is carried to
-  another build, by saving or by a restart during development, has a name and is
-  written as bytes. Rust cannot tell reliably that a type has changed between two
-  builds.
 - **A state never leaves the interface thread.** `State<T>` is not `Send`, so
   moving it to a thread does not compile, and `T` needs neither `Send` nor
   `Sync`.
@@ -137,10 +133,6 @@ nothing and changes no handler. After applying:
 2. their work is cancelled;
 3. new work starts.
 
-mikui keeps application code only where it has an owner: views, handlers, tasks,
-resources and waiting changes. Each applied run replaces every handler of the
-components it ran, so none from an earlier run is left.
-
 `cx.spawn` during a run is an error that points to `cx.resource` (proposed),
 because the run may be thrown away, and a later one would start the work again.
 
@@ -155,9 +147,7 @@ rows.map(|project| cx.component(project.id, move |cx| project_row(cx, project)))
 - **The place follows the key.** States, focus and tasks move with the row when
   the list is sorted, and are freed when the row goes. Without this, a row shows
   the state of the row that was at its position before.
-- **A key is an integer, a string or a tuple of them,** so it can be written down
-  and means the same in the next start of the program. Two equal keys under one
-  parent are an error.
+- **Two equal keys under one parent are an error.**
 - **Without a key,** a component is matched by its parent, its kind and its
   position.
 - **Inside one component,** states are matched by the order of the calls to
@@ -367,7 +357,8 @@ Accordion, DropdownMenu and Table:
 
 1. A run after which nothing differs leaves the tree's revision unchanged.
 2. A component's own state, focus, selection, typed text and a running
-   composition survive a run, with the one exception of point 3.
+   composition survive a run. Only a row that moves in a browser without
+   `moveBefore` may lose focus and selection (point 3).
 3. Rows that move keep their state, and a removed row frees its own. In a browser
    without `moveBefore`, a move that would interrupt a composition waits until
    it ends. Focus and selection may be lost there; that is measured and
@@ -563,6 +554,9 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
 - **The limits of waiting changes** and of work per turn. Measurements settle
   them. One value per sender can wait outside the limits, so an application that
   makes a sender for each value has to bound their number itself.
+- **What survives when the application's code changes during development:**
+  states, keys, handlers and tasks. This is settled separately. This ADR makes no
+  promise about it, in either direction.
 - **Long texts and conversations.** They need layout of the visible part only,
   with rows of different heights. The windowed lists have rows of one fixed
   height and use the index as key
