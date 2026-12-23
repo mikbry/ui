@@ -21,6 +21,9 @@
 //! - **Style classes** ([`style::StyleClass`]) — the utility-class string
 //!   format shared by every backend.
 //! - **Error types** ([`error::MikuiError`]).
+//! - **Application and window** ([`application::Application`],
+//!   [`application::Window`]) — the shared state, each window's own tree and
+//!   interaction state, and the run loop over a platform (ADR 0022).
 //! - **Platform services** ([`platform::Platform`]) — the contract each
 //!   environment implements for windows, the event loop, cross-thread wake,
 //!   clipboard and the other services, so mikui touches no platform API
@@ -53,6 +56,7 @@
 //! move the code out of core.
 
 pub mod animation;
+pub mod application;
 pub mod components;
 pub mod error;
 pub mod event;

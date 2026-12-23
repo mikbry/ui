@@ -214,7 +214,7 @@ fn showcase_page(mut args: impl Iterator<Item = String>) -> mikui_core::componen
 fn showcase_sidebar(
     theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>,
     page: mikui_core::components::ScrollArea,
-) -> mikui::WgpuSidebar {
+) -> mikui::graphics::WgpuSidebar {
     let navigation = mikui_core::components::MenuList::new()
         .class("w-full")
         .item("Overview")
@@ -233,12 +233,15 @@ fn showcase_sidebar(
                     .on_press(move || theme_toggle_flag.set(true)),
             ),
         );
-    mikui::WgpuSidebar::new("Navigation", navigation, content)
+    mikui::graphics::WgpuSidebar::new("Navigation", navigation, content)
 }
 
 #[cfg(feature = "slug")]
-fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
-    let mut text = mikui::CompositeTextSystem::new();
+fn showcase_fonts() -> (
+    mikui::graphics::CompositeTextSystem,
+    [mikui::graphics::FontId; 3],
+) {
+    let mut text = mikui::graphics::CompositeTextSystem::new();
     let faces = [LATO_TTF, LATO_BOLD_TTF, LATO_MEDIUM_TTF].map(|bytes| {
         text.register_sfnt_face(std::sync::Arc::from(bytes), 0)
             .expect("Lato registers")
@@ -350,6 +353,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    #[allow(deprecated)] // the showcase still runs on `Mikui`
     let app = mikui::Mikui::new()?;
     let sidebar = showcase_sidebar(
         app.theme_toggle_flag(),
@@ -534,7 +538,7 @@ mod tests {
         let showcase = mikui_graphics::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
-            let mut text = mikui::CompositeTextSystem::new();
+            let mut text = mikui::graphics::CompositeTextSystem::new();
             let font = text
                 .register_sfnt_face(std::sync::Arc::from(super::LATO_TTF), 0)
                 .unwrap();
