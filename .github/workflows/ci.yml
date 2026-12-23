@@ -1405,7 +1405,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
-    # About 45 minutes of comparison on the software adapter.
+    # About 35 minutes of comparison on the software adapter.
     timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
