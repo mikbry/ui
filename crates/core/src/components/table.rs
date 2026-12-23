@@ -164,9 +164,33 @@ fn lower_section(
             let _ = cell_style.parse()?;
             let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
             registry.lower_children(&mut cell.children, tree, cell_id)?;
+            if cell.plain_text {
+                inherit_text_size(tree, cell_id);
+            }
         }
     }
     Ok(())
+}
+
+/// Give a cell's plain text the size of its cell, row or table, else the
+/// table's 14px. Only the resolved style: the DOM inherits it through CSS, and
+/// a class on the text would override that.
+fn inherit_text_size(tree: &mut AppTree, cell: NodeId) {
+    let mut size = None;
+    let mut at = Some(cell);
+    while let Some(node) = at.and_then(|id| tree.get(id)) {
+        size = node.resolved.text_size;
+        if size.is_some() || matches!(node.kind, mikui_runtime::NodeKind::Table(_)) {
+            break;
+        }
+        at = node.parent;
+    }
+    let text = tree
+        .get(cell)
+        .and_then(|node| node.children.first().copied());
+    if let Some(text) = text.and_then(|id| tree.get_mut(id)) {
+        text.resolved.text_size = size.or(Some(mikui_runtime::style::TextSize::Sm));
+    }
 }
 
 /// One row of a [`Table`] — holds [`TableCell`]s side by side. Not itself a
@@ -235,6 +259,8 @@ pub struct TableCell {
     kind: TableCellKind,
     class: String,
     children: Vec<Box<dyn Component>>,
+    /// The first child is the text of a convenience constructor.
+    plain_text: bool,
 }
 
 impl TableCell {
@@ -244,6 +270,7 @@ impl TableCell {
             kind: TableCellKind::Data,
             class: String::new(),
             children: Vec::new(),
+            plain_text: false,
         }
     }
 
@@ -254,6 +281,7 @@ impl TableCell {
             kind: TableCellKind::ColumnHeader,
             class: String::new(),
             children: Vec::new(),
+            plain_text: false,
         }
     }
 
@@ -265,24 +293,30 @@ impl TableCell {
             kind: TableCellKind::RowHeader,
             class: String::new(),
             children: Vec::new(),
+            plain_text: false,
         }
     }
 
     /// Convenience: a plain body cell wrapping a single [`Text`] child.
     pub fn text(content: impl Into<String>) -> Self {
-        Self::new().child(Text::new(content).class("text-sm"))
+        Self::new().plain_text(content)
     }
 
     /// Convenience: a plain column-header cell wrapping a single [`Text`]
     /// child.
     pub fn header_text(content: impl Into<String>) -> Self {
-        Self::header().child(Text::new(content).class("text-sm"))
+        Self::header().plain_text(content)
     }
 
     /// Convenience: a plain row-header cell wrapping a single [`Text`]
     /// child.
     pub fn row_header_text(content: impl Into<String>) -> Self {
-        Self::row_header().child(Text::new(content).class("text-sm"))
+        Self::row_header().plain_text(content)
+    }
+
+    fn plain_text(mut self, content: impl Into<String>) -> Self {
+        self.plain_text = true;
+        self.child(Text::new(content))
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -328,6 +362,36 @@ mod tests {
     use super::*;
     use crate::components::Mikui;
     use mikui_runtime::NodeKind;
+
+    #[test]
+    fn plain_cell_text_follows_the_nearest_size_and_adds_no_class() {
+        use mikui_runtime::style::TextSize;
+        for (table, row, cell, expected) in [
+            ("", "", "", TextSize::Sm),
+            ("text-xs", "", "", TextSize::Xs),
+            ("text-xs", "text-lg", "", TextSize::Lg),
+            ("text-xs", "text-lg", "text-xl", TextSize::Xl),
+        ] {
+            for text in [
+                TableCell::text("a"),
+                TableCell::header_text("a"),
+                TableCell::row_header_text("a"),
+            ] {
+                let app = Mikui::new().child(
+                    Table::new()
+                        .class(table)
+                        .row(TableRow::new().class(row).cell(text.class(cell))),
+                );
+                let node = app
+                    .tree()
+                    .nodes()
+                    .find(|node| matches!(node.kind, NodeKind::Text(_)))
+                    .unwrap();
+                assert_eq!(node.resolved.text_size, Some(expected));
+                assert_eq!(node.class.raw(), "");
+            }
+        }
+    }
 
     fn sample_table() -> Table {
         Table::new()

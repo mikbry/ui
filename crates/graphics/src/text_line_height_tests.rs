@@ -146,6 +146,12 @@ fn a_paragraph_wins_over_the_leading_class() {
     };
     let text = Text::new("a").class("text-sm leading-snug");
     assert_eq!(painted_line(text, Some(relaxed)), 22.75);
+    let tight = Paragraph {
+        line_height_em: 0.05,
+        balance: false,
+    };
+    let text = Text::new("a").class("text-sm");
+    assert_eq!(painted_line(text, Some(tight)), 1.0);
 }
 
 /// Distinct baselines of the glyph runs inside the painted text.

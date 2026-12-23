@@ -9,7 +9,7 @@ import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs'
 // (and the height, if the pane reports the same box) of every box of that slot,
 // so one extra pixel per line shows up in everything below it.
 const components = {
-  accordion: { matched: 8, boxes: 'accordion-trigger' },
+  accordion: { matched: 8, boxes: 'accordion-trigger', heights: true },
   alert: { matched: 14, boxes: 'alert', heights: true },
   item: { matched: 30 },
   card: { matched: 15 },
@@ -26,7 +26,12 @@ const chosen = process.argv.slice(2);
 for (const id of chosen) assert.ok(components[id], 'unknown component ' + id);
 
 const boxesOf = slot => [...document.querySelectorAll(`[data-slot="${slot}"]`)]
-  .map(el => el.getBoundingClientRect()).map(({ x, y, height }) => ({ x, y, height }));
+  .map(el => {
+    const { x, y, height } = el.getBoundingClientRect();
+    // The canvas counts the divider under a closed item in its trigger.
+    const item = el.getAttribute('aria-expanded') === 'false' && el.closest('[data-slot="accordion-item"]');
+    return { x, y, height, withDivider: item ? item.getBoundingClientRect().height : height };
+  });
 const collect = rows => {
   const out = {};
   for (const id of rows) {
@@ -112,8 +117,9 @@ try {
         if (wrapsApart(pane, row)) return;
         const where = `${component}/${row} ${pane} ${boxes} ${index + 1}`;
         if (Math.abs(want.y - got.y) > 0.6) failures.push(`${where}: starts at ${want.y}px in the reference, ${got.y}px here`);
-        if (heights && Math.abs(want.height - got.height) > 0.6)
-          failures.push(`${where}: ${want.height}px tall in the reference, ${got.height}px here`);
+        const tall = pane === 'gpu' ? want.withDivider : want.height;
+        if (heights && Math.abs(tall - got.height) > 0.6)
+          failures.push(`${where}: ${tall}px tall in the reference, ${got.height}px here`);
       });
       if (pairs < matched) failures.push(`${component} ${pane}: only ${pairs} texts matched, expected at least ${matched}`);
       console.log(`${component} ${pane}: ${pairs} texts matched, ${failures.length - before} failure(s)`);

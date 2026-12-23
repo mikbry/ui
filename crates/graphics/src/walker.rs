@@ -8173,7 +8173,8 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
 
 /// The line height of a text, shared by measurement and paint: the element's
 /// paragraph rhythm, else its `leading-*` class, else the font size's pair.
-/// Rounded to 1/64 px so that whole lines add up exactly.
+/// Rounded to 1/64 px so that whole lines add up exactly, and at least the
+/// 1 px that paint advances by.
 pub(crate) fn resolved_line_height_px(
     font_size: f32,
     style: &ResolvedStyle,
@@ -8186,7 +8187,7 @@ pub(crate) fn resolved_line_height_px(
         || paired_line_height_px(font_size),
         |factor| font_size * factor,
     );
-    (line * 64.0).round() / 64.0
+    ((line * 64.0).round() / 64.0).max(1.0)
 }
 
 // allow: forward-compat scaffold — the runtime→theme `TextVariant` mapping is

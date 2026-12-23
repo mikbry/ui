@@ -42,9 +42,10 @@ pub(super) fn layout(
                 ComputedNode::leaf(Size::new(label.size.width + 16.0, 24.0))
             }
             NodeKind::Text(text) => {
-                let basis = natural_width(tree, measure, viewport, id);
                 let line = measure_node_text(tree, id, measure, text, &child.resolved, None);
-                let height = line.size.height + leaf_padding_px(&child.resolved).1 * 2.0;
+                let (pad_x, pad_y) = leaf_padding_px(&child.resolved);
+                let basis = line.size.width + pad_x * 2.0;
+                let height = line.size.height + pad_y * 2.0;
                 ComputedNode::text_leaf(Size::new(basis, height), basis)
             }
             // Preserve a passive leaf's measured box. Only the flexible
