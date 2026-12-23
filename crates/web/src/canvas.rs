@@ -220,6 +220,18 @@ struct ReadableCanvas {
     present: OpaqueSrgbPresent,
 }
 
+/// What the frame's target is cleared with. The canvas is opaque and ignores
+/// alpha, but a scrim reads the target back as premultiplied values: a target
+/// that is sampled is cleared opaque, or a translucent theme surface would
+/// turn dark under a modal.
+fn clear_color(surface: mikui_graphics::Color, mode: CanvasRenderMode, sampled: bool) -> [f32; 4] {
+    let [r, g, b, a] = match mode {
+        CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
+        CanvasRenderMode::ReadableSrgb => surface.to_linear_rgba(),
+    };
+    [r, g, b, if sampled { 1.0 } else { a }]
+}
+
 fn supports_readable_srgb(
     config: &wgpu::SurfaceConfiguration,
     features: wgpu::TextureFormatFeatures,
@@ -1507,10 +1519,7 @@ impl CanvasApp {
             (None, None) => (&mut self.renderer, &view),
         };
         let surface = self.theme.tokens.surface;
-        let [r, g, b, a] = match mode {
-            CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
-            CanvasRenderMode::ReadableSrgb => surface.to_linear_rgba(),
-        };
+        let [r, g, b, a] = clear_color(surface, mode, sampleable);
 
         // EmbeddedRenderer loads its target. Initialize it before drawing.
         {
@@ -8540,6 +8549,18 @@ mod tests {
     // function with no real `web_sys`/DOM/GPU call, so `wasm-pack test
     // --node crates/web --features webgpu` is what actually runs them
     // (confirmed empirically, #391 review).
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_target_a_scrim_samples_is_cleared_opaque_under_a_translucent_surface() {
+        let surface = mikui_graphics::Color::rgba(1.0, 0.5, 0.25, 0.5);
+        for mode in [CanvasRenderMode::Direct, CanvasRenderMode::ReadableSrgb] {
+            let sampled = clear_color(surface, mode, true);
+            let unsampled = clear_color(surface, mode, false);
+            assert_eq!(sampled[3], 1.0, "{mode:?}");
+            assert_eq!(unsampled[3], 0.5, "{mode:?}");
+            assert_eq!(sampled[..3], unsampled[..3], "{mode:?}");
+        }
+    }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn readable_srgb_requires_an_opaque_sdr_surface_and_readable_blendable_storage() {
