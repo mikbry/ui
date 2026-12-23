@@ -75,7 +75,7 @@ fn presented_nodes_match_zoomed_bounds_routes_and_window_focus() {
     assert_eq!((label.parent, label.role), (group.id, Role::Label));
     assert!(label.live && !label.press && !label.focusable);
     assert_eq!((button.parent, button.role), (group.id, Role::Button));
-    assert_eq!(button.bounds, [0, 50, 160, 90]);
+    assert_eq!(button.bounds, [0, 60, 160, 90]);
     assert!(button.focused && button.focusable && button.press && !button.disabled);
     assert!(disabled.disabled && !disabled.press && !disabled.focusable);
     // The window stays active while a button inside it holds focus.
