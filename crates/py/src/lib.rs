@@ -644,6 +644,26 @@ impl App {
         self.tree.borrow().focused_text_field().map(PyNodeId::from)
     }
 
+    /// Turn the `TextField` `id` into a password field holding `value`.
+    /// The Python API takes no field kind.
+    pub fn set_password_for_test(
+        &self,
+        id: PyNodeId,
+        value: &str,
+        caret: usize,
+        anchor: Option<usize>,
+    ) {
+        let mut tree = self.tree.borrow_mut();
+        let id = id.into();
+        let Some(mikui_runtime::NodeKind::TextField(field)) =
+            tree.get_mut(id).map(|node| &mut node.kind)
+        else {
+            panic!("not a text field");
+        };
+        field.kind = mikui_runtime::TextFieldKind::Password;
+        tree.set_text_field_value(id, value, caret, anchor);
+    }
+
     /// Look up `id` in `callbacks` and invoke the stored Python callable.
     /// Shared by [`Self::fire_action`] (explicit, host-driven firing) and
     /// the remote console hook [`Self::install_remote_console_hook`]
