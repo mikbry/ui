@@ -1402,6 +1402,95 @@ jobs:
       - name: Retained Checkbox screenshot geometry and negative controls
         run: node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained
 
+  shadcn-parity-compare:
+    # #1303: every viewer example against the reference, on the DOM and WebGPU
+    # panes. The comparison reports and never gates; only the two steps that
+    # test the tool itself do.
+    name: shadcn-parity-compare
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    # About 45 minutes of comparison on the software adapter.
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-shadcn-parity-compare-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-shadcn-parity-compare-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            examples/web-showcase/package-lock.json
+            examples/shadcn-parity/reference/package-lock.json
+            examples/shadcn-parity/viewer-reference/package-lock.json
+      - name: Install Mesa/Lavapipe Vulkan ICD (WebGPU adapter)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+          if [ -z "$icd" ]; then
+            echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      - name: Resolve and verify the headless Chrome binary
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
+            exit 1
+          fi
+          "$bin" --version
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
+        run: examples/shadcn-parity/build.sh
+      - name: Test the viewer comparison tool
+        env:
+          # WebGPU on Lavapipe, and a pointing device so hover styles apply.
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: |
+          node --test examples/shadcn-parity/viewer-diff.test.mjs
+          node examples/shadcn-parity/verify-viewer-comparison.mjs
+      - name: Compare every viewer example with the reference (report only)
+        continue-on-error: true
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: node examples/shadcn-parity/compare-viewer.mjs --budget-minutes 60
+      - name: Add the table to the job summary
+        if: always()
+        run: |
+          table=examples/shadcn-parity/dist/viewer-comparison/table.md
+          if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload the table and the images of the differing rows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-comparison
+          path: examples/shadcn-parity/dist/viewer-comparison
+          if-no-files-found: warn
+          retention-days: 14
+
   test-doc:
     name: test-doc
     runs-on: ubuntu-latest

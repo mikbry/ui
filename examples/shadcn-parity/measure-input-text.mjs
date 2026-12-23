@@ -46,6 +46,8 @@ const INPUT_TEXT = 'disabled@example.com';
 const MIME = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
   '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json',
+  // #1303: an SVG served as octet-stream does not load as an image.
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
 };
 
 for (const required of ['pkg-canvas/shadcn_parity.js', 'dist/shadcn.css']) {
