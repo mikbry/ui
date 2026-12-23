@@ -129,6 +129,8 @@ pub fn empty_state() -> crate::empty::EmptyRecipe {
     recipe.title = "text-lg font-medium tracking-tight text-center text-foreground";
     recipe
 }
+/// Both toggles are `hover:bg-muted`.
+pub const ROLE_HOVER: HoverFill = HoverFill(Paint::Muted);
 pub fn role_surface(selected: bool) -> Surface {
     Surface {
         fill: if selected {
@@ -189,7 +191,7 @@ pub struct Entry {
 }
 
 use crate::element::PaintMotion;
-use crate::element::{Foreground, HoverForeground};
+use crate::element::{Foreground, HoverFill, HoverForeground};
 use crate::recipe::{Color, Token};
 const EASE_OUT: Curve = Curve::Cubic([0., 0., 0.58, 1.]);
 const SLIDE: Curve = Curve::Cubic([0.16, 1., 0.3, 1.]);

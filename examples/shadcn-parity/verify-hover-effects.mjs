@@ -18,7 +18,14 @@
 // narrow a run; `HOVER_VERBOSE=1` prints every difference with its values.
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+
+// Headless Linux can report no pointing device, and then no hover style
+// applies. Set before measure-input-text.mjs, which reads the variable, loads.
+process.env.CHROME_EXTRA_ARGS ??= '';
+if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
+  process.env.CHROME_EXTRA_ARGS += ' --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+}
+const {closeServer, evaluate, port, withPage} = await import('./measure-input-text.mjs');
 
 const components = ['accordion', 'attachment', 'bubble', 'code-block', 'combobox', 'empty', 'field',
   'input-group', 'message-scroller', 'progress'];
@@ -127,14 +134,9 @@ const listed = new Map([
   ].map(key => [key, ["the reference's thumb is white in dark; this one takes the page colour at rest",
     ['over bg', 'rest bg']]]),
   ...[
-    'message-scroller/anchoring/Anchor assistant messages/canvas/light',
-    'message-scroller/anchoring/Anchor assistant messages/dom/light',
-  ].map(key => [key, ["the toggle group's items have no hover fill here, and in dark the card under them is the page colour on the canvas",
-    ['over bg']]]),
-  ...[
     'message-scroller/anchoring/Anchor assistant messages/canvas/dark',
     'message-scroller/anchoring/Anchor assistant messages/dom/dark',
-  ].map(key => [key, ["the toggle group's items have no hover fill here, and in dark the card under them is the page colour on the canvas",
+  ].map(key => [key, ["in dark the card under these toggles is the page colour",
     ['over bg', 'rest bg']]]),
   ...[
     'message-scroller/demo/Add files/canvas/dark', 'message-scroller/demo/Add files/dom/dark',
@@ -145,7 +147,7 @@ const listed = new Map([
     'message-scroller/previous-context/Reset context example/canvas/dark',
     'message-scroller/previous-context/Reset context example/dom/dark',
     'message-scroller/streaming/Add files/canvas/dark', 'message-scroller/streaming/Add files/dom/dark',
-  ].map(key => [key, ["not traced: the reference's fill and card differ from this button's",
+  ].map(key => [key, ["this page's reference uses its second button style: in dark an outline button is transparent, then 30% `input`, on a lighter card; Mik/ui's has the general 30%, then 50%, at rest and on hover",
     ['over bg']]]),
   ...[
     'message-scroller/demo/Send/canvas/dark', 'message-scroller/previous-context/Send/canvas/dark',
@@ -183,7 +185,7 @@ const listed = new Map([
     ['over bg', 'over color', 'rest bg', 'rest color']]]),
 ]);
 
-async function until(read, label, timeout = 15000) {
+async function until(read, label, timeout = 60000) {
   const deadline = Date.now() + timeout;
   do {
     const value = await read();
@@ -655,6 +657,7 @@ try {
           }
           return {found, disabled: await read('window.hover.disabled()')};
         });
+      assert.ok(reference.found.length, `${component} ${theme}: no control of the reference reacts to the pointer`);
       const lap = pane => process.env.HOVER_VERBOSE
         && console.log(`  ${component} ${theme} ${pane} at ${((Date.now() - started) / 1000).toFixed(0)} s`);
       lap(`reference (${reference.found.length} react)`);

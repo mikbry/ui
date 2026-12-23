@@ -143,6 +143,7 @@ impl Mount<'_> {
                         ..Default::default()
                     },
                 );
+                tree.set_presentation(toggle, recipe::ROLE_HOVER);
                 tree.push_text(toggle, label, TextVariant::Body, recipe::ROLE_LABEL)?;
                 toggles.push((toggle, role));
             }
@@ -357,6 +358,9 @@ mod tests {
                 .height
                 .unwrap()
         };
+        for (toggle, _) in &parts.toggles {
+            assert_eq!(tree.presentation(*toggle), Some(&recipe::ROLE_HOVER));
+        }
         assert_eq!(measure(tree, 0., 300., 0.), None);
         assert!(click(tree, parts.send));
         assert_eq!(measure(tree, 0., 312., 0.), Some(188.));
