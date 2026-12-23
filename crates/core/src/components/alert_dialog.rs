@@ -308,6 +308,7 @@ impl LowerToTree for AlertDialog {
         let content_style = StyleClass::from_str(content_class.to_owned());
         let _ = content_style.parse()?;
         let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+        tree.set_presentation(content_id, mikui_style::element::Scrim::MODAL);
         if use_panel {
             tree.set_presentation(content_id, mikui_runtime::view_geometry::OutOfFlow);
             if matches!(size, Some(AlertDialogSize::Sm)) {

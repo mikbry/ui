@@ -209,6 +209,27 @@ pub struct Icon {
     pub tint: Color,
 }
 
+/// What a modal overlay does to everything painted before it: blur it with a
+/// Gaussian, then composite a translucent colour over it, both on
+/// sRGB-encoded values as CSS does. Emitted outside any offscreen layer.
+///
+/// Where the renderer can sample its live target, it does that. Where it
+/// cannot (`EmbeddedRenderer::render_into` and the other embedded entry points,
+/// and the headless capture), it paints `rect` with `fallback` in scene order:
+/// the same dim on a flat page, and no blur.
+///
+/// The blur honours rectangular clips, not rounded ones.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scrim {
+    pub rect: Rect,
+    /// The CSS colour and alpha.
+    pub color: Color,
+    /// The Gaussian's standard deviation (the CSS `blur()` length), logical px.
+    pub sigma: f32,
+    /// `color` with its alpha already solved for the target's blend space.
+    pub fallback: Color,
+}
+
 /// Which format [`ImageSource::Encoded`]'s bytes are in — a wgpu-local
 /// mirror of `mikui_runtime::ImageFormat`, the same "renderer keeps its own
 /// copy of the tag, `walker.rs` maps between them" shape
@@ -274,6 +295,8 @@ pub enum Primitive {
     /// vector-pipeline dependency, just a dedicated GPU pipeline, the same
     /// unconditional shape [`Primitive::Backdrop`] already has.
     Image(PlacedImage),
+    /// Dim and blur what is already painted. See [`Scrim`].
+    Scrim(Scrim),
     /// A real backdrop-blur sample (#187). Not feature-gated (unlike
     /// `SlugGlyph`/`VectorPath` below) — glass chrome has no vector-pipeline
     /// dependency, just a dedicated GPU pass. See [`Backdrop`].
