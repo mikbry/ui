@@ -56,8 +56,7 @@ still move while it is implemented.
 | the application | `app.state(value)` | the application ends |
 | a component | `cx.state(\|\| value)` | the component leaves the screen; for a window's main view, when the window closes |
 
-So a window's own state is a state of its main view. Resources and tasks follow
-the same rule.
+Resources and tasks follow the same rule.
 
 - **`State<T>` is a small handle that is `Copy`,** so a handler captures it
   without a clone. It names its application, its slot and a generation. It
@@ -80,9 +79,12 @@ the same rule.
   plain values, so an error ends the component, task or handler it happens in
   (see "Panics"). `try_get`, `try_read`, `try_set` and `try_update` return it,
   for a handle that may outlive its owner.
-- **Reading a state again inside its own `read` is allowed,** and so is any use of
-  another state inside `read` or `update`, outside a view run. The table of
-  errors below names what is not.
+- **Inside `read` and `update`,** another state may be used, outside a view run,
+  and a state may be read again inside its own `read`.
+- **A typed state lives inside one build of the program.** What is carried to
+  another build, by saving or by a restart during development, has a name and is
+  written as bytes. Rust cannot tell reliably that a type has changed between two
+  builds.
 - **A state never leaves the interface thread.** `State<T>` is not `Send`, so
   moving it to a thread does not compile, and `T` needs neither `Send` nor
   `Sync`.
@@ -124,8 +126,7 @@ fn counter(cx: Cx) -> impl Component { … }
 
 What survives a new run: the state of the component, its resources and tasks,
 the identity of its nodes, and with it focus, scroll position, selection and
-text being typed. One exception is under "Not decided": a row that moves in a
-browser without `Element.moveBefore`.
+text being typed. "Not decided" names one exception, for older browsers.
 
 **When work starts.** A run has four steps: build, compare, apply, start work.
 What a run declares, that is states, resources, handlers and components, counts
@@ -135,6 +136,10 @@ nothing and changes no handler. After applying:
 1. owners that left the screen are closed;
 2. their work is cancelled;
 3. new work starts.
+
+mikui keeps application code only where it has an owner: views, handlers, tasks,
+resources and waiting changes. Each applied run replaces every handler of the
+components it ran, so none from an earlier run is left.
 
 `cx.spawn` during a run is an error that points to `cx.resource` (proposed),
 because the run may be thrown away, and a later one would start the work again.
@@ -150,7 +155,9 @@ rows.map(|project| cx.component(project.id, move |cx| project_row(cx, project)))
 - **The place follows the key.** States, focus and tasks move with the row when
   the list is sorted, and are freed when the row goes. Without this, a row shows
   the state of the row that was at its position before.
-- **Two equal keys under one parent are an error.**
+- **A key is an integer, a string or a tuple of them,** so it can be written down
+  and means the same in the next start of the program. Two equal keys under one
+  parent are an error.
 - **Without a key,** a component is matched by its parent, its kind and its
   position.
 - **Inside one component,** states are matched by the order of the calls to
@@ -209,16 +216,16 @@ it when it opens.
 
 - **The handle is there at once, and the load starts once,** after the run is
   applied. Later runs and moves by key do not start it again. The run that
-  declares the resource, or gives it a new key, already reads it as loading,
-  without a value or an error; for everyone else it changes when that run is
-  applied.
+  declares it, or gives it a new key, already reads it as loading, without a
+  value or an error. Others see that once the run is applied.
 - **The view reads** `loading()`, `value()` and `error()`. The last two copy what
   they return, as `get` does; `read(|value| …)` borrows (proposed). `reload()`
   starts a new request, and `cancel()` stops the running one.
 - **A reload with the same key keeps the last value visible,** also when it
   fails.
 - **A new key removes the old value and the old error at once.** A late result of
-  an earlier request never shows, also when the key goes from A to B and back to A.
+  an earlier request never shows, also when the key goes from A to B and back
+  to A.
 - **It ends with its owner.** A resource of the application goes on when one
   window closes.
 - **It is for reading,** because its work may be cancelled or repeated. A write
@@ -236,9 +243,8 @@ may hold `State` handles and need not be `Send`.
   result is not delivered. A poll that is running is not interrupted: a task that
   cancels or replaces itself goes on until it next yields, which an `await` on
   something already finished does not do. What it wrote stays.
-- **A task may have a name,** as in `cx.spawn_named("search", future)`. A new task
-  under the same name in the same owner replaces the running one, so a newer
-  request cancels the older.
+- **A task may have a name,** as in `cx.spawn_named("save", future)`. A new task
+  under the same name in the same owner replaces the running one.
 
 **Work on other threads.** `spawn_blocking(|stop| …)` runs a closure on a worker
 thread and is awaited. The closure and its result must be `Send`. A thread
@@ -300,15 +306,16 @@ reference (`Arc<Model>`).
 - mikui never copies, compares, prints or serialises a value.
 - The last reference can be dropped on a worker thread, because freeing
   gigabytes on the interface thread can freeze a window.
-- Loading runs on a worker, inside a resource or a task, with progress through `remote.set` and a stop.
+- Loading runs on a worker, inside a resource or a task, with progress through
+  `remote.set` and a stop.
 - A fast stream, such as generated text, is appended with `remote.update` and
   shown at most once per frame.
 
 ### Other languages
 
 Owners, change marks, keys, component places, resources and tasks live in an
-engine that knows no Rust type. `State<T>` is a thin layer on it, and so is each binding.
-The host's object stays the host's: it is kept by reference and never
+engine that knows no Rust type. `State<T>` is a thin layer on it, and so is each
+binding. The host's object stays the host's: it is kept by reference and never
 converted.
 
 | | C | C++ | Python |
@@ -360,13 +367,11 @@ Accordion, DropdownMenu and Table:
 
 1. A run after which nothing differs leaves the tree's revision unchanged.
 2. A component's own state, focus, selection, typed text and a running
-   composition survive a run. Only the move of a row in a browser without
-   `moveBefore` may lose focus and selection, as point 3 says.
+   composition survive a run, with the one exception of point 3.
 3. Rows that move keep their state, and a removed row frees its own. In a browser
-   without `moveBefore`, states follow their key and no composition is
-   interrupted: a move that would do so waits until the composition ends. Loss
-   of focus and selection there is measured and reported, and does not fail the
-   trial.
+   without `moveBefore`, a move that would interrupt a composition waits until
+   it ends. Focus and selection may be lost there; that is measured and
+   reported, and does not fail the trial.
 4. The handler that fires is always the one of the last run, with the right
    value.
 5. An ignored report changes nothing on screen.
@@ -385,8 +390,8 @@ The trial also compares the peak memory of the two candidates.
   description.
 - If most components need one, descriptions become the general way.
 - If neither passes, properties bound to a state replace the second run: a
-  property takes a closure that runs again alone. The handles, owners, resources and
-  tasks of this ADR stay as they are; the section on views is then revised.
+  property takes a closure that runs again alone. The handles, owners, resources
+  and tasks of this ADR stay; the section on views is then revised.
 
 ### Four programs
 
@@ -553,9 +558,8 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
   a key for each record, and a builder that receives `cx` and the record and
   returns a `TableRow`.
 - **Moving rows on the Web.** `Element.moveBefore` is preferred. Without it, a
-  fallback removes and inserts the row. It never interrupts a composition, and it
-  reports focus and selection it could not restore. The trial shows how much is
-  lost.
+  fallback removes and inserts the row, never during a composition, and reports
+  focus and selection it could not restore. The trial shows how much is lost.
 - **The limits of waiting changes** and of work per turn. Measurements settle
   them. One value per sender can wait outside the limits, so an application that
   makes a sender for each value has to bound their number itself.
@@ -564,10 +568,10 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
   height and use the index as key
   ([windowed collections](../windowed-collections.md)). This needs its own
   design.
-- **Not in the first version:** `window.state`, which can be added without breaking
-  anything; waiting for a
-  resource with `ready().await` and `reload_and_wait().await`, and a cache across
-  its keys; finding a shared state from far away, such as `cx.get::<Theme>()`;
+- **Not in the first version:** `window.state`, which can be added without
+  breaking anything; waiting for a resource with `ready().await` and
+  `reload_and_wait().await`, and a cache across its keys; finding a shared state
+  from far away, such as `cx.get::<Theme>()`;
   skipping unchanged parts of a view; undo and saving; several windows on real
   platforms; bindings.
 
@@ -586,9 +590,8 @@ No sentence of ADR 0022 is withdrawn. Three are completed:
   long; it also shows what the function depends on.
 - Each run builds the view again. The cost grows with the size of the view, so
   long lists use windowed rows.
-- Order of work: values in actions, then state, resources and tasks, which do not depend on
-  the comparison, then the trial, then views. Only the last step and the
-  components' two calls wait for the trial.
+- Order of work: values in actions, then state, resources and tasks, then the
+  trial, then views. Only views and the components' two calls wait for the trial.
 
 ## Alternatives considered
 
