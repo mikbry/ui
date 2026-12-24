@@ -230,6 +230,16 @@ impl Menubars {
     }
 }
 
+#[cfg(test)]
+impl Menubars {
+    pub(super) fn measure_popup(&self) -> Vec<(String, crate::Rect)> {
+        self.popup
+            .as_ref()
+            .map(paint::Popup::measure)
+            .unwrap_or_default()
+    }
+}
+
 impl WgpuApp {
     // A type-specific renderer takes responsibility for its own interaction.
     pub(super) fn owns_menubars(&self) -> bool {

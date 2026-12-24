@@ -164,6 +164,11 @@ mod hit_transform_tests;
 #[path = "app/interaction_store_tests.rs"]
 mod interaction_store_tests;
 
+// #1339: what assistive technology is given while an overlay is open.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app/overlay_accessibility_tests.rs"]
+mod overlay_accessibility_tests;
+
 // #1206: select-all follows the logical key and the host's chord.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod select_all_tests;

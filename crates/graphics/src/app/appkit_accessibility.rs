@@ -570,6 +570,15 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
     })
 }
 
+/// The nodes, values and focus `plan` would publish for this walk, for measurement.
+#[cfg(test)]
+pub(super) fn measure_nodes(
+    app: &WgpuApp,
+    walk: WalkSnapshot,
+) -> Option<(Vec<AccessibilityNode>, ControlValues, Option<u64>)> {
+    plan(app, None, walk).map(|plan| (plan.nodes, plan.values, plan.focus))
+}
+
 fn same_tree(before: Option<&Weak<()>>, after: Option<&Weak<()>>) -> bool {
     match (before, after) {
         (Some(before), Some(after)) => before.ptr_eq(after),

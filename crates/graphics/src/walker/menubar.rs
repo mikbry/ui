@@ -173,6 +173,24 @@ pub(crate) struct Popup {
     scroll: ScrollState,
 }
 
+#[cfg(test)]
+impl Popup {
+    pub(crate) fn measure(&self) -> Vec<(String, Rect)> {
+        [
+            ("popup".to_owned(), self.rect),
+            ("popup rows".to_owned(), self.rows),
+        ]
+        .into_iter()
+        .chain((0..self.count).map(|row| {
+            let mut rect = self.rows;
+            rect.origin.y += row as f32 * self.row_height;
+            rect.size.height = self.row_height;
+            (format!("popup row {row}"), rect)
+        }))
+        .collect()
+    }
+}
+
 impl Popup {
     pub fn wheel(&mut self, delta: WheelDelta) -> std::ops::Range<usize> {
         self.scroll.apply_wheel(delta, self.row_height);

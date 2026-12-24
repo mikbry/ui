@@ -18,6 +18,16 @@ pub(super) struct Popup {
     armed: Option<NodeId>,
 }
 
+#[cfg(test)]
+impl Popup {
+    pub(super) fn measure(&self) -> Vec<(String, Rect)> {
+        self.panel
+            .as_ref()
+            .map(panel::Popup::measure)
+            .unwrap_or_default()
+    }
+}
+
 pub(super) fn paint(
     popup: &mut Option<Popup>,
     tree: &mut AppTree,

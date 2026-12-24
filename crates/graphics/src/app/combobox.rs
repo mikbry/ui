@@ -101,6 +101,13 @@ pub(super) struct Comboboxes {
     pub(super) press: Option<Press>,
 }
 
+#[cfg(test)]
+impl Comboboxes {
+    pub(super) fn measure_popup(&self) -> Vec<(String, crate::Rect)> {
+        self.popup.as_ref().map(|p| p.measure()).unwrap_or_default()
+    }
+}
+
 impl WgpuApp {
     pub(super) fn prepare_comboboxes(&mut self) {
         if !self.registry.as_ref().is_some_and(|r| r.combobox_geometry) {
