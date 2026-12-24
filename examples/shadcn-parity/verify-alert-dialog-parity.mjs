@@ -59,7 +59,7 @@ const useAmiri = `(async () => {
   return true;
 })()`;
 
-async function until(read, label, timeout = 15000) {
+async function until(read, label, timeout = 60000) {
   const deadline = Date.now() + timeout;
   let failure;
   do {
@@ -73,6 +73,13 @@ async function until(read, label, timeout = 15000) {
   } while (Date.now() < deadline);
   assert.fail(`timed out: ${label}${failure ? `: ${failure.message}` : ''}`);
 }
+
+// A software adapter draws slower than this script asks for frames: without a
+// wait for what is submitted, the frames pile up until a read times out.
+const DRAWN = `new Promise((done, fail) => {
+  const timer = setTimeout(() => fail(Error('the canvas was not drawn in 60 s')), 60000);
+  Promise.resolve(window.messagePaintDone()).then(() => { clearTimeout(timer); done(true); }, fail);
+})`;
 
 async function mouse(cdp, point) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
@@ -207,6 +214,7 @@ function collect(host, theme, cases) {
   const query = `component=alert-dialog&theme=${theme}&canvasRenderMode=readable`;
   return withPage(`http://127.0.0.1:${port}/${pages[host]}?${query}`, async cdp => {
     const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+    const drawn = () => host === 'gpu' ? read(DRAWN) : null;
     await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
     if (host === 'gpu') {
       await read(CANVAS_BACKDROP);
@@ -227,6 +235,7 @@ function collect(host, theme, cases) {
         // The page has taken the new width once two reads of the trigger agree.
         let previous;
         const point = await until(async () => {
+          await drawn();
           const next = await read(trigger(host, index));
           const same = next && JSON.stringify(next) === previous;
           previous = JSON.stringify(next);
@@ -237,6 +246,7 @@ function collect(host, theme, cases) {
         await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
         previous = undefined;
         const state = await until(async () => {
+          await drawn();
           const next = await read(host === 'gpu' ? GPU_STATE(index) : DOM_STATE);
           const same = next && JSON.stringify(next) === previous;
           previous = JSON.stringify(next);
@@ -247,6 +257,7 @@ function collect(host, theme, cases) {
           const points = Object.values(probes(state));
           let before;
           state.pixels = await until(async () => {
+            await drawn();
             const next = await pixels(cdp, host, read, state, points, scale);
             const same = JSON.stringify(next) === before;
             before = JSON.stringify(next);
@@ -257,6 +268,7 @@ function collect(host, theme, cases) {
         found[key] = state;
         await escape(cdp);
         await until(() => read(closed(host)), `${label} closed`);
+        await drawn();
       }
     }
     return found;
