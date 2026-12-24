@@ -39,6 +39,12 @@ struct Gesture {
 }
 
 impl RetainedToasts {
+    /// The stacks in paint order.
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub(super) fn stacks(&self) -> &[WgpuToastStack] {
+        &self.stacks
+    }
+
     pub(super) fn holding_mouse(&self) -> bool {
         self.press.is_some()
     }

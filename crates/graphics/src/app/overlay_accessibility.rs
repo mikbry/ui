@@ -3,12 +3,13 @@
 //! tree, so both sides agree on what exists.
 //!
 //! - Roles that components declare on their elements come from `mikui-a11y`.
-//! - Rows and tooltips that are painted without a node become parts, addressed
-//!   by their owner and a [`PartKind`].
+//! - Rows, tooltips, hover cards and toasts that are painted without a node
+//!   become parts, addressed by their owner and a [`PartKind`].
 //! - Bounds in a popup are the painted, clipped ones. A row scrolled out of a
 //!   popup is absent. A trigger or menu bar with nothing painted stays, with
 //!   empty bounds.
-//! - With a modal open, the tree holds only the modal.
+//! - With a modal open, the tree holds only the modal, and the toasts the
+//!   pointer reaches above it.
 //! - Focus order is `WgpuApp::focus_order`. A highlight that a popup keeps
 //!   itself is reported through the `active` relation, not as a focus stop.
 
@@ -16,15 +17,20 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use mikui_a11y::{AccessTarget, AccessTree, PartId};
-use mikui_core::components::{context_menu, menubar, overlay, select, tooltip};
+use mikui_core::components::{
+    combobox, context_menu, hover_card, menubar, overlay, select, tooltip,
+};
+use mikui_core::headless::toast::{ToastId, ToastTarget, ToastVariant};
 use mikui_core::headless::{MenubarFocus, MenubarSelection};
 use mikui_runtime::{
-    declared_access_semantics, view_geometry::ElementAttributes, AccessAction, AccessRole,
-    AccessSemantics, ActionId, AppTree, NodeId, NodeKind,
+    declared_access_semantics, explicit_accessible_name, view_geometry::ElementAttributes,
+    AccessAction, AccessRole, AccessSemantics, ActionId, AppTree, NodeId, NodeKind,
 };
 use serde_json::Value;
 
 use super::{WalkSnapshot, WgpuApp};
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+use crate::toast::WgpuToastAction;
 use crate::types::{Point, Rect, Size};
 use crate::walker::frames::FrameError;
 use crate::walker::{menubar as menubar_panel, trigger_visible, HitTestEntry};
@@ -41,7 +47,19 @@ pub(super) enum PartKind {
     ListHeading(usize),
     ListOption(usize),
     Tooltip,
+    /// The message of a list with no option.
+    ListEmpty,
+    /// A toast or one of its buttons, numbered from [`MARK_READ`]. Its
+    /// configuration is the toast.
+    Toast(usize),
+    HoverCard,
+    HoverText,
 }
+
+/// The buttons of a toast, after the toast itself at 0.
+const MARK_READ: usize = 1;
+const MINIMISE: usize = 2;
+const DISMISS: usize = 3;
 
 impl PartKind {
     // The upper half of a key identifies the owner's configuration, so a row
@@ -59,6 +77,10 @@ impl PartKind {
             Self::ListHeading(row) => (6, row),
             Self::ListOption(index) => (7, index),
             Self::Tooltip => (8, 0),
+            Self::ListEmpty => (9, 0),
+            Self::Toast(item) => (10, item),
+            Self::HoverCard => (11, 0),
+            Self::HoverText => (12, 0),
         };
         let low = (tag as u64) << 28 | (index as u64) & 0xfff_ffff;
         PartId {
@@ -79,6 +101,10 @@ impl PartKind {
             6 => Self::ListHeading(index),
             7 => Self::ListOption(index),
             8 => Self::Tooltip,
+            9 => Self::ListEmpty,
+            10 => Self::Toast(index),
+            11 => Self::HoverCard,
+            12 => Self::HoverText,
             _ => return None,
         })
     }
@@ -98,13 +124,15 @@ pub(super) fn part_action(tree: &AppTree, part: PartId) -> Option<ActionId> {
                 _ => return None,
             }
         }
-        PartKind::ListOption(index) => serde_json::from_value(
-            custom(tree, part.owner, "select")?
-                .get("option_actions")?
-                .get(index)?
-                .clone(),
-        )
-        .ok()?,
+        PartKind::ListOption(index) => {
+            let action = match combobox_of(tree, part.owner) {
+                Some((_, props)) => props.get("options")?.get(index)?.get("action")?,
+                None => custom(tree, part.owner, "select")?
+                    .get("option_actions")?
+                    .get(index)?,
+            };
+            serde_json::from_value(action.clone()).ok()?
+        }
         _ => return None,
     };
     tree.actions().get(action).map(|_| action)
@@ -122,6 +150,18 @@ pub(super) fn is_menu_item(role: AccessRole) -> bool {
 /// of the focused owner, the trigger of a focused popup, or the node itself.
 pub(super) fn reported_focus(access: &AccessTree, focused: Option<NodeId>) -> Option<AccessTarget> {
     let focused = AccessTarget::Node(focused?);
+    // A Combobox editor, the element with a value, keeps the report while it is
+    // on screen. Off screen, its popup takes it.
+    if access.value(focused).is_some() {
+        let size = access.node(focused)?.bounds.size;
+        if size.width > 0. && size.height > 0. {
+            return Some(focused);
+        }
+        return access
+            .active(focused)
+            .or_else(|| access.controls(focused))
+            .or(Some(focused));
+    }
     if let Some(active) = access.active(focused) {
         return Some(active);
     }
@@ -178,6 +218,9 @@ pub(super) fn tree_with(
     menubars(app, tree, walk, hits, &mut access);
     context_menus(app, tree, walk, hits, &mut access);
     selects(app, tree, walk, hits, &mut access);
+    comboboxes(app, tree, &mut access);
+    hover_cards(app, tree, walk, hits, &mut access);
+    toasts(app, tree, &mut access);
     tooltips(tree, walk, root, &mut access);
     painted_nodes(app, tree, walk, hits, &mut access);
 
@@ -216,6 +259,16 @@ fn custom<'a>(tree: &'a AppTree, id: NodeId, name: &str) -> Option<&'a Value> {
         NodeKind::Custom { type_name, props } if type_name == name => Some(props),
         _ => None,
     }
+}
+
+/// The Combobox that `editor` is the editor of, with its props.
+fn combobox_of(tree: &AppTree, editor: NodeId) -> Option<(NodeId, &Value)> {
+    let field = tree.get(editor)?;
+    if !matches!(field.kind, NodeKind::TextField(_)) {
+        return None;
+    }
+    let owner = field.parent?;
+    Some((owner, custom(tree, owner, combobox::TYPE_NAME)?))
 }
 
 fn layout_rect(rect: Rect) -> mikui_layout::Rect {
@@ -313,8 +366,9 @@ fn painted_nodes(
         .collect();
     for id in nodes {
         // Their builders know which part of the hit region is the trigger.
-        if custom(tree, id, "select").is_some()
-            || custom(tree, id, "context_menu_trigger").is_some()
+        if ["select", "context_menu_trigger", "hover_card_trigger"]
+            .iter()
+            .any(|name| custom(tree, id, name).is_some())
         {
             continue;
         }
@@ -632,6 +686,12 @@ fn menubars(
                 }
             }
         }
+        // No row can be highlighted and the bar is not on screen to take the
+        // report: the visible popup does.
+        if walk.focused_node == Some(source) && shown.is_none() && access.active(bar).is_none() {
+            access.amend(panel, |node| node.focusable = true);
+            access.set_active(bar, panel);
+        }
     }
 }
 
@@ -847,6 +907,294 @@ fn selects(
     }
 }
 
+/// Comboboxes: the editor is the one element that takes focus. Its list and
+/// the rows of it are painted by the host.
+fn comboboxes(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
+    let editors: Vec<_> = access
+        .targets()
+        .map(|(target, _)| target.owner())
+        .filter_map(|editor| Some((editor, combobox_of(tree, editor)?)))
+        .collect();
+    for (editor, (owner, props)) in editors {
+        let Some(state) = combobox::Snapshot::from_props(props) else {
+            continue;
+        };
+        let Some(NodeKind::TextField(field)) = tree.get(editor).map(|node| &node.kind) else {
+            continue;
+        };
+        // The wrapper says nothing of its own; its name goes to the editor.
+        let mut name = None;
+        access.amend(owner.into(), |node| {
+            name = node.name.take();
+            node.role = AccessRole::Generic;
+            node.description = None;
+            node.focusable = false;
+            node.actions.clear();
+        });
+        let name = name.unwrap_or_else(|| state.label.clone());
+        let control = AccessTarget::Node(editor);
+        let disabled = state.disabled || tree.inherits_disabled(editor);
+        access.amend(control, |node| {
+            node.role = AccessRole::ComboBox;
+            node.name = Some(name.clone()).filter(|name| !name.is_empty());
+            node.disabled = disabled;
+            node.focusable = !disabled;
+            node.actions.clear();
+        });
+        access.set_value(control, field.value.clone());
+        access.set_expanded(control, state.model.is_open());
+        let Some((_, rect, rows)) = app
+            .comboboxes
+            .painted_list()
+            .filter(|&(painted, ..)| painted == editor && state.model.is_open())
+        else {
+            continue;
+        };
+        let revision = configuration(&[&props["options"], &props["label"]]);
+        let id = PartKind::ListBox.id(editor, revision);
+        access.add_part(
+            id,
+            Some(control),
+            semantics(AccessRole::ListBox, Some(&name), false, false),
+            layout_rect(rect),
+        );
+        let list = AccessTarget::Part(id);
+        access.set_controls(control, list);
+        for &(option, row) in rows {
+            let row = layout_rect(row.intersect(rect));
+            let Some(index) = option else {
+                access.add_part(
+                    PartKind::ListEmpty.id(editor, revision),
+                    Some(list),
+                    semantics(
+                        AccessRole::StaticText,
+                        Some(&state.empty_message),
+                        false,
+                        false,
+                    ),
+                    row,
+                );
+                continue;
+            };
+            let Some(item) = state.model.items().get(index) else {
+                continue;
+            };
+            let id = PartKind::ListOption(index).id(editor, revision);
+            let unavailable = state.model.is_item_disabled(index);
+            access.add_part(
+                id,
+                Some(list),
+                semantics(
+                    AccessRole::ListBoxOption(state.is_value(index)),
+                    Some(item.label()),
+                    unavailable,
+                    true,
+                ),
+                row,
+            );
+            if state.model.selected_index() == Some(index) && !unavailable {
+                for element in [list, control] {
+                    access.set_active(element, id.into());
+                }
+            }
+        }
+        // With no row to highlight and no editor on screen, the list takes
+        // the focus report.
+        if app.interaction.focused_node == Some(editor) && access.active(control).is_none() {
+            access.amend(list, |node| node.focusable = true);
+        }
+    }
+}
+
+/// Hover Card triggers, and the preview the host paints for one of them.
+fn hover_cards(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    access: &mut AccessTree,
+) {
+    let triggers: Vec<_> = access
+        .targets()
+        .map(|(target, _)| target.owner())
+        .filter_map(|id| Some((id, custom(tree, id, "hover_card_trigger")?)))
+        .collect();
+    for (source, props) in triggers {
+        let trigger = AccessTarget::Node(source);
+        let label = props["label"].as_str().filter(|label| !label.is_empty());
+        let disabled = props["disabled"] == true || tree.inherits_disabled(source);
+        access.amend(trigger, |node| {
+            node.role = AccessRole::Button;
+            node.name = node.name.take().or_else(|| label.map(str::to_owned));
+            node.disabled = disabled;
+            node.focusable = !disabled;
+        });
+        let shown = hits
+            .of(source)
+            .next()
+            .and_then(|hit| painted(app, walk, hit, hit.rect));
+        access.set_bounds(trigger, shown.map_or_else(unpainted, layout_rect));
+        let card = walk
+            .frames
+            .hover_cards
+            .iter()
+            .find(|&&(painted, ..)| painted == source);
+        access.set_expanded(trigger, card.is_some());
+        let Some(&(_, rect, text)) = card else {
+            continue;
+        };
+        let Some(content) = hover_card::content_id_of(tree, source) else {
+            continue;
+        };
+        if hidden(tree, content) {
+            continue;
+        }
+        let Some(words) = hover_card::content(tree, source) else {
+            continue;
+        };
+        let revision = configuration(&[&Value::from(words)]);
+        let id = PartKind::HoverCard.id(source, revision);
+        let name = explicit_accessible_name(tree, content);
+        access.add_part(
+            id,
+            Some(trigger),
+            semantics(AccessRole::Group, name, false, false),
+            layout_rect(rect),
+        );
+        let group = AccessTarget::Part(id);
+        access.set_controls(trigger, group);
+        // A focused trigger that is off screen leaves the report to its card.
+        let off_screen = access
+            .node(trigger)
+            .is_some_and(|node| node.bounds.size.width <= 0. || node.bounds.size.height <= 0.);
+        if off_screen && app.interaction.focused_node == Some(source) {
+            access.amend(group, |node| node.focusable = true);
+            access.set_active(trigger, group);
+        }
+        let shown = text.intersect(rect);
+        let words_hidden = tree
+            .get(content)
+            .and_then(|view| view.children.first())
+            .is_none_or(|&text| hidden(tree, text));
+        if !words_hidden && shown.size.width > 0. && shown.size.height > 0. {
+            access.add_part(
+                PartKind::HoverText.id(source, revision),
+                Some(group),
+                semantics(AccessRole::StaticText, Some(words), false, false),
+                layout_rect(shown),
+            );
+        }
+    }
+}
+
+/// One toast as a part of its viewport. A toast keeps its key until it leaves.
+fn toast_key(toast: ToastId) -> u32 {
+    let mut hasher = DefaultHasher::new();
+    toast.hash(&mut hasher);
+    hasher.finish() as u32
+}
+
+/// The painted toasts, in paint order, each with its buttons. They are painted
+/// above a modal Drawer and the pointer reaches them there, so they are not
+/// scoped to it. With a Dialog, an Alert Dialog or the mobile Sidebar open none
+/// is painted.
+fn toasts(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
+    for stack in app.toasts.stacks() {
+        let mount = stack.mount;
+        let Some(declared) = tree
+            .get(mount)
+            .and_then(|node| declared_access_semantics(tree, node, Default::default()))
+        else {
+            continue;
+        };
+        if hidden(tree, mount) {
+            continue;
+        }
+        let role = match declared.role {
+            AccessRole::Alert => AccessRole::Alert,
+            _ => AccessRole::Status,
+        };
+        // The viewport node is not itself an update.
+        access.amend(mount.into(), |node| node.role = AccessRole::Generic);
+        let regions = &stack.layout().hit_regions;
+        for row in regions {
+            let ToastTarget::MarkRead(toast) = row.target else {
+                continue;
+            };
+            let active = stack.stack().active();
+            let Some(entry) = active.iter().find(|entry| entry.id == toast) else {
+                continue;
+            };
+            let key = toast_key(toast);
+            let id = PartKind::Toast(0).id(mount, key);
+            let severity = match entry.variant {
+                ToastVariant::Success => "Success",
+                ToastVariant::Warning => "Warning",
+                ToastVariant::Destructive => "Error",
+                _ => "Information",
+            };
+            let mut status = semantics(role, Some(&entry.message), false, false);
+            status.description = Some(severity.to_owned());
+            access.add_part(id, None, status, layout_rect(row.rect));
+            let parent = Some(AccessTarget::Part(id));
+            let mut button = |item, name, rect| {
+                access.add_part(
+                    PartKind::Toast(item).id(mount, key),
+                    parent,
+                    semantics(AccessRole::Button, Some(name), false, true),
+                    layout_rect(rect),
+                );
+                // A toast takes no focus.
+                let button = AccessTarget::Part(PartKind::Toast(item).id(mount, key));
+                access.amend(button, |node| node.focusable = false);
+            };
+            if !entry.read {
+                button(MARK_READ, "Mark read", row.rect);
+            }
+            let minimise = if entry.minimised {
+                "Restore"
+            } else {
+                "Minimise"
+            };
+            for region in regions {
+                if region.target == ToastTarget::ToggleMinimise(toast) {
+                    button(MINIMISE, minimise, region.rect);
+                } else if region.target == ToastTarget::Dismiss(toast) {
+                    button(DISMISS, "Dismiss", region.rect);
+                }
+            }
+        }
+    }
+}
+
+/// What a press on a toast button does, while the toast is still painted.
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub(super) fn toast_action(app: &WgpuApp, part: PartId) -> Option<WgpuToastAction> {
+    let Some(PartKind::Toast(item)) = PartKind::of(part) else {
+        return None;
+    };
+    let key = (part.key >> 32) as u32;
+    app.toasts
+        .stacks()
+        .iter()
+        .filter(|stack| stack.mount == part.owner)
+        .find_map(|stack| {
+            let toast = stack
+                .stack()
+                .active()
+                .iter()
+                .find(|toast| toast_key(toast.id) == key)?
+                .id;
+            let target = match item {
+                MARK_READ => ToastTarget::MarkRead(toast),
+                MINIMISE => ToastTarget::ToggleMinimise(toast),
+                DISMISS => ToastTarget::Dismiss(toast),
+                _ => return None,
+            };
+            Some(stack.action(target))
+        })
+}
+
 /// Whether the node is in a subtree left out of accessibility. A part has no
 /// node of its own for the tree's traversal to leave out.
 fn hidden(tree: &AppTree, node: NodeId) -> bool {
@@ -909,6 +1257,10 @@ mod tests {
             PartKind::MenubarItem(3, 40_000),
             PartKind::MenubarTrigger(3),
             PartKind::Tooltip,
+            PartKind::Toast(3),
+            PartKind::ListEmpty,
+            PartKind::HoverCard,
+            PartKind::HoverText,
         ] {
             assert_eq!(PartKind::of(kind.id(owner, u32::MAX)), Some(kind));
         }

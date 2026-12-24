@@ -3,8 +3,9 @@ use crate::platform::{KeyCode, PhysicalKey};
 use crate::WgpuRendererRegistry;
 use mikui_core::components::{
     Button, ContextMenu, DropdownMenu, MenuEntry, Menubar, MenubarMenu, MenubarPanel, Mikui,
-    ScrollArea, Select, SelectOption, Text, Tooltip,
+    ScrollArea, Select, SelectOption, Text, ToastViewport, Tooltip,
 };
+use mikui_core::headless::toast::ToastVariant;
 use mikui_native::appkit::accessibility_tree_is_publishable;
 use std::cell::Cell;
 use AccessibilityAction::{Focus, Press};
@@ -424,4 +425,203 @@ fn a_menubar_without_frames_still_holds_its_triggers() {
     let parent = file.parent.expect("a bar around the trigger");
     let bar = plan.nodes.iter().find(|n| n.id == parent).unwrap();
     assert_eq!(bar.name.as_deref(), Some("Commands"));
+}
+
+fn combobox_key(app: &App, previous: &Plan, code: KeyCode) -> Plan {
+    frame(app, Some(previous), || {
+        assert!(app
+            .borrow_mut()
+            .combobox_key(PhysicalKey::Code(code), false, false));
+    })
+}
+
+fn value_of(plan: &Plan, name: &str) -> AccessibilityValue {
+    plan.values[&named(plan, name).id].clone()
+}
+
+#[test]
+fn combobox_options_take_focus_and_choose_once() {
+    let (count, changed) = counter();
+    let app = app(mikui_core::components::Combobox::new("Fruit")
+        .item("Apple")
+        .item_disabled("Quince")
+        .item("Plum")
+        .on_select(move |_| changed()));
+    let closed = first(&app);
+    let editor = named(&closed, "Fruit").id;
+    assert_eq!(
+        named(&closed, "Fruit").role,
+        AccessibilityRole::Disclosure { expanded: false }
+    );
+    assert_eq!(
+        value_of(&closed, "Fruit"),
+        AccessibilityValue::ComboboxText(String::new())
+    );
+    let focused = run(&app, &closed, editor, Focus);
+    let open = combobox_key(&app, &focused, KeyCode::ArrowDown);
+    assert_eq!(named(&open, "Fruit").id, editor);
+    assert_eq!(
+        named(&open, "Fruit").role,
+        AccessibilityRole::Disclosure { expanded: true }
+    );
+    assert_eq!(open.focus, Some(editor), "the editor stays the focus stop");
+    assert!(open
+        .values
+        .values()
+        .any(|value| *value == AccessibilityValue::ListBox));
+    assert_eq!(
+        value_of(&open, "Plum"),
+        AccessibilityValue::ListOption { selected: false }
+    );
+    assert_eq!(named(&open, "Plum").help, None);
+    assert!(!named(&open, "Quince").enabled);
+    refused(&app, &open, named(&open, "Quince").id);
+    let plum = named(&open, "Plum").id;
+    let moved = run(&app, &open, plum, Focus);
+    assert_eq!(moved.focus, Some(editor));
+    assert_eq!(named(&moved, "Plum").id, plum, "ids hold across frames");
+    assert_eq!(count.get(), 0);
+    assert!(named(&moved, "Fruit")
+        .help
+        .as_deref()
+        .is_some_and(|help| help.contains("Plum")));
+    let after = run(&app, &moved, plum, Press);
+    assert_eq!(count.get(), 1);
+    assert_eq!(
+        value_of(&after, "Fruit"),
+        AccessibilityValue::ComboboxText("Plum".into())
+    );
+    assert!(find(&after, "Apple").is_none());
+    refused(&app, &after, plum);
+    assert!(moved
+        .published
+        .resolve_action(&app.borrow(), plum, Press)
+        .is_none());
+    assert_eq!(count.get(), 1);
+    let reopened = combobox_key(&app, &after, KeyCode::ArrowDown);
+    assert_ne!(named(&reopened, "Plum").id, plum, "ids are not reused");
+}
+
+fn first_child(app: &App) -> NodeId {
+    let app = app.borrow();
+    let core = app.core().unwrap().borrow();
+    let tree = core.tree();
+    tree.get(tree.root()).unwrap().children[0]
+}
+
+fn push(app: &App, previous: &Plan, message: &str) -> Plan {
+    let mount = first_child(app);
+    frame(app, Some(previous), || {
+        app.borrow_mut()
+            .push_toast(mount, ToastVariant::Destructive, message, None)
+            .expect("a toast");
+    })
+}
+
+fn every<'a>(plan: &'a Plan, name: &str) -> Vec<&'a AccessibilityNode> {
+    plan.nodes
+        .iter()
+        .filter(|node| node.name.as_deref() == Some(name))
+        .collect()
+}
+
+#[test]
+fn toast_buttons_press_once_and_a_gone_toast_is_refused() {
+    let app = app(ToastViewport::default());
+    let closed = first(&app);
+    let shown = push(&app, &closed, "Failed");
+    let toast = named_any(&shown, "Failed").id;
+    assert_eq!(named_any(&shown, "Failed").role, AccessibilityRole::Group);
+    assert_eq!(shown.focus, None);
+    for button in ["Mark read", "Minimise", "Dismiss"] {
+        let button = named(&shown, button);
+        assert_eq!(button.role, AccessibilityRole::Button);
+        assert_eq!(button.parent, Some(toast));
+        assert!(!button.focusable && button.enabled);
+        assert!(shown
+            .published
+            .resolve_action(&app.borrow(), button.id, Focus)
+            .is_none());
+    }
+    let mark = named(&shown, "Mark read").id;
+    let read = run(&app, &shown, mark, Press);
+    assert!(find(&read, "Mark read").is_none(), "read once");
+    refused(&app, &read, mark);
+    let minimise = named(&read, "Minimise").id;
+    let minimised = run(&app, &read, minimise, Press);
+    assert!(find(&minimised, "Restore").is_some());
+    assert_eq!(named_any(&minimised, "Failed").id, toast);
+    let dismiss = named(&minimised, "Dismiss").id;
+    let gone = run(&app, &minimised, dismiss, Press);
+    assert!(every(&gone, "Failed").is_empty());
+    refused(&app, &gone, dismiss);
+    assert!(minimised
+        .published
+        .resolve_action(&app.borrow(), dismiss, Press)
+        .is_none());
+
+    let again = {
+        let mount = first_child(&app);
+        frame(&app, Some(&gone), || {
+            let lasts = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+            app.borrow_mut()
+                .push_toast(mount, ToastVariant::Info, "Brief", lasts)
+                .expect("a toast");
+        })
+    };
+    assert_ne!(named(&again, "Dismiss").id, dismiss, "ids are not reused");
+    let stale = named(&again, "Dismiss").id;
+    let request = again.published.resolve_action(&app.borrow(), stale, Press);
+    assert!(request.is_some());
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+    app.borrow_mut().refresh_toasts(later);
+    assert!(!dispatch_action(&app, request), "the toast has expired");
+}
+
+#[test]
+fn a_hover_card_is_a_group_of_its_trigger_that_cannot_be_pressed() {
+    let app = app(mikui_core::components::HoverCard::new("Profile").content("Card body"));
+    let closed = first(&app);
+    let trigger = named(&closed, "Profile").id;
+    assert_eq!(
+        named(&closed, "Profile").role,
+        AccessibilityRole::Disclosure { expanded: false }
+    );
+    assert!(find(&closed, "Card body").is_none());
+    assert!(closed
+        .published
+        .resolve_action(&app.borrow(), trigger, Press)
+        .is_none());
+    let open = run(&app, &closed, trigger, Focus);
+    let open = frame(&app, Some(&open), || {
+        let now = std::time::Instant::now();
+        for seconds in [0, 2, 4] {
+            let mut app = app.borrow_mut();
+            app.update_hover_cards(now + std::time::Duration::from_secs(seconds));
+            app.rebuild_scene_from_tree();
+        }
+    });
+    assert_eq!(open.focus, Some(trigger));
+    assert_eq!(
+        named(&open, "Profile").role,
+        AccessibilityRole::Disclosure { expanded: true }
+    );
+    let text = named(&open, "Card body");
+    assert_eq!(text.role, AccessibilityRole::StaticText);
+    let group = open
+        .nodes
+        .iter()
+        .find(|node| Some(node.id) == text.parent)
+        .expect("a group around the text");
+    assert_eq!(group.role, AccessibilityRole::Group);
+    refused(&app, &open, group.id);
+    refused(&app, &open, text.id);
+}
+
+/// `find` passes over groups, which a toast is.
+fn named_any<'a>(plan: &'a Plan, name: &str) -> &'a AccessibilityNode {
+    every(plan, name)
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("missing {name} in {:?}", plan.nodes))
 }

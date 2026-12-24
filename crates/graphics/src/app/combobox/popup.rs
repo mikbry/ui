@@ -27,6 +27,9 @@ pub(super) struct Popup {
     pub rect: Rect,
     pub row_height: f32,
     rows: Vec<Row>,
+    /// Every painted row, disabled ones too, with its option. `None` is the
+    /// empty message.
+    pub painted: Vec<(Option<usize>, Rect)>,
     owner: NodeId,
     tree: Weak<()>,
     revision: u64,
@@ -119,6 +122,7 @@ impl Popup {
             row_height,
             rect,
             rows: Vec::with_capacity(count),
+            painted: Vec::with_capacity(count),
         };
         // #1240: `WgpuApp`-only, after the walk; its own `Linear` blend over
         // its walk root backdrop.
@@ -143,17 +147,16 @@ impl Popup {
         let mut rows = Vec::with_capacity(count);
         for (slot, &index) in visible.iter().skip(first).take(count).enumerate() {
             let disabled = model.is_item_disabled(index);
+            let row = Rect::new(
+                Point::new(
+                    content.origin.x,
+                    content.origin.y + slot as f32 * row_height,
+                ),
+                Size::new(content.size.width, row_height),
+            );
+            popup.painted.push((Some(index), row));
             if !disabled {
-                popup.rows.push(Row {
-                    index,
-                    rect: Rect::new(
-                        Point::new(
-                            content.origin.x,
-                            content.origin.y + slot as f32 * row_height,
-                        ),
-                        Size::new(content.size.width, row_height),
-                    ),
-                });
+                popup.rows.push(Row { index, rect: row });
             }
             rows.push(MenuRow {
                 label: model.items()[index].label(),
@@ -163,6 +166,8 @@ impl Popup {
             });
         }
         if visible.is_empty() {
+            let row = Rect::new(content.origin, Size::new(content.size.width, row_height));
+            popup.painted.push((None, row));
             rows.push(MenuRow {
                 label: &state.empty_message,
                 disabled: true,

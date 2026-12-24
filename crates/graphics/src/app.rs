@@ -1275,7 +1275,7 @@ impl WgpuApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.walk_cache = WalkCache::new();
+            self.walk_cache.flush();
         }
     }
 
@@ -1310,7 +1310,7 @@ impl WgpuApp {
         self.slug_font_id = font_id;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.walk_cache = WalkCache::new();
+            self.walk_cache.flush();
         }
     }
 
@@ -1332,7 +1332,7 @@ impl WgpuApp {
         self.slug_font_id_bold = font_id;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.walk_cache = WalkCache::new();
+            self.walk_cache.flush();
         }
     }
 
@@ -1353,7 +1353,7 @@ impl WgpuApp {
         self.slug_font_id_medium = font_id;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.walk_cache = WalkCache::new();
+            self.walk_cache.flush();
         }
     }
 

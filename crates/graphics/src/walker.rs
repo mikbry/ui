@@ -749,6 +749,9 @@ pub struct WalkCache {
     last_text_faces: TextFaces,
     last_highlighted_node: Option<NodeId>,
     last_hovered_node: Option<NodeId>,
+    /// A walk of this app has captured a snapshot, so every entry it makes
+    /// from then on keeps the paint marks the next one needs.
+    publishes: bool,
     #[cfg(test)]
     custom_probe: Option<custom_cache_probe::Probe>,
     #[cfg(test)]
@@ -758,6 +761,22 @@ pub struct WalkCache {
 impl WalkCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Drop every entry, keeping what is known about the app.
+    #[cfg(native_shell)]
+    pub(crate) fn flush(&mut self) {
+        *self = Self {
+            publishes: self.publishes,
+            ..Self::default()
+        };
+    }
+
+    /// Whether there are entries, and whether any was made to keep marks.
+    #[cfg(all(test, native_shell))]
+    pub(crate) fn kept_marks(&self) -> (bool, bool) {
+        let any = self.entries.values().any(|entry| entry.marks.kept());
+        (!self.entries.is_empty(), any)
     }
 
     fn invalidate_if_stale(
@@ -3694,12 +3713,20 @@ std::thread_local! {
     pub(crate) static RETAINED_LABEL_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The counts of this thread's latest walk.
+    pub(crate) static LAST_WALK: std::cell::Cell<WalkStats> = const {
+        std::cell::Cell::new(WalkStats { walked: 0, reused: 0 })
+    };
+}
+
 #[allow(clippy::too_many_arguments)] // Private per-walk prepared geometry; public options stay compatible.
 fn walk_app_tree_inner_with_snapshot(
     source: WalkTree<'_>,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
-    cache: Option<&mut WalkCache>,
+    mut cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
     WalkPaint {
         text_offsets,
@@ -3738,7 +3765,10 @@ fn walk_app_tree_inner_with_snapshot(
             .as_ref()
             .is_some_and(|cache| cache.custom_probe.is_some())
             && registry.probe_has_builtin_separator(),
-        marks: frames::PaintMarks::new(snapshot.is_some()),
+        marks: frames::PaintMarks::new(cache.as_deref_mut().map_or(snapshot.is_some(), |cache| {
+            cache.publishes |= snapshot.is_some();
+            cache.publishes
+        })),
         ..WalkTraversal::default()
     };
 
@@ -3756,6 +3786,7 @@ fn walk_app_tree_inner_with_snapshot(
         labels,
     };
     let mut focused_node = options.focused_node;
+    let painted_cards;
     let visible = modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
     let mut source = source;
     let (mut layout_result, sidebar_overlay) = match &mut source {
@@ -4058,7 +4089,7 @@ fn walk_app_tree_inner_with_snapshot(
                 });
             }
         }
-        hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
+        painted_cards = hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
 
         fixed_layers::paint(
             tree,
@@ -4278,10 +4309,13 @@ fn walk_app_tree_inner_with_snapshot(
             focused_node: logical_focus,
         };
         captured.frames.tooltips = registry.painted_tooltips.take();
+        captured.frames.hover_cards = painted_cards;
         captured.frames.record_clips(&scene, &stats.marks);
         *snapshot = Some(captured);
     }
 
+    #[cfg(test)]
+    LAST_WALK.set(stats.counts);
     Ok((
         WalkOutput {
             scene,
