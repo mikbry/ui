@@ -58,7 +58,7 @@ fn invalid() -> View {
 /// `Toggle` has one size.
 fn sizes() -> View {
     View::new()
-        .class("flex flex-col gap-4")
+        .class("flex flex-col w-full max-w-40 gap-5")
         .child(Toggle::new().label("Small"))
         .child(Toggle::new().label("Default"))
 }

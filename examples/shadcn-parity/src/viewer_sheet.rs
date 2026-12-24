@@ -70,12 +70,12 @@ fn demo() -> View {
 
 const LOREM: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.";
 
-fn side_sheet(side: &str) -> View {
+fn side_sheet(side: &str, label: &str) -> View {
     let body = (0..10).fold(View::new().class("flex flex-col px-4"), |body, _| {
         body.child(Text::new(LOREM).class("mb-2 leading-relaxed"))
     });
     launcher(
-        trigger(side, side),
+        trigger(side, label),
         panel(side, side, "Edit profile", EDIT)
             .child(body)
             .child(footer("Save changes", "Cancel")),
@@ -83,11 +83,18 @@ fn side_sheet(side: &str) -> View {
 }
 
 fn side() -> View {
-    ["top", "right", "bottom", "left"]
-        .into_iter()
-        .fold(View::new().class("flex flex-wrap gap-2"), |row, side| {
-            row.child(side_sheet(side))
-        })
+    // Upstream capitalizes the side with CSS.
+    [
+        ("top", "Top"),
+        ("right", "Right"),
+        ("bottom", "Bottom"),
+        ("left", "Left"),
+    ]
+    .into_iter()
+    .fold(
+        View::new().class("flex flex-wrap gap-2"),
+        |row, (side, label)| row.child(side_sheet(side, label)),
+    )
 }
 
 fn no_close_button() -> View {

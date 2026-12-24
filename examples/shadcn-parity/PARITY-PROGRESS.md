@@ -152,7 +152,7 @@ All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each 
 - `WebSheet` always adds a text `Close` button at the top left. The No Close Button example therefore still has one, and it takes initial focus where upstream focuses the first field.
 - Panels use the `WebSheet` defaults: a 320-unit extent clamped to the viewport, on every edge. Upstream is three quarters of the width up to 384px, and its Side example limits top and bottom panels to half the height. At a 320px viewport a left or right panel covers the whole screen, so no backdrop is left to press.
 - There are no public header, title, description or footer parts. Those elements carry no styling here: no header or footer padding, muted description or full-width footer buttons. The panel adds its own 24px padding, keeps the footer under the content, and has no backdrop blur or slide transition.
-- The DOM pane does not apply `capitalize`, so the side triggers read in lower case.
+- The DOM pane does not apply `capitalize`, so the side triggers are authored with a capital.
 - Typed values stay while a Sheet is closed. The pinned reference remounts its fields and starts over.
 - #1243 covers dialog focus return and #1244 a fixed popup inside a Sheet. Focus returned to each trigger here, and no pinned Sheet example holds a popup, so neither was reproduced.
 
@@ -172,8 +172,9 @@ All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skel
 - **The DOM pane shows nothing.** The web renderer emits a sized `div` with no fill, corners or pulse. The boxes match the reference; they are just invisible. The examples do not paint them.
 - WebGPU paints a muted rounded box but has no circles or pulse, and ignores the authored percentage, `flex-1`, `w-full` and aspect classes. Those placeholders are 100 by 16 by default.
 - `CardHeader` accepts a title and description only, so the Card example puts its header lines in the content.
+- **The viewer comparison calls these rows matching, and they are not.** The muted fill is closer to the page than its colour threshold, so the empty DOM boxes, the square avatars and the short bars on WebGPU all pass. Do not add them to the lock.
 
-The DOM layout stylesheet now defines the `xs` and `sm` container widths and the video aspect ratio, so earlier rows that author them take effect there.
+The DOM layout stylesheet now defines the `xs` and `sm` container widths and the video aspect ratio, so earlier rows that author them take effect there. It loads after the component styles, so a utility in it can override a component: `flex-row` did that to the narrow Dialog footer and is not in it.
 
 ### Slider
 

@@ -10,7 +10,7 @@ fn muted(text: &str) -> Text {
 
 fn introduction(title: &str, subtitle: &str, description: &str) -> View {
     View::new()
-        .class("flex flex-col w-full max-w-96 gap-4 text-sm")
+        .class("flex flex-col max-w-96 gap-4 text-sm")
         .child(
             View::new()
                 .class("flex flex-col gap-1.5")
@@ -140,6 +140,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(counts, (4, 4));
+        // Every row but the first also starts with the viewer's own line.
+        assert_eq!(counts, (4 + 4, 4));
     }
 }

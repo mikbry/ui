@@ -31,13 +31,15 @@ fn choices(label: &str, placeholder: &str, items: &[(&str, &str)]) -> Select {
     )
 }
 
+/// Upstream has `w-full max-w-48`. `Select` ignores those two and takes a width.
 fn demo() -> Select {
     Select::native("Fruit")
         .item(SelectOption::new("", "Select a fruit"))
         .group("Fruits", options(&FRUITS))
-        .class("w-full max-w-48")
+        .class("w-48")
 }
 
+/// The second `Field` gives the Select its width. Its empty label leaves a gap.
 fn align_item() -> FieldGroup {
     FieldGroup::new()
         .width(FieldWidth::Xs)
@@ -64,7 +66,7 @@ fn groups() -> Select {
                 ("spinach", "Spinach"),
             ]),
         )
-        .class("w-full max-w-48")
+        .class("w-48")
 }
 
 const ZONES: [(&str, &[(&str, &str)]); 5] = [
@@ -129,7 +131,7 @@ fn scrollable() -> Select {
             Select::native("Timezone").placeholder("Select a timezone"),
             |select, (region, zones)| select.group(region, options(zones)),
         )
-        .class("w-full max-w-64")
+        .class("w-64")
 }
 
 fn disabled() -> Select {
@@ -142,7 +144,7 @@ fn disabled() -> Select {
             Select::item,
         )
         .disabled(true)
-        .class("w-full max-w-48")
+        .class("w-48")
 }
 
 fn invalid() -> View {

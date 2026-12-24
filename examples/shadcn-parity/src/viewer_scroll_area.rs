@@ -22,7 +22,7 @@ fn tag_list(heading: &str) -> ScrollArea {
     let list = (1..=50).rev().fold(
         View::new()
             .class("flex flex-col p-4")
-            .child(Text::new(heading).class("mb-4 text-sm font-medium")),
+            .child(Text::new(heading).class("mb-4 text-sm leading-none font-medium")),
         |list, index| {
             list.child(Text::new(format!("v1.2.0-beta.{index}")).class("text-sm"))
                 .child(Separator::new().class("my-2"))
@@ -46,12 +46,18 @@ fn figure(artist: &str, bytes: &[u8]) -> View {
                 .alt(format!("Photo by {artist}"))
                 .class("rounded-md"),
         )
-        .child(Text::new(format!("Photo by {artist}")).class("pt-2 text-xs"))
+        // Two texts: a `Text` has one style. The gap stands for the word space.
+        .child(
+            View::new()
+                .class("flex gap-0.5 pt-2")
+                .child(Text::new("Photo by").class("text-xs text-muted-foreground"))
+                .child(Text::new(artist).class("text-xs font-semibold")),
+        )
 }
 
 fn horizontal_demo() -> ScrollArea {
     let gallery = ARTWORKS.into_iter().fold(
-        View::new().class("flex flex-row w-max gap-4 p-4"),
+        View::new().class("flex w-max gap-4 p-4"),
         |gallery, (artist, bytes)| gallery.child(figure(artist, bytes)),
     );
     ScrollArea::new()

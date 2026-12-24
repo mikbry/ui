@@ -58,7 +58,9 @@ async function verify(cdp, path, width, theme) {
 
   await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 760, deviceScaleFactor: 1, mobile: false});
   await cdp.send('Page.reload');
-  await delay(700);
+  await delay(100);
+  await until(`document.readyState === 'complete' && !!${trigger('demo', 0)}`, 'triggers mount');
+  await delay(300);
   assert.equal(await until("!!document.querySelector('html.dark, body.dark')||true", 'theme') &&
     await read("!!document.querySelector('html.dark, body.dark')"), theme === 'dark', context);
   assert.equal(await read('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, context);
@@ -124,16 +126,19 @@ async function verify(cdp, path, width, theme) {
 }
 
 try {
-  for (const path of Object.keys(hosts)) {
-    for (const width of [320, 840]) {
-      for (const theme of ['light', 'dark']) {
-        await withPage(`${origin}/${path}?component=sheet&theme=${theme}`, async cdp => {
-          await delay(300);
-          await verify(cdp, path, width, theme);
-        });
-      }
+  // Each page has its own browser: four at a time, and every one finishes before a failure is thrown.
+  const pages = Object.keys(hosts).flatMap(path => [320, 840].flatMap(width => ['light', 'dark'].map(theme => [path, width, theme])));
+  const failed = [];
+  await Promise.all([0, 1, 2, 3].map(async () => {
+    for (let page; (page = pages.shift());) {
+      const [path, width, theme] = page;
+      await withPage(`${origin}/${path}?component=sheet&theme=${theme}`, async cdp => {
+        await delay(300);
+        await verify(cdp, path, width, theme);
+      }).catch(error => failed.push(error));
     }
-  }
+  }));
+  if (failed.length) throw failed[0];
   for (const theme of ['light', 'dark']) {
     await withPage(`${origin}/index.html?component=sheet&theme=${theme}`, async cdp => {
       let pane;

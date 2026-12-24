@@ -4,8 +4,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
+// .w-360 is the viewer's own line above a row, not part of an example.
 const hosts = {
-  'mikui.html': {row: id => `.sample-id-${id}`, separator: '.separator'},
+  'mikui.html': {row: id => `.sample-id-${id}`, separator: '.separator:not(.w-360)'},
   'viewer-reference/index.html': {row: id => `[data-example=${id}]`, separator: '[data-slot=separator]'},
 };
 const expected = {demo: [1, 0], vertical: [0, 2], menu: [0, 2], list: [2, 0], rtl: [1, 0]};
@@ -48,7 +49,7 @@ try {
       await withPage(`${origin}/webgpu.html?component=separator&theme=${theme}`, async cdp => {
         await metrics(cdp, width);
         const parts = await evaluate(cdp, `import('./pkg-canvas/shadcn_parity.js')
-          .then(m => JSON.parse(m.debug_example_controls()).filter(p => p.kind === 'separator'))`, {awaitPromise: true});
+          .then(m => JSON.parse(m.debug_example_controls()).filter(p => p.kind === 'separator' && p.width < 1440))`, {awaitPromise: true});
         const menu = parts.filter(p => p.example === 'menu');
         assert.equal(menu.length, width < 768 ? 1 : 2, `webgpu ${width}px menu separators`);
         // Known gap: a horizontal rule in a column does not stretch across it.

@@ -35,10 +35,17 @@ fn avatar() -> View {
 /// the media block go in the Card's content.
 fn card() -> Card {
     Card::new().class("w-full max-w-xs").content(
-        CardContent::new()
-            .child(Skeleton::new().height(16.0).class("w-2/3"))
-            .child(Skeleton::new().height(16.0).class("w-1/2"))
-            .child(Skeleton::new().class("aspect-video w-full")),
+        CardContent::new().child(
+            View::new()
+                .class("flex flex-col w-full gap-4")
+                .child(
+                    View::new()
+                        .class("flex flex-col gap-1")
+                        .child(Skeleton::new().height(16.0).class("w-2/3"))
+                        .child(Skeleton::new().height(16.0).class("w-1/2")),
+                )
+                .child(Skeleton::new().class("aspect-video w-full")),
+        ),
     )
 }
 
