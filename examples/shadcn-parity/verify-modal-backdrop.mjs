@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CANVAS_BACKDROP} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {resize} from './modal-parity.mjs';
 
 // The first example of each component; Questionnaire's is its dialog layout.
 const cases = [
@@ -227,7 +228,7 @@ async function canvasStrips({component, example}, theme, label, mode, probe) {
     await read(`(${trackScrimPaint})()`);
     await read(`(${trackCanvasScreen})()`);
     // A new width allocates a new attachment, which the hook then sees.
-    await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
+    await resize(cdp, viewport);
     const find = `import('./pkg-canvas/shadcn_parity.js').then(m => {
       // A dialog's trigger is not yet a Button element and carries no label.
       const part = JSON.parse(m.debug_example_controls()).find(part => part.example === '${example}'

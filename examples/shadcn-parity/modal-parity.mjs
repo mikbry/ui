@@ -53,6 +53,19 @@ export const ON_CANVAS = `((canvas, point) => {
   return sized && point.x > bounds.left && point.x < bounds.right ? point : null;
 })`;
 
+// Sets the window of a canvas page and waits until the canvas has taken it and
+// drawn: until then it reports where things were in the previous window.
+export async function resize(cdp, viewport) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
+  await until(() => evaluate(cdp, `(async () => {
+    const canvas = document.querySelector('canvas');
+    const width = canvas?.getBoundingClientRect().width;
+    if (innerWidth !== ${viewport.width} || !width || canvas.width !== Math.round(width * devicePixelRatio)) return false;
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    return true;
+  })()`, {awaitPromise: true}), `the canvas at ${viewport.width} px`);
+}
+
 export async function mouse(cdp, point) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
   for (const type of ['mousePressed', 'mouseReleased']) {

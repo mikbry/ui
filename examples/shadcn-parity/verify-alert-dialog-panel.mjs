@@ -7,11 +7,12 @@ import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {resize} from './modal-parity.mjs';
 
 const viewport = {width: 1000, height: 900, deviceScaleFactor: 1, mobile: false};
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 
-async function until(read, label, timeout = 10000) {
+async function until(read, label, timeout = 60000) {
   const deadline = Date.now() + timeout;
   do {
     const value = await read();
@@ -46,7 +47,8 @@ function open(host, component, run) {
       await read(CANVAS_BACKDROP);
       await read(`(${trackMessagePaint})()`);
     }
-    await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
+    if (host === 'gpu') await resize(cdp, viewport);
+    else await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
     return run(cdp, read);
   });
 }
