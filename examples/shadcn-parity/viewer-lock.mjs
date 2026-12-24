@@ -2,7 +2,7 @@
 // (viewer-lock.json), and one of them differing fails. What "differs" means is
 // viewer-diff.mjs's, unchanged. Usage: README.md "Lock the matching examples".
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -152,6 +152,9 @@ function refuseRuns(lock, runs) {
   for (const run of runs) {
     if (!run.revision?.head || run.revision.head !== first.revision.head) throw new Error('the runs are not of one revision');
     if (run.revision.dirty !== false) throw new Error('a run has uncommitted changes');
+    if (run.revision.built !== true) throw new Error('a run was not made with a viewer built from its revision');
+    if (!run.id) throw new Error('a run has no id: it was made before runs had one');
+    if (runs.some(other => other !== run && other.id === run.id)) throw new Error('the same run is given twice');
     if (run.partial?.includes('replaced panes')) throw new Error('a run has replaced panes');
     const problems = runProblems(lock, run);
     if (problems.length) throw new Error(problems.join('; '));
@@ -199,7 +202,7 @@ export function addEntries(lock, runs, { only = [] } = {}) {
     if (before.has(key)) {
       const verdicts = answers.map(results => verdictOf(results(key)));
       const bad = verdicts.find(v => v !== 'matches') ?? runs.map(run => unsteady(run, key)).find(Boolean);
-      if (bad) warnings.push(`${key} is protected and does not match: ${bad}`);
+      if (bad) (only.includes(key) ? errors : warnings).push(`${key} is protected and does not match: ${bad}`);
       continue;
     }
     if (!why) {
@@ -338,7 +341,6 @@ async function check(values) {
 
 function add(values) {
   const files = values.from ?? [];
-  if (new Set(files.map(file => realpathSync(file))).size !== files.length) throw new Error('the same run is given twice');
   const runs = files.map(file => JSON.parse(readFileSync(file, 'utf8')));
   const { lock, added, refused, warnings } = addEntries(readLock(), runs, { only: values.only });
   writeFileSync(join(here, LOCK_FILE), formatLock(lock));

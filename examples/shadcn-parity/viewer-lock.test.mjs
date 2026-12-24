@@ -23,8 +23,9 @@ const item = (key, result = matching) => {
   const [state, n] = slot.split('-');
   return { renderer, component, example, theme, ...(slot !== 'rest' && { state, n: Number(n) }), result };
 };
+let made = 0;
 const run = (items, extra = {}) => ({
-  revision: { head: 'a'.repeat(40), dirty: false }, platform: 'linux', adapter: { vendor: 'mesa' }, width: WIDTH, thresholds: { ...THRESHOLDS },
+  id: `run-${++made}`, revision: { head: 'a'.repeat(40), dirty: false, built: true }, platform: 'linux', adapter: { vendor: 'mesa' }, width: WIDTH, thresholds: { ...THRESHOLDS },
   partial: [], unstable: [], brokenImages: [], rows: items.filter(i => !i.state), states: items.filter(i => i.state), ...extra,
 });
 const lock = (list = [], extra = {}) => ({ adapter: 'linux-software', protected: list, removed: {}, notProtected: {}, ...extra });
@@ -166,10 +167,14 @@ test('add needs enough runs of one clean revision, adapter, width and thresholds
   const good = () => run([item(rest)]);
   assert.throws(() => addEntries(lock(), [good(), good()]), /at least 3 runs/);
   for (const [extra, message] of [
-    [{ revision: { head: 'b'.repeat(40), dirty: false } }, /one revision/], [{ revision: { head: 'a'.repeat(40), dirty: true } }, /uncommitted/],
+    [{ revision: { head: 'b'.repeat(40), dirty: false, built: true } }, /one revision/], [{ revision: { head: 'a'.repeat(40), dirty: true } }, /uncommitted/],
     [{ platform: 'darwin' }, /the list on linux-software/], [{ width: 320 }, /px wide/], [{ thresholds: {} }, /thresholds/],
-    [{ partial: ['replaced panes'] }, /replaced panes/],
+    [{ partial: ['replaced panes'] }, /replaced panes/], [{ id: undefined }, /no id/],
+    [{ revision: { head: 'a'.repeat(40), dirty: false, built: false } }, /not made with a viewer built from its revision/],
   ]) assert.throws(() => addEntries(lock(), [good(), good(), run([item(rest)], extra)]), message);
+  // A copy of a result file is not another run.
+  const one = good();
+  assert.throws(() => addEntries(lock(), [good(), one, structuredClone(one)]), /same run is given twice/);
 });
 
 test('add --only: a refused exact key is an error, a prefix is cut at a slash', () => {
@@ -187,6 +192,7 @@ test('add never takes an entry off, and moves a removed key back only when it ma
   const bad = addEntries(list, runs([item(rest, differing), item(hover, unmeasured)]));
   assert.deepEqual(bad.lock, list);
   assert.match(bad.warnings[0], /is protected and does not match: differs/);
+  assert.throws(() => addEntries(list, runs([item(rest, differing)]), { only: [rest] }), /is protected and does not match: differs/);
   const good = addEntries(list, runs([item(rest), item(hover)]));
   assert.deepEqual(good.lock.protected, [rest, hover]);
   assert.deepEqual(good.lock.removed, {});

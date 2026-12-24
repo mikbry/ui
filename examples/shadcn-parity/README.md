@@ -236,10 +236,11 @@ directories, then:
 node examples/shadcn-parity/viewer-lock.mjs add --from 1/result.json --from 2/result.json --from 3/result.json
 ```
 
-and commit the list. It needs at least 3 runs of one committed revision and adds
-only what matches in all of them. `--only dom/alert` (repeatable) limits it to
-keys under that prefix, or to one key, which is an error if refused. It never
-takes an entry off.
+and commit the list. It needs at least 3 different runs of one committed revision,
+each with a viewer built from it, and adds only what matches in all of them.
+`--only dom/alert` (repeatable) limits it to keys under that prefix, or to one
+key, which is an error if refused or if it is protected and no longer matches.
+It never takes an entry off.
 
 **Removing** an entry: move it from `protected` to `removed` with the reason,
 for example `"removed": { "dom/alert/demo/light/rest": "why" }`.

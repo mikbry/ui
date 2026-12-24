@@ -2,6 +2,7 @@
 // and WebGPU panes. It reports; it never gates. Rules: viewer-diff.mjs.
 // Run ./build.sh first. Usage: README.md "Compare every viewer example".
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -403,6 +404,8 @@ async function captureStates(context, pane, whole, targets, reference, wanted) {
   for (const target of targets) {
     const control = reference ? target.control : findControl(target, pane, controls);
     if (!control) { shots.set(target, { reason: `control not found in ${name}` }); continue; }
+    // The reference had no part of it in view: nothing to compare with.
+    if (!reference && !target.region) { shots.set(target, { reason: 'control outside reference' }); continue; }
     const around = reference ? regionAround(control, pane) : {
       ...target.region,
       x: Math.max(0, Math.min(pane.width - target.region.width, Math.floor(control.x) - target.offset.x)),
@@ -825,7 +828,7 @@ export async function runComparison(input = {}) {
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
   if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);
   return {
-    schema: 'mikui-viewer-comparison/1', revision, browser: context.browser, adapter: context.adapter,
+    schema: 'mikui-viewer-comparison/1', id: randomUUID(), revision, browser: context.browser, adapter: context.adapter,
     platform: process.platform, date: new Date().toISOString().slice(0, 10), width: options.width, thresholds: THRESHOLDS,
     partial, themes: options.themes, stateKinds: options.states,
     registered: Object.fromEntries(options.components.map(c => [c, rows.filter(r => r.component === c).map(r => r.id)])),
