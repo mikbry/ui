@@ -106,6 +106,11 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
                         .class("text-sm"),
                 )
                 .child(
+                    Text::new("title")
+                        .variant(TextVariant::Heading4)
+                        .class("text-sm"),
+                )
+                .child(
                     Text::new("small heading")
                         .variant(TextVariant::Heading4)
                         .class("text-2xl leading-none"),
@@ -194,6 +199,10 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
         ("small heading", 24.),
     ] {
         assert_eq!(px(mount.root(), text, "font-size"), expected, "{text}");
+    }
+    // The browser's own heading margins would move everything around the title.
+    for side in ["margin-top", "margin-bottom"] {
+        assert_eq!(px(mount.root(), "title", side), 0., "{side}");
     }
     // The page's last line height is 2: markup outside the app keeps it.
     let ratio_outside = px(&foreign, "host", "line-height") / px(&foreign, "host", "font-size");
