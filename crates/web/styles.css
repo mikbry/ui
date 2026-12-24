@@ -336,7 +336,45 @@
   }
   :where([data-equal-children] > [hidden]) { display: none; }
 
-  :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; line-height: 1.2; }
+  /* The line of text without a size class. Everything Mik/ui mounts sets it, so
+     a host page's own line height never changes a component's height. These
+     three dialogs are mounted on the body, outside the root. */
+  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) { line-height: 1.5; }
+  :where(.table) { font-size: .875rem; }
+  /* Each size sets its own line, so a text keeps its height in any host page.
+     Only inside what Mik/ui mounts: a host's own markup keeps its style. The
+     `leading-*` classes are at the end of this file. */
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet), :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) *) {
+    &:where(.text-xs) { line-height: calc(1 / .75); }
+    &:where(.text-sm) { line-height: calc(1.25 / .875); }
+    &:where(.text-base) { line-height: 1.5; }
+    &:where(.text-lg) { line-height: calc(1.75 / 1.125); }
+    &:where(.text-xl) { line-height: calc(1.75 / 1.25); }
+    &:where(.text-2xl) { line-height: calc(2 / 1.5); }
+    &:where(.text-3xl) { line-height: calc(2.25 / 1.875); }
+    &:where(.text-4xl) { line-height: calc(2.5 / 2.25); }
+    /* A table has 14px text. Of the size classes on a table, row or cell only
+       `text-xs` changes it: the column plan measures content nested deeper in a
+       cell at 16px, so a larger size could clip it. An app's own size or line
+       on these elements reaches all of their text by inheritance, so nothing
+       inside a cell may declare one for it. */
+    &:where(.table) { line-height: calc(1.25 / .875); }
+    &:where(.table :is(thead, tbody, tfoot, tr, th, td)) { line-height: inherit; }
+    &:where(.table.text-xs, .table :is(tr, th, td).text-xs) { font-size: .75rem; line-height: calc(1 / .75); }
+    &:where(:is(.table.text-xs, .table .text-xs) :is(tr, th, td):is(.text-sm, .text-base, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl)) {
+      font-size: .875rem;
+      line-height: calc(1.25 / .875);
+    }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-xs) { font-size: .75rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-sm) { font-size: .875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-base) { font-size: 1rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-lg) { font-size: 1.125rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-xl) { font-size: 1.25rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-2xl) { font-size: 1.5rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-3xl) { font-size: 1.875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-4xl) { font-size: 2.25rem; }
+  }
+  :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; }
   :where(p.text-4xl) { font-size: 2.25rem; }
   :where(p.text-3xl) { font-size: 1.875rem; }
   :where(p.text-2xl) { font-size: 1.5rem; }
@@ -345,12 +383,11 @@
   :where(span.text-muted-foreground, p.text-muted-foreground) { color: var(--muted-foreground, oklch(0.556 0 0)); }
   :where(span.text-destructive, p.text-destructive) { color: var(--destructive); }
   :where(span.font-medium, p.font-medium, label.font-medium) { font-weight: 500; }
-  :where(span.text-xs, p.text-xs) { font-size: .75rem; line-height: 1rem; }
+  :where(span.text-xs, p.text-xs) { font-size: .75rem; }
   :where(span.text-sm, p.text-sm, label.text-sm) { font-size: .875rem; }
-  :where(label.leading-none) { line-height: 1; }
-  :where(p.text-base, span.text-base) { font-size: 1rem; line-height: 1.5rem; }
-  :where(h3.text-lg) { margin: 0; font-size: 1.125rem; line-height: 1.75rem; }
-  :where(h3.text-sm) { margin: 0; font-size: .875rem; line-height: 1.25rem; }
+  :where(p.text-base, span.text-base) { font-size: 1rem; }
+  :where(h3.text-lg) { margin: 0; font-size: 1.125rem; }
+  :where(h3.text-sm, h4.text-sm) { margin: 0; font-size: .875rem; }
   :where(h3.font-medium) { font-weight: 500; }
   :where(h3.tracking-tight) { letter-spacing: -.025em; }
   :where(.mb-2) { margin-block-end: 0.5rem; }
@@ -562,6 +599,12 @@
     outline-offset: 2px;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
+  /* The scroller fills its card, so the reference gives it a line, no ring. */
+  :where(.scroll-area[data-slot="message-scroller-viewport"]:focus-visible) {
+    outline: 1px auto color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    outline-offset: 0;
+    box-shadow: none;
+  }
 
   /* `Table` (#274) — a real `<table>`/`<thead>`/`<tbody>`/`<tfoot>`/`<tr>`/
      `<th>`/`<td>` (see `crates/web/src/render.rs`'s `NodeKind::Table`
@@ -581,7 +624,6 @@
   :where(.table) {
     width: 100%;
     caption-side: bottom;
-    font-size: 0.875rem;
     border-collapse: collapse;
     /* #274 review round 8: `render.rs`'s `NodeKind::Table` arm now emits
        an explicit `<colgroup>` of F1-negotiated pixel widths ahead of
@@ -1056,6 +1098,7 @@
 
   :where(.radio-group-option) {
     display: inline-flex;
+    line-height: 1.375;
     align-items: center;
     gap: 0.5rem;
     cursor: pointer;
@@ -2982,6 +3025,18 @@
         &.dialog-footer-start { justify-content: flex-start; }
       }
     }
+  }
+}
+
+@layer mikui-defaults {
+  /* An explicit `leading-*` wins over a size and over a recipe's own line, so
+     these come last and count one class. */
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet), :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) *) {
+    &.leading-none { line-height: 1; }
+    &.leading-tight { line-height: 1.25; }
+    &.leading-snug { line-height: 1.375; }
+    &.leading-normal { line-height: 1.5; }
+    &.leading-relaxed { line-height: 1.625; }
   }
 }
 

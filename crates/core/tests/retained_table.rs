@@ -60,3 +60,27 @@ fn summary_includes_prechecked_rows_before_their_page_is_visited() {
     let root = tree.get(tree.root()).unwrap().children[0];
     assert_eq!(binding(tree, root).unwrap().model.filtered_counts(), (1, 2));
 }
+
+#[test]
+fn new_text_content_keeps_a_style_the_host_has_changed() {
+    use mikui_core::components::{Table, Text, View};
+    use mikui_runtime::{NodeKind, TextVariant};
+    let mut app = Mikui::new().child(
+        View::new()
+            .child(Text::new("outside"))
+            .child(Table::new().row(TableRow::new().cell(TableCell::text("inside")))),
+    );
+    let texts: Vec<_> = app
+        .tree()
+        .nodes()
+        .filter(|node| matches!(node.kind, NodeKind::Text(_)))
+        .map(|node| node.id)
+        .collect();
+    assert_eq!(texts.len(), 2);
+    for id in texts {
+        let tree = app.tree_mut();
+        tree.get_mut(id).unwrap().resolved.font_bold = true;
+        assert!(tree.set_text_props(id, "new", TextVariant::Body));
+        assert!(tree.get(id).unwrap().resolved.font_bold);
+    }
+}

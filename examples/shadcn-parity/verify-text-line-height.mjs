@@ -9,16 +9,18 @@ import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs'
 // (and the height, if the pane reports the same box) of every box of that slot,
 // so one extra pixel per line shows up in everything below it.
 const components = {
-  accordion: { matched: 8, boxes: 'accordion-trigger', heights: true },
+  // The DOM card has a 1px border where the reference draws a ring.
+  accordion: { matched: 8, boxes: 'accordion-trigger', heights: true, dom: { boxes: ['card'] } },
   alert: { matched: 14, boxes: 'alert', heights: true },
   item: { matched: 30 },
   card: { matched: 15 },
   // Its headings are legends and its description is split around a link.
   field: { matched: 30, skip: ['group'] },
-  empty: { matched: 14 },
+  // Its DOM description is wider and fits on one line.
+  empty: { matched: 14, dom: { rows: ['background'] } },
   'data-table': { matched: 8 },
 };
-const panes = { gpu: 'webgpu.html' };
+const panes = { gpu: 'webgpu.html', dom: 'mikui.html' };
 // The canvas has its own Arabic face and the reference the system's, so a text
 // can wrap to another number of lines: count whole lines there, also in the
 // height of a box and in its distance from the first box of the row.
@@ -41,7 +43,8 @@ const collect = rows => {
       const nodes = [...el.childNodes].filter(node => node.nodeType === 3 && node.nodeValue.trim());
       const style = getComputedStyle(el);
       const line = parseFloat(style.lineHeight);
-      if (!nodes.length || !line || style.visibility !== 'visible') return [];
+      // Button text has the line of the button recipe, in a fixed height.
+      if (!nodes.length || el.closest('.btn') || !line || style.visibility !== 'visible') return [];
       const rects = nodes.flatMap(node => {
         const range = document.createRange();
         range.selectNodeContents(node);
@@ -54,6 +57,12 @@ const collect = rows => {
   }
   return out;
 };
+// A pane must keep every height when its page sets another line height.
+const pageHeights = rows => Object.fromEntries([1, 1.5, 2].map(line => {
+  document.body.style.lineHeight = line;
+  return [line, rows.flatMap(id => [...document.querySelectorAll(`.sample-id-${id} *`)].map(el =>
+    [id, el.tagName, el.className?.baseVal ?? el.className, +el.getBoundingClientRect().height.toFixed(2)].join('|')))];
+}));
 const normal = text => text.trim().replace(/\s+/g, ' ');
 
 async function read(component, page, script) {
@@ -69,7 +78,8 @@ async function read(component, page, script) {
 }
 
 const dom = slot => rows => `({texts: (${collect})(${JSON.stringify(rows.map(row => row.id))}),
-  boxes: (${boxesOf})(${JSON.stringify(slot)})})`;
+  boxes: (${boxesOf})(${JSON.stringify(slot)}),
+  pages: (${pageHeights})(${JSON.stringify(rows.map(row => row.id))})})`;
 const canvas = slot => () => `import('./pkg-canvas/shadcn_parity.js').then(m => ({
   texts: JSON.parse(m.debug_example_elements()),
   boxes: ${slot === 'accordion-trigger' ? 'JSON.parse(m.debug_disclosures())'
@@ -77,7 +87,7 @@ const canvas = slot => () => `import('./pkg-canvas/shadcn_parity.js').then(m => 
 }))`;
 const failures = [];
 try {
-  for (const [component, { matched, boxes, heights, skip = [] }] of Object.entries(components)) {
+  for (const [component, { matched, boxes, heights, skip = [], ...own }] of Object.entries(components)) {
     if (chosen.length && !chosen.includes(component)) continue;
     const [reference, ...drawn] = await Promise.all([
       read(component, 'viewer-reference/index.html', dom(boxes)),
@@ -92,7 +102,7 @@ try {
           .filter(el => el.kind === 'text' && el.y >= top && el.y < top + height)
           .map(el => ({ text: el.text, height: el.height }));
         top += height;
-        if (skip.includes(id)) continue;
+        if (skip.includes(id) || own[pane]?.rows?.includes(id)) continue;
         for (const text of new Set(reference.result.texts[id].map(el => normal(el.text)))) {
           const expected = reference.result.texts[id].filter(el => normal(el.text) === text);
           const matches = actual.filter(el => normal(el.text) === text);
@@ -115,6 +125,7 @@ try {
         const got = result.boxes[index];
         let end = 0;
         const row = reference.rows.find(({ height }) => want.y < (end += height)).id;
+        if (own[pane]?.boxes?.includes(row)) return;
         const apart = wrapsApart(pane, row);
         const where = `${component}/${row} ${pane} ${boxes} ${index + 1}`;
         const line = reference.result.texts[row][0].line;
@@ -128,6 +139,11 @@ try {
         if (heights && Math.abs(tall - got.height) > 0.6)
           failures.push(`${where}: ${tall}px tall in the reference, ${got.height}px here`);
       });
+      for (const line of pane === 'dom' ? [1, 2] : []) {
+        const [expected, actual] = [result.pages[1.5], result.pages[line]];
+        const changed = expected.flatMap((want, index) => want === actual[index] ? [] : [`${want} -> ${actual[index].split('|').at(-1)}`]);
+        if (changed.length) failures.push(`${component} ${pane}: a page with line-height ${line} changes ${changed.length} heights: ${changed.slice(0, 4).join('; ')}`);
+      }
       if (pairs < matched) failures.push(`${component} ${pane}: only ${pairs} texts matched, expected at least ${matched}`);
       console.log(`${component} ${pane}: ${pairs} texts matched, ${failures.length - before} failure(s)`);
     }
