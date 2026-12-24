@@ -166,18 +166,23 @@ function trackCanvasScreen() {
     const encoder = device.createCommandEncoder();
     encoder.copyTextureToBuffer({texture, origin}, {buffer, bytesPerRow}, size);
     submit.call(this, [encoder.finish()]);
-    last?.buffer.destroy();
+    // A frame may arrive while the one before it is being read.
+    if (!last?.reading) last?.buffer.destroy();
     last = {buffer, bytesPerRow, format: texture.format, alphaMode};
   };
   // One pixel of the last presented frame: straight colour and alpha, and the
   // element's background.
   window.readCanvasScreen = async (x, y) => {
     if (!last) throw Error('No presented canvas frame captured');
-    const {buffer, bytesPerRow, format, alphaMode} = last;
+    const shown = last;
+    const {buffer, bytesPerRow, format, alphaMode} = shown;
+    shown.reading = true;
     await buffer.mapAsync(GPUMapMode.READ);
     const at = y * bytesPerRow + x * 4;
     const bytes = [...new Uint8Array(buffer.getMappedRange()).slice(at, at + 4)];
     buffer.unmap();
+    shown.reading = false;
+    if (last !== shown) buffer.destroy();
     if (format.startsWith('bgra')) [bytes[0], bytes[2]] = [bytes[2], bytes[0]];
     // An opaque canvas ignores its alpha.
     const alpha = alphaMode === 'premultiplied' ? bytes[3] / 255 : 1;
