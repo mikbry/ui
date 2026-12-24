@@ -586,6 +586,7 @@ struct WalkTraversal<'a> {
     floating_clip_depth: usize,
     floating: Vec<FloatingPaint>,
     preedit: Option<PreeditPaint<'a>>,
+    logical_focus: Option<NodeId>,
     #[cfg(native_shell)]
     menubars: Option<&'a crate::app::menubar::Menubars>,
     // Private diagnostic admission, absent from production builds.
@@ -612,6 +613,12 @@ pub(crate) struct WalkPaint<'a> {
     pub modal_viewport: Option<Rect>,
     pub dismissed_tooltip: Option<NodeId>,
     pub preedit: Option<PreeditPaint<'a>>,
+    /// The focus, where `WalkOptions::focused_node` holds only the node that
+    /// gets a ring. `None` when the two are one.
+    pub logical_focus: Option<Option<NodeId>>,
+    /// Where popovers and tooltips stay, when a modal has another viewport
+    /// than `modal_viewport` gives them.
+    pub anchor_viewport: Option<Rect>,
     // Only WgpuApp owns the trigger strip and its popup.
     #[cfg(native_shell)]
     pub menubars: Option<&'a crate::app::menubar::Menubars>,
@@ -2423,6 +2430,43 @@ pub fn walk_app_tree_windowed_with_overlays(
     )
 }
 
+/// [`walk_app_tree_windowed_with_presentation`] for a host that leaves the
+/// focus ring off a focus that came from a pointer:
+/// `options.focused_node` is then only the node to ring, and `focus` the
+/// focused node, which layout and the returned snapshot follow. `modal` is the
+/// viewport modals are centred in, where it differs from `visible`.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn walk_app_tree_windowed_with_focus(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    focus: Option<NodeId>,
+    visible: Rect,
+    modal: Option<Rect>,
+    popovers: Option<&mikui_core::components::popover::Popovers>,
+    dismissed_tooltip: Option<NodeId>,
+    text_offsets: Option<&HashMap<NodeId, [f32; 2]>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_windowed_with_snapshot(
+        tree,
+        registry,
+        options,
+        None,
+        false,
+        WalkPaint {
+            text_offsets,
+            modal_viewport: Some(modal.unwrap_or(visible)),
+            anchor_viewport: Some(visible),
+            popovers,
+            dismissed_tooltip,
+            logical_focus: Some(focus),
+            ..WalkPaint::default()
+        },
+        None,
+    )
+}
+
 /// Walk an embedded viewport with its current Text element scroll offsets.
 pub fn walk_app_tree_windowed_with_presentation(
     tree: &mut AppTree,
@@ -2489,6 +2533,8 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
             modal_viewport: None,
             dismissed_tooltip: None,
             preedit,
+            logical_focus: None,
+            anchor_viewport: None,
             #[cfg(native_shell)]
             menubars: None,
         },
@@ -3262,9 +3308,16 @@ fn paint_alert_dialog(
         ctx.current_background,
         ctx.blend_space,
     );
+    // A modal panel is a floating surface, as the fixed layers paint theirs.
+    let (background, foreground) = theme.tokens.popover_colors.unwrap_or_else(|| {
+        (
+            theme.tokens.card_fill.with_alpha(1.0),
+            seed_ambient_foreground(theme),
+        )
+    });
     ctx.scene.quad(Quad {
         rect,
-        fill: theme.dialog().panel.fill,
+        fill: background,
         corner_radii: CornerRadii::all(radius),
         stroke: Some(stroke),
     });
@@ -3299,8 +3352,8 @@ fn paint_alert_dialog(
             stroke: None,
         });
     }
-    ctx.current_background = theme.dialog().panel.fill;
-    ctx.current_foreground = seed_ambient_foreground(theme);
+    ctx.current_background = background;
+    ctx.current_foreground = foreground;
 }
 
 struct WalkLayout<'a> {
@@ -3384,6 +3437,8 @@ fn walk_app_tree_inner(
             modal_viewport: None,
             dismissed_tooltip: None,
             preedit,
+            logical_focus: None,
+            anchor_viewport: None,
             #[cfg(native_shell)]
             menubars: None,
         },
@@ -3415,6 +3470,8 @@ fn walk_app_tree_inner_with_snapshot(
         modal_viewport,
         dismissed_tooltip,
         preedit,
+        logical_focus,
+        anchor_viewport,
         #[cfg(native_shell)]
         menubars,
     }: WalkPaint<'_>,
@@ -3431,8 +3488,10 @@ fn walk_app_tree_inner_with_snapshot(
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
+    let logical_focus = logical_focus.unwrap_or(options.focused_node);
     let mut stats = WalkTraversal {
         preedit,
+        logical_focus,
         #[cfg(native_shell)]
         menubars,
         #[cfg(test)]
@@ -3479,6 +3538,7 @@ fn walk_app_tree_inner_with_snapshot(
     };
     let tree = source.tree();
     focused_node = focused_node.filter(|&id| tree.get(id).is_some());
+    let mut logical_focus = logical_focus.filter(|&id| tree.get(id).is_some());
     let generic_dialog = alert_dialog_panel(tree).and_then(|(trigger, panel)| {
         if !mikui_core::components::dialog::is_dialog(tree, trigger) {
             return None;
@@ -3494,7 +3554,7 @@ fn walk_app_tree_inner_with_snapshot(
     crate::components::navigation_menu::retained::place_controls(
         tree,
         &mut layout_result,
-        focused_node,
+        logical_focus,
         options.viewport.width,
     );
     let mut layers = fixed_layers::open(tree, visible);
@@ -3591,8 +3651,9 @@ fn walk_app_tree_inner_with_snapshot(
         }
     }
     focused_node = focused_node.filter(|&id| tree.get(id).is_some());
+    logical_focus = logical_focus.filter(|&id| tree.get(id).is_some());
     // A command highlight can move without revising either item button.
-    let highlighted_node = focused_node
+    let highlighted_node = logical_focus
         .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
     let cache = cache.and_then(|cache| {
         if focused_node != options.focused_node {
@@ -3833,7 +3894,9 @@ fn walk_app_tree_inner_with_snapshot(
             .into_iter()
             .flat_map(|owner| owner.panels())
             .peekable();
-        let visible = modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
+        let visible = anchor_viewport
+            .or(modal_viewport)
+            .unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
         while let Some(parts) = panels.next() {
             use mikui_core::{components::popover, geometry as geo};
             let Some(anchor) = ctx
@@ -3882,10 +3945,7 @@ fn walk_app_tree_inner_with_snapshot(
                 break;
             };
             // Keep the focused control visible on short windows.
-            let target = panels
-                .peek()
-                .map(|next| next.trigger)
-                .or(options.focused_node);
+            let target = panels.peek().map(|next| next.trigger).or(logical_focus);
             if let Some(focus) = target
                 .filter(|&id| parts.contains(tree, id))
                 .and_then(|id| {
@@ -3934,7 +3994,14 @@ fn walk_app_tree_inner_with_snapshot(
                 );
             }
         }
-        paint_automatic_tooltip(tree, &mut ctx, &measure, visible, dismissed_tooltip);
+        paint_automatic_tooltip(
+            tree,
+            &mut ctx,
+            &measure,
+            anchor_viewport.unwrap_or(visible),
+            logical_focus,
+            dismissed_tooltip,
+        );
     }
 
     if let Some(snapshot) = snapshot {
@@ -3955,7 +4022,7 @@ fn walk_app_tree_inner_with_snapshot(
                 },
             ),
             layout: layout_result,
-            focused_node,
+            focused_node: logical_focus,
         });
     }
 
@@ -4634,10 +4701,10 @@ fn walk_node_dispatch(
                 #[cfg(native_shell)]
                 if let Some(owner) = stats.menubars {
                     let model = mikui_core::components::menubar::model(props);
-                    let focus = (ctx.focused_node == Some(node.id))
+                    let focus = (stats.logical_focus == Some(node.id))
                         .then(|| {
                             owner
-                                .focus(ctx.focused_node)
+                                .focus(stats.logical_focus)
                                 .or_else(|| model.focus_target())
                         })
                         .flatten();
@@ -4668,9 +4735,18 @@ fn walk_node_dispatch(
                     .text_faces()
                     .for_weight(FontWeight::Medium);
             }
+            // A chart keeps its cursor for the focus it has, ringed or not.
+            let hovered = ctx.hovered_node;
+            if type_name == "chart"
+                && stats.logical_focus == Some(node.id)
+                && ctx.focused_node != Some(node.id)
+            {
+                ctx.hovered_node = Some(node.id);
+            }
             let outcome = ctx
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;
+            ctx.hovered_node = hovered;
             ctx.slug_font_id = regular;
             if let WgpuRenderOutcome::Floating {
                 primitives_from,
@@ -4775,10 +4851,11 @@ fn paint_automatic_tooltip(
     ctx: &mut WgpuRenderCtx<'_>,
     measure: &WgpuLeafMeasure<'_>,
     viewport: Rect,
+    focused: Option<NodeId>,
     dismissed: Option<NodeId>,
 ) {
     use mikui_core::{components::tooltip, geometry as geo};
-    let Some((props, anchor)) = [ctx.hovered_node, ctx.focused_node]
+    let Some((props, anchor)) = [ctx.hovered_node, focused]
         .into_iter()
         .flatten()
         .filter(|&id| Some(id) != dismissed)

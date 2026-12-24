@@ -1,3 +1,29 @@
+// While a modal is open the canvas lowers its alpha and its element carries
+// the scrim's colour, so that the browser mixes the two. Readers of a canvas
+// attachment have to do the same: lay the premultiplied RGBA bytes `data`,
+// stored in `format`, over the element's computed background colour. Runs in
+// the test page; install it with `eval` of CANVAS_BACKDROP.
+export function compositeCanvasBackdrop(data, format, canvas) {
+  const under = getComputedStyle(canvas).backgroundColor.match(/[\d.]+/g).map(Number);
+  if (under.length === 4 && under[3] !== 1) return data;
+  const decode = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const encode = v => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3] / 255;
+    if (alpha === 1) continue;
+    for (let c = 0; c < 3; c++) {
+      let value = data[i + c] / 255;
+      // An sRGB attachment stores the premultiplied value in linear light.
+      if (format.endsWith('-srgb')) value = alpha && encode(Math.min(1, decode(value) / alpha)) * alpha;
+      data[i + c] = Math.round(value * 255 + under[c] * (1 - alpha));
+    }
+    data[i + 3] = 255;
+  }
+  return data;
+}
+
+export const CANVAS_BACKDROP = `window.compositeCanvasBackdrop = ${compositeCanvasBackdrop}`;
+
 // Runs in the isolated browser test page. The canvas can be blank after
 // presentation on software adapters. Read the actual sRGB color attachment
 // that feeds the present pass instead. Resizing replaces that texture.
@@ -46,6 +72,7 @@ export function trackMessagePaint() {
         const offset = row * bytesPerRow;
         image.data.set(mapped.subarray(offset, offset + w * 4), row * w * 4);
       }
+      window.compositeCanvasBackdrop(image.data, texture.format, canvas);
       return image;
     } finally {
       clearTimeout(timer);

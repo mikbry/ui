@@ -155,7 +155,7 @@ use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
 use mikui_graphics::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport,
-    walk_app_tree_windowed_with_presentation, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
+    walk_app_tree_windowed_with_focus, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
     HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Primitive, Rect, Scene,
     ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
@@ -177,6 +177,7 @@ mod file_input;
 #[path = "canvas_links.rs"]
 mod links;
 mod overlay;
+mod scrim_backdrop;
 mod view_input;
 pub use dropdown::{CanvasDropdown, CanvasDropdownItem};
 
@@ -220,10 +221,20 @@ struct ReadableCanvas {
     present: OpaqueSrgbPresent,
 }
 
-/// What the frame's target is cleared with. The canvas is opaque and ignores
-/// alpha, but a scrim reads the target back as premultiplied values: a target
-/// that is sampled is cleared opaque, or a translucent theme surface would
-/// turn dark under a modal.
+/// Whether pressing `key` shows the focus ring on what is focused next:
+/// Escape only dismisses, and a modifier alone does nothing.
+fn shows_focus_ring(key: &str) -> bool {
+    !matches!(
+        key,
+        "Escape" | "Shift" | "Control" | "Alt" | "Meta" | "CapsLock"
+    )
+}
+
+/// What the frame's target is cleared with. The canvas ignores alpha except
+/// while a scrim is mixed by the browser, and a scrim reads the target back as
+/// premultiplied values: a target that is sampled is cleared opaque, or a
+/// translucent theme surface would turn dark under a modal, or let the colour
+/// behind the canvas through.
 fn clear_color(surface: mikui_graphics::Color, mode: CanvasRenderMode, sampled: bool) -> [f32; 4] {
     let [r, g, b, a] = match mode {
         CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
@@ -278,6 +289,8 @@ struct CanvasApp {
     /// Whether the canvas format can be sampled. Without it a scrim paints its
     /// flat fallback.
     scrim_target_supported: bool,
+    /// The colour behind the canvas while the browser mixes a scrim.
+    scrim_backdrop: Option<scrim_backdrop::ScrimBackdrop>,
     active_render_mode: CanvasRenderMode,
     core: mikui_core::components::Mikui,
     retired: Retired,
@@ -1082,6 +1095,11 @@ impl CanvasApp {
             CanvasRenderMode::Direct
         };
         let caret_visible = self.caret_blink_phase();
+        let shown = |node: &NodeId| {
+            self.native_link_is_focus_visible(*node) && !self.dropdowns.is_open_on(*node)
+        };
+        let ring = self.interaction.ring_focus(self.core.tree()).filter(shown);
+        let focus = self.interaction.focused_node.filter(shown);
         let mut options = WalkOptions {
             viewport,
             theme: self.theme,
@@ -1107,11 +1125,7 @@ impl CanvasApp {
             // #391: the canvas-pane half of #388's native Tab-focus
             // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
             // comment for how `self.focused_node` gets set.
-            focused_node: self.interaction.focused_node.filter(|&node| {
-                self.overlay.pointer_focus != Some(node)
-                    && self.native_link_is_focus_visible(node)
-                    && !self.dropdowns.is_open_on(node)
-            }),
+            focused_node: ring,
             // Keep the canvas walker's existing backdrop policy in both modes.
             root_backdrop: None,
             blend_space: match mode {
@@ -1120,7 +1134,13 @@ impl CanvasApp {
             },
         };
         self.popovers.reconcile(self.core.tree());
-        let modal_viewport = overlay_viewport.unwrap_or_else(|| {
+        // A modal is centred in the canvas's own window, as a fixed overlay
+        // is; what hangs off an anchor stays clear of every frame's edge.
+        let modal = (self.overlay_modal_open()
+            || !mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
+                .is_empty())
+        .then(|| self.window_viewport());
+        let visible = overlay_viewport.unwrap_or_else(|| {
             if self.popovers.top().is_none()
                 && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
                     .is_empty()
@@ -1131,11 +1151,13 @@ impl CanvasApp {
             }
         });
         let output = loop {
-            match walk_app_tree_windowed_with_presentation(
+            match walk_app_tree_windowed_with_focus(
                 &mut self.retired.scope(self.core.tree_mut()),
                 &self.registry,
                 &options,
-                modal_viewport,
+                focus,
+                visible,
+                modal,
                 Some(&self.popovers),
                 self.dismissed_tooltip,
                 Some(&self.interaction.text_offsets),
@@ -1467,6 +1489,22 @@ impl CanvasApp {
     }
 
     fn draw(&mut self, scene: &Scene, mode: CanvasRenderMode) {
+        // A scrim samples what is under it. Where the frame's target can be
+        // sampled, the browser is left to mix the scrim's colour: see
+        // `scrim_backdrop`.
+        let can_sample = self.scrim_target_supported
+            || self.readable.is_some() && mode == CanvasRenderMode::ReadableSrgb;
+        let through = can_sample
+            .then(|| scrim_backdrop::shared_color(scene))
+            .flatten();
+        let previous_alpha_mode = self.config.alpha_mode;
+        let alpha_mode = scrim_backdrop::alpha_mode(through);
+        // Configuring discards the canvas's contents, so it comes before the
+        // frame is taken.
+        if alpha_mode != previous_alpha_mode {
+            self.config.alpha_mode = alpha_mode;
+            self.surface.configure(&self.device, &self.config);
+        }
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -1480,6 +1518,11 @@ impl CanvasApp {
                 web_sys::console::warn_1(
                     &format!("mikui-web canvas: get_current_texture: {other:?}").into(),
                 );
+                // The element's background still belongs to the last frame.
+                if alpha_mode != previous_alpha_mode {
+                    self.config.alpha_mode = previous_alpha_mode;
+                    self.surface.configure(&self.device, &self.config);
+                }
                 return;
             }
         };
@@ -1520,6 +1563,13 @@ impl CanvasApp {
             (None, Some(present)) => (&mut self.renderer, present.target(&self.device, physical)),
             (None, None) => (&mut self.renderer, &view),
         };
+        renderer.set_scrims_in_alpha(through.is_some());
+        // In the same task as the frame that needs it.
+        scrim_backdrop::ScrimBackdrop::show(
+            &mut self.scrim_backdrop,
+            &self.canvas.style(),
+            through,
+        );
         let surface = self.theme.tokens.surface;
         let [r, g, b, a] = clear_color(surface, mode, sampleable);
 
@@ -1654,6 +1704,28 @@ impl CanvasApp {
         Rect::new(
             Point::new(visible.origin.x, visible.origin.y),
             Size::new(visible.size.width, visible.size.height),
+        )
+    }
+
+    /// The part of the canvas inside its own window, whatever clips the
+    /// frames around it.
+    fn window_viewport(&self) -> Rect {
+        let rect = self.canvas.get_bounding_client_rect();
+        let size =
+            |value: Result<wasm_bindgen::JsValue, _>| value.ok().and_then(|value| value.as_f64());
+        let window = web_sys::window();
+        let width = window.as_ref().and_then(|w| size(w.inner_width()));
+        let height = window.as_ref().and_then(|w| size(w.inner_height()));
+        let x = (-rect.left()).max(0.0) as f32;
+        let y = (-rect.top()).max(0.0) as f32;
+        let end = |limit: Option<f64>, start: f64, own: f32| {
+            limit.map_or(own, |limit| own.min((limit - start) as f32))
+        };
+        let right = end(width, rect.left(), self.logical_size.0);
+        let bottom = end(height, rect.top(), self.logical_size.1);
+        Rect::new(
+            Point::new(x, y),
+            Size::new((right - x).max(0.0), (bottom - y).max(0.0)),
         )
     }
 
@@ -1813,6 +1885,15 @@ impl CanvasApp {
     /// [`CanvasApp::drag_pointer_id`]'s own doc) and for multi-pointer
     /// isolation below.
     fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32, touch: bool) {
+        let pressed = hit_test(
+            &self.hit_tests,
+            Point::new(
+                (x / self.device_pixel_ratio) as f32,
+                (y / self.device_pixel_ratio) as f32,
+            ),
+        )
+        .map(|hit| hit.node);
+        self.interaction.pointer_input(pressed);
         if self.view_drag.is_some() {
             return;
         }
@@ -2420,8 +2501,6 @@ impl CanvasApp {
                 })
                 .or_else(|| clicked_keyboard_focus(self.core.tree(), focus_target)),
         );
-        self.overlay.pointer_focus =
-            pointer_focus.filter(|&id| self.interaction.focused_node == Some(id));
         if let Some(click) = click {
             self.fire_action(click, cursor);
             self.activate_overlay(click.node);
@@ -2499,7 +2578,6 @@ impl CanvasApp {
     /// first when this returns `true`.
     fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
         if new_focus != self.interaction.focused_node {
-            self.overlay.pointer_focus = None;
             self.key_pressed_button = None;
             self.dropdowns.focus_changed(new_focus);
             if let Some(top) = self.popovers.top() {
@@ -2561,7 +2639,7 @@ impl CanvasApp {
     /// The listener resolves the target before borrowing the app here.
     /// Leave default Tab navigation to the browser if focus did not move.
     fn apply_tab_press(&mut self, new_focus: NodeId) -> bool {
-        self.overlay.pointer_focus = None;
+        self.interaction.keyboard_input();
         if Some(new_focus) == self.interaction.focused_node {
             return self.scroll_into_view(new_focus);
         }
@@ -3168,6 +3246,9 @@ impl CanvasApp {
     /// independent access to the app, so the listener dispatches them after
     /// this borrow ends.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> Option<PendingKeyOp> {
+        if shows_focus_ring(&event.key()) && !event.ctrl_key() && !event.meta_key() {
+            self.interaction.keyboard_input();
+        }
         // #385: fed unconditionally — `shift_held`/`key_ownership` must
         // already be current the instant a dialog opens, not just once
         // one already has — see `route_confirm_dialog_pointer`'s doc
@@ -6969,6 +7050,12 @@ impl CanvasHandle {
         })
     }
 
+    /// Test/debug: whether the canvas is configured so that the browser mixes
+    /// a scrim's colour with what shows through it.
+    pub fn debug_scrim_in_alpha(&self) -> bool {
+        self.inner.borrow().config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied
+    }
+
     /// The visible viewport [x, y, width, height] in canvas-local CSS pixels.
     pub fn debug_overlay_viewport(&self) -> [f32; 4] {
         let rect = self.inner.borrow().visible_viewport();
@@ -7135,7 +7222,18 @@ impl CanvasHandle {
                 use mikui_core::components::alert_dialog;
                 let wrapper = tree.get(trigger.parent?)?;
                 let panel = *wrapper.children.get(1)?;
+                let focused = app.interaction.focused_node;
+                let focus = [
+                    ("trigger", Some(layout.node)),
+                    ("cancel", alert_dialog::cancel_button_id(tree, layout.node)),
+                    ("action", alert_dialog::action_button_id(tree, layout.node)),
+                    ("link", alert_dialog::description_link_id(tree, layout.node)),
+                ]
+                .into_iter()
+                .find(|&(_, id)| id.is_some() && id == focused)
+                .map(|(name, _)| name);
                 Some(serde_json::json!({
+                    "focus": focus,
                     "trigger": rect(layout.node),
                     "panel": rect(panel),
                     "cancel": alert_dialog::cancel_button_id(tree, layout.node).and_then(rect),
@@ -7727,6 +7825,7 @@ pub async fn mount_with_render_mode(
         readable,
         scrim_present: None,
         scrim_target_supported,
+        scrim_backdrop: None,
         active_render_mode: CanvasRenderMode::Direct,
         core,
         retired: Retired::default(),
@@ -8150,7 +8249,11 @@ fn wire_listeners(
                 {
                     CanvasApp::tab_to(&app, entry);
                 } else {
-                    CanvasApp::update(&app, |app| app.on_canvas_focus(entry));
+                    // Focus reached the canvas without a press: by Tab.
+                    CanvasApp::update(&app, |app| {
+                        app.interaction.keyboard_input();
+                        app.on_canvas_focus(entry);
+                    });
                 }
             }
         }) as Box<dyn FnMut(web_sys::FocusEvent)>);

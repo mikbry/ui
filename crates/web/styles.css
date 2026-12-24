@@ -231,8 +231,8 @@
     padding: 0.25rem;
     border: 1px solid var(--border, oklch(0.922 0 0));
     border-radius: var(--radius, 0.5rem);
-    background-color: var(--popover, oklch(1 0 0));
-    color: var(--popover-foreground, oklch(0.145 0 0));
+    background-color: var(--popover, var(--card, oklch(1 0 0)));
+    color: var(--popover-foreground, var(--card-foreground, oklch(0.145 0 0)));
     box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
   }
 
@@ -473,8 +473,8 @@
   }
 
   :where(.mikui-popover) {
-    background-color: var(--popover, oklch(1 0 0));
-    color: var(--popover-foreground, oklch(0.145 0 0));
+    background-color: var(--popover, var(--card, oklch(1 0 0)));
+    color: var(--popover-foreground, var(--card-foreground, oklch(0.145 0 0)));
     border-radius: var(--radius, 0.5rem);
     box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
   }
@@ -1579,8 +1579,8 @@
     padding: .25rem;
     border: 1px solid var(--border, oklch(0.922 0 0));
     border-radius: var(--radius, .5rem);
-    background: var(--popover, var(--background, oklch(1 0 0)));
-    color: var(--popover-foreground, var(--foreground, oklch(0.145 0 0)));
+    background: var(--popover, var(--card, oklch(1 0 0)));
+    color: var(--popover-foreground, var(--card-foreground, oklch(0.145 0 0)));
     box-shadow: 0 4px 8px rgb(0 0 0 / .1);
   }
 
@@ -1933,8 +1933,8 @@
     padding: .25rem;
     border: 1px solid var(--border, oklch(0.922 0 0));
     border-radius: var(--radius, .5rem);
-    background: var(--popover, oklch(1 0 0));
-    color: var(--popover-foreground, oklch(0.145 0 0));
+    background: var(--popover, var(--card, oklch(1 0 0)));
+    color: var(--popover-foreground, var(--card-foreground, oklch(0.145 0 0)));
     box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
     text-align: start;
     font-size: .875rem;
@@ -2347,8 +2347,8 @@
     overflow: auto;
     padding: 1rem;
     border-radius: var(--radius-xl, .75rem);
-    background: var(--popover, oklch(1 0 0));
-    color: var(--popover-foreground, oklch(0.145 0 0));
+    background: var(--popover, var(--card, oklch(1 0 0)));
+    color: var(--popover-foreground, var(--card-foreground, oklch(0.145 0 0)));
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
   }
   :where([data-slot="alert-dialog-header"]) {
@@ -2389,6 +2389,15 @@
     margin-block-end: .5rem;
     border-radius: var(--radius-md, .375rem);
     background: var(--muted, oklch(0.97 0 0));
+  }
+  /* An icon without a size class is 24 px here. Its own size is inline. */
+  :where([data-slot="alert-dialog-media"] > .mikui-icon:not([class*="size-"])) {
+    width: 1.5rem !important;
+    height: 1.5rem !important;
+  }
+  :where([data-slot="alert-dialog-media"] > .mikui-icon:not([class*="size-"]) > svg) {
+    width: 100%;
+    height: 100%;
   }
   :where([data-slot="alert-dialog-media"][data-variant="destructive"]) {
     color: var(--destructive, oklch(0.577 0.245 27.325));

@@ -3,16 +3,21 @@
 // reference pane; the canvas is read before and after opening, and the open
 // pixels are compared with that filter applied to the closed ones.
 //
+// For Alert Dialog and Dialog the page colour is also checked as it reaches
+// the screen: the canvas's own texture, mixed with its element's background as
+// a browser mixes them.
+//
 // Run `./build.sh` first. Pixels come from the WebGPU attachment the canvas
 // draws into: compositor screenshots are blank on software adapters.
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
+import {CANVAS_BACKDROP} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 // The first example of each component; Questionnaire's is its dialog layout.
 const cases = [
-  {component: 'alert-dialog', example: 'demo', overlay: 'alert-dialog-overlay'},
-  {component: 'dialog', example: 'demo', overlay: 'dialog-overlay'},
+  {component: 'alert-dialog', example: 'demo', overlay: 'alert-dialog-overlay', screen: true},
+  {component: 'dialog', example: 'demo', overlay: 'dialog-overlay', screen: true},
   {component: 'drawer', example: 'demo', overlay: 'drawer-overlay'},
   {component: 'questionnaire', example: 'dialog', overlay: 'dialog-overlay'},
 ];
@@ -69,13 +74,21 @@ async function referenceScrim({component, example, overlay}, theme) {
         }
         return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
       };
-      return {white: paint('#fff'), black: paint('#000'), filter: style.backdropFilter, opacity: style.opacity};
+      const page = [document.body, document.documentElement].map(element => getComputedStyle(element).backgroundColor)
+        .find(color => color !== 'rgba(0, 0, 0, 0)');
+      const context = Object.assign(document.createElement('canvas'), {width: 1, height: 1})
+        .getContext('2d', {willReadFrequently: true});
+      context.fillStyle = page;
+      context.fillRect(0, 0, 1, 1);
+      return {white: paint('#fff'), black: paint('#000'), page: [...context.getImageData(0, 0, 1, 1).data].slice(0, 3),
+        filter: style.backdropFilter, opacity: style.opacity};
     })()`);
     assert.equal(computed.opacity, '1', `${component} reference overlay has settled`);
     const alpha = 1 - (computed.white[0] - computed.black[0]) / 255;
     const blur = /^blur\(([\d.]+)px\)$/.exec(computed.filter)?.[1];
     assert.ok(alpha > 0 && blur, `${component} reference overlay: ${JSON.stringify(computed)}`);
-    return {color: computed.black.map(c => c / alpha), alpha, blur: Number(blur), label: trigger.label};
+    return {color: computed.black.map(c => c / alpha), alpha, blur: Number(blur), page: computed.page,
+      label: trigger.label};
   });
 }
 
@@ -114,17 +127,90 @@ function trackScrimPaint() {
       for (let i = 0; i < line.length; i += 0x8000) text += String.fromCharCode(...line.subarray(i, i + 0x8000));
     }
     buffer.destroy();
+    const rgba = Uint8Array.from(text, c => c.charCodeAt(0));
+    window.compositeCanvasBackdrop(rgba, texture.format, canvas);
+    text = '';
+    for (let i = 0; i < rgba.length; i += 0x8000) text += String.fromCharCode(...rgba.subarray(i, i + 0x8000));
     return {width, height, scale: width / bounds.width, top: -bounds.y - origin.y, data: btoa(text)};
   };
 }
 
+// Runs in the canvas page, before the canvas is (re)configured. Copies the
+// top of the canvas's own texture right after each submit that draws into it:
+// the texture is gone once the frame is presented.
+function trackCanvasScreen() {
+  const {configure, getCurrentTexture} = GPUCanvasContext.prototype;
+  const submit = GPUQueue.prototype.submit;
+  let device, alphaMode, frame, last;
+  GPUCanvasContext.prototype.configure = function (descriptor) {
+    ({device, alphaMode = 'opaque'} = descriptor);
+    const usage = (descriptor.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC;
+    return configure.call(this, {...descriptor, usage});
+  };
+  GPUCanvasContext.prototype.getCurrentTexture = function () {
+    frame = getCurrentTexture.call(this);
+    return frame;
+  };
+  GPUQueue.prototype.submit = function (commands) {
+    submit.call(this, commands);
+    const texture = frame;
+    if (!texture || !(texture.usage & GPUTextureUsage.COPY_SRC)) return;
+    frame = null;
+    const canvas = document.querySelector('canvas');
+    const bounds = canvas.getBoundingClientRect();
+    const origin = {x: 0, y: Math.max(0, Math.round(-bounds.y))};
+    const size = [texture.width, Math.min(320, texture.height - origin.y)];
+    const bytesPerRow = Math.ceil(texture.width * 4 / 256) * 256;
+    const buffer = device.createBuffer({size: bytesPerRow * size[1], usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+    const encoder = device.createCommandEncoder();
+    encoder.copyTextureToBuffer({texture, origin}, {buffer, bytesPerRow}, size);
+    submit.call(this, [encoder.finish()]);
+    last?.buffer.destroy();
+    last = {buffer, bytesPerRow, format: texture.format, alphaMode};
+  };
+  // One pixel of the last presented frame: straight colour and alpha, and the
+  // element's background.
+  window.readCanvasScreen = async (x, y) => {
+    if (!last) throw Error('No presented canvas frame captured');
+    const {buffer, bytesPerRow, format, alphaMode} = last;
+    await buffer.mapAsync(GPUMapMode.READ);
+    const at = y * bytesPerRow + x * 4;
+    const bytes = [...new Uint8Array(buffer.getMappedRange()).slice(at, at + 4)];
+    buffer.unmap();
+    if (format.startsWith('bgra')) [bytes[0], bytes[2]] = [bytes[2], bytes[0]];
+    // An opaque canvas ignores its alpha.
+    const alpha = alphaMode === 'premultiplied' ? bytes[3] / 255 : 1;
+    const background = getComputedStyle(document.querySelector('canvas')).backgroundColor.match(/[\d.]+/g).map(Number);
+    return {color: bytes.slice(0, 3).map(v => alpha ? v / alpha : 0), alpha, background: background.slice(0, 3)};
+  };
+}
+
+// A display whose transfer curve is not sRGB's, where the browser mixes
+// translucent layers. A pure 1.8 power curve is one that Macs have used; any
+// curve other than sRGB's tells a colour mixed here from one mixed in sRGB.
+const toDisplay = level => {
+  const v = level / 255;
+  return 255 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) ** (1 / 1.8);
+};
+
+function compareScreen(name, screen, scrim) {
+  const mix = (top, alpha, under) => top.map((v, c) => toDisplay(v) * alpha + toDisplay(under[c]) * (1 - alpha));
+  const expected = mix(scrim.color, scrim.alpha, scrim.page);
+  const shown = mix(screen.color, screen.alpha, screen.background);
+  const detail = `${name}: page on screen ${shown.map(Math.round)}, reference ${expected.map(Math.round)}`;
+  assert.ok(distance(shown, expected) <= 1, detail);
+  console.log('PASS ' + detail);
+}
+
 // The canvas strip closed and open. Direct mode has no readable attachment
 // until a modal opens, so it has no closed strip of its own.
-async function canvasStrips({component, example}, theme, label, mode) {
+async function canvasStrips({component, example}, theme, label, mode, probe) {
   const url = `http://127.0.0.1:${port}/webgpu.html?component=${component}&theme=${theme}&canvasRenderMode=${mode}`;
   return withPage(url, async cdp => {
     const read = expression => evaluate(cdp, expression, {awaitPromise: true});
+    await read(CANVAS_BACKDROP);
     await read(`(${trackScrimPaint})()`);
+    await read(`(${trackCanvasScreen})()`);
     // A new width allocates a new attachment, which the hook then sees.
     await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
     const find = `import('./pkg-canvas/shadcn_parity.js').then(m => {
@@ -157,7 +243,10 @@ async function canvasStrips({component, example}, theme, label, mode) {
     }, `${component} ${theme} ${mode} canvas opened and settled`);
     assert.equal(await read("import('./pkg-canvas/shadcn_parity.js').then(m => m.debug_uses_readable_srgb())"),
       mode === 'readable', `${component} ${mode} canvas mode`);
-    return {closed, open, trigger};
+    // `probe` chooses the pixel to read on screen from the closed strip.
+    const at = probe?.(closed, trigger);
+    const screen = at && await read(`readCanvasScreen(${at.x}, ${at.y})`);
+    return {closed, open, trigger, screen};
   });
 }
 
@@ -275,17 +364,27 @@ try {
     for (const theme of themes) {
       const name = `${row.component} ${theme}`;
       const scrim = await referenceScrim(row, theme);
-      const readable = await canvasStrips(row, theme, scrim.label, 'readable');
+      // The probe is chosen once, on the readable canvas's closed page.
+      let probe, scale;
+      const choose = (strip, trigger) => {
+        if (strip) {
+          const closed = decode(strip);
+          scale = closed.scale;
+          probe = probes(closed, {...trigger, x: trigger.x * scale, y: trigger.y * scale}, scrim.blur * scale);
+        }
+        return probe.flat;
+      };
+      const readable = await canvasStrips(row, theme, scrim.label, 'readable', choose);
       const closed = decode(readable.closed);
-      const trigger = {...readable.trigger, x: readable.trigger.x * closed.scale, y: readable.trigger.y * closed.scale};
-      const probe = probes(closed, trigger, scrim.blur * closed.scale);
       compare(name, closed, decode(readable.open), probe, scrim, true);
+      if (row.screen) compareScreen(name, readable.screen, scrim);
       // Direct mode, which the canvas uses when it mounts without asking for
       // readable sRGB, draws through its own attachment while a modal is open.
       // Its closed pixels blend differently by a little, hence the wider edge.
-      if (row.component === 'dialog') {
-        const direct = await canvasStrips(row, theme, scrim.label, 'direct');
+      if (row.screen) {
+        const direct = await canvasStrips(row, theme, scrim.label, 'direct', choose);
         compare(`${name} direct`, closed, decode(direct.open), probe, scrim, false);
+        compareScreen(`${name} direct`, direct.screen, scrim);
       }
     }
   }

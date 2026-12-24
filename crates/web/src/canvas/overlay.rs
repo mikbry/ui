@@ -20,9 +20,6 @@ pub(super) struct Input {
     restore_trigger: Option<NodeId>,
     hovered_control: Option<NodeId>,
     clock: Option<Wakeup>,
-    /// Retain the Tab position inside a popover without drawing a keyboard
-    /// halo or using a mouse click as a keyboard preview signal.
-    pub(super) pointer_focus: Option<NodeId>,
 }
 
 /// One cancellable browser wakeup per canvas. The transition and its
@@ -532,10 +529,12 @@ impl CanvasApp {
         let hit = cursor
             .and_then(|pos| hit_test(&self.hit_tests, pos))
             .map(|hit| hit.node);
+        // A trigger focused by a pointer previews on hover only.
+        let ring = self.interaction.ring_focus(tree);
         let focused = self
             .interaction
             .focused_node
-            .filter(|&id| self.overlay.pointer_focus != Some(id))
+            .filter(|&id| ring == Some(id) || !overlay::hover_anchor(tree, id))
             .and_then(|id| overlay::hover_trigger_for(tree, id));
         let pointer = self
             .overlay

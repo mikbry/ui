@@ -49,6 +49,8 @@ pub(super) struct ScrimRenderer {
     composite: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     linear_target: bool,
+    /// See [`super::EmbeddedRenderer::set_scrims_in_alpha`].
+    pub(super) in_alpha: bool,
     scratch: Option<((u32, u32), wgpu::TextureView)>,
 }
 
@@ -144,6 +146,7 @@ impl ScrimRenderer {
             composite,
             sampler,
             linear_target,
+            in_alpha: false,
             scratch: None,
         }
     }
@@ -211,6 +214,7 @@ impl ScrimRenderer {
             *slot = value.to_bits();
         }
         params[10] = u32::from(self.linear_target);
+        params[11] = u32::from(self.in_alpha);
         // One buffer per scrim: nested scrims share one submission.
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mikui-graphics Scrim Parameters"),

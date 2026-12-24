@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::sync::Weak;
 
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 
 /// Focus, hover, scroll and text-gesture state of one window.
 ///
@@ -34,6 +34,9 @@ pub struct InteractionState {
     pub scroll_pages: Vec<(NodeId, usize)>,
     /// Scroll area that paging keys act on.
     pub focused_scroll_area: Option<NodeId>,
+    /// Whether the last input that can move the focus was a pointer. The
+    /// default, no input yet, shows the focus ring.
+    focus_from_pointer: bool,
     tree: Option<Weak<()>>,
 }
 
@@ -95,6 +98,36 @@ impl InteractionState {
         self.focused_node.filter(|&id| self.answers(tree, id))
     }
 
+    /// Record a pointer press on `target`, before it moves the focus. Focus
+    /// that the press moves, or that the application moves next, shows no
+    /// ring. A press on the node that already shows its ring, or on nothing,
+    /// changes nothing, as in a browser.
+    pub fn pointer_input(&mut self, target: Option<NodeId>) {
+        let ringed = !self.focus_from_pointer && self.focused_node.is_some();
+        if ringed && (target.is_none() || target == self.focused_node) {
+            return;
+        }
+        self.focus_from_pointer = true;
+    }
+
+    /// Record a key press: Tab, or any key that acts on the focused control or
+    /// moves the focus. Not Escape, which only dismisses, and not a modifier.
+    pub fn keyboard_input(&mut self) {
+        self.focus_from_pointer = false;
+    }
+
+    /// The node to paint the focus ring on: the focused node when the focus
+    /// came from the keyboard, as CSS `:focus-visible` has it. A focus the
+    /// application moves follows the last input. A text editor shows its
+    /// focus always.
+    ///
+    /// Only paint follows this. [`Self::focused`] is the focus for keys and
+    /// accessibility.
+    pub fn ring_focus(&self, tree: &AppTree) -> Option<NodeId> {
+        self.focused(tree)
+            .filter(|&id| !self.focus_from_pointer || is_text_editor(tree, id))
+    }
+
     pub fn hovered(&self, tree: &AppTree) -> Option<NodeId> {
         self.hovered_node.filter(|&id| self.answers(tree, id))
     }
@@ -134,5 +167,65 @@ impl InteractionState {
     pub fn focused_scroll_area(&self, tree: &AppTree) -> Option<NodeId> {
         self.focused_scroll_area
             .filter(|&id| self.answers(tree, id))
+    }
+}
+
+fn is_text_editor(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id).is_some_and(|node| match &node.kind {
+        NodeKind::TextField(_) => true,
+        NodeKind::Custom { type_name, .. } => {
+            matches!(
+                type_name.as_str(),
+                "input_otp" | "textarea" | "command_query"
+            )
+        }
+        _ => false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{Button, Mikui, TextField};
+
+    fn first(tree: &AppTree, editor: bool) -> NodeId {
+        tree.nodes()
+            .find(|node| match &node.kind {
+                NodeKind::TextField(_) => editor,
+                NodeKind::Button(_) => !editor,
+                _ => false,
+            })
+            .expect("node")
+            .id
+    }
+
+    #[test]
+    fn a_ring_follows_the_keyboard_and_a_text_editor_shows_it_always() {
+        let core = Mikui::new()
+            .child(Button::new("Save"))
+            .child(TextField::new("Name"));
+        let tree = core.tree();
+        let (button, editor) = (first(tree, false), first(tree, true));
+        let mut state = InteractionState {
+            focused_node: Some(button),
+            ..InteractionState::default()
+        };
+        // Focus the application moved before any input.
+        assert_eq!(state.ring_focus(tree), Some(button));
+        // A press on the ringed node, or on nothing, leaves the ring.
+        state.pointer_input(Some(button));
+        state.pointer_input(None);
+        assert_eq!(state.ring_focus(tree), Some(button));
+        // A press that moves the focus takes it.
+        state.pointer_input(Some(editor));
+        assert_eq!(state.ring_focus(tree), None);
+        assert_eq!(state.focused(tree), Some(button), "only paint changes");
+        // Focus the application moves follows the last input.
+        state.focused_node = Some(editor);
+        assert_eq!(state.ring_focus(tree), Some(editor), "a text editor");
+        state.focused_node = Some(button);
+        assert_eq!(state.ring_focus(tree), None);
+        state.keyboard_input();
+        assert_eq!(state.ring_focus(tree), Some(button));
     }
 }

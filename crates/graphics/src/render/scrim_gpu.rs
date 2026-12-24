@@ -459,6 +459,120 @@ fn a_scene_without_a_scrim_is_unchanged_and_allocates_nothing() {
     }
 }
 
+/// Straight sRGB-encoded rgb and alpha of one stored pixel.
+fn straight(target: Target, stored: &[u8]) -> [f64; 4] {
+    let alpha = f64::from(stored[3]) / 255.0;
+    let channel = |byte: u8| {
+        let value = f64::from(byte) / 255.0;
+        if alpha == 0.0 {
+            return 0.0;
+        }
+        match target {
+            Target::Encoded => value / alpha,
+            Target::Srgb => f64::from(linear_to_srgb(srgb_to_linear(value as f32) / alpha as f32)),
+        }
+    };
+    [
+        channel(stored[0]),
+        channel(stored[1]),
+        channel(stored[2]),
+        alpha,
+    ]
+}
+
+#[test]
+fn a_scrim_left_to_the_host_lowers_alpha_and_paints_no_colour() {
+    let gpu = Gpu::new();
+    for (name, page) in pages() {
+        for recipe in [Recipe::MODAL, Recipe::FLOATING_PANEL] {
+            // Not black, so that a colour painted by mistake shows.
+            let color = Color::rgba(0.2, 0.4, 0.6, recipe.alpha);
+            let primitive = Primitive::Scrim(Scrim {
+                rect: full((W, H), 1.0),
+                color,
+                sigma: recipe.blur,
+                fallback: color,
+            });
+            let scene = scene((W, H), 1.0, [primitive]);
+            // The blurred page, and its share of the mix as alpha.
+            let share = 1.0 - f64::from(recipe.alpha);
+            let mut expected = page
+                .convolve(f64::from(recipe.blur), false)
+                .convolve(f64::from(recipe.blur), true);
+            for pixel in &mut expected.pixels {
+                *pixel = pixel.map(|value| value * share);
+            }
+            for target in TARGETS {
+                let label = format!("{name}, {recipe:?}, {target:?}");
+                let texture = gpu.texture(target.format(), (W, H));
+                gpu.write(&texture, &target.store(&page));
+                let mut renderer = gpu.renderer(target);
+                renderer.set_scrims_in_alpha(true);
+                gpu.draw(&mut renderer, &texture, &scene);
+                let actual = gpu.read(&texture);
+                assert_close(&actual, &target.store(&expected), W, &label);
+
+                // Laid over the scrim's colour it is what painting gives.
+                let painted = gpu.render(target, &page, &scene);
+                for (shown, painted) in actual.chunks(4).zip(painted.chunks(4)) {
+                    let shown = straight(target, shown);
+                    let painted = straight(target, painted);
+                    for (c, under) in [color.r, color.g, color.b].into_iter().enumerate() {
+                        let mixed = shown[c] * shown[3] + f64::from(under) * (1.0 - shown[3]);
+                        // Both are 8-bit results: compare them as levels.
+                        let (mixed, painted) =
+                            ((mixed * 255.0).round(), (painted[c] * 255.0).round());
+                        assert!(
+                            (mixed - painted).abs() <= 1.0,
+                            "{label}: {mixed} over the colour, {painted} painted"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_panel_after_a_scrim_left_to_the_host_is_opaque_and_nested_scrims_multiply() {
+    let gpu = Gpu::new();
+    let panel = Primitive::Quad(Quad {
+        rect: Rect::new(Point::new(32.0, 24.0), Size::new(64.0, 48.0)),
+        fill: Color::from_srgb(0.9, 0.5, 0.2),
+        corner_radii: CornerRadii::all(0.0),
+        stroke: None,
+    });
+    let (_, page) = pages().swap_remove(4);
+    for target in TARGETS {
+        let draw = |primitives: &[Primitive]| {
+            let texture = gpu.texture(target.format(), (W, H));
+            gpu.write(&texture, &target.store(&page));
+            let mut renderer = gpu.renderer(target);
+            renderer.set_scrims_in_alpha(true);
+            gpu.draw(
+                &mut renderer,
+                &texture,
+                &scene((W, H), 1.0, primitives.iter().cloned()),
+            );
+            gpu.read(&texture)
+        };
+        let one = modal((W, H), target);
+        let behind = draw(&[one.clone(), panel.clone()]);
+        let plain = gpu.render(target, &page, &scene((W, H), 1.0, [panel.clone()]));
+        let middle = ((48 * W + 64) * 4) as usize;
+        assert_eq!(behind[middle..middle + 4], plain[middle..middle + 4]);
+        assert_eq!(behind[middle + 3], 255, "{target:?}");
+
+        let nested = draw(&[one.clone(), one]);
+        let share = (1.0 - f64::from(Recipe::MODAL.alpha)).powi(2);
+        let alpha = i32::from(nested[3]);
+        assert!(
+            (alpha - (share * 255.0).round() as i32).abs() <= 1,
+            "{target:?}: nested alpha {alpha}"
+        );
+    }
+}
+
 #[test]
 fn nested_scrims_apply_one_over_the_other() {
     let gpu = Gpu::new();
