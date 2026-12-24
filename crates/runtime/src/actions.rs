@@ -42,6 +42,12 @@ pub struct ActionId {
 }
 
 impl ActionId {
+    /// Names no registered action.
+    pub(crate) const NONE: Self = Self {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+
     pub fn index(&self) -> u32 {
         self.index
     }

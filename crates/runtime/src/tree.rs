@@ -794,6 +794,7 @@ pub(crate) struct Slot {
     pub(crate) key: Option<crate::reconcile::NodeKey>,
     pub(crate) facts: Option<&'static crate::reconcile::Facts>,
     pub(crate) after: Option<crate::reconcile::AfterRun>,
+    pub(crate) before: Option<crate::reconcile::BeforeCompare>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
     own_revision: u64,
@@ -1331,6 +1332,29 @@ impl AppTree {
         if self.get(id).is_some() {
             self.nodes[id.index as usize].after =
                 Some(crate::reconcile::AfterRun(std::rc::Rc::new(hook)));
+        }
+    }
+
+    /// Run `hook` before a comparison compares this view's node with its live
+    /// one. It receives the live tree, the live node and the view's kind, in
+    /// which it can show the live node's own state. An inserted node has none.
+    #[doc(hidden)]
+    pub fn set_before_compare(
+        &mut self,
+        id: NodeId,
+        hook: impl Fn(&AppTree, NodeId, &mut NodeKind) + 'static,
+    ) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].before =
+                Some(crate::reconcile::BeforeCompare(std::rc::Rc::new(hook)));
+        }
+    }
+
+    /// Forget `id`'s hook before the comparison, to compare without it.
+    #[doc(hidden)]
+    pub fn clear_before_compare(&mut self, id: NodeId) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].before = None;
         }
     }
 
@@ -2814,12 +2838,14 @@ impl AppTree {
         slot.key = None;
         slot.facts = None;
         let after = slot.after.take();
+        let before = slot.before.take();
         let attachments = std::mem::take(&mut slot.attachments);
         slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
         self.retire(after);
+        self.retire(before);
         if !attachments.is_empty() {
             self.retire(attachments);
         }
@@ -2858,6 +2884,7 @@ impl AppTree {
                 key: None,
                 facts: None,
                 after: None,
+                before: None,
                 attachments: Vec::new(),
                 rich_text: None,
                 direction: None,

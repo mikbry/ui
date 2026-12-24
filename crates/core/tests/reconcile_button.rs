@@ -291,21 +291,69 @@ fn leading_icon(trial: &Trial) -> mikui_runtime::IconDocument {
     }
 }
 
-fn with_feedback() -> Button {
+fn feedback(idle: bool, active: bool) -> Button {
     Button::new("Star")
-        .icon(ButtonIconPosition::Start, icon(false))
-        .feedback_icon(ButtonIconPosition::Start, icon(true))
+        .icon(ButtonIconPosition::Start, icon(idle))
+        .feedback_icon(ButtonIconPosition::Start, icon(active))
 }
 
-/// The pressed state survives, but the icon that shows it is written into the
-/// node's input, so the run puts the idle icon back.
 #[test]
-fn way_a_cannot_keep_the_feedback_icon_of_a_pressed_button() {
-    let toggle = || with_feedback().toggle_pressed(false);
-    let trial = Trial::new(toggle());
+fn a_pressed_button_keeps_its_feedback_icon_and_takes_new_icons() {
+    let toggle = |idle, active| feedback(idle, active).toggle_pressed(false);
+    let trial = Trial::new(toggle(false, true));
     dispatch(&trial);
     assert_eq!(leading_icon(&trial), icon(true).into());
-    trial.run(toggle()).unwrap();
+    let before = marks(&trial);
+    trial.run(toggle(false, true)).unwrap();
+    assert_untouched(&trial, before);
+    assert_eq!(leading_icon(&trial), icon(true).into());
+    // Both icons change while the button is pressed.
+    trial.run(toggle(true, false)).unwrap();
+    assert_eq!(pressed(&trial), Some(true));
+    assert_eq!(leading_icon(&trial), icon(false).into());
+    dispatch(&trial);
+    assert_eq!(leading_icon(&trial), icon(true).into());
+    let before = marks(&trial);
+    trial.run(toggle(true, false)).unwrap();
+    assert_untouched(&trial, before);
+}
+
+#[test]
+fn a_copied_button_keeps_its_feedback_icon_until_the_copy_expires() {
+    let copy = |idle, active| feedback(idle, active).copy_text("x");
+    let trial = Trial::new(copy(false, true));
+    let Some(Effect::CopyWithFeedback { request, .. }) = dispatch(&trial).map(|r| r.effect) else {
+        panic!("a copy request");
+    };
+    assert!(confirm_copy(&mut trial.live.borrow_mut(), request));
+    let before = marks(&trial);
+    trial.run(copy(false, true)).unwrap();
+    assert_untouched(&trial, before);
+    assert_eq!(leading_icon(&trial), icon(true).into());
+    trial.run(copy(true, false)).unwrap();
+    assert_eq!(leading_icon(&trial), icon(false).into());
+    assert!(element_command::expire_copy(
+        &mut trial.live.borrow_mut(),
+        request
+    ));
+    assert_eq!(leading_icon(&trial), icon(true).into());
+    let before = marks(&trial);
+    trial.run(copy(true, false)).unwrap();
+    assert_untouched(&trial, before);
+}
+
+/// The pressed state is data, but the icon that shows it is written into the
+/// node's input: without the hook the run puts the idle icon back.
+#[test]
+fn way_a_cannot_keep_the_feedback_icon_without_a_hook() {
+    let toggle = || feedback(false, true).toggle_pressed(false);
+    let trial = Trial::new(toggle());
+    dispatch(&trial);
+    let mut spare = trial.build(toggle());
+    for id in below(&spare.0, spare.0.root()) {
+        spare.0.clear_before_compare(id);
+    }
+    trial.apply(spare).unwrap();
     assert_eq!(pressed(&trial), Some(true));
     assert_eq!(
         leading_icon(&trial),
@@ -314,26 +362,8 @@ fn way_a_cannot_keep_the_feedback_icon_of_a_pressed_button() {
     );
 }
 
-#[test]
-fn way_a_cannot_keep_the_feedback_icon_of_a_copied_button() {
-    let copy = || with_feedback().copy_text("x");
-    let trial = Trial::new(copy());
-    let Some(Effect::CopyWithFeedback { request, .. }) = dispatch(&trial).map(|r| r.effect) else {
-        panic!("a copy request");
-    };
-    assert!(confirm_copy(&mut trial.live.borrow_mut(), request));
-    assert_eq!(leading_icon(&trial), icon(true).into());
-    trial.run(copy()).unwrap();
-    assert_eq!(
-        leading_icon(&trial),
-        icon(false).into(),
-        "wrong: the copy succeeded"
-    );
-}
-
 /// The text to copy is input and the running request is the button's own, so
-/// they are two attachments and data is enough. With a feedback icon the icon
-/// is still part of the node's input, as for the toggle button above.
+/// they are two attachments and data is enough.
 #[test]
 fn a_copy_button_keeps_a_pending_copy_and_takes_new_text() {
     let copy = |text| Button::new("Copy").copy_text(text);

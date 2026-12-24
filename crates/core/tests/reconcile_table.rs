@@ -7,7 +7,9 @@ use std::rc::Rc;
 
 use common::*;
 use mikui_core::components::trial::Trial;
-use mikui_core::components::{Button, Checkbox, Table, TableCell, TableRow, Text, View};
+use mikui_core::components::{
+    Accordion, AccordionItem, Button, Checkbox, Table, TableCell, TableRow, Text, View,
+};
 use mikui_runtime::reconcile::ReconcileError;
 use mikui_runtime::{NodeId, NodeKind};
 
@@ -579,4 +581,33 @@ fn the_attached_types_are_the_reviewed_ones() {
         .map(|name| name.rsplit("::").next().unwrap())
         .collect();
     assert_eq!(types, [""; 0]);
+}
+
+/// The Accordion's hook closes an item, and with it hides a selected row's
+/// neighbor. The Table's header is computed from what is shown, so its hook has
+/// to run after that one.
+#[test]
+fn one_run_is_enough_for_a_header_over_an_accordion_that_closes_an_item() {
+    let view = |multiple| {
+        let item = |key: &'static str, checked| {
+            AccordionItem::new(key)
+                .trial_key(key)
+                .open(true)
+                .child(Checkbox::new().select_table_row().checked(checked))
+        };
+        let accordion = Accordion::new()
+            .multiple(multiple)
+            .item(item("a", true))
+            .item(item("b", false));
+        Table::new()
+            .header(
+                TableRow::new().cell(TableCell::header().child(Checkbox::new().select_all_rows())),
+            )
+            .row(TableRow::new().cell(TableCell::new().child(accordion)))
+    };
+    let trial = Trial::new(view(true));
+    assert_eq!(header(&trial), (false, false));
+    trial.run(view(false)).unwrap();
+    assert_eq!(open_items(&trial), [true, false]);
+    assert_eq!(header(&trial), (true, false));
 }

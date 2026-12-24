@@ -434,3 +434,20 @@ fn buttons_inside_a_popover_keep_their_own_handlers() {
     }
     assert_eq!(*log.borrow(), ["First 2", "Second 2"]);
 }
+
+/// Controls in a popover each own their actions, so several of them are not
+/// mistaken for one node with several.
+#[test]
+fn a_popover_with_several_reporting_controls_is_applied() {
+    let popover = || {
+        Popover::new("Open", "Title")
+            .child(Checkbox::new().on_change(|_| {}))
+            .child(Checkbox::new().on_change(|_| {}))
+            .child(TextField::new("").on_change(|_| {}))
+            .child(TextField::new("").on_change(|_| {}))
+    };
+    let trial = Trial::new(popover());
+    let before = marks(&trial);
+    trial.run(popover()).unwrap();
+    assert_untouched(&trial, before);
+}

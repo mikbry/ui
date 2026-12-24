@@ -114,11 +114,17 @@ pub(crate) fn bind_button(
             }
         }
     }
+    let icon = tree.binding::<FeedbackIcon>(id).cloned();
     let invoke: fn(&mut AppTree, NodeId, NodeId) -> Option<CommandResult> = match command {
         ButtonCommand::Copy(text) => {
             feedback::bind_clipboard(tree, id, text);
             tree.set_presentation(id, CopyState { copied: false });
             tree.declare_own::<CopyState>(id);
+            keep_feedback(tree, id, icon, |live, id| {
+                let copied = live.presentation::<CopyState>(id)?.copied;
+                // Before a copy the view's idle icon is right.
+                copied.then_some(true)
+            });
             request_copy
         }
         ButtonCommand::Toggle(pressed) => {
@@ -130,6 +136,9 @@ pub(crate) fn bind_button(
             } else {
                 tree.declare_own::<feedback::Pressed>(id);
                 tree.declare_own::<ButtonState>(id);
+                keep_feedback(tree, id, icon, |live, id| {
+                    live.binding::<feedback::Pressed>(id).map(|state| state.0)
+                });
                 toggle_pressed
             }
         }
@@ -228,11 +237,35 @@ fn project_pressed(tree: &mut AppTree, id: NodeId, pressed: bool) {
     );
 }
 
+/// The icon of a kept state is part of the node's input, so a later view's
+/// node has to show the live state before it is compared. `active` returns
+/// `None` to leave the icon as the view gave it.
+fn keep_feedback(
+    tree: &mut AppTree,
+    id: NodeId,
+    icon: Option<FeedbackIcon>,
+    active: fn(&AppTree, NodeId) -> Option<bool>,
+) {
+    if let Some(icon) = icon {
+        tree.set_before_compare(id, move |live, live_id, kind| {
+            if let Some(active) = active(live, live_id) {
+                show_icon(kind, &icon, active);
+            }
+        });
+    }
+}
+
 fn project_icon(tree: &mut AppTree, id: NodeId, active: bool) {
     let Some(icon) = tree.binding::<FeedbackIcon>(id).cloned() else {
         return;
     };
-    let Some(NodeKind::Button(props)) = tree.get_mut(id).map(|node| &mut node.kind) else {
+    if let Some(node) = tree.get_mut(id) {
+        show_icon(&mut node.kind, &icon, active);
+    }
+}
+
+fn show_icon(kind: &mut NodeKind, icon: &FeedbackIcon, active: bool) {
+    let NodeKind::Button(props) = kind else {
         return;
     };
     let Some(details) = &mut props.details else {
@@ -242,7 +275,8 @@ fn project_icon(tree: &mut AppTree, id: NodeId, active: bool) {
         ButtonIconPosition::Start => &mut details.leading_icon,
         ButtonIconPosition::End => &mut details.trailing_icon,
     };
-    *slot = Some(if active { icon.active } else { icon.idle });
+    let shown = if active { &icon.active } else { &icon.idle };
+    *slot = Some(shown.clone());
 }
 
 pub fn feedback_icon_position(tree: &AppTree, id: NodeId) -> Option<ButtonIconPosition> {

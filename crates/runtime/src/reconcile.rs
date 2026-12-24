@@ -7,8 +7,9 @@
 //! Children with a key match by key, the others by kind and by position among
 //! those without a key. What a component keeps for itself, and where it keeps
 //! ids, is declared as data ([`Facts`], [`RemapIds`]); nothing here knows a
-//! component. What data cannot express, a component does in a hook that runs
-//! after the comparison ([`AppTree::set_after_run`]). One node kind has a rule
+//! component. What data cannot express, a component does in a hook: before a
+//! node's values are compared ([`AppTree::set_before_compare`]), or after the
+//! whole comparison ([`AppTree::set_after_run`]), children first. One node kind has a rule
 //! of its own: a `TextField`'s selection follows its text, and a composition is
 //! never interrupted.
 //!
@@ -91,6 +92,19 @@ impl std::fmt::Debug for AfterRun {
     }
 }
 
+/// What a component runs before a matched node's values are compared, see
+/// [`AppTree::set_before_compare`].
+#[derive(Clone)]
+pub(crate) struct BeforeCompare(pub(crate) std::rc::Rc<Projection>);
+
+pub(crate) type Projection = dyn Fn(&AppTree, NodeId, &mut NodeKind);
+
+impl std::fmt::Debug for BeforeCompare {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BeforeCompare")
+    }
+}
+
 /// An attachment that holds node or action ids.
 pub trait RemapIds {
     /// A copy with every id translated.
@@ -102,6 +116,8 @@ pub struct Ids {
     nodes: HashMap<NodeId, NodeId>,
     actions: HashMap<ActionId, ActionId>,
     unknown: Cell<bool>,
+    /// The run is being written, so nothing can be refused any more.
+    applying: bool,
     inserted: HashSet<NodeId>,
 }
 
@@ -111,6 +127,7 @@ impl Ids {
             nodes,
             actions,
             unknown: Cell::new(false),
+            applying: false,
             inserted: HashSet::new(),
         }
     }
@@ -120,18 +137,31 @@ impl Ids {
         self.inserted.contains(&id)
     }
 
+    /// The translation of `id`. An unknown id is returned as it is, except
+    /// while a run is written: then it names nothing.
     pub fn node(&self, id: NodeId) -> NodeId {
-        self.nodes.get(&id).copied().unwrap_or_else(|| {
-            self.unknown.set(true);
-            id
-        })
+        self.nodes
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| self.unknown(id, NodeId::from_raw(u32::MAX, u32::MAX)))
     }
 
+    /// As [`node`](Self::node).
     pub fn action(&self, id: ActionId) -> ActionId {
-        self.actions.get(&id).copied().unwrap_or_else(|| {
-            self.unknown.set(true);
+        self.actions
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| self.unknown(id, ActionId::NONE))
+    }
+
+    fn unknown<T>(&self, id: T, nothing: T) -> T {
+        self.unknown.set(true);
+        debug_assert!(!self.applying, "an id outside the view");
+        if self.applying {
+            nothing
+        } else {
             id
-        })
+        }
     }
 }
 
@@ -209,9 +239,7 @@ fn apply(
     for &id in &plan.removed {
         live.remove_node(id);
     }
-    // Handlers are moved, never compared. Two nodes can name one action: the
-    // first has it.
-    let mut claimed = HashSet::new();
+    // Handlers are moved, never compared.
     let mut taken = HashSet::new();
     let mut moves = Vec::new();
     let mut changed_actions = HashSet::new();
@@ -221,9 +249,6 @@ fn apply(
             .map_or_else(Vec::new, |id| node_actions(live, id, &old_presses));
         old.retain(|&to| taken.insert(to));
         for from in node_actions(spare, pair.spare, &new_presses) {
-            if !claimed.insert(from) {
-                continue;
-            }
             let purpose = new_purposes.get(&from);
             let to = old
                 .iter()
@@ -274,6 +299,7 @@ fn apply(
 
     let mut ids = Ids::new(nodes, actions);
     ids.inserted = inserted;
+    ids.applying = true;
     for pair in &plan.pairs {
         let id = ids.nodes[&pair.spare];
         let changed = write_values(live, id, spare, pair.spare, ids.is_inserted(id), &ids);
@@ -288,8 +314,9 @@ fn apply(
         let order: Vec<_> = children.iter().map(|child| ids.nodes[child]).collect();
         live.reorder_children(ids.nodes[&from], &order);
     }
-    // Last, so that a hook reads the tree as the view left it.
-    for pair in &plan.pairs {
+    // Last, so that a hook reads the tree as the view left it, and children
+    // first, so that it reads what the hooks below it have written.
+    for pair in plan.pairs.iter().rev() {
         if let Some(hook) = &spare.nodes[pair.spare.index() as usize].after {
             (hook.0)(live, ids.nodes[&pair.spare], &ids);
         }
@@ -429,6 +456,7 @@ fn purposes(
 fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), ReconcileError> {
     use ReconcileError::Unsupported;
 
+    check_references(spare, plan)?;
     let mut own_nodes = HashMap::new();
     let mut own_actions = HashMap::new();
     let purposes = purposes(spare, plan.pairs.iter().map(|pair| pair.spare));
@@ -440,7 +468,8 @@ fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reconcil
             if spare.actions.get(action).is_none() {
                 return Err(Unsupported("an action without a local handler"));
             }
-            if own_actions.insert(action, action).is_none() && !seen.insert(purposes.get(&action)) {
+            own_actions.insert(action, action);
+            if !seen.insert(purposes.get(&action)) {
                 return Err(Unsupported("two actions of one purpose on a node"));
             }
         }
@@ -477,12 +506,12 @@ fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reconcil
                 let facts = facts(spare, pair.spare);
                 for (name, value) in props.as_object().into_iter().flatten() {
                     if facts.action_props.contains(&name.as_str()) {
-                        if let Some(id) = parse::<ActionId>(value) {
-                            ids.action(id);
+                        if !value.is_null() {
+                            ids.action(declared(value)?);
                         }
                     } else if facts.node_props.contains(&name.as_str()) {
-                        if let Some(id) = parse::<NodeId>(value) {
-                            ids.node(id);
+                        if !value.is_null() {
+                            ids.node(declared(value)?);
                         }
                     } else if holds_an_id(value) {
                         return Err(Unsupported("an id in a property that is not declared"));
@@ -496,6 +525,56 @@ fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reconcil
         return Err(ReconcileError::UnknownId);
     }
     Ok(())
+}
+
+/// Refuse a reference that does not say which handler is meant: an action
+/// that two Buttons name, or that is named under two property names.
+fn check_references(spare: &AppTree, plan: &Plan) -> Result<(), ReconcileError> {
+    use ReconcileError::Unsupported;
+
+    let mut names = HashMap::new();
+    let mut pressed = HashSet::new();
+    for pair in &plan.pairs {
+        let mut found = Vec::new();
+        match &node(spare, pair.spare).kind {
+            NodeKind::Button(ButtonProps {
+                on_press: Some(action),
+                ..
+            }) => {
+                if !pressed.insert(*action) {
+                    return Err(Unsupported("one action named by two buttons"));
+                }
+                found.push((*action, "on_press"));
+            }
+            NodeKind::Custom { props, .. } => {
+                for &name in facts(spare, pair.spare).action_props {
+                    let Some(value) = props.get(name).filter(|value| !value.is_null()) else {
+                        continue;
+                    };
+                    found.push((declared(value)?, name));
+                }
+            }
+            _ => {}
+        }
+        for (action, name) in found {
+            if names
+                .insert(action, name)
+                .is_some_and(|other| other != name)
+            {
+                return Err(Unsupported("one action under two property names"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The id in a property that is declared to hold one.
+fn declared<T: serde::de::DeserializeOwned>(
+    value: &serde_json::Value,
+) -> Result<T, ReconcileError> {
+    parse(value).ok_or(ReconcileError::Unsupported(
+        "a declared id that cannot be read",
+    ))
 }
 
 fn facts(tree: &AppTree, id: NodeId) -> &'static Facts {
@@ -676,6 +755,9 @@ fn write_values(
     );
     if !inserted {
         keep_text(live, id, &mut kind, facts);
+        if let Some(hook) = &new_slot.before {
+            (hook.0)(live, id, &mut kind);
+        }
     }
     let old = node(live, id);
     // Parents are written first, so text inherits from the new classes.

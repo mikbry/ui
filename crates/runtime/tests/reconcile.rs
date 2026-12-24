@@ -3,7 +3,9 @@
 use mikui_runtime::reconcile::{reconcile, Facts, ReconcileError};
 use mikui_runtime::rich_text::RichText;
 use mikui_runtime::tree::Retired;
-use mikui_runtime::{AppTree, NodeId, NodeKind, StyleClass, TableSectionKind, TextVariant};
+use mikui_runtime::{
+    AppTree, ButtonVariant, NodeId, NodeKind, StyleClass, TableSectionKind, TextVariant,
+};
 use serde_json::json;
 
 fn apply(live: &mut AppTree, build: impl FnOnce(&mut AppTree)) -> Result<(), ReconcileError> {
@@ -204,4 +206,96 @@ fn two_actions_of_one_purpose_on_a_node_are_refused() {
         },
         ReconcileError::Unsupported("two actions of one purpose on a node"),
     );
+}
+
+#[test]
+fn one_action_named_by_two_buttons_is_refused() {
+    assert_refused(
+        |spare| {
+            let press = spare.actions_mut().register_local(|_| {});
+            for label in ["one", "two"] {
+                let root = spare.root();
+                spare
+                    .push_button(root, label, ButtonVariant::Primary, "", Some(press))
+                    .unwrap();
+            }
+        },
+        ReconcileError::Unsupported("one action named by two buttons"),
+    );
+}
+
+#[test]
+fn one_action_under_two_property_names_is_refused() {
+    static BOTH: Facts = Facts {
+        action_props: &["first", "second"],
+        ..Facts::NONE
+    };
+    let refused = ReconcileError::Unsupported("one action under two property names");
+    assert_refused(
+        |spare| {
+            let action = spare.actions_mut().register_local(|_| {});
+            let props = json!({ "first": action, "second": action });
+            let id = spare.push_custom(spare.root(), "x", props, "").unwrap();
+            spare.own_action(id, action);
+            spare.set_facts(id, &BOTH);
+        },
+        refused,
+    );
+    let refused = ReconcileError::Unsupported("one action under two property names");
+    assert_refused(
+        |spare| {
+            let action = spare.actions_mut().register_local(|_| {});
+            let root = spare.root();
+            spare
+                .push_button(root, "go", ButtonVariant::Primary, "", Some(action))
+                .unwrap();
+            let props = json!({ "first": action });
+            let id = spare.push_custom(root, "x", props, "").unwrap();
+            spare.set_facts(id, &BOTH);
+        },
+        refused,
+    );
+}
+
+#[test]
+fn a_declared_id_that_does_not_parse_is_refused() {
+    static DECLARED: Facts = Facts {
+        node_props: &["panel"],
+        action_props: &["on_go"],
+        ..Facts::NONE
+    };
+    for props in [json!({"panel": "7"}), json!({"on_go": {"index": 0}})] {
+        assert_refused(
+            |spare| {
+                let id = spare.push_custom(spare.root(), "x", props, "").unwrap();
+                spare.set_facts(id, &DECLARED);
+            },
+            ReconcileError::Unsupported("a declared id that cannot be read"),
+        );
+    }
+}
+
+/// A hook runs after the first write, so nothing can be refused any more.
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "an id outside the view"))]
+fn an_unknown_id_looked_up_after_attaching_is_dropped() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let found = Rc::new(Cell::new(None));
+    let mut live = AppTree::new();
+    live.push_view(live.root(), "").unwrap();
+    live.push_view(live.root(), "").unwrap();
+    let mut spare = AppTree::new();
+    let id = spare.push_view(spare.root(), "").unwrap();
+    let seen = found.clone();
+    spare.set_after_run(id, move |live, _, ids| {
+        // An id the view does not have, whose slot is taken in the live tree.
+        let stale = ids.node(NodeId::from_raw(2, 0));
+        seen.set(Some(live.get(stale).is_some()));
+    });
+    let (root, spare_root) = (live.root(), spare.root());
+    assert!(live.get(NodeId::from_raw(2, 0)).is_some());
+    let mut retired = Retired::default();
+    reconcile(&mut live, root, spare, spare_root, &mut retired).unwrap();
+    assert_eq!(found.get(), Some(false));
 }
