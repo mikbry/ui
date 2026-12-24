@@ -334,7 +334,10 @@ impl LowerToTree for AlertDialog {
             (title, description)
         };
         registry.lower_boxed(Box::new(title), tree, content_id)?;
-        registry.lower_boxed(Box::new(description), tree, content_id)?;
+        let description = registry.lower_boxed(Box::new(description), tree, content_id)?;
+        if use_panel {
+            tree.set_presentation(description, mikui_style::element::BalancedText::BELOW_MD);
+        }
         let cancel_button = Button::new(cancel_label)
             .variant(self.cancel_variant)
             .on_press(move || {
@@ -367,6 +370,8 @@ impl LowerToTree for AlertDialog {
             } else {
                 "alert-dialog-media flex items-center justify-center w-10 h-10"
             };
+            // As shadcn's `[&_svg:not([class*='size-'])]:size-6`.
+            let icon = icon.default_size(mikui_style::modal::ALERT_DIALOG.icon_size as u32);
             let media = View::new().class(class).child(icon);
             let id = registry.lower_boxed(Box::new(media), tree, content_id)?;
             tree.set_presentation(id, mikui_runtime::view_geometry::CenterInline);
@@ -858,5 +863,43 @@ mod tests {
         };
         app.tree().actions().fire(b.on_press.unwrap());
         assert!(*fired.borrow());
+    }
+
+    #[test]
+    fn the_panel_sets_balanced_text_and_the_media_icon_size() {
+        use super::super::{Icon, IconLabel};
+        let icon = |size: Option<u32>| {
+            let icon = Icon::from_document(
+                super::super::icon::fixture::check_document(),
+                IconLabel::Decorative,
+            );
+            match size {
+                Some(size) => icon.size(size),
+                None => icon,
+            }
+        };
+        for (given, expected) in [(None, 24), (Some(20), 20), (Some(16), 16)] {
+            let (tree, _) = Mikui::new()
+                .child(AlertDialog::new("Delete").media(icon(given)))
+                .into_parts();
+            let sizes: Vec<_> = tree
+                .nodes()
+                .filter_map(|node| match &node.kind {
+                    NodeKind::Icon(props) => Some(props.size),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sizes, [expected]);
+            let balanced: Vec<_> = tree
+                .nodes()
+                .filter_map(|node| {
+                    tree.presentation::<mikui_style::element::BalancedText>(node.id)
+                        .map(|balanced| (node.class.raw().to_owned(), *balanced))
+                })
+                .collect();
+            assert_eq!(balanced.len(), 1);
+            assert!(balanced[0].0.contains("alert-dialog-description"));
+            assert_eq!(balanced[0].1, mikui_style::element::BalancedText::BELOW_MD);
+        }
     }
 }

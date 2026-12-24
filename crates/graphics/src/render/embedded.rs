@@ -465,6 +465,7 @@ pub struct EmbeddedRenderer {
     backdrop: Option<super::backdrop::BackdropBlur>,
     /// Built on the first scrim drawn over a readable target.
     scrim: Option<super::scrim::ScrimRenderer>,
+    scrims_in_alpha: bool,
     // #250 production-seam feasibility only; absent from non-GPU-test builds.
     #[cfg(all(test, feature = "gpu-tests"))]
     pub(super) study_host_regions: bool,
@@ -596,6 +597,7 @@ impl EmbeddedRenderer {
             target_format,
             backdrop: None,
             scrim: None,
+            scrims_in_alpha: false,
             #[cfg(all(test, feature = "gpu-tests"))]
             study_host_regions: false,
             #[cfg(all(test, feature = "gpu-tests"))]
@@ -854,6 +856,24 @@ impl EmbeddedRenderer {
             None,
             true,
         );
+    }
+
+    /// Leave the mixing of a scrim's colour to whatever shows the target.
+    /// Off by default.
+    ///
+    /// Where it is on, [`Self::render_into_readable`] blurs the page under a
+    /// [`Primitive::Scrim`](crate::Primitive::Scrim) and multiplies the
+    /// target's alpha by one minus the scrim's alpha, painting no colour.
+    /// Nested scrims multiply; what is painted above a scrim is painted as
+    /// usual. The host must then show the target as premultiplied values over
+    /// an opaque layer of the scrim's colour, so every scrim of a frame must
+    /// share one colour. A browser mixes translucent layers in the display's
+    /// colour space, which a page cannot read, so only the browser can mix
+    /// them as it mixes its own elements.
+    ///
+    /// Has no effect on a scrim painted as its flat fallback.
+    pub fn set_scrims_in_alpha(&mut self, on: bool) {
+        self.scrims_in_alpha = on;
     }
 
     /// Same as [`render_into`](Self::render_into), with optional GPU timestamp
@@ -1488,16 +1508,16 @@ impl EmbeddedRenderer {
             .iter()
             .any(|(_, brk)| matches!(brk, PassBreak::Scrim(_)))
         {
-            self.scrim
-                .get_or_insert_with(|| {
-                    ScrimRenderer::new(
-                        device,
-                        self.target_format,
-                        1,
-                        self.color_space == EmbeddedColorSpace::Linear,
-                    )
-                })
-                .prepare(device, target_size);
+            let scrim = self.scrim.get_or_insert_with(|| {
+                ScrimRenderer::new(
+                    device,
+                    self.target_format,
+                    1,
+                    self.color_space == EmbeddedColorSpace::Linear,
+                )
+            });
+            scrim.in_alpha = self.scrims_in_alpha;
+            scrim.prepare(device, target_size);
         }
         let visible_layer = breaks
             .iter()

@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -34,6 +35,13 @@ pub struct Checkbox {
     html_id: Option<String>,
     on_change: Option<Rc<dyn Fn(bool)>>,
 }
+
+/// `checked` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["checked", "indeterminate"],
+    action_props: &["on_check_action", "on_uncheck_action"],
+    ..Facts::NONE
+};
 
 impl Checkbox {
     pub fn new() -> Self {
@@ -196,6 +204,7 @@ impl LowerToTree for Checkbox {
             }
             props
         })?;
+        tree.set_facts(id, &FACTS);
         if self.table_role == Some("all") && indeterminate {
             tree.set_binding(id, MixedSelection);
         }
@@ -328,6 +337,15 @@ fn table_checkboxes(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
         }
     }
     selected
+}
+
+/// Whether any checkbox below `table`, shown or not, selects its rows.
+pub(crate) fn has_selection(tree: &AppTree, table: NodeId) -> bool {
+    tree.get(table).is_some_and(|node| {
+        node.children
+            .iter()
+            .any(|&id| selection_kind(tree, id).is_some() || has_selection(tree, id))
+    })
 }
 
 pub(crate) fn sync_table_selection(tree: &mut AppTree, table: NodeId) {
