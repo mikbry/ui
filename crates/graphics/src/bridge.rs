@@ -307,6 +307,8 @@ pub struct WgpuRendererRegistry {
     #[cfg(native_shell)]
     // Scene transform index and pixels per Spinner path unit, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
+    /// Visible rectangles of the tooltips the current walk painted.
+    pub(crate) painted_tooltips: std::cell::RefCell<Vec<(NodeId, crate::types::Rect)>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -381,6 +383,7 @@ impl WgpuRendererRegistry {
             animation_seconds: None,
             #[cfg(native_shell)]
             spinner_slots: Default::default(),
+            painted_tooltips: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
             visible_viewport: None,
@@ -1825,7 +1828,7 @@ pub mod builtins {
 
         fn render(
             &self,
-            _node: &Node,
+            node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
@@ -1863,6 +1866,20 @@ pub mod builtins {
                 gap,
                 ctx.scene.viewport,
             );
+            let mut shown = rect.intersect(Rect::new(Point::new(0., 0.), ctx.scene.viewport));
+            let mut ancestor = node.parent;
+            while let Some(id) = ancestor {
+                if let Some(scroll) = ctx.scroll_viewports.get(&id) {
+                    shown = shown.intersect(scroll.rect);
+                }
+                ancestor = ctx.tree.get(id).and_then(|n| n.parent);
+            }
+            if shown.size.width > 0. && shown.size.height > 0. {
+                ctx.registry
+                    .painted_tooltips
+                    .borrow_mut()
+                    .push((node.id, shown));
+            }
             let from = ctx.scene.primitives.len();
             crate::components::tooltip(ctx.scene, rect, content, ctx.theme);
             crate::theme::resolve_border_tokens(

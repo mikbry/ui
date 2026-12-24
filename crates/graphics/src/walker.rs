@@ -3428,6 +3428,7 @@ fn walk_app_tree_inner_with_snapshot(
         not(target_arch = "wasm32")
     ))]
     RETAINED_LABEL_WALKS.set(RETAINED_LABEL_WALKS.get() + 1);
+    registry.painted_tooltips.borrow_mut().clear();
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -3938,7 +3939,7 @@ fn walk_app_tree_inner_with_snapshot(
     }
 
     if let Some(snapshot) = snapshot {
-        *snapshot = Some(WalkSnapshot {
+        let mut captured = WalkSnapshot {
             frames: frames::FrameSnapshot::capture(
                 tree,
                 &layout_result,
@@ -3956,7 +3957,9 @@ fn walk_app_tree_inner_with_snapshot(
             ),
             layout: layout_result,
             focused_node,
-        });
+        };
+        captured.frames.tooltips = registry.painted_tooltips.take();
+        *snapshot = Some(captured);
     }
 
     Ok((
@@ -4778,7 +4781,7 @@ fn paint_automatic_tooltip(
     dismissed: Option<NodeId>,
 ) {
     use mikui_core::{components::tooltip, geometry as geo};
-    let Some((props, anchor)) = [ctx.hovered_node, ctx.focused_node]
+    let Some((anchor_id, props, anchor)) = [ctx.hovered_node, ctx.focused_node]
         .into_iter()
         .flatten()
         .filter(|&id| Some(id) != dismissed)
@@ -4790,12 +4793,16 @@ fn paint_automatic_tooltip(
                 .find(|hit| hit.node == id)?
                 .visible_anchor(ctx.scene.viewport)?
                 .intersect(viewport);
-            (anchor.size.width > 0.0 && anchor.size.height > 0.0).then_some((props, anchor))
+            (anchor.size.width > 0.0 && anchor.size.height > 0.0).then_some((id, props, anchor))
         })
     else {
         return;
     };
     let label = tooltip::content(props);
+    let owner = tree
+        .get(anchor_id)
+        .and_then(|node| tooltip::automatic(tree, node.parent?))
+        .map(|(_, tooltip, _)| tooltip);
     let mut props = props.clone();
     tooltip::write_anchor(
         &mut props,
@@ -4844,6 +4851,12 @@ fn paint_automatic_tooltip(
         ),
         Size::new(placed.size.width, placed.size.height),
     );
+    if let Some(owner) = owner {
+        ctx.registry
+            .painted_tooltips
+            .borrow_mut()
+            .push((owner, rect));
+    }
     ctx.scene.quad(Quad {
         rect,
         fill: ctx.theme.tokens.body_foreground,

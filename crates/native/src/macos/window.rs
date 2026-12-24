@@ -15,6 +15,8 @@ mod accessibility;
 mod application;
 mod keys;
 mod text_input;
+#[doc(hidden)]
+pub use accessibility::accessibility_tree_is_publishable;
 pub use accessibility::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityControls, AccessibilityGeneration,
     AccessibilityNode, AccessibilityRole, AccessibilityValue,

@@ -38,22 +38,82 @@
 //! floating menu). This crate does not distinguish the two — both are
 //! "not part of the tree a focus/screen-reader sweep should see right
 //! now", which satisfies this issue's "hidden nodes are omitted"
-//! acceptance criterion, but it also means an *open* overlay (a visible
-//! tooltip or menu) is invisible to today's accessibility tree, same as
-//! it is to layout. That is a named tolerance, not a silent gap — see
-//! `docs/architecture/0016-backend-neutral-accessibility-tree.md`'s
-//! Consequences section for the follow-up this implies for the real
-//! `mikui-graphics`/`mikui-web` overlay adapters.
+//! acceptance criterion. A subtree with `aria-hidden="true"` is left out
+//! too, and the roles, names and states that components declare as element
+//! attributes on menus, menu rows and tooltips are read here.
+//!
+//! An overlay that the layout omits, or that its owner paints without a
+//! node, is not seen by the walk. A host that knows the painted frame adds it
+//! to the [`AccessTree`]: rows without a [`NodeId`] as parts addressed by
+//! [`PartId`], with their bounds, and the relations between a trigger, its
+//! popup, the highlighted row and a description. `mikui-graphics` does this
+//! for menus, Select and tooltips. See
+//! `docs/architecture/0016-backend-neutral-accessibility-tree.md`.
 
 use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    explicit_accessible_name, tree_access_semantics, AccessAction, AccessRole, AccessSemantics,
-    AppTree, FieldSlot, IconLabel, Node, NodeId, NodeKind, TextVariant,
+    declared_access_semantics, explicit_accessible_name, tree_access_semantics, AccessAction,
+    AccessRole, AccessSemantics, AppTree, FieldSlot, IconLabel, Node, NodeId, NodeKind,
+    TextVariant,
 };
 
 pub mod native;
+
+/// Identity of an element that is painted but has no [`NodeId`], such as a
+/// row of a popup drawn by its owner.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct PartId {
+    pub owner: NodeId,
+    /// Chosen by the owner. It stays the same for the same row, scrolled or
+    /// not, and must change when the row becomes a different one.
+    pub key: u64,
+}
+
+/// One element of an [`AccessTree`]: a tree node, or a part of one.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum AccessTarget {
+    Node(NodeId),
+    Part(PartId),
+}
+
+impl AccessTarget {
+    /// The node itself, or the node that owns the part.
+    pub fn owner(self) -> NodeId {
+        match self {
+            Self::Node(id) => id,
+            Self::Part(part) => part.owner,
+        }
+    }
+}
+
+impl From<NodeId> for AccessTarget {
+    fn from(id: NodeId) -> Self {
+        Self::Node(id)
+    }
+}
+
+impl From<PartId> for AccessTarget {
+    fn from(part: PartId) -> Self {
+        Self::Part(part)
+    }
+}
+
+#[derive(Debug)]
+struct PartEntry {
+    parent: Option<AccessTarget>,
+    node: AccessNode,
+}
+
+/// Links between elements that the tree shape does not express.
+#[derive(Debug, Default)]
+struct Relations {
+    controls: HashMap<AccessTarget, AccessTarget>,
+    expanded: HashMap<AccessTarget, bool>,
+    active: HashMap<AccessTarget, AccessTarget>,
+    described_by: HashMap<AccessTarget, AccessTarget>,
+}
 
 /// One node in the accessibility tree: [`mikui_runtime::semantics`]'s
 /// role/name/action metadata, joined with its computed [`Rect`] and its
@@ -112,12 +172,20 @@ pub struct ReadOnlyRange {
 /// own shape (a pre-order `Vec` for deterministic iteration, a map for
 /// `get`) for the same reason: `NodeId` has no `Ord`, so there is no
 /// sorted view to expose instead.
+///
+/// Besides tree nodes it can hold parts ([`PartId`]). A part takes its place
+/// in preorder, [`Self::iter`], focus order and [`Self::retain`]. Its
+/// [`AccessNode`] carries the owner in `id`, the nearest tree node above it
+/// in `parent` and no `children`; [`Self::parent_of`] and
+/// [`Self::children_of`] give the exact structure.
 #[derive(Debug, Default)]
 pub struct AccessTree {
-    order: Vec<NodeId>,
+    order: Vec<AccessTarget>,
     nodes: HashMap<NodeId, AccessNode>,
+    parts: HashMap<PartId, PartEntry>,
     fields: HashMap<NodeId, FieldRelations<NodeId>>,
     ranges: HashMap<NodeId, ReadOnlyRange>,
+    relations: Relations,
 }
 
 impl AccessTree {
@@ -135,12 +203,45 @@ impl AccessTree {
         self.nodes.get(&id)
     }
 
-    /// Every included node, pre-order (a node always precedes its
+    /// Every included element, pre-order (a node always precedes its
     /// descendants; siblings keep their source order) — the same
     /// traversal [`mikui_layout::LayoutResult::iter`] documents, and the
-    /// order [`AccessNode::focus_order`] is numbered against.
+    /// order [`AccessNode::focus_order`] is numbered against until
+    /// [`Self::set_focus_order`] replaces it.
     pub fn iter(&self) -> impl Iterator<Item = &AccessNode> + '_ {
-        self.order.iter().map(move |id| &self.nodes[id])
+        self.targets().map(|(_, node)| node)
+    }
+
+    /// [`Self::iter`], with the identity of each element.
+    pub fn targets(&self) -> impl Iterator<Item = (AccessTarget, &AccessNode)> + '_ {
+        self.order.iter().map(move |&target| {
+            let node = self.node(target).expect("preorder element");
+            (target, node)
+        })
+    }
+
+    pub fn node(&self, target: AccessTarget) -> Option<&AccessNode> {
+        match target {
+            AccessTarget::Node(id) => self.nodes.get(&id),
+            AccessTarget::Part(id) => self.parts.get(&id).map(|part| &part.node),
+        }
+    }
+
+    /// The element directly above, or `None` at the top.
+    pub fn parent_of(&self, target: AccessTarget) -> Option<AccessTarget> {
+        match target {
+            AccessTarget::Node(id) => self.nodes.get(&id)?.parent.map(AccessTarget::Node),
+            AccessTarget::Part(id) => self.parts.get(&id)?.parent,
+        }
+    }
+
+    /// The elements directly below, in preorder.
+    pub fn children_of(&self, target: AccessTarget) -> Vec<AccessTarget> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|&child| self.parent_of(child) == Some(target))
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -151,38 +252,258 @@ impl AccessTree {
         self.order.is_empty()
     }
 
+    /// Add a part as the last child of `parent`, or as a top-level element.
+    /// Returns false, leaving the tree unchanged, if the identity is taken or
+    /// the parent is absent.
+    pub fn add_part(
+        &mut self,
+        id: PartId,
+        parent: Option<AccessTarget>,
+        semantics: AccessSemantics,
+        bounds: Rect,
+    ) -> bool {
+        if self.parts.contains_key(&id) || parent.is_some_and(|p| self.node(p).is_none()) {
+            return false;
+        }
+        let mut node_parent = parent;
+        while let Some(AccessTarget::Part(part)) = node_parent {
+            node_parent = self.parts[&part].parent;
+        }
+        let at = match parent {
+            None => self.order.len(),
+            Some(parent) => {
+                let start = self.order.iter().position(|&t| t == parent).unwrap();
+                let below = self.order[start + 1..]
+                    .iter()
+                    .take_while(|&&target| self.descends(target, parent))
+                    .count();
+                start + 1 + below
+            }
+        };
+        self.order.insert(at, AccessTarget::Part(id));
+        self.parts.insert(
+            id,
+            PartEntry {
+                parent,
+                node: AccessNode {
+                    id: id.owner,
+                    parent: node_parent.map(AccessTarget::owner),
+                    children: Vec::new(),
+                    role: semantics.role,
+                    name: semantics.name,
+                    description: semantics.description,
+                    disabled: semantics.disabled,
+                    focusable: semantics.focusable,
+                    focus_order: None,
+                    actions: semantics.actions,
+                    bounds,
+                },
+            },
+        );
+        true
+    }
+
+    fn descends(&self, target: AccessTarget, ancestor: AccessTarget) -> bool {
+        std::iter::successors(self.parent_of(target), |&t| self.parent_of(t)).any(|t| t == ancestor)
+    }
+
+    fn node_mut(&mut self, target: AccessTarget) -> Option<&mut AccessNode> {
+        match target {
+            AccessTarget::Node(id) => self.nodes.get_mut(&id),
+            AccessTarget::Part(id) => self.parts.get_mut(&id).map(|part| &mut part.node),
+        }
+    }
+
+    /// Change what an element says about itself. Its place in the tree and in
+    /// the focus order stays. Returns false for an absent element.
+    pub fn amend(
+        &mut self,
+        target: AccessTarget,
+        change: impl FnOnce(&mut AccessSemantics),
+    ) -> bool {
+        let Some(node) = self.node_mut(target) else {
+            return false;
+        };
+        let mut semantics = AccessSemantics {
+            role: node.role,
+            name: node.name.take(),
+            description: node.description.take(),
+            disabled: node.disabled,
+            focusable: node.focusable,
+            actions: std::mem::take(&mut node.actions),
+        };
+        change(&mut semantics);
+        node.role = semantics.role;
+        node.name = semantics.name;
+        node.description = semantics.description;
+        node.disabled = semantics.disabled;
+        node.focusable = semantics.focusable;
+        node.actions = semantics.actions;
+        true
+    }
+
+    /// Replace an element's bounds, for example with its painted rectangle.
+    pub fn set_bounds(&mut self, target: AccessTarget, bounds: Rect) {
+        if let Some(node) = self.node_mut(target) {
+            node.bounds = bounds;
+        }
+    }
+
+    /// Number the focus order as the host traverses it. Elements not listed
+    /// lose their position; absent ones are skipped.
+    pub fn set_focus_order(&mut self, order: impl IntoIterator<Item = AccessTarget>) {
+        for node in self.nodes.values_mut() {
+            node.focus_order = None;
+        }
+        for part in self.parts.values_mut() {
+            part.node.focus_order = None;
+        }
+        let mut next = 0;
+        for target in order {
+            if let Some(node) = self.node_mut(target) {
+                if node.focus_order.is_none() {
+                    node.focus_order = Some(next);
+                    next += 1;
+                }
+            }
+        }
+    }
+
+    /// The popup a trigger currently shows.
+    pub fn controls(&self, trigger: AccessTarget) -> Option<AccessTarget> {
+        self.relations.controls.get(&trigger).copied()
+    }
+
+    /// Whether a popup trigger is open. `None` for any other element.
+    pub fn expanded(&self, trigger: AccessTarget) -> Option<bool> {
+        self.relations.expanded.get(&trigger).copied()
+    }
+
+    /// The highlighted item of a popup, or of its trigger.
+    pub fn active(&self, owner: AccessTarget) -> Option<AccessTarget> {
+        self.relations.active.get(&owner).copied()
+    }
+
+    /// The element that describes a control, such as its tooltip.
+    pub fn described_by(&self, control: AccessTarget) -> Option<AccessTarget> {
+        self.relations.described_by.get(&control).copied()
+    }
+
+    /// Relate a trigger to its open popup. Both must be present.
+    pub fn set_controls(&mut self, trigger: AccessTarget, popup: AccessTarget) {
+        if self.node(trigger).is_some() && self.node(popup).is_some() {
+            self.relations.controls.insert(trigger, popup);
+        }
+    }
+
+    pub fn set_expanded(&mut self, trigger: AccessTarget, expanded: bool) {
+        if self.node(trigger).is_some() {
+            self.relations.expanded.insert(trigger, expanded);
+        }
+    }
+
+    pub fn set_active(&mut self, owner: AccessTarget, item: AccessTarget) {
+        if self.node(owner).is_some() && self.node(item).is_some() {
+            self.relations.active.insert(owner, item);
+        }
+    }
+
+    pub fn set_described_by(&mut self, control: AccessTarget, description: AccessTarget) {
+        if self.node(control).is_some() && self.node(description).is_some() {
+            self.relations.described_by.insert(control, description);
+        }
+    }
+
     /// Restrict a snapshot to nodes exposed by a renderer before allocating
     /// native IDs. Overflowing children can remain visible when their parent
     /// is clipped. Lift them to the nearest retained ancestor in source order.
+    /// A part is asked about too, and is dropped with its owner node.
     pub fn retain(&mut self, mut include: impl FnMut(&AccessNode) -> bool) {
-        let mut parents = HashMap::new();
-        let mut focus = 0;
-        self.order.retain(|&id| {
-            let node = self.nodes.get_mut(&id).expect("preorder node");
-            let parent = node.parent.and_then(|id| parents[&id]);
-            if !include(node) {
-                parents.insert(id, parent);
-                self.nodes.remove(&id);
-                self.ranges.remove(&id);
-                return false;
+        self.retain_targets(|_, node| include(node));
+    }
+
+    /// [`Self::retain`], with the identity of each element.
+    pub fn retain_targets(&mut self, mut include: impl FnMut(AccessTarget, &AccessNode) -> bool) {
+        let mut parents = HashMap::<AccessTarget, Option<AccessTarget>>::new();
+        for target in std::mem::take(&mut self.order) {
+            let parent = self.parent_of(target).and_then(|id| parents[&id]);
+            let owner_dropped = match target {
+                AccessTarget::Node(_) => false,
+                // A part may belong to a node that was never in the tree.
+                AccessTarget::Part(part) => parents
+                    .get(&AccessTarget::Node(part.owner))
+                    .is_some_and(|&kept| kept != Some(AccessTarget::Node(part.owner))),
+            };
+            let node = self.node(target).expect("preorder element");
+            if owner_dropped || !include(target, node) {
+                parents.insert(target, parent);
+                match target {
+                    AccessTarget::Node(id) => {
+                        self.nodes.remove(&id);
+                        self.ranges.remove(&id);
+                    }
+                    AccessTarget::Part(id) => {
+                        self.parts.remove(&id);
+                    }
+                }
+                continue;
             }
-            parents.insert(id, Some(id));
-            node.parent = parent;
-            node.children.clear();
-            if node.focusable {
-                node.focus_order = Some(focus);
-                focus += 1;
+            parents.insert(target, Some(target));
+            self.order.push(target);
+            match target {
+                AccessTarget::Node(id) => {
+                    let node = self.nodes.get_mut(&id).unwrap();
+                    node.parent = parent.map(AccessTarget::owner);
+                    node.children.clear();
+                    if let Some(AccessTarget::Node(parent)) = parent {
+                        self.nodes.get_mut(&parent).unwrap().children.push(id);
+                    }
+                }
+                AccessTarget::Part(id) => {
+                    let part = self.parts.get_mut(&id).unwrap();
+                    part.parent = parent;
+                }
             }
-            if let Some(parent) = parent {
-                self.nodes.get_mut(&parent).unwrap().children.push(id);
-            }
-            true
-        });
+        }
+        // Parts keep the nearest remaining tree node as `AccessNode::parent`.
+        let above: Vec<_> = self
+            .parts
+            .keys()
+            .map(|&id| {
+                let mut parent = self.parts[&id].parent;
+                while let Some(AccessTarget::Part(part)) = parent {
+                    parent = self.parts[&part].parent;
+                }
+                (id, parent.map(AccessTarget::owner))
+            })
+            .collect();
+        for (id, parent) in above {
+            self.parts.get_mut(&id).unwrap().node.parent = parent;
+        }
+        // Close the gaps in the focus order, keeping its sequence.
+        let mut ranked: Vec<_> = self
+            .targets()
+            .filter_map(|(target, node)| Some((node.focus_order?, target)))
+            .collect();
+        ranked.sort_by_key(|&(rank, _)| rank);
+        for (rank, (_, target)) in (0..).zip(ranked) {
+            self.node_mut(target).unwrap().focus_order = Some(rank);
+        }
         self.fields.retain(|owner, field| {
             field.labelled_by = field.labelled_by.filter(|id| self.nodes.contains_key(id));
             field.described_by.retain(|id| self.nodes.contains_key(id));
             self.nodes.contains_key(owner)
         });
+        let present: std::collections::HashSet<_> = self.order.iter().copied().collect();
+        let relations = &mut self.relations;
+        relations.expanded.retain(|id, _| present.contains(id));
+        for links in [
+            &mut relations.controls,
+            &mut relations.active,
+            &mut relations.described_by,
+        ] {
+            links.retain(|from, to| present.contains(from) && present.contains(to));
+        }
     }
 }
 
@@ -249,7 +570,8 @@ fn associate_labels(tree: &AppTree, access: &mut AccessTree) {
     // Resolve only included labels, in document order, regardless of which
     // sibling came first. Rebuild names each walk so hidden labels disappear.
     let mut labels = HashMap::<&str, String>::new();
-    for &id in &access.order {
+    for &target in &access.order {
+        let id = target.owner();
         let Some(NodeKind::Text(text)) = tree.get(id).map(|node| &node.kind) else {
             continue;
         };
@@ -394,7 +716,11 @@ fn visit(
     if is_decorative_icon(node) {
         return false;
     }
-    let mut semantics = tree_access_semantics(tree, node);
+    let Some(mut semantics) =
+        declared_access_semantics(tree, node, tree_access_semantics(tree, node))
+    else {
+        return false;
+    };
     if let Some(range) = refine(node, &mut semantics) {
         out.ranges.insert(id, range);
     }
@@ -406,7 +732,12 @@ fn visit(
         None
     };
 
-    out.order.push(id);
+    out.order.push(AccessTarget::Node(id));
+    // A menu row is one element: its label and marks are its name and state.
+    let row = matches!(
+        semantics.role,
+        AccessRole::MenuItem | AccessRole::MenuItemCheckbox(_) | AccessRole::MenuItemRadio(_)
+    );
     out.nodes.insert(
         id,
         AccessNode {
@@ -426,6 +757,15 @@ fn visit(
 
     let mut children = Vec::new();
     for &child in &node.children {
+        // A further menu inside the row stays.
+        if row
+            && !tree.get(child).is_some_and(|child| {
+                declared_access_semantics(tree, child, AccessSemantics::default())
+                    .is_some_and(|s| s.role == AccessRole::Menu)
+            })
+        {
+            continue;
+        }
         if visit(tree, layout, child, Some(id), out, focus_counter, refine) {
             children.push(child);
         }
@@ -615,6 +955,16 @@ fn resolve_aria_attributes(
         // #274: a `Table`'s own ARIA table model — `table`/`rowgroup`/
         // `row`/`columnheader`/`rowheader`/`cell`, mirroring
         // `AccessRole::Table`'s own doc comment on each variant.
+        AccessRole::Menu => Some("menu"),
+        AccessRole::MenuBar => Some("menubar"),
+        AccessRole::MenuItem => Some("menuitem"),
+        AccessRole::MenuItemCheckbox(_) => Some("menuitemcheckbox"),
+        AccessRole::MenuItemRadio(_) => Some("menuitemradio"),
+        AccessRole::ListBox => Some("listbox"),
+        AccessRole::ListBoxOption(_) => Some("option"),
+        AccessRole::Tooltip => Some("tooltip"),
+        AccessRole::Dialog => Some("dialog"),
+        AccessRole::AlertDialog => Some("alertdialog"),
         AccessRole::Table => Some("table"),
         AccessRole::RowGroup => Some("rowgroup"),
         AccessRole::Row => Some("row"),

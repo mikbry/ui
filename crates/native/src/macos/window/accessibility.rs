@@ -14,6 +14,9 @@ use std::sync::OnceLock;
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     static NSAccessibilityButtonRole: Id;
+    static NSAccessibilityHelpTagRole: Id;
+    static NSAccessibilityListRole: Id;
+    static NSAccessibilityPopUpButtonRole: Id;
     static NSAccessibilityCheckBoxRole: Id;
     static NSAccessibilityComboBoxRole: Id;
     static NSAccessibilityRadioButtonRole: Id;
@@ -97,6 +100,27 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
     /// editor reports its expanded state and result feedback through the node.
     Combobox,
+    /// Specializes a non-pressable [AccessibilityRole::Group] as a popup list
+    /// of commands.
+    Menu,
+    /// Specializes a non-pressable [AccessibilityRole::Group] as a menu bar.
+    MenuBar,
+    /// Specializes a non-pressable [AccessibilityRole::Group] as a list of
+    /// choices.
+    ListBox,
+    /// Specializes a [AccessibilityRole::Button], or a
+    /// [AccessibilityRole::Disclosure] that opens a further menu, as a menu
+    /// item. `Some` is the checked state of a checkbox or radio item. An item
+    /// directly in a menu bar becomes a menu bar item.
+    MenuItem { checked: Option<bool> },
+    /// Specializes a [AccessibilityRole::Button] as one choice of a list.
+    ListOption { selected: bool },
+    /// Specializes a [AccessibilityRole::Disclosure] as a pop-up button that
+    /// shows the chosen value.
+    PopUpButton { selected: String },
+    /// Specializes a non-pressable [AccessibilityRole::StaticText] node as a
+    /// tooltip.
+    HelpTag,
 }
 
 // Keep the public Eq contract even for invalid candidates containing NaN.
@@ -131,8 +155,15 @@ impl PartialEq for AccessibilityValue {
                     max: n,
                 },
             ) => equal(*l, *r) && equal(*a, *b) && equal(*m, *n),
+            (Self::MenuItem { checked: a }, Self::MenuItem { checked: b }) => a == b,
+            (Self::ListOption { selected: a }, Self::ListOption { selected: b }) => a == b,
+            (Self::PopUpButton { selected: a }, Self::PopUpButton { selected: b }) => a == b,
             (Self::IndeterminateProgress, Self::IndeterminateProgress)
-            | (Self::Combobox, Self::Combobox) => true,
+            | (Self::Combobox, Self::Combobox)
+            | (Self::Menu, Self::Menu)
+            | (Self::MenuBar, Self::MenuBar)
+            | (Self::ListBox, Self::ListBox)
+            | (Self::HelpTag, Self::HelpTag) => true,
             _ => false,
         }
     }
@@ -194,6 +225,20 @@ impl AccessibilityValue {
                     && !node.pressable
                     && !node.parent.is_some_and(|id| bars.contains(&id))
             }
+            Self::Menu | Self::MenuBar | Self::ListBox => {
+                node.role == AccessibilityRole::Group && !node.pressable
+            }
+            Self::MenuItem { .. } => matches!(
+                node.role,
+                AccessibilityRole::Button | AccessibilityRole::Disclosure { .. }
+            ),
+            Self::ListOption { .. } => node.role == AccessibilityRole::Button,
+            Self::PopUpButton { .. } => {
+                matches!(node.role, AccessibilityRole::Disclosure { .. })
+            }
+            Self::HelpTag => {
+                node.role == AccessibilityRole::StaticText && !node.focusable && !node.pressable
+            }
         }
     }
 
@@ -205,6 +250,58 @@ impl AccessibilityValue {
 }
 
 type Values = HashMap<u64, AccessibilityValue>;
+
+type Reviewed = (
+    HashMap<Option<u64>, Vec<u64>>,
+    HashMap<u64, AccessibilityRole>,
+);
+
+/// The rules a candidate must meet as a whole: one node that breaks them
+/// leaves the window without any accessibility tree.
+fn review_tree(
+    nodes: &[AccessibilityNode],
+    values: &Values,
+    bars: &[u64],
+    popup: Option<u64>,
+) -> Option<Reviewed> {
+    let mut children = HashMap::<Option<u64>, Vec<u64>>::new();
+    let mut roles = HashMap::new();
+    for node in nodes {
+        let [_, _, width, height] = node.bounds;
+        if node.id == 0
+            || !node.bounds.iter().all(|v| v.is_finite())
+            || width <= 0.0
+            || height <= 0.0
+            || values.get(&node.id).is_some_and(|value| {
+                (popup.is_some() && node.parent == popup)
+                    || !value.compatible_with(node, bars, popup)
+            })
+            || node.parent.is_some_and(|id| {
+                !roles
+                    .get(&id)
+                    .is_some_and(|role: &AccessibilityRole| role.is_container())
+            })
+            || roles.insert(node.id, node.role).is_some()
+        {
+            return None;
+        }
+        children.entry(node.parent).or_default().push(node.id);
+    }
+    values
+        .keys()
+        .all(|id| roles.contains_key(id))
+        .then_some((children, roles))
+}
+
+/// Whether [AccessibilityAttachment::publish_with_values] would accept these
+/// nodes and values, without a window. For tests of code that builds them.
+#[doc(hidden)]
+pub fn accessibility_tree_is_publishable(
+    nodes: &[AccessibilityNode],
+    values: &HashMap<u64, AccessibilityValue>,
+) -> bool {
+    review_tree(nodes, values, &[], None).is_some()
+}
 
 /// One projected element. IDs are nonzero and local to the attachment.
 /// Bounds are `[x, y, width, height]` in top-left content-view points.
@@ -863,32 +960,9 @@ impl<'window> AccessibilityAttachment<'window> {
         if state.live {
             return false;
         }
-        let mut children = HashMap::<Option<u64>, Vec<u64>>::new();
-        let mut roles = HashMap::new();
-        for node in &nodes {
-            let [_, _, width, height] = node.bounds;
-            if node.id == 0
-                || !node.bounds.iter().all(|v| v.is_finite())
-                || width <= 0.0
-                || height <= 0.0
-                || values.get(&node.id).is_some_and(|value| {
-                    (popup.is_some() && node.parent == popup)
-                        || !value.compatible_with(node, bars, popup)
-                })
-                || node.parent.is_some_and(|id| {
-                    !roles
-                        .get(&id)
-                        .is_some_and(|role: &AccessibilityRole| role.is_container())
-                })
-                || roles.insert(node.id, node.role).is_some()
-            {
-                return false;
-            }
-            children.entry(node.parent).or_default().push(node.id);
-        }
-        if values.keys().any(|id| !roles.contains_key(id)) {
+        let Some((children, roles)) = review_tree(&nodes, &values, bars, popup) else {
             return false;
-        }
+        };
         // Stage new objects before touching the native child lists.
         let mut new_elements = HashMap::new();
         for node in nodes
@@ -913,6 +987,45 @@ impl<'window> AccessibilityAttachment<'window> {
             unsafe {
                 let value = values.get(&node.id);
                 let role = match node.role {
+                    AccessibilityRole::Disclosure { .. } | AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::MenuItem { .. })) =>
+                    {
+                        if node.parent.is_some_and(|id| {
+                            matches!(values.get(&id), Some(AccessibilityValue::MenuBar))
+                        }) {
+                            NSAccessibilityMenuBarItemRole
+                        } else {
+                            NSAccessibilityMenuItemRole
+                        }
+                    }
+                    AccessibilityRole::Group if matches!(value, Some(AccessibilityValue::Menu)) => {
+                        NSAccessibilityMenuRole
+                    }
+                    AccessibilityRole::Group
+                        if matches!(value, Some(AccessibilityValue::MenuBar)) =>
+                    {
+                        NSAccessibilityMenuBarRole
+                    }
+                    AccessibilityRole::Group
+                        if matches!(value, Some(AccessibilityValue::ListBox)) =>
+                    {
+                        NSAccessibilityListRole
+                    }
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::ListOption { .. })) =>
+                    {
+                        NSAccessibilityStaticTextRole
+                    }
+                    AccessibilityRole::Disclosure { .. }
+                        if matches!(value, Some(AccessibilityValue::PopUpButton { .. })) =>
+                    {
+                        NSAccessibilityPopUpButtonRole
+                    }
+                    AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::HelpTag)) =>
+                    {
+                        NSAccessibilityHelpTagRole
+                    }
                     AccessibilityRole::Group if bars.contains(&node.id) => {
                         NSAccessibilityMenuBarRole
                     }
@@ -1000,8 +1113,24 @@ impl<'window> AccessibilityAttachment<'window> {
                         sel("numberWithInt:"),
                         i32::from(*level),
                     )),
+                    // AX has no setter for a menu mark on this element: the
+                    // value carries it, as on a checkbox.
+                    Some(AccessibilityValue::MenuItem {
+                        checked: Some(checked),
+                    }) => Some(send1(
+                        class("NSNumber"),
+                        sel("numberWithInt:"),
+                        i32::from(*checked),
+                    )),
+                    Some(AccessibilityValue::PopUpButton { selected }) => Some(ns_string(selected)),
                     Some(
                         AccessibilityValue::Combobox
+                        | AccessibilityValue::Menu
+                        | AccessibilityValue::MenuBar
+                        | AccessibilityValue::ListBox
+                        | AccessibilityValue::MenuItem { checked: None }
+                        | AccessibilityValue::ListOption { .. }
+                        | AccessibilityValue::HelpTag
                         | AccessibilityValue::Slider { .. }
                         | AccessibilityValue::Progress { .. }
                         | AccessibilityValue::IndeterminateProgress,
@@ -1056,9 +1185,17 @@ impl<'window> AccessibilityAttachment<'window> {
                         to_objc_bool(current),
                     );
                 }
+                if let Some(AccessibilityValue::ListOption { selected }) = value {
+                    send1::<_, ()>(
+                        object,
+                        sel("setAccessibilitySelected:"),
+                        to_objc_bool(*selected),
+                    );
+                }
                 if let Some(name) = &node.name {
-                    let selector = if node.role == AccessibilityRole::StaticText && value.is_none()
-                    {
+                    let text =
+                        value.is_none() || matches!(value, Some(AccessibilityValue::HelpTag));
+                    let selector = if node.role == AccessibilityRole::StaticText && text {
                         "setAccessibilityValue:"
                     } else {
                         "setAccessibilityLabel:"

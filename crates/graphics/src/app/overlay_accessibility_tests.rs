@@ -1,7 +1,9 @@
 //! #1339: what each accessibility path holds while an overlay is open.
 //!
-//! This is a measurement, not a contract: it asserts that each overlay is open
-//! and painted, then prints what was recorded. Run it with `--nocapture`.
+//! Each case opens one overlay through input, asserts the shared tree against
+//! `overlay_accessibility_expected.rs`, checks that AppKit and the retained
+//! owner accept the frame, and prints every record (run with `--nocapture`).
+//! Cases without an expectation belong to overlays not yet described.
 
 use super::*;
 use crate::platform::{KeyCode, PhysicalKey};
@@ -17,8 +19,39 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[path = "overlay_accessibility_contract_tests.rs"]
+mod contract;
+
 const WIDE: (u32, u32) = (800, 600);
 const NARROW: (u32, u32) = (400, 600);
+
+// ---------------------------------------------------------------- expecting
+
+/// The shared tree the hosts publish and resolve against.
+fn published_tree(app: &WgpuApp, tree: &mikui_runtime::AppTree, walk: &WalkSnapshot) -> AccessTree {
+    super::overlay_accessibility::tree(app, tree, walk)
+}
+
+/// Compare one listing of the shared tree, without its bounds (they are
+/// compared with painted geometry elsewhere).
+fn check(name: &str, listed: &str) {
+    let Some(expected) = expected::listing(name) else {
+        return;
+    };
+    let without_bounds: String = listed
+        .lines()
+        .map(|line| {
+            let (head, tail) = line.split_once(" <- ").expect("a listed node");
+            let head = &head[..head.rfind(" [").unwrap_or(head.len())];
+            format!("{head} <- {tail}\n")
+        })
+        .collect();
+    assert_eq!(without_bounds, expected, "{name}");
+}
+
+mod expected {
+    include!("overlay_accessibility_expected.rs");
+}
 
 // ---------------------------------------------------------------- building
 
@@ -387,29 +420,32 @@ fn record(name: &str, mut open: Open) {
             panel_frame.map_or("none".into(), r)
         );
     }
-    let (shared_tree, modal_root) = {
-        let core = core.borrow();
-        let tree = core.tree();
-        let shared_tree = super::native_accessibility_tree(tree, &walk, tree.root());
-        #[allow(unused_mut)]
-        let mut modal_root = None;
-        #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-        if let Some(root) = open.app.sidebar_modal() {
-            modal_root = Some(super::native_accessibility_tree(tree, &walk, root));
-        }
-        (shared_tree, modal_root)
+    let shared_tree = published_tree(&open.app, core.borrow().tree(), &walk);
+    let mut listed = String::new();
+    shared(&mut listed, &open, &shared_tree);
+    let ranked: Vec<_> = {
+        let mut ranked: Vec<_> = shared_tree
+            .iter()
+            .filter_map(|node| Some((node.focus_order?, node.id)))
+            .collect();
+        ranked.sort_by_key(|&(rank, _)| rank);
+        ranked.into_iter().map(|(_, id)| id).collect()
     };
-    out.push_str("shared tree (root = tree root):\n");
-    shared(&mut out, &open, &shared_tree);
-    if let Some(access) = modal_root {
-        out.push_str("shared tree (root = sidebar_modal, used by AppKit):\n");
-        shared(&mut out, &open, &access);
+    out.push_str("shared tree:\n");
+    out.push_str(&listed);
+    check(name, &listed);
+    if expected::listing(name).is_some() {
+        assert_eq!(ranked, open.app.focus_order(), "{name}: focus order");
     }
 
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     {
         let (nodes, values, focus) =
             super::appkit_accessibility::measure_nodes(&open.app, walk).expect("an AppKit plan");
+        assert!(
+            mikui_native::appkit::accessibility_tree_is_publishable(&nodes, &values),
+            "{name}: AppKit accepts the whole candidate"
+        );
         out.push_str("AppKit nodes:\n");
         let mut depth = HashMap::new();
         for node in &nodes {
@@ -494,6 +530,7 @@ fn record(name: &str, mut open: Open) {
         "Windows/Linux owner snapshot after retain (turn published: {}):",
         published.is_some()
     );
+    assert!(published.is_some(), "{name}: the owner publishes");
     open.app = app_for_kinds(&core);
     let snapshot = captured.expect("a snapshot");
     snapshot_lines(&mut out, &open, &snapshot, &host_bounds);
@@ -1182,4 +1219,30 @@ fn mobile_sidebar() {
         "the drawer is open and modal"
     );
     record_panel("Mobile Sidebar", app, closed, trigger, panel);
+}
+
+#[test]
+fn menu_inside_a_drawer() {
+    let inner = DropdownMenu::new(Button::new("Menu")).entries([MenuEntry::new("Copy")]);
+    let mut app = app_with(Drawer::new(Button::new("Open"), "Settings").child(inner));
+    let open = button(&app, "Open");
+    click(&mut app, open);
+    let closed = texts(&app);
+    let trigger = button(&app, "Menu");
+    let panel = panel_of(&app, trigger);
+    click(&mut app, trigger);
+    record_panel("Menu inside a Drawer", app, closed, trigger, panel);
+}
+
+#[test]
+fn alert_dialog_over_a_modal_drawer() {
+    let confirm = confirm().size(AlertDialogSize::Default);
+    let mut app = app_with(Drawer::new(Button::new("Open"), "Settings").child(confirm));
+    let open = button(&app, "Open");
+    click(&mut app, open);
+    let closed = texts(&app);
+    let trigger = custom(&app, "alert_dialog_trigger");
+    let panel = panel_of(&app, trigger);
+    click(&mut app, trigger);
+    record_panel("Alert Dialog over a Drawer", app, closed, trigger, panel);
 }

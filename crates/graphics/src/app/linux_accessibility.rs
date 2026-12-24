@@ -72,6 +72,11 @@ fn nodes(
             let role = match node.role {
                 AccessRole::Window => Role::Frame,
                 AccessRole::StaticText | AccessRole::Image | AccessRole::Heading(_) => Role::Label,
+                // Menu rows have no AT-SPI roles of their own here yet; they
+                // stay readable as labels.
+                AccessRole::MenuItem
+                | AccessRole::MenuItemCheckbox(_)
+                | AccessRole::MenuItemRadio(_) => Role::Label,
                 AccessRole::Button => Role::Button,
                 AccessRole::ProgressBar => Role::ProgressBar,
                 _ => Role::Panel,

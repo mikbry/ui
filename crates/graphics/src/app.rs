@@ -104,6 +104,13 @@ pub use appkit_input::AppKitRetainedInput;
 pub(crate) mod combobox;
 #[cfg(not(target_arch = "wasm32"))]
 mod navigation_menu;
+#[cfg(any(
+    all(target_os = "macos", feature = "appkit-host"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+mod overlay_accessibility;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlays;
 #[cfg(not(target_arch = "wasm32"))]

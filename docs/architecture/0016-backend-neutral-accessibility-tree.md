@@ -58,10 +58,9 @@ inventing a new one for semantics:
   nothing is independently re-derived. Per ADR 0014 that already covers
   both `hidden`/`sm:`-style responsive hiding *and* a
   `LeafMeasure::is_overlay` subtree. This satisfies the issue's "hidden
-  nodes are omitted" acceptance criterion directly, and it means today's
-  accessibility tree inherits layout's own overlay gap too: an *open*
-  tooltip/menu is invisible to it, same as it is invisible to layout. See
-  Consequences.
+  nodes are omitted" acceptance criterion directly, and it means the walk
+  does not see an overlay that layout omits. The host that painted it adds
+  it to the tree. See Consequences.
 - **Focus order is reading order.** Pre-order tree walk (root's children,
   depth-first, source sibling order — the same walk
   `mikui_runtime::snapshot` and `mikui_layout::compute_layout` already
@@ -193,13 +192,18 @@ The original follow-up scope below is retained as historical context.
      `accesskit` crate as a new external dependency, which needs the same
      `deny.toml`/`audit.toml` vetting as any new supply-chain addition.
   2. A console textual-affordance adapter (`crates/console`).
-- **Open overlays are invisible to the accessibility tree**, inherited
-  from `mikui-layout`'s own `is_overlay` omission (ADR 0014). This is a
-  named tolerance, not an oversight: fixing it means giving overlays their
-  own layout pass or their own `LayoutResult`-shaped output first (a
-  `mikui-layout` change), which this issue does not scope. Tracked as a
-  follow-up once a concrete overlay consumer (a real tooltip/menu
-  component) exists to drive the design.
+- **Open overlays are added by the host that painted them (#1339).**
+  Layout omits overlay subtrees and some popups are painted without nodes,
+  so the walk alone does not describe them. `AccessTree` can hold *parts*
+  (`PartId`: the owner `NodeId` and a key that stays with a row while it
+  scrolls), with the bounds that were painted, and side maps of relations
+  (controls, expanded, active, described-by). `mikui-graphics` builds this
+  from the completed frame and scopes the tree to the open modal, and every
+  host publishes and resolves against that same tree. It covers Dropdown
+  Menu, Context Menu, Menubar, Select and Tooltip. The Windows and Linux
+  owners do not publish parts yet. Combobox, Hover Card, Toast and the
+  roles of the dialog surfaces are not described yet, and the web and
+  console hosts do not use this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`
   supplies the accessible name of an image-backed Avatar. The role stays
   `Image` and the node has no actions. Without an image the Avatar's

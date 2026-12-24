@@ -1,11 +1,11 @@
 //! Shared retained owner for UIA and AT-SPI. The real walk, presentation
 //! gate and action validation can run without a window or native bus.
 
-use super::{WalkSnapshot, WgpuApp};
-use mikui_a11y::compute_accessibility_tree;
+use super::{overlay_accessibility, WalkSnapshot, WgpuApp};
 use mikui_a11y::native::{
     HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
 };
+use mikui_a11y::AccessTarget;
 use mikui_runtime::{ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -242,7 +242,7 @@ impl Published {
         }
         // Presentation can withdraw a local handler through a core alias
         // without changing dirty state, epoch or subtree revision.
-        let live = compute_accessibility_tree(tree, &self.walk.layout);
+        let live = overlay_accessibility::tree(app, tree, &self.walk);
         let buttons = button_actions(app, tree);
         self.providers.admissions.values().all(|(id, actions)| {
             actions.iter().all(|action| {
@@ -258,7 +258,7 @@ impl Published {
         if self.surface != surface || !self.current(tree) {
             return None;
         }
-        let live = compute_accessibility_tree(tree, &self.walk.layout);
+        let live = overlay_accessibility::tree(app, tree, &self.walk);
         let buttons = button_actions(app, tree);
         let target = self.resolve_route(&live, &buttons, request)?;
         match request.1 {
@@ -433,9 +433,10 @@ impl Owner {
                 projection.retire();
             }
         }
-        let mut access = super::native_accessibility_tree(tree, &walk, tree.root());
-        access.retain(|node| {
-            walk.frames.get(node.id).is_ok() && tree.get(node.id).is_some_and(|node| {
+        let mut access = overlay_accessibility::tree(&app, tree, &walk);
+        // These hosts do not map painted parts yet.
+        access.retain_targets(|target, node| {
+            matches!(target, AccessTarget::Node(_)) && walk.frames.get(node.id).is_ok() && tree.get(node.id).is_some_and(|node| {
                 matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "progress")
                     || matches!(
                         node.kind,

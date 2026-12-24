@@ -1,12 +1,11 @@
 # What a screen reader is given while an overlay is open
 
-Measurement for [#1339](https://github.com/mikbry/ui/issues/1339). No product
-behaviour changes. The only source changes are the test module
-`crates/graphics/src/app/overlay_accessibility_tests.rs`, its registration and
-`cfg(test)` readers for private popup state.
+Measurement for [#1339](https://github.com/mikbry/ui/issues/1339), before and
+after its first product step.
 
-Revision: `1d3775cc843bcc9e342ed19df107956b1be108d5`, plus those test-only
-changes.
+The sections from "Table" to "Not measured" record the state **before** that
+step, measured at `1d3775cc843bcc9e342ed19df107956b1be108d5` plus test-only
+changes. "After the first product step" records what changed.
 
 ## Reproduce
 
@@ -21,8 +20,9 @@ cargo test -p mikui-graphics --no-default-features --features appkit-host \
   --lib overlay_accessibility -- --nocapture --test-threads=1
 ```
 
-Both runs print `27 passed`. A pass means that each case reached the state it
-records (open and painted, or not opened), not that its accessibility is right.
+Before the step a pass meant only that each case reached the state it records
+(open and painted, or not opened). The tests now also assert the shared tree of
+the overlays of the step, and there are more of them.
 The surface is 800x600 at scale 1 (400x600 for the mobile Sidebar).
 
 The records do not come from one frame. After the overlay is open, one more
@@ -267,3 +267,47 @@ own host-driven `ConsoleSheet` (`console/src/sheet.rs`).
   `InputRouter`.
 - A submenu of a `MenubarPanel`, nested modals, right-to-left layouts.
 - The state after an overlay closes.
+
+## After the first product step
+
+The shared tree now describes Dropdown Menu and its submenu, Context Menu, both
+Menubar forms, both Select forms and Tooltip, and it is scoped to the open
+modal. AppKit publishes it. The listings are asserted in
+`crates/graphics/src/app/overlay_accessibility_expected.rs`; relations, bounds
+and presses in `overlay_accessibility_contract_tests.rs` and
+`appkit_accessibility/overlay_tests.rs`.
+
+"yes" means role, name, state, action and painted bounds are in the nodes
+`plan` returns. `crates/native/tests/macos_window_owner.rs` reads the menu,
+list, pop-up button and help tag roles back from a real window. No screen
+reader was run. Rows not listed here are as before,
+and so are the canvas and Console columns.
+
+| Overlay and form | macOS before | macOS after | Windows and Linux before | Windows and Linux after |
+|---|---|---|---|---|
+| Dropdown Menu and submenu | partly | yes | partly | partly: rows are named labels without a menu role or action |
+| Context Menu, `item` | no | yes | no | no |
+| Context Menu, `entries` | not opened | not opened | not opened | not opened |
+| Menubar, `menu(MenubarMenu)` | partly | yes | no | no |
+| Menubar, `dropdown(MenubarPanel)` | partly | yes | partly | partly: as Dropdown Menu |
+| Select, `Select::native` | no | yes | no | no |
+| Select, `Select::new().option` | no | partly: no name, the builder has none | no | no |
+| Tooltip, `new().trigger` | no | yes | no | partly: the control has the text as its description |
+| Tooltip, host-controlled `visible` | no | yes; it has no control to describe | no | no |
+| Tooltip, `description` and `shortcut` | not opened | not opened | not opened | not opened |
+| Dialog, both Alert Dialog forms, modal Drawer | partly | partly: background left out; no dialog role or name | partly | partly: the same |
+| Mobile Sidebar | partly | partly: no dialog role or name | partly | partly: background left out; the panel node is still dropped, no role or name |
+
+Limits of this step:
+
+- A row that a popup has scrolled out of view is absent from the tree.
+- AppKit: the checked state of a menu item is its value (0 or 1), not a menu
+  mark character. The controls relation has no AppKit attribute. A Select
+  option is static text in a list, with its selected state.
+- The keyboard focus order of the tree equals `focus_order()`. The highlighted
+  row is the `active` element of its popup and trigger, and is reported as
+  focus on AppKit.
+- Windows and Linux do not publish painted rows yet, and have no menu or
+  tooltip roles.
+- Not covered: Combobox, Hover Card, Toast, and the roles of Dialog, Alert
+  Dialog, Drawer, Popover and Sidebar.

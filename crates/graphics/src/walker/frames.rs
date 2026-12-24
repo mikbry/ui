@@ -65,6 +65,8 @@ pub struct FrameSnapshot {
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
     spinner_geometry: bool,
     overlays: OverlayFrames,
+    /// Tooltips painted outside the layout, by their tooltip node.
+    pub(crate) tooltips: Vec<(NodeId, Rect)>,
 }
 impl FrameSnapshot {
     pub fn viewport(&self) -> Size {
@@ -103,6 +105,7 @@ impl FrameSnapshot {
             spinner_geometry: registry.spinner_geometry,
             overlays,
             nodes: HashMap::new(),
+            tooltips: Vec::new(),
         };
         let clip = Rect::new(Point::new(0.0, 0.0), viewport);
         out.visit(

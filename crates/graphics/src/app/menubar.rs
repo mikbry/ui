@@ -45,7 +45,7 @@ enum Press {
 pub(crate) struct Menubars {
     mounts: HashMap<NodeId, Mount>,
     overlays: OverlayStack,
-    popup: Option<paint::Popup>,
+    pub(super) popup: Option<paint::Popup>,
     press: Option<Press>,
     pub(super) escape_held: bool,
 }

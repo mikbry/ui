@@ -12,7 +12,7 @@ use std::fmt;
 use mikui_layout::Rect;
 use mikui_runtime::{AccessAction, AccessRole, NodeId};
 
-use crate::{AccessNode, AccessTree, FieldRelations, ReadOnlyRange};
+use crate::{AccessNode, AccessTarget, AccessTree, FieldRelations, PartId, ReadOnlyRange};
 
 /// Adapter ID, meaningful only within one window/session's [`NativeProjection`].
 /// Hosts must attach window/session identity to queued requests, reject requests
@@ -64,7 +64,9 @@ fn supports(node: &AccessNode, action: NativeAction, host: HostActions) -> bool 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NativeNode {
     pub id: NativeNodeId,
-    /// `None` only for the synthetic window root.
+    /// `None` only for the synthetic window root. For a part, the node that
+    /// owns it: check [`NativeSnapshot::part`] before treating this as the
+    /// element itself.
     pub source: Option<NodeId>,
     pub parent: Option<NativeNodeId>,
     pub children: Vec<NativeNodeId>,
@@ -87,6 +89,11 @@ pub struct NativeSnapshot {
     positions: HashMap<NativeNodeId, usize>,
     fields: HashMap<NativeNodeId, FieldRelations<NativeNodeId>>,
     ranges: HashMap<NativeNodeId, ReadOnlyRange>,
+    parts: HashMap<NativeNodeId, PartId>,
+    controls: HashMap<NativeNodeId, NativeNodeId>,
+    expanded: HashMap<NativeNodeId, bool>,
+    active: HashMap<NativeNodeId, NativeNodeId>,
+    described_by: HashMap<NativeNodeId, NativeNodeId>,
     /// Actual current keyboard focus supplied by the host, or the window root.
     /// This is never inferred from `AccessNode::focus_order`.
     pub focus: NativeNodeId,
@@ -101,6 +108,31 @@ impl NativeSnapshot {
     /// Read-only numeric range for this publication, independent of status text.
     pub fn range(&self, id: NativeNodeId) -> Option<ReadOnlyRange> {
         self.ranges.get(&id).copied()
+    }
+
+    /// The part behind this element, or `None` for a tree node.
+    pub fn part(&self, id: NativeNodeId) -> Option<PartId> {
+        self.parts.get(&id).copied()
+    }
+
+    /// The popup a trigger currently shows.
+    pub fn controls(&self, id: NativeNodeId) -> Option<NativeNodeId> {
+        self.controls.get(&id).copied()
+    }
+
+    /// Whether a popup trigger is open.
+    pub fn expanded(&self, id: NativeNodeId) -> Option<bool> {
+        self.expanded.get(&id).copied()
+    }
+
+    /// The highlighted item of a popup or of its trigger.
+    pub fn active(&self, id: NativeNodeId) -> Option<NativeNodeId> {
+        self.active.get(&id).copied()
+    }
+
+    /// The element that describes a control.
+    pub fn described_by(&self, id: NativeNodeId) -> Option<NativeNodeId> {
+        self.described_by.get(&id).copied()
     }
 
     pub fn get(&self, id: NativeNodeId) -> Option<&NativeNode> {
@@ -134,7 +166,7 @@ impl std::error::Error for IdExhausted {}
 /// Storage is bounded by the current tree; the monotonic counter never resets.
 #[derive(Clone, Debug)]
 pub struct NativeProjection {
-    ids: HashMap<NodeId, NativeNodeId>,
+    ids: HashMap<AccessTarget, NativeNodeId>,
     next_id: u64,
     snapshot: Option<NativeSnapshot>,
 }
@@ -161,8 +193,10 @@ impl NativeProjection {
     /// queries route availability only; it must not execute a handler. Default
     /// [`HostActions`] is suitable before any host route is installed.
     ///
-    /// Absent, stale, disabled or non-focusable current focus falls back to the
-    /// window. ID exhaustion leaves the previous projection intact.
+    /// Parts are published without actions; a host that can run them uses
+    /// [`Self::update_targets`]. Absent, stale, disabled or non-focusable
+    /// current focus falls back to the window. ID exhaustion leaves the
+    /// previous projection intact.
     pub fn update(
         &mut self,
         source: &AccessTree,
@@ -170,36 +204,59 @@ impl NativeProjection {
         current_focus: Option<NodeId>,
         mut host_actions: impl FnMut(&AccessNode) -> HostActions,
     ) -> Result<&NativeSnapshot, IdExhausted> {
+        self.update_targets(
+            source,
+            title,
+            current_focus.map(AccessTarget::Node),
+            |target, node| match target {
+                AccessTarget::Node(_) => host_actions(node),
+                AccessTarget::Part(_) => HostActions::default(),
+            },
+        )
+    }
+
+    /// [`Self::update`] for a host with routes for parts too. Nodes and parts
+    /// take IDs from one counter and are retired by the same rule.
+    pub fn update_targets(
+        &mut self,
+        source: &AccessTree,
+        title: impl Into<String>,
+        current_focus: Option<AccessTarget>,
+        mut host_actions: impl FnMut(AccessTarget, &AccessNode) -> HostActions,
+    ) -> Result<&NativeSnapshot, IdExhausted> {
         let new_count = source
-            .iter()
-            .filter(|n| !self.ids.contains_key(&n.id))
+            .targets()
+            .filter(|(target, _)| !self.ids.contains_key(target))
             .count();
         let next_id = self
             .next_id
             .checked_add(u64::try_from(new_count).map_err(|_| IdExhausted)?)
             .ok_or(IdExhausted)?;
         let mut ids = HashMap::with_capacity(source.len());
-        for node in source.iter() {
-            let id = self.ids.get(&node.id).copied().unwrap_or_else(|| {
+        for (target, _) in source.targets() {
+            let id = self.ids.get(&target).copied().unwrap_or_else(|| {
                 let id = NativeNodeId(self.next_id);
                 self.next_id += 1;
                 id
             });
-            ids.insert(node.id, id);
+            ids.insert(target, id);
         }
         self.ids = ids;
         self.next_id = next_id;
 
+        let mut children = HashMap::<Option<AccessTarget>, Vec<NativeNodeId>>::new();
+        for (target, _) in source.targets() {
+            children
+                .entry(source.parent_of(target))
+                .or_default()
+                .push(self.ids[&target]);
+        }
         let mut nodes = Vec::with_capacity(source.len() + 1);
         nodes.push(NativeNode {
             id: NativeNodeId::WINDOW,
             source: None,
             parent: None,
-            children: source
-                .iter()
-                .filter(|node| node.parent.is_none())
-                .map(|node| self.ids[&node.id])
-                .collect(),
+            children: children.remove(&None).unwrap_or_default(),
             role: AccessRole::Window,
             name: Some(title.into()),
             description: None,
@@ -208,13 +265,22 @@ impl NativeProjection {
             actions: Vec::new(),
             bounds: None,
         });
-        for node in source.iter() {
-            let host = host_actions(node);
+        let mut parts = HashMap::new();
+        for (target, node) in source.targets() {
+            let host = host_actions(target, node);
+            let id = self.ids[&target];
+            if let AccessTarget::Part(part) = target {
+                parts.insert(id, part);
+            }
             nodes.push(NativeNode {
-                id: self.ids[&node.id],
-                source: Some(node.id),
-                parent: Some(node.parent.map_or(NativeNodeId::WINDOW, |id| self.ids[&id])),
-                children: node.children.iter().map(|id| self.ids[id]).collect(),
+                id,
+                source: Some(target.owner()),
+                parent: Some(
+                    source
+                        .parent_of(target)
+                        .map_or(NativeNodeId::WINDOW, |parent| self.ids[&parent]),
+                ),
+                children: children.remove(&Some(target)).unwrap_or_default(),
                 role: node.role,
                 name: node.name.clone(),
                 description: node.description.clone(),
@@ -228,19 +294,23 @@ impl NativeProjection {
             });
         }
         let focus = current_focus
-            .and_then(|id| source.get(id))
-            .filter(|node| node.focusable && !node.disabled)
-            .map_or(NativeNodeId::WINDOW, |node| self.ids[&node.id]);
+            .filter(|&target| {
+                source
+                    .node(target)
+                    .is_some_and(|node| node.focusable && !node.disabled)
+            })
+            .map_or(NativeNodeId::WINDOW, |target| self.ids[&target]);
         let positions = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+        let of = |id: &NodeId| self.ids[&AccessTarget::Node(*id)];
         let fields = source
             .fields
             .iter()
             .map(|(id, field)| {
                 (
-                    self.ids[id],
+                    of(id),
                     FieldRelations {
-                        labelled_by: field.labelled_by.map(|label| self.ids[&label]),
-                        described_by: field.described_by.iter().map(|id| self.ids[id]).collect(),
+                        labelled_by: field.labelled_by.as_ref().map(of),
+                        described_by: field.described_by.iter().map(of).collect(),
                         invalid: field.invalid,
                         required: field.required,
                     },
@@ -250,11 +320,26 @@ impl NativeProjection {
         let ranges = source
             .ranges
             .iter()
-            .map(|(id, state)| (self.ids[id], *state))
+            .map(|(id, state)| (of(id), *state))
             .collect();
+        let links = |from: &HashMap<AccessTarget, AccessTarget>| {
+            from.iter()
+                .map(|(a, b)| (self.ids[a], self.ids[b]))
+                .collect()
+        };
         self.snapshot = Some(NativeSnapshot {
             fields,
             ranges,
+            parts,
+            controls: links(&source.relations.controls),
+            expanded: source
+                .relations
+                .expanded
+                .iter()
+                .map(|(id, &open)| (self.ids[id], open))
+                .collect(),
+            active: links(&source.relations.active),
+            described_by: links(&source.relations.described_by),
             nodes,
             positions,
             focus,
@@ -267,6 +352,7 @@ impl NativeProjection {
     /// unadvertised and unknown targets/actions. The host must supply current
     /// source data from the same tree/window, then revalidate and execute on
     /// the UI owner after dropping tree borrows. No handler is invoked here.
+    /// A request for a part is rejected; see [`Self::resolve_target_request`].
     pub fn resolve_request(
         &self,
         target: NativeNodeId,
@@ -274,13 +360,34 @@ impl NativeProjection {
         live: &AccessTree,
         host_actions: impl FnOnce(&AccessNode) -> HostActions,
     ) -> Option<NodeId> {
-        let projected = self.snapshot.as_ref()?.get(target)?;
+        if self.snapshot.as_ref()?.part(target).is_some() {
+            return None;
+        }
+        match self.resolve_target_request(target, action, live, |_, node| host_actions(node))? {
+            AccessTarget::Node(id) => Some(id),
+            AccessTarget::Part(_) => None,
+        }
+    }
+
+    /// [`Self::resolve_request`] for nodes and parts.
+    pub fn resolve_target_request(
+        &self,
+        target: NativeNodeId,
+        action: NativeAction,
+        live: &AccessTree,
+        host_actions: impl FnOnce(AccessTarget, &AccessNode) -> HostActions,
+    ) -> Option<AccessTarget> {
+        let snapshot = self.snapshot.as_ref()?;
+        let projected = snapshot.get(target)?;
         if !projected.actions.contains(&action) {
             return None;
         }
-        let id = projected.source?;
-        let node = live.get(id)?;
-        supports(node, action, host_actions(node)).then_some(id)
+        let id = match snapshot.part(target) {
+            Some(part) => AccessTarget::Part(part),
+            None => AccessTarget::Node(projected.source?),
+        };
+        let node = live.node(id)?;
+        supports(node, action, host_actions(id, node)).then_some(id)
     }
 }
 

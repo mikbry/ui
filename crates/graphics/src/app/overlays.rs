@@ -150,7 +150,7 @@ impl WgpuApp {
         })
     }
 
-    fn route_anchored_input(&mut self, target: NodeId, event: Input<'_>) -> bool {
+    pub(super) fn route_anchored_input(&mut self, target: NodeId, event: Input<'_>) -> bool {
         if !self.layouts.iter().any(|frame| frame.node == target) {
             return false;
         }

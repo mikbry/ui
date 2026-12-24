@@ -1042,6 +1042,84 @@ mod appkit {
         query::<()>(link, c"release");
 
         assert!(press(trigger));
+
+        // Menus, lists, pop-up buttons and help tags, as AppKit reads them.
+        attachment.invalidate();
+        let item = |id, parent, role, name: &str| AccessibilityNode {
+            parent: Some(parent),
+            ..node(id, None, role, name, true)
+        };
+        let button = AccessibilityRole::Button;
+        let disclosure = AccessibilityRole::Disclosure { expanded: true };
+        let group = AccessibilityRole::Group;
+        let nodes = vec![
+            node(10, None, group, "Bar", false),
+            item(11, 10, disclosure, "File"),
+            node(20, None, group, "Menu", false),
+            item(21, 20, button, "Ticked"),
+            node(30, None, group, "List", false),
+            item(31, 30, button, "Plum"),
+            node(40, None, disclosure, "Fruit", true),
+            AccessibilityNode {
+                focusable: false,
+                pressable: false,
+                ..node(50, None, AccessibilityRole::StaticText, "Saves it", false)
+            },
+        ];
+        let values = [
+            (10, AccessibilityValue::MenuBar),
+            (11, AccessibilityValue::MenuItem { checked: None }),
+            (20, AccessibilityValue::Menu),
+            (
+                21,
+                AccessibilityValue::MenuItem {
+                    checked: Some(true),
+                },
+            ),
+            (30, AccessibilityValue::ListBox),
+            (31, AccessibilityValue::ListOption { selected: true }),
+            (
+                40,
+                AccessibilityValue::PopUpButton {
+                    selected: "Plum".into(),
+                },
+            ),
+            (50, AccessibilityValue::HelpTag),
+        ];
+        assert!(attachment.publish_with_values(
+            attachment.generation().unwrap(),
+            nodes,
+            None,
+            values.into(),
+        ));
+        let child = |parent, index: usize| {
+            let children = query::<Id>(parent, c"accessibilityChildren");
+            let at = sel_registerName(c"objectAtIndex:".as_ptr());
+            let send: unsafe extern "C" fn(Id, Sel, usize) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            send(children, at, index)
+        };
+        let [bar, menu, list, popup, help] = [0, 1, 2, 3, 4].map(|index| child(view, index));
+        for (object, role) in [
+            (bar, c"AXMenuBar"),
+            (child(bar, 0), c"AXMenuBarItem"),
+            (menu, c"AXMenu"),
+            (child(menu, 0), c"AXMenuItem"),
+            (list, c"AXList"),
+            (child(list, 0), c"AXStaticText"),
+            (popup, c"AXPopUpButton"),
+            (help, c"AXHelpTag"),
+        ] {
+            assert_eq!(property(object, c"accessibilityRole"), role);
+        }
+        let checked: Id = query(child(menu, 0), c"accessibilityValue");
+        assert_eq!(query::<isize>(checked, c"integerValue"), 1);
+        assert_eq!(property(popup, c"accessibilityValue"), c"Plum");
+        assert_eq!(property(help, c"accessibilityValue"), c"Saves it");
+        assert_eq!(
+            query::<Bool>(child(list, 0), c"isAccessibilitySelected"),
+            Bool::from(true)
+        );
         window.close();
         assert!(attachment.take_action().is_none());
         assert!(first(view).is_null());
