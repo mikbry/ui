@@ -1,3 +1,4 @@
+use mikui_style::element::{ActionHover, Paint, GHOST_HOVER_FILL};
 use std::rc::Rc;
 
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
@@ -203,6 +204,11 @@ impl LowerToTree for Combobox {
                 "description": option.description, "group": option.group})
             })
             .collect();
+        let (config_nova, config_multiple, config_popup) = (
+            props.appearance.nova,
+            props.appearance.multiple,
+            props.appearance.popup,
+        );
         let config = json!({
             "options": options,
             "label": props.label,
@@ -235,8 +241,45 @@ impl LowerToTree for Combobox {
                 ..Default::default()
             },
         );
+        if config_nova {
+            tree.set_presentation(id, action_hover(config_multiple, config_popup));
+        }
         tree.own_actions(id, actions);
         Ok(id)
+    }
+}
+
+/// A chip's remove button, the popup's outline trigger, or the ghost
+/// trigger and clear buttons of an input group.
+fn action_hover(multiple: bool, popup: bool) -> ActionHover {
+    use mikui_style::recipe::{Color, Token};
+    let ghost = ActionHover {
+        foreground: Paint::MutedForeground,
+        hover_foreground: Paint::Foreground,
+        hover_fill: GHOST_HOVER_FILL,
+        rest_opacity: 1.,
+    };
+    if multiple {
+        ActionHover {
+            foreground: Paint::Foreground,
+            rest_opacity: 0.5,
+            ..ghost
+        }
+    } else if popup {
+        ActionHover {
+            foreground: Paint::Foreground,
+            hover_fill: Paint::Themed {
+                light: Color::Token(Token::Muted),
+                dark: Color::Tint(Token::Input, 0.5),
+            },
+            ..ghost
+        }
+    } else {
+        // The reference's chevron keeps its muted ink; only the fill shows.
+        ActionHover {
+            hover_foreground: Paint::MutedForeground,
+            ..ghost
+        }
     }
 }
 

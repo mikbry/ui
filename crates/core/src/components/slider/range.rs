@@ -193,6 +193,10 @@ fn project(tree: &mut AppTree, parts: &Parts) {
     {
         tree.set_presentation(
             id,
+            mikui_style::element::HoverRing(mikui_style::slider::THUMB_RING),
+        );
+        tree.set_presentation(
+            id,
             ElementAttributes(vec![
                 ("role", "slider".into()),
                 ("tabindex", if parts.disabled { "-1" } else { "0" }.into()),

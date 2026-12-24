@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use crate::bridge::WgpuRenderCtx;
 use crate::types::{
-    Color, CornerRadii, FontWeight, NodeTransform, Point, Quad, Rect, Size, Stroke, TextAlign,
-    TextStyle,
+    Color, CornerRadii, FontWeight, NodeTransform, Point, Quad, Rect, Size, Stroke, Text,
+    TextAlign, TextStyle,
 };
 use crate::walker::HitTestEntry;
 
@@ -141,14 +141,24 @@ pub(crate) fn trigger(ctx: &mut WgpuRenderCtx<'_>, node: &Node, props: &Value, l
         color: disabled_color(ctx.current_foreground),
         ..ctx.theme.body_style()
     };
-    super::label(ctx.scene, label_rect, label, style);
+    let chevron_color = disabled_color(ctx.theme.tokens.muted_foreground);
+    let underline =
+        super::underline::hovered(ctx.tree, ctx.hovered_node, node.id).filter(|_| !disabled);
+    super::underline::label(
+        ctx,
+        Text {
+            rect: label_rect,
+            content: label.to_owned(),
+            style,
+        },
+        underline,
+    );
     if size.width >= inline_space(props) {
         let center = Point::new(
             icon_x + ICON_SIZE * 0.5,
             label_rect.origin.y + ICON_SIZE * 0.5,
         );
-        let color = disabled_color(ctx.theme.tokens.muted_foreground);
-        paint_chevron(ctx.scene, center, open, color);
+        paint_chevron(ctx.scene, center, open, chevron_color);
     }
     if trigger_divider(props) {
         divider(ctx, rect);

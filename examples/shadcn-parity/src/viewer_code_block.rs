@@ -373,29 +373,35 @@ fn destructive() -> View {
 fn trace() -> View {
     column()
         .child(
-            Collapsible::new("Ran node --version").open(true).child(
-                CodeBlock::new(
-                    r##"$ node --version
+            Collapsible::new("Ran node --version")
+                .quiet_trigger()
+                .open(true)
+                .child(
+                    CodeBlock::new(
+                        r##"$ node --version
 v24.18.0"##,
-                )
-                .small(true)
-                .destructive(false)
-                .wrap(true)
-                .max_height(256),
-            ),
+                    )
+                    .small(true)
+                    .destructive(false)
+                    .wrap(true)
+                    .max_height(256),
+                ),
         )
         .child(
-            Collapsible::new("Failed to run pnpm dev").open(true).child(
-                CodeBlock::new(
-                    r##"$ pnpm dev
+            Collapsible::new("Failed to run pnpm dev")
+                .quiet_trigger()
+                .open(true)
+                .child(
+                    CodeBlock::new(
+                        r##"$ pnpm dev
 Error: listen EADDRINUSE: address already in use :::3000
     at Server.setupListenHandle [as _listen2] (node:net:1908:16)"##,
-                )
-                .small(true)
-                .destructive(true)
-                .wrap(true)
-                .max_height(256),
-            ),
+                    )
+                    .small(true)
+                    .destructive(true)
+                    .wrap(true)
+                    .max_height(256),
+                ),
         )
 }
 
@@ -499,6 +505,7 @@ pnpm dev"##;
         };
         column().child(words(description)).child(copy(
             CodeBlock::highlighted(source, "bash")
+                .ghost_actions()
                 .line_numbers(1)
                 .title(title),
         ))
