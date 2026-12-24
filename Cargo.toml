@@ -37,8 +37,6 @@ members = [
     "examples/dialog-dom",      # Isolated owned DOM Generic Dialog (#597)
     "examples/sheet-dom",       # Isolated owned DOM Sheet recipe (#583)
     "examples/shadcn-parity",  # mikui-web vs. pinned shadcn/ui side-by-side parity fixture (#278)
-    "examples/scrollbar-track-audit", # Isolated #452 transparent track measurement
-    "examples/destructive-token-audit", # Isolated #452 DOM/WebGPU/native fill measurements
     "examples/precision-canvas", # Isolated #464 live WebGPU canvas experiment
     "examples/native-window",  # Native winit + wgpu window
     "examples/appkit-surface-probe", # Isolated thin-FFI AppKit surface lease (#676)
