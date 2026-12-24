@@ -765,6 +765,13 @@ test('Select shows the public API, headless selection and pinned examples', () =
     const {rust, ref} = examples['select/' + id];
     assert.equal(sources[rust['Select API and parts']].path, 'crates/core/src/components/select.rs');
     assert.equal(sources[rust['Headless selection']].path, 'crates/core/src/headless/select.rs');
+    // The canvas paints its own popup, which the DOM's native picker does not explain.
+    assert.equal(sources[rust['WebGPU select']].path, 'crates/graphics/src/components/select.rs');
+    assert.match(sources[rust['WebGPU placement']].code, /impl WgpuRenderable for SelectRenderer/);
+    assert.match(sources[rust['WebGPU pointer']].code, /fn select_target/);
+    assert.match(sources[rust['Option scrolling']].code, /struct ChoiceScroll/);
+    assert.match(sources[rust['Touch selection']].code, /fn begin_overlay_gesture/);
+    assert.match(sources[rust['WebGPU keyboard']].code, /fn apply_focused_custom_control_key/);
     assert.ok(sources[ref.Example].path.endsWith('/examples/select-' + id + '.tsx'));
     assert.ok(sources[ref.Component].path.endsWith('/ui/select.tsx'));
   }

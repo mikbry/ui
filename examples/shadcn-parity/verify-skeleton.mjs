@@ -2,6 +2,7 @@
 // Skeletons take no input, so size, order, direction and theme are the checks.
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
+import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
@@ -51,6 +52,7 @@ try {
       });
     }
   }
+  const placeholders = (await measure('viewer-reference/index.html', 840, 'light')).rows.map(boxes => boxes.length);
   // RTL places the circle after its lines; English restores the order.
   for (const path of ['mikui.html', 'viewer-reference/index.html']) {
     for (const [language, mirrored] of [['ar', true], ['he', true], ['en', false]]) {
@@ -61,6 +63,29 @@ try {
   for (const theme of ['light', 'dark']) {
     await withPage(`${origin}/webgpu.html?component=skeleton&theme=${theme}`, async cdp => {
       assert.equal(await evaluate(cdp, 'document.documentElement.dataset.smoke'), 'pass', theme);
+      // A started page proves no paint. Count the pixels of the muted fill in
+      // each row; the smallest placeholder covers 1,280 before its corners.
+      await evaluate(cdp, CANVAS_BACKDROP);
+      await evaluate(cdp, `(${trackMessagePaint})()`);
+      // The attachment is tracked from the next resize on.
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width: 840, height: 1600, deviceScaleFactor: 1, mobile: false});
+      await delay(500);
+      const painted = await evaluate(cdp, `(async () => {
+        const api = await import('./pkg-canvas/shadcn_parity.js');
+        const canvas = document.querySelector('canvas').getBoundingClientRect(), found = {}, fill = ${theme === 'dark' ? 0x26 : 0xf5};
+        for (const row of JSON.parse(api.debug_example_rows())) {
+          const {data} = await readMessagePaint(canvas.x + row.x, canvas.y + row.y, row.width, row.height);
+          found[row.id] = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            // One step of rounding is left to the adapter.
+            if ([0, 1, 2].every(c => Math.abs(data[i + c] - fill) <= 1)) found[row.id]++;
+          }
+        }
+        return found;
+      })()`, {awaitPromise: true});
+      ids.forEach((id, index) => {
+        assert.ok(painted[id] >= 1200 * placeholders[index], `webgpu ${theme} ${id}: ${painted[id]} painted pixels for ${placeholders[index]} placeholders`);
+      });
     });
   }
   console.log('Verified Skeleton');

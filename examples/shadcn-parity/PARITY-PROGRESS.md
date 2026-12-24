@@ -115,6 +115,7 @@ All four [rows](viewer-resizable-rows.json) are registered. The DOM pane project
 - `WebResizable` has no grip handle part, so `withHandle` has no counterpart.
 - The DOM pane does not apply the authored `rounded-lg border` utilities. The split has no outer box or corner radius.
 - Upstream difference: the pinned reference mirrors the RTL layout but not its arrow keys or pointer drag. Mik/ui mirrors both.
+- A language change in the RTL row reloads the pane and puts its splits back at 50% and 25%. The reference keeps the sizes the user set.
 
 ### Scroll Area
 
@@ -168,7 +169,7 @@ The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the au
 
 ### Skeleton
 
-All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order. Skeletons take no input.
+All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order, and count the painted fill of every WebGPU row in both themes. Skeletons take no input.
 
 - **The DOM pane shows nothing.** The web renderer emits a sized `div` with no fill, corners or pulse. The boxes match the reference; they are just invisible. The examples do not paint them.
 - WebGPU paints a muted rounded box but has no circles or pulse, and ignores the authored percentage, `flex-1`, `w-full` and aspect classes. Those placeholders are 100 by 16 by default.
@@ -186,6 +187,7 @@ All seven [rows](viewer-slider-rows.json) are registered. Range and Controlled u
 - **No vertical orientation.** The Vertical row shows two horizontal tracks.
 - **The browser canvas ignores `Slider` keys.** That key handling is compiled for native windows only. `RangeSlider` keys work there.
 - WebGPU does not mirror the `Slider` track in RTL and paints 200px wide instead of the authored `max-w-xs`. A `Slider` has no accessible name in either pane.
+- A language change in the RTL row reloads the pane and puts the value back at 75. The reference keeps it.
 
 The debug probe now reports a native slider's value and disabled state.
 

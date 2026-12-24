@@ -735,6 +735,12 @@ export function collectSources() {
         rust['Headless selection'] = excerpt('crates/core/src/headless/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
         rust['Select recipe'] = excerpt('crates/style/src/native_select.rs');
         rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_select');
+        rust['WebGPU select'] = excerpt('crates/graphics/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['WebGPU placement'] = excerpt('crates/graphics/src/bridge.rs', /^    impl WgpuRenderable for SelectRenderer /, /^    }$/);
+        rust['WebGPU pointer'] = fn('crates/graphics/src/pointer.rs', 'select_target');
+        rust['Option scrolling'] = excerpt('crates/graphics/src/pointer.rs', /^pub struct ChoiceScroll /, /^fn select_target/, -2);
+        rust['Touch selection'] = excerpt('crates/web/src/canvas/overlay.rs', /^    pub\(super\) fn begin_overlay_gesture/, /^    pub\(super\) fn escape_overlay/, -2);
+        rust['WebGPU keyboard'] = fn('crates/web/src/canvas.rs', 'apply_focused_custom_control_key');
         ref['Reference frame'] = tsx('select-examples');
         if (id === 'align-item') Object.assign(ref, { Field: tsx('ui/field'), Switch: tsx('ui/switch'), Label: tsx('ui/label') });
         if (id === 'invalid') ref.Field = tsx('ui/field');
