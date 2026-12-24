@@ -1,7 +1,93 @@
+use std::cell::RefCell;
+
+use mikui_runtime::reconcile::{Facts, Ids};
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::json;
 
 use crate::headless::Accordion as HeadlessAccordion;
+
+/// `open` is a start value, which the trigger then owns.
+const TRIGGER: Facts = Facts {
+    own_props: &["open"],
+    action_props: &["on_toggle_action"],
+    node_props: &["panel", "highlight_root"],
+    ..Facts::NONE
+};
+
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+/// The recipe puts the open highlight in front; a caller's own token stays
+/// where the caller wrote it.
+const HIGHLIGHT: Facts = Facts {
+    own_leading_classes: &["bg-muted"],
+    ..Facts::NONE
+};
+
+/// The preview's text is written by a press.
+const PREVIEW: Facts = Facts {
+    own_text: true,
+    ..Facts::NONE
+};
+
+/// Declare what a comparison must keep of one disclosure's nodes.
+pub(crate) fn declare(
+    tree: &mut AppTree,
+    trigger: NodeId,
+    panel: NodeId,
+    highlight: Option<NodeId>,
+) {
+    tree.set_facts(trigger, &TRIGGER);
+    tree.set_facts(panel, &PANEL);
+    if let Some(root) = highlight {
+        tree.set_facts(root, &HIGHLIGHT);
+    }
+}
+
+/// The preview's text follows the live `open`, also when the text is new.
+pub(crate) fn declare_preview(tree: &mut AppTree, text: NodeId, trigger: NodeId) {
+    tree.set_facts(text, &PREVIEW);
+    tree.set_after_run(trigger, |tree, trigger, _| {
+        let open = is_disclosure_open(tree, trigger);
+        write_disclosure_open(tree, trigger, open);
+    });
+}
+
+/// An Accordion after a comparison. A single-open group keeps one item open,
+/// preferably one that was already shown. `copy` is what the new handlers count
+/// from, so it follows what is shown.
+pub(crate) fn settle_group(
+    tree: &mut AppTree,
+    wrapper: NodeId,
+    ids: &Ids,
+    multiple: bool,
+    copy: Option<&RefCell<Vec<bool>>>,
+) {
+    let triggers = disclosure_trigger_ids(tree, wrapper);
+    if !multiple {
+        let open: Vec<_> = triggers
+            .iter()
+            .copied()
+            .filter(|&id| is_disclosure_open(tree, id))
+            .collect();
+        let kept = open
+            .iter()
+            .find(|&&id| !ids.is_inserted(id))
+            .or(open.first());
+        for &id in open.iter().filter(|&id| Some(id) != kept) {
+            write_disclosure_open(tree, id, false);
+            if let Some(content) = content_id_of(tree, id) {
+                set_disclosure_content_open(tree, content, false);
+            }
+        }
+    }
+    if let Some(copy) = copy {
+        let shown = triggers.iter().map(|&id| is_disclosure_open(tree, id));
+        *copy.borrow_mut() = shown.collect();
+    }
+}
 
 /// Shared `NodeKind::Custom` leaf (`type_name = "disclosure_trigger"`)
 /// backing both [`super::Collapsible`] and each [`super::AccordionItem`]'s
@@ -285,6 +371,7 @@ pub(crate) fn push_disclosure_trigger(
     let content_style = StyleClass::from_str(content_tokens.join(" "));
     let _ = content_style.parse()?;
     let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+    declare(tree, trigger_id, content_id, None);
     Ok((trigger_id, content_id))
 }
 

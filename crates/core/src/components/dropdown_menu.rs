@@ -8,6 +8,7 @@ use crate::{
     layout::Direction,
 };
 use mikui_runtime::{
+    reconcile::Facts,
     view_geometry::{ElementAttributes, ViewGeometry},
     ActionId, AppTree, ClassParseError, NodeId, TextVariant,
 };
@@ -17,7 +18,14 @@ use mikui_style::{
     menubar::MenubarRecipe,
 };
 use std::rc::Rc;
+mod compare;
 pub(super) mod input;
+
+/// Whether the panel or the check mark shows is the menu's own state.
+const SHOWN: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ChoiceLabel;
@@ -375,6 +383,8 @@ impl LowerToTree for DropdownMenu {
         });
         if result.is_err() {
             tree.remove_node(root);
+        } else {
+            compare::keep_state(tree, root);
         }
         result.map(|()| root)
     }
@@ -713,6 +723,15 @@ impl Build<'_> {
                 })
             })
         });
+        for (action, purpose) in [
+            (action, "on_select"),
+            (change[0], "on_uncheck"),
+            (change[1], "on_check"),
+        ] {
+            if let Some(action) = action {
+                self.tree.set_action_purpose(action, purpose);
+            }
+        }
         Ok(Row {
             control,
             mark,

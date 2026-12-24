@@ -195,6 +195,11 @@ impl LowerToTree for Accordion {
             .as_ref()
             .map(|_| Rc::new(RefCell::new(normalized_open.clone())));
 
+        let shown = mirror.clone();
+        tree.set_after_run(wrapper_id, move |live, wrapper, ids| {
+            disclosure::settle_group(live, wrapper, ids, multiple, shown.as_deref());
+        });
+
         for (index, item) in items.iter_mut().enumerate() {
             let open = normalized_open[index];
             let on_toggle_action = match (&on_toggle, &mirror) {
