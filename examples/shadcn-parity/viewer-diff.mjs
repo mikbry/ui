@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { chunk } from './png-fixture.mjs';
 import { documented } from './viewer.mjs';
+import { adapterKind, entriesOf, PANE_NAMES, RENDERERS } from './viewer-results.mjs';
+
+export { adapterKind, PANE_NAMES, RENDERERS };
 
 export const THRESHOLDS = {
   wrong: 40, // luminance difference above which a pixel is wrong
@@ -23,8 +26,6 @@ export const THRESHOLDS = {
 };
 /** The pane width of a recorded run: CI compares at this one. */
 export const WIDTH = 640;
-export const RENDERERS = ['dom', 'webgpu'];
-export const PANE_NAMES = { reference: 'reference', dom: 'DOM', webgpu: 'WebGPU' };
 
 /** The viewer's own rows: `documented` plus `viewer-<component>-rows.json`. */
 export function loadRows(directory, components = documented) {
@@ -94,12 +95,56 @@ export function isOneColour({ data, channels }) {
   return true;
 }
 
+/** The wrong pixels of a row at rest: none in the title space. */
+function wrongAtRest(reference, pane) {
+  return mask(reference, pane, THRESHOLDS.wrong).fill(0, 0, THRESHOLDS.titlePx * reference.width);
+}
+
+/**
+ * The pixels of a state that are wrong and were not at rest, within `box`: the
+ * whole region, or for `open` around what changed on either side.
+ */
+function wrongInState(kind, reference, pane) {
+  let images = [reference.rest, reference.state, pane.rest, pane.state];
+  let box = { x: 0, y: 0, width: images[0].width, height: images[0].height };
+  if (kind === 'open') {
+    box = boundingBox([mask(images[0], images[1], THRESHOLDS.changed), mask(images[2], images[3], THRESHOLDS.changed)], box.width);
+    images = images.map(image => crop(image, box.x, box.y, box.width, box.height));
+  }
+  const atRest = mask(images[0], images[2], THRESHOLDS.wrong);
+  const newly = mask(images[1], images[3], THRESHOLDS.wrong);
+  for (let p = 0; p < newly.length; p++) newly[p] &= atRest[p] ^ 1;
+  return { box, images, newly };
+}
+
+const MARK = [230, 0, 110];
+
+/**
+ * The pixels that a result counts, over a faded grey reference. `reference` and
+ * `pane` are as for `compareRest` (`kind` is `rest`) or `compareState`.
+ */
+export function differenceImage(kind, reference, pane) {
+  const base = kind === 'rest' ? reference : reference.state;
+  const { box, newly } = kind === 'rest'
+    ? { box: { x: 0, y: 0, width: base.width, height: base.height }, newly: wrongAtRest(reference, pane) }
+    : wrongInState(kind, reference, pane);
+  const data = Buffer.alloc(base.width * base.height * 3);
+  for (let p = 0; p < base.width * base.height; p++) {
+    const i = p * base.channels;
+    const grey = 255 - Math.round((255 - ((base.data[i] * 19595 + base.data[i + 1] * 38470 + base.data[i + 2] * 7471 + 32768) >> 16)) * 0.35);
+    data.fill(grey, p * 3, p * 3 + 3);
+  }
+  for (let p = 0; p < newly.length; p++) {
+    if (newly[p]) data.set(MARK, ((box.y + Math.floor(p / box.width)) * base.width + box.x + p % box.width) * 3);
+  }
+  return { width: base.width, height: base.height, channels: 3, data };
+}
+
 /** A row at rest: the share of wrong pixels below the title space, over the full row. */
 export function compareRest(reference, pane) {
   const problem = sized([reference, pane]);
   if (problem) return notMeasured(problem);
-  const wrong = mask(reference, pane, THRESHOLDS.wrong).subarray(THRESHOLDS.titlePx * reference.width);
-  const share = count(wrong) / (reference.width * reference.height);
+  const share = count(wrongAtRest(reference, pane)) / (reference.width * reference.height);
   return { status: 'measured', differs: share > THRESHOLDS.rowShare, share };
 }
 
@@ -167,8 +212,7 @@ export function compareState(kind, reference, pane, popup = null) {
   let images = [reference?.rest, reference?.state, pane?.rest, pane?.state];
   const problem = sized(images);
   if (problem) return notMeasured(problem);
-  let { width, height } = images[0];
-  let changed = [mask(images[0], images[1], THRESHOLDS.changed), mask(images[2], images[3], THRESHOLDS.changed)];
+  const changed = [mask(images[0], images[1], THRESHOLDS.changed), mask(images[2], images[3], THRESHOLDS.changed)];
   const [refChanged, paneChanged] = changed.map(count);
   const min = kind === 'open' ? THRESHOLDS.openPx : THRESHOLDS.reactionPx;
   const refReacts = refChanged >= min, paneReacts = paneChanged >= min;
@@ -184,20 +228,12 @@ export function compareState(kind, reference, pane, popup = null) {
   }
 
   const whole = images;
-  if (kind === 'open') {
-    const box = boundingBox(changed, width);
-    images = images.map(image => crop(image, box.x, box.y, box.width, box.height));
-    ({ width, height } = box);
-  }
+  const { box, images: within, newly } = wrongInState(kind, reference, pane);
   if (kind === 'hover') {
-    const own = [mask(images[0], images[1], THRESHOLDS.changed), mask(images[2], images[3], THRESHOLDS.changed)];
-    if (hasUnderline(own[0], width, height) && !hasUnderline(own[1], width, height)) findings.push('hover underline missing');
+    const own = [mask(within[0], within[1], THRESHOLDS.changed), mask(within[2], within[3], THRESHOLDS.changed)];
+    if (hasUnderline(own[0], box.width, box.height) && !hasUnderline(own[1], box.width, box.height)) findings.push('hover underline missing');
   }
-  const atRest = mask(images[0], images[2], THRESHOLDS.wrong);
-  const inState = mask(images[1], images[3], THRESHOLDS.wrong);
-  let newly = 0;
-  for (let p = 0; p < inState.length; p++) newly += inState[p] & (atRest[p] ^ 1);
-  const share = newly / (width * height);
+  const share = count(newly) / (box.width * box.height);
   if (share > THRESHOLDS.stateShare) findings.push('drawn differently');
 
   if (kind === 'open') {
@@ -207,15 +243,6 @@ export function compareState(kind, reference, pane, popup = null) {
         && paneOpen / paneRest - refOpen / refRest > THRESHOLDS.blurMargin) findings.push('backdrop blur missing');
   }
   return { status: 'measured', differs: findings.length > 0, share, findings };
-}
-
-const softwareNames = /swiftshader|llvmpipe|lavapipe|software|basic render|^mesa$/i;
-
-export function adapterKind(info) {
-  if (!info) return 'unknown';
-  const names = [info.vendor, info.architecture, info.device, info.description];
-  if (info.isFallbackAdapter || names.some(name => softwareNames.test(name ?? ''))) return 'software';
-  return info.vendor ? 'hardware' : 'unknown';
 }
 
 export function runKey(run) {
@@ -286,8 +313,11 @@ export function summarise(run) {
 
 /** What is kept of a run: no images. */
 export function record(run) {
-  const { revision, browser, adapter, platform, date, width, thresholds, registered, stateKinds, unstable } = run;
-  return { revision, browser, adapter, platform, date, width, thresholds, registered, stateKinds, unstable, summary: summarise(run) };
+  const { revision, browser, adapter, platform, date, width, thresholds, registered, stateKinds, unstable, brokenImages, source } = run;
+  return {
+    revision, browser, adapter, platform, date, width, thresholds, registered, stateKinds, unstable, brokenImages, source,
+    summary: summarise(run), entries: entriesOf(run),
+  };
 }
 
 const NEVER_MEASURED = [
