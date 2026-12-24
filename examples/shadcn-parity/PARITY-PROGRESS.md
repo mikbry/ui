@@ -12,6 +12,7 @@ node --test examples/shadcn-parity/*.test.mjs
 cargo test --locked -p shadcn-parity --features webgpu-canvas --lib
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
+node examples/shadcn-parity/compare-viewer.mjs # reports visual differences; see README.md
 ```
 
 Open `/tmp/parity-viewer/coverage.json` for the latest per-page renderer status and missing example names. A passing load and matching source order only establish that an example is present. Verify behavior, visual differences, narrow layouts, theme switching and keyboard navigation before closing a gap. Keep the original capture fixture, computed-style comparisons and WebGPU smoke tests passing.

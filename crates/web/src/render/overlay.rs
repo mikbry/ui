@@ -494,7 +494,7 @@ impl Panel {
         }
         style.set_property(
             "--mikui-overlay-backdrop",
-            &layer.backdrop_alpha.clamp(0.0, 1.0).to_string(),
+            &layer.scrim.alpha.clamp(0.0, 1.0).to_string(),
         )?;
         if let Some(elevation) = tree.presentation::<mikui_style::element::Elevation>(layer.panel) {
             let mut shadows = format!(

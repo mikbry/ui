@@ -209,11 +209,13 @@ const CHECKERBOARD_PNG: &[u8] = &[
 ];
 
 // Create the common showcase UI structure
+#[allow(deprecated)] // the showcases still run on `Mikui`
 pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
     create_showcase_ui_with_section(None)
 }
 
 /// Place a backend-owned interactive preview alongside the shared cards.
+#[allow(deprecated)] // the showcases still run on `Mikui`
 pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, MikuiError> {
     Ok(Mikui::new()?
         .child(
@@ -595,6 +597,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
 /// each promotion PR — add that component's section here rather than
 /// letting the gallery go stale the way the landing-page showcase did
 /// before #310.
+#[allow(deprecated)] // the showcases still run on `Mikui`
 pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
     // #328: wrapped in a `ScrollArea` instead of a plain `View`, same
     // additive swap `create_showcase_ui` got — content that doesn't fit

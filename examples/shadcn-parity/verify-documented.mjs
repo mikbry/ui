@@ -6,6 +6,9 @@ import {fileURLToPath} from 'node:url';
 import {documented} from './viewer.mjs';
 
 const additional = new Map([
+  // Two checks across several components: text, and what the pointer changes.
+  ['accordion', ['accordion', 'text-line-height', 'hover-effects']],
+  ['dialog', ['dialog', 'viewer-overlays', 'modal-backdrop']],
   ['button', ['button-canvas']],
   ['field', ['field', 'field-slider']],
   ['input', ['input', 'input-form']],

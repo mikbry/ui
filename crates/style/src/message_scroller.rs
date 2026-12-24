@@ -73,6 +73,19 @@ pub fn tab(selected: bool) -> Surface {
         stroke: None,
     }
 }
+/// An unselected tab is `text-foreground/60 dark:text-muted-foreground`, and
+/// every tab is `hover:text-foreground`.
+pub fn tab_text(selected: bool) -> (Foreground, HoverForeground) {
+    let rest = if selected {
+        Paint::Foreground
+    } else {
+        Paint::Themed {
+            light: Color::Tint(Token::Foreground, 0.6),
+            dark: Color::Token(Token::MutedForeground),
+        }
+    };
+    (Foreground(rest), HoverForeground(Paint::Foreground))
+}
 pub const HISTORY_FOOTER: &str = "flex flex-col w-full items-center gap-2 shrink-0";
 pub const NOTICE: &str = "flex flex-col items-center w-full";
 pub const NOTICE_TITLE: &str = "text-sm font-medium";
@@ -116,6 +129,8 @@ pub fn empty_state() -> crate::empty::EmptyRecipe {
     recipe.title = "text-lg font-medium tracking-tight text-center text-foreground";
     recipe
 }
+/// Both toggles are `hover:bg-muted`.
+pub const ROLE_HOVER: HoverFill = HoverFill(Paint::Muted);
 pub fn role_surface(selected: bool) -> Surface {
     Surface {
         fill: if selected {
@@ -176,6 +191,8 @@ pub struct Entry {
 }
 
 use crate::element::PaintMotion;
+use crate::element::{Foreground, HoverFill, HoverForeground};
+use crate::recipe::{Color, Token};
 const EASE_OUT: Curve = Curve::Cubic([0., 0., 0.58, 1.]);
 const SLIDE: Curve = Curve::Cubic([0.16, 1., 0.3, 1.]);
 

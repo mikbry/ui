@@ -1,6 +1,6 @@
 //! Retained row projection through ordinary, transparent Console Views.
 
-use super::{walk_children, Line, RowStyle, ScrollStats, ScrollWindow, Selectable};
+use super::{walk_children, Line, Paging, RowStyle, ScrollStats, ScrollWindow, Selectable};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ViewProps};
 use std::collections::{HashMap, HashSet};
 
@@ -120,7 +120,7 @@ impl RetainedLayout {
                         &[node.id],
                         &mut lines,
                         &mut selectables,
-                        Some(ScrollWindow::default()),
+                        Paging::Top(ScrollWindow::default()),
                         None,
                         &mut stats,
                         context.ancestor_style,

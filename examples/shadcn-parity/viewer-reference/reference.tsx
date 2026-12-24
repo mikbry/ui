@@ -263,7 +263,9 @@ type ExampleRowsProps = {
 }
 
 function ExampleRows({ rows, examples }: ExampleRowsProps) {
-  return rows.map(({ id, label, height, frame, anchor }) => (
+  // #1303: only some examples, the same as in the other two panes.
+  const only = new URLSearchParams(location.search).get("rows")?.split(",")
+  return rows.filter(({ id }) => !only || only.includes(id)).map(({ id, label, height, frame, anchor }) => (
     <section
       id={anchor}
       aria-label={label}

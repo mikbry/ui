@@ -37,11 +37,10 @@ for the full decision and its consequences.
 ### Rust
 
 ```rust
-use showcase_common::create_showcase_ui;
+use mikui::prelude::*;
 
-fn main() -> std::io::Result<()> {
-    // Create and run a cross-platform UI
-    mikui::run!(create_showcase_ui, console)
+fn main() -> Result<(), MikuiError> {
+    mikui::run(Text::new("Hello World!"))
 }
 ```
 
@@ -51,21 +50,24 @@ Or build it step by step:
 use mikui::prelude::*;
 
 fn main() -> Result<(), MikuiError> {
-    let app = Mikui::new()?
-        .child(
-            View::new()
-                .class("flex-1 items-center justify-center")
-                .child(Text::new("Hello World!").class("text-xl font-bold"))
-                .child(
-                    Button::new("Press me")
-                        .variant(ButtonVariant::Primary)
-                        .on_press(|| println!("Button pressed!"))
-                )
-        );
-    
-    app.run()
+    Application::new()?
+        .window(
+            Window::new().title("Hello").child(
+                View::new()
+                    .class("flex-1 items-center justify-center")
+                    .child(Text::new("Hello World!").class("text-xl font-bold"))
+                    .child(
+                        Button::new("Press me")
+                            .variant(ButtonVariant::Primary)
+                            .on_press(|| println!("Button pressed!")),
+                    ),
+            ),
+        )
+        .run()
 }
 ```
+
+From a checkout, run it in a terminal with `cargo run -p mikui --no-default-features --features console --example hello`.
 
 ### C++
 
@@ -185,7 +187,7 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 | `mikui-graphics`   | WGPU scene primitives + declarative builders + `winit` `ApplicationHandler` shell. Backs the HUD-style 2D pipeline.             | Experimental (shipping; declarative `AppTree` bridge per ADR 0006) |
 | `mikui-web`    | Web/WASM backend. Translates the shared component tree into DOM via `web-sys`.                                                  | Stable                                                        |
 | `mikui-console`| Terminal backend. Translates the shared component tree into `crossterm` output.                                                 | Stable                                                        |
-| `mikui`        | Bridge crate. Re-exports the backend chosen by Cargo features and presents a single `Mikui` entry point.                         | Stable                                                        |
+| `mikui`        | Bridge crate. Re-exports the backend chosen by Cargo features and presents `Application` and `Window`.                          | Stable                                                        |
 | `mikui-runtime`| Portable application-tree substrate (`AppTree`, `NodeId`, `ActionId`, class parser, JSON snapshots). Every binding builds into this same arena. | Stable (Sprint 4) |
 | `mikui-vector` | Backend-neutral 2D path model + deterministic Slug glyph curve/band encoder (font-units, y-up). No GPU deps. | Stable (Sprint 7) |
 | `mikui-vector2d-wgpu` | WGPU adapter for `mikui-vector`'s Slug encoder — packs blobs into GPU buffers + single-horizontal-ray WGSL coverage pipeline. Behind `slug` feature (default off in `mikui-graphics`). | Stable (Sprint 7) |

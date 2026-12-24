@@ -177,7 +177,7 @@ fn rich_bitmap_nonbreaking_spaces_survive_layout_and_set_width_floors() {
             assert!((rect(&row, flex_item).size.width - glued_width).abs() < 0.001);
 
             let table = Mikui::new().child(
-                Table::new().row(
+                Table::new().class("text-base").row(
                     TableRow::new()
                         .cell(TableCell::new().child(text()))
                         .cell(TableCell::text("X")),

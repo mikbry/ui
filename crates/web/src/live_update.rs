@@ -677,6 +677,8 @@ impl DomMount {
         }
         let changed = tree.set_button_state(id, label, disabled);
         field_events.commit(&mut tree);
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
         Ok(changed)
     }
 
@@ -872,6 +874,8 @@ impl DomMount {
         if disabled_changed && disabled && tree.focused_text_field() == Some(id) {
             tree.blur_text_field();
         }
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
         Ok(changed)
     }
 
@@ -938,6 +942,8 @@ impl DomMount {
             .map_err(DomUpdateError::Dom)?;
         let changed = tree.set_custom_props(id, props);
         field_events.commit(&mut tree);
+        drop(tree);
+        crate::render::fire_action_reports(&self.owner);
         Ok(changed)
     }
 
@@ -1104,6 +1110,9 @@ impl DomMount {
         // Retired actions and source builders can own reentrant destructors.
         drop(retired);
         drop(source);
+        if result.is_ok() {
+            crate::render::fire_action_reports(&self.owner);
+        }
         result
     }
 
@@ -1158,9 +1167,12 @@ impl DomMount {
         }
         // Keep application payload destructors out of the tree borrow. The
         // active dispatch already holds its own clone when removing itself.
+        let field_actions = removed.iter().filter_map(|&id| tree.text_change_action(id));
         let keep_actions: Vec<_> = actions
             .iter()
-            .filter_map(|id| tree.actions().get(*id).cloned())
+            .copied()
+            .chain(field_actions)
+            .filter_map(|id| tree.actions().get(id).cloned())
             .collect();
         let element = self.dom.targets.borrow().nodes[&child].clone();
         let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
@@ -1189,10 +1201,12 @@ impl DomMount {
         drop(keep_actions);
         // The tree and bindings are settled. Drop references to ids that left
         // the document while keeping help and other surviving references.
-        if let Some(field) = field {
-            drop_retired_references(&field, &retiring)?;
-        }
-        Ok(())
+        let cleanup = match field {
+            Some(field) => drop_retired_references(&field, &retiring),
+            None => Ok(()),
+        };
+        crate::render::fire_action_reports(&self.owner);
+        cleanup
     }
 
     /// Replace a mounted Field's validation messages in place, or clear them
@@ -2038,6 +2052,11 @@ fn copy_insertion(
         });
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
+    if let Some(action) = source.text_change_action(id) {
+        let handler = source.actions().get(action).expect("lowered local action");
+        let action = target.actions_mut().register_local_action(handler.clone());
+        target.set_text_change_action(new_id, action);
+    }
     copy_insertion_presentation(source, id, target, new_id);
     if matches!(&node.kind, NodeKind::View(_)) && source.presentation::<DisabledScope>(id).is_some()
     {
@@ -2077,8 +2096,8 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     };
     use mikui_style::element::{
         DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill, HoverForeground,
-        InlineRadii, IntrinsicWidth, Outline, PaintMotion, Paragraph, PreformattedText,
-        SectionSpacing, Shimmer, Surface, Underline,
+        HoverUnderline, InlineRadii, IntrinsicWidth, Outline, PaintMotion, Paragraph,
+        PreformattedText, SectionSpacing, Shimmer, Surface, Underline,
     };
     copy::<FollowChildVisibility>(source, id, target, new_id);
     copy::<ViewGeometry>(source, id, target, new_id);
@@ -2113,6 +2132,9 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<Shimmer>(source, id, target, new_id);
     copy::<HoverForeground>(source, id, target, new_id);
     copy::<HoverFill>(source, id, target, new_id);
+    copy::<mikui_style::element::HoverRing>(source, id, target, new_id);
+    copy::<mikui_style::element::ActionHover>(source, id, target, new_id);
+    copy::<HoverUnderline>(source, id, target, new_id);
     copy::<ExpandedFill>(source, id, target, new_id);
     copy::<mikui_style::element::SectionInset>(source, id, target, new_id);
     copy::<SectionSpacing>(source, id, target, new_id);
@@ -2386,8 +2408,9 @@ mod insertion_presentation_tests {
         TextVariant,
     };
     use mikui_style::element::{
-        DashedBorder, ExpandedFill, FallbackWidth, HoverFill, IntrinsicWidth, Outline, Paint,
-        PreformattedText, TextRow, TextRun,
+        ActionHover, DashedBorder, ExpandedFill, FallbackWidth, HoverFill, HoverRing,
+        HoverUnderline, IntrinsicWidth, Outline, Paint, PreformattedText, TextRow, TextRun,
+        Underline,
     };
     use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -2417,6 +2440,19 @@ mod insertion_presentation_tests {
             },
         );
         source.set_presentation(view, HoverFill(Paint::Muted));
+        let ring = HoverRing(Outline {
+            color: Paint::Primary,
+            width: 3.,
+        });
+        let actions = ActionHover {
+            foreground: Paint::MutedForeground,
+            hover_foreground: Paint::Foreground,
+            hover_fill: Paint::Muted,
+            rest_opacity: 0.5,
+        };
+        source.set_presentation(view, ring);
+        source.set_presentation(view, actions);
+        source.set_presentation(view, HoverUnderline(Underline::offset(4.)));
         source.set_presentation(view, ExpandedFill(Paint::Primary));
         source.set_presentation(
             view,
@@ -2464,6 +2500,10 @@ mod insertion_presentation_tests {
             Some(&FallbackWidth(150))
         );
         assert_eq!(
+            target.presentation::<HoverUnderline>(inserted),
+            Some(&HoverUnderline(Underline::offset(4.)))
+        );
+        assert_eq!(
             target.presentation::<HoverFill>(inserted),
             Some(&HoverFill(Paint::Muted))
         );
@@ -2472,6 +2512,8 @@ mod insertion_presentation_tests {
             Some(&ExpandedFill(Paint::Primary))
         );
         assert!(target.presentation::<DashedBorder>(inserted).is_some());
+        assert_eq!(target.presentation::<HoverRing>(inserted), Some(&ring));
+        assert_eq!(target.presentation::<ActionHover>(inserted), Some(&actions));
         // The copy checks run under Node too. Compare actual elements in Chrome.
         if web_sys::window().is_none() {
             return;
@@ -2485,6 +2527,8 @@ mod insertion_presentation_tests {
             crate::render::render_ordinary_child(&target.borrow(), inserted, &document, &target)
                 .unwrap();
         assert_eq!(copy.get_attribute("style"), baseline.get_attribute("style"));
+        assert!(copy.has_attribute("data-mikui-hover-ring"));
+        assert!(copy.has_attribute("data-mikui-hover-fill"));
         let style = copy.unchecked_ref::<web_sys::HtmlElement>().style();
         assert_eq!(
             style.get_property_value("flex-direction").unwrap(),

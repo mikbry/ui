@@ -46,6 +46,8 @@ const INPUT_TEXT = 'disabled@example.com';
 const MIME = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
   '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json',
+  // #1303: an SVG served as octet-stream does not load as an image.
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
 };
 
 for (const required of ['pkg-canvas/shadcn_parity.js', 'dist/shadcn.css']) {
@@ -211,13 +213,13 @@ export async function waitForPaneReload(cdp, previousOrigin, language) {
 // Launches Chrome on `url`, waits for `data-smoke="pass"` over real wall
 // time (same rationale as webgpu-smoke.mjs's `dumpDomOnce`), then hands
 // `withPage(cdp)` a live CDP session to drive before teardown.
-export async function withPage(url, withPageFn, { coldStart = false } = {}) {
+export async function withPage(url, withPageFn, { coldStart = false, scrollbars = false } = {}) {
   const chrome = chromeBinary();
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-measure-'));
   const args = [
     '--headless=new', '--no-first-run', '--no-default-browser-check',
     `--user-data-dir=${userDataDir}`, '--window-size=1280,800',
-    '--force-device-scale-factor=1', '--hide-scrollbars',
+    '--force-device-scale-factor=1', ...(scrollbars ? [] : ['--hide-scrollbars']),
     '--remote-debugging-port=0', '--remote-allow-origins=*',
     ...EXTRA_CHROME_ARGS,
     url,

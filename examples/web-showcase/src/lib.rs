@@ -30,6 +30,7 @@ fn render(core: showcase_common::CoreMikui) -> Result<web_sys::Element, JsValue>
     )
 }
 
+#[allow(deprecated)] // the showcase still runs on `Mikui` and `run!`
 pub fn run_showcase() -> Result<(), JsValue> {
     web_sys::console::log_1(&"mikui: Creating web app...".into());
     if web_sys::window()

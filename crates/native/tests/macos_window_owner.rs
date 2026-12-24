@@ -790,6 +790,70 @@ mod appkit {
         assert!(query::<Id>(heading, c"accessibilityLabel").is_null());
         assert!(query::<Id>(heading, c"accessibilityValue").is_null());
 
+        // A password exposes secure semantics and bullets, also when it is
+        // edited, cleared and typed again, and a change notification reads the
+        // same bullets. The same element drops both when the editor becomes an
+        // ordinary text field.
+        let editor = AccessibilityNode {
+            pressable: false,
+            ..node(1, None, AccessibilityRole::StaticText, "Password", true)
+        };
+        let secure = |characters| AccessibilityValue::SecureTextField { characters };
+        AX_NOTIFICATIONS.with(RefCell::take);
+        let mut previous: Option<Id> = None;
+        for (value, is_secure, changed, shown) in [
+            (secure(3), true, false, c"•••"),
+            (secure(4), true, true, c"••••"),
+            (secure(4), true, false, c"••••"),
+            (secure(0), true, true, c""),
+            (secure(2), true, true, c"••"),
+            (
+                AccessibilityValue::TextField("abc".into()),
+                false,
+                false,
+                c"abc",
+            ),
+        ] {
+            attachment.invalidate();
+            assert!(attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![editor.clone()],
+                None,
+                [(1, value)].into(),
+            ));
+            let field: Id = query(query(view, c"accessibilityChildren"), c"firstObject");
+            assert!(previous.replace(field).is_none_or(|last| last == field));
+            let notified = AX_NOTIFICATIONS
+                .with(RefCell::take)
+                .contains(&(field, NSAccessibilityValueChangedNotification));
+            assert_eq!(notified, changed, "{shown:?}");
+            let text = |name| CStr::from_ptr(query(query::<Id>(field, name), c"UTF8String"));
+            assert_eq!(text(c"accessibilityRole"), c"AXTextField");
+            assert_eq!(text(c"accessibilityLabel"), c"Password");
+            assert_eq!(text(c"accessibilityValue"), shown);
+            for other in [
+                c"accessibilityTitle",
+                c"accessibilityHelp",
+                c"accessibilityPlaceholderValue",
+                c"accessibilityValueDescription",
+                c"accessibilitySelectedText",
+            ] {
+                let other: Id = query(field, other);
+                assert!(
+                    other.is_null() || CStr::from_ptr(query(other, c"UTF8String")).is_empty(),
+                    "unexpected text beside the value"
+                );
+            }
+            let subrole: Id = query(field, c"accessibilitySubrole");
+            assert_eq!(
+                !subrole.is_null()
+                    && CStr::from_ptr(query(subrole, c"UTF8String")) == c"AXSecureTextField",
+                is_secure
+            );
+        }
+        attachment.invalidate();
+        println!("macos_window_owner: password field is secure text, bullets only, passed");
+
         let landmark = node(
             1,
             None,

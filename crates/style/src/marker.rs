@@ -39,7 +39,7 @@ pub fn marker() -> MarkerRecipe {
         interactive: "hover:text-foreground",
         foreground: Foreground(Paint::MutedForeground),
         hover_foreground: HoverForeground(Paint::Foreground),
-        underline: Underline(3),
+        underline: Underline::offset(3.),
         line: Surface {
             fill: Paint::Border,
             radius: 0.0,

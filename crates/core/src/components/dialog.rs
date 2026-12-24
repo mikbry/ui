@@ -136,6 +136,7 @@ impl Dialog {
             format!("alert-dialog-panel dialog-panel dialog-width-{width} hidden"),
         )?;
         tree.set_presentation(panel, mikui_runtime::view_geometry::OutOfFlow);
+        tree.set_presentation(panel, mikui_style::element::Scrim::MODAL);
         let limit = match self.width {
             DialogWidth::Small => mikui_style::dialog::SMALL,
             DialogWidth::Medium => mikui_style::dialog::MEDIUM,
@@ -144,7 +145,7 @@ impl Dialog {
         tree.set_presentation(panel, mikui_runtime::view_geometry::InlineLimit(limit));
         Text::new(std::mem::take(&mut self.title))
             .variant(TextVariant::Heading2)
-            .class("text-base font-medium dialog-title")
+            .class("text-base leading-none font-medium dialog-title")
             .lower_to_tree(tree, panel, registry)?;
         let description = std::mem::take(&mut self.description);
         let class = if description.is_empty() {

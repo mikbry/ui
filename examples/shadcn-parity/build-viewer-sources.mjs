@@ -22,9 +22,10 @@ export function collectSources() {
 
   // Rustfmt keeps the closing brace of a top-level function in column one.
   // Match whole lines and fail the build if a requested excerpt disappears.
-  function excerpt(path, from = /^/, through, offset = 0) {
+  function excerpt(path, from = /^/, through, offset = 0, after = /^/) {
     const lines = read(path).trimEnd().split('\n');
-    const start = typeof from === 'number' ? from - 1 : lines.findIndex(line => from.test(line));
+    const scope = lines.findIndex(line => after.test(line));
+    const start = typeof from === 'number' ? from - 1 : lines.findIndex((line, i) => scope >= 0 && i >= scope && from.test(line));
     const end = through ? lines.findIndex((line, i) => i >= start && through.test(line)) + offset : lines.length - 1;
     if (start < 0 || start >= lines.length || end < start) throw Error(`Missing source in ${path} for ${from} … ${through}`);
     const key = `${path}:${start + 1}-${end + 1}`;
@@ -1001,7 +1002,8 @@ export function collectSources() {
         rust['Item recipe'] = excerpt('crates/style/src/item.rs');
         rust['DOM fallback styles'] = excerpt('crates/web/styles.css', /^  :where\(\.mikui-item-group,/, /^}$/);
         rust['DOM line limit'] = excerpt('crates/web/src/render.rs', /^            if let Some\(lines\).*::LineClamp>/, /^            }$/);
-        rust['Canvas text measurement'] = excerpt('crates/graphics/src/walker.rs', /^    fn measure_text_leaf\(/, /^    }$/);
+        rust['Canvas text measurement'] = excerpt('crates/graphics/src/walker.rs', /^    fn measure_text_leaf\(/, /^    }$/, 0,
+          /^impl LeafMeasure for RegisteredLayoutMeasure/);
         rust['Nested controls'] = fn('crates/core/src/components/view_input.rs', 'contains_control');
         if (id === 'dropdown') rust['Menu recipe'] = excerpt('crates/style/src/dropdown_menu.rs');
         ref['Reference frame'] = tsx('item-examples');

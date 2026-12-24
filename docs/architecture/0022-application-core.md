@@ -3,9 +3,12 @@
 ## Status
 
 Accepted, 2026-12-19, by the maintainer. Proposed 2026-12-18; revised
-2026-12-19 after the maintainer's review
-([issue #1218](https://github.com/mikbry/ui/issues/1218)). Records the
-application core decided on 2026-12-17.
+2026-12-19 after the maintainer's review ([issue
+#1218](https://github.com/mikbry/ui/issues/1218)). Records the application core
+decided on 2026-12-17. Amended 2026-12-22 for design systems, adapters and
+platform capabilities: see the [amendment](#amendment-of-2026-12-22) at the
+end, which is proposed and awaits the maintainer's confirmation. The text
+before it is unchanged.
 
 ## Context
 
@@ -275,3 +278,156 @@ window.
 **One application with a window per mount on a browser page.** Rejected for
 now: it needs state shared across mounts that nothing asks for yet. It can be
 revisited when something does.
+
+## Amendment of 2026-12-22
+
+Proposed ([issue #1284](https://github.com/mikbry/ui/issues/1284)); awaiting
+the maintainer's confirmation. [ADR 0023](0023-component-ownership.md) makes
+the design system a selection and [ADR 0024](0024-design-adapters.md) adds
+design adapters and system requests. This amendment says what the application,
+the window and the platform trait hold for them. What an adapter may do, how
+conflicts end and how a request is reported stay in ADR 0024. All spellings are
+proposals.
+
+### Selecting a design system and installing adapters
+
+The application holds the default design system and an ordered list of
+adapters. Without any call, the design system is Kit when the build contains
+it, else Basic, and the list is empty. The three programs differ by one line:
+
+```rust
+// Target API, not compiled. `settings` builds the window's view.
+use mikui::prelude::*;
+
+// Kit, the default.
+fn kit() -> Result<(), MikuiError> {
+    Application::new()?
+        .window(Window::new().title("Settings").child(settings()))
+        .run()
+}
+
+// Basic, unstyled.
+fn basic() -> Result<(), MikuiError> {
+    Application::new()?
+        .design_system(Basic)
+        .window(Window::new().title("Settings").child(settings()))
+        .run()
+}
+
+// Kit with Apple's rules; needs the `apple` feature.
+fn apple() -> Result<(), MikuiError> {
+    Application::new()?
+        .adapter(Apple::system())
+        .window(Window::new().title("Settings").child(settings()))
+        .run()
+}
+```
+
+With the other import the names are the same:
+
+```rust
+// Target API, not compiled.
+use mikui::*;
+
+fn apple() -> Result<(), MikuiError> {
+    mikui::Application::new()?
+        .adapter(Apple::system())
+        .window(Window::new().title("Settings").child(settings()))
+        .run()
+}
+```
+
+### What a window inherits
+
+| Setting | A window without its own | A window with its own |
+|---|---|---|
+| design system | the application's | replaces the application's |
+| adapters | the application's | adds to the application's, or removes or replaces an inherited one |
+| appearance (light or dark, accent) | the application's | replaces the application's |
+| choices the user made in the application (contrast, reduced motion, target size and so on) | the application's | adds to the application's, and cannot cancel an accessibility need stated there |
+
+A window inherits by reference, not by copy: a later change on the application
+reaches every open window that has not replaced the setting, including one that
+only added to it. "Appearance" in the application's list above is therefore the
+application's default. Locale and text direction stay as that section says.
+
+On a browser page, each mount is an application with its own window, so its
+settings are its own. Preferences that the page shares, such as contrast, reach
+every mount through the platform, so each window's snapshot starts from the
+same page values.
+
+### Registration belongs to the application
+
+The lowering registry (`LoweringRegistry`, today one per `Mikui`, filled with a
+fixed list in `mikui-core`) belongs to the application, neither to a window nor
+to the process. The facade fills it with the layers compiled in, and the
+application may register its own components on it. All windows of the
+application use it; two applications in one process do not share it.
+Registering a component or compiling an adapter selects nothing: selection is
+the previous section.
+
+### Invalidation per window
+
+- The application does not resolve styles. Each window resolves its own tree,
+  from the inherited settings and its own snapshot of capabilities and
+  preferences.
+- When one of those inputs changes, only the windows that use the changed value
+  are resolved again. A window that has replaced a setting does not follow
+  changes to it.
+- Resolving again keeps logical identity, focus, selection and text being
+  edited, and does not rebuild the caches shared by the application. When it
+  chooses another composition, nodes may be replaced: their ids are retired and
+  focus is mapped as ADR 0024 says under "Identity".
+- When a new adapter list set on the application is invalid for one of the
+  windows that inherit it, it is refused for all of them, and each keeps its
+  previous list. Otherwise windows with the same settings would differ
+  silently. `set_effects` protects one window only, so when it fails for one of
+  them, the application restores the previous effects of the windows it had
+  already changed before it returns the error.
+- Opening a window follows ADR 0024's start-up rules: when the list it would
+  inherit is invalid for it, the window is not opened and the error is
+  returned.
+
+### Additions to the platform trait
+
+```rust
+// Sketch, not compiled. Added to `Platform`; the types are neutral and live in
+// `mikui-core`.
+
+/// What this window can do now: materials, menus and other services, system
+/// metrics, and whether the application may change the window.
+fn capabilities(&self, id: WindowId) -> Capabilities;
+/// The system's settings for this window: reduced transparency, contrast,
+/// reduced motion, appearance and so on.
+fn system_preferences(&self, id: WindowId) -> Preferences;
+/// Replace the window's system effects (materials) as a whole, and answer for
+/// each what was applied. When an effect marked required cannot be applied, it
+/// is an error and the previous effects stay.
+fn set_effects(&mut self, id: WindowId, effects: &[EffectRequest]) -> Result<Vec<EffectOutcome>, PlatformError>;
+```
+
+- **Changes are events.** The platform reports a change of capabilities or
+  preferences, or an effect that failed after it was applied, as an event of
+  the window, which then takes a new snapshot.
+- **The platform checks ownership itself.** An embedded or borrowed window has
+  to allow a change of its material or chrome. `capabilities` says whether it
+  does, and `set_effects` checks again, because the answer may have changed.
+- **What cannot be offered is said.** A terminal, a browser page, an embedding
+  that grants nothing and the test platform report an effect as unavailable, as
+  other services report "not supported". The test platform also lets a test set
+  the capabilities, the preferences and the outcomes.
+- **Native objects stay behind the trait.** No view, material object or handle
+  crosses it. On macOS their lifetimes follow [ADR
+  0017](0017-macos-native-windowing-and-input.md).
+
+### Consequences of the amendment
+
+- `Application`, `Window` and the one-line `mikui::run` stay the only public
+  entry points; design systems and adapters are settings on the first two, not
+  a second application API. They come after the entry points themselves
+  ([#1238](https://github.com/mikbry/ui/issues/1238)).
+- Costs: three more methods for each platform implementation, and settings that
+  each window has to track.
+- Alternative rejected: one design system and adapter list for the whole
+  process. Two mounts on one page, or an inspector window with its own look,
+  could not differ.

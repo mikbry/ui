@@ -148,6 +148,7 @@ use std::rc::{Rc, Weak};
 
 use mikui_core::headless::{TextEditState, TextareaEditState};
 use mikui_core::input::Key;
+use mikui_core::interaction::InteractionState;
 use mikui_graphics::components::{word_range_at, ScrollAreaViewport};
 use mikui_graphics::confirm_dialog::ConfirmDialogController;
 use mikui_graphics::render::browser_present::OpaqueSrgbPresent;
@@ -219,6 +220,18 @@ struct ReadableCanvas {
     present: OpaqueSrgbPresent,
 }
 
+/// What the frame's target is cleared with. The canvas is opaque and ignores
+/// alpha, but a scrim reads the target back as premultiplied values: a target
+/// that is sampled is cleared opaque, or a translucent theme surface would
+/// turn dark under a modal.
+fn clear_color(surface: mikui_graphics::Color, mode: CanvasRenderMode, sampled: bool) -> [f32; 4] {
+    let [r, g, b, a] = match mode {
+        CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
+        CanvasRenderMode::ReadableSrgb => surface.to_linear_rgba(),
+    };
+    [r, g, b, if sampled { 1.0 } else { a }]
+}
+
 fn supports_readable_srgb(
     config: &wgpu::SurfaceConfiguration,
     features: wgpu::TextureFormatFeatures,
@@ -260,6 +273,11 @@ struct CanvasApp {
     config: wgpu::SurfaceConfiguration,
     renderer: EmbeddedRenderer,
     readable: Option<ReadableCanvas>,
+    /// Direct mode's readable attachment, held only while a scrim is painted.
+    scrim_present: Option<OpaqueSrgbPresent>,
+    /// Whether the canvas format can be sampled. Without it a scrim paints its
+    /// flat fallback.
+    scrim_target_supported: bool,
     active_render_mode: CanvasRenderMode,
     core: mikui_core::components::Mikui,
     retired: Retired,
@@ -305,8 +323,8 @@ struct CanvasApp {
     hit_tests: Vec<HitTestEntry>,
     links: links::CanvasLinks,
     files: file_input::CanvasFiles,
-    scroll_offsets: HashMap<NodeId, f32>,
-    text_offsets: HashMap<NodeId, [f32; 2]>,
+    /// Focus, scroll offsets and text-gesture state of this canvas's one window.
+    interaction: InteractionState,
     scroll_areas: Vec<(NodeId, Rect)>,
     /// Each live `ScrollArea`'s last-rebuild content length (#416), from
     /// `WalkOutput::scroll_content_lens` — mirrors `WgpuApp::
@@ -333,11 +351,6 @@ struct CanvasApp {
     /// [`focus_order`]'s own doc comment for why this is sourced from here
     /// rather than `hit_tests`.
     layouts: Vec<NodeLayout>,
-    /// The keyboard Tab-focus cycle's current `NodeId`, if any (#391) —
-    /// mirrors `WgpuApp::focused_node`'s own role natively: `None` until
-    /// the first Tab press, threaded into [`WalkOptions::focused_node`]
-    /// every rebuild so `render_button` can paint the focus ring.
-    focused_node: Option<NodeId>,
     /// The focused Button/Toggle and physical key awaiting a matching release.
     key_pressed_button: Option<(NodeId, String, mikui_graphics::pointer::KeyboardActivation)>,
     /// `true` from [`CanvasApp::on_pointer_down`] until the matching
@@ -355,18 +368,6 @@ struct CanvasApp {
     /// moment later by `on_pointer_up`'s own correct decision, but still
     /// wrong, wasted work in between.
     pointer_press_active: bool,
-    /// `Some((node, anchor))` from [`CanvasApp::on_pointer_down`] landing on
-    /// an enabled `TextField`, until the matching [`CanvasApp::on_pointer_up`]
-    /// or an Escape press (#446) — `anchor` is the caret byte offset the
-    /// press itself resolved via [`CanvasApp::begin_text_field_drag`]. Every
-    /// `pointermove` while this is `Some` extends the field's selection from
-    /// that fixed anchor to the drag's current position
-    /// ([`CanvasApp::extend_text_field_drag_selection`]) — the same
-    /// anchor/caret mechanics keyboard Shift+Arrow already drives through
-    /// `TextEditState`, just driven by mouse position instead of a key
-    /// repeat. Deliberately **not** cleared by [`CanvasApp::on_pointer_leave`]
-    /// (codex review follow-up) — see that method's own doc.
-    text_field_drag: Option<(NodeId, usize)>,
     /// `(node, cursor, now_ms, click_count)` from the most recent
     /// `pointerdown` that resolved to a live, enabled `TextField` (#574,
     /// porting the native `WgpuApp::last_text_field_press` onto this
@@ -383,24 +384,6 @@ struct CanvasApp {
     /// one) — a miss must not let some unrelated later click on the same
     /// field be treated as a continuation of this chain.
     last_text_field_press: Option<(NodeId, Point, f64, u8)>,
-    /// The `TextField` that owns the in-progress press/release gesture
-    /// (#574, porting the native `WgpuApp::text_field_click_gesture`),
-    /// independent of [`CanvasApp::text_field_drag`] — `Some(node)` for
-    /// every press that resolves to a live, enabled `TextField` (a plain
-    /// single click *and* a double-/triple-click alike), until the
-    /// matching [`CanvasApp::on_pointer_up`]. `text_field_drag` is only
-    /// ever `Some` for a plain single click — a word-/select-all-click
-    /// deliberately never begins a drag (see
-    /// [`CanvasApp::select_word_at_text_field_click`]/
-    /// [`CanvasApp::select_all_at_text_field_click`]'s own docs) — so
-    /// [`CanvasApp::on_pointer_up`]'s focus-retention decision (a release
-    /// landing outside the field's own hit-test rect must still keep it
-    /// focused, not blur it — #446's own fix) can't derive that decision
-    /// from `text_field_drag` alone: doing so drops focus, and the
-    /// selection a double-/triple-click had just made, whenever such a
-    /// release lands outside the field. Cleared alongside
-    /// `text_field_drag` on `Escape`.
-    text_field_click_gesture: Option<NodeId>,
     /// #580/#598: press-and-hold drag counterpart to `text_field_drag`,
     /// for an enabled `"slider"` node — `Some(node)` from
     /// [`CanvasApp::begin_slider_drag`] (which, on press, also jumps the
@@ -668,6 +651,24 @@ enum PendingKeyOp {
     },
 }
 
+// Test-only: the menu list tests read `focused_node` and the other fields off
+// the app directly. Production code names `self.interaction`.
+#[cfg(test)]
+impl std::ops::Deref for CanvasApp {
+    type Target = InteractionState;
+
+    fn deref(&self) -> &InteractionState {
+        &self.interaction
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for CanvasApp {
+    fn deref_mut(&mut self) -> &mut InteractionState {
+        &mut self.interaction
+    }
+}
+
 impl CanvasApp {
     // All event paths that can rebuild a scene share this boundary. A walk
     // may run more than once (e.g. direct blend fallback) within one borrow.
@@ -929,7 +930,14 @@ impl CanvasApp {
     }
 
     fn rebuild_scene(&mut self) -> Option<(Scene, CanvasRenderMode)> {
-        self.layout_scene(2)
+        // The canvas owns its tree and nothing can replace it, so binding
+        // never clears and input paths need no bind of their own.
+        let replaced = self.interaction.bind(self.core.tree());
+        debug_assert!(!replaced, "the canvas tree cannot be replaced");
+        let frame = self.layout_scene(2);
+        // Last, after the focus repairs that read a dead id.
+        self.interaction.prune(self.core.tree());
+        frame
     }
 
     fn layout_scene(&mut self, remaining: u8) -> Option<(Scene, CanvasRenderMode)> {
@@ -963,7 +971,9 @@ impl CanvasApp {
             Some(id) => self.core.tree().is_hidden_at_viewport(id, viewport.width),
             None => false,
         };
-        if hidden_focus && blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node) {
+        if hidden_focus
+            && blur_focused_text_field(self.core.tree_mut(), &mut self.interaction.focused_node)
+        {
             // #457: no fade to animate into idle chrome on this blur either.
             self.focus_ring_fade_anchor_ms = None;
             self.disarm_focus_ring_fade_frame();
@@ -980,7 +990,7 @@ impl CanvasApp {
         // `clear_focused_node_if_hidden_at_viewport`'s own doc.
         if clear_focused_node_if_hidden_at_viewport(
             self.core.tree_mut(),
-            &mut self.focused_node,
+            &mut self.interaction.focused_node,
             viewport.width,
         ) {
             self.focus_ring_fade_anchor_ms = None;
@@ -1012,9 +1022,10 @@ impl CanvasApp {
                             self.dropdowns.contains(point) || !self.overlay_hit_allowed(id, point)
                         })
             });
+        self.interaction.hovered_node = hovered_node;
         if self
             .dismissed_tooltip
-            .is_some_and(|id| hovered_node != Some(id) && self.focused_node != Some(id))
+            .is_some_and(|id| hovered_node != Some(id) && self.interaction.focused_node != Some(id))
         {
             self.dismissed_tooltip = None;
         }
@@ -1090,13 +1101,13 @@ impl CanvasApp {
             // cached.
             caret_visible,
             focus_ring_fade_delta,
-            scroll_offsets: &self.scroll_offsets,
-            hovered_node,
+            scroll_offsets: &self.interaction.scroll_offsets,
+            hovered_node: self.interaction.hovered_node,
             armed_node,
             // #391: the canvas-pane half of #388's native Tab-focus
             // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
             // comment for how `self.focused_node` gets set.
-            focused_node: self.focused_node.filter(|&node| {
+            focused_node: self.interaction.focused_node.filter(|&node| {
                 self.overlay.pointer_focus != Some(node)
                     && self.native_link_is_focus_visible(node)
                     && !self.dropdowns.is_open_on(node)
@@ -1109,8 +1120,6 @@ impl CanvasApp {
             },
         };
         self.popovers.reconcile(self.core.tree());
-        self.text_offsets
-            .retain(|&id, _| self.core.tree().get(id).is_some());
         let modal_viewport = overlay_viewport.unwrap_or_else(|| {
             if self.popovers.top().is_none()
                 && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
@@ -1129,7 +1138,7 @@ impl CanvasApp {
                 modal_viewport,
                 Some(&self.popovers),
                 self.dismissed_tooltip,
-                Some(&self.text_offsets),
+                Some(&self.interaction.text_offsets),
             ) {
                 Ok((output, _)) => {
                     // Linear group opacity is native-only. Walk again in the
@@ -1202,7 +1211,7 @@ impl CanvasApp {
                 );
                 dirty |= result.changed;
                 if let Some(target) = result.target {
-                    self.scroll_offsets.insert(id, target);
+                    self.interaction.scroll_offsets.insert(id, target);
                     dirty = true;
                 }
             }
@@ -1267,7 +1276,10 @@ impl CanvasApp {
         // same reasoning as the native `WgpuApp::try_rebuild_scene_from_tree`
         // (see that method's own comment): otherwise an over-scroll only
         // ever grows.
-        self.scroll_offsets = output.scroll_offsets;
+        // An area that was not laid out keeps its offset; `prune` drops dead ones.
+        self.interaction
+            .scroll_offsets
+            .extend(output.scroll_offsets);
         // #416: same write-back-every-rebuild contract as `scroll_offsets`
         // above — [`CanvasApp::scroll_into_view`] always reads this frame's
         // fresh value, never a stale one from a resized/removed `ScrollArea`.
@@ -1382,6 +1394,8 @@ impl CanvasApp {
         let mut combo_paint = combobox::Paint {
             scene: &mut scene,
             theme: &self.theme,
+            cursor: self.pointer.cursor_logical(self.device_pixel_ratio),
+            blend: blend_space,
             system: self.text_system.as_ref(),
             font: self.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
             caret: combo_caret,
@@ -1398,12 +1412,13 @@ impl CanvasApp {
             || legacy_modal.is_some()
             || self.overlay_modal_open()
                 && self
+                    .interaction
                     .focused_node
                     .is_none_or(|id| !self.overlay_node_allowed(id))
         {
             self.dropdowns.close();
         }
-        self.dropdowns.focus_changed(self.focused_node);
+        self.dropdowns.focus_changed(self.interaction.focused_node);
         self.dropdowns
             .paint(&mut scene, &self.theme, &self.layouts, &self.hit_tests);
         self.update_cursor_icon();
@@ -1482,18 +1497,31 @@ impl CanvasApp {
             .readable
             .as_mut()
             .filter(|_| mode == CanvasRenderMode::ReadableSrgb);
-        let (renderer, target) = match &mut readable {
-            Some(readable) => (
+        // A scrim samples what is under it, and the canvas itself cannot be
+        // sampled: draw into an attachment of its format while one is open.
+        let has_scrim = scene
+            .primitives
+            .iter()
+            .any(|primitive| matches!(primitive, Primitive::Scrim(_)));
+        if !has_scrim || readable.is_some() {
+            self.scrim_present = None;
+        } else if self.scrim_target_supported && self.scrim_present.is_none() {
+            self.scrim_present = Some(OpaqueSrgbPresent::unchanged(
+                &self.device,
+                self.config.format,
+            ));
+        }
+        let sampleable = readable.is_some() || self.scrim_present.is_some();
+        let (renderer, target) = match (&mut readable, &mut self.scrim_present) {
+            (Some(readable), _) => (
                 &mut readable.renderer,
                 readable.present.target(&self.device, physical),
             ),
-            None => (&mut self.renderer, &view),
+            (None, Some(present)) => (&mut self.renderer, present.target(&self.device, physical)),
+            (None, None) => (&mut self.renderer, &view),
         };
         let surface = self.theme.tokens.surface;
-        let [r, g, b, a] = match mode {
-            CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
-            CanvasRenderMode::ReadableSrgb => surface.to_linear_rgba(),
-        };
+        let [r, g, b, a] = clear_color(surface, mode, sampleable);
 
         // EmbeddedRenderer loads its target. Initialize it before drawing.
         {
@@ -1520,18 +1548,32 @@ impl CanvasApp {
             });
         }
 
-        renderer.render_into(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            target,
-            physical,
-            scene,
-            self.text_system.as_ref(),
-        );
+        if sampleable {
+            renderer.render_into_readable(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                target,
+                physical,
+                scene,
+                self.text_system.as_ref(),
+            );
+        } else {
+            renderer.render_into(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                target,
+                physical,
+                scene,
+                self.text_system.as_ref(),
+            );
+        }
 
         if let Some(readable) = readable {
             readable.present.present(&mut encoder, &view);
+        } else if let Some(present) = &self.scrim_present {
+            present.present(&mut encoder, &view);
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
@@ -1616,7 +1658,7 @@ impl CanvasApp {
     }
 
     fn has_raised_focus(&self) -> bool {
-        self.focused_node.is_some_and(|id| {
+        self.interaction.focused_node.is_some_and(|id| {
             self.core
                 .tree()
                 .presentation::<mikui_style::element::Raised>(id)
@@ -1873,7 +1915,10 @@ impl CanvasApp {
         if !self.mouse_input_allowed_given_open_alert_dialog(precheck_cursor) {
             if let Some((_, panel)) = self.generic_dialog_bounds() {
                 if !rect_contains(panel, precheck_cursor) {
-                    close_all_open_alert_dialogs(self.core.tree_mut(), &mut self.focused_node);
+                    close_all_open_alert_dialogs(
+                        self.core.tree_mut(),
+                        &mut self.interaction.focused_node,
+                    );
                     self.core.tree_mut().blur_text_field();
                     self.pointer.cancel();
                     self.rebuild_and_render();
@@ -1938,8 +1983,8 @@ impl CanvasApp {
         }
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
-        self.text_field_drag = None;
-        self.text_field_click_gesture = None;
+        self.interaction.text_field_drag = None;
+        self.interaction.text_field_click_gesture = None;
         self.slider_drag = None;
         self.drag_pointer_id = None;
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
@@ -1973,8 +2018,8 @@ impl CanvasApp {
                 // `on_pointer_up`'s own click-to-focus decision runs — and
                 // seeds `text_field_drag` so a drag before release extends
                 // a selection from this same point.
-                self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
-                self.text_field_drag.map(|(node, _)| node)
+                self.interaction.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
+                self.interaction.text_field_drag.map(|(node, _)| node)
             }
             2 => self.select_word_at_text_field_click(armed, cursor.x),
             _ => self.select_all_at_text_field_click(armed),
@@ -1984,7 +2029,7 @@ impl CanvasApp {
         // record this press's field, independent of whether it began a
         // drag, so a release landing outside the field still knows which
         // one to keep focused — see `text_field_click_gesture`'s own doc.
-        self.text_field_click_gesture = text_field_hit;
+        self.interaction.text_field_click_gesture = text_field_hit;
         if text_field_hit.is_some() {
             // #446 follow-up (codex review): see `drag_pointer_id`'s own
             // doc for why this gesture needs the pointer captured — #574
@@ -2245,8 +2290,12 @@ impl CanvasApp {
         // the double-/triple-click had just made.
         let (drag_node, gesture_node) = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             self.drag_pointer_id = None;
-            let node = self.text_field_drag.take().map(|(node, _)| node);
-            let gesture_node = self.text_field_click_gesture.take();
+            let node = self
+                .interaction
+                .text_field_drag
+                .take()
+                .map(|(node, _)| node);
+            let gesture_node = self.interaction.text_field_click_gesture.take();
             // #580/#598: clear a `Slider` drag the same way — it has no
             // `drag_node`-style focus consequence of its own (unlike
             // `text_field_drag`, which `text_field_release_focus_target`
@@ -2371,7 +2420,8 @@ impl CanvasApp {
                 })
                 .or_else(|| clicked_keyboard_focus(self.core.tree(), focus_target)),
         );
-        self.overlay.pointer_focus = pointer_focus.filter(|&id| self.focused_node == Some(id));
+        self.overlay.pointer_focus =
+            pointer_focus.filter(|&id| self.interaction.focused_node == Some(id));
         if let Some(click) = click {
             self.fire_action(click, cursor);
             self.activate_overlay(click.node);
@@ -2399,7 +2449,7 @@ impl CanvasApp {
         }
         self.rebuild_and_render();
         editor
-            .filter(|&id| self.focused_node == Some(id))
+            .filter(|&id| self.interaction.focused_node == Some(id))
             .and_then(|id| self.files.focusable_input(id))
     }
 
@@ -2407,7 +2457,7 @@ impl CanvasApp {
         [
             self.pointer
                 .hovered(&self.hit_tests, self.device_pixel_ratio),
-            self.focused_node,
+            self.interaction.focused_node,
         ]
         .into_iter()
         .flatten()
@@ -2448,7 +2498,7 @@ impl CanvasApp {
     /// as [`CanvasApp::apply_tab_press`] does, must recompute layout
     /// first when this returns `true`.
     fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
-        if new_focus != self.focused_node {
+        if new_focus != self.interaction.focused_node {
             self.overlay.pointer_focus = None;
             self.key_pressed_button = None;
             self.dropdowns.focus_changed(new_focus);
@@ -2460,7 +2510,11 @@ impl CanvasApp {
                 }
             }
         }
-        set_focused_node(self.core.tree_mut(), &mut self.focused_node, new_focus)
+        set_focused_node(
+            self.core.tree_mut(),
+            &mut self.interaction.focused_node,
+            new_focus,
+        )
     }
 
     /// Move [`CanvasApp::focused_node`] to the next (`shift == false`) or
@@ -2508,7 +2562,7 @@ impl CanvasApp {
     /// Leave default Tab navigation to the browser if focus did not move.
     fn apply_tab_press(&mut self, new_focus: NodeId) -> bool {
         self.overlay.pointer_focus = None;
-        if Some(new_focus) == self.focused_node {
+        if Some(new_focus) == self.interaction.focused_node {
             return self.scroll_into_view(new_focus);
         }
         let overlay_closed = self.close_overlay_on_tab(new_focus);
@@ -2569,11 +2623,11 @@ impl CanvasApp {
             let original_offsets = {
                 let mut app = owner.borrow_mut();
                 app.core.tree_mut().retain_windowed_rows(area);
-                app.scroll_offsets.clone()
+                app.interaction.scroll_offsets.clone()
             };
             let focus = loop {
                 let found = Self::update(owner, |app| {
-                    app.scroll_offsets.insert(area, target.offset);
+                    app.interaction.scroll_offsets.insert(area, target.offset);
                     app.rebuild_scene()?;
                     let order = app.tab_order();
                     target.focus(app.core.tree(), &order, reverse)
@@ -2583,7 +2637,7 @@ impl CanvasApp {
                 }
                 let Some(next) = next_target() else {
                     Self::update(owner, |app| {
-                        app.scroll_offsets = original_offsets;
+                        app.interaction.scroll_offsets = original_offsets;
                         app.rebuild_scene();
                     });
                     break None;
@@ -2686,7 +2740,7 @@ impl CanvasApp {
         scroll_areas_into_view(
             &viewports,
             target_rect,
-            &mut self.scroll_offsets,
+            &mut self.interaction.scroll_offsets,
             &self.scroll_content_lens,
         ) || horizontally_revealed
     }
@@ -2752,7 +2806,7 @@ impl CanvasApp {
         scroll_areas_into_view(
             &viewports,
             option_rect,
-            &mut self.scroll_offsets,
+            &mut self.interaction.scroll_offsets,
             &self.scroll_content_lens,
         )
     }
@@ -2880,7 +2934,7 @@ impl CanvasApp {
     /// dragged to a stop could leave the caret stuck on the hidden half of
     /// the blink cycle right where the user's attention is.
     fn extend_text_field_drag_selection(&mut self, x: f32) {
-        let Some((node_id, anchor)) = self.text_field_drag else {
+        let Some((node_id, anchor)) = self.interaction.text_field_drag else {
             return;
         };
         let Some((node_id, value, caret)) = text_field_caret_hit(
@@ -3168,7 +3222,7 @@ impl CanvasApp {
             && !event.alt_key()
             && !event.is_composing()
             && (dom_key == "Enter" || !event.ctrl_key() && !event.meta_key())
-            && self.focused_node.is_some_and(|id| {
+            && self.interaction.focused_node.is_some_and(|id| {
                 self.overlay_node_allowed(id)
                     && mikui_core::components::view_input::ViewInput::consume_repeat(
                         self.core.tree(),
@@ -3186,7 +3240,7 @@ impl CanvasApp {
             && !event.alt_key()
             && !event.is_composing()
         {
-            if let Some(id) = self.focused_node {
+            if let Some(id) = self.interaction.focused_node {
                 let tree = self.core.tree();
                 if mikui_core::components::view_input::ViewInput::owner(tree, id, false)
                     .and_then(|root| {
@@ -3218,7 +3272,7 @@ impl CanvasApp {
             && dom_key != "Escape"
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
         {
-            if let Some(node) = self.focused_node {
+            if let Some(node) = self.interaction.focused_node {
                 if dom_key == "Tab" {
                     if let Some(trigger) = self.overlay.tab_from_panel(self.core.tree_mut(), node) {
                         self.focus_overlay_target(trigger);
@@ -3260,7 +3314,7 @@ impl CanvasApp {
             && !event.is_composing()
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
         {
-            if let Some(node) = self.focused_node {
+            if let Some(node) = self.interaction.focused_node {
                 let held_activation = event.repeat()
                     && button_activation_key(event).is_some()
                     && view_input::is_interactive(self.core.tree(), node);
@@ -3291,7 +3345,7 @@ impl CanvasApp {
             && !event.meta_key()
             && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
             && self.dropdowns.key(
-                self.focused_node,
+                self.interaction.focused_node,
                 if dom_key == "F10" && event.shift_key() {
                     "ContextMenu"
                 } else {
@@ -3306,7 +3360,7 @@ impl CanvasApp {
             self.rebuild_and_render();
             return None;
         }
-        if let Some(focused) = self.focused_node {
+        if let Some(focused) = self.interaction.focused_node {
             if apply_context_menu_key(
                 self.core.tree_mut(),
                 focused,
@@ -3356,7 +3410,7 @@ impl CanvasApp {
             return None;
         }
         if !event.alt_key() && !event.ctrl_key() && !event.meta_key() {
-            if let Some(target) = self.focused_node.and_then(|id| {
+            if let Some(target) = self.interaction.focused_node.and_then(|id| {
                 mikui_core::components::toggle_group::navigate(
                     self.core.tree_mut(),
                     id,
@@ -3378,7 +3432,7 @@ impl CanvasApp {
         // their ordinary Space handling.
         if event.repeat()
             && key == Key::Space
-            && self.focused_node.is_some_and(|focused| {
+            && self.interaction.focused_node.is_some_and(|focused| {
                 is_enabled_visible_checkbox(self.core.tree(), focused, self.logical_size.0)
             })
         {
@@ -3398,7 +3452,7 @@ impl CanvasApp {
             let was_armed = self.pointer.armed().is_some();
             self.pointer.cancel();
             let key_press_cancelled = self.key_pressed_button.take().is_some();
-            let text_drag_cancelled = self.text_field_drag.take().is_some();
+            let text_drag_cancelled = self.interaction.text_field_drag.take().is_some();
             // #574 follow-up (mirrors the native `WgpuApp`'s own #571
             // follow-up): also clear an in-progress word-/select-all-
             // click gesture — `blur_focused_text_field` below already
@@ -3406,7 +3460,7 @@ impl CanvasApp {
             // *next* `pointerup` would still see `text_field_click_gesture`
             // pointing at it and wrongly re-focus the field Escape just
             // blurred.
-            let gesture_cancelled = self.text_field_click_gesture.take().is_some();
+            let gesture_cancelled = self.interaction.text_field_click_gesture.take().is_some();
             // #580/#598: Escape also cancels an in-progress `Slider`
             // drag, same rationale as the text-field case above.
             let slider_drag_cancelled = self.slider_drag.take().is_some();
@@ -3432,7 +3486,8 @@ impl CanvasApp {
             // Key::Escape` branch returns before reaching it). Doesn't
             // touch `self.focused_node` — the trigger stays the
             // keyboard-focus ring's target, same as native leaves it.
-            let select_closed = close_focused_open_select(self.core.tree_mut(), self.focused_node);
+            let select_closed =
+                close_focused_open_select(self.core.tree_mut(), self.interaction.focused_node);
             // #581 review round 11 (ported from the identical native
             // `WgpuApp::apply_escape_press` fix — see that method's own
             // doc for the full rationale): "Closing a keyboard-opened
@@ -3448,7 +3503,7 @@ impl CanvasApp {
             // paints the corrected offset.
             if select_closed {
                 self.rebuild_and_render();
-                if let Some(focused) = self.focused_node {
+                if let Some(focused) = self.interaction.focused_node {
                     self.scroll_into_view(focused);
                 }
             }
@@ -3460,7 +3515,8 @@ impl CanvasApp {
                 event.prevent_default();
                 return None;
             }
-            let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
+            let blurred =
+                blur_focused_text_field(self.core.tree_mut(), &mut self.interaction.focused_node);
             if blurred {
                 // #457: no fade to animate into idle chrome on an Escape blur.
                 self.focus_ring_fade_anchor_ms = None;
@@ -3469,9 +3525,11 @@ impl CanvasApp {
             // #672 round 3 review: closes every open `AlertDialog` and
             // refocuses its trigger — same modal Escape every other
             // backend already gives this component.
-            let alert_dialog_closed =
-                close_all_open_alert_dialogs(self.core.tree_mut(), &mut self.focused_node);
-            let chart_closed = self.focused_node.is_some_and(|id| {
+            let alert_dialog_closed = close_all_open_alert_dialogs(
+                self.core.tree_mut(),
+                &mut self.interaction.focused_node,
+            );
+            let chart_closed = self.interaction.focused_node.is_some_and(|id| {
                 mikui_core::components::chart::dismiss_tooltip(self.core.tree_mut(), id, true)
             });
             let popover_closed = if let Some(trigger) = self.popovers.close() {
@@ -3549,7 +3607,7 @@ impl CanvasApp {
         // `focus_order`'s own fix) toggles it — same repeat-guard
         // reasoning as the `AlertDialog` branch just above.
         if key.is_activation() && !event.repeat() {
-            if let Some(focused) = self.focused_node {
+            if let Some(focused) = self.interaction.focused_node {
                 let disabled_accordion = matches!(
                     self.core.tree().get(focused).map(|node| &node.kind),
                     Some(NodeKind::Custom { type_name, props }) if type_name == "disclosure_trigger"
@@ -3656,6 +3714,7 @@ impl CanvasApp {
         );
         if text_field_handled {
             self.sync_date_picker_for_focused_input();
+            fire_action_reports(self.core.tree_mut());
             event.prevent_default();
             // #425/#458 review: restart the blink phase on every applied
             // edit, mirroring native `WgpuApp::apply_focused_text_field_key`'s
@@ -3678,7 +3737,7 @@ impl CanvasApp {
         // — an arrow/Home/End key aimed at a Tab-focused `checkbox`/
         // `radio_group`/`select`/`tabs` must reach it, not an enclosing/
         // hovered `ScrollArea` instead.
-        if let Some(focused) = self.focused_node {
+        if let Some(focused) = self.interaction.focused_node {
             if !event.shift_key() && !event.ctrl_key() && !event.meta_key() && !event.alt_key() {
                 if let Some((_, target)) = mikui_core::components::calendar::navigate(
                     self.core.tree_mut(),
@@ -3825,7 +3884,7 @@ impl CanvasApp {
             Key::Up => NavigationIntent::Previous,
             _ => return false,
         };
-        let Some(focused) = self.focused_node else {
+        let Some(focused) = self.interaction.focused_node else {
             return false;
         };
         if !matches!(self.core.tree().get(focused).map(|node| &node.kind),
@@ -3854,7 +3913,7 @@ impl CanvasApp {
 
     fn on_command_key(&mut self, key: &Key, command: bool, shift: bool, repeat: bool) -> bool {
         use mikui_core::components::command::{self, CommandKey};
-        let Some(id) = self.focused_node else {
+        let Some(id) = self.interaction.focused_node else {
             return false;
         };
         if !matches!(
@@ -3898,7 +3957,7 @@ impl CanvasApp {
     }
 
     fn focused_activation_target(&self) -> Option<NodeId> {
-        let id = self.focused_node?;
+        let id = self.interaction.focused_node?;
         if !self.overlay_node_allowed(id) || links::control_link(self.core.tree(), id).is_some() {
             return None;
         }
@@ -3920,7 +3979,7 @@ impl CanvasApp {
                         || !press.is_valid(
                             self.core.tree(),
                             *id,
-                            self.focused_node,
+                            self.interaction.focused_node,
                             self.logical_size.0,
                         )
                 })
@@ -3993,7 +4052,7 @@ impl CanvasApp {
         let activated = press.release(
             self.core.tree_mut(),
             id,
-            self.focused_node,
+            self.interaction.focused_node,
             self.logical_size.0,
             &event.key(),
         );
@@ -4059,7 +4118,7 @@ impl CanvasApp {
         let menu_closed = self.dropdowns.close();
         let preview_closed = self.cancel_timed_anchors();
         let anchored_closed = self.close_anchored_overlays_on_blur();
-        if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node)
+        if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.interaction.focused_node)
             || menu_closed
             || anchored_closed
             || preview_closed
@@ -4210,7 +4269,11 @@ impl CanvasApp {
         // #580/#598: no focus consequence to settle for a `Slider` drag
         // (unlike `text_field_drag` below) — just drop it.
         self.slider_drag = None;
-        let drag_node = self.text_field_drag.take().map(|(node, _)| node);
+        let drag_node = self
+            .interaction
+            .text_field_drag
+            .take()
+            .map(|(node, _)| node);
         // #574: a word-/select-all-click never sets `text_field_drag` —
         // without also taking this, an interrupted double-/triple-click
         // (e.g. the capture it set in `on_pointer_down` lost to a
@@ -4218,7 +4281,7 @@ impl CanvasApp {
         // `None` miss case below and blur the field, dropping the
         // selection it had just made — the same regression #571's native
         // follow-up fixed for the ordinary release path.
-        let gesture_node = self.text_field_click_gesture.take();
+        let gesture_node = self.interaction.text_field_click_gesture.take();
         let focus_target = text_field_release_focus_target(gesture_node.or(drag_node), None);
         self.handle_text_field_focus_click(focus_target);
         self.set_focused_node(clicked_keyboard_focus(self.core.tree(), focus_target));
@@ -4419,7 +4482,12 @@ impl CanvasApp {
         else {
             return modal.is_some() || self.overlay_modal_open();
         };
-        let before = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let before = self
+            .interaction
+            .scroll_offsets
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(0.0);
         // `apply_wheel`'s Lines/Pixels arms don't consult `ScrollState`'s own
         // `viewport_len`, hence the same unbounded-content trick
         // (`f32::MAX / 4.0`) the native `apply_wheel_to_scroll_area` uses —
@@ -4452,9 +4520,16 @@ impl CanvasApp {
             Self::wheel_delta(delta_y, delta_mode, viewport_height),
             Self::WHEEL_LINE_HEIGHT_PX,
         );
-        self.scroll_offsets.insert(scroll_id, state.offset());
+        self.interaction
+            .scroll_offsets
+            .insert(scroll_id, state.offset());
         self.rebuild_and_render();
-        let after = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let after = self
+            .interaction
+            .scroll_offsets
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(0.0);
         modal.is_some() || self.overlay_modal_open() || after != before
     }
 
@@ -4511,7 +4586,7 @@ impl CanvasApp {
         // its own trigger) leaves `self.focused_node` on it with the
         // same "list scrolled deep, trigger now offscreen" risk every
         // keyboard close path already got fixed for this round.
-        if clicked_a_select && self.focused_node == Some(click.node) {
+        if clicked_a_select && self.interaction.focused_node == Some(click.node) {
             self.rebuild_and_render();
             if matches!(
                 self.core.tree().get(click.node).map(|n| &n.kind),
@@ -4549,21 +4624,29 @@ impl CanvasApp {
     /// `wasm-pack test --node`, per this module's own test-harness doc
     /// comment).
     fn open_alert_dialog_if_trigger(&mut self, node_id: NodeId) -> bool {
-        open_alert_dialog_trigger(self.core.tree_mut(), &mut self.focused_node, node_id)
+        open_alert_dialog_trigger(
+            self.core.tree_mut(),
+            &mut self.interaction.focused_node,
+            node_id,
+        )
     }
 
     /// `&mut self` wrapper around [`close_alert_dialog_trigger_button`] —
     /// same testability split as [`Self::open_alert_dialog_if_trigger`]
     /// above.
     fn close_alert_dialog_if_button_is_its_own(&mut self, button_id: NodeId) -> bool {
-        close_alert_dialog_trigger_button(self.core.tree_mut(), &mut self.focused_node, button_id)
+        close_alert_dialog_trigger_button(
+            self.core.tree_mut(),
+            &mut self.interaction.focused_node,
+            button_id,
+        )
     }
 
     /// `&mut self` wrapper around [`activate_alert_dialog_focused_node`]
     /// — same testability split as [`Self::open_alert_dialog_if_trigger`]
     /// above.
     fn activate_focused_alert_dialog_node(&mut self) -> bool {
-        activate_alert_dialog_focused_node(self.core.tree_mut(), &mut self.focused_node)
+        activate_alert_dialog_focused_node(self.core.tree_mut(), &mut self.interaction.focused_node)
     }
 
     /// `&mut self` wrapper around [`toggle_disclosure_trigger`] — same
@@ -4610,11 +4693,12 @@ impl CanvasApp {
         scroll_area_for_key(
             self.core.tree(),
             &self.scroll_areas,
-            self.focused_node,
+            self.interaction.focused_node,
             cursor,
         )
         .filter(|(id, _)| {
-            self.focused_node
+            self.interaction
+                .focused_node
                 .is_none_or(|focus| self.overlay_scroll_parent(focus, *id))
         })
     }
@@ -4641,7 +4725,7 @@ impl CanvasApp {
         // Once focus owns a scroll chain, reaching its boundary must not
         // redirect the key into a different viewport under the pointer.
         if self.overlay_modal_open() {
-            if let Some(id) = self.focused_node {
+            if let Some(id) = self.interaction.focused_node {
                 let chain = self.ancestor_scroll_areas(id);
                 if !chain.is_empty() {
                     return chain
@@ -4672,7 +4756,7 @@ impl CanvasApp {
             scroll_id,
             viewport_rect,
             &self.scroll_content_lens,
-            &mut self.scroll_offsets,
+            &mut self.interaction.scroll_offsets,
         )
     }
 }
@@ -5940,8 +6024,18 @@ fn apply_focused_text_field_key(
         _ => return false,
     }
 
-    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    tree.edit_text_field(id, state.text(), state.caret(), state.anchor());
     true
+}
+
+/// Fire the change handlers that user edits queued. They run under the app's
+/// borrow, as a button's handler does here.
+fn fire_action_reports(tree: &mut AppTree) {
+    while let Some((action, value)) = tree.take_action_report() {
+        if tree.fire_action_with(action, value).is_dirty() {
+            tree.mark_dirty();
+        }
+    }
 }
 
 /// Apply one key press to the focused `"textarea"` node, if any (#581
@@ -6379,7 +6473,7 @@ fn is_focused_textarea(tree: &AppTree, field: NodeId) -> bool {
 
 /// Ctrl/Cmd+X's destructive half (#447): delete the focused `TextField`'s
 /// current selection via `TextEditState::cut`, same `from_parts`/
-/// `set_text_field_value` shape as [`apply_focused_text_field_key`].
+/// `edit_text_field` shape as [`apply_focused_text_field_key`].
 /// Separate from [`copy_focused_text_field_selection`] (which never
 /// mutates) so a caller can order the real clipboard write *before* this
 /// — see [`CanvasApp::on_key_down`]'s own doc for why that ordering
@@ -6439,7 +6533,7 @@ fn delete_focused_text_field_selection(tree: &mut AppTree) -> bool {
     if state.cut().is_none() {
         return false;
     }
-    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    tree.edit_text_field(id, state.text(), state.caret(), state.anchor());
     true
 }
 
@@ -6487,7 +6581,7 @@ fn apply_copy_shortcut(tree: &AppTree, attempt_copy: impl FnOnce(&str)) {
 
 /// Ctrl/Cmd+V's post-callback half (#447): apply clipboard `text` at the
 /// focused `TextField`'s caret via `TextEditState::paste`, same
-/// `from_parts`/`set_text_field_value` shape as
+/// `from_parts`/`edit_text_field` shape as
 /// [`apply_focused_text_field_key`]. Takes `text` rather than reading the
 /// real OS clipboard itself — [`PlatformHost::paste_from_clipboard`] is
 /// callback-based (the web implementation's `navigator.clipboard.readText()`
@@ -6571,7 +6665,7 @@ fn paste_into_focused_text_field(tree: &mut AppTree, text: &str) -> bool {
     }
     let mut state = TextEditState::from_parts(value, caret, anchor);
     state.paste(text);
-    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    tree.edit_text_field(id, state.text(), state.caret(), state.anchor());
     true
 }
 
@@ -6784,6 +6878,7 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
     host.paste_from_clipboard(Box::new(move |result| match result {
         Ok(text) => CanvasApp::update(&app, |app| {
             if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
+                fire_action_reports(app.core.tree_mut());
                 // #459: this is the real "after the async callback
                 // confirms" case the native backend's own #459 fix can
                 // only approximate (every native `PlatformHost` this
@@ -6838,6 +6933,7 @@ fn spawn_clipboard_cut(
             CanvasApp::update(&app, |app| {
                 if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot)
                 {
+                    fire_action_reports(app.core.tree_mut());
                     // #459: same reasoning as `spawn_clipboard_paste` above —
                     // the delete only actually applies once
                     // `copy_to_clipboard_then`'s callback confirms the write,
@@ -6976,7 +7072,7 @@ impl CanvasHandle {
                     "label": label,
                     "open": props["open"],
                     "disabled": props["disabled"],
-                    "focused": app.focused_node == Some(layout.node),
+                    "focused": app.interaction.focused_node == Some(layout.node),
                 }))
             })
             .collect();
@@ -7004,13 +7100,13 @@ impl CanvasHandle {
             for item in &app.layouts {
                 if item.node == id || alert_dialog::trigger_for(tree, item.node) != Some(id) { continue; }
                 match &tree.get(item.node)?.kind {
-                    NodeKind::TextField(field) => fields.push(serde_json::json!({"value":field.value,"focused": tree.focused_text_field() == Some(item.node), "bounds": bounds(item.node)})),
-                    NodeKind::Button(button) => buttons.push(serde_json::json!({"label":button.label,"focused":app.focused_node == Some(item.node), "bounds":bounds(item.node)})),
-                    NodeKind::ScrollArea(_) => scroll = Some(serde_json::json!({"bounds":bounds(item.node),"offset": app.scroll_offsets.get(&item.node).copied().unwrap_or_default()})),
+                    NodeKind::TextField(field) => fields.push(dialog_field_json(field, tree.focused_text_field() == Some(item.node), bounds(item.node))),
+                    NodeKind::Button(button) => buttons.push(serde_json::json!({"label":button.label,"focused":app.interaction.focused_node == Some(item.node), "bounds":bounds(item.node)})),
+                    NodeKind::ScrollArea(_) => scroll = Some(serde_json::json!({"bounds":bounds(item.node),"offset": app.interaction.scroll_offsets.get(&item.node).copied().unwrap_or_default()})),
                     _ => {}
                 }
             }
-            Some(serde_json::json!({"title":props["title"],"trigger":bounds(id),"panel":bounds(panel),"open":props["open"],"closeButton":props["close_button"],"scroll":scroll,"buttons":buttons,"fields":fields,"triggerFocused":app.focused_node==Some(id),"rtl":tree.direction(id)==mikui_runtime::Direction::Rtl}))
+            Some(serde_json::json!({"title":props["title"],"trigger":bounds(id),"panel":bounds(panel),"open":props["open"],"closeButton":props["close_button"],"scroll":scroll,"buttons":buttons,"fields":fields,"triggerFocused":app.interaction.focused_node==Some(id),"rtl":tree.direction(id)==mikui_runtime::Direction::Rtl}))
         }).collect();
         serde_json::to_string(&dialogs).unwrap_or_default()
     }
@@ -7105,13 +7201,19 @@ impl CanvasHandle {
     /// reliable thing to read back from outside the page to assert a
     /// wheel-scroll regression against.
     pub fn debug_scroll_offset_sum(&self) -> f32 {
-        self.inner.borrow().scroll_offsets.values().sum()
+        self.inner
+            .borrow()
+            .interaction
+            .scroll_offsets
+            .values()
+            .sum()
     }
 
     /// Clamped offset of one scrollable element in the last frame.
     pub fn debug_scroll_offset(&self, id: NodeId) -> f32 {
         self.inner
             .borrow()
+            .interaction
             .scroll_offsets
             .get(&id)
             .copied()
@@ -7152,13 +7254,17 @@ impl CanvasHandle {
     /// `focused_node` reaching it, independent of whether the ring is
     /// visually correct on screen.
     pub fn debug_focused_node_is_some(&self) -> bool {
-        self.inner.borrow().focused_node.is_some()
+        self.inner.borrow().interaction.focused_node.is_some()
     }
 
     /// Test/debug identity of the control reached by keyboard focus.
     pub fn debug_focused_control(&self) -> String {
         let app = self.inner.borrow();
-        let Some(node) = app.focused_node.and_then(|id| app.core.tree().get(id)) else {
+        let Some(node) = app
+            .interaction
+            .focused_node
+            .and_then(|id| app.core.tree().get(id))
+        else {
             return String::new();
         };
         match &node.kind {
@@ -7247,7 +7353,7 @@ impl CanvasHandle {
     /// Test/debug layout center of the focused control in canvas CSS pixels.
     pub fn debug_focused_control_center(&self) -> Option<[f32; 2]> {
         let app = self.inner.borrow();
-        let id = app.focused_node?;
+        let id = app.interaction.focused_node?;
         let rect = app.layouts.iter().find(|layout| layout.node == id)?.rect;
         Some([
             rect.origin.x + rect.size.width / 2.0,
@@ -7264,7 +7370,7 @@ impl CanvasHandle {
             if type_name != mikui_core::components::context_menu::RICH_CONTEXT_TRIGGER { return None; }
             let rect = layout.rect;
             Some(serde_json::json!({"label":props["label"],"x":rect.origin.x,"y":rect.origin.y,
-                "width":rect.size.width,"height":rect.size.height,"focused": app.focused_node == Some(layout.node),
+                "width":rect.size.width,"height":rect.size.height,"focused": app.interaction.focused_node == Some(layout.node),
                 "open": app.dropdowns.is_open_on(layout.node)}))
         }).collect();
         if !rich.is_empty() {
@@ -7285,7 +7391,7 @@ impl CanvasHandle {
                     serde_json::json!({
                         "x": center.x,
                         "y": center.y,
-                        "focused": app.focused_node == Some(hit.node),
+                        "focused": app.interaction.focused_node == Some(hit.node),
                         "open": mikui_core::components::is_context_menu_open(tree, hit.node),
                     })
                     .to_string()
@@ -7605,6 +7711,11 @@ pub async fn mount_with_render_mode(
         present: OpaqueSrgbPresent::new(&device, surface_format),
     });
 
+    let scrim_target_supported = adapter
+        .get_texture_format_features(surface_format)
+        .allowed_usages
+        .contains(OpaqueSrgbPresent::USAGE);
+
     let app = CanvasApp {
         canvas: canvas.clone(),
         editor_semantics: editor_semantics::EditorSemantics::default(),
@@ -7614,6 +7725,8 @@ pub async fn mount_with_render_mode(
         config,
         renderer,
         readable,
+        scrim_present: None,
+        scrim_target_supported,
         active_render_mode: CanvasRenderMode::Direct,
         core,
         retired: Retired::default(),
@@ -7629,18 +7742,14 @@ pub async fn mount_with_render_mode(
         hit_tests: Vec::new(),
         links: links::CanvasLinks::default(),
         files: file_input::CanvasFiles::default(),
-        scroll_offsets: HashMap::new(),
-        text_offsets: HashMap::new(),
+        interaction: InteractionState::default(),
         scroll_areas: Vec::new(),
         scroll_content_lens: HashMap::new(),
         scroll_viewports: HashMap::new(),
         layouts: Vec::new(),
-        focused_node: None,
         key_pressed_button: None,
         pointer_press_active: false,
-        text_field_drag: None,
         last_text_field_press: None,
-        text_field_click_gesture: None,
         slider_drag: None,
         drag_pointer_id: None,
         armed_pointer_id: None,
@@ -7962,7 +8071,7 @@ fn wire_listeners(
                 Some(PendingKeyOp::Tab) => {
                     let (current, trapped) = {
                         let app = app.borrow();
-                        (app.focused_node, app.overlay_modal_open())
+                        (app.interaction.focused_node, app.overlay_modal_open())
                     };
                     let moved = CanvasApp::tab_target(&app, current, event.shift_key())
                         .is_some_and(|target| CanvasApp::tab_to(&app, target));
@@ -8021,7 +8130,7 @@ fn wire_listeners(
             // That path owns the clicked target and already holds a mutable borrow.
             let reverse = {
                 let Ok(state) = app.try_borrow() else { return };
-                if state.pointer_press_active || state.focused_node.is_some() {
+                if state.pointer_press_active || state.interaction.focused_node.is_some() {
                     return;
                 }
                 event
@@ -8424,9 +8533,22 @@ fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFram
     app.borrow_mut().focus_ring_fade_raf_handle = next_handle;
 }
 
+/// One field of [`debug_dialogs`](CanvasHandle::debug_dialogs).
+fn dialog_field_json(
+    field: &mikui_runtime::TextFieldProps,
+    focused: bool,
+    bounds: Option<serde_json::Value>,
+) -> serde_json::Value {
+    serde_json::json!({"value": field.display_value(), "focused": focused, "bounds": bounds})
+}
+
 #[cfg(test)]
 #[path = "canvas_menu_list_tests.rs"]
 mod menu_list_tests;
+
+#[cfg(test)]
+#[path = "canvas_interaction_tests.rs"]
+mod interaction_tests;
 
 #[cfg(test)]
 mod tests {
@@ -8451,6 +8573,30 @@ mod tests {
     // function with no real `web_sys`/DOM/GPU call, so `wasm-pack test
     // --node crates/web --features webgpu` is what actually runs them
     // (confirmed empirically, #391 review).
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_dialog_debug_dump_masks_a_password_and_keeps_a_plain_value() {
+        let mut field = mikui_runtime::TextFieldProps::new("pä日ss-Zq9");
+        let plain = dialog_field_json(&field, true, None);
+        assert_eq!(plain["value"], "pä日ss-Zq9");
+        assert_eq!(plain["focused"], true);
+        field.kind = mikui_runtime::TextFieldKind::Password;
+        let password = dialog_field_json(&field, false, None);
+        assert_eq!(password["value"], "•".repeat(9));
+        assert!(!password.to_string().contains("Zq9"));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_target_a_scrim_samples_is_cleared_opaque_under_a_translucent_surface() {
+        let surface = mikui_graphics::Color::rgba(1.0, 0.5, 0.25, 0.5);
+        for mode in [CanvasRenderMode::Direct, CanvasRenderMode::ReadableSrgb] {
+            let sampled = clear_color(surface, mode, true);
+            let unsampled = clear_color(surface, mode, false);
+            assert_eq!(sampled[3], 1.0, "{mode:?}");
+            assert_eq!(unsampled[3], 0.5, "{mode:?}");
+            assert_eq!(sampled[..3], unsampled[..3], "{mode:?}");
+        }
+    }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn readable_srgb_requires_an_opaque_sdr_surface_and_readable_blendable_storage() {
@@ -10262,6 +10408,37 @@ mod tests {
     }
 
     // ---- #372: canvas `TextField` keyboard editing ----
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn key_edits_cut_and_paste_report_the_text_and_caret_keys_do_not() {
+        let (mut app, field) = text_field_app();
+        let seen: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        let tree = app.tree_mut();
+        let action = tree.actions_mut().register_local(move |ctx| {
+            if let Some(mikui_runtime::ActionValue::Text(text)) = ctx.take_value() {
+                log.borrow_mut().push(text);
+            }
+        });
+        tree.set_text_change_action(field, action);
+        tree.focus_text_field(field);
+        for (key, ctrl) in [
+            (Key::Char('!'), false),
+            (Key::Left, false),
+            (Key::End, false),
+            (Key::Backspace, false),
+        ] {
+            apply_focused_text_field_key(tree, &key, false, ctrl, false);
+            fire_action_reports(tree);
+        }
+        assert_eq!(*seen.borrow(), ["hi!", "hi"]);
+        apply_focused_text_field_key(tree, &Key::Char('a'), false, true, false);
+        assert!(delete_focused_text_field_selection(tree));
+        fire_action_reports(tree);
+        assert!(paste_into_focused_text_field(tree, "bye"));
+        fire_action_reports(tree);
+        assert_eq!(*seen.borrow(), ["hi!", "hi", "", "bye"]);
+    }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn typing_a_char_inserts_it_at_the_caret_of_the_focused_field() {

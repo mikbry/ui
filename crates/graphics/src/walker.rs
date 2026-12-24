@@ -93,7 +93,7 @@
 //! `NodeKind::Custom` node anywhere inside it (tracked via
 //! [`WalkStats`]'s internal `saw_custom` bookkeeping). Extension renderers
 //! can read state that lives outside the tree entirely (scroll offset,
-//! hover, the toast queue, wall-clock-driven animation) — see
+//! the pointer, the toast queue, wall-clock-driven animation) — see
 //! `crate::bridge::WgpuRenderable` — so their output is not a pure function
 //! of `subtree_revision` and must never be treated as cacheable.
 //!
@@ -119,6 +119,7 @@ use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
     NodeId, NodeKind, ResolvedStyle, TextVariant,
 };
+use mikui_style::element::Paragraph;
 use mikui_text::{
     FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
 };
@@ -132,7 +133,7 @@ use crate::components::{
 };
 use crate::rich_text::{PreparedRichText, TextFaces};
 use crate::scroll::ScrollState;
-use crate::tessellation::map_align;
+use crate::tessellation::{line_budget, map_align};
 use crate::theme::{
     ButtonSize, ButtonStyle, ButtonVariant as ThemeButtonVariant, CardStyle, InputStyle,
     ShadowStyle, TextVariant as ThemeTextVariant, WgpuTheme,
@@ -163,6 +164,10 @@ mod conversation;
 mod copy_cache_probe;
 #[cfg(test)]
 mod custom_cache_probe;
+#[cfg(test)]
+mod hover_presentation_tests;
+#[cfg(test)]
+mod hover_underline_tests;
 pub(crate) mod preformatted;
 mod shimmer;
 pub use preformatted::{viewport as preformatted_text_viewport, TextViewport};
@@ -410,9 +415,10 @@ pub struct WalkOptions<'a> {
     /// built-in `active_*` hover fallback, applied below), but a `Card` has
     /// no such fallback chrome, so admitting one with no declared override
     /// would change the *input* to every paint decision without changing a
-    /// single pixel, which would otherwise force a wasteful whole-cache
-    /// flush (see [`WalkCache`]'s docs) on every plain mouse move over
-    /// unstyled content. Nothing here enforces that filter, though: a
+    /// single pixel, which would otherwise rebuild the scene on every plain
+    /// mouse move over unstyled content. A node with a shared hover
+    /// presentation (`HoverFill`, `HoverForeground`, `HoverUnderline`) is
+    /// admitted as well. Nothing here enforces that filter, though: a
     /// caller that hands in some other `NodeId` just gets a no-op
     /// `render_button`/`render_card` check (`ctx.hovered_node ==
     /// Some(node.id)` is false for every other node), not a crash — tests
@@ -420,9 +426,9 @@ pub struct WalkOptions<'a> {
     pub hovered_node: Option<NodeId>,
     /// The `NodeId` [`crate::pointer::PointerState::armed`] currently names,
     /// if any (#366) — host-side view state threaded through the same way
-    /// `hovered_node` (#294) is, and subject to the same `WalkCache`
-    /// epoch-flush contract: a real host (`WgpuApp`) calls `mark_dirty`
-    /// whenever its tracked armed `NodeId` changes. `render_button` reads
+    /// `hovered_node` (#294) is. A change must flush [`WalkCache`]: a real
+    /// host (`WgpuApp`) calls `mark_dirty` whenever its tracked armed
+    /// `NodeId` changes. `render_button` reads
     /// this to paint `ButtonStyle::active_*` while the button is being
     /// pressed, taking precedence over the plain hover look (but not over
     /// a class-declared `hover:` color override — see `render_button`'s
@@ -430,8 +436,8 @@ pub struct WalkOptions<'a> {
     pub armed_node: Option<NodeId>,
     /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any
     /// (#388) — host-side view state threaded through the same way
-    /// `hovered_node`/`armed_node` above are, and subject to the same
-    /// `WalkCache` epoch-flush contract: a real host (`WgpuApp`) calls
+    /// `hovered_node`/`armed_node` above are. The walk clears [`WalkCache`]
+    /// when it changes; a real host (`WgpuApp`) also calls
     /// `mark_dirty` whenever its tracked focused `NodeId` changes (see
     /// `WgpuApp::apply_tab_press`). `render_button` reads this to paint
     /// the variant's `focus_ring_color` outset from the button, same
@@ -682,16 +688,15 @@ struct CacheEntry {
 /// The cache also flushes on font registry or explicit face changes, and when
 /// the focused component highlights a different button.
 ///
-/// `WalkOptions::hovered_node` (#294) rides the same `epoch` escape hatch
-/// rather than growing its own dimension on `CacheKey`: it is host-side
-/// view state no `subtree_revision` tracks, exactly the case `AppTree::mark_dirty`'s
-/// docs describe — so a real host (`WgpuApp`) calls `mark_dirty` whenever
-/// its tracked hover `NodeId` changes, which bumps `epoch` and flushes this
-/// cache wholesale on the next `walk_app_tree_cached` call before the new
-/// hover value is ever read. Without that call, a cached `Button` subtree
-/// would keep splicing in colors computed under the *previous* hover
-/// value forever — `walk_app_tree_cached`'s own module-level test
-/// (`cached_walk_flushes_on_hover_change`) pins this down directly.
+/// A change of `WalkOptions::hovered_node` needs no `mark_dirty`: the cache
+/// remembers the last hovered node and evicts the entries of the old and the
+/// new one and of all their ancestors, whose entries hold the child's
+/// primitives. What a descendant takes from a hovered ancestor is its
+/// inherited colors, which are part of the key. A container that reads the
+/// hover of a node inside it (the field card, the attachment card) is one of
+/// those ancestors. A paint must not read the hover of a node it does not
+/// contain, unless it is outside the cache (the automatic tooltip) or in a
+/// `Custom` subtree, which is never cached.
 #[derive(Default)]
 pub struct WalkCache {
     entries: HashMap<NodeId, CacheEntry>,
@@ -701,6 +706,7 @@ pub struct WalkCache {
     last_font_registry_revision: Option<FontRegistryRevision>,
     last_text_faces: TextFaces,
     last_highlighted_node: Option<NodeId>,
+    last_hovered_node: Option<NodeId>,
     #[cfg(test)]
     custom_probe: Option<custom_cache_probe::Probe>,
     #[cfg(test)]
@@ -736,6 +742,22 @@ impl WalkCache {
             self.last_text_faces = text_faces;
             self.last_highlighted_node = highlighted_node;
         }
+    }
+
+    /// Evict what a hover change can repaint: the entries of the node that
+    /// lost the pointer, of the one that gained it, and of their ancestors.
+    fn evict_hovered(&mut self, tree: &AppTree, hovered: Option<NodeId>) {
+        if self.last_hovered_node == hovered {
+            return;
+        }
+        for start in [self.last_hovered_node, hovered].into_iter().flatten() {
+            let mut next = Some(start);
+            while let Some(id) = next {
+                self.entries.remove(&id);
+                next = tree.get(id).and_then(|node| node.parent);
+            }
+        }
+        self.last_hovered_node = hovered;
     }
 
     /// Evict every entry whose `NodeId` no longer resolves against `tree`
@@ -810,6 +832,7 @@ impl WgpuLeafMeasure<'_> {
         text: &mikui_runtime::rich_text::RichText,
         variant: TextVariant,
         style: &ResolvedStyle,
+        paragraph: Option<&Paragraph>,
     ) -> PreparedRichText {
         let font_size = text_font_size_px(variant, style);
         PreparedRichText::new(
@@ -818,7 +841,26 @@ impl WgpuLeafMeasure<'_> {
             self.text_faces(),
             resolved_font_weight(style),
             font_size,
-            leading_none_line_height_px(font_size, style),
+            resolved_line_height_px(font_size, style, paragraph),
+        )
+    }
+
+    fn measure_rich_paragraph(
+        &self,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+        paragraph: Option<&Paragraph>,
+    ) -> Measured {
+        let layout = self
+            .prepare_rich_text(text, variant, style, paragraph)
+            .layout(max_width_px, TextAlign::Start);
+        let (top, bottom) =
+            text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
+        Measured::new(
+            max_width_px.map_or(layout.width, |width| width.max(0.0)),
+            layout.height + top + bottom,
         )
     }
 
@@ -851,9 +893,10 @@ impl WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
         weight: FontWeight,
+        paragraph: Option<&Paragraph>,
     ) -> Measured {
         let font_size = text_font_size_px(variant, style);
-        let line_height = leading_none_line_height_px(font_size, style);
+        let line_height = resolved_line_height_px(font_size, style, paragraph);
         let align = if style.text_center {
             TextAlign::Center
         } else {
@@ -986,6 +1029,25 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             style,
             max_width_px,
             resolved_font_weight(style),
+            None,
+        )
+    }
+
+    fn measure_text_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.measure_text_inner(
+            &text.content,
+            text.variant,
+            style,
+            max_width_px,
+            resolved_font_weight(style),
+            tree.presentation::<Paragraph>(id),
         )
     }
 
@@ -996,15 +1058,20 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        let layout = self
-            .prepare_rich_text(text, variant, style)
-            .layout(max_width_px, TextAlign::Start);
-        let (top, bottom) =
-            text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
-        Measured::new(
-            max_width_px.map_or(layout.width, |width| width.max(0.0)),
-            layout.height + top + bottom,
-        )
+        self.measure_rich_paragraph(text, variant, style, max_width_px, None)
+    }
+
+    fn measure_rich_text_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        let paragraph = tree.presentation::<Paragraph>(id);
+        self.measure_rich_paragraph(text, variant, style, max_width_px, paragraph)
     }
 
     fn min_content_rich_text_width(
@@ -1013,7 +1080,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         variant: TextVariant,
         style: &ResolvedStyle,
     ) -> f32 {
-        self.prepare_rich_text(text, variant, style)
+        self.prepare_rich_text(text, variant, style, None)
             .min_content_width()
     }
 
@@ -1041,8 +1108,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         } else {
             label_style.font_size_px
         };
-        let line_height = if style.leading_none || style.text_size.is_some() {
-            leading_none_line_height_px(font_size, style)
+        let line_height = if style.leading_variant().is_some() || style.text_size.is_some() {
+            resolved_line_height_px(font_size, style, None)
         } else {
             label_style.line_height_px
         };
@@ -1908,12 +1975,17 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
             let metrics = preformatted::viewport(text, max_width_px);
             return Measured::new(metrics.width, metrics.height);
         }
-        let mut measured = self.measure_text_node(id, text, style, max_width_px);
+        let mut measured = if self.labels.is_some_and(|labels| labels.contains_key(&id)) {
+            self.measure_text_node(id, text, style, max_width_px)
+        } else {
+            self.leaf
+                .measure_text_leaf(tree, id, text, style, max_width_px)
+        };
         // The text backend derives the paint line budget from the inner height.
         // Leave intrinsic width and the full semantic text unchanged.
         if let Some(lines) = tree.presentation::<mikui_style::element::LineClamp>(id) {
             let font = text_font_size_px(text.variant, style);
-            let line = leading_none_line_height_px(font, style);
+            let line = resolved_line_height_px(font, style, tree.presentation::<Paragraph>(id));
             let (top, bottom) =
                 text_border_insets_px(style, self.leaf.theme.tokens.spacing.stroke_width_hairline);
             measured.size.height = measured
@@ -1951,6 +2023,19 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
     ) -> Measured {
         self.leaf
             .measure_rich_text(text, variant, style, max_width_px)
+    }
+
+    fn measure_rich_text_leaf(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::rich_text::RichText,
+        variant: TextVariant,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.leaf
+            .measure_rich_text_leaf(tree, id, text, variant, style, max_width_px)
     }
 
     fn min_content_rich_text_width(
@@ -3089,13 +3174,17 @@ fn paint_alert_dialog_link(
         return;
     };
     let font_size = text_font_size_px(text.variant, &description.resolved);
-    let line_height = leading_none_line_height_px(font_size, &description.resolved);
+    let line_height = resolved_line_height_px(
+        font_size,
+        &description.resolved,
+        ctx.tree.presentation::<Paragraph>(description.id),
+    );
     let spec = LayoutSpec {
         font_id: ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         font_size_px: font_size,
         line_height_px: line_height,
         align: mikui_text::TextAlign::Center,
-        max_lines: Some((rect.size.height / line_height).floor().max(1.0) as usize),
+        max_lines: Some(line_budget(rect.size.height, line_height)),
         ..LayoutSpec::default()
     };
     let start = before.chars().count() as u32;
@@ -3153,19 +3242,26 @@ fn paint_alert_dialog_link(
     });
 }
 
-fn paint_alert_dialog(ctx: &mut WgpuRenderCtx<'_>, rect: Rect, footer: Option<f32>) {
+fn paint_alert_dialog(
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    footer: Option<f32>,
+    scrim: mikui_style::element::Scrim,
+) {
     let theme = ctx.theme;
     let radius = theme.card().corner_radius;
     let stroke = Stroke {
         color: theme.tokens.border,
         width: theme.tokens.spacing.stroke_width_hairline,
     };
-    ctx.scene.quad(Quad {
-        rect: Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport),
-        fill: Color::from_srgb_a(0.0, 0.0, 0.0, 0.10),
-        corner_radii: CornerRadii::all(0.0),
-        stroke: None,
-    });
+    let page = Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport);
+    fixed_layers::emit_scrim(
+        ctx.scene,
+        page,
+        scrim,
+        ctx.current_background,
+        ctx.blend_space,
+    );
     ctx.scene.quad(Quad {
         rect,
         fill: theme.dialog().panel.fill,
@@ -3521,12 +3617,15 @@ fn walk_app_tree_inner_with_snapshot(
             highlighted_node,
         );
         cache.prune_removed(tree);
+        cache.evict_hovered(tree, options.hovered_node);
         #[cfg(test)]
         if let Some(tape) = &mut cache.copy_probe {
             tape.retain(cache.entries.keys().copied().collect());
         }
         Some(cache)
     });
+    // A custom renderer can walk another tree with this registry.
+    let _faces = registry.enter_text_faces(measure.text_faces());
     {
         let mut ctx = WgpuRenderCtx {
             tree,
@@ -3697,7 +3796,11 @@ fn walk_app_tree_inner_with_snapshot(
                     Size::new(rect.size.width, rect.size.height),
                 );
                 ctx.hits.clear();
-                paint_alert_dialog(&mut ctx, rect, footer);
+                let scrim = tree
+                    .presentation::<mikui_style::element::Scrim>(panel.id)
+                    .copied()
+                    .unwrap_or(mikui_style::element::Scrim::NONE);
+                paint_alert_dialog(&mut ctx, rect, footer, scrim);
                 ctx.scene.push_clip(rect);
                 render_view(
                     tree,
@@ -4872,15 +4975,25 @@ fn render_view(
         );
     #[cfg(not(target_arch = "wasm32"))]
     project_view_input_hit(tree, node.id, rect, radii, ctx.hits);
+    // What the view's contents are painted on, when it paints a surface.
+    let mut surface_backdrop = None;
     if let Some(surface) = surface {
-        if let Some(outline) = tree
-            .presentation::<mikui_style::element::Outline>(node.id)
+        let ring = tree
+            .presentation::<mikui_style::element::HoverRing>(node.id)
+            .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id))
+            .map(|ring| &ring.0);
+        if let Some(outline) = ring
+            .or_else(|| tree.presentation::<mikui_style::element::Outline>(node.id))
             .filter(|o| o.width > 0.0)
         {
             let outer = |r: f32| r + outline.width;
             ctx.scene.quad(Quad {
                 rect: rect.expand(outline.width),
-                fill: preformatted::color(outline.color, ctx.theme),
+                fill: crate::theme::css_neutral_fill(
+                    preformatted::color(outline.color, ctx.theme),
+                    ctx.current_background,
+                    ctx.blend_space,
+                ),
                 corner_radii: CornerRadii {
                     top_left: outer(radii.top_left),
                     bottom_left: outer(radii.bottom_left),
@@ -4892,7 +5005,7 @@ fn render_view(
         }
         let hover = tree
             .presentation::<mikui_style::element::HoverFill>(node.id)
-            .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id));
+            .filter(|_| crate::components::hover::within(tree, ctx.hovered_node, node.id));
         let expanded = tree
             .presentation::<mikui_style::element::ExpandedFill>(node.id)
             .filter(|_| mikui_core::components::overlay::expanded(tree, node.id));
@@ -4901,6 +5014,7 @@ fn render_view(
             .or_else(|| hover.map(|fill| fill.0))
             .unwrap_or(surface.fill);
         let fill = preformatted::color(paint, ctx.theme);
+        surface_backdrop = Some(crate::theme::srgb_over(fill, ctx.current_background));
         ctx.scene.quad(Quad {
             rect,
             fill: crate::theme::css_neutral_fill(fill, ctx.current_background, ctx.blend_space),
@@ -4999,11 +5113,13 @@ fn render_view(
     let saved_foreground = ctx.current_foreground;
     ctx.current_foreground = if let Some(color) = tree
         .presentation::<mikui_style::element::HoverForeground>(node.id)
-        .filter(|_| ctx.hovered_node == Some(node.id) && !tree.inherits_disabled(node.id))
+        .filter(|_| crate::components::hover::within(tree, ctx.hovered_node, node.id))
     {
         preformatted::color(color.0, ctx.theme)
     } else if let Some(color) = tree.presentation::<mikui_style::element::Foreground>(node.id) {
-        preformatted::color(color.0, ctx.theme)
+        // A translucent one is composited as CSS does.
+        let ground = surface_backdrop.unwrap_or(ctx.current_background);
+        crate::theme::srgb_over(preformatted::color(color.0, ctx.theme), ground)
     } else if destructive_media {
         ctx.theme.tokens.destructive
     } else if let Some((_, foreground)) = bubble {
@@ -5019,7 +5135,14 @@ fn render_view(
     // see straight through to whatever's already inherited.
     let saved_background = ctx.current_background;
     ctx.current_background = bubble.map_or_else(
-        || view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space),
+        || {
+            view_ambient_background(
+                style,
+                ctx.theme,
+                surface_backdrop.unwrap_or(ctx.current_background),
+                ctx.blend_space,
+            )
+        },
         |(fill, _)| fill,
     );
 
@@ -6249,10 +6372,10 @@ fn render_text(
     }
     let style = &node.resolved;
     let font_size = text_font_size_px(text.variant, style);
-    let line_height = leading_none_line_height_px(font_size, style);
+    let paragraph = ctx.tree.presentation::<Paragraph>(node.id);
+    let line_height = resolved_line_height_px(font_size, style, paragraph);
 
     let group = mikui_core::components::input_group::slot_parent(ctx.tree, node);
-    let line_height = if group.is_some() { 20.0 } else { line_height };
     let body_style = ctx.theme.body_style();
     let color = resolve_text_color(style, ctx.theme, ctx.current_foreground);
 
@@ -6365,9 +6488,19 @@ fn render_text(
     // — same text system, same spec, same width, so the two can never
     // disagree.
     let first_glyph = ctx.scene.primitives.len();
-    let underline = ctx
-        .tree
-        .presentation::<mikui_style::element::Underline>(node.id);
+    let underline = crate::components::underline::hovered(ctx.tree, ctx.hovered_node, node.id)
+        .or_else(|| {
+            ctx.tree
+                .presentation::<mikui_style::element::Underline>(node.id)
+                .copied()
+        });
+    // A hover underline takes the shaped path at rest too, so the glyphs do
+    // not move when the pointer arrives.
+    let decorated = underline.is_some()
+        || ctx
+            .tree
+            .presentation::<mikui_style::element::HoverUnderline>(node.id)
+            .is_some();
     let shimmer = ctx
         .tree
         .presentation::<mikui_style::element::Shimmer>(node.id)
@@ -6390,7 +6523,7 @@ fn render_text(
     } else if let Some(rich) = ctx.tree.rich_text(node.id) {
         let rich_layout = layout
             .text_measure
-            .prepare_rich_text(rich, text.variant, style)
+            .prepare_rich_text(rich, text.variant, style, paragraph)
             .layout(Some(inner_width), align);
         ctx.scene
             .primitives
@@ -6404,7 +6537,7 @@ fn render_text(
                         color,
                     }),
             );
-    } else if underline.is_some() || shimmer {
+    } else if decorated || shimmer {
         // Shape once so decorations follow the actual baseline and advance
         // of each wrapped run. Reuse those glyphs across highlight clips.
         let spec = LayoutSpec {
@@ -6416,7 +6549,7 @@ fn render_text(
             font_size_px: font_size,
             line_height_px: line_height,
             align: map_align(align),
-            max_lines: Some((content_rect.size.height / line_height).floor().max(1.) as usize),
+            max_lines: Some(line_budget(content_rect.size.height, line_height)),
             ..LayoutSpec::default()
         };
         let mut runs = ctx
@@ -6451,24 +6584,25 @@ fn render_text(
     }
 
     if let Some(line) = underline {
-        for index in first_glyph..ctx.scene.primitives.len() {
-            let Primitive::PositionedText { run, origin, .. } = &ctx.scene.primitives[index] else {
-                continue;
-            };
-            let Some(first) = run.glyphs.first() else {
-                continue;
-            };
-            let last = run.glyphs.last().unwrap();
-            let x = origin.x + run.origin_x_px + first.x_px;
-            let y = origin.y + run.line_y_baseline_px + line.0 as f32;
-            let width = last.x_px + last.x_advance_px - first.x_px;
-            ctx.scene.quad(Quad {
-                rect: Rect::new(Point::new(x, y.round()), Size::new(width, 1.)),
-                fill: color,
-                corner_radii: CornerRadii::all(0.),
-                stroke: None,
-            });
-        }
+        let shaped: Vec<_> = ctx.scene.primitives[first_glyph..]
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::PositionedText { run, origin, .. } => Some((run.clone(), *origin)),
+                _ => None,
+            })
+            .collect();
+        // Rich runs index their own spans, not `text.content`.
+        let content = match ctx.tree.rich_text(node.id) {
+            Some(_) => "",
+            None => text.content.as_str(),
+        };
+        crate::components::underline::runs(
+            ctx.scene,
+            shaped.iter().map(|(run, origin)| (run.as_ref(), *origin)),
+            content,
+            color,
+            line,
+        );
     }
     if shimmer {
         if let Some(seconds) = ctx.registry.animation_seconds {
@@ -6883,6 +7017,75 @@ impl SizedButton {
     }
 }
 
+/// Apply an enabled control's shared colour presentations to its `[fill,
+/// stroke, label]`, reporting which of them were replaced. A `hover:` colour
+/// of the control's own class stays, as in the Web renderer.
+pub(crate) fn shared_colors(
+    ctx: &crate::bridge::WgpuRenderCtx<'_>,
+    id: NodeId,
+    [fill, stroke, label]: [&mut Color; 3],
+) -> [bool; 3] {
+    use mikui_style::element::{Foreground, HoverFill, HoverForeground};
+    let (tree, theme) = (ctx.tree, ctx.theme);
+    let composite = |color: Color, under: Color| {
+        if color.a == 0.0 {
+            return color;
+        }
+        // The linear-light approximation holds for greys; a coloured fill
+        // over an opaque ground is composited per channel.
+        let channels = [color.r, color.g, color.b];
+        let grey = channels.iter().all(|c| (c - color.r).abs() < 0.1);
+        if !grey && under.a >= 1.0 {
+            crate::theme::srgb_over(color, under)
+        } else {
+            crate::theme::css_neutral_fill(color, under, ctx.blend_space)
+        }
+    };
+    let mut replaced = [false; 3];
+    let own_hover = tree.get(id).and_then(|node| node.resolved.hover.as_ref());
+    let own_hover_label = own_hover.is_some_and(|hover| hover.foreground.is_some());
+    let own_hover_fill = own_hover.is_some_and(|hover| hover.background.is_some());
+    let hovered = crate::components::hover::within(tree, ctx.hovered_node, id);
+    // A pressed toggle keeps its own ink at rest.
+    let pressed = tree
+        .presentation::<mikui_core::components::element_command::ButtonState>(id)
+        .is_some_and(|state| state.pressed == Some(true));
+    if let Some(color) = tree
+        .presentation::<Foreground>(id)
+        .filter(|_| !pressed && !(hovered && own_hover_label))
+    {
+        *label = preformatted::color(color.0, theme);
+        replaced[2] = true;
+    }
+    let hover_fill = tree.presentation::<HoverFill>(id);
+    if hovered {
+        if let Some(color) = tree
+            .presentation::<HoverForeground>(id)
+            .filter(|_| !own_hover_label)
+        {
+            *label = preformatted::color(color.0, theme);
+            replaced[2] = true;
+        }
+        if let Some(paint) = hover_fill.filter(|_| !own_hover_fill) {
+            *fill = composite(preformatted::color(paint.0, theme), ctx.current_background);
+            replaced[0] = true;
+        }
+    }
+    // A control that is never filled, which a theme whose hover colour happens
+    // to be transparent does not ask for.
+    if hover_fill == Some(&HoverFill::NONE) && !(hovered && own_hover_fill) {
+        (*fill, *stroke) = (Color::TRANSPARENT, Color::TRANSPARENT);
+        (replaced[0], replaced[1]) = (true, true);
+    }
+    // Translucent text, blended over its ground as CSS does.
+    if tree.presentation::<Foreground>(id).is_some() && label.a < 1.0 {
+        let under = crate::theme::srgb_over(*fill, ctx.current_background);
+        *label = crate::theme::srgb_over(*label, under);
+        replaced[2] = true;
+    }
+    replaced
+}
+
 /// Renders [`mikui_runtime::NodeKind::Button`] — resolves its colors via
 /// [`resolve_button_colors`] (#589), then paints them.
 #[allow(clippy::too_many_arguments)]
@@ -6987,6 +7190,23 @@ fn render_button(
         style.label_style.weight = FontWeight::Regular;
         style.label_style.font_size_px = 14.0;
         style.label_style.line_height_px = 18.0;
+    }
+    // Shared colour presentations replace the variant's own.
+    if !button.disabled {
+        let [filled, stroked, labelled] = shared_colors(
+            ctx,
+            node.id,
+            [&mut fill, &mut stroke_color, &mut label_color],
+        );
+        if filled {
+            base_fill = fill;
+        }
+        if stroked {
+            base_stroke = stroke_color;
+        }
+        if labelled {
+            base_label = label_color;
+        }
     }
     let inline = details.and_then(|d| d.size) == Some(mikui_runtime::ButtonSize::Inline);
     if inline {
@@ -7121,17 +7341,22 @@ fn render_button(
     // at all), but the *disabled* compositor only read back pixels inside
     // (`rect` + 1px), silently losing whatever glyph ink actually spilled
     // further than that.
-    let text_color = if inline && !button.disabled && button.variant == ButtonVariant::Link {
-        let colors = mikui_style::button::colors("link", false, true);
-        let paint = if ctx.hovered_node == Some(node.id) {
-            colors.hover
+    let toned = ctx
+        .tree
+        .presentation::<mikui_style::element::HoverForeground>(node.id)
+        .is_some();
+    let text_color =
+        if inline && !toned && !button.disabled && button.variant == ButtonVariant::Link {
+            let colors = mikui_style::button::colors("link", false, true);
+            let paint = if ctx.hovered_node == Some(node.id) {
+                colors.hover
+            } else {
+                colors.idle
+            };
+            crate::theme::recipe_color(paint.text, &theme.tokens)
         } else {
-            colors.idle
+            text_color
         };
-        crate::theme::recipe_color(paint.text, &theme.tokens)
-    } else {
-        text_color
-    };
     let label_style = TextStyle {
         color: text_color,
         align: TextAlign::Center,
@@ -7295,29 +7520,25 @@ fn render_button(
             );
         }
         if !button.label.is_empty() {
-            ctx.scene.text(Text {
-                rect: Rect::new(
-                    Point::new(text_x, label_rect.origin.y),
-                    Size::new(parts.label_width, label_height),
-                ),
-                content: button.label.clone(),
-                style: label_style,
-            });
-            if !button.disabled
+            let link_hovered = !button.disabled
                 && !inline
                 && button.variant == ButtonVariant::Link
-                && ctx.hovered_node == Some(node.id)
-            {
-                ctx.scene.quad(Quad {
+                && ctx.hovered_node == Some(node.id);
+            crate::components::underline::label(
+                ctx,
+                Text {
                     rect: Rect::new(
-                        Point::new(text_x, label_rect.height_end() - 2.0),
-                        Size::new(parts.label_width, 1.0),
+                        Point::new(text_x, label_rect.origin.y),
+                        Size::new(parts.label_width, label_height),
                     ),
-                    fill: text_color,
-                    corner_radii: CornerRadii::all(0.0),
-                    stroke: None,
-                });
-            }
+                    content: button.label.clone(),
+                    style: label_style,
+                },
+                ctx.tree
+                    .presentation::<mikui_style::element::Underline>(node.id)
+                    .copied()
+                    .or(link_hovered.then_some(mikui_style::button::LINK_UNDERLINE)),
+            );
         }
         for (position, icon) in [
             (
@@ -8026,28 +8247,18 @@ fn resolved_font_weight(style: &ResolvedStyle) -> FontWeight {
     }
 }
 
-/// Resolves a generic `Text` leaf's line height from its font size (#505).
-/// `font_size * 1.25` is a reasonable catch-all, but a plain `Text` leaf at
-/// 14px (`TextSize::Sm`, or `TextVariant::Caption`/`Label`) does *not* use
-/// shadcn's Tailwind `text-sm` recipe (`--text-sm--line-height: calc(1.25 /
-/// 0.875)`, 20px) — that ratio is specific to `WgpuTheme::
-/// input_text_style_for_width`'s own narrower `.text-field.parity-input`
-/// rule (#505 review round 1 conflated the two). A bare `Text` leaf instead
-/// inherits `examples/shadcn-parity/tokens.css`'s own `body { font-size:
-/// 14px; line-height: 1.5 }` baseline — a *unitless* line-height, which CSS
-/// recomputes against each descendant's own font-size rather than fixing it
-/// once at the ancestor's — landing at `14.0 * 1.5 = 21.0`, not `20.0` or
-/// the flat-1.25 catch-all's `17.5`. This special-cases exactly that font
-/// size rather than changing the catch-all ratio for every other size too
-/// (#505's own regression was a list row's line pitch, not headings/body
-/// copy, which stay on the pre-existing approximation).
-fn text_line_height_px(font_size_px: f32) -> f32 {
-    const TEXT_SM_PX: f32 = 14.0;
-    const TEXT_SM_LINE_HEIGHT_PX: f32 = 21.0;
-    if (font_size_px - TEXT_SM_PX).abs() < f32::EPSILON {
-        return TEXT_SM_LINE_HEIGHT_PX;
+/// The line that goes with a font size when nothing else asks for one.
+fn paired_line_height_px(font_size_px: f32) -> f32 {
+    match font_size_px {
+        12.0 => 16.0,
+        14.0 => 20.0,
+        16.0 => 24.0,
+        18.0 | 20.0 => 28.0,
+        24.0 => 32.0,
+        30.0 => 36.0,
+        36.0 => 40.0,
+        size => (size * 1.25).max(size + 2.0),
     }
-    (font_size_px * 1.25).max(font_size_px + 2.0)
 }
 
 /// `(top_inset, bottom_inset)` a `Text` leaf's own `border`/`border-t`/
@@ -8102,24 +8313,23 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
     }
 }
 
-/// #528: `ResolvedStyle::leading_none` (`leading-none`, Tailwind's
-/// `line-height: 1`) was parsed by `mikui_runtime::style::StyleClass` but
-/// had no consumer here — every `Text` line-height fell back to the generic
-/// ratio regardless. shadcn's real `CardTitle` recipe carries `leading-none`
-/// explicitly (not inherited, unlike its missing text-size utility), so a
-/// font-size-only fix left the canvas pane's title row taller than shadcn's
-/// (17.5px vs. an exact 14px at `text-sm`), shifting the description/footer
-/// rows below it down relative to shadcn's layout even once the glyph size
-/// itself matched. #513's `text_line_height_px` is the pre-existing generic
-/// ratio call (its own 14px special-case included) — folded in here as the
-/// `else` branch rather than duplicated, per that function's own doc for
-/// why it isn't just `font_size * 1.25` outright.
-pub(crate) fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle) -> f32 {
-    if style.leading_none {
-        font_size
-    } else {
-        text_line_height_px(font_size)
-    }
+/// The line height of a text, shared by measurement and paint: the element's
+/// paragraph rhythm, else its `leading-*` class, else the font size's pair.
+/// Rounded to 1/64 px so that whole lines add up exactly, and at least the
+/// 1 px that paint advances by.
+pub(crate) fn resolved_line_height_px(
+    font_size: f32,
+    style: &ResolvedStyle,
+    paragraph: Option<&Paragraph>,
+) -> f32 {
+    let factor = paragraph
+        .map(|paragraph| paragraph.line_height_em)
+        .or_else(|| style.leading_variant().map(|leading| leading.factor()));
+    let line = factor.map_or_else(
+        || paired_line_height_px(font_size),
+        |factor| font_size * factor,
+    );
+    ((line * 64.0).round() / 64.0).max(1.0)
 }
 
 // allow: forward-compat scaffold — the runtime→theme `TextVariant` mapping is
@@ -8401,6 +8611,156 @@ mod tests {
         assert!(frameless.hit_tests.iter().all(|hit| hit.node != third));
     }
 
+    /// Open each overlay of `core` in tree order, on a page scrolled inside a
+    /// canvas taller than its visible part, and return the scrims of each
+    /// state: closed first, then after each opening.
+    fn scrims_while_opening(core: CoreMikui, visible: Rect) -> Vec<Vec<crate::types::Scrim>> {
+        use mikui_core::components::{alert_dialog, overlay};
+
+        let mut core = core;
+        let tree = core.tree_mut();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(500.0, 1200.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let bounds = overlay::Bounds {
+            x: visible.origin.x,
+            y: visible.origin.y,
+            width: visible.size.width,
+            height: visible.size.height,
+        };
+        let scrims = |tree: &mut AppTree| {
+            let (out, _) =
+                walk_app_tree_windowed_in_viewport(tree, &registry, &options, visible).unwrap();
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Primitive::Scrim(scrim) => Some(*scrim),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut states = vec![scrims(tree)];
+        let mut ids: Vec<NodeId> = tree.nodes().map(|node| node.id).collect();
+        ids.sort_by_key(|id| {
+            let mut depth = 0;
+            let mut at = *id;
+            while let Some(parent) = tree.get(at).and_then(|node| node.parent) {
+                depth += 1;
+                at = parent;
+            }
+            depth
+        });
+        for id in ids {
+            let opened = if let Some((trigger, _)) = overlay::parts(tree, id) {
+                overlay::activate(tree, trigger, bounds).is_some()
+            } else {
+                alert_dialog::open_alert_dialog(tree, id)
+            };
+            if opened {
+                states.push(scrims(tree));
+            }
+        }
+        states
+    }
+
+    #[test]
+    fn modal_overlays_emit_one_shared_scrim_each_over_the_viewport() {
+        use mikui_core::components::{
+            alert_dialog::AlertDialogSize, AlertDialog, Dialog, Drawer, Questionnaire,
+            QuestionnaireLayout,
+        };
+        use mikui_core::headless::questionnaire::{Choice, Item};
+        use mikui_style::element::Scrim;
+
+        let visible = Rect::new(Point::new(0.0, 300.0), Size::new(500.0, 500.0));
+        let tall = || View::new().class("h-128");
+        let page = |overlay: CoreMikui| overlay.child(tall()).child(tall());
+        let cases: [(&str, CoreMikui, Scrim); 4] = [
+            (
+                "alert dialog",
+                page(
+                    CoreMikui::new()
+                        .child(AlertDialog::new("Delete").size(AlertDialogSize::Default)),
+                ),
+                Scrim::MODAL,
+            ),
+            (
+                "dialog",
+                page(CoreMikui::new().child(Dialog::new("Open", "Title"))),
+                Scrim::MODAL,
+            ),
+            (
+                "drawer",
+                page(CoreMikui::new().child(Drawer::new(Button::new("Open"), "Title"))),
+                Scrim::FLOATING_PANEL,
+            ),
+            (
+                "questionnaire dialog",
+                page(
+                    CoreMikui::new().child(
+                        Questionnaire::new(vec![Item::new("detail").choice(Choice::new("brief"))])
+                            .layout(QuestionnaireLayout::Dialog),
+                    ),
+                ),
+                Scrim::MODAL,
+            ),
+        ];
+        for (name, core, expected) in cases {
+            let states = scrims_while_opening(core, visible);
+            assert_eq!(states.len(), 2, "{name}: one overlay opens");
+            assert!(states[0].is_empty(), "{name}: nothing while closed");
+            let [scrim] = states[1][..] else {
+                panic!("{name}: {} scrims", states[1].len());
+            };
+            assert_eq!(
+                scrim.color,
+                Color::rgba(0., 0., 0., expected.alpha),
+                "{name}"
+            );
+            assert_eq!(scrim.sigma, expected.blur, "{name}");
+            assert_eq!(scrim.rect.intersect(visible), visible, "{name}: covers");
+            assert_eq!(
+                scrim.fallback,
+                crate::theme::css_neutral_fill(
+                    scrim.color,
+                    seed_ambient_background(&WgpuTheme::default(), None),
+                    BlendSpace::Linear,
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_modal_overlays_emit_a_scrim_each() {
+        use mikui_core::components::Drawer;
+
+        let core = CoreMikui::new().child(
+            Drawer::new(Button::new("Open"), "Outer")
+                .child(Drawer::new(Button::new("Open inner"), "Inner")),
+        );
+        let visible = Rect::new(Point::new(0.0, 0.0), Size::new(500.0, 800.0));
+        let states = scrims_while_opening(core, visible);
+        assert_eq!(states.iter().map(Vec::len).collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
     #[test]
     fn fixed_layers_preserve_viewport_origin_and_only_modal_layers_drop_underlying_hits() {
         use mikui_core::components::{overlay, Drawer};
@@ -8494,13 +8854,8 @@ mod tests {
             assert_eq!(close_hit.clip_rect, Some(rect));
             assert!(close_hit.rounded_clip.is_some());
             assert_eq!(open.hit_tests.iter().any(|hit| hit.node == outside), !modal);
-            let dim = crate::theme::css_neutral_fill(
-                Color::rgba(0., 0., 0., layer.backdrop_alpha),
-                seed_ambient_background(&options.theme, options.root_backdrop),
-                options.blend_space,
-            );
             assert_eq!(open.scene.primitives.iter().filter(|primitive| {
-                matches!(primitive, Primitive::Quad(quad) if quad.rect == visible && quad.fill == dim)
+                matches!(primitive, Primitive::Scrim(scrim) if scrim.rect == visible && scrim.color.a == layer.scrim.alpha)
             }).count(), usize::from(modal));
         }
     }
@@ -9398,14 +9753,8 @@ mod tests {
         assert_eq!(texts[1].style.weight, FontWeight::Regular);
     }
 
-    /// #528: `leading-none` (Tailwind's `line-height: 1`) was parsed into
-    /// `ResolvedStyle::leading_none` but had no consumer in this walker —
-    /// every `Text` line-height fell back to the generic `font_size * 1.25`
-    /// ratio regardless. shadcn's real `CardTitle` recipe carries
-    /// `leading-none` explicitly, so matching its font-size alone (`text-sm`
-    /// → 14px) still left the canvas pane's line-height at 17.5px instead
-    /// of an exact 14px, growing the title row and shifting everything
-    /// below it down relative to shadcn's layout.
+    /// #528: `leading-none` makes the line exactly the font size; without
+    /// it a 14px text takes its paired 20px line.
     #[test]
     fn leading_none_class_resolves_line_height_to_exactly_the_font_size() {
         let core = CoreMikui::new()
@@ -9420,26 +9769,12 @@ mod tests {
             "leading-none must make line-height exactly the font-size, got {}",
             texts[0].style.line_height_px
         );
-        // Without `leading-none`, the generic (#513 `text_line_height_px`)
-        // ratio still applies — this guards against a future refactor
-        // accidentally making `leading_none` the unconditional default. A
-        // bare `text-sm` leaf's generic ratio is `text_line_height_px`'s own
-        // 14px special case (21.0, shadcn's unitless `body { line-height:
-        // 1.5 }` baseline), not the flat `1.25x` catch-all (17.5) — see
-        // that function's own doc comment for why.
-        assert_eq!(
-            texts[1].style.line_height_px, 21.0,
-            "a text-sm node without leading-none should keep the generic \
-             ratio (#513's 14px special case), got {}",
-            texts[1].style.line_height_px
-        );
+        assert_eq!(texts[1].style.line_height_px, 20.0);
     }
 
-    /// #528: end-to-end header-layout coverage for the `leading-none` fix —
-    /// the title's own box shrinks to exactly its font-size (no longer
-    /// `font_size * 1.25`), so the description sits `title_line_height +
-    /// gap-2` below the header's top, not further down as the generic ratio
-    /// would place it.
+    /// #528: end-to-end header-layout coverage for `leading-none`: the
+    /// title's box is exactly its font size, so the description sits
+    /// `title_line_height + gap-2` below the header's top.
     #[test]
     fn leading_none_title_shrinks_the_header_box_the_description_sits_in() {
         let core = CoreMikui::new().child(
@@ -9596,48 +9931,13 @@ mod tests {
         );
     }
 
-    /// #505 review follow-up: a bare 14px `Text` leaf's line height must
-    /// be `21.0` (`tokens.css`'s own inherited `body { line-height: 1.5 }`
-    /// baseline, `14.0 * 1.5`), not `20.0` (shadcn's Tailwind `text-sm`
-    /// recipe, which only governs `WgpuTheme::input_text_style_for_width`'s
-    /// own distinct rule) nor the flat-1.25 catch-all's `17.5`. Every other
-    /// font size must stay on that pre-existing catch-all, unaffected.
     #[test]
-    fn text_line_height_px_special_cases_14px_to_the_body_baseline_ratio() {
-        assert_eq!(text_line_height_px(14.0), 21.0);
-        assert_eq!(
-            text_line_height_px(16.0),
-            20.0,
-            "16px stays on font_size * 1.25"
-        );
-        assert_eq!(
-            text_line_height_px(32.0),
-            40.0,
-            "32px stays on font_size * 1.25"
-        );
-    }
-
-    /// #513 review round 10: `leading_none_line_height_px` must check
-    /// `style.leading_none` *before* falling into `text_line_height_px`'s
-    /// own 14px special case, not after — otherwise a node carrying both
-    /// `text-sm` and `leading-none` (shadcn's real `CardTitle` recipe, #528/
-    /// #530) would resolve to `text_line_height_px(14.0)`'s `21.0` instead
-    /// of `leading-none`'s exact-font-size `14.0`, regressing #530's title
-    /// back to a too-tall line box.
-    #[test]
-    fn leading_none_wins_over_the_text_sm_line_height_special_case() {
-        let text_sm_and_leading_none = ResolvedStyle {
-            text_size: Some(mikui_runtime::style::TextSize::Sm),
+    fn leading_none_wins_over_the_paired_line() {
+        let style = ResolvedStyle {
             leading_none: true,
             ..ResolvedStyle::default()
         };
-        let font_size = text_font_size_px(TextVariant::Body, &text_sm_and_leading_none);
-        assert_eq!(font_size, 14.0, "text-sm must resolve to 14px");
-        assert_eq!(
-            leading_none_line_height_px(font_size, &text_sm_and_leading_none),
-            14.0,
-            "leading-none must win over text_line_height_px's 14px -> 21px special case"
-        );
+        assert_eq!(resolved_line_height_px(14.0, &style, None), 14.0);
     }
 
     /// #505 review follow-up: `text_border_insets_px` must add the
@@ -9789,7 +10089,7 @@ mod tests {
         let mut core = CoreMikui::new().child(CoreText::new("Résumé"));
         let id = core.tree().get(core.tree().root()).unwrap().children[0];
         core.tree_mut()
-            .set_presentation(id, mikui_style::element::Underline(3));
+            .set_presentation(id, mikui_style::element::Underline::offset(3.));
         let registry = WgpuRendererRegistry::with_defaults();
         let options = WalkOptions {
             viewport: Size::new(800.0, 600.0),
@@ -11305,11 +11605,11 @@ mod tests {
             measure.measure_text(content, TextVariant::Body, &ResolvedStyle::default(), None);
 
         assert!(
-            (measured.size.height - 20.0).abs() < 0.01,
+            (measured.size.height - 24.0).abs() < 0.01,
             "a single visual line split into multiple runs (one per \
              Slug/bitmap-fallback segment) must measure as exactly ONE \
-             20px line at 16px body text, not `line_height * run_count` \
-             (3 runs would wrongly read as 60px / 3 lines) — got height={}",
+             24px line at 16px body text, not `line_height * run_count` \
+             (3 runs would wrongly read as 72px / 3 lines) — got height={}",
             measured.size.height
         );
         assert!(
@@ -13697,9 +13997,9 @@ mod tests {
             let mut area = ScrollArea::new().class("h-48 w-80");
             for n in 1..=10 {
                 let class = if n < 10 {
-                    "text-sm py-2 px-3 border-b"
+                    "text-sm leading-normal py-2 px-3 border-b"
                 } else {
-                    "text-sm py-2 px-3"
+                    "text-sm leading-normal py-2 px-3"
                 };
                 area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
             }
@@ -13859,9 +14159,9 @@ mod tests {
             let mut area = ScrollArea::new().class("h-48 w-80");
             for n in 1..=10 {
                 let class = if n < 10 {
-                    "text-sm py-2 px-3 border-b"
+                    "text-sm leading-normal py-2 px-3 border-b"
                 } else {
-                    "text-sm py-2 px-3"
+                    "text-sm leading-normal py-2 px-3"
                 };
                 area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
             }
@@ -20240,72 +20540,66 @@ mod tests {
         assert_eq!(hit_label(tree), Some((replacement, false)));
     }
 
-    /// #294: a hover-`NodeId` change must flush [`WalkCache`] wholesale —
-    /// the same policy a theme or viewport change already gets (see
-    /// `WalkCache`'s own docs) — or a cached `Button` subtree would keep
-    /// splicing in colors computed under a stale `hovered_node` forever.
-    /// `tree.mark_dirty()` between calls stands in for what a real host
-    /// (`WgpuApp::update_hovered_node`) does on every hover change; a
-    /// stateless [`walk_app_tree`] call could never catch this bug, since
-    /// it never reuses anything across calls to begin with.
+    /// A hover change evicts only what it can repaint: with no `mark_dirty`,
+    /// the siblings are reused and the result equals a fresh walk.
     #[test]
-    fn cached_walk_flushes_on_hover_change() {
+    fn cached_walk_rewalks_only_the_hovered_branches_on_a_hover_change() {
+        use mikui_style::element::{HoverForeground, Paint};
+
         let mut tree = AppTree::new();
         let root = tree.root();
-        let button = tree
-            .push_button(
-                root,
-                "Save",
-                ButtonVariant::Primary,
-                "hover:bg-card hover:text-foreground",
-                None,
-            )
+        let hover = "hover:bg-card hover:text-foreground";
+        let first = tree
+            .push_button(root, "One", ButtonVariant::Primary, hover, None)
+            .unwrap();
+        let second = tree
+            .push_button(root, "Two", ButtonVariant::Primary, hover, None)
+            .unwrap();
+        tree.push_text(root, "Still", TextVariant::Body, "")
+            .unwrap();
+        // A control three levels down whose text takes its hover color.
+        let outer = tree.push_view(root, "").unwrap();
+        let middle = tree.push_view(outer, "").unwrap();
+        let nested = tree.push_view(middle, "").unwrap();
+        tree.set_presentation(nested, HoverForeground(Paint::Destructive));
+        tree.push_text(nested, "Deep", TextVariant::Body, "")
+            .unwrap();
+        tree.push_text(middle, "Beside", TextVariant::Body, "")
             .unwrap();
 
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = BitmapTextSystem::new();
-        let viewport = Size::new(800.0, 600.0);
+        let mut options = hud_options(&text_system, Size::new(800.0, 600.0));
         let mut cache = WalkCache::new();
-        let fill_of = |out: &WalkOutput| {
-            out.scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Quad(q) => Some(q.fill),
-                    _ => None,
-                })
-                .expect("button must paint a quad")
-        };
+        let (idle, _) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("first walk");
 
-        let mut options = hud_options(&text_system, viewport);
-        let (not_hovered, _) =
-            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk 1");
-        let idle_fill = fill_of(&not_hovered);
-
-        // Simulate `WgpuApp::update_hovered_node` entering the button: the
-        // real host always pairs a `hovered_node` change with `mark_dirty`
-        // (see that method's doc) — the escape hatch that bumps
-        // `AppTree::epoch` and so flushes the cache below.
-        tree.mark_dirty();
-        options.hovered_node = Some(button);
-        let (hovered, _) =
-            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk 2");
-        let hovered_fill = fill_of(&hovered);
-        assert_ne!(
-            idle_fill, hovered_fill,
-            "the cache must not keep splicing the pre-hover fill once hovered_node changes"
-        );
-
-        // Leaving again must flip it straight back.
-        tree.mark_dirty();
-        options.hovered_node = None;
-        let (not_hovered_again, _) =
-            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk 3");
-        assert_eq!(
-            fill_of(&not_hovered_again),
-            idle_fill,
-            "the cache must not keep splicing the hovered fill once hovered_node clears"
-        );
+        for (hovered, step, reused) in [
+            (Some(first), "enter", 3),
+            (Some(second), "move between controls", 2),
+            (Some(nested), "enter the nested control", 3),
+            (None, "leave", 3),
+        ] {
+            options.hovered_node = hovered;
+            let (cached, stats) =
+                walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("cached walk");
+            let fresh = walk_app_tree(&tree, &registry, &options).expect("fresh walk");
+            assert_eq!(cached.scene.primitives, fresh.scene.primitives, "{step}");
+            assert_eq!(
+                format!("{:?}{:?}", cached.hit_tests, cached.layouts),
+                format!("{:?}{:?}", fresh.hit_tests, fresh.layouts),
+                "{step}"
+            );
+            assert!(
+                stats.reused >= reused,
+                "{step}: the untouched siblings must be reused: {stats:?}"
+            );
+            assert_eq!(
+                cached.scene.primitives == idle.scene.primitives,
+                hovered.is_none(),
+                "{step}"
+            );
+        }
     }
 
     /// Acceptance #3: editing one leaf's text must not force a full-tree

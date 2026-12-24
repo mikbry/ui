@@ -388,7 +388,7 @@ async function verify(cdp, host, width, scenario = 'menu') {
       const rect = link.getBoundingClientRect();
       const top = Math.max(rect.top, ${bounds.y});
       const bottom = Math.min(rect.bottom, ${bounds.y + bounds.height});
-      if (bottom - top < 12) return null;
+      if (bottom - top < 20) return null;
       const point = {x: (rect.left + rect.right) / 2, y: (top + bottom) / 2};
       return document.elementFromPoint(point.x, point.y)?.closest('a') === link ? point : null;
     })()`);

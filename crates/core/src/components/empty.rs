@@ -136,7 +136,7 @@ impl Empty {
         self.support = Some(
             View::new()
                 .class(recipe.support)
-                .child(Text::new(prefix).class(recipe.description))
+                .child(Text::new(prefix).class(format!("{} leading-relaxed", recipe.description)))
                 .child(
                     Button::new(label)
                         .variant(ButtonVariant::Link)
@@ -266,6 +266,7 @@ impl LowerToTree for Empty {
                     if let Some(support) = &mut support {
                         let id = support.lower_to_tree(draft, body, registry)?;
                         part(draft, id, "empty-description");
+                        super::button::description_link(draft, id);
                     }
                     if actions.children_len() > 0 {
                         let id = actions.lower_to_tree(draft, body, registry)?;

@@ -306,6 +306,7 @@ impl<'window> AppKitTextWindow<'window> {
                 .update(session.version(), edit.text(), selection(&edit))
                 .map_err(input_error)?;
             self.store(node, &edit);
+            self.fire_action_reports();
         }
         Ok(())
     }
@@ -357,8 +358,18 @@ impl<'window> AppKitTextWindow<'window> {
 
     fn store(&mut self, node: NodeId, edit: &TextEditState) {
         self.tree
-            .set_text_field_value(node, edit.text(), edit.caret(), edit.anchor());
+            .edit_text_field(node, edit.text(), edit.caret(), edit.anchor());
         self.window.request_redraw();
+    }
+
+    /// Fire the change handlers that user edits queued.
+    fn fire_action_reports(&mut self) {
+        while let Some((action, value)) = self.tree.take_action_report() {
+            if self.tree.fire_action_with(action, value).is_dirty() {
+                self.tree.mark_dirty();
+            }
+            self.window.request_redraw();
+        }
     }
 
     fn drain_edits(&mut self) -> Result<(), MikuiError> {
@@ -381,6 +392,7 @@ impl<'window> AppKitTextWindow<'window> {
             if !self.input.acknowledge_text_edit(routed.edit.version) {
                 return Err(MikuiError::generic("AppKit edit lost its focus generation"));
             }
+            self.fire_action_reports();
         }
         Ok(())
     }

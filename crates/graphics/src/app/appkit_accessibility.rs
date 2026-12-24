@@ -278,10 +278,7 @@ impl<'window> AppKitAccessibility<'window> {
                 change(&mut app);
                 let identity = app.core().map(|core| core.borrow().tree().identity());
                 if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
-                    app.walk_cache = crate::walker::WalkCache::new();
-                    app.menubars = Default::default();
-                    app.focused_node = None;
-                    app.cancel_pending_activation_key();
+                    app.bind_interaction();
                     *tree_identity = identity;
                 }
             }
@@ -418,11 +415,12 @@ impl Published {
 }
 
 fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
+    app.borrow_mut().bind_interaction();
     match action {
         Some(Dispatch::Menubar(request)) => return request.apply(app),
         Some(Dispatch::Focus(node)) => {
             let mut app = app.borrow_mut();
-            if app.focused_node == Some(node) {
+            if app.interaction.focused_node == Some(node) {
                 // The host can move the editor independently of keyboard
                 // focus. Repair only that handoff, preserving live preedit.
                 app.handle_text_field_focus_click(Some(node));
@@ -985,8 +983,8 @@ mod tests {
 
     #[test]
     fn popover_press_publishes_only_the_open_editors_committed_value_and_focus() {
+        use crate::platform::Ime;
         use mikui_core::components::{Popover, ScrollArea, TextField, View};
-        use winit::event::Ime;
 
         // Like the grouped catalogue, the preview scrolls inside a published
         // group. Its intermediate wrappers have no native AX elements.
@@ -1204,9 +1202,9 @@ mod tests {
 
     #[test]
     fn chart_focus_navigates_the_source_and_publishes_values_inside_scroll() {
+        use crate::platform::KeyCode;
         use mikui_core::components::{Chart, ScrollArea, View};
         use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
-        use winit::keyboard::KeyCode;
 
         let data = ChartData::new(
             ["Jan", "Feb", "Mar"],
@@ -1971,7 +1969,7 @@ mod tests {
             || {
                 assert!(app
                     .borrow_mut()
-                    .apply_slider_key(winit::keyboard::KeyCode::ArrowLeft.into()));
+                    .apply_slider_key(crate::platform::KeyCode::ArrowLeft.into()));
             },
         );
         let adjusted = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();

@@ -329,6 +329,115 @@ mod tests {
     use crate::components::Mikui;
     use mikui_runtime::NodeKind;
 
+    #[test]
+    fn plain_cell_text_follows_the_nearest_size_and_adds_no_class() {
+        use mikui_runtime::style::TextSize;
+        for (table, row, cell, expected) in [
+            ("", "", "", TextSize::Sm),
+            ("text-xs", "", "", TextSize::Xs),
+            ("text-xs", "text-lg", "", TextSize::Lg),
+            ("text-xs", "text-lg", "text-xl", TextSize::Xl),
+        ] {
+            for text in [
+                TableCell::text("a"),
+                TableCell::header_text("a"),
+                TableCell::row_header_text("a"),
+                TableCell::new().child(Text::new("a")),
+            ] {
+                let app = Mikui::new().child(
+                    Table::new()
+                        .class(table)
+                        .row(TableRow::new().class(row).cell(text.class(cell))),
+                );
+                let node = app
+                    .tree()
+                    .nodes()
+                    .find(|node| matches!(node.kind, NodeKind::Text(_)))
+                    .unwrap();
+                assert_eq!(node.resolved.text_size, Some(expected));
+                assert_eq!(node.class.raw(), "");
+            }
+        }
+    }
+
+    #[test]
+    fn plain_cell_text_follows_the_nearest_leading_and_later_class_changes() {
+        use mikui_runtime::style::{Leading, TextSize};
+        for (table, cell, size, leading) in [
+            (
+                "text-lg leading-tight",
+                "",
+                TextSize::Lg,
+                Some(Leading::Tight),
+            ),
+            ("leading-tight", "", TextSize::Sm, Some(Leading::Tight)),
+            ("text-lg", "leading-none", TextSize::Lg, Some(Leading::None)),
+            // The nearer size brings its own line.
+            ("leading-tight", "text-lg", TextSize::Lg, None),
+        ] {
+            let mut app = Mikui::new().child(
+                Table::new()
+                    .class(table)
+                    .row(TableRow::new().cell(TableCell::text("a").class(cell))),
+            );
+            let find = |node: &&mikui_runtime::Node| matches!(node.kind, NodeKind::Text(_));
+            let id = app.tree().nodes().find(find).unwrap().id;
+            for (class, size, leading) in [
+                ("", size, leading),
+                ("font-bold", size, leading),
+                ("leading-relaxed", size, Some(Leading::Relaxed)),
+                ("text-xl", TextSize::Xl, None),
+                ("", size, leading),
+            ] {
+                app.tree_mut().set_class(id, class).unwrap();
+                let style = &app.tree().get(id).unwrap().resolved;
+                assert_eq!(style.text_size, Some(size), "{table} / {cell} / {class}");
+                assert_eq!(
+                    style.leading_variant(),
+                    leading,
+                    "{table} / {cell} / {class}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plain_cell_text_follows_a_later_change_of_its_table_or_variant() {
+        use mikui_runtime::{
+            style::{Leading, TextSize},
+            TextVariant,
+        };
+        let mut app = Mikui::new().child(
+            Table::new().class("text-xs leading-none").row(
+                TableRow::new()
+                    .cell(TableCell::text("a"))
+                    .cell(TableCell::new().child(Text::new("b").class("text-xl"))),
+            ),
+        );
+        let ids = |app: &Mikui, wanted: fn(&NodeKind) -> bool| {
+            let nodes = app.tree().nodes().filter(|node| wanted(&node.kind));
+            nodes.map(|node| node.id).collect::<Vec<_>>()
+        };
+        let table = ids(&app, |kind| matches!(kind, NodeKind::Table(_)))[0];
+        let row = ids(&app, |kind| matches!(kind, NodeKind::TableRow(_)))[0];
+        let texts = ids(&app, |kind| matches!(kind, NodeKind::Text(_)));
+        let style = |app: &Mikui, index: usize| {
+            let style = &app.tree().get(texts[index]).unwrap().resolved;
+            (style.text_size, style.leading_variant())
+        };
+        assert_eq!(style(&app, 0), (Some(TextSize::Xs), Some(Leading::None)));
+        app.tree_mut().set_class(row, "text-lg").unwrap();
+        assert_eq!(style(&app, 0), (Some(TextSize::Lg), None));
+        app.tree_mut().set_class(row, "").unwrap();
+        app.tree_mut().set_class(table, "leading-relaxed").unwrap();
+        assert_eq!(style(&app, 0), (Some(TextSize::Sm), Some(Leading::Relaxed)));
+        // Its own size wins throughout, and a heading keeps its own.
+        assert_eq!(style(&app, 1), (Some(TextSize::Xl), None));
+        let tree = app.tree_mut();
+        tree.set_text_props(texts[0], "a", TextVariant::Heading2);
+        assert_eq!(style(&app, 0), (None, None));
+    }
+
     fn sample_table() -> Table {
         Table::new()
             .class("w-full")

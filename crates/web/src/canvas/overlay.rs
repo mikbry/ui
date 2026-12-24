@@ -533,6 +533,7 @@ impl CanvasApp {
             .and_then(|pos| hit_test(&self.hit_tests, pos))
             .map(|hit| hit.node);
         let focused = self
+            .interaction
             .focused_node
             .filter(|&id| self.overlay.pointer_focus != Some(id))
             .and_then(|id| overlay::hover_trigger_for(tree, id));
@@ -550,7 +551,8 @@ impl CanvasApp {
         // A pointer-only trigger must not open on Tab. A link inside an
         // already open panel still retains that panel while keyboard-focused.
         .or(focused.filter(|&trigger| {
-            self.focused_node != Some(trigger) || overlay::preview_on_focus(tree, trigger)
+            self.interaction.focused_node != Some(trigger)
+                || overlay::preview_on_focus(tree, trigger)
         }));
         // Deliver leave before enter. A pending close still needs wakeups
         // while its layer remains visible. No full tree scan on redraw.
@@ -645,10 +647,12 @@ impl CanvasApp {
             }
         }
 
-        if self
-            .overlay
-            .set_layers(self.core.tree(), layers, self.focused_node, full.size.width)
-        {
+        if self.overlay.set_layers(
+            self.core.tree(),
+            layers,
+            self.interaction.focused_node,
+            full.size.width,
+        ) {
             self.pointer.cancel();
         }
         self.overlay.viewport = visible;
@@ -708,7 +712,7 @@ impl CanvasApp {
     }
 
     pub(super) fn close_overlay_on_tab(&mut self, target: NodeId) -> bool {
-        let Some(focused) = self.focused_node else {
+        let Some(focused) = self.interaction.focused_node else {
             return false;
         };
         let tree = self.core.tree();
@@ -770,7 +774,7 @@ impl CanvasApp {
     /// release inside a popup should keep its current keyboard destination.
     pub(super) fn inside_focused_anchor(&self, point: Point) -> bool {
         let tree = self.core.tree();
-        let Some(focus) = self.focused_node else {
+        let Some(focus) = self.interaction.focused_node else {
             return false;
         };
         self.overlay.anchored_branch(tree).iter().any(|&layer| {
@@ -807,7 +811,7 @@ impl CanvasApp {
         let callback = Closure::once_into_js(move || {
             let Some(owner) = owner.upgrade() else { return };
             let focus = Self::update(&owner, |app| {
-                if app.focused_node != Some(target) {
+                if app.interaction.focused_node != Some(target) {
                     return None;
                 }
                 if app.scroll_into_view(target) {
@@ -838,6 +842,7 @@ impl CanvasApp {
     pub(super) fn reconcile_overlay_focus(&mut self) {
         if !self.overlay_modal_open()
             || self
+                .interaction
                 .focused_node
                 .is_some_and(|id| self.overlay_node_allowed(id))
         {
@@ -868,7 +873,7 @@ impl CanvasApp {
             return false;
         };
         let tree = self.core.tree();
-        if self.focused_node != Some(target)
+        if self.interaction.focused_node != Some(target)
             || target == layer.panel
             || super::links::control_link(tree, target).is_none()
             || self.links.anchor(target).is_some()
@@ -894,7 +899,7 @@ impl CanvasApp {
         let Some(target) = self.overlay.restore_target(
             tree,
             &self.layouts,
-            self.focused_node,
+            self.interaction.focused_node,
             |input, id, rect| {
                 let mut visible = rect.intersect(viewport);
                 for (parent, _) in ancestor_scroll_areas(tree, &self.scroll_areas, id) {
@@ -909,7 +914,7 @@ impl CanvasApp {
         ) else {
             return false;
         };
-        if target == self.focused_node {
+        if target == self.interaction.focused_node {
             return false;
         }
         if let Some(target) = target {
@@ -1016,7 +1021,12 @@ impl CanvasApp {
                     area,
                 },
                 start: point,
-                offset: self.scroll_offsets.get(&area).copied().unwrap_or_default(),
+                offset: self
+                    .interaction
+                    .scroll_offsets
+                    .get(&area)
+                    .copied()
+                    .unwrap_or_default(),
                 axis: PanAxis::Pending,
             })
         } else if scroll.is_none()
@@ -1102,7 +1112,9 @@ impl CanvasApp {
         ) {
             let mut scroll = ScrollState::new(content, viewport.rect.size.height);
             scroll.scroll_to(offset);
-            self.scroll_offsets.insert(area, scroll.offset());
+            self.interaction
+                .scroll_offsets
+                .insert(area, scroll.offset());
         }
     }
 
@@ -1134,6 +1146,7 @@ impl CanvasApp {
         self.pointer.cancel();
         if focus == layer.trigger
             || self
+                .interaction
                 .focused_node
                 .is_none_or(|id| !overlay::contains(self.core.tree(), layer.panel, id))
         {
@@ -1151,9 +1164,11 @@ impl CanvasApp {
         };
         let tree = self.core.tree();
         let focus_in_panel = self
+            .interaction
             .focused_node
             .is_some_and(|id| overlay::contains(tree, top.panel, id));
         let routed = self
+            .interaction
             .focused_node
             .filter(|&id| (id == top.trigger || focus_in_panel) && overlay::routed(tree, id));
         let routed = !event.alt_key()
@@ -1207,7 +1222,7 @@ mod tests {
                 width: 120.0,
                 height: 100.0,
             },
-            backdrop_alpha: 0.4,
+            scrim: mikui_style::element::Scrim::MODAL,
             radius: 0.0,
             swipe: Some(overlay::Edge::Bottom),
             focus: None,

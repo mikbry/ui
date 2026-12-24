@@ -43,6 +43,7 @@ impl WgpuApp {
     /// Retire the held-key bookkeeping of every owner for a release that
     /// never reached [`Self::appkit_key`] (an editor took it).
     pub(super) fn release_held_key(&mut self, key: PhysicalKey) {
+        self.bind_interaction();
         use crate::platform::{ElementState, Key, NamedKey};
         self.appkit_key_owner.remove(&key);
         let _ = self.route_overlay_key(key, false, false, false);
@@ -126,7 +127,7 @@ impl WgpuApp {
         let owner = self
             .text_field_ime_target()
             .map(|(node, _)| node)
-            .or(self.focused_node);
+            .or(self.interaction.focused_node);
         if repeat {
             // A repeat needs the press that started it, on the same control
             // (or on no control, for page-level keys such as scrolling).
@@ -175,7 +176,7 @@ impl WgpuApp {
             _ if self.apply_chart_key(key) => {}
             _ => {
                 if self.apply_slider_key(key) {
-                    return self.focused_node;
+                    return self.interaction.focused_node;
                 }
                 if !self.navigate_toggle_group(key)
                     && self
@@ -253,10 +254,13 @@ impl Editor {
             app.preedit = None;
             let mut core = app.core().expect("checked editor").borrow_mut();
             let tree = core.tree_mut();
-            tree.set_text_field_value(self.node, edit.text(), edit.caret(), edit.anchor());
+            tree.edit_text_field(self.node, edit.text(), edit.caret(), edit.anchor());
             self.revision = tree.subtree_revision(self.node).expect("live editor");
             drop(core);
             app.restart_caret_blink();
+            // After the revision: a handler that changes the field retires
+            // this editor.
+            app.fire_action_reports();
         }
         true
     }
@@ -574,6 +578,46 @@ mod tests {
         assert!(!app.comboboxes.overlay.is_empty());
         app.appkit_key(KeyCode::Enter.into(), true, false, false);
         assert_eq!(*hits.borrow(), [3]);
+    }
+
+    #[test]
+    fn a_native_edit_reports_committed_text_and_a_handler_write_retires_the_editor() {
+        let holder: Rc<RefCell<std::rc::Weak<RefCell<Mikui>>>> = Default::default();
+        let seen: Rc<RefCell<Vec<String>>> = Default::default();
+        let (app_handle, log) = (holder.clone(), seen.clone());
+        let core = Mikui::new().child(TextField::new("").on_change(move |text| {
+            if text == "桃!" {
+                let core = app_handle.borrow().upgrade().unwrap();
+                let mut core = core.borrow_mut();
+                let tree = core.tree_mut();
+                let field = tree.get(tree.root()).unwrap().children[0];
+                tree.set_text_field_value(field, "rewritten", 0, None);
+            }
+            log.borrow_mut().push(text);
+        }));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        *holder.borrow_mut() = Rc::downgrade(app.core().unwrap());
+        app.set_surface_size(480, 320, 1.);
+        app.rebuild_scene_from_tree();
+        app.appkit_key(KeyCode::Tab.into(), true, false, false);
+        app.rebuild_scene_from_tree();
+        let (node, revision) = app.text_field_ime_target().unwrap();
+        let mut editor = Editor {
+            tree: app.core().unwrap().borrow().tree().identity(),
+            node,
+            revision,
+            held: HashSet::new(),
+        };
+
+        let mut preview = document("桃");
+        preview.marked = Some(0..preview.text.len());
+        assert!(editor.apply(&mut app, &preview));
+        assert!(seen.borrow().is_empty());
+        assert!(editor.apply(&mut app, &document("桃")));
+        assert!(editor.apply(&mut app, &document("桃!")));
+        assert_eq!(*seen.borrow(), ["桃", "桃!"]);
+        assert!(!editor.apply(&mut app, &document("late")));
+        assert_eq!(value(&app, node), "rewritten");
     }
 
     #[test]

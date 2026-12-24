@@ -24,6 +24,8 @@
 //! `mikui-text` never names a WGPU type (it emits outlines, not primitives); the
 //! conversion lives here, in the renderer crate, under the `slug` feature.
 
+use std::sync::{Mutex, PoisonError};
+
 use mikui_text::{
     hint_outline, Affine2Fixed, FontId, HintingMode, LayoutRun, LayoutSpec, OutlineKey,
     TextRenderClass, TextSystem, VariationSettings,
@@ -151,6 +153,44 @@ pub fn place_slug_run(
     box_origin_px: [f32; 2],
     color: Color,
 ) -> SlugRunResult {
+    place_slug_run_in(
+        text_system,
+        cache,
+        run,
+        device_pixel_ratio,
+        node_scale,
+        box_origin_px,
+        color,
+    )
+}
+
+/// Access to a blob cache for one operation at a time, so that a shared cache
+/// is never locked while the caller's [`TextSystem`] runs.
+pub(crate) trait GlyphBlobs {
+    fn with<R>(&mut self, operation: impl FnOnce(&mut SlugBlobCache) -> R) -> R;
+}
+
+impl GlyphBlobs for SlugBlobCache {
+    fn with<R>(&mut self, operation: impl FnOnce(&mut SlugBlobCache) -> R) -> R {
+        operation(self)
+    }
+}
+
+impl GlyphBlobs for &Mutex<SlugBlobCache> {
+    fn with<R>(&mut self, operation: impl FnOnce(&mut SlugBlobCache) -> R) -> R {
+        operation(&mut self.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+fn place_slug_run_in(
+    text_system: &dyn TextSystem,
+    cache: &mut impl GlyphBlobs,
+    run: &LayoutRun,
+    device_pixel_ratio: f32,
+    node_scale: f32,
+    box_origin_px: [f32; 2],
+    color: Color,
+) -> SlugRunResult {
     if run.render_class != TextRenderClass::Slug {
         return SlugRunResult::default();
     }
@@ -172,7 +212,8 @@ pub fn place_slug_run(
         let baseline_y = box_origin_px[1] + run.line_y_baseline_px - glyph.y_offset_px;
 
         let extracted = match sfnt_face {
-            Some(face) => extract_slug_glyph(cache, blob_key, face)
+            Some(face) => cache
+                .with(|cache| extract_slug_glyph(cache, blob_key, face))
                 .ok()
                 .map(|blob| (blob, face.units_per_em() as f32)),
             None => {
@@ -210,7 +251,7 @@ pub fn place_slug_run(
                         None => glyph_outline_to_path(&outline),
                     };
                     cache
-                        .encode_with_units_per_em(blob_key, &path, units_per_em)
+                        .with(|cache| cache.encode_with_units_per_em(blob_key, &path, units_per_em))
                         .ok()
                         .map(|blob| (blob, units_per_em))
                 })
@@ -331,6 +372,30 @@ pub fn expand_slug_text(
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
 ) -> Vec<Primitive> {
+    expand_slug_text_in(
+        primitives,
+        slug_font_id,
+        slug_font_id_bold,
+        slug_font_id_medium,
+        hinting,
+        device_pixel_ratio,
+        text_system,
+        cache,
+    )
+}
+
+/// [`expand_slug_text`] over any [`GlyphBlobs`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn expand_slug_text_in(
+    primitives: &[Primitive],
+    slug_font_id: Option<FontId>,
+    slug_font_id_bold: Option<FontId>,
+    slug_font_id_medium: Option<FontId>,
+    hinting: HintingMode,
+    device_pixel_ratio: f32,
+    text_system: &dyn TextSystem,
+    cache: &mut impl GlyphBlobs,
+) -> Vec<Primitive> {
     let mut out = Vec::with_capacity(primitives.len());
     let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
     for primitive in primitives {
@@ -357,7 +422,7 @@ pub fn expand_slug_text(
             {
                 let mut run = (**run).clone();
                 run.hinting = hinting;
-                let result = place_slug_run(
+                let result = place_slug_run_in(
                     text_system,
                     cache,
                     &run,
@@ -439,7 +504,7 @@ fn expand_text_primitive(
     device_pixel_ratio: f32,
     node_scale: f32,
     text_system: &dyn TextSystem,
-    cache: &mut SlugBlobCache,
+    cache: &mut impl GlyphBlobs,
 ) -> Vec<Primitive> {
     if text.content.is_empty() {
         return vec![Primitive::Text(text.clone())];
@@ -473,7 +538,7 @@ fn expand_text_primitive(
     };
 
     let line_height = text.style.line_height_px.max(1.0);
-    let max_lines = ((text.rect.size.height / line_height).floor() as usize).max(1);
+    let max_lines = crate::tessellation::line_budget(text.rect.size.height, line_height);
 
     let spec = LayoutSpec {
         font_id,
@@ -541,7 +606,7 @@ fn expand_text_primitive(
         // placement within the same line whenever that triggers.
         let origin_y = text.rect.origin.y + (run.line_y_baseline_px - bmp_height);
         if run.render_class == TextRenderClass::Slug {
-            let result = place_slug_run(
+            let result = place_slug_run_in(
                 text_system,
                 cache,
                 run,

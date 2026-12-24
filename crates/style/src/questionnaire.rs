@@ -1,5 +1,5 @@
 //! Questionnaire parts, spacing and transition in logical pixels.
-use crate::element::{Foreground, Paint, PaintMotion, PanelRecipe, Paragraph, Surface};
+use crate::element::{Foreground, Paint, PaintMotion, PanelRecipe, Paragraph, Scrim, Surface};
 use std::time::Duration;
 
 pub const MAX_WIDTH: u32 = 448;
@@ -122,7 +122,7 @@ pub fn dialog() -> PanelRecipe {
         center_width: 384.,
         center_margin: 16.,
         radius: 14.,
-        backdrop_alpha: 0.5,
+        scrim: Scrim::MODAL,
         ..crate::drawer::drawer().geometry
     }
 }

@@ -1,5 +1,6 @@
 //! Content recipes for a conversation thread.
 use crate::element::{Outline, Paint, Paragraph, Surface};
+use crate::recipe::{Color, Token};
 
 #[derive(Clone, Copy)]
 pub enum Tone {
@@ -92,6 +93,19 @@ pub fn bubble(tone: Tone) -> BubbleRecipe {
     }
 }
 
+/// An attachment card with a trigger, under the pointer.
+pub const CARD_HOVER_FILL: Paint = Paint::Themed {
+    light: Color::Tint(Token::Muted, 0.5),
+    dark: Color::Tint(Token::Muted, 0.5),
+};
+
+/// A tinted bubble that is a button, under the pointer.
+pub const TINTED_HOVER_FILL: Paint = Paint::PrimaryTone {
+    light: 0.88,
+    dark: 0.35,
+    chroma_scale: 0.5,
+};
+
 pub struct AttachmentRecipe {
     pub preview_padding: u32,
     pub preview: &'static str,
@@ -119,7 +133,7 @@ pub fn attachment() -> AttachmentRecipe {
         media: "flex items-center justify-center shrink-0 w-10 h-10",
         column: "flex flex-col min-w-0 wrap-anywhere",
         actions: "flex items-center shrink-0",
-        title: "text-sm font-medium",
+        title: "text-sm leading-tight font-medium",
         description: "text-xs text-muted-foreground",
         surface: Surface {
             fill: Paint::Background,
@@ -135,5 +149,22 @@ pub fn attachment() -> AttachmentRecipe {
         gap: 8,
         icon_size: 16,
         max_percent: 100,
+    }
+}
+
+#[cfg(test)]
+mod hover_tests {
+    use super::*;
+
+    #[test]
+    fn a_card_hover_is_half_the_muted_token_in_both_themes() {
+        let half = Color::Tint(Token::Muted, 0.5);
+        assert_eq!(
+            CARD_HOVER_FILL,
+            Paint::Themed {
+                light: half,
+                dark: half
+            }
+        );
     }
 }

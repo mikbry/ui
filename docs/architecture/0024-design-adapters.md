@@ -225,6 +225,15 @@ material or a menu.
 A request has exactly one outcome. An effect that the platform lacks is
 unavailable even when its fallback was applied, so a fallback never hides it.
 
+When the resolver replaces a request before sending it, the platform's answer
+is about the replacement, but the report is still about the original request.
+If a constraint or a policy made the replacement, and it was applied or needs
+nothing from the platform, that is one outcome: changed. If the resolver used
+the fallback because the window's capabilities lack the effect, the outcome is
+unavailable, although nothing was sent. If the platform lacks the replacement
+or fails to apply it, the one outcome is unavailable, and its reason also names
+the rule that made the change.
+
 The resolver checks the window's capabilities, then sends the neutral request,
 and the platform answers with what it applied. A visual effect carries an
 opaque or otherwise approved fallback, unless the application marks it
@@ -246,8 +255,9 @@ Glass (`NSGlassEffectView`, macOS 26 and later, not implemented in
 | a strict adapter being installed contradicts required accessibility or a user's accessibility preference | a later stack is refused; at start-up (proposed) the rule is suspended and reported instead, so that a user's setting never stops the application from starting |
 | the same contradiction without strict | the adapter's bound yields for that field and is reported |
 | a live change of a setting or capability makes an installed rule incompatible | the new requirement applies immediately, the rule is suspended, a safe accessible presentation is used and the degraded state is reported; the old frame is not kept |
-| the platform fails to apply an accepted request while a stack is being replaced | the fallback is used and reported; if the effect is required, the replacement is refused and the platform restores the effects of the previous stack before the resolver keeps it |
-| an effect already applied fails later | as for a live change |
+| an optional effect fails to apply while a stack is being replaced | the replacement goes on, with the fallback, and the effect is reported unavailable |
+| a required effect fails to apply while a stack is being replaced | it has no fallback: the replacement is refused, and the platform restores the effects of the previous stack before the resolver keeps it |
+| an effect of an installed stack fails, either later or on its first use, for example when a part mounts | as for a live change |
 | (proposed) adapters conflict only once a part mounts or changes state | for that part and field the conflicting adapter rules are all set aside, the remaining values and constraints decide, and the conflict is reported |
 
 ### Capabilities and preferences per window
@@ -273,10 +283,9 @@ changes: the stack, scope, author intent, state, theme, preferences or
 capabilities. A frame with no change makes no adapter call. Results are kept on
 mounted parts, and keeping them must not change the result.
 
-These are additions to the platform trait of
-[ADR 0022](0022-application-core.md), and today's global reduced-motion flag
-becomes the window's preference. The amendments to ADRs 0016, 0017, 0018 and
-0022 are [issue #1284](https://github.com/mikbry/ui/issues/1284).
+The platform methods for these are in the [amendment to ADR
+0022](0022-application-core.md#amendment-of-2026-12-22), and today's global
+reduced-motion flag becomes the window's preference.
 
 ### Accessibility
 

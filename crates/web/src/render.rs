@@ -602,6 +602,7 @@ fn render_node(
                 table_element_style(&el)?
                     .set_property("--mikui-hover-fill", &element_presentation::paint(hover.0))?;
             }
+            element_presentation::hover_ring(tree, id, &el)?;
             if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
                 element_presentation::surface(&el, surface)?;
             }
@@ -611,6 +612,7 @@ fn render_node(
                     .set_property("--mikui-hover-color", &element_presentation::paint(hover.0))?;
             }
             element_presentation::foreground(tree, id, &el)?;
+            element_presentation::hover_underline(tree, id, &el)?;
             if let Some(radius) = tree.presentation::<mikui_style::element::CornerRadius>(id) {
                 table_element_style(&el)?
                     .set_property("border-radius", &format!("{}px", radius.0))?;
@@ -826,10 +828,9 @@ fn render_node(
                 el.set_attribute("class", class)?;
             }
             if let Some(line) = tree.presentation::<mikui_style::element::Underline>(id) {
-                let css = table_element_style(&el)?;
-                css.set_property("text-decoration-line", "underline")?;
-                css.set_property("text-underline-offset", &format!("{}px", line.0))?;
+                element_presentation::underline(&el, *line)?;
             }
+            element_presentation::hover_underline(tree, id, &el)?;
             if tree
                 .presentation::<mikui_style::element::Shimmer>(id)
                 .is_some()
@@ -1070,6 +1071,7 @@ fn render_node(
         }
         NodeKind::Button(b) => {
             let button = render_button(tree, node, b, document, owner)?;
+            element_presentation::button_tone(tree, id, &button)?;
             if let Some(avatar) = node
                 .children
                 .first()
@@ -1255,7 +1257,10 @@ fn render_node(
         // cased for the same `id`/`owner` reason `"alert_dialog_trigger"`
         // above is.
         NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => {
-            render_disclosure_trigger(node, id, props, document, owner)?
+            let button = render_disclosure_trigger(node, id, props, document, owner)?;
+            element_presentation::hover_underline(tree, id, &button)?;
+            element_presentation::button_tone(tree, id, &button)?;
+            button
         }
         NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
             render_radio_group(node, id, props, document, owner)?
@@ -1274,7 +1279,9 @@ fn render_node(
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::combobox::TYPE_NAME =>
         {
-            combobox::render(document, id, props, node.class.raw(), owner)?
+            let root = combobox::render(document, id, props, node.class.raw(), owner)?;
+            element_presentation::action_hover(tree, id, &root)?;
+            root
         }
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::popover::TYPE_NAME =>
@@ -7191,6 +7198,8 @@ pub(crate) fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize 
 
 enum TextFieldChange {
     Value(String, usize, Option<usize>),
+    BeginComposition,
+    EndComposition,
     Focus,
     Blur,
 }
@@ -7198,8 +7207,14 @@ enum TextFieldChange {
 impl TextFieldChange {
     fn apply(self, tree: &mut AppTree, id: NodeId) -> bool {
         match self {
-            Self::Value(value, caret, anchor) => {
-                tree.set_text_field_value(id, &value, caret, anchor)
+            Self::Value(value, caret, anchor) => tree.edit_text_field(id, &value, caret, anchor),
+            Self::BeginComposition => {
+                tree.begin_text_composition(id);
+                false
+            }
+            Self::EndComposition => {
+                tree.end_text_composition(id);
+                false
             }
             Self::Focus => tree.focus_text_field(id),
             Self::Blur => tree.focused_text_field() == Some(id) && tree.blur_text_field(),
@@ -7261,9 +7276,21 @@ impl Drop for TextFieldEventGuard {
     }
 }
 
-fn update_text_field(owner: &Rc<RefCell<AppTree>>, id: NodeId, change: TextFieldChange) -> bool {
+/// Apply one native event's changes together, then fire what they queued, so a
+/// handler sees the settled tree.
+fn update_text_field(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    changes: impl IntoIterator<Item = TextFieldChange>,
+) -> bool {
     if let Ok(mut tree) = owner.try_borrow_mut() {
-        return change.apply(&mut tree, id);
+        let mut changed = false;
+        for change in changes {
+            changed |= change.apply(&mut tree, id);
+        }
+        drop(tree);
+        fire_action_reports(owner);
+        return changed;
     }
     PENDING_TEXT_FIELD_EVENTS.with_borrow(|queues| {
         if let Some(pending) = queues
@@ -7271,10 +7298,50 @@ fn update_text_field(owner: &Rc<RefCell<AppTree>>, id: NodeId, change: TextField
             .rev()
             .find(|pending| Rc::ptr_eq(&pending.owner, owner))
         {
-            pending.events.borrow_mut().push((id, change));
+            let changes = changes.into_iter().map(|change| (id, change));
+            pending.events.borrow_mut().extend(changes);
         }
     });
     false
+}
+
+/// Fire the change handlers that user edits queued, holding no borrow of the
+/// tree while one runs. A handler can cause further edits of the same field;
+/// the loop already running picks them up, after that handler returns.
+pub(crate) fn fire_action_reports(owner: &Rc<RefCell<AppTree>>) {
+    thread_local! {
+        static FIRING: RefCell<Vec<*const RefCell<AppTree>>> = const { RefCell::new(Vec::new()) };
+    }
+    let key = Rc::as_ptr(owner);
+    if FIRING.with_borrow(|firing| firing.contains(&key)) {
+        return;
+    }
+    FIRING.with_borrow_mut(|firing| firing.push(key));
+    loop {
+        let next = owner
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut tree| tree.take_action_report());
+        let Some((id, value)) = next else {
+            break;
+        };
+        let action = owner
+            .try_borrow()
+            .ok()
+            .and_then(|tree| tree.actions().get(id).cloned());
+        let mut ctx = mikui_runtime::RuntimeCtx::with_value(value);
+        if let Some(action) = action {
+            if let Ok(mut handler) = action.try_borrow_mut() {
+                handler(&mut ctx);
+            }
+        }
+        if ctx.is_dirty() {
+            if let Ok(mut tree) = owner.try_borrow_mut() {
+                tree.mark_dirty();
+            }
+        }
+    }
+    FIRING.with_borrow_mut(|firing| firing.retain(|&other| other != key));
 }
 
 /// HTMLInputElement operations from the input's realm. Listeners capture
@@ -7549,28 +7616,25 @@ impl InputSelection {
     }
 }
 
-/// Sync the native value and directional selection into the owning tree.
+/// Read the native value and directional selection, as a change of the tree.
 /// Browsers may accept a UTF-16 offset inside a surrogate pair. Move those
 /// endpoints to the same character boundary used for the tree's byte offsets.
-fn sync_text_field_event(
+fn read_text_field_event(
     owner: &Rc<RefCell<AppTree>>,
-    id: NodeId,
     event: &web_sys::Event,
     composing: bool,
     native: &NativeTextField,
-) {
-    let Some(target) = event.current_target() else {
-        return;
-    };
+) -> Option<TextFieldChange> {
+    let target = event.current_target()?;
     // These listeners run on the input they were installed on, including
     // inputs from another realm where an instanceof check would fail.
     let input: &HtmlInputElement = target.unchecked_ref();
     if !native.is_enabled(input) {
-        return;
+        return None;
     }
     let (Ok(value), Ok(selection)) = (native.read_value(input), native.read_selection(input))
     else {
-        return;
+        return None;
     };
     // A retained transaction owns the native state until it commits or rolls
     // back. Its synchronous events can queue model changes without DOM writes.
@@ -7581,7 +7645,7 @@ fn sync_text_field_event(
         }
     }
     let (caret, anchor) = selection.byte_offsets(&value);
-    update_text_field(owner, id, TextFieldChange::Value(value, caret, anchor));
+    Some(TextFieldChange::Value(value, caret, anchor))
 }
 
 /// Focus the `TextField` node at `(index, generation)` as `owner`'s one
@@ -7589,7 +7653,7 @@ fn sync_text_field_event(
 /// a `TextField`'s `onfocus` closure installed in [`render_text_field`].
 fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
     let id = NodeId::from_raw(index, generation);
-    update_text_field(owner, id, TextFieldChange::Focus)
+    update_text_field(owner, id, [TextFieldChange::Focus])
 }
 
 /// Clear focus when the departing input still owns the runtime focus slot.
@@ -7597,7 +7661,7 @@ fn blur_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) ->
     update_text_field(
         owner,
         NodeId::from_raw(index, generation),
-        TextFieldChange::Blur,
+        [TextFieldChange::Blur],
     )
 }
 
@@ -7737,8 +7801,13 @@ fn render_text_field(
             let id = node.id;
             let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
                 composing.set(active);
-                if !active {
-                    sync_text_field_event(&owner, id, &event, false, &native);
+                if active {
+                    update_text_field(&owner, id, [TextFieldChange::BeginComposition]);
+                } else {
+                    // The final text first, so the one report carries it.
+                    let value = read_text_field_event(&owner, &event, false, &native);
+                    let changes = value.into_iter().chain([TextFieldChange::EndComposition]);
+                    update_text_field(&owner, id, changes);
                 }
             }) as Box<dyn FnMut(_)>);
             input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
@@ -7763,14 +7832,17 @@ fn render_text_field(
         let composing_on_blur = Rc::clone(&composing);
         let id = node.id;
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            sync_text_field_event(
+            let value = read_text_field_event(
                 &owner_for_blur,
-                id,
                 &event,
                 composing_on_blur.get(),
                 &native_on_blur,
             );
-            blur_text_field(&owner_for_blur, node_idx, node_gen);
+            // Browsers may send no `compositionend` to a field losing focus.
+            let changes = value
+                .into_iter()
+                .chain([TextFieldChange::EndComposition, TextFieldChange::Blur]);
+            update_text_field(&owner_for_blur, id, changes);
         }) as Box<dyn FnMut(_)>);
         input.add_event_listener_with_callback("blur", onblur.as_ref().unchecked_ref())?;
         windowed::keep_event_listener(&input, "blur", onblur);
@@ -7793,7 +7865,11 @@ fn render_text_field(
             let native = Rc::clone(&native);
             let composing = Rc::clone(&composing);
             let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
-                sync_text_field_event(&owner, id, &event, composing.get(), &native);
+                if let Some(change) =
+                    read_text_field_event(&owner, &event, composing.get(), &native)
+                {
+                    update_text_field(&owner, id, [change]);
+                }
             }) as Box<dyn FnMut(_)>);
             input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
             windowed::keep_event_listener(&input, name, listener);

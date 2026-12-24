@@ -69,6 +69,7 @@ impl CanvasApp {
     /// exposes the virtual editor's current name and role immediately.
     pub(super) fn project_editor_semantics(&mut self) {
         let named = self
+            .interaction
             .focused_node
             .and_then(|id| self.named_virtual_editor(id));
         if let Some((name, multiline)) = named {

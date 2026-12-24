@@ -4,6 +4,18 @@
 
 Accepted (2026-11-20).
 
+Amended by [ADR 0023](0023-component-ownership.md) (proposed, 2026-12-22) for
+future promotions; the completed cases below stay as they happened. A component
+is promoted to an element only when it needs something that no element offers.
+Once `mikui-basic` and `mikui-kit` exist, its builder goes to Basic, not to
+`mkui-core`, and is registered by the facade in the [application's
+registry](0022-application-core.md#registration-belongs-to-the-application),
+not in `LoweringRegistry::with_defaults` (step 4), and its look to one Kit
+recipe, not to each renderer's theme or recipe (steps 3 and 6). A new component
+names its state owner in Core, its parts, its Basic lowering, its Kit recipe,
+its references ([ADR 0021](0021-catalogue-registry.md)) and its tests on the
+three renderers.
+
 ## Context
 
 ADR 0013 defined the bar: a component is "done" only when it exists in
@@ -169,8 +181,10 @@ elsewhere; `mkui-web` sets it from the native `<input>`'s `onfocus`/
 `onblur`. `mkui-wgpu`'s walker paints the caret only while the node is
 the focused one.
 
-`on_change`/a payload-carrying callback is deliberately absent:
-`ActionRegistry` actions are `FnMut(&mut RuntimeCtx)` with no argument
+Since #1332 an action can carry a value and `TextField` has `on_change`.
+At the time of this promotion, `on_change`/a payload-carrying callback was
+deliberately absent:
+`ActionRegistry` actions were `FnMut(&mut RuntimeCtx)` with no argument
 slot for a new value, and the tree itself is the contract — any code
 holding the `NodeId` reads the live value back directly. Clipboard
 contents and IME composition state stay out of `TextFieldProps` entirely,

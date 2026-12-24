@@ -237,7 +237,7 @@ impl Projection {
         let mut handler = None;
         if let MenubarFocus::Item(selection) = part.target {
             let popup = app.menubars.popup.as_ref()?;
-            if app.focused_node != Some(source)
+            if app.interaction.focused_node != Some(source)
                 || popup.node != source
                 || popup.menu != selection.menu
                 || !(popup.first..popup.first + popup.count).contains(&selection.item)

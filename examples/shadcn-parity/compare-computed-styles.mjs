@@ -28,8 +28,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
-import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, RUN_MODES, unverifiedOutcome, componentsWithoutMeasurements, withRetry, buildCandidate, buildScenarios, comboKey, commandLine, deriveUnverified, incompleteResult, incompleteVerification, isStampedCandidate, supersede, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { captureShot } from './shot-capture.mjs';
+import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS, SHADCN_PIN } from './parity-targets.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, RUN_MODES, unverifiedOutcome, componentsWithoutMeasurements, withRetry, buildCandidate, buildScenarios, comboKey, commandLine, deriveUnverified, incompleteResult, incompleteVerification, isStampedCandidate, supersede, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings, isCaptureImageOf, COMPONENT_ALIASES } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES, KNOWN_GAP_VALUE_SCOPES } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, safeToolingIdentity, sha256, referenceFontIdentity, REFERENCE_FONTS } from './provenance.mjs';
 
@@ -44,7 +45,6 @@ const OPTIONAL_HERE = new Set(
 // against — see README.md's "Pinned reference" section. Shared by every
 // `mikui_conformance::Oracle` this directory's tooling builds (the
 // `--export` JSON below, and `crates/graphics`'s own conformance consumer).
-const SHADCN_PIN = 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4';
 
 // `--export <path>`: in addition to this script's normal printed report
 // (unchanged either way), write a `mikui_conformance::Report`-shaped JSON
@@ -74,9 +74,11 @@ const lifeOutIdx = process.argv.indexOf('--out-dir');
 const lifeOut = lifeOutIdx !== -1 && process.argv[lifeOutIdx + 1] && !process.argv[lifeOutIdx + 1].startsWith('--') ? process.argv[lifeOutIdx + 1] : null;
 const lifeCompIdx = process.argv.indexOf('--component');
 const lifeComp = lifeCompIdx !== -1 ? process.argv[lifeCompIdx + 1] : null;
-const lifeManifest = lifeOut && lifeComp && Object.hasOwn(SHOT_TARGETS, lifeComp) && !lifeVerify ? join(lifeOut, `${lifeComp}-captures.json`) : null;
+// Aliases (`scroll-area`, `toggle-group`, ...) name the same publication as the runner's own name.
+const lifeShot = COMPONENT_ALIASES[lifeComp] ?? lifeComp;
+const lifeManifest = lifeOut && lifeShot && Object.hasOwn(SHOT_TARGETS, lifeShot) && !lifeVerify ? join(lifeOut, `${lifeShot}-captures.json`) : null;
 let manifestFinalized = false;
-const manifestMarker = (extra = {}) => ({ schema: 'mikui-parity-captures/1', invocationId, component: lifeComp, command: rawCommand, run: { outcome: 'incomplete', ...extra }, pairs: [] });
+const manifestMarker = (extra = {}) => ({ schema: 'mikui-parity-captures/1', invocationId, component: lifeShot, command: rawCommand, run: { outcome: 'incomplete', ...extra }, pairs: [] });
 const marker = (extra = {}) => (lifeVerify ? incompleteVerification : incompleteResult)({ command: rawCommand, invocationId, ...extra });
 // 1. The exit hook comes before ANY filesystem work, so every later failure (including a staging error)
 //    leaves an explicit failure with this invocation id instead of an older passing report.
@@ -139,7 +141,7 @@ if (verifyArg !== -1) {
   const listed = new Set(safePairs(manifest).flatMap((p) => [p.shadcn, p.mikui]));
   let unlisted = [];
   try {
-    unlisted = readdirSync(dirOf).filter((n) => manifest?.component && n.startsWith(`${manifest.component}-`) && n.endsWith('.png') && !listed.has(n));
+    unlisted = readdirSync(dirOf).filter((n) => manifest?.component && isCaptureImageOf(manifest.component, n) && !listed.has(n));
   } catch { /* unreadable directory: no extra files to report */ }
   const result = buildVerificationResult({
     manifest, manifestSha256, digestOf, current, unlisted,
@@ -438,7 +440,7 @@ try {
       // No stale evidence: remove what an earlier run of this component left
       // here before writing, so a reused directory cannot mix old and new PNGs.
       for (const name of readdirSync(outDir)) {
-        if (name === `${componentFilter}-captures.json` || (name.startsWith(`${componentFilter}-`) && name.endsWith('.png'))) {
+        if (name === `${componentFilter}-captures.json` || isCaptureImageOf(componentFilter, name)) {
           supersede(join(outDir, name), join(outDir, 'superseded'));
         }
       }
@@ -455,30 +457,14 @@ try {
           for (const side of pages) {
             const file = join(outDir, captureFileName(componentFilter, side, job));
             const url = `http://127.0.0.1:${cdp.port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${referenceFont === 'geist' ? '&refFont=geist' : ''}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}${job.direction && job.direction !== 'ltr' ? `&dir=${job.direction}` : ''}`;
-            const one = async () => cdp.withPage(url, async (page) => {
-              await page.send('Emulation.setDeviceMetricsOverride', { width: job.width, height: job.height, deviceScaleFactor: 1, mobile: false });
-              await cdp.evaluate(page, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
-              await new Promise((r) => setTimeout(r, 150));
-              const report = await cdp.evaluate(page, 'typeof window.__shotReport === "function" ? window.__shotReport() : null');
-              if (!report) throw new Error(`${side}: the page published no shot report (self-check failed or ?shot= not applied)`);
-              const problems = checkShotReport(report, { ...job, viewport: { width: job.width, height: job.height } }, { expectFamily: side === 'shadcn' && referenceFont === 'geist' ? 'Geist' : null });
-              if (problems.length) throw new Error(`${side} ${captureFileName(componentFilter, side, job)}: ${problems.join('; ')}`);
-              const shot = await page.send('Page.captureScreenshot', { format: 'png' });
-              return { report, png: Buffer.from(shot.data, 'base64') };
+            const result = await captureShot(cdp, {
+              url,
+              width: job.width,
+              height: job.height,
+              side,
+              label: captureFileName(componentFilter, side, job),
+              check: (report) => checkShotReport(report, { ...job, viewport: { width: job.width, height: job.height } }, { expectFamily: side === 'shadcn' && referenceFont === 'geist' ? 'Geist' : null }),
             });
-            let result;
-            try {
-              result = await withRetry(
-                async () => {
-                  try { return { ok: true, ...(await one()) }; } catch (error) { return { ok: false, error }; }
-                },
-                (r) => !r.ok && /Chrome|CDP|timed out/i.test(String(r.error?.message)),
-                { onRetry: (r) => console.log(`retrying ${side} capture: ${String(r.error?.message).split('\n')[0]}`) },
-              );
-            } catch (error) {
-              throw error;
-            }
-            if (!result.ok) throw result.error;
             await writeFile(file, result.png);
             digests[captureFileName(componentFilter, side, job)] = sha256(result.png);
             observed[`${side}:${captureFileName(componentFilter, side, job)}`] = result.report;

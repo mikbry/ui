@@ -377,6 +377,18 @@ pub(crate) fn tessellate_primitives_with_scale(
             // it already does for `SlugGlyph`/`VectorPath` below — see that
             // module's doc comment.
             Primitive::Backdrop(_) => {}
+            // Only reaches the tessellator where the target cannot be
+            // sampled: the fallback is one flat quad.
+            Primitive::Scrim(scrim) => tessellate_quad(
+                &mut emitted,
+                Quad {
+                    rect: scrim.rect,
+                    fill: scrim.fallback,
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                },
+                feather_px,
+            ),
             // Slug glyphs are not tessellated to triangles — they draw on the
             // Slug coverage lane (#66). The ordered render path routes them
             // there directly, so the triangle tessellator skips them.
@@ -945,7 +957,7 @@ fn tessellate_text(
     device_pixel_ratio: f32,
 ) {
     let line_height = text.style.line_height_px.max(1.0);
-    let max_lines = ((text.rect.size.height / line_height).floor() as usize).max(1);
+    let max_lines = line_budget(text.rect.size.height, line_height);
     // The bitmap face is the only face this renderer drives in Sprint 7, so a
     // font handle is always the reserved bitmap identity. `FontId` is opaque
     // (no public raw constructor); callers re-resolve through the text system
@@ -1108,6 +1120,12 @@ fn tessellate_icon(
         },
     };
     tessellate_text(triangles, &text, text_system, device_pixel_ratio);
+}
+
+/// How many whole lines fit in a box, at least one. The slack absorbs float
+/// error in the box height and is far too small to admit an extra line.
+pub(crate) fn line_budget(height: f32, line_height: f32) -> usize {
+    (((height + 1.0 / 128.0) / line_height).floor() as usize).max(1)
 }
 
 pub(crate) fn map_align(align: TextAlign) -> MikuiTextAlign {

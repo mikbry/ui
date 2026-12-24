@@ -1,9 +1,25 @@
 //! Shared comparison geometry. The same row descriptor drives all three panes.
-use mikui_core::components::{Component, View};
+use mikui_core::components::{Component, Separator, View};
 
 pub(super) struct Rows {
     remaining: std::vec::IntoIter<serde_json::Value>,
     column: View,
+    first: bool,
+    /// Mount only these examples: a component taller than a WebGPU texture is
+    /// compared in parts (#1303).
+    only: Option<Vec<String>>,
+}
+
+/// The space above an example. Every row but the first starts with a line,
+/// drawn here so that an open overlay covers it. The canvas gives a separator
+/// only a numeric width, so it is wider than any pane and clipped.
+pub(super) fn row_top(first: bool) -> View {
+    let top = View::new().class("overflow-hidden w-full shrink-0 h-6");
+    if first {
+        top
+    } else {
+        top.child(Separator::new().class("w-360"))
+    }
 }
 
 impl Rows {
@@ -13,6 +29,11 @@ impl Rows {
         Self {
             remaining: rows.into_iter(),
             column: View::new().class("flex flex-col w-full"),
+            first: true,
+            #[cfg(target_arch = "wasm32")]
+            only: super::viewer::rows(),
+            #[cfg(not(target_arch = "wasm32"))]
+            only: None,
         }
     }
 
@@ -21,6 +42,13 @@ impl Rows {
         assert_eq!(row["id"], id);
         let height = row["height"].as_u64().expect("row height");
         assert!(height >= 24 && height.is_multiple_of(4));
+        if self
+            .only
+            .as_ref()
+            .is_some_and(|only| !only.iter().any(|kept| kept == id))
+        {
+            return self;
+        }
         let frame = row["frame"].as_str();
         let body = View::new()
             .class("w-full flex flex-col items-center")
@@ -43,11 +71,12 @@ impl Rows {
         };
         let container = View::new()
             .class(format!(
-                "sample-row sample-id-{id} flex flex-col w-full shrink-0 px-2 h-{}",
+                "sample-row sample-id-{id} flex flex-col w-full shrink-0 h-{}",
                 height / 4
             ))
-            .child(View::new().class("shrink-0 h-6"))
-            .child(body);
+            .child(row_top(self.first))
+            .child(View::new().class("flex flex-col w-full px-2").child(body));
+        self.first = false;
         self.column = self.column.child(container);
         self
     }
@@ -57,6 +86,10 @@ impl Rows {
         self.column
     }
 }
+
+#[cfg(test)]
+#[path = "viewer_rows_tests.rs"]
+mod selection_tests;
 
 #[cfg(test)]
 mod tests {

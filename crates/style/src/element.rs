@@ -56,9 +56,64 @@ pub struct Foreground(pub Paint);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoverForeground(pub Paint);
 
-/// Underline offset in logical pixels relative to the text baseline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Underline(pub u32);
+/// The offset or the thickness of a text decoration.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DecorationLength {
+    /// CSS `auto`: each renderer follows the browser's choice.
+    Auto,
+    /// A fixed length in logical pixels.
+    Px(f32),
+}
+
+/// An underline, as CSS `text-underline-offset` and
+/// `text-decoration-thickness` describe it. On a Text element it is always
+/// shown; [`HoverUnderline`] shows it under the pointer only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Underline {
+    /// From the text baseline down to the top of the line.
+    pub offset: DecorationLength,
+    pub thickness: DecorationLength,
+}
+
+impl Underline {
+    pub const AUTO: Self = Self {
+        offset: DecorationLength::Auto,
+        thickness: DecorationLength::Auto,
+    };
+
+    /// A fixed offset with the automatic thickness.
+    pub const fn offset(px: f32) -> Self {
+        Self {
+            offset: DecorationLength::Px(px),
+            thickness: DecorationLength::Auto,
+        }
+    }
+
+    /// The offset and thickness in logical pixels, for a renderer that draws
+    /// the line itself.
+    ///
+    /// The text system exposes no underline metrics of a font, so `auto` is
+    /// what Chrome drew for the reference's font (Lato) at 10 to 48 px: a
+    /// thickness of a tenth of the font size rounded down, and a distance
+    /// below the baseline of a twentieth of it rounded up, each at least 1.
+    pub fn resolve(self, font_size: f32) -> (f32, f32) {
+        let offset = match self.offset {
+            DecorationLength::Auto => (font_size / 20.).ceil().max(1.),
+            DecorationLength::Px(px) => px,
+        };
+        let thickness = match self.thickness {
+            DecorationLength::Auto => (font_size / 10.).floor().max(1.),
+            DecorationLength::Px(px) => px,
+        };
+        (offset, thickness)
+    }
+}
+
+/// An underline on the element's text while the pointer is over the element.
+/// A disabled element shows none. Web applies it to any element; Graphics
+/// draws it under Text elements and disclosure triggers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverUnderline(pub Underline);
 
 /// An animated highlight across the glyphs of a text element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,9 +126,35 @@ impl Shimmer {
     pub const SPREAD_CH: f32 = 3.;
 }
 
-/// Alternate surface fill when the pointer is over the element.
+/// Alternate surface fill when the pointer is over the element or inside it,
+/// as CSS `:hover` matches. A disabled element shows none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoverFill(pub Paint);
+
+impl HoverFill {
+    /// A control that is never filled, at rest or under the pointer.
+    pub const NONE: Self = Self(Paint::Themed {
+        light: crate::recipe::Color::Transparent,
+        dark: crate::recipe::Color::Transparent,
+    });
+}
+
+/// A ring around the element while the pointer is over it: CSS
+/// `box-shadow: 0 0 0 width color`. It does not change the layout bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverRing(pub Outline);
+
+/// The appearance of an element's built-in action buttons, for a control that
+/// a renderer draws as one unit: the glyph colour at rest and under the
+/// pointer, the fill under the pointer, and the opacity at rest (1 under the
+/// pointer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActionHover {
+    pub foreground: Paint,
+    pub hover_foreground: Paint,
+    pub hover_fill: Paint,
+    pub rest_opacity: f32,
+}
 
 /// Alternate fill for the trigger of an expanded surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -156,6 +237,35 @@ pub struct PreformattedText {
     pub vertical_scroll: bool,
 }
 
+/// What a modal overlay does to the page behind it: CSS
+/// `background-color: rgb(0 0 0 / alpha)` with `backdrop-filter: blur(blur)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scrim {
+    /// Alpha of the black, as CSS states it (composited on sRGB values).
+    pub alpha: f32,
+    /// The CSS `blur()` length: the Gaussian's standard deviation, in
+    /// logical px.
+    pub blur: f32,
+}
+
+impl Scrim {
+    /// The page stays as it is.
+    pub const NONE: Self = Self {
+        alpha: 0.,
+        blur: 0.,
+    };
+    /// A modal dialog: `bg-black/10 backdrop-blur-xs`.
+    pub const MODAL: Self = Self {
+        alpha: 0.10,
+        blur: 4.,
+    };
+    /// A floating panel, such as a drawer: `bg-black/30 backdrop-blur-sm`.
+    pub const FLOATING_PANEL: Self = Self {
+        alpha: 0.30,
+        blur: 8.,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PanelRecipe {
     pub inset: f32,
@@ -167,7 +277,7 @@ pub struct PanelRecipe {
     pub height: f32,
     pub center_width: f32,
     pub center_margin: f32,
-    pub backdrop_alpha: f32,
+    pub scrim: Scrim,
     pub radius: f32,
     pub stack_offset: f32,
 }
@@ -286,4 +396,42 @@ pub struct SectionSpacing(pub u32);
 pub enum SectionInset {
     Inline,
     All,
+}
+
+/// The fill of a ghost button under the pointer:
+/// `hover:bg-muted dark:hover:bg-muted/50`.
+pub const GHOST_HOVER_FILL: Paint = Paint::Themed {
+    light: crate::recipe::Color::Token(crate::recipe::Token::Muted),
+    dark: crate::recipe::Color::Tint(crate::recipe::Token::Muted, 0.5),
+};
+
+#[cfg(test)]
+mod underline_tests {
+    use super::*;
+
+    /// The values Chrome computes for the reference's triggers, and what it
+    /// drew for `auto`.
+    #[test]
+    fn hover_underlines_carry_the_reference_values() {
+        assert_eq!(
+            crate::accordion::accordion(false).hover_underline,
+            HoverUnderline(Underline::AUTO)
+        );
+        assert_eq!(
+            crate::collapsible::PREVIEW_HOVER_UNDERLINE,
+            HoverUnderline(Underline::offset(4.))
+        );
+        assert_eq!(crate::button::LINK_UNDERLINE, Underline::offset(4.));
+        for (size, offset, thickness) in [
+            (10., 1., 1.),
+            (14., 1., 1.),
+            (20., 1., 2.),
+            (24., 2., 2.),
+            (30., 2., 3.),
+            (48., 3., 4.),
+        ] {
+            assert_eq!(Underline::AUTO.resolve(size), (offset, thickness), "{size}");
+        }
+        assert_eq!(Underline::offset(4.).resolve(14.), (4., 1.));
+    }
 }

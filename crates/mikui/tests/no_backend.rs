@@ -15,6 +15,7 @@
 use mikui::prelude::*;
 
 #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn new_without_backend_returns_initialization_error() {
     let result = Mikui::new();
@@ -28,6 +29,7 @@ fn new_without_backend_returns_initialization_error() {
 /// when no backend feature is enabled — it is an alternative entry point,
 /// not a separate code path with its own error contract.
 #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+#[allow(deprecated)] // covers an old entry point until it is removed
 #[test]
 fn app_without_backend_returns_initialization_error() {
     let result = mikui::app();

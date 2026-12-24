@@ -332,6 +332,16 @@ jobs:
           cargo clippy --locked -p mikui-graphics --no-default-features --all-targets -- -D warnings
           cargo test --locked -p mikui-graphics --no-default-features --lib
           cargo test --locked -p native-window --no-default-features
+      # The same entry with the AppKit host on, with and without Slug: the
+      # configuration the native showcase uses on macOS (#1286).
+      - name: Check Graphics with the AppKit host without winit (#1286)
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          for features in "appkit-host" "appkit-host slug"; do
+            cargo clippy --locked -p mikui-graphics --no-default-features --features "$features" --all-targets -- -D warnings
+            cargo test --locked -p mikui-graphics --no-default-features --features "$features" --lib
+          done
       # #302: the shaping adapter stays feature isolated; check its own
       # targets explicitly rather than enabling it in renderer defaults.
       - run: cargo clippy -p mikui-text --features opentype-shaping --all-targets --locked -- -D warnings
@@ -1090,6 +1100,8 @@ jobs:
         run: cargo test -p mikui-web --target wasm32-unknown-unknown --no-run --locked
       - name: Build mikui bridge (web backend, wasm32-unknown-unknown)
         run: cargo build -p mikui --no-default-features --features web --target wasm32-unknown-unknown --locked
+      - name: Compile mikui bridge tests (web backend, wasm32-unknown-unknown)
+        run: cargo test -p mikui --no-default-features --features web --target wasm32-unknown-unknown --no-run --locked
       - name: Build web-showcase (wasm32-unknown-unknown)
         run: cargo build -p web-showcase --target wasm32-unknown-unknown --locked
       # #277: the opt-in WebGPU `<canvas>` path. `mikui-graphics --no-default-
@@ -1225,7 +1237,7 @@ jobs:
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     # The full interaction sweep also drives the long transcripts on software WebGPU.
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -1248,14 +1260,19 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: examples/web-showcase/package-lock.json
-      - name: Install examples/web-showcase dependencies (locked Tailwind 4 CLI)
-        run: npm ci --prefix examples/web-showcase
+          cache-dependency-path: |
+            examples/web-showcase/package-lock.json
+            examples/shadcn-parity/reference/package-lock.json
+            examples/shadcn-parity/viewer-reference/package-lock.json
       # Pure-logic unit tests for compare-lib.mjs's normalize/diff/partition
       # functions — no browser needed, so run before the slow wasm build +
       # Chrome steps below to fail fast on a logic regression.
       - name: Run compare-lib.mjs unit tests
-        run: node --test examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs
+        run: node --test examples/shadcn-parity/build-dependencies.test.mjs examples/shadcn-parity/compare-lib.test.mjs examples/shadcn-parity/compare-cli.test.mjs examples/shadcn-parity/provenance.test.mjs examples/shadcn-parity/matrix.test.mjs
+      # The viewer's example names and texts come from a pinned upstream commit,
+      # so this comparison is deterministic. It fetches the pages and writes nothing.
+      - name: Compare the viewer's stored texts with the pinned upstream pages
+        run: node examples/shadcn-parity/generate-viewer-examples.mjs --check
       # webgpu-smoke.mjs needs a real WebGPU adapter, and Chrome's ANGLE
       # Vulkan backend needs a system Vulkan loader + ICD to reach even its
       # own bundled SwiftShader software implementation through — a bare
@@ -1304,11 +1321,8 @@ jobs:
       # capture.mjs/compare-computed-styles.mjs already pass their own
       # `--disable-gpu` and don't need any of this.
       - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
-        # The Radix Checkbox and Base UI Button have separate pinned runtimes.
-        run: |
-          npm ci --prefix examples/shadcn-parity/reference
-          npm ci --prefix examples/shadcn-parity/viewer-reference
-          examples/shadcn-parity/build.sh
+        # Exercise the same first-build dependency installation as a fresh checkout.
+        run: examples/shadcn-parity/build.sh
       - name: Verify the component sidebar and Base UI Button viewer
         env:
           # This check dispatches mouse hover. Headless Linux can report no
@@ -1317,6 +1331,8 @@ jobs:
         run: |
           node --test examples/shadcn-parity/viewer.test.mjs
           node examples/shadcn-parity/verify-viewer.mjs
+          node examples/shadcn-parity/verify-viewer-layout.mjs
+          node examples/shadcn-parity/verify-viewer-texts.mjs
       - name: Browser launcher lifecycle controls
         run: node examples/shadcn-parity/verify-browser-startup.mjs
       - name: Checkbox reference readiness, late mount and failure paths
@@ -1385,6 +1401,193 @@ jobs:
       # Dev CI Wasm is not claimed to be the captured release Wasm.
       - name: Retained Checkbox screenshot geometry and negative controls
         run: node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained
+
+  shadcn-parity-compare:
+    # #1303: every viewer example against the reference, on the DOM and WebGPU
+    # panes. The comparison reports and never gates; only the two steps that
+    # test the tool itself do.
+    name: shadcn-parity-compare
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    # About 45 minutes of comparison on the software adapter.
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-shadcn-parity-compare-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-shadcn-parity-compare-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            examples/web-showcase/package-lock.json
+            examples/shadcn-parity/reference/package-lock.json
+            examples/shadcn-parity/viewer-reference/package-lock.json
+      - name: Install Mesa/Lavapipe Vulkan ICD (WebGPU adapter)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+          if [ -z "$icd" ]; then
+            echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      - name: Resolve and verify the headless Chrome binary
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
+            exit 1
+          fi
+          "$bin" --version
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
+        run: examples/shadcn-parity/build.sh
+      - name: Test the viewer comparison tool
+        env:
+          # WebGPU on Lavapipe, and a pointing device so hover styles apply.
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: |
+          node --test examples/shadcn-parity/viewer-diff.test.mjs
+          node examples/shadcn-parity/verify-viewer-comparison.mjs
+      - name: Compare every viewer example with the reference (report only)
+        continue-on-error: true
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: node examples/shadcn-parity/compare-viewer.mjs --budget-minutes 60
+      - name: Add the table to the job summary
+        if: always()
+        run: |
+          table=examples/shadcn-parity/dist/viewer-comparison/table.md
+          if [ -f "$table" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload the table and the images of the differing rows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-comparison
+          path: examples/shadcn-parity/dist/viewer-comparison
+          if-no-files-found: warn
+          retention-days: 14
+
+  shadcn-parity-lock:
+    # #1320: the examples listed in viewer-lock.json must still match the
+    # reference, and the list only grows. This one gates.
+    name: shadcn-parity-lock (${{ matrix.renderer }})
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: [dom, webgpu]
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-shadcn-parity-lock-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-shadcn-parity-lock-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            examples/web-showcase/package-lock.json
+            examples/shadcn-parity/reference/package-lock.json
+            examples/shadcn-parity/viewer-reference/package-lock.json
+      - name: Install Mesa/Lavapipe Vulkan ICD (WebGPU adapter)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+          if [ -z "$icd" ]; then
+            echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      - name: Resolve and verify the headless Chrome binary
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
+            exit 1
+          fi
+          "$bin" --version
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
+        run: examples/shadcn-parity/build.sh
+      - name: Test the viewer lock tool
+        if: matrix.renderer == 'dom'
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: |
+          node --test examples/shadcn-parity/viewer-lock.test.mjs
+          node examples/shadcn-parity/verify-viewer-lock.mjs
+      - name: Check that the list only grew
+        if: matrix.renderer == 'dom'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: node examples/shadcn-parity/viewer-lock.mjs growth --base "$BASE"
+      - name: Check the protected examples
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+          RENDERER: ${{ matrix.renderer }}
+        run: node examples/shadcn-parity/viewer-lock.mjs check --renderer "$RENDERER"
+      - name: Add the report to the job summary
+        if: always()
+        run: |
+          report=examples/shadcn-parity/dist/viewer-lock/lock.md
+          if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload the report and the images of the differing rows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-lock-${{ matrix.renderer }}
+          path: examples/shadcn-parity/dist/viewer-lock
+          if-no-files-found: warn
+          retention-days: 14
 
   test-doc:
     name: test-doc

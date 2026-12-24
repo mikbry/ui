@@ -586,7 +586,7 @@ mod tests {
         );
         assert_eq!(
             tree.presentation::<Underline>(tree.get(link.children[1]).unwrap().children[0]),
-            Some(&Underline(3)),
+            Some(&Underline::offset(3.)),
         );
         assert_eq!(attr(tree, button.id, "role"), Some("button"));
         let access = tree_access_semantics(tree, button);

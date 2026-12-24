@@ -13,7 +13,35 @@ Open [Button](http://127.0.0.1:8000/?component=button) or
 Choose a component in the sidebar with a click, or move with the arrow
 keys, Home or End and press Enter. The URL keeps the component, theme
 and viewport. The three previews share a scroll position. Narrow mode
-sets each pane to 320 CSS pixels.
+sets each pane to 320 CSS pixels. The column titles stay above the panes.
+Icons sit at the right edge of their title. The one in the **shadcn/ui**
+column title opens that component's documentation in a new tab. Button has
+a second one for Button Group.
+
+### Explanations
+
+Each component shows its upstream description under its title, and each
+example row the text that introduces that example upstream. A row without
+one shows nothing. A text that does not fit its row is cut, and **More**
+opens the whole of it beside the row.
+
+The texts come from the shadcn/ui documentation at the pinned revision,
+[apps/v4/content/docs/components/base](https://github.com/shadcn-ui/ui/tree/b37b8de86abf8da35698ac8a0249118959330ed6/apps/v4/content/docs/components/base),
+under its [MIT license](viewer-reference/LICENSE.md). The command that
+records the example names also writes them to
+[viewer-texts.json](viewer-texts.json) and the coverage count to
+[VIEWER-TEXTS.md](VIEWER-TEXTS.md), so builds stay offline. It needs no
+hand-written entry for a new example.
+
+```sh
+node examples/shadcn-parity/generate-viewer-examples.mjs          # refresh
+node examples/shadcn-parity/generate-viewer-examples.mjs --check  # compare
+```
+
+After a rebuild, reload the page as usual. `build.sh` ends by giving the
+build a new address (`dist/b/<stamp>`, a link to this directory), and the
+page loads everything through it. The ten newest addresses are kept, so a
+tab opened earlier still works.
 
 The sidebar lists the [shadcn/ui components](https://ui.shadcn.com/docs/components)
 alphabetically. The checked-in [catalogue](viewer-catalogue.json) keeps builds
@@ -48,12 +76,16 @@ for native links, dropdowns and separators. Other entries still have
 a single preview or a gap. The attachment preview uses the browser's
 accessible dialog host for the canvas trigger.
 
-Run `node examples/shadcn-parity/generate-viewer-examples.mjs --check`
-against the pinned source. A page needs the shared row descriptor,
+CI compares the inventory and the texts with the pinned source. A page needs the shared row descriptor,
 a real Rust function per example, and the matching vendored reference.
 `viewer.test.mjs` checks the reference names and their order. A source
 match establishes example coverage only. Browser tests separately check
 behavior, including keyboard handling and RTL.
+
+The [layout check](verify-viewer-layout.mjs) covers the header, borders,
+lines, icon buttons and their placement, and reloading after a rebuild. The
+[text check](verify-viewer-texts.mjs) covers the descriptions, the row texts
+and the panel.
 
 The [interaction runner](verify-documented.mjs) starts a separate Chrome session
 for each component test. Static comparison checks live in [verify-viewer.mjs](verify-viewer.mjs).
@@ -66,7 +98,8 @@ new-york-v4 capture fixture and measurements.
 
 ### Inspect the examples
 
-Choose **Code** beside an example row or in the header of a single preview. The dialog shows the exact Rust call and the local reference used
+Choose the `<>` icon at the right of an example row's title, or of the
+component's title for what its rows share. The dialog shows the exact Rust call and the local reference used
 by the browser, with repository paths, line ranges and a copy action.
 Expand the source sections to inspect shared helpers, size metrics,
 DOM styles, WebGPU rendering, layout and theme. A missing reference has no
@@ -91,6 +124,8 @@ Run the catalogue check and Chrome verification after building.
 ```sh
 node --test examples/shadcn-parity/viewer.test.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-layout.mjs
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-texts.mjs
 # Requires a WebGPU adapter
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
 cargo test --locked -p shadcn-parity --features webgpu-canvas --lib viewer_
@@ -102,6 +137,115 @@ output directory also contains an open menu, Table and `coverage.json`.
 The GPU check records the open submenu, Login focus and both RTL languages.
 A pane marked `pass` mounted a preview. A `gap` identifies an unavailable preview and
 `unsupported` means the browser could not start WebGPU.
+
+### Compare every viewer example (#1303)
+
+After `./build.sh`, one command compares every registered example with the
+viewer's own reference, on the DOM and WebGPU panes, at 640 px and scale 1:
+
+```sh
+node examples/shadcn-parity/compare-viewer.mjs
+```
+
+It reports and never gates: it exits 0 with differences and with examples it
+could not measure, and fails only when it cannot run. The rows are `documented`
+in `viewer.mjs` plus each `viewer-<component>-rows.json`, so a new example is
+included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
+(one row per component), `result.json`, and `images/` with reference, DOM and
+WebGPU side by side for what differs. Options: `--components a,b`,
+`--themes light,dark`, `--states hover,focus,open|none`, `--width`, `--jobs`,
+`--budget-minutes`, `--out`, `--renderers dom,webgpu` (a run with it cannot be
+recorded).
+
+A component taller than 8192 px, the largest texture every WebGPU adapter
+supports, is compared in batches of rows. All three pages get the same batch
+(`?rows=<id>,<id>`), at the same width and scale.
+
+**A difference.** A pixel is wrong when its luminance difference is above 40. An
+example differs at rest when wrong pixels below the 24 px title space exceed
+0.2 % of the row, or when its height differs from the row file.
+
+**States**, driven with real pointer and keyboard input, on controls sampled from
+the reference: hover on up to two of different kind, focus-visible on the first
+that can take focus, opening on the first popup or disclosure trigger. A state differs when the pane
+does not react, reacts where the reference does not, changes under 0.4 or over
+2.5 times as many pixels, lacks the hover underline, draws the changed region
+differently (over 0.2 %), or lacks the backdrop blur. A state to which neither
+side reacts (for opening: the reference does not) is not a difference; the table
+gives their number. The rules are in [viewer-diff.mjs](viewer-diff.mjs).
+
+**Not measured** is never counted as equal: a pane that does not load, a missing
+row or control, no WebGPU adapter, a blank canvas, an example taller than the
+adapter's largest texture, a native select (the browser draws its popup outside
+the page), a browser that stops twice, or the time budget running out. The table lists each reason with its count, and what
+the check never measures: motion, the pressed state, unsampled controls, other
+widths, right-to-left beyond the RTL examples, differences under the threshold
+and anything the page draws over the canvas. "Does not differ" is not
+"identical". The canvas is read from its render attachment.
+
+**Recording.** `--record` stores the summary in `viewer-comparison.json` under
+`<platform>-<hardware|software>` and regenerates `VIEWER-COMPARISON.md`; later
+runs on the same kind of adapter show the change in each count, over the results
+that both runs have, and say how many are left out. It refuses a
+partial run, another width than 640 px, an unknown adapter, uncommitted changes
+under `crates/` or this example, and a viewer built from another revision. To record a finished run, for example from a CI artifact:
+`node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.
+
+**CI.** The `shadcn-parity-compare` job tests the tool
+(`viewer-diff.test.mjs`, `verify-viewer-comparison.mjs`), runs the comparison
+without gating, adds the table to the job summary and keeps the output for 14
+days as the `viewer-comparison` artifact.
+
+### Lock the matching examples (#1320)
+
+The examples that match are listed in [viewer-lock.json](viewer-lock.json), and
+a change that makes one differ fails CI (`shadcn-parity-lock`, one job per
+renderer). After `./build.sh`:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs check [--renderer dom|webgpu]
+```
+
+**Protected** is one entry per
+`renderer/component/example/theme/rest|hover-0|hover-1|focus-0|open-0`. Only
+those are run, by the comparison above with its rules and thresholds: the list
+has none of its own. So **a colour change under that limit (a luminance
+difference of 40) is not seen**, nor is anything else the comparison never
+measures. Not protected: what differs, what the software adapter cannot measure
+or does not draw the same way every time (listed in `notProtected` with the
+reason), a canvas pane that was read late in any run, the first hover, focus and
+opening of the RTL examples (the control driven there is the language picker),
+`carousel/plugin` (it moves by itself), and the open navigation menu (hover opens
+it after 200 ms and a click toggles it, so a slow click closes it).
+
+**A failure.** The report (job summary, `dist/viewer-lock/lock.md`, and the
+`viewer-lock-<renderer>` artifact with `images/`) names each failing entry and
+why: `differs` with the share of wrong pixels or the findings, or why there is
+no answer. A missing, unloadable or unmeasured example fails; it never counts as
+matching. Neither does a match in a pane that never held still or whose images
+did not load, on the renderer's side or the reference's. A run on another kind of
+adapter than the list's (`linux-software`), at another width or with other
+thresholds fails as a whole, so on a desktop with a graphics card `check` reports
+the differences but cannot pass.
+
+**Adding after a fix.** Run the `parity-lock-measure` workflow on the branch
+(mode `compare`), download the `viewer-comparison-<n>` artifacts into separate
+directories, then:
+
+```sh
+node examples/shadcn-parity/viewer-lock.mjs add --from 1/result.json --from 2/result.json --from 3/result.json
+```
+
+and commit the list. It needs at least 3 different runs of one committed revision,
+each with a viewer built from it, and adds only what matches in all of them.
+`--only dom/alert` (repeatable) limits it to keys under that prefix, or to one
+key, which is an error if refused or if it is protected and no longer matches.
+It never takes an entry off.
+
+**Removing** an entry: move it from `protected` to `removed` with the reason,
+for example `"removed": { "dom/alert/demo/light/rest": "why" }`.
+`viewer-lock.mjs growth --base <ref>` fails in CI if an entry disappears without
+one, and every report shows the removals.
 
 ## Capture fixture
 
@@ -1016,20 +1160,38 @@ cover.
 ## Build
 
 ```sh
-npm ci --prefix examples/web-showcase   # once, for the locked Tailwind 4 CLI
-npm ci --prefix examples/shadcn-parity/reference # locked real Checkbox runtime
-npm ci --prefix examples/shadcn-parity/viewer-reference # locked Base UI Button examples
 examples/shadcn-parity/build.sh
 ```
 
-This builds the `mikui-web` wasm module (`pkg/`, via `wasm-pack`), the
-WebGPU canvas pane's own wasm module (`pkg-canvas/`, `--features
-webgpu-canvas`), and compiles the shadcn reference pane's CSS
-(`dist/shadcn.css`, via the Tailwind 4 CLI already locked in
-`examples/web-showcase/node_modules` — `shadcn-source.css`'s `@import
-"tailwindcss"` resolves against a `node_modules` symlink `build.sh`
-creates and never commits; see `.gitignore`). Set `TAILWIND_NODE_MODULES`
-to use a different install.
+The first build runs `npm ci` with development and optional dependencies in
+`examples/web-showcase`, `reference/`, and `viewer-reference/` as needed.
+Each project keeps a copy of its verified lockfile in its ignored
+`node_modules` directory. A lockfile change refreshes only that project.
+The build also checks npm's installed package metadata when available, so a
+separate install cannot silently substitute a different pinned version.
+An installed package from a registry mirror is accepted when its version
+and integrity match the lockfile. Without an integrity value the resolved
+URL must match too.
+Clean installs replace that project's local packages, including manual edits.
+They need registry access unless all required packages are cached.
+
+Before compiling WebAssembly, the script checks the dependency trees,
+runs esbuild and compiles a small CSS input with Tailwind. A broken native
+tool triggers one clean install and a second check. If the affected
+`node_modules` is a symlink, the build stops so you can repair the shared
+install or unlink it safely.
+
+Set `TAILWIND_NODE_MODULES` to an existing
+`node_modules` directory to use its Tailwind CLI and skip the web-showcase
+install. The script checks that the override can compile both
+`tailwindcss` and `tailwindcss/utilities.css` before installing the references
+or compiling WebAssembly. It leaves the override untouched.
+
+The script uses `wasm-pack` to build the DOM pane in `pkg/` and the WebGPU
+pane in `pkg-canvas/` with `--features webgpu-canvas`. It also bundles the
+viewer reference and compiles `dist/shadcn.css` with the Tailwind 4 CLI.
+An ignored `node_modules` symlink lets `shadcn-source.css` resolve
+`@import "tailwindcss"` from the selected install.
 
 The Checkbox row in `shadcn.html` mounts the unmodified pinned
 [`reference/checkbox.tsx`](reference/checkbox.tsx) with actual React,
@@ -1142,6 +1304,91 @@ click into the page, then `Tab`; `.focus()` is this fixture's reproducible
 stand-in for CI/headless use, consistent with how `.click()` stands in for
 a trusted click in `web-recipe-smoke`.
 
+## Capture matrix (#1214)
+
+One command captures Card, Button, Input, Badge, Scroll Area and Toggle Group
+from three sources, after `./build.sh` (needs Chrome, Cargo and a GPU adapter):
+
+```sh
+node examples/shadcn-parity/capture-matrix.mjs --out-dir <dir>
+```
+
+| Source | What is captured |
+|---|---|
+| `reference` | [`shadcn.html`](shadcn.html), shadcn/ui `new-york-v4` at the pinned commit, in Chrome |
+| `web` | [`mikui.html`](mikui.html), the Web renderer, in Chrome |
+| `graphics` | the Graphics renderer, offscreen, by [`shadcn-parity-screenshot`](../wgpu-screenshot/src/bin/shadcn-parity-screenshot.rs) |
+
+States come from one table, `MATRIX_FAMILIES` in
+[`parity-targets.mjs`](parity-targets.mjs): `idle` for all six and
+`focus-visible` for Button and Input. Each is taken light and dark, at width
+1280, scale 1, left to right, in Lato: 48 images. A focused Input is captured
+without its caret, in all three sources: the caret stands in the measured text
+line and would count as ink.
+
+In these captures only (`?matrix=1`), the Web page removes the `mikui.css`
+rules that restyle Button and Badge themselves, and the Input's height,
+radius and font size, so the images show the renderer. The production
+stylesheet styles a Button only when it has an explicit size; these have none,
+so they appear with the browser's own look. Layout rules stay. The manifest
+lists what was removed.
+
+`<dir>` receives `manifest.json`, `metrics.json`, `metrics.md`, `images/` and
+one contact sheet `<family>.png` per family (rows: state and theme; columns:
+source; 1:1). Nothing is measured until every image passes validation: a
+missing image, or a font (file digest or resolved face of the measured text,
+placeholder included), scale, state, theme,
+viewport, direction, text string or line count that differs from the request is
+reported by source and field, and the command exits non-zero. So is a browser
+bundle that was not built from the current source.
+
+### Metrics
+
+Each image is cropped by the bounds its own source recorded.
+
+- **Text ink**, over the bounds of one named text line per family: the sum of
+  `|pixel - background|` divided by `|text colour - background|`, with RGB
+  distances. The background is the most frequent colour in the bounds; the
+  text colour is the one the source reports, muted or placeholder colours
+  included. The result counts fully covered pixels. The ratio is to the
+  reference.
+- **Corner curvature**, for each corner of one measured box: on each pixel row
+  (16 at most, and no more than half the box height), the inset at which the
+  edge (border, or fill) first covers 50% of the way from the outside colour,
+  measured from the same point on the middle row. The value is the inset per
+  row and their sum; the difference is from the reference. Top corners take the
+  outside colour beside the box on the same row. Bottom corners take it just
+  below the middle of the bottom side, where a downward shadow is darkest, so
+  the shadow never counts as the edge.
+
+  Card and Input have a 1px border. Where any of the three sources cannot be
+  measured on that outer contour, all three take the border's inner contour for
+  that corner (`contour: inner`): from a column clear of text, outward to half
+  way from the fill to the border, skipping the row of the horizontal border.
+  Its radius is the border radius minus 1px, so inner and outer sums are not
+  comparable with each other.
+
+A metric that cannot apply carries a reason, never a blank or 0.
+
+### Limits
+
+- A corner is not measured when edge and outside differ by less than 8 (RGB
+  distance), or when a row never reaches 50%.
+- The offscreen capture renders into an 8-bit linear target, which rounds dark
+  colours: the dark page reads 13 where the pages have 10, and dark fills can
+  differ by 1. Dark `graphics` values include that.
+- An ink ratio also reflects font size and weight, not only how light the text
+  is drawn.
+- `mikui.css` also sets the layout of the families, and the border and radius
+  of the Scroll Area box and the type of its items, as the reference page does.
+  Those rules stay in the `web` capture.
+- The Toggle Group box is the selected option as painted: the button in the two
+  pages, the inset highlight in the Graphics renderer.
+- Scale 1 only. The `graphics` images come from one adapter and are not
+  comparable byte for byte across machines. One recorded run is kept in
+  [`docs/parity-captures`](../../docs/parity-captures/2026-12-22/README.md); no
+  threshold grades it.
+
 ## Parity runner result contract (#276)
 
 ```sh
@@ -1182,9 +1429,10 @@ backend and capture/diff images.
 
 `--out-dir <dir>` (opt-in, local files only) also writes paired PNGs of the
 pinned reference and the Mikui DOM for the selected component, plus
-`<component>-captures.json` (`mikui-parity-captures/1`). Only `input-group`
-has paired captures so far; any other component prints that nothing was
-written. Each pair uses the same theme, viewport width (1280 and 500) and
+`<component>-captures.json` (`mikui-parity-captures/1`). `input-group` and the
+six families of the [capture matrix](#capture-matrix-1214) have paired
+captures; any other component fails. These pairs keep `mikui.css` as it is,
+unlike the matrix. Each pair uses the same theme, viewport width (1280 and 500) and
 scripted `?focus=` mode as the measured styles: states `idle` and
 `focus-visible`, direction `ltr`, scale 1, DOM backend. Pages load with
 `?shot=<selector>` which hides everything outside the component after the

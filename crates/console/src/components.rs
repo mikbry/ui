@@ -174,7 +174,7 @@ pub struct ConsoleCheckbox {
 /// `mikui_core::components::slider::{increment, decrement}`, not just
 /// read a construction-time snapshot. Unlike `Toggle`, a `Slider` never
 /// has an `ActionId` to fire at all — see `mikui_core::components::
-/// Slider`'s own doc for why `on_change` is deliberately absent — so
+/// Slider`'s own doc for why it has no `on_change` — so
 /// `run()`'s Left/Right handler has nothing to fire, only a value to
 /// write and a redraw to force.
 ///
@@ -1102,14 +1102,20 @@ impl ScrollWindow<'_> {
     }
 }
 
-/// Aggregated pagination facts [`walk_tree`] collects across every *top-
-/// level* `ScrollArea` it windows (#337 round 2) — one whose own content is
-/// itself not already inside another `ScrollArea`'s window; a nested one
-/// renders transparently and contributes nothing here (see
-/// `push_scroll_area_lines`'s doc for why).
+/// Aggregated pagination facts [`walk_tree`] collects across every
+/// `ScrollArea` it windows.
+///
+/// A plain `ScrollArea` is windowed only at the top level (#337 round 2);
+/// inside another one, or inside a split pane, it renders in full and
+/// contributes nothing here (see `push_scroll_area_lines`'s doc for why).
+/// A windowed (lazy) `ScrollArea` cannot render in full, so it takes a page
+/// of its own wherever it is, keyed by its own id. A nested one is listed in
+/// `total_pages_per_area` and `nested_page_rows` only: its lines already
+/// belong to the area or pane around it, so it takes no share of the page
+/// budget and adds nothing to the counts below.
 #[derive(Clone, Debug, Default)]
 pub struct ScrollStats {
-    /// The largest `total_pages` any one top-level `ScrollArea` reported,
+    /// The largest `total_pages` any one paged `ScrollArea` reported,
     /// `1` if the tree had none — what a single-area caller clamps its
     /// stored [`ScrollWindow::page`] against, mirroring `mikui-graphics`'s own
     /// post-layout scroll-offset clamp. See `total_pages_per_area` for the
@@ -1123,8 +1129,9 @@ pub struct ScrollStats {
     pub total_scroll_content_lines: usize,
     /// Number of scroll content lines emitted, excluding page indicators.
     pub rendered_scroll_content_lines: usize,
-    /// Each top-level `ScrollArea`'s own id and `total_pages`, in
-    /// tree-walk order — lets a caller clamp every area's
+    /// Each paged `ScrollArea`'s own id and `total_pages`, in
+    /// tree-walk order (an enclosing area with a single page follows the
+    /// areas nested in it, so that PageDown starts on one that can move) — lets a caller clamp every area's
     /// independently-tracked page against its own real content via
     /// `ConsoleApp::clamp_all_scroll_pages`, not just the single largest
     /// one `max_total_pages` reports, and (via the `NodeId` half) prune
@@ -1150,6 +1157,14 @@ pub struct ScrollStats {
     pub resize_focus: Option<NodeId>,
     #[doc(hidden)]
     pub resize_focus_page: Option<(NodeId, usize)>,
+    /// The nested windowed areas, each with its page height in rows when a
+    /// split pane fixes it; `None` derives it from the enclosing page.
+    #[doc(hidden)]
+    pub nested_page_rows: Vec<(NodeId, Option<usize>)>,
+    /// Page height of each windowed area in the split pane being walked;
+    /// zero while the pane is measured without rows.
+    #[doc(hidden)]
+    pub pane_rows: usize,
 }
 
 impl ScrollStats {
@@ -1166,6 +1181,12 @@ impl ScrollStats {
             self.total_scroll_content_lines.saturating_add(total_lines);
         self.rendered_scroll_content_lines += rendered_lines;
         self.total_pages_per_area.push((area_id, total_pages));
+    }
+
+    fn record_nested_area(&mut self, area_id: NodeId, total_pages: usize, rows: Option<usize>) {
+        self.max_total_pages = self.max_total_pages.max(total_pages);
+        self.total_pages_per_area.push((area_id, total_pages));
+        self.nested_page_rows.push((area_id, rows));
     }
 }
 
@@ -1266,7 +1287,7 @@ pub(crate) fn walk_tree_with_size(
         &root.children,
         layout,
         selectables,
-        Some(scroll),
+        Paging::Top(scroll),
         // Not yet inside any top-level `ScrollArea` at the root (#345) —
         // see `walk_children`'s own doc on this parameter.
         None,
@@ -1293,7 +1314,7 @@ pub(crate) fn popover_rows(
         &[body],
         &mut rows,
         controls,
-        None,
+        Paging::Off,
         None,
         &mut stats,
         RowStyle {
@@ -1305,8 +1326,8 @@ pub(crate) fn popover_rows(
     rows
 }
 
-/// Materialize the requested page of each visible top-level lazy collection
-/// before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
+/// Materialize the requested page of each visible lazy collection, nested
+/// ones included, before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
 /// [`ScrollWindow`] for both calls. A row factory error leaves that
 /// collection's previous rows mounted and is returned to the caller.
 ///
@@ -1351,17 +1372,27 @@ pub fn materialize_windowed_page_scoped(
             ..ScrollWindow::default()
         },
     );
-    materialize_windowed_areas(tree, scroll, &stats)
+    materialize_windowed_areas(tree, scroll, &stats, |_| true)
 }
 
+/// Mount the current page of each area of `probe` that `include` accepts.
 pub(crate) fn materialize_windowed_areas(
     tree: &mut mikui_runtime::tree::TreeScope<'_>,
     scroll: &ScrollWindow<'_>,
     probe: &ScrollStats,
+    include: impl Fn(NodeId) -> bool,
 ) -> Result<(), mikui_runtime::ClassParseError> {
-    for &(area, _) in &probe.total_pages_per_area {
+    for &(area, _) in probe
+        .total_pages_per_area
+        .iter()
+        .filter(|(id, _)| include(*id))
+    {
         if let Some(spec) = tree.windowed_rows(area) {
-            let (range, _, _) = spec.page(scroll.page_for(area), scroll.page_lines);
+            let page_rows = match probe.nested_page_rows.iter().find(|(id, _)| *id == area) {
+                Some((_, rows)) => rows.unwrap_or_else(|| nested_rows(scroll.page_lines)),
+                None => scroll.page_lines,
+            };
+            let (range, _, _) = spec.page(scroll.page_for(area), page_rows);
             tree.sync_windowed_rows(area, range)?;
         }
     }
@@ -1444,13 +1475,54 @@ impl RowStyle {
     }
 }
 
-/// `scroll` is `Some` while still outside any `ScrollArea` — a `ScrollArea`
-/// encountered here is a *top-level* one and gets windowed/paginated
-/// (`push_scroll_area_lines`). Once inside one, recursive calls switch it
-/// to `None`: a `ScrollArea` nested inside another's window renders fully,
-/// transparently, same as a plain `View` — see `push_scroll_area_lines`'s
-/// doc for why double-windowing an already-windowed stream is wrong rather
-/// than just a rarer case to also paginate.
+/// Where a walk stands with respect to paging.
+#[derive(Clone, Copy)]
+enum Paging<'a> {
+    /// Outside every `ScrollArea` and split pane: a `ScrollArea` met here is
+    /// a top-level one and gets windowed (`push_scroll_area_lines`).
+    Top(ScrollWindow<'a>),
+    /// Inside a `ScrollArea`. A plain one nested here renders in full, same
+    /// as a `View` (see `push_scroll_area_lines`'s doc); a windowed one
+    /// takes a page that fits the enclosing page with its indicator.
+    InArea(ScrollWindow<'a>),
+    /// Inside a split pane. As `InArea`, except that the pane's height
+    /// bounds a windowed area's page.
+    InPane(ScrollWindow<'a>),
+    /// Open panels and the single line of a windowed row: no paging.
+    Off,
+}
+
+/// Page height of a windowed area inside a `ScrollArea` page of `page_lines`,
+/// leaving one line for its indicator. `usize::MAX` (the probe) is kept.
+fn nested_rows(page_lines: usize) -> usize {
+    if page_lines == usize::MAX {
+        page_lines
+    } else {
+        page_lines.saturating_sub(1).max(1)
+    }
+}
+
+/// Count the visible windowed areas that page within the pane holding `id`.
+/// A split nested there has panes, and a height, of its own.
+fn windowed_areas(tree: &AppTree, id: NodeId) -> usize {
+    if tree.is_hidden_at_viewport(id, f32::INFINITY) {
+        0
+    } else if tree.windowed_rows(id).is_some() {
+        1
+    } else {
+        tree.get(id).map_or(0, |node| {
+            if matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == resizable::TYPE_NAME)
+            {
+                return 0;
+            }
+            node.children
+                .iter()
+                .map(|child| windowed_areas(tree, *child))
+                .sum()
+        })
+    }
+}
+
 /// Wrap `line` in [`Line::Dimmed`] when `opacity` is below identity
 /// (`1.0`) — the call every *simple* (non-`Selectable`-indexed)
 /// content-bearing `Line` push goes through to apply a node's own `#267`
@@ -1606,12 +1678,12 @@ fn walk_children(
     children: &[mikui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
-    scroll: Option<ScrollWindow>,
+    paging: Paging,
     // The top-level `ScrollArea` these children are already inside, if
     // any (#345), with its page height for keeping Field pairs together.
-    // Threaded separately from `scroll` because the two answer different
-    // questions once inside one: `scroll` becomes `None` (nothing left
-    // to window — see this function's own doc above), but every
+    // Threaded separately from `paging` because the two answer different
+    // questions once inside one: `paging` becomes `InArea` (no plain area
+    // left to window — see `Paging`), but every
     // `Selectable` still pushed in here (by a nested `ScrollArea`
     // rendering transparently, same as a plain `View`) still belongs to
     // the *outer* area for scroll-focus purposes, so `area_id` keeps
@@ -1717,7 +1789,7 @@ fn walk_children(
                     &node.children,
                     layout,
                     selectables,
-                    scroll,
+                    paging,
                     area,
                     stats,
                     row_style,
@@ -1769,11 +1841,21 @@ fn walk_children(
             // `scroll` is still `Some` (#337 round 2) — see this
             // function's own doc.
             NodeKind::ScrollArea(_) if tree.windowed_rows(*child_id).is_some() => {
-                let Some(window) = scroll else { continue };
                 let spec = tree.windowed_rows(*child_id).expect("windowed area");
-                let (range, page, total_pages) =
-                    spec.page(window.page_for(*child_id), window.page_lines);
-                let probe = window.page_lines == usize::MAX;
+                let (window, page_rows) = match paging {
+                    Paging::Top(window) => (window, window.page_lines),
+                    Paging::InArea(window) => (window, nested_rows(window.page_lines)),
+                    Paging::InPane(window) => (window, stats.pane_rows),
+                    Paging::Off => continue,
+                };
+                let in_pane = matches!(paging, Paging::InPane(_));
+                let (mut range, page, total_pages) =
+                    spec.page(window.page_for(*child_id), page_rows.max(1));
+                if page_rows == 0 {
+                    range = 0..0;
+                }
+                // A pane's page height is known to the probe too.
+                let probe = !in_pane && window.page_lines == usize::MAX;
                 let start = layout.len();
                 if !probe {
                     for &(_, row) in tree
@@ -1788,7 +1870,7 @@ fn walk_children(
                             &[row],
                             layout,
                             selectables,
-                            None,
+                            Paging::Off,
                             Some((*child_id, 1)),
                             stats,
                             row_style,
@@ -1807,15 +1889,29 @@ fn walk_children(
                         }
                     }
                 }
-                stats.record_scroll_area(*child_id, total_pages, spec.count, layout.len() - start);
+                if in_pane {
+                    // Hold the page's place before its rows are mounted, so
+                    // the probe measures what follows where it will be.
+                    layout.resize(layout.len().max(start + range.len()), Line::Spacer);
+                }
+                if let Paging::Top(_) = paging {
+                    stats.record_scroll_area(
+                        *child_id,
+                        total_pages,
+                        spec.count,
+                        layout.len() - start,
+                    );
+                } else {
+                    stats.record_nested_area(*child_id, total_pages, in_pane.then_some(page_rows));
+                }
                 layout.push(row_style.apply(Line::ScrollIndicator {
                     page: page + 1,
                     total_pages,
                     area: *child_id,
                 }));
             }
-            NodeKind::ScrollArea(_) => match scroll {
-                Some(window) => {
+            NodeKind::ScrollArea(_) => match paging {
+                Paging::Top(window) => {
                     push_scroll_area_lines(
                         tree,
                         &node.children,
@@ -1831,13 +1927,13 @@ fn walk_children(
                         row_style,
                     );
                 }
-                None => {
+                _ => {
                     walk_children(
                         tree,
                         &node.children,
                         layout,
                         selectables,
-                        None,
+                        paging,
                         area,
                         stats,
                         row_style,
@@ -1868,7 +1964,7 @@ fn walk_children(
                     &node.children,
                     layout,
                     selectables,
-                    scroll,
+                    paging,
                     area,
                     stats,
                     row_style,
@@ -2117,7 +2213,7 @@ fn walk_children(
                 stats.has_resizable = true;
                 let offset = if area_id.is_some() {
                     0
-                } else if scroll.is_some_and(|window| window.page_lines == usize::MAX) {
+                } else if matches!(paging, Paging::Top(window) if window.page_lines == usize::MAX) {
                     // The pagination probe measures fixed rows. Earlier scroll areas
                     // will get their own budget after this split has been measured.
                     layout
@@ -2128,7 +2224,23 @@ fn walk_children(
                     layout.len()
                 };
                 let size = (stats.term_width, stats.split_rows.saturating_sub(offset));
-                resizable::push_rows(tree, node, layout, selectables, area_id, size, row_style);
+                let paging = match paging {
+                    Paging::Top(window) | Paging::InArea(window) | Paging::InPane(window) => {
+                        Paging::InPane(window)
+                    }
+                    Paging::Off => Paging::Off,
+                };
+                resizable::push_rows(
+                    tree,
+                    node,
+                    layout,
+                    selectables,
+                    paging,
+                    area_id,
+                    size,
+                    stats,
+                    row_style,
+                );
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
                 push_menu_list_lines(props, layout, selectables, opacity, area_id, *child_id);
@@ -2167,7 +2279,7 @@ fn walk_children(
                     &node.children,
                     layout,
                     selectables,
-                    scroll,
+                    paging,
                     area,
                     stats,
                     row_style,
@@ -2620,7 +2732,7 @@ fn walk_children(
                     &node.children,
                     layout,
                     selectables,
-                    scroll,
+                    paging,
                     area,
                     stats,
                     row_style,
@@ -2647,7 +2759,7 @@ fn walk_children(
 /// into `selectables` (remapped to their new global index); everything
 /// else from this `ScrollArea` is dropped along with its off-window lines.
 ///
-/// The scratch walk passes `None` for its own `scroll` (#337 round 2): a
+/// The scratch walk passes [`Paging::InArea`] (#337 round 2): a plain
 /// `ScrollArea` nested inside this one must not *also* get windowed. Doing
 /// so used to double-paginate — this `ScrollArea`'s own `start..end` slice
 /// would re-slice content that was *already* sliced down to one inner
@@ -2659,6 +2771,9 @@ fn walk_children(
 /// no-nested-box-model view, so "doesn't additionally paginate" is a
 /// natural reading of that for a `ScrollArea` inside another one's window,
 /// not a workaround.
+///
+/// A windowed area nested here is the exception: it can only render a page.
+/// The enclosing pages are cut from the content holding that page.
 #[allow(clippy::too_many_arguments)] // #345 review follow-up added `area_id`; every argument is load-bearing walk state, same escape hatch as `walk_children`/`mikui_graphics::walker::render_view`.
 fn push_scroll_area_lines(
     tree: &AppTree,
@@ -2681,12 +2796,13 @@ fn push_scroll_area_lines(
 ) {
     let mut content = Vec::new();
     let mut scoped_selectables = Vec::new();
+    let first_nested = stats.total_pages_per_area.len();
     walk_children(
         tree,
         children,
         &mut content,
         &mut scoped_selectables,
-        None,
+        Paging::InArea(scroll),
         Some((area_id, scroll.page_lines.max(1))),
         stats,
         ancestor_style,
@@ -2727,6 +2843,10 @@ fn push_scroll_area_lines(
     let start = page * page_lines;
     let end = start.saturating_add(page_lines).min(total_lines);
     stats.record_scroll_area(area_id, total_pages, total_lines, end - start);
+    if total_pages > 1 {
+        // Tree order: this area before the ones nested in it.
+        stats.total_pages_per_area[first_nested..].rotate_right(1);
+    }
 
     let mut visible: Vec<_> = content.into_iter().skip(start).take(end - start).collect();
     remap_lines(&mut visible, &scoped_selectables, selectables);

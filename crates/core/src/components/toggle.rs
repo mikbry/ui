@@ -121,10 +121,8 @@ impl LowerToTree for Toggle {
 
         // Two fixed-value actions (one per possible new value), the same
         // "bake the outcome into the registered closure" trick
-        // `MenuList::on_select` uses per item — `ActionRegistry`'s fired
-        // closure takes no live value (`FnMut(&mut RuntimeCtx)`, see
-        // `Button::on_press`), so there is no way to thread `activate`'s
-        // freshly-computed `bool` through a *single* registered action.
+        // `MenuList::on_select` uses per item. Activation returns only an
+        // action id here, with no value for a single action to receive.
         let on_check_action: Option<ActionId> = on_change.as_ref().map(|handler| {
             let handler = Rc::clone(handler);
             tree.actions_mut().register_local(move |ctx| {

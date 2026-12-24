@@ -149,6 +149,8 @@ pub mod retained_label;
 
 mod rich_text;
 mod tessellation;
+#[cfg(all(test, feature = "slug"))]
+mod text_line_height_tests;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
@@ -162,6 +164,20 @@ pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererR
 #[doc(hidden)]
 pub use components::accordion::paint_chevron as paint_disclosure_chevron;
 pub use components::chart::point_at as chart_point_at;
+
+/// The colour a shared [`mikui_style::element::Paint`] has in `theme`, for a
+/// host that paints a part of a control itself.
+#[doc(hidden)]
+pub fn paint_color(paint: mikui_style::element::Paint, theme: &WgpuTheme) -> Color {
+    walker::preformatted::color(paint, theme)
+}
+
+/// A translucent fill as a CSS browser composites it over `backdrop`, for the
+/// same hosts.
+#[doc(hidden)]
+pub fn css_fill(fill: Color, backdrop: Color, space: BlendSpace) -> Color {
+    theme::css_neutral_fill(fill, backdrop, space)
+}
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use high_level::Mikui;
 pub use pointer::{

@@ -374,8 +374,8 @@ impl WgpuApp {
         if self.resizable_input.press.is_some()
             || self.slider_drag.is_some()
             || self.scroll_drag.is_some()
-            || self.text_field_drag.is_some()
-            || self.text_field_click_gesture.is_some()
+            || self.interaction.text_field_drag.is_some()
+            || self.interaction.text_field_click_gesture.is_some()
         {
             return false;
         }

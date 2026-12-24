@@ -105,6 +105,24 @@ typedef struct MikuiSelector {
   struct MikuiNodeId id;
 } MikuiSelector;
 
+/**
+ * Names one state of one application. A `generation` of 0 is never live.
+ */
+typedef struct MikuiStateId {
+  /**
+   * Which application the state belongs to.
+   */
+  uint64_t application;
+  /**
+   * The state's place in it.
+   */
+  uint32_t index;
+  /**
+   * Which use of that place this is.
+   */
+  uint32_t generation;
+} MikuiStateId;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -155,7 +173,8 @@ extern const int MIKUI_IMAGE_FIT_COVER;
 struct MikuiApp *mikui_app_new(void);
 
 /**
- * Free a mikui application.
+ * Free a mikui application. Each state's `release` is called once, before
+ * anything else of the application is freed.
  */
 void mikui_app_free(struct MikuiApp *app);
 
@@ -355,6 +374,37 @@ struct MikuiResult mikui_app_set_value(struct MikuiApp *app,
  * `mikui_runtime::interact::set_focus`.
  */
 struct MikuiResult mikui_app_set_focus(struct MikuiApp *app, struct MikuiSelector selector);
+
+/**
+ * Keep `data` as a state of the application. mikui calls `release(data)`
+ * once, when the state gets another value or the application is freed;
+ * `release` may be NULL.
+ *
+ * On failure the returned id has `generation` 0, and the caller keeps `data`.
+ *
+ * `release` runs with no borrow of the application held. It may call any
+ * `mikui_app_*` function on the same application except `mikui_app_free`.
+ * While the application is being freed, all its states are already closed,
+ * and the state functions of another application fail.
+ */
+struct MikuiStateId mikui_app_state_new(struct MikuiApp *app, void *data, void (*release)(void*));
+
+/**
+ * The pointer a state holds. NULL when `id` is not live or names another
+ * application, so a state that holds NULL reads the same.
+ */
+void *mikui_app_state_get(const struct MikuiApp *app, struct MikuiStateId id);
+
+/**
+ * Put `data` in a live state. The old value's `release` is called once, after
+ * the new one is in place; see [`mikui_app_state_new`] for what it may call.
+ *
+ * On an error, also for an id of another application, the caller keeps `data`.
+ */
+struct MikuiResult mikui_app_state_set(struct MikuiApp *app,
+                                       struct MikuiStateId id,
+                                       void *data,
+                                       void (*release)(void*));
 
 /**
  * Run the application via the real console backend. Hands the runtime

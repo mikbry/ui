@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { collectSources } from './build-viewer-sources.mjs';
 import { readCatalogue } from './generate-viewer-catalogue.mjs';
+import { stampBuild } from './stamp-build.mjs';
+import { componentExample } from './viewer-source.mjs';
+import { digest, extractPage, textsFile, textsReport } from './generate-viewer-examples.mjs';
+import { linkUrl, parseText, rowTexts } from './viewer-texts.mjs';
 import { documented, documentationLinks, paneUrls, pendingExamples, viewerState } from './viewer.mjs';
 
 const readJson = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
@@ -50,6 +56,50 @@ test('every selection and theme targets the same component in three live panes',
   }
   assert.equal(viewerState(new URLSearchParams('component=button-group'), ids).component, 'button');
   assert.equal(viewerState(new URLSearchParams('component=conversation'), ids).component, 'message');
+});
+
+test('documentation links name each upstream page by its component', () => {
+  const base = 'https://ui.shadcn.com/docs/components/base/';
+  assert.deepEqual(documentationLinks('accordion'), [['Accordion', base + 'accordion']]);
+  assert.deepEqual(documentationLinks('button'), [['Button', base + 'button'], ['Button Group', base + 'button-group']]);
+  for (const { id, label } of entries) assert.equal(documentationLinks(id)[0][0], label);
+});
+
+test('a documented component shows what its rows share, without their examples', () => {
+  const examples = {
+    'x/a': { rust: { Example: 'a', Recipe: 'first' }, ref: { Example: 'a', Component: 'c' } },
+    'x/b': { rust: { Example: 'b', Recipe: 'second', Editor: 'e' }, ref: { Example: 'b' } },
+  };
+  assert.deepEqual(componentExample(examples, 'x', [{ id: 'a' }, { id: 'b' }]),
+    { rust: { Recipe: 'first', Editor: 'e' }, ref: { Component: 'c' } });
+  const collected = collectSources().examples;
+  for (const component of documented) {
+    assert.equal(collected[component], undefined);
+    const { rust, ref } = componentExample(collected, component, readJson(`./viewer-${component}-rows.json`));
+    assert.ok(Object.keys(rust).length && Object.keys(ref).length, component);
+  }
+});
+
+test('each build gets a new address and only the ten newest are kept', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'mikui-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'pane.html'), 'pane');
+  const stamps = Array.from({ length: 12 }, (_, i) => {
+    const stamp = stampBuild(dir, { now: 1_000_000 + i });
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'dist/build.json'), 'utf8')), { stamp });
+    return stamp;
+  });
+  assert.equal(new Set(stamps).size, 12);
+  assert.deepEqual(readdirSync(join(dir, 'dist/b')).sort(), stamps.slice(2));
+  const link = join(dir, 'dist/b', stamps.at(-1));
+  assert.equal(readlinkSync(link), '../..');
+  assert.equal(realpathSync(link), realpathSync(dir));
+  assert.equal(readFileSync(join(link, 'pane.html'), 'utf8'), 'pane');
+  // A clock that went backwards must not remove the build it just made.
+  const earlier = stampBuild(dir, { now: 1 });
+  assert.ok(existsSync(join(dir, 'dist/b', earlier)));
+  assert.equal(readdirSync(join(dir, 'dist/b')).length, 10);
+  assert.equal(existsSync(join(dir, 'dist/build.json.tmp')), false);
 });
 
 test('unrecognised URL settings fall back to Button in light desktop mode', () => {
@@ -870,4 +920,170 @@ test('RTL rows show the localization helper they call', () => {
     assert.match(sources[rust.Example].code, new RegExp('\\b' + helper + '\\('), page);
     assert.match(sources[rust['Language direction']].code, new RegExp('^pub\\(super\\) fn ' + helper + '<'), page);
   }
+});
+
+const preview = name => `<ComponentPreview styleName="base-nova" name="${name}" />`;
+const upstream = (body, description = 'Displays a thing.') => `---\ntitle: Thing\ndescription: ${description}\n---\n\n${body}\n`;
+const textsOf = body => extractPage('thing', upstream(body)).examples.map(({ text }) => text);
+const textOf = body => textsOf(body)[0];
+
+test('an example takes the text between its heading, or the previous preview, and itself', () => {
+  assert.equal(extractPage('thing', upstream(preview('a'), '"Quoted: text."')).description, 'Quoted: text.');
+  assert.deepEqual(textsOf(`${preview('a')}\n\n## Usage\n\nNot shown.\n\n## Size\n\nSoft\nwrapped.\n\nSecond.\n\n${preview('b')}`),
+    [null, 'Soft wrapped.\n\nSecond.']);
+  // Any heading level; a heading inside code is code.
+  assert.deepEqual(textsOf(`## Parent\n\nIntroduction.\n\n#### Child\n\nOnly this.\n\n\`\`\`md\n## Not a heading\n\`\`\`\n\n${preview('a')}\n\nBetween the two.\n\n${preview('a')}\n${preview('c')}`),
+    ['Only this.', 'Between the two.', null]);
+  // A preview tag over several lines, with `>` inside an attribute.
+  assert.equal(textOf('Before.\n\n<ComponentPreview\n  name="a"\n  className="[&>div]:w-full"\n/>'), 'Before.');
+});
+
+test('code, imports, side notes, install steps and wrappers are left out of a text', () => {
+  const body = `import { Icon } from "lucide-react"
+
+## A
+
+Kept.
+
+\`\`\`tsx showLineNumbers
+<Thing />
+
+# not a heading
+\`\`\`
+
+<Callout variant="info" icon={<Icon className="x" />}>
+  A side note.
+</Callout>
+
+<div className="wrap">
+
+Also kept.
+
+</div>
+
+<Steps>
+
+<Step>Install it.</Step>
+
+${preview('a')}
+
+<Callout>After the preview.</Callout>
+
+</Steps>`;
+  assert.equal(textOf(body), 'Kept.\n\nAlso kept.');
+  assert.equal(textOf(`<Callout>\nOnly a note.\n</Callout>\n\n${preview('a')}`), null);
+});
+
+test('a paragraph that only introduced removed code is left out and reported', () => {
+  const page = extractPage('thing', upstream(`Kept.\n\nAdd this to your\nstyles:\n\n\`\`\`css\na {}\n\`\`\`\n\n${preview('a')}`));
+  assert.equal(page.examples[0].text, 'Kept.');
+  assert.deepEqual(page.dropped, ['Add this to your styles:']);
+  assert.equal(textOf(`Like this:\n\n${preview('a')}`), 'Like this:');
+});
+
+test('a figure caption is the text of the preview in that figure', () => {
+  const body = `Above.\n\n<figure className="x">\n  ${preview('a')}\n  <figcaption className="y">\n    A sidebar that\n    collapses.\n  </figcaption>\n</figure>\n\nNext.\n\n${preview('b')}`;
+  assert.deepEqual(textsOf(body), ['A sidebar that collapses.', 'Next.']);
+});
+
+test('lists, code words, bold and links are kept, and code words are not read as markup', () => {
+  const text = 'Use `<Tag />`, `a[0]` and `*`: **bold `b`** or [a `[link]`](/docs/a).\n\n- one\n  continued\n- two\n\n1. first\n2. second';
+  assert.equal(textOf(`${text}\n\n${preview('a')}`), text.replace('one\n  continued', 'one continued'));
+});
+
+test('unknown markup in a text fails and names the page and the example', () => {
+  for (const markup of [
+    '<Kbd>K</Kbd>', 'An <br/> break', '{value}', '| a | b |\n| - | - |', '> quoted', '![image](/a.png)', '*italic*', '_italic_',
+    '- one\n  - nested', 'A [reference][1] link', 'Unclosed `code', 'AT&amp;T', 'Title\n---', '[mail](mailto:a@b.invalid)', '</Tabs>',
+  ]) {
+    assert.throws(() => textOf(`${markup}\n\n${preview('a-b')}`), /thing a-b/, markup);
+  }
+  assert.throws(() => extractPage('thing', upstream('No preview.')), /thing/);
+  assert.throws(() => extractPage('thing', upstream(preview('a'), '')), /description of thing/);
+  assert.throws(() => extractPage('thing', upstream('<ComponentPreview />')), /thing/);
+});
+
+test('texts are shown as plain data: code, bold, lists and links against their own page', () => {
+  const page = 'https://ui.shadcn.com/docs/components/base/calendar';
+  assert.deepEqual(parseText('A `<b>` and **so `x`** [the guide](#hijri).\n\n- one\n- [two](/docs/rtl)'), [
+    { type: 'p', children: [
+      { type: 'text', value: 'A ' }, { type: 'code', value: '<b>' }, { type: 'text', value: ' and ' },
+      { type: 'strong', children: [{ type: 'text', value: 'so ' }, { type: 'code', value: 'x' }] },
+      { type: 'text', value: ' ' }, { type: 'link', href: '#hijri', children: [{ type: 'text', value: 'the guide' }] },
+      { type: 'text', value: '.' },
+    ] },
+    { type: 'ul', items: [[{ type: 'text', value: 'one' }], [{ type: 'link', href: '/docs/rtl', children: [{ type: 'text', value: 'two' }] }]] },
+  ]);
+  assert.equal(linkUrl('#hijri', page), page + '#hijri');
+  assert.equal(linkUrl('/docs/rtl', page), 'https://ui.shadcn.com/docs/rtl');
+  assert.equal(linkUrl('button', page), 'https://ui.shadcn.com/docs/components/base/button');
+  assert.equal(linkUrl('http://example.invalid/', page), 'http://example.invalid/');
+  for (const href of ['javascript:alert(1)', 'data:text/html,x', 'mailto:a@b.invalid']) assert.equal(linkUrl(href, page), null);
+  assert.doesNotMatch(readFileSync(new URL('./viewer-texts.mjs', import.meta.url), 'utf8'), /innerHTML|insertAdjacentHTML|outerHTML/);
+});
+
+const stored = readJson('./viewer-texts.json');
+
+test('the stored texts belong to the pinned pages and have not been changed by hand', () => {
+  assert.equal(stored.digest, digest(stored));
+  const changed = structuredClone(stored);
+  changed.components.button.examples[1].text = changed.components.button.examples[1].text.replace('change', 'alter');
+  assert.notEqual(digest(changed), stored.digest);
+  const { revision, pages } = readJson('./viewer-examples.json');
+  assert.equal(stored.revision, revision);
+  assert.ok(readFileSync(new URL('./viewer-reference/README.md', import.meta.url), 'utf8').includes(`revision \`${revision}\``));
+  assert.deepEqual(Object.keys(stored.components), Object.keys(pages));
+  for (const [id, { description, examples }] of Object.entries(stored.components)) {
+    assert.ok(description, id);
+    assert.deepEqual(examples.map(({ name }) => name), pages[id], id);
+    assert.ok(examples.every(({ text }) => text === null || text.trim()), id);
+  }
+  assert.ok(stored.source.url.includes(revision) && stored.source.directory);
+  assert.equal(stored.license.name, 'MIT');
+  assert.ok(readFileSync(new URL(stored.license.file, import.meta.url), 'utf8').includes(stored.license.copyright));
+});
+
+test('the coverage report matches the stored texts', () => {
+  const report = readFileSync(new URL('./VIEWER-TEXTS.md', import.meta.url), 'utf8');
+  assert.equal(report, textsReport(stored));
+  const examples = Object.values(stored.components).flatMap(page => page.examples);
+  const without = examples.filter(({ text }) => !text).length;
+  assert.ok(report.includes(`| Examples | ${examples.length - without} | ${without} | ${examples.length} |`));
+  assert.ok(report.includes(`| Component descriptions | ${ids.length} | 0 | ${ids.length} |`));
+  assert.ok(report.includes('- button (8): `button-demo`, `button-default`'));
+});
+
+test('every example row finds the text of its own page', () => {
+  const viewer = collectSources();
+  for (const component of documented) {
+    const rows = readJson(`./viewer-${component}-rows.json`);
+    const texts = rowTexts(component, rows, viewer, stored);
+    // The rows follow the page's order, without the pending examples.
+    const pending = (pendingExamples[component] ?? []).map(({ id }) => component + '-' + id);
+    assert.deepEqual(texts, stored.components[component].examples.filter(({ name }) => !pending.includes(name)).map(({ text }) => text), component);
+  }
+  const entry = (component, name) => stored.components[component].examples.find(example => example.name === name).text;
+  for (const [component, name, elsewhere] of [['direction', 'card-rtl', 'card'], ['label', 'field-demo', 'field']]) {
+    const rows = readJson(`./viewer-${component}-rows.json`);
+    const texts = rowTexts(component, rows, viewer, stored);
+    const index = rows.findIndex(({ id }) => viewer.sources[viewer.examples[component + '/' + id].ref.Example].path.endsWith(`/${name}.tsx`));
+    assert.ok(index >= 0 && entry(component, name), component);
+    assert.equal(texts[index], entry(component, name));
+    assert.notEqual(texts[index], entry(elsewhere, name));
+  }
+});
+
+test('a new example gets its text from the same command, without a hand-written entry', () => {
+  const page = upstream(`## Demo\n\n${preview('thing-demo')}\n\n## Fresh\n\nThe \`fresh\` one.\n\n${preview('thing-fresh')}\n\nAgain.\n\n${preview('thing-fresh')}`);
+  const { description, examples } = extractPage('thing', page);
+  const texts = textsFile({ thing: { description, examples } });
+  const rows = [{ id: 'demo' }, { id: 'new' }, { id: 'new-again' }];
+  const reference = name => ({ ref: { Example: name } });
+  const viewer = {
+    examples: { 'thing/demo': reference('a'), 'thing/new': reference('b'), 'thing/new-again': reference('b') },
+    sources: { a: { path: 'x/thing-demo.tsx' }, b: { path: 'x/thing-fresh.tsx' } },
+  };
+  assert.deepEqual(rowTexts('thing', rows, viewer, texts), [null, 'The `fresh` one.', 'Again.']);
+  viewer.sources.b.path = 'x/thing-missing.tsx';
+  assert.throws(() => rowTexts('thing', rows, viewer, texts), /thing\/new \(thing-missing\)/);
 });

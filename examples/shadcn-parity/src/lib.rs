@@ -257,13 +257,9 @@ pub fn card(harness: bool) -> Card {
                 // shadcn actually renders, rather than changing
                 // `text_font_size_px`'s shared `TextVariant::Body` default
                 // (16px), which other non-parity-fixture consumers may rely
-                // on. `leading-none` (shadcn's real CardTitle *does* carry
-                // this one explicitly, not via inheritance) is added too —
-                // without it the canvas's generic `font_size * 1.25`
-                // line-height ratio makes the title row taller than
-                // shadcn's exact 1:1 `leading-none`, shifting the
-                // description/footer rows below it down relative to
-                // shadcn's layout even once the glyph size itself matches.
+                // on. `leading-none` (shadcn's real CardTitle carries it
+                // explicitly) is added too, so the title's line is its
+                // font size.
                 .child(Text::new("Team members").class(harness_class(
                     "parity-card-title font-semibold text-sm leading-none",
                     harness,
@@ -287,8 +283,10 @@ pub fn card(harness: bool) -> Card {
         // inherits the page's 14px body size rather than falling back to
         // `TextVariant::Body`'s 16px default.
         .child(
-            Text::new("3 members · 2 pending invites")
-                .class(harness_class("parity-card-content px-6 text-sm", harness)),
+            Text::new("3 members · 2 pending invites").class(harness_class(
+                "parity-card-content px-6 text-sm leading-normal",
+                harness,
+            )),
         )
         .child(
             // `px-6` = `.parity-card-footer`'s `padding-inline: 1.5rem`.
@@ -481,9 +479,9 @@ pub fn scroll_area(harness: bool) -> ScrollArea {
         // `Text` leaf couldn't resolve either, so the canvas pane's rows
         // ran together with no divider at all.
         let class = if n < 10 {
-            "parity-scroll-item text-sm py-2 px-3 border-b"
+            "parity-scroll-item text-sm leading-normal py-2 px-3 border-b"
         } else {
-            "parity-scroll-item text-sm py-2 px-3"
+            "parity-scroll-item text-sm leading-normal py-2 px-3"
         };
         area = area.child(Text::new(format!("Item {n:02}")).class(harness_class(class, harness)));
     }
@@ -929,9 +927,10 @@ pub fn input_groups_with_max_w(harness: bool, step: u32) -> View {
 /// #276: the page-margin wrapper for one native per-component capture
 /// (`wgpu-screenshot`'s `shadcn-parity-screenshot --component <id>`),
 /// built from the same shared recipe builders the DOM pane and the
-/// aggregate canvas use. Only `input` and `input-group` are wired so far; any other id
-/// returns `None` so the caller can report it as unsupported instead of
-/// silently rendering something else.
+/// aggregate canvas use. Wired: `input-group` and the six compared families
+/// of #1214 (`card`, `button`, `input`, `badge`, `scroll`/`scroll-area`,
+/// `toggle`/`toggle-group`); any other id returns `None` so the caller can
+/// report it as unsupported instead of silently rendering something else.
 #[cfg(any(test, feature = "native-screenshot"))]
 pub fn native_component_root(
     component: &str,
@@ -939,17 +938,20 @@ pub fn native_component_root(
     direction: mikui_core::layout::Direction,
     max_w_step: u32,
 ) -> Option<View> {
-    let rows = match component {
-        "input" => inputs(harness),
-        "input-group" => input_groups_with_max_w(harness, max_w_step),
-        _ => return None,
-    };
     // The shared `DirectionProvider` scopes the recipe for the requested
     // direction, exactly as normal components do; the screenshot manifest
     // reads the direction back from the tree rather than echoing the flag.
-    let scoped = mikui_core::components::DirectionProvider::new()
-        .direction(direction)
-        .child(rows);
+    let scoped = mikui_core::components::DirectionProvider::new().direction(direction);
+    let scoped = match component {
+        "card" => scoped.child(card(harness)),
+        "button" => scoped.child(buttons(harness)),
+        "input" => scoped.child(inputs(harness)),
+        "input-group" => scoped.child(input_groups_with_max_w(harness, max_w_step)),
+        "badge" => scoped.child(badges(harness)),
+        "scroll" | "scroll-area" => scoped.child(scroll_area(harness)),
+        "toggle" | "toggle-group" => scoped.child(toggle_groups(harness)),
+        _ => return None,
+    };
     Some(View::new().class("flex flex-col p-6").child(scoped))
 }
 
@@ -1805,7 +1807,7 @@ mod canvas_demo {
                         }
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
-                            "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],
+                            "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],"label":props["label"],
                             "value":props["value"],
                         })),
                         NodeKind::View(_) | NodeKind::Text(_)=>{
@@ -1878,6 +1880,34 @@ mod canvas_demo {
                     Some(data)
                 }).collect::<Vec<_>>();
                 json!(items).to_string()
+            })
+        })
+    }
+
+    /// Boxes of the viewer example rows, in canvas CSS pixels (#1303).
+    #[wasm_bindgen]
+    pub fn debug_example_rows() -> String {
+        CANVAS_HANDLE.with_borrow(|slot| {
+            let Some(canvas) = slot.as_ref() else {
+                return "[]".into();
+            };
+            canvas.inspect(|tree, layouts| {
+                let rows = layouts.iter().filter_map(|layout| {
+                    let node = tree.get(layout.node)?;
+                    let mut classes = node.class.raw().split_whitespace();
+                    let button_row = classes.clone().any(|class| class == "button-sample-row");
+                    let id = classes.find_map(|class| {
+                        class.strip_prefix("sample-id-").or_else(|| {
+                            class
+                                .strip_prefix("button-sample-")
+                                .filter(|&id| button_row && id != "row")
+                        })
+                    })?;
+                    let r = layout.rect;
+                    Some(serde_json::json!({"id":id,"x":r.origin.x,"y":r.origin.y,
+                        "width":r.size.width,"height":r.size.height}))
+                });
+                serde_json::Value::Array(rows.collect()).to_string()
             })
         })
     }
@@ -2535,7 +2565,7 @@ mod tests {
         use mikui_core::layout::Direction;
         assert!(super::native_component_root("input-group", true, Direction::Ltr, 80).is_some());
         assert!(super::native_component_root("input", true, Direction::Ltr, 80).is_some());
-        assert!(super::native_component_root("button", true, Direction::Ltr, 80).is_none());
+        assert!(super::native_component_root("popover", true, Direction::Ltr, 80).is_none());
         assert!(super::native_component_root("", true, Direction::Ltr, 80).is_none());
         let core = mikui_core::components::Mikui::new()
             .child(super::native_component_root("input-group", true, Direction::Ltr, 80).unwrap());
@@ -2545,6 +2575,32 @@ mod tests {
             .filter(|node| node.class.raw().starts_with("input-group "))
             .count();
         assert_eq!(groups, 3, "inline, textarea and disabled groups");
+    }
+
+    /// #1214: each compared family renders from the function the DOM page mounts.
+    #[test]
+    fn native_component_root_builds_the_six_compared_families() {
+        use mikui_core::layout::Direction;
+        for (id, marker) in [
+            ("card", "parity-card"),
+            ("button", "parity-btn-focus-target"),
+            ("input", "parity-input-focus-target"),
+            ("badge", "parity-badge"),
+            ("scroll", "parity-scroll"),
+            ("scroll-area", "parity-scroll"),
+            ("toggle", "parity-toggle-group"),
+            ("toggle-group", "parity-toggle-group"),
+        ] {
+            let root = super::native_component_root(id, true, Direction::Ltr, 80)
+                .unwrap_or_else(|| panic!("{id} is supported"));
+            let core = mikui_core::components::Mikui::new().child(root);
+            assert!(
+                core.tree()
+                    .nodes()
+                    .any(|n| n.class.raw().split_whitespace().any(|c| c == marker)),
+                "{id}: no {marker} node"
+            );
+        }
     }
 
     #[test]
@@ -3396,10 +3452,8 @@ mod tests {
     /// `CardTitle`/`CardContent` actually render (inherited from the page's
     /// `body { font-size: 14px }`, which the canvas has no equivalent of).
     /// The title also needs `leading-none` — shadcn's real `CardTitle`
-    /// carries that one explicitly (not via inheritance) — or the canvas's
-    /// generic line-height ratio grows the title row and shifts the
-    /// description/footer below it down relative to shadcn's layout even
-    /// once the font-size itself matches (see `walker.rs`'s
+    /// carries that one explicitly (not via inheritance) — or the title
+    /// takes the 20px line paired with 14px (see `walker.rs`'s
     /// `leading_none_class_resolves_line_height_to_exactly_the_font_size`
     /// for the line-height-specific coverage this fixture-level test can't
     /// reach, since it never runs the wgpu walker).
@@ -3888,29 +3942,10 @@ mod tests {
              margin, not just barely — box height={}, content length={content_len}",
             scroll_area_rect.size.height,
         );
-        // #505 review round 1 fix: each row's own spec is
-        // `.parity-scroll-item`'s `py-2 px-3` (0.5rem = 8px top/bottom
-        // padding) around 14px content with *no* explicit line-height of
-        // its own — it inherits `tokens.css`'s `body { font-size: 14px;
-        // line-height: 1.5 }` baseline (a unitless ratio CSS recomputes
-        // per descendant, landing at `14.0 * 1.5 = 21.0`), not shadcn's
-        // Tailwind `text-sm` recipe's `20.0` (`--text-sm--line-height:
-        // calc(1.25 / 0.875)`, which only governs `WgpuTheme::
-        // input_text_style_for_width`'s own distinct `.text-field.parity-
-        // input` rule) nor the flat `font_size * 1.25` catch-all's `17.5`.
-        // A row's own box also carries its `border-b` hairline as *extra*
-        // height (CSS always grows an auto-height box by its border
-        // thickness — `text_border_insets_px`), so 9 of these 10 rows
-        // (every one but the last, which has no `border-b`) are taller
-        // than a plain `21.0 + 8.0 * 2.0 = 37.0`: `37.0 + 1.0 = 38.0`.
-        // content_len is 9 bordered rows + 1 unbordered one back to back:
-        // `9.0 * 38.0 + 37.0 = 379.0` — matching the reference's own
-        // measured total for this exact row count, not just a per-row
-        // formula checked in isolation. #505's own regression (both round
-        // 1's first attempt and the original bug) landed short of this:
-        // the original bug's flat 33.5px/row (17.5 + 16, no border
-        // contribution) totalled 335px; round 1's `20.0`-ratio fix without
-        // the border contribution totalled 360px.
+        // Each row is `py-2 px-3` around 14px text. The DOM pane inherits
+        // `tokens.css`'s `line-height: 1.5`, so the row says
+        // `leading-normal`: 21 + 16 = 37px, plus a 1px `border-b` on all
+        // rows but the last. 9 × 38 + 37 = 379.
         const EXPECTED_CONTENT_LEN_PX: f32 = 379.0;
         assert!(
             (content_len - EXPECTED_CONTENT_LEN_PX).abs() < 0.5,
@@ -4134,7 +4169,7 @@ mod tests {
     ///
     /// | row               | DOM (mikui.html) | canvas (pre-#525 fix) | canvas (post-fix) |
     /// |-------------------|-------------------|------------------------|---------------------|
-    /// | card              | 198               | 196                    | 196 (known gap, see below) |
+    /// | card              | 197 (by the CSS)  | 196                    | 195 (known gap, see below) |
     /// | button-row        | 36                | 36                     | 36                  |
     /// | input-row         | 180               | 180                    | 180                 |
     /// | scroll-area       | 192               | 192                    | 192 (explicit h-48) |
@@ -4157,10 +4192,10 @@ mod tests {
     /// *explicit* size is interpreted, never how much extra space `auto`
     /// gets). That's exactly this gap's 2px: one top + one bottom border.
     /// Summing the walker's own recipe by hand (`py-6` top 24, the
-    /// header's `title` 14 `leading-none`, `gap-2` 8, `description` 21
-    /// `text-sm`'s own generic line-height, `gap-6` 24, `content` 21,
+    /// header's `title` 14 `leading-none`, `gap-2` 8, `description` 20
+    /// `text-sm`'s paired line, `gap-6` 24, `content` 21 `leading-normal`,
     /// `gap-6` 24, `footer` 36 `h-9` buttons, `py-6` bottom 24) comes to
-    /// exactly 196 — the walker's own content+padding total, with no
+    /// exactly 195 — the walker's own content+padding total, with no
     /// border added, confirming the walker (unlike the DOM) never reserves
     /// space for a Card's border at all.
     ///
@@ -4178,7 +4213,7 @@ mod tests {
     /// CSS-recipe-divergences scope. Tracked here, explicitly, as a real
     /// known gap rather than asserted as (false) DOM parity or waved off
     /// as noise — the assertion below pins the walker's own current,
-    /// internally-consistent value (196) as a regression guard only.
+    /// internally-consistent value (195) as a regression guard only.
     ///
     /// `toggle-row`/`slider-row` are a *different* kind of gap, and also
     /// deliberately **not** asserted against the DOM column above: both
@@ -4298,7 +4333,7 @@ mod tests {
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
-            ("card", RowParity::KnownGap(196.0)),
+            ("card", RowParity::KnownGap(195.0)),
             ("button-row", RowParity::DomMatch(36.0)),
             ("input-row", RowParity::DomMatch(180.0)),
             ("scroll-area", RowParity::DomMatch(192.0)),
@@ -4338,20 +4373,20 @@ mod tests {
             // horizontal rule — this one genuinely does match that CSS
             // recipe, not just the walker's own current value.
             ("separator-row", RowParity::DomMatch(1.0)),
-            ("label-row", RowParity::KnownGap(50.0)),
+            ("label-row", RowParity::KnownGap(48.0)),
             ("textarea-row", RowParity::KnownGap(260.0)),
             // #581: same "no one has run compare-computed-styles.mjs
             // against shadcn.html's real tabs.tsx/select.tsx markup yet"
             // reasoning as the checkbox/radio-group/label/textarea rows
             // above — pinned as a regression guard only.
-            ("tabs-row", RowParity::KnownGap(128.0)),
+            ("tabs-row", RowParity::KnownGap(136.0)),
             ("select-row", RowParity::KnownGap(36.0)),
-            ("alert-row", RowParity::KnownGap(140.0)),
+            ("alert-row", RowParity::KnownGap(136.0)),
             ("skeleton-row", RowParity::KnownGap(44.0)),
             ("breadcrumb-row", RowParity::KnownGap(20.0)),
-            ("avatar-row", RowParity::KnownGap(20.0)),
-            ("collapsible-row", RowParity::KnownGap(100.0)),
-            ("accordion-row", RowParity::KnownGap(115.0)),
+            ("avatar-row", RowParity::KnownGap(24.0)),
+            ("collapsible-row", RowParity::KnownGap(104.0)),
+            ("accordion-row", RowParity::KnownGap(119.0)),
             ("pagination-row", RowParity::KnownGap(36.0)),
             ("input-otp-row", RowParity::KnownGap(40.0)),
             ("command-row", RowParity::KnownGap(144.0)),
@@ -4393,19 +4428,10 @@ mod tests {
             );
         }
 
-        // `toggle-group-row`'s own fix closed #525's one real, CSS-
-        // governed gap (confirmed at 966.0 before #581's seven new rows
-        // below were appended). The first 5 of those 7 (checkbox/
-        // radio-group/separator/label/textarea), each with its own
-        // `mt-6` (24px) margin on top, brought the total to 966 + 521
-        // (401 own heights + 5*24 margins) = 1487. Tabs/Select (128 + 36
-        // own heights, + 2*24 margins = 212) bring the total to 1487 +
-        // 212 = 1699. The #271 menu-triggers row adds 36px plus its
-        // 24px top margin. The #274 Table adds its own 100px height and
-        // 24px top margin, and the #582 rows add 995px including their margins.
+        // The sum of the pinned rows and their margins.
         let natural_height = mikui_graphics::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 2878.0).abs() < 0.5,
+            (natural_height - 2891.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"

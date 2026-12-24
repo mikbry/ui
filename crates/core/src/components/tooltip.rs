@@ -1,4 +1,5 @@
-//! Controlled, display-only tooltip schema shared with the existing WGPU atom.
+//! Tooltip schema shared with the existing WGPU atom: controlled by its host, or
+//! attached to a button.
 
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
@@ -8,9 +9,12 @@ use crate::geometry::{Point, Rect, Size};
 use crate::headless::TooltipState;
 use crate::overlay::{place_anchored, Anchor, Side};
 
-/// A floating description. The host owns the anchor and [`TooltipState`],
-/// publishes visibility with [`update`], and places this node last for WGPU
-/// paint order. It never takes focus or handles pointer input itself.
+/// A floating description. Attached to a button with [`Tooltip::trigger`], it
+/// opens on that button's hover and focus in the DOM and Graphics renderers.
+/// Without a trigger it is controlled: the host owns the anchor and
+/// [`TooltipState`], publishes visibility with [`update`], and places this node
+/// last for WGPU paint order. The description never takes focus or handles
+/// pointer input itself.
 pub struct Tooltip {
     props: Value,
     class: String,

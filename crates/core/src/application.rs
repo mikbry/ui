@@ -1,0 +1,481 @@
+//! The application and its windows (ADR 0022).
+//!
+//! [`Application`] holds what every window shares and the windows declared on
+//! it. [`Application::run_on`] runs them on a [`Platform`]. It delivers the
+//! platform's events and does not interpret input. It also runs the
+//! application's tasks ([`crate::state`]).
+//!
+//! Not part of the prelude.
+
+use std::cell::RefCell;
+use std::future::Future;
+use std::ops::ControlFlow;
+use std::rc::Rc;
+
+use mikui_runtime::AppTree;
+
+use crate::components::{lower_tree, Component, LowerToTree, LoweringRegistry, Mikui};
+use crate::error::MikuiError;
+use crate::geometry::Size;
+use crate::interaction::InteractionState;
+use crate::platform::{
+    ApplicationState, Platform, PlatformError, PlatformEvent, WakeHandle, WindowId, WindowOptions,
+};
+use crate::state::engine::{discard, enter};
+use crate::state::{Engine, Limits, Scope, State, Task};
+use crate::theme::ThemeMode;
+
+/// A window to open: its options and its content.
+#[must_use]
+#[derive(Default)]
+pub struct Window {
+    options: WindowOptions,
+    children: Vec<Box<dyn Component>>,
+}
+
+impl Window {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the title. An empty title counts as not given.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.options.title = title.into();
+        self
+    }
+
+    /// Set the content size in logical pixels.
+    pub fn size(mut self, size: Size) -> Self {
+        self.options.size = Some(size);
+        self
+    }
+
+    /// Append a component. It is lowered when the application runs.
+    pub fn child(mut self, child: impl Component + 'static) -> Self {
+        self.children.push(Box::new(child));
+        self
+    }
+}
+
+impl std::fmt::Debug for Window {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Window")
+            .field("options", &self.options)
+            .field("children", &self.children.len())
+            .finish()
+    }
+}
+
+/// What all windows of one application share. There is one per application.
+pub struct SharedState {
+    registry: LoweringRegistry,
+    appearance: ThemeMode,
+    wake: Option<WakeHandle>,
+    windows: Vec<WindowId>,
+    scope: Scope,
+}
+
+impl SharedState {
+    /// The application's root owner: its states and tasks end with it.
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// The components the application can lower.
+    pub fn registry(&self) -> &LoweringRegistry {
+        &self.registry
+    }
+
+    /// Light, dark or the system's choice.
+    pub fn appearance(&self) -> ThemeMode {
+        self.appearance
+    }
+
+    pub fn set_appearance(&mut self, appearance: ThemeMode) {
+        self.appearance = appearance;
+    }
+
+    /// Wakes the event loop from any thread; `None` before it runs.
+    pub fn wake_handle(&self) -> Option<&WakeHandle> {
+        self.wake.as_ref()
+    }
+
+    /// The open windows, in the order they were declared.
+    pub fn window_ids(&self) -> &[WindowId] {
+        &self.windows
+    }
+}
+
+impl std::fmt::Debug for SharedState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedState")
+            .field("appearance", &self.appearance)
+            .field("windows", &self.windows)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An open window and the state that belongs to it alone.
+pub struct RunningWindow {
+    id: WindowId,
+    options: WindowOptions,
+    /// The retained tree.
+    pub tree: AppTree,
+    /// Focus, hover, scroll and text-gesture state, bound to [`Self::tree`].
+    pub interaction: InteractionState,
+    scope: Scope,
+}
+
+impl RunningWindow {
+    pub fn id(&self) -> WindowId {
+        self.id
+    }
+
+    /// The options the window was created with.
+    pub fn options(&self) -> &WindowOptions {
+        &self.options
+    }
+
+    /// The window's own owner, closed when the window closes.
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// Drop the tree, whose callbacks may use states, then close the owner.
+    fn close(self) {
+        discard(self.tree);
+        discard(self.interaction);
+        self.scope.close();
+    }
+}
+
+impl std::fmt::Debug for RunningWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunningWindow")
+            .field("id", &self.id)
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The windows one event gives access to.
+#[derive(Debug)]
+pub struct Windows<'a> {
+    // Only the named window when the event names one, else every open window.
+    open: &'a mut [RunningWindow],
+    named: bool,
+}
+
+impl Windows<'_> {
+    /// The window the event names; `None` for an application-wide event.
+    pub fn current(&mut self) -> Option<&mut RunningWindow> {
+        if self.named {
+            self.open.first_mut()
+        } else {
+            None
+        }
+    }
+
+    /// An open window by id. An event that names a window reaches only that one.
+    pub fn get_mut(&mut self, id: WindowId) -> Option<&mut RunningWindow> {
+        self.open.iter_mut().find(|window| window.id == id)
+    }
+}
+
+/// What the handler of [`Application::run_on`] is given for one event.
+pub struct EventContext<'a> {
+    pub platform: &'a mut dyn Platform,
+    pub shared: &'a mut SharedState,
+    pub event: &'a PlatformEvent,
+    pub windows: Windows<'a>,
+}
+
+/// An application: the shared state and the declared windows.
+#[must_use]
+pub struct Application {
+    shared: SharedState,
+    windows: Vec<Window>,
+    // Last: components that were never lowered are dropped before it.
+    engine: Engine,
+}
+
+impl Default for Application {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Application {
+    /// An application with the built-in components and no window.
+    pub fn new() -> Self {
+        Self::with_limits(Limits::default())
+    }
+
+    /// [`new`](Self::new) with other limits of the changes sent from other
+    /// threads. Provisional, as [`Limits`] is.
+    pub fn with_limits(limits: Limits) -> Self {
+        let engine = Engine::with_limits(limits);
+        Self {
+            shared: SharedState {
+                registry: LoweringRegistry::with_defaults(),
+                appearance: ThemeMode::System,
+                wake: None,
+                windows: Vec::new(),
+                scope: engine.scope(),
+            },
+            windows: Vec::new(),
+            engine,
+        }
+    }
+
+    /// The application's root owner.
+    pub fn scope(&self) -> Scope {
+        self.shared.scope
+    }
+
+    /// A state of the application, freed when it ends.
+    #[track_caller]
+    pub fn state<T: 'static>(&self, value: T) -> State<T> {
+        self.scope().state(value)
+    }
+
+    /// Run `future` while the application runs; see [`Scope::spawn`].
+    pub fn spawn(&self, future: impl Future<Output = ()> + 'static) -> Task {
+        self.scope().spawn(future)
+    }
+
+    /// Run `future` under a name; see [`Scope::spawn_named`].
+    pub fn spawn_named(
+        &self,
+        name: impl Into<String>,
+        future: impl Future<Output = ()> + 'static,
+    ) -> Task {
+        self.scope().spawn_named(name, future)
+    }
+
+    /// Register a component type for every window.
+    pub fn register<T: LowerToTree + 'static>(mut self) -> Self {
+        self.shared.registry.register::<T>();
+        self
+    }
+
+    /// Declare a window.
+    pub fn window(mut self, window: Window) -> Self {
+        self.windows.push(window);
+        self
+    }
+
+    pub fn shared(&self) -> &SharedState {
+        &self.shared
+    }
+
+    /// The single window of a platform that has one, with its content lowered.
+    ///
+    /// Fails when the application has no window or several, when a component
+    /// type is not registered, or when it has a state or a task, which this
+    /// path has no loop to serve.
+    pub fn into_single_window(mut self) -> Result<(WindowOptions, Mikui), MikuiError> {
+        if !self.engine.is_empty() {
+            return Err(MikuiError::initialization(
+                "this platform has no loop for states and tasks; run the application with run_on",
+            ));
+        }
+        let count = self.windows.len();
+        let window = match self.windows.pop() {
+            Some(window) if count == 1 => window,
+            _ => {
+                return Err(MikuiError::initialization(format!(
+                    "this platform takes exactly one window; the application has {count}"
+                )))
+            }
+        };
+        let core =
+            Mikui::from_registry(self.shared.registry, window.children).map_err(content_error)?;
+        Ok((window.options, core))
+    }
+
+    /// Run the application on `platform`.
+    ///
+    /// The windows are created at [`PlatformEvent::Started`], in declared order.
+    /// `handler` then gets every event, `Started` included; events for windows
+    /// that are not open are dropped. A window closes after the handler returns
+    /// from its [`PlatformEvent::CloseRequested`], and the loop ends with the
+    /// last one. On a platform whose `run` returns at once, a later failure to
+    /// create a window is not returned.
+    ///
+    /// # Errors
+    ///
+    /// No window, a component type that is not registered, a window the
+    /// platform cannot create, or a failure of the platform's loop.
+    pub fn run_on(
+        self,
+        platform: &mut dyn Platform,
+        handler: impl FnMut(EventContext<'_>) + 'static,
+    ) -> Result<(), MikuiError> {
+        let Self {
+            shared,
+            windows,
+            engine,
+        } = self;
+        let mut running = Running {
+            open: Vec::new(),
+            pending: Vec::with_capacity(windows.len()),
+            handler: Some(handler),
+            shared,
+            engine,
+        };
+        if windows.is_empty() {
+            return Err(MikuiError::initialization("the application has no window"));
+        }
+        running.lower(windows)?;
+
+        let failure = Rc::new(RefCell::new(None));
+        let reported = Rc::clone(&failure);
+        let state = ApplicationState::new(move |platform, event| {
+            running.deliver(platform, event).unwrap_or_else(|error| {
+                *reported.borrow_mut() = Some(error);
+                ControlFlow::Break(())
+            })
+        });
+
+        let result = platform.run(state);
+        if let Some(error) = failure.borrow_mut().take() {
+            return Err(error.into());
+        }
+        Ok(result?)
+    }
+}
+
+/// What the loop owns. Dropping it closes every window, then the application.
+struct Running<H> {
+    open: Vec<RunningWindow>,
+    pending: Vec<(WindowOptions, AppTree)>,
+    handler: Option<H>,
+    shared: SharedState,
+    engine: Engine,
+}
+
+impl<H: FnMut(EventContext<'_>)> Running<H> {
+    fn lower(&mut self, windows: Vec<Window>) -> Result<(), MikuiError> {
+        let _current = enter(self.engine.id());
+        for window in windows {
+            let tree = lower_tree(&self.shared.registry, window.children).map_err(content_error)?;
+            self.pending.push((window.options, tree));
+        }
+        Ok(())
+    }
+
+    /// Create the declared windows. On a failure, close those already made.
+    fn start(&mut self, platform: &mut dyn Platform) -> Result<(), PlatformError> {
+        let wake = platform.wake_handle();
+        self.engine.attach(wake.clone());
+        self.shared.wake = Some(wake);
+        for (options, tree) in std::mem::take(&mut self.pending) {
+            match platform.create_window(&options) {
+                Ok(id) => {
+                    let mut interaction = InteractionState::default();
+                    interaction.bind(&tree);
+                    self.shared.windows.push(id);
+                    self.open.push(RunningWindow {
+                        id,
+                        options,
+                        tree,
+                        interaction,
+                        scope: self.shared.scope.child(),
+                    });
+                }
+                Err(error) => {
+                    self.shared.windows.clear();
+                    for window in std::mem::take(&mut self.open) {
+                        platform.close_window(window.id);
+                        window.close();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn deliver(
+        &mut self,
+        platform: &mut dyn Platform,
+        event: PlatformEvent,
+    ) -> Result<ControlFlow<()>, PlatformError> {
+        let _current = enter(self.engine.id());
+        if event == PlatformEvent::Started {
+            self.start(platform)?;
+        }
+        // Before the handler, so that it sees the changed states.
+        if event == PlatformEvent::Wake {
+            self.engine.turn();
+        }
+
+        let named = match &event {
+            PlatformEvent::CloseRequested(window)
+            | PlatformEvent::Resized { window, .. }
+            | PlatformEvent::Input { window, .. } => Some(*window),
+            _ => None,
+        };
+        let open = &mut self.open;
+        let index = match named {
+            Some(id) => match open.iter().position(|window| window.id == id) {
+                Some(index) => Some(index),
+                None => return Ok(ControlFlow::Continue(())),
+            },
+            None => None,
+        };
+        if let Some(handler) = &mut self.handler {
+            handler(EventContext {
+                platform: &mut *platform,
+                shared: &mut self.shared,
+                event: &event,
+                windows: Windows {
+                    named: index.is_some(),
+                    open: match index {
+                        Some(index) => std::slice::from_mut(&mut open[index]),
+                        None => open,
+                    },
+                },
+            });
+        }
+
+        if let (PlatformEvent::CloseRequested(_), Some(index)) = (&event, index) {
+            // Out of the list before it drops: its callbacks may run code.
+            let window = open.remove(index);
+            self.shared.windows.retain(|&id| id != window.id);
+            platform.close_window(window.id);
+            window.close();
+            if open.is_empty() {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+}
+
+impl<H> Drop for Running<H> {
+    fn drop(&mut self) {
+        let _current = enter(self.engine.id());
+        for window in self.open.drain(..) {
+            window.close();
+        }
+        self.pending.drain(..).for_each(discard);
+        // What the handler captured may use states too.
+        discard(self.handler.take());
+        self.engine.close();
+    }
+}
+
+impl std::fmt::Debug for Application {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Application")
+            .field("shared", &self.shared)
+            .field("windows", &self.windows)
+            .finish()
+    }
+}
+
+fn content_error(error: mikui_runtime::ClassParseError) -> MikuiError {
+    MikuiError::initialization(format!("window content: {error}"))
+}

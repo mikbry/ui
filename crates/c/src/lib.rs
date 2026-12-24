@@ -28,11 +28,14 @@
 
 #![allow(clippy::missing_safety_doc)] // every `unsafe fn` carries an inline SAFETY comment
 
-use std::cell::RefCell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::AssertUnwindSafe;
 use std::ptr;
+use std::rc::Rc;
 
+use mikui_core::state::{Engine, StateId};
 use mikui_runtime::interact::{self, InteractError, ResolveError, Selector};
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ImageFit, ImageSource, NodeId, StyleClass, TextVariant,
@@ -48,6 +51,8 @@ pub struct MikuiApp {
     /// [`mikui_app_register_callback`]. Indexed by `ActionId.index()`.
     /// Generation is stored alongside so we can ignore stale fires.
     callbacks: RefCell<Vec<Option<ForeignCallback>>>,
+    /// The application's states.
+    engine: Engine,
 }
 
 struct ForeignCallback {
@@ -313,18 +318,25 @@ pub extern "C" fn mikui_app_new() -> *mut MikuiApp {
         let app = MikuiApp {
             tree: RefCell::new(AppTree::new()),
             callbacks: RefCell::new(Vec::new()),
+            // A registered engine leaves a reference with the thread that
+            // made it, and the host may free the app on another one.
+            engine: Engine::unregistered(),
         };
         Box::into_raw(Box::new(app))
     })
 }
 
-/// Free a mikui application.
+/// Free a mikui application. Each state's `release` is called once, before
+/// anything else of the application is freed.
 #[no_mangle]
 pub unsafe extern "C" fn mikui_app_free(app: *mut MikuiApp) {
     ffi_guard((), || {
         if app.is_null() {
             return;
         }
+        // The states go first, while the app is whole: a `release` may call it.
+        // SAFETY: `app` was produced by `mikui_app_new` and is not yet freed.
+        unsafe { &*app }.engine.close();
         // SAFETY: `app` was produced by `Box::into_raw` in `mikui_app_new` and
         // the host is responsible for calling `mikui_app_free` exactly once. We
         // reconstruct the Box and drop it.
@@ -1383,6 +1395,161 @@ pub unsafe extern "C" fn mikui_app_set_focus(
 }
 
 // -------------------------------------------------------------------------
+// States — a pointer of the host's and the function that frees it
+// -------------------------------------------------------------------------
+
+/// Names one state of one application. A `generation` of 0 is never live.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MikuiStateId {
+    /// Which application the state belongs to.
+    pub application: u64,
+    /// The state's place in it.
+    pub index: u32,
+    /// Which use of that place this is.
+    pub generation: u32,
+}
+
+impl From<StateId> for MikuiStateId {
+    fn from(id: StateId) -> Self {
+        Self {
+            application: id.application(),
+            index: id.index(),
+            generation: id.generation(),
+        }
+    }
+}
+
+impl From<MikuiStateId> for StateId {
+    fn from(id: MikuiStateId) -> Self {
+        StateId::new(id.application, id.index, id.generation)
+    }
+}
+
+fn invalid_state() -> MikuiStateId {
+    MikuiStateId {
+        application: 0,
+        index: 0,
+        generation: 0,
+    }
+}
+
+/// The host's object. `release` is set once the application has taken it, so a
+/// refused one stays the host's.
+struct ForeignValue {
+    data: *mut c_void,
+    release: Cell<Option<extern "C" fn(*mut c_void)>>,
+}
+
+impl ForeignValue {
+    fn new(data: *mut c_void) -> Rc<Self> {
+        Rc::new(Self {
+            data,
+            release: Cell::new(None),
+        })
+    }
+}
+
+impl Drop for ForeignValue {
+    fn drop(&mut self) {
+        if let Some(release) = self.release.get() {
+            release(self.data);
+        }
+    }
+}
+
+/// Keep `data` as a state of the application. mikui calls `release(data)`
+/// once, when the state gets another value or the application is freed;
+/// `release` may be NULL.
+///
+/// On failure the returned id has `generation` 0, and the caller keeps `data`.
+///
+/// `release` runs with no borrow of the application held. It may call any
+/// `mikui_app_*` function on the same application except `mikui_app_free`.
+/// While the application is being freed, all its states are already closed,
+/// and the state functions of another application fail.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_state_new(
+    app: *mut MikuiApp,
+    data: *mut c_void,
+    release: Option<extern "C" fn(*mut c_void)>,
+) -> MikuiStateId {
+    ffi_guard(invalid_state(), || {
+        if app.is_null() {
+            return invalid_state();
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let value = ForeignValue::new(data);
+        let kept: Rc<dyn Any> = value.clone();
+        match app_ref.engine.insert(app_ref.engine.scope(), kept) {
+            Ok(id) => {
+                value.release.set(release);
+                id.into()
+            }
+            Err(_) => invalid_state(),
+        }
+    })
+}
+
+/// The pointer a state holds. NULL when `id` is not live or names another
+/// application, so a state that holds NULL reads the same.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_state_get(
+    app: *const MikuiApp,
+    id: MikuiStateId,
+) -> *mut c_void {
+    ffi_guard(ptr::null_mut(), || {
+        if app.is_null() {
+            return ptr::null_mut();
+        }
+        // SAFETY: see `mikui_app_root`.
+        let app_ref = unsafe { &*app };
+        let value = app_ref.engine.get(id.into()).ok();
+        value
+            .and_then(|value| value.downcast_ref::<ForeignValue>().map(|value| value.data))
+            .unwrap_or(ptr::null_mut())
+    })
+}
+
+/// Put `data` in a live state. The old value's `release` is called once, after
+/// the new one is in place; see [`mikui_app_state_new`] for what it may call.
+///
+/// On an error, also for an id of another application, the caller keeps `data`.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_state_set(
+    app: *mut MikuiApp,
+    id: MikuiStateId,
+    data: *mut c_void,
+    release: Option<extern "C" fn(*mut c_void)>,
+) -> MikuiResult {
+    ffi_guard(panic_result(), || {
+        if app.is_null() {
+            return MikuiResult::error(
+                MikuiErrorCode::MikuiInvalidParameter,
+                "App pointer is null",
+            );
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let value = ForeignValue::new(data);
+        let kept: Rc<dyn Any> = value.clone();
+        match app_ref.engine.replace(id.into(), kept) {
+            Ok(old) => {
+                value.release.set(release);
+                drop(value);
+                // Last: the old value's `release` may change the state again.
+                drop(old);
+                MikuiResult::success()
+            }
+            Err(error) => {
+                MikuiResult::error(MikuiErrorCode::MikuiInvalidParameter, &error.to_string())
+            }
+        }
+    })
+}
+
+// -------------------------------------------------------------------------
 // Renderer entry — console
 // -------------------------------------------------------------------------
 
@@ -1524,6 +1691,17 @@ pub static MIKUI_IMAGE_FIT_COVER: c_int = 1;
 mod tests {
     use super::*;
     use std::ffi::CString;
+
+    #[test]
+    fn the_thread_that_makes_an_app_keeps_no_reference_to_its_engine() {
+        let app = mikui_app_new();
+        // SAFETY: `app` is live until it is freed here, once.
+        unsafe {
+            // A handle looks its engine up in the thread's registry.
+            assert!((*app).engine.scope().is_closed());
+            mikui_app_free(app);
+        }
+    }
 
     #[test]
     fn build_a_tree_through_the_handle_api() {
@@ -3201,6 +3379,57 @@ mod tests {
             assert!(matches!(result.code, MikuiErrorCode::MikuiWrongNodeKind));
             mikui_free_error_message(result.message as *mut c_char);
 
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn a_password_field_is_masked_in_the_snapshot_json() {
+        use mikui_runtime::{snapshot::TreeSnapshot, NodeKind, TextFieldKind};
+
+        let secret = "pä日ss-Zq9";
+        let make_password = |tree: &mut AppTree, id| {
+            let NodeKind::TextField(field) = &mut tree.get_mut(id).unwrap().kind else {
+                panic!("not a text field");
+            };
+            field.kind = TextFieldKind::Password;
+            tree.set_text_field_value(id, secret, 7, Some(9));
+        };
+
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let id = tree
+            .push_text_field(root, "", "Password", "", false, false, None)
+            .unwrap();
+        make_password(&mut tree, id);
+
+        // SAFETY: every pointer below is owned by this test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let placeholder = CString::new("Password").unwrap();
+            let empty = CString::new("").unwrap();
+            let field = mikui_app_text_field_child(
+                app,
+                root,
+                empty.as_ptr(),
+                placeholder.as_ptr(),
+                empty.as_ptr(),
+                0,
+                0,
+                ptr::null(),
+            );
+            assert_ne!(field, invalid_node());
+            make_password(&mut (*app).tree.borrow_mut(), field.into());
+
+            let json_ptr = mikui_app_snapshot_json(app);
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap();
+            for part in ["pä", "日", "Zq9"] {
+                assert!(!json.contains(part), "{part:?} is in {json}");
+            }
+            assert!(json.contains(r#""field_kind":"password""#));
+            assert_eq!(json, TreeSnapshot::of(&tree).to_json());
+            mikui_free_error_message(json_ptr);
             mikui_app_free(app);
         }
     }

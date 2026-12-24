@@ -159,6 +159,11 @@ pub enum KindSnapshot {
         anchor: Option<usize>,
         disabled: bool,
         invalid: bool,
+        /// Marks a password, whose `value`, `caret` and `anchor` are those of
+        /// the masked text: a snapshot never carries the secret. Absent from
+        /// the JSON of every other field. Not `kind`: that is the serde tag.
+        #[serde(skip_serializing_if = "is_not_password")]
+        field_kind: crate::tree::TextFieldKind,
     },
     /// Summarized, not a byte-for-byte mirror of [`crate::tree::ImageProps`]
     /// (#196): `source` collapses to a cheap discriminant (`"texture"` or
@@ -188,6 +193,10 @@ pub enum KindSnapshot {
         type_name: String,
         props: serde_json::Value,
     },
+}
+
+fn is_not_password(kind: &crate::tree::TextFieldKind) -> bool {
+    *kind != crate::tree::TextFieldKind::Password
 }
 
 /// Cheap discriminant for [`crate::tree::ImageSource`] (#196) — see
@@ -249,12 +258,13 @@ impl NodeSnapshot {
             crate::tree::NodeKind::TableRow(_) => KindSnapshot::TableRow,
             crate::tree::NodeKind::TableCell(c) => KindSnapshot::TableCell { cell_kind: c.kind },
             crate::tree::NodeKind::TextField(f) => KindSnapshot::TextField {
-                value: f.value.clone(),
+                value: f.display_value().into_owned(),
                 placeholder: f.placeholder.clone(),
-                caret: f.caret,
-                anchor: f.anchor,
+                caret: f.display_offset(f.caret),
+                anchor: f.anchor.map(|at| f.display_offset(at)),
                 disabled: f.disabled,
                 invalid: f.invalid,
+                field_kind: f.kind,
             },
             crate::tree::NodeKind::Image(img) => KindSnapshot::Image {
                 source: match &img.source {
@@ -328,6 +338,7 @@ impl TreeSnapshot {
 mod tests {
     use super::*;
     use crate::props::{ButtonVariant, TextVariant};
+    use crate::tree::{NodeKind, TextFieldKind, TextFieldProps};
 
     fn build_sample_tree() -> AppTree {
         // Mirror the showcase shape: View → (Text + Button) under root.
@@ -543,5 +554,151 @@ mod tests {
         };
         let json = serde_json::to_string(&colors).unwrap();
         assert_eq!(json, "{\"fill\":{\"r\":1,\"g\":2,\"b\":3,\"a\":4}}");
+    }
+
+    const SECRET: &str = "pä日ss-Zq9";
+
+    fn password_tree() -> (AppTree, NodeId) {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let id = tree
+            .push_text_field(root, "", "Password", "w-4", false, false, None)
+            .unwrap();
+        let NodeKind::TextField(field) = &mut tree.get_mut(id).unwrap().kind else {
+            panic!("not a text field");
+        };
+        field.kind = TextFieldKind::Password;
+        // Caret before the second `s`, anchor before `Z`.
+        tree.set_text_field_value(id, SECRET, 7, Some(9));
+        (tree, id)
+    }
+
+    fn assert_no_secret(text: &str) {
+        for part in [SECRET, "pä", "日", "Zq9"] {
+            assert!(!text.contains(part), "{part:?} is in {text}");
+        }
+    }
+
+    #[test]
+    fn a_password_snapshot_carries_only_the_masked_text() {
+        let (tree, _) = password_tree();
+        let snapshot = TreeSnapshot::of(&tree);
+        for text in [
+            snapshot.to_json(),
+            snapshot.to_json_pretty(),
+            format!("{snapshot:?}"),
+            format!("{snapshot:#?}"),
+        ] {
+            assert_no_secret(&text);
+        }
+        assert!(snapshot.to_json().contains(r#""field_kind":"password""#));
+        let KindSnapshot::TextField {
+            value,
+            caret,
+            anchor,
+            ..
+        } = &snapshot.nodes[0].children[0].kind
+        else {
+            panic!("not a text field");
+        };
+        assert_eq!(value, &"•".repeat(9));
+        assert_eq!((*caret, *anchor), (12, Some(18)));
+        assert!(value.is_char_boundary(*caret));
+        assert!(value.is_char_boundary(anchor.unwrap()));
+    }
+
+    #[test]
+    fn a_password_is_masked_in_the_debug_output_of_the_tree_types() {
+        let (tree, id) = password_tree();
+        let node = tree.get(id).unwrap();
+        let NodeKind::TextField(props) = &node.kind else {
+            panic!("not a text field");
+        };
+        for text in [
+            format!("{props:?}"),
+            format!("{props:#?}"),
+            format!("{:?}", node.kind),
+            format!("{:#?}", node.kind),
+            format!("{node:?}"),
+            format!("{node:#?}"),
+            format!("{tree:?}"),
+            format!("{tree:#?}"),
+        ] {
+            assert_no_secret(&text);
+        }
+        assert!(format!("{props:?}").contains("caret: 12, anchor: Some(18)"));
+    }
+
+    #[test]
+    fn serializing_a_password_keeps_its_value() {
+        let (tree, id) = password_tree();
+        let NodeKind::TextField(props) = &tree.get(id).unwrap().kind else {
+            panic!("not a text field");
+        };
+        let json = serde_json::to_string(props).unwrap();
+        let back: TextFieldProps = serde_json::from_str(&json).unwrap();
+        assert_eq!(&back, props);
+        assert_eq!(back.value, SECRET);
+        assert_eq!((back.caret, back.anchor), (7, Some(9)));
+    }
+
+    #[test]
+    fn a_plain_field_debugs_as_derived() {
+        let mut props = TextFieldProps::new("pä日ss");
+        props.anchor = Some(1);
+        props.id = Some("name".into());
+        props.placeholder = "Name".into();
+        assert_eq!(
+            format!("{props:?}"),
+            "TextFieldProps { value: \"pä日ss\", kind: Text, required: false, \
+             placeholder: \"Name\", caret: 8, anchor: Some(1), disabled: false, \
+             invalid: false, id: Some(\"name\") }"
+        );
+        assert_eq!(
+            format!("{props:#?}"),
+            r#"TextFieldProps {
+    value: "pä日ss",
+    kind: Text,
+    required: false,
+    placeholder: "Name",
+    caret: 8,
+    anchor: Some(
+        1,
+    ),
+    disabled: false,
+    invalid: false,
+    id: Some(
+        "name",
+    ),
+}"#
+        );
+    }
+
+    #[test]
+    fn text_and_email_nodes_keep_their_json() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        tree.push_text(root, "hi", TextVariant::Body, "p-1")
+            .unwrap();
+        let email = tree
+            .push_text_field(root, "a@b.co", "Email", "w-4", false, false, None)
+            .unwrap();
+        let NodeKind::TextField(field) = &mut tree.get_mut(email).unwrap().kind else {
+            panic!("not a text field");
+        };
+        field.kind = TextFieldKind::Email;
+        let snapshot = TreeSnapshot::of(&tree);
+        let json: Vec<String> = snapshot.nodes[0]
+            .children
+            .iter()
+            .map(|node| serde_json::to_string(node).unwrap())
+            .collect();
+        assert_eq!(
+            json,
+            [
+                r#"{"id":{"index":1,"generation":0},"parent":{"index":0,"generation":0},"kind":"text","content":"hi","variant":"body","class":"p-1","resolved":{"flex":false,"flex_column":false,"flex_wrap":false,"flex_grow":false,"items_center":false,"justify_between":false,"justify_center":false,"justify_around":false,"justify_evenly":false,"container":false,"mx_auto":false,"mt_auto":false,"hidden":false,"shrink_0":false,"gap":null,"space_x":null,"space_y":null,"margin_bottom":null,"margin_top":null,"padding":1,"padding_x":null,"padding_y":null,"height":null,"height_auto":false,"width":null,"max_width":null,"max_w_4xl":false,"text_size":null,"font_medium":false,"font_semibold":false,"font_bold":false,"text_center":false,"tracking_tight":false,"leading_none":false,"border":false,"border_top":false,"border_bottom":false,"rounded_lg":false,"shadow_sm":false,"background":null,"foreground":null,"tier2_count":0,"unknown_count":0,"hover":null,"focus":null,"disabled":null,"active":null,"sm":null,"md":null},"children":[]}"#,
+                r#"{"id":{"index":2,"generation":0},"parent":{"index":0,"generation":0},"kind":"text_field","value":"a@b.co","placeholder":"Email","caret":6,"anchor":null,"disabled":false,"invalid":false,"class":"w-4","resolved":{"flex":false,"flex_column":false,"flex_wrap":false,"flex_grow":false,"items_center":false,"justify_between":false,"justify_center":false,"justify_around":false,"justify_evenly":false,"container":false,"mx_auto":false,"mt_auto":false,"hidden":false,"shrink_0":false,"gap":null,"space_x":null,"space_y":null,"margin_bottom":null,"margin_top":null,"padding":null,"padding_x":null,"padding_y":null,"height":null,"height_auto":false,"width":4,"max_width":null,"max_w_4xl":false,"text_size":null,"font_medium":false,"font_semibold":false,"font_bold":false,"text_center":false,"tracking_tight":false,"leading_none":false,"border":false,"border_top":false,"border_bottom":false,"rounded_lg":false,"shadow_sm":false,"background":null,"foreground":null,"tier2_count":0,"unknown_count":0,"hover":null,"focus":null,"disabled":null,"active":null,"sm":null,"md":null},"children":[]}"#,
+            ]
+        );
     }
 }

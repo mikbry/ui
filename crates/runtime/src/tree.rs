@@ -16,11 +16,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{ActionId, ActionRegistry, RuntimeCtx};
+use crate::actions::{ActionId, ActionRegistry, ActionValue, RuntimeCtx};
 use crate::props::{
     ButtonVariant, ImageFit, ImageFormat, TableCellKind, TableSectionKind, TextVariant,
 };
-use crate::style::{ClassParseError, ColorRole, ResolvedStyle, StyleClass};
+use crate::style::{ClassParseError, ColorRole, ResolvedStyle, StyleClass, TextSize};
 
 /// Opaque handle to a node in the [`AppTree`].
 ///
@@ -420,7 +420,8 @@ pub enum TextFieldKind {
     File,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Serialization round trips the user's value, a password's included.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextFieldProps {
     pub value: String,
     #[serde(default)]
@@ -501,6 +502,34 @@ impl TextFieldProps {
             invalid: false,
             id: None,
         }
+    }
+}
+
+/// As derived, except that a password shows its masked value and offsets.
+impl std::fmt::Debug for TextFieldProps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            value: _,
+            kind,
+            required,
+            placeholder,
+            caret,
+            anchor,
+            disabled,
+            invalid,
+            id,
+        } = self;
+        f.debug_struct("TextFieldProps")
+            .field("value", &self.display_value())
+            .field("kind", kind)
+            .field("required", required)
+            .field("placeholder", placeholder)
+            .field("caret", &self.display_offset(*caret))
+            .field("anchor", &anchor.map(|at| self.display_offset(at)))
+            .field("disabled", disabled)
+            .field("invalid", invalid)
+            .field("id", id)
+            .finish()
     }
 }
 
@@ -671,7 +700,16 @@ pub struct AppTree {
     /// caret-visibility decision (should `mikui-graphics` paint one this frame?)
     /// lives in the shared tree, not duplicated per backend.
     focused_text_field: Option<NodeId>,
+    /// Values waiting for a host to fire their handlers, oldest first.
+    reports: std::collections::VecDeque<(ActionId, ActionValue)>,
+    /// The value each composing `TextField` had before its composition. Kept
+    /// off the node, so its revision does not move. Never printed.
+    compositions: std::collections::HashMap<NodeId, String>,
 }
+
+/// The binding that names a `TextField`'s change handler.
+#[derive(PartialEq)]
+struct TextChange(ActionId);
 
 // Keep local bindings and resolved presentation independent. Most elements
 // need neither. Values are shared across draft snapshots until replaced.
@@ -842,6 +880,9 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
+            // The draft collects only its own reports.
+            reports: Default::default(),
+            compositions: self.compositions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -853,6 +894,8 @@ impl AppTree {
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
             self.actions.swap_allocations(&mut draft.actions);
+            std::mem::swap(&mut self.compositions, &mut draft.compositions);
+            self.reports.append(&mut draft.reports);
         }
         (result, draft)
     }
@@ -870,6 +913,8 @@ impl AppTree {
             epoch: 0,
             actions: ActionRegistry::new(),
             focused_text_field: None,
+            reports: Default::default(),
+            compositions: Default::default(),
         };
         // The root is allocated like any other node so its NodeId follows the
         // same `(index, generation)` shape FFI handles use.
@@ -1018,7 +1063,16 @@ impl AppTree {
     /// after, so it can't try to fire through itself reentrantly (that
     /// reentrant call would just see no hook installed, not panic).
     pub fn fire_action(&mut self, id: ActionId) -> RuntimeCtx {
-        let mut ctx = RuntimeCtx::default();
+        self.fire_action_in(id, RuntimeCtx::default())
+    }
+
+    /// [`fire_action`](Self::fire_action) with a value for the handler. A
+    /// remote slot does not receive the value yet.
+    pub fn fire_action_with(&mut self, id: ActionId, value: ActionValue) -> RuntimeCtx {
+        self.fire_action_in(id, RuntimeCtx::with_value(value))
+    }
+
+    fn fire_action_in(&mut self, id: ActionId, mut ctx: RuntimeCtx) -> RuntimeCtx {
         if let Some(action) = self.actions.get(id) {
             (action.borrow_mut())(&mut ctx);
         } else if self.actions.contains(id) {
@@ -1777,6 +1831,63 @@ impl AppTree {
         changed
     }
 
+    /// The class of a node, with what plain text directly in a table cell
+    /// inherits: the size and leading of its cell, row or table, else the
+    /// table's 14px on its paired line. The DOM gets both through CSS.
+    fn resolve_style(
+        &self,
+        parent: Option<NodeId>,
+        kind: &NodeKind,
+        class: &StyleClass,
+    ) -> Result<ResolvedStyle, ClassParseError> {
+        let mut style = class.parse()?;
+        let cell = parent.and_then(|id| self.get(id));
+        if !matches!(kind, NodeKind::Text(text) if text.variant == TextVariant::Body)
+            || !matches!(cell, Some(node) if matches!(node.kind, NodeKind::TableCell(_)))
+        {
+            return Ok(style);
+        }
+        let (mut size, mut leading, mut at) = (None, None, cell);
+        while let Some(node) = at {
+            // A nearer size brings its own line, hiding a leading further out.
+            leading = leading.or(node.resolved.leading_variant());
+            size = node.resolved.text_size;
+            if size.is_some() || matches!(node.kind, NodeKind::Table(_)) {
+                break;
+            }
+            at = node.parent.and_then(|id| self.get(id));
+        }
+        style.inherit_text(size.unwrap_or(TextSize::Sm), leading);
+        Ok(style)
+    }
+
+    /// Resolve again the text that inherits from `id`, or `id` itself.
+    fn refresh_inherited_text(&mut self, id: NodeId) {
+        let Some(node) = self.get(id) else { return };
+        match &node.kind {
+            NodeKind::Text(_) => {
+                let Ok(style) = self.resolve_style(node.parent, &node.kind, &node.class) else {
+                    return;
+                };
+                if node.resolved != style {
+                    if let Some(node) = self.get_mut(id) {
+                        node.resolved = style;
+                    }
+                    self.touch(id);
+                }
+            }
+            NodeKind::Table(_)
+            | NodeKind::TableSection(_)
+            | NodeKind::TableRow(_)
+            | NodeKind::TableCell(_) => {
+                for child in node.children.clone() {
+                    self.refresh_inherited_text(child);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Replace a node's class string in place, re-resolving its style —
     /// same no-op-on-equal, same-`NodeId`-survives contract as
     /// [`AppTree::set_text`] (#268). Returns `false` (no mutation) when
@@ -1798,6 +1909,7 @@ impl AppTree {
         };
         if changed {
             self.touch(id);
+            self.refresh_inherited_text(id);
         }
         Ok(changed)
     }
@@ -1831,6 +1943,7 @@ impl AppTree {
             self.nodes[id.index as usize].rich_text = None;
         }
         self.touch(id);
+        self.refresh_inherited_text(id);
         true
     }
 
@@ -1894,17 +2007,138 @@ impl AppTree {
         caret: usize,
         anchor: Option<usize>,
     ) -> bool {
-        if self.get(id).is_some_and(|node| {
+        if self.refuses_text(id, value) {
+            return false;
+        }
+        let changed = self.update_text_field(id, value, caret, anchor, None);
+        self.replace_composition_base(id, changed);
+        changed.0
+    }
+
+    fn refuses_text(&self, id: NodeId, value: &str) -> bool {
+        self.get(id).is_some_and(|node| {
             matches!(&node.kind, NodeKind::TextField(field) if field.value != value)
                 && node
                     .class
                     .raw()
                     .split_whitespace()
                     .any(|token| token == "readonly")
-        }) {
+        })
+    }
+
+    /// A user's edit of a `TextField`. It writes like
+    /// [`set_text_field_value`](Self::set_text_field_value) and, when the
+    /// text changes, queues a report for the field's change handler. Hosts
+    /// call this for user edits and then fire what
+    /// [`take_action_report`](Self::take_action_report) returns. No handler
+    /// runs inside this call.
+    ///
+    /// Nothing is queued for a disabled field, or during a composition (see
+    /// [`begin_text_composition`](Self::begin_text_composition)).
+    pub fn edit_text_field(
+        &mut self,
+        id: NodeId,
+        value: &str,
+        caret: usize,
+        anchor: Option<usize>,
+    ) -> bool {
+        if self.refuses_text(id, value) {
             return false;
         }
-        self.update_text_field(id, value, caret, anchor, None)
+        let (changed, text_changed) = self.update_text_field(id, value, caret, anchor, None);
+        if text_changed && !self.compositions.contains_key(&id) {
+            self.queue_text_report(id);
+        }
+        changed
+    }
+
+    fn queue_text_report(&mut self, id: NodeId) {
+        let Some(action) = self.text_change_action(id) else {
+            return;
+        };
+        if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
+            if !field.disabled {
+                let value = ActionValue::Text(field.value.clone());
+                self.reports.push_back((action, value));
+            }
+        }
+    }
+
+    /// A program write during a composition is not the user's change.
+    fn replace_composition_base(&mut self, id: NodeId, (_, text_changed): (bool, bool)) {
+        if !text_changed || !self.compositions.contains_key(&id) {
+            return;
+        }
+        if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
+            let value = field.value.clone();
+            self.compositions.insert(id, value);
+        }
+    }
+
+    /// For a host that writes composing text into the tree: until the
+    /// composition ends, [`edit_text_field`](Self::edit_text_field) writes
+    /// without queueing. A second call keeps the first value.
+    pub fn begin_text_composition(&mut self, id: NodeId) {
+        if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
+            let value = field.value.clone();
+            self.compositions.entry(id).or_insert(value);
+        }
+    }
+
+    /// Queue one report if the composition changed the value. Does nothing
+    /// when none is open.
+    pub fn end_text_composition(&mut self, id: NodeId) {
+        let Some(before) = self.compositions.remove(&id) else {
+            return;
+        };
+        let (Some(action), Some(NodeKind::TextField(field))) = (
+            self.text_change_action(id),
+            self.get(id).map(|node| &node.kind),
+        ) else {
+            return;
+        };
+        if field.value != before {
+            // Not `queue_text_report`: a field disabled meanwhile still
+            // reports what was typed.
+            let value = ActionValue::Text(field.value.clone());
+            self.reports.push_back((action, value));
+        }
+    }
+
+    /// The oldest queued report whose action still exists. Release every
+    /// borrow of the tree the handler may need before firing it.
+    pub fn take_action_report(&mut self) -> Option<(ActionId, ActionValue)> {
+        while let Some((action, value)) = self.reports.pop_front() {
+            if self.actions.contains(action) {
+                return Some((action, value));
+            }
+        }
+        None
+    }
+
+    /// Make `action` the change handler of a `TextField`. The node owns it,
+    /// as with [`own_action`](Self::own_action), and a previous handler is
+    /// removed.
+    pub fn set_text_change_action(&mut self, id: NodeId, action: ActionId) -> bool {
+        if !matches!(
+            self.get(id).map(|node| &node.kind),
+            Some(NodeKind::TextField(_))
+        ) || !self.own_action(id, action)
+        {
+            return false;
+        }
+        if let Some(previous) = self
+            .text_change_action(id)
+            .filter(|previous| *previous != action)
+        {
+            self.actions.remove(previous);
+        }
+        self.set_binding(id, TextChange(action));
+        true
+    }
+
+    pub fn text_change_action(&self, id: NodeId) -> Option<ActionId> {
+        self.binding::<TextChange>(id).map(|change| change.0)
     }
 
     /// Set a TextField's validation flag in place. Keeps identity, value,
@@ -1937,9 +2171,13 @@ impl AppTree {
         placeholder: &str,
         disabled: bool,
     ) -> bool {
-        self.update_text_field(id, value, caret, anchor, Some((placeholder, disabled)))
+        let changed =
+            self.update_text_field(id, value, caret, anchor, Some((placeholder, disabled)));
+        self.replace_composition_base(id, changed);
+        changed.0
     }
 
+    /// Returns whether anything changed, and whether the text did.
     fn update_text_field(
         &mut self,
         id: NodeId,
@@ -1947,7 +2185,7 @@ impl AppTree {
         caret: usize,
         anchor: Option<usize>,
         presentation: Option<(&str, bool)>,
-    ) -> bool {
+    ) -> (bool, bool) {
         let presentation = presentation
             .map(|(placeholder, disabled)| (placeholder, disabled || self.inherits_disabled(id)));
         let value = strip_line_breaks(value);
@@ -1955,16 +2193,18 @@ impl AppTree {
         let anchor = anchor
             .map(|a| clamp_to_char_boundary(&value, a))
             .filter(|a| *a != caret);
+        let mut text_changed = false;
         let changed = {
             let Some(node) = self.get_mut(id) else {
-                return false;
+                return (false, false);
             };
             let NodeKind::TextField(field) = &mut node.kind else {
-                return false;
+                return (false, false);
             };
             let mut changed =
                 field.value != *value || field.caret != caret || field.anchor != anchor;
             if field.value != *value {
+                text_changed = true;
                 field.value.clear();
                 field.value.push_str(&value);
             }
@@ -1984,7 +2224,7 @@ impl AppTree {
         if changed {
             self.touch(id);
         }
-        changed
+        (changed, text_changed)
     }
 
     /// Wholesale replace a `Custom` node's `props` payload (`type_name`
@@ -2252,6 +2492,7 @@ impl AppTree {
             self.free_subtree(row);
         }
         self.actions.remove_owned(id);
+        self.compositions.remove(&id);
         for child in node.children.clone() {
             self.free_subtree(child);
         }
@@ -2286,7 +2527,9 @@ impl AppTree {
     }
 
     fn alloc_node(&mut self, parent: Option<NodeId>, kind: NodeKind, class: StyleClass) -> NodeId {
-        let resolved = class.parse().unwrap_or_default();
+        let resolved = self
+            .resolve_style(parent, &kind, &class)
+            .unwrap_or_default();
         if let Some(idx) = self.free.pop() {
             let slot = &mut self.nodes[idx as usize];
             // Generation was already bumped by `free_subtree` when this slot
