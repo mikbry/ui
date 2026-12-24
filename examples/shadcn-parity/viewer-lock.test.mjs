@@ -10,7 +10,7 @@ import { compareRest, THRESHOLDS, UNREAD, WIDTH } from './viewer-diff.mjs';
 import { addEntries, formatLock, growth, growthSince, judge, LOCK_FILE, lockReport, MIN_RUNS, parseLock } from './viewer-lock.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
-const registered = { alert: ['demo', 'rtl'], carousel: ['plugin'] };
+const registered = { alert: ['demo', 'rtl'], carousel: ['plugin'], 'navigation-menu': ['demo'] };
 const rest = 'dom/alert/demo/light/rest';
 const hover = 'dom/alert/demo/light/hover-0';
 const matching = { status: 'measured', differs: false, share: 0 };
@@ -98,13 +98,13 @@ test('add takes what matches in every run, and lists what it cannot rely on', ()
     ok: rest, differs: hover, unmeasured: 'dom/alert/demo/light/hover-1', none: 'dom/alert/demo/light/open-0',
     mixed: 'dom/alert/demo/light/focus-0', flaky: 'dom/alert/demo/dark/rest', absent: 'dom/alert/demo/dark/hover-0',
     focus: 'dom/alert/rtl/light/focus-0', open: 'dom/alert/rtl/light/open-0', rtl: 'dom/alert/rtl/light/rest',
-    moves: 'dom/carousel/plugin/light/rest',
+    moves: 'dom/carousel/plugin/light/rest', toggles: 'dom/navigation-menu/demo/dark/open-0',
   };
   const each = n => [
     item(keys.ok), item(keys.differs, differing), item(keys.unmeasured, n === 1 ? unmeasured : matching),
     item(keys.none, { status: 'not-applicable' }), item(keys.mixed, n ? matching : { status: 'not-applicable' }),
     item(keys.flaky, n === 2 ? differing : matching), ...(n ? [item(keys.absent)] : []),
-    item(keys.focus), item(keys.open), item(keys.rtl), item(keys.moves),
+    item(keys.focus), item(keys.open), item(keys.rtl), item(keys.moves), item(keys.toggles),
   ];
   const got = addEntries(lock([], { notProtected: { [keys.differs]: 'old', [keys.ok]: 'old' } }), [0, 1, 2].map(n => run(each(n))));
   assert.deepEqual(got.added, [keys.ok, keys.rtl]);
@@ -113,6 +113,7 @@ test('add takes what matches in every run, and lists what it cannot rely on', ()
     [keys.flaky]: 'did not give the same result in every run', [keys.absent]: 'did not give the same result in every run',
     [keys.focus]: "the control driven is the example's language picker", [keys.open]: "the control driven is the example's language picker",
     [keys.moves]: 'the example moves by itself',
+    [keys.toggles]: 'the menu opens on hover after 200 ms and a click toggles it, so a slow click closes it',
   });
   assert.equal(got.refused.differs, 1);
   assert.equal(got.refused['not applicable: neither side reacts'], 1);
@@ -218,7 +219,7 @@ test('the report counts what is protected and shows failures and removals', () =
   const list = lock([rest, hover], { removed: { 'dom/alert/rtl/light/rest': 'gone for now' }, notProtected: { 'dom/alert/rtl/light/open-0': 'why' } });
   const got = judge(list, run([item(rest, { ...differing, height: { expected: 10, actual: 12 } }), item(hover)]), { registered, renderers: ['dom'] });
   const text = lockReport(list, got, registered);
-  assert.match(text, /DOM: 1 of 3 registered examples protected; entries: rest 1, hover-0 1, hover-1 0/);
+  assert.match(text, /DOM: 1 of 4 registered examples protected; entries: rest 1, hover-0 1, hover-1 0/);
   assert.match(text, /demo\/light\/rest`: differs; height 12 instead of 10; share 1\.00 %/);
   assert.match(text, /rtl\/light\/rest`: gone for now/);
   assert.match(text, /- why: 1/);

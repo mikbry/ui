@@ -215,7 +215,8 @@ measures. Not protected: what differs, what the software adapter cannot measure
 or does not draw the same way every time (listed in `notProtected` with the
 reason), a canvas pane that was read late in any run, the first hover, focus and
 opening of the RTL examples (the control driven there is the language picker),
-and `carousel/plugin` (it moves by itself).
+`carousel/plugin` (it moves by itself), and the open navigation menu (hover opens
+it after 200 ms and a click toggles it, so a slow click closes it).
 
 **A failure.** The report (job summary, `dist/viewer-lock/lock.md`, and the
 `viewer-lock-<renderer>` artifact with `images/`) names each failing entry and

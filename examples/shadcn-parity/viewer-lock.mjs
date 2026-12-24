@@ -19,6 +19,7 @@ const KEY = new RegExp(`^(${RENDERERS.join('|')})/[a-z0-9-]+/[a-z0-9-]+/(light|d
 export const NEVER_ADDED = [
   { reason: "the control driven is the example's language picker", is: ({ example, slot }) => example === 'rtl' && ['hover-0', 'focus-0', 'open-0'].includes(slot) },
   { reason: 'the example moves by itself', is: ({ component, example }) => component === 'carousel' && example === 'plugin' },
+  { reason: 'the menu opens on hover after 200 ms and a click toggles it, so a slow click closes it', is: ({ component, slot }) => component === 'navigation-menu' && slot === 'open-0' },
 ];
 
 const parts = key => {
