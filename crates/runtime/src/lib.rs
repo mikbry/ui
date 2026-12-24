@@ -89,8 +89,9 @@ pub use props::{
     TableSectionKind, TableSectionKindParseError, TextVariant, TextVariantParseError,
 };
 pub use semantics::{
-    access_semantics, custom_has_explicit_access_hint, explicit_accessible_name,
-    tree_access_semantics, AccessAction, AccessChecked, AccessRole, AccessSemantics,
+    access_semantics, custom_has_explicit_access_hint, declared_access_semantics,
+    explicit_accessible_name, tree_access_semantics, AccessAction, AccessChecked, AccessRole,
+    AccessSemantics,
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,

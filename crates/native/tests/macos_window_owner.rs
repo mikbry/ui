@@ -1042,6 +1042,189 @@ mod appkit {
         query::<()>(link, c"release");
 
         assert!(press(trigger));
+
+        // Menus, lists, pop-up buttons and help tags, as AppKit reads them.
+        attachment.invalidate();
+        let item = |id, parent, role, name: &str| AccessibilityNode {
+            parent: Some(parent),
+            ..node(id, None, role, name, true)
+        };
+        let button = AccessibilityRole::Button;
+        let disclosure = AccessibilityRole::Disclosure { expanded: true };
+        let group = AccessibilityRole::Group;
+        let nodes = vec![
+            node(10, None, group, "Bar", false),
+            item(11, 10, disclosure, "File"),
+            node(20, None, group, "Menu", false),
+            item(21, 20, button, "Ticked"),
+            node(30, None, group, "List", false),
+            item(31, 30, button, "Plum"),
+            node(40, None, disclosure, "Fruit", true),
+            AccessibilityNode {
+                focusable: false,
+                pressable: false,
+                ..node(50, None, AccessibilityRole::StaticText, "Saves it", false)
+            },
+        ];
+        let values = [
+            (10, AccessibilityValue::MenuBar),
+            (11, AccessibilityValue::MenuItem { checked: None }),
+            (20, AccessibilityValue::Menu),
+            (
+                21,
+                AccessibilityValue::MenuItem {
+                    checked: Some(true),
+                },
+            ),
+            (30, AccessibilityValue::ListBox),
+            (31, AccessibilityValue::ListOption { selected: true }),
+            (
+                40,
+                AccessibilityValue::PopUpButton {
+                    selected: "Plum".into(),
+                },
+            ),
+            (50, AccessibilityValue::HelpTag),
+        ];
+        assert!(attachment.publish_with_values(
+            attachment.generation().unwrap(),
+            nodes,
+            None,
+            values.into(),
+        ));
+        let child = |parent, index: usize| {
+            let children = query::<Id>(parent, c"accessibilityChildren");
+            let at = sel_registerName(c"objectAtIndex:".as_ptr());
+            let send: unsafe extern "C" fn(Id, Sel, usize) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            send(children, at, index)
+        };
+        let [bar, menu, list, popup, help] = [0, 1, 2, 3, 4].map(|index| child(view, index));
+        for (object, role) in [
+            (bar, c"AXMenuBar"),
+            (child(bar, 0), c"AXMenuBarItem"),
+            (menu, c"AXMenu"),
+            (child(menu, 0), c"AXMenuItem"),
+            (list, c"AXList"),
+            (child(list, 0), c"AXStaticText"),
+            (popup, c"AXPopUpButton"),
+            (help, c"AXHelpTag"),
+        ] {
+            assert_eq!(property(object, c"accessibilityRole"), role);
+        }
+        let checked: Id = query(child(menu, 0), c"accessibilityValue");
+        assert_eq!(query::<isize>(checked, c"integerValue"), 1);
+        assert_eq!(property(popup, c"accessibilityValue"), c"Plum");
+        assert_eq!(property(help, c"accessibilityValue"), c"Saves it");
+        assert_eq!(
+            query::<Bool>(child(list, 0), c"isAccessibilitySelected"),
+            Bool::from(true)
+        );
+        // A menu item that opens a submenu holds it.
+        attachment.invalidate();
+        let at = |bounds, node: AccessibilityNode| AccessibilityNode { bounds, ..node };
+        let menu_item = || AccessibilityValue::MenuItem { checked: None };
+        let nodes = vec![
+            at(
+                [10.0, 10.0, 80.0, 40.0],
+                node(20, None, group, "Menu", false),
+            ),
+            at([10.0, 10.0, 80.0, 20.0], item(21, 20, button, "Copy")),
+            at([10.0, 30.0, 80.0, 20.0], item(22, 20, disclosure, "More")),
+            at(
+                [120.0, 30.0, 80.0, 20.0],
+                node(60, Some(22), group, "More", false),
+            ),
+            at([120.0, 30.0, 80.0, 20.0], item(61, 60, button, "Nested")),
+            // A page control the menu covers, later in order.
+            at(
+                [10.0, 10.0, 80.0, 20.0],
+                AccessibilityNode {
+                    parent: None,
+                    ..item(70, 20, button, "Behind")
+                },
+            ),
+        ];
+        let values = [
+            (20, AccessibilityValue::Menu),
+            (21, menu_item()),
+            (22, menu_item()),
+            (60, AccessibilityValue::Menu),
+            (61, menu_item()),
+        ];
+        // Only a menu hangs from an item, and only from one that opens it.
+        for (refused, parent) in [(61, 22), (60, 21)] {
+            let mut wrong = nodes.clone();
+            wrong.iter_mut().find(|n| n.id == refused).unwrap().parent = Some(parent);
+            assert!(!attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                wrong,
+                None,
+                values.clone().into(),
+            ));
+        }
+        let mut over_rows = nodes.clone();
+        for node in over_rows.iter_mut().filter(|n| n.id == 60 || n.id == 61) {
+            node.bounds = [10.0, 10.0, 80.0, 20.0];
+        }
+        assert!(attachment.publish_with_values(
+            attachment.generation().unwrap(),
+            nodes,
+            None,
+            values.clone().into(),
+        ));
+        let menu = child(view, 0);
+        let (row, opener) = (child(menu, 0), child(menu, 1));
+        let submenu = child(opener, 0);
+        assert_eq!(property(submenu, c"accessibilityRole"), c"AXMenu");
+        assert_eq!(query::<Id>(submenu, c"accessibilityParent"), opener);
+        let nested = child(submenu, 0);
+        assert_eq!(query::<Id>(nested, c"accessibilityParent"), submenu);
+        // The submenu lies outside its opener's frame, and the covered control
+        // under the first row.
+        // The frame getter returns a struct, which x86_64 sends another way.
+        #[cfg(target_arch = "aarch64")]
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            struct Frame {
+                x: f64,
+                y: f64,
+                width: f64,
+                height: f64,
+            }
+            #[repr(C)]
+            struct At {
+                x: f64,
+                y: f64,
+            }
+            let at_center = |element: Id| -> Id {
+                let frame: Frame = query(element, c"accessibilityFrame");
+                let hit: unsafe extern "C" fn(Id, Sel, At) -> Id =
+                    std::mem::transmute(objc_msgSend as *const ());
+                hit(
+                    view,
+                    sel_registerName(c"accessibilityHitTest:".as_ptr()),
+                    At {
+                        x: frame.x + frame.width / 2.0,
+                        y: frame.y + frame.height / 2.0,
+                    },
+                )
+            };
+            assert_eq!(at_center(row), row, "a row, over a covered control");
+            assert_eq!(at_center(nested), nested, "a submenu row");
+            // A submenu over its parent's rows is above them.
+            attachment.invalidate();
+            assert!(attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                over_rows,
+                None,
+                values.into(),
+            ));
+            let nested = child(child(child(child(view, 0), 1), 0), 0);
+            assert_eq!(at_center(child(child(view, 0), 0)), nested);
+        }
+
         window.close();
         assert!(attachment.take_action().is_none());
         assert!(first(view).is_null());

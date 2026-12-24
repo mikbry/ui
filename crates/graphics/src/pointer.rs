@@ -278,6 +278,29 @@ impl ChoiceScroll {
     }
 }
 
+/// Where an open Select painted its rows: the top of the first, their height
+/// and how many fit. `rect` is the floating list, or the whole control when
+/// the list is in flow.
+pub(crate) fn select_row_geometry(
+    tree: &AppTree,
+    node: NodeId,
+    props: &serde_json::Value,
+    rect: Rect,
+) -> (f32, f32, usize) {
+    match tree.presentation::<mikui_style::element::ChoiceField>(node) {
+        Some(field) => (
+            rect.origin.y,
+            field.row_height,
+            (rect.size.height / field.row_height).round() as usize,
+        ),
+        None => (
+            rect.origin.y + crate::components::select::trigger_height(props),
+            crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            usize::MAX,
+        ),
+    }
+}
+
 fn select_target(
     tree: &AppTree,
     hit: ClickHit,
@@ -287,36 +310,24 @@ fn select_target(
     use mikui_core::components::select::{self, Row};
     let node = hit.node;
     let rect = hit.value_rect.unwrap_or(hit.rect);
-    let native_row_height = tree
-        .presentation::<mikui_style::element::ChoiceField>(node)
-        .map(|f| f.row_height);
     if props["disabled"] == true {
         return PressTarget::Inert;
     }
-    let (top, row_height, capacity) = if let Some(height) = native_row_height {
-        if hit.value_rect.is_none()
+    let floating = tree
+        .presentation::<mikui_style::element::ChoiceField>(node)
+        .is_some();
+    if floating
+        && (hit.value_rect.is_none()
             || props["open"] != true
             || cursor.y < rect.origin.y
-            || cursor.y >= rect.height_end()
-        {
-            return PressTarget::Trigger;
-        }
-        (
-            rect.origin.y,
-            height,
-            (rect.size.height / height).round() as usize,
-        )
-    } else {
-        let top = rect.origin.y + crate::components::select::trigger_height(props);
-        if cursor.y < top {
-            return PressTarget::Trigger;
-        }
-        (
-            top,
-            crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            usize::MAX,
-        )
-    };
+            || cursor.y >= rect.height_end())
+    {
+        return PressTarget::Trigger;
+    }
+    let (top, row_height, capacity) = select_row_geometry(tree, node, props, rect);
+    if !floating && cursor.y < top {
+        return PressTarget::Trigger;
+    }
     let row = ((cursor.y - top) / row_height) as usize;
     match select::popup_rows(tree, node, props, capacity).nth(row) {
         Some(Row::Option {

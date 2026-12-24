@@ -9,7 +9,7 @@ pub use crate::headless::{MenubarMenu, MenubarSelection};
 
 mod shared;
 pub(super) use shared::switch_from_panel;
-pub use shared::MenubarPanel;
+pub use shared::{focus_trigger, MenubarPanel};
 
 enum Entry {
     Legacy(MenubarMenu),

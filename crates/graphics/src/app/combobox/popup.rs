@@ -32,6 +32,20 @@ pub(super) struct Popup {
     revision: u64,
 }
 
+#[cfg(test)]
+impl Popup {
+    pub(in crate::app) fn measure(&self) -> Vec<(String, Rect)> {
+        std::iter::once(("popup".to_owned(), self.rect))
+            .chain(
+                self.rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| (format!("popup row {i}"), row.rect)),
+            )
+            .collect()
+    }
+}
+
 impl Popup {
     pub fn row_at(&self, point: Point) -> Option<Row> {
         self.rows
