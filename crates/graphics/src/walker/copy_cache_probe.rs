@@ -382,6 +382,7 @@ fn replay_preserves_exact_cache_payloads_mutations_and_owned_frames() {
                 }
                 5 => opts.theme = WgpuTheme::dark(),
                 6 => {
+                    // A hover change with an epoch flush, as a full-miss frame.
                     opts.hovered_node = Some(f.buttons[0]);
                     f.tree.mark_dirty();
                 }

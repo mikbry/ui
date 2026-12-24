@@ -258,14 +258,42 @@ fn lower_slots(
                 }
                 let id = button.lower_to_tree(tree, parent, registry)?;
                 prepend_class(tree, id, recipe.action)?;
+                action_hover(tree, id);
             }
             Slot::Content(component) => {
                 let id = registry.lower(&mut **component, tree, parent)?;
                 prepend_class(tree, id, recipe.content)?;
+                action_hover(tree, id);
             }
         }
     }
     Ok(())
+}
+
+/// The hover colours of the buttons at or under an action slot.
+pub(crate) fn action_hover(tree: &mut AppTree, id: NodeId) {
+    use mikui_style::element::{Foreground, HoverFill, HoverForeground, Paint, GHOST_HOVER_FILL};
+    let Some(node) = tree.get(id) else { return };
+    let children = node.children.clone();
+    if let NodeKind::Button(button) = &node.kind {
+        match button.variant {
+            mikui_runtime::ButtonVariant::Ghost | mikui_runtime::ButtonVariant::Outline => {
+                if button.variant == mikui_runtime::ButtonVariant::Ghost {
+                    tree.set_presentation(id, HoverFill(GHOST_HOVER_FILL));
+                }
+                tree.set_presentation(id, Foreground(Paint::MutedForeground));
+                tree.set_presentation(id, HoverForeground(Paint::Foreground));
+            }
+            mikui_runtime::ButtonVariant::Primary => tree.set_presentation(
+                id,
+                HoverFill(mikui_style::input_group::PRIMARY_ACTION_HOVER_FILL),
+            ),
+            _ => {}
+        }
+    }
+    for child in children {
+        action_hover(tree, child);
+    }
 }
 
 fn prepend_class(tree: &mut AppTree, node: NodeId, prefix: &str) -> Result<(), ClassParseError> {

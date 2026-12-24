@@ -312,7 +312,8 @@ fn exact_separator_outputs_hits_paint_and_data_invalidation() {
             &mut candidate,
             "blend",
         );
-        // External view state follows the current explicit epoch contract.
+        // Armed and focus follow the explicit epoch contract. The epoch flush
+        // covers the hover change of the same frames too.
         for state in 0..3 {
             opts.hovered_node = Some(f.buttons[0]);
             opts.armed_node = (state == 1).then_some(f.buttons[0]);

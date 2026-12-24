@@ -249,9 +249,10 @@ pub struct WgpuRenderCtx<'a> {
     pub scroll_viewports: &'a HashMap<NodeId, crate::components::ScrollAreaViewport>,
     /// The real pointer's currently-hovered `NodeId`, if any (#294) —
     /// threaded straight through from [`crate::walker::WalkOptions::hovered_node`],
-    /// see that field's doc for the full contract. `render_button` is the
-    /// only built-in reader today; exposed to custom renderers too for the
-    /// same reason `scroll_offsets` is.
+    /// see that field's doc for the full contract. A built-in paint reads it for
+    /// its own node or one inside it; see [`crate::walker::WalkCache`].
+    /// Exposed to custom renderers too for the same reason `scroll_offsets`
+    /// is.
     pub hovered_node: Option<NodeId>,
     /// The real pointer's currently-armed (pressed-and-awaiting-release)
     /// `NodeId`, if any (#366) — threaded straight through from
@@ -295,6 +296,11 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
+    /// The registered face of each weight, set for the length of a walk by
+    /// [`Self::enter_text_faces`], for a built-in
+    /// renderer that places a decoration under a label. Not in
+    /// [`WgpuRenderCtx`], which code outside this crate can construct.
+    pub(crate) text_faces: std::cell::Cell<crate::rich_text::TextFaces>,
     pub(crate) animation_seconds: Option<f32>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
@@ -319,7 +325,30 @@ pub struct WgpuRendererRegistry {
     probe_builtin_separator: bool,
 }
 
+/// Puts back the faces of the walk outside this one.
+pub(crate) struct TextFacesScope<'a> {
+    faces: &'a std::cell::Cell<crate::rich_text::TextFaces>,
+    outer: crate::rich_text::TextFaces,
+}
+
+impl Drop for TextFacesScope<'_> {
+    fn drop(&mut self) {
+        self.faces.set(self.outer);
+    }
+}
+
 impl WgpuRendererRegistry {
+    /// Use `faces` until the returned scope ends.
+    pub(crate) fn enter_text_faces(
+        &self,
+        faces: crate::rich_text::TextFaces,
+    ) -> TextFacesScope<'_> {
+        TextFacesScope {
+            outer: self.text_faces.replace(faces),
+            faces: &self.text_faces,
+        }
+    }
+
     /// Visible portion of a scrollable host surface in logical scene coordinates.
     /// Hosts rendering the full surface can leave this unset.
     pub fn set_visible_viewport(&mut self, viewport: Option<crate::types::Rect>) {
@@ -348,6 +377,7 @@ impl WgpuRendererRegistry {
         Self {
             #[cfg(target_arch = "wasm32")]
             spinner_rotation: 0.0,
+            text_faces: Default::default(),
             animation_seconds: None,
             #[cfg(native_shell)]
             spinner_slots: Default::default(),
@@ -1445,6 +1475,14 @@ pub mod builtins {
                     blend_space: ctx.blend_space,
                 },
             );
+            let [mut fill, mut stroke_color, mut label_color] = [fill, stroke_color, label_color];
+            if !disabled {
+                crate::walker::shared_colors(
+                    ctx,
+                    node.id,
+                    [&mut fill, &mut stroke_color, &mut label_color],
+                );
+            }
             let corner_radii = CornerRadii::all(style.corner_radius);
             if !preview {
                 ctx.scene.quad(Quad {
@@ -1481,21 +1519,27 @@ pub mod builtins {
                 }
             };
             let label_height = label_style.line_height_px;
-            crate::components::label(
-                ctx.scene,
-                Rect::new(
-                    Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
-                    Size::new(
-                        if preview {
-                            (width - 20.0).max(0.0)
-                        } else {
-                            width
-                        },
-                        label_height,
+            let underline =
+                crate::components::underline::hovered(ctx.tree, ctx.hovered_node, node.id)
+                    .filter(|_| !disabled);
+            crate::components::underline::label(
+                ctx,
+                crate::types::Text {
+                    rect: Rect::new(
+                        Point::new(rect.origin.x, rect.origin.y + (height - label_height) * 0.5),
+                        Size::new(
+                            if preview {
+                                (width - 20.0).max(0.0)
+                            } else {
+                                width
+                            },
+                            label_height,
+                        ),
                     ),
-                ),
-                &label,
-                label_style,
+                    content: label.clone(),
+                    style: label_style,
+                },
+                underline,
             );
 
             if preview && width >= 20.0 {

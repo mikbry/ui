@@ -338,6 +338,7 @@ impl Mount<'_> {
             .on_press(|| {})
             .lower_to_tree(tree, actions, registry)?;
         part(tree, send, "message-scroller-send");
+        crate::components::input_group::action_hover(tree, actions);
         if !animation {
             rule(tree, card, recipe::PADDING)?;
         }
