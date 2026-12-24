@@ -45,7 +45,7 @@ enum Press {
 pub(crate) struct Menubars {
     mounts: HashMap<NodeId, Mount>,
     overlays: OverlayStack,
-    popup: Option<paint::Popup>,
+    pub(super) popup: Option<paint::Popup>,
     press: Option<Press>,
     pub(super) escape_held: bool,
 }
@@ -227,6 +227,16 @@ impl Menubars {
         hits.push(popup.blocker());
         self.popup = Some(popup);
         false
+    }
+}
+
+#[cfg(test)]
+impl Menubars {
+    pub(super) fn measure_popup(&self) -> Vec<(String, crate::Rect)> {
+        self.popup
+            .as_ref()
+            .map(paint::Popup::measure)
+            .unwrap_or_default()
     }
 }
 
