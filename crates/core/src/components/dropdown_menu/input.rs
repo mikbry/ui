@@ -225,6 +225,16 @@ pub(super) fn handle(
         Outcome::Focus => Some(row.control),
         Outcome::Open => open(tree, row.child?, initial, viewport),
         Outcome::Select { close } => {
+            // A decided entry asks for the other value and changes nothing.
+            let wanted = kind.checked().map(|checked| match kind {
+                Kind::Radio { .. } => true,
+                _ => !checked,
+            });
+            if let Some(value) =
+                wanted.filter(|&value| row.decided && kind.checked() != Some(value))
+            {
+                actions.extend(row.change[usize::from(value)]);
+            }
             if let Some(value) = checked_change {
                 if let Kind::Checkbox { key: Some(key), .. } = &kind {
                     sync_check(tree, top, key, value);

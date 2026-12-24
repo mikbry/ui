@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::NodeKey;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
 
 use super::disclosure;
@@ -13,6 +14,7 @@ pub struct AccordionItem {
     open: bool,
     disabled: bool,
     content: Vec<Box<dyn Component>>,
+    key: Option<String>,
 }
 
 impl AccordionItem {
@@ -22,6 +24,7 @@ impl AccordionItem {
             open: false,
             disabled: false,
             content: Vec::new(),
+            key: None,
         }
     }
 
@@ -33,6 +36,13 @@ impl AccordionItem {
     /// Disable the trigger without removing its panel or changing its starting state.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Trial of the comparison: what stays the same when items move.
+    #[doc(hidden)]
+    pub fn trial_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
         self
     }
 
@@ -72,6 +82,8 @@ pub struct Accordion {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_toggle: Option<std::rc::Rc<dyn Fn(Vec<bool>)>>,
+    decided: bool,
+    captured_state: bool,
 }
 
 impl Accordion {
@@ -83,6 +95,8 @@ impl Accordion {
             class: String::new(),
             retired: Default::default(),
             on_toggle: None,
+            decided: false,
+            captured_state: false,
         }
     }
 
@@ -116,6 +130,21 @@ impl Accordion {
     /// invariant itself. The host still owns the state and rebuilds from
     /// it, same contract [`super::Collapsible::on_toggle`] has — this
     /// vec is just the value to rebuild with.
+    /// Trial of the comparison: the application decides which items are open.
+    #[doc(hidden)]
+    pub fn trial_decided(mut self) -> Self {
+        self.decided = true;
+        self
+    }
+
+    /// Trial of the comparison: keep the handlers' copy of the open items out of
+    /// reach of a press, as it is without the change made for the trial.
+    #[doc(hidden)]
+    pub fn trial_captured_state(mut self) -> Self {
+        self.captured_state = true;
+        self
+    }
+
     pub fn on_toggle<F>(mut self, handler: F) -> Self
     where
         F: Fn(Vec<bool>) + 'static,
@@ -195,6 +224,14 @@ impl LowerToTree for Accordion {
             .as_ref()
             .map(|_| Rc::new(RefCell::new(normalized_open.clone())));
 
+        if let Some(mirror) = mirror.as_ref().filter(|_| !self.captured_state) {
+            tree.set_binding(wrapper_id, disclosure::OpenItems(Rc::clone(mirror)));
+            tree.declare_moved::<disclosure::OpenItems>(wrapper_id);
+        }
+        if !multiple && !self.decided {
+            tree.set_after_run(wrapper_id, disclosure::keep_one_open);
+        }
+
         for (index, item) in items.iter_mut().enumerate() {
             let open = normalized_open[index];
             let on_toggle_action = match (&on_toggle, &mirror) {
@@ -214,7 +251,7 @@ impl LowerToTree for Accordion {
                 _ => None,
             };
 
-            let (_, content_id) = disclosure::push_disclosure_trigger(
+            let (trigger_id, content_id) = disclosure::push_disclosure_trigger(
                 tree,
                 wrapper_id,
                 disclosure::Trigger {
@@ -227,8 +264,13 @@ impl LowerToTree for Accordion {
                         divider: index + 1 < item_count,
                         inset: self.bordered,
                     }),
+                    decided: self.decided,
                 },
             )?;
+            if let Some(key) = item.key.take() {
+                tree.set_key(trigger_id, NodeKey::Text(format!("trigger {key}")));
+                tree.set_key(content_id, NodeKey::Text(format!("content {key}")));
+            }
 
             tree.set_presentation(
                 content_id,

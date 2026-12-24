@@ -7,7 +7,10 @@
 //! Children with a key match by key, the others by kind and by position among
 //! those without a key. What a component keeps for itself, and where it keeps
 //! ids, is declared as data ([`Facts`], [`RemapIds`]); nothing here knows a
-//! component.
+//! component. What data cannot express, a component does in a hook that runs
+//! after the comparison ([`AppTree::set_after_run`]). One node kind has a rule
+//! of its own: a `TextField`'s selection follows its text, and a composition is
+//! never interrupted.
 //!
 //! Matching and validation come first and write nothing, so an error leaves
 //! the live tree as it was. A matched node's handlers move into its live
@@ -19,6 +22,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::Discriminant;
 
 use crate::actions::ActionId;
+use crate::style::StyleClass;
 use crate::tree::{AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind, Retired};
 
 /// Identifies a node among its siblings across runs.
@@ -53,6 +57,9 @@ pub struct Facts {
     pub action_props: &'static [&'static str],
     /// Custom props that hold a node id.
     pub node_props: &'static [&'static str],
+    /// A Text's content, or a TextField's value and selection, is the
+    /// component's own state.
+    pub own_text: bool,
 }
 
 impl Facts {
@@ -62,7 +69,20 @@ impl Facts {
         own_classes: &[],
         action_props: &[],
         node_props: &[],
+        own_text: false,
     };
+}
+
+/// What a component runs after a comparison, see [`AppTree::set_after_run`].
+#[derive(Clone)]
+pub(crate) struct AfterRun(pub(crate) std::rc::Rc<Hook>);
+
+pub(crate) type Hook = dyn Fn(&mut AppTree, NodeId, &Ids);
+
+impl std::fmt::Debug for AfterRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AfterRun")
+    }
 }
 
 /// An attachment that holds node or action ids.
@@ -76,6 +96,7 @@ pub struct Ids {
     nodes: HashMap<NodeId, NodeId>,
     actions: HashMap<ActionId, ActionId>,
     unknown: Cell<bool>,
+    inserted: HashSet<NodeId>,
 }
 
 impl Ids {
@@ -84,7 +105,13 @@ impl Ids {
             nodes,
             actions,
             unknown: Cell::new(false),
+            inserted: HashSet::new(),
         }
+    }
+
+    /// Whether the run that is being applied made this live node.
+    pub fn is_inserted(&self, id: NodeId) -> bool {
+        self.inserted.contains(&id)
     }
 
     pub fn node(&self, id: NodeId) -> NodeId {
@@ -171,16 +198,21 @@ fn apply(
     // Handlers are moved, never compared.
     let mut actions = HashMap::new();
     let mut changed_actions = HashSet::new();
+    // A trigger's press is its own and owned by its wrapper, so two nodes can
+    // name one action.
+    let mut taken = HashSet::new();
     for pair in &plan.pairs {
         let id = nodes[&pair.spare];
-        let new = node_actions(spare, pair.spare);
+        let mut new = node_actions(spare, pair.spare);
+        new.retain(|from| !actions.contains_key(from));
         // An inserted node still holds the spare's ids, which can name live
         // actions of other nodes.
-        let old = if inserted.contains(&id) {
+        let mut old = if inserted.contains(&id) {
             Vec::new()
         } else {
             node_actions(live, id)
         };
+        old.retain(|to| !taken.contains(to));
         for (index, &from) in new.iter().enumerate() {
             let closure = spare.actions.get(from).expect("validated").clone();
             let to = match old.get(index) {
@@ -196,6 +228,7 @@ fn apply(
                 }
             };
             actions.insert(from, to);
+            taken.insert(to);
         }
         for &gone in old.iter().skip(new.len()) {
             live.actions.remove(gone);
@@ -203,10 +236,11 @@ fn apply(
         }
     }
 
-    let ids = Ids::new(nodes, actions);
+    let mut ids = Ids::new(nodes, actions);
+    ids.inserted = inserted;
     for pair in &plan.pairs {
         let id = ids.nodes[&pair.spare];
-        let changed = write_values(live, id, spare, pair.spare, inserted.contains(&id), &ids);
+        let changed = write_values(live, id, spare, pair.spare, ids.is_inserted(id), &ids);
         if changed || changed_actions.contains(&id) {
             live.touch(id);
         }
@@ -220,6 +254,12 @@ fn apply(
         let children = &node(spare, from).children;
         let order: Vec<_> = children.iter().map(|child| ids.nodes[child]).collect();
         live.reorder_children(ids.nodes[&from], &order);
+    }
+    // Last, so that a hook reads the tree as the view left it.
+    for pair in &plan.pairs {
+        if let Some(hook) = &spare.nodes[pair.spare.index() as usize].after {
+            (hook.0)(live, ids.nodes[&pair.spare], &ids);
+        }
     }
     Ok(())
 }
@@ -317,9 +357,6 @@ fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reconcil
                 return Err(Unsupported("an action without a local handler"));
             }
             own_actions.insert(action, action);
-        }
-        if matches!(node(spare, pair.spare).kind, NodeKind::TextField(_)) {
-            return Err(Unsupported("a text field"));
         }
         let windowed = spare.windowed_rows(pair.spare).is_some()
             || pair.live.is_some_and(|id| live.windowed_rows(id).is_some());
@@ -434,6 +471,73 @@ fn target_kind(live: Option<&NodeKind>, mut kind: NodeKind, facts: &Facts, ids: 
     kind
 }
 
+/// Take `class` from the view and the component's `own` tokens from the live
+/// node. The live class stays as it is while the view's other tokens do not
+/// change, so that moving a token is not a difference.
+fn keep_own_tokens(class: &mut StyleClass, live: &StyleClass, own: &[&str]) {
+    let own = |token: &&str| own.contains(token);
+    let rest = |class: &StyleClass| -> Vec<String> {
+        let tokens = class.raw().split_whitespace().filter(|t| !own(t));
+        tokens.map(str::to_owned).collect()
+    };
+    let new = rest(class);
+    if new == rest(live) {
+        *class = live.clone();
+        return;
+    }
+    // Each kept token stays on its side of the others: one at the front, such
+    // as a background that a later token overrides, must not move to the end.
+    let tokens: Vec<_> = live.raw().split_whitespace().collect();
+    let front = tokens.iter().take_while(|t| own(t)).count();
+    let merged: Vec<&str> = tokens[..front]
+        .iter()
+        .copied()
+        .chain(new.iter().map(String::as_str))
+        .chain(tokens[front..].iter().copied().filter(own))
+        .collect();
+    class.set_raw(&merged.join(" "));
+}
+
+/// The last character boundary of `text` that is not after `at`.
+fn char_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Keep the live text where it is the component's own, and while it is being
+/// composed.
+fn keep_text(live: &mut AppTree, id: NodeId, kind: &mut NodeKind, facts: &Facts) {
+    if let NodeKind::TextField(new) = kind {
+        let Some(NodeKind::TextField(old)) = live.get(id).map(|node| &node.kind) else {
+            return;
+        };
+        let (value, caret, anchor) = (old.value.clone(), old.caret, old.anchor);
+        let decided = (!facts.own_text).then_some(new.value.as_str());
+        // A composed text equal to the view's needs no waiting.
+        let waiting = decided.filter(|text| *text != value);
+        let composing = live.hold_composed_text(id, waiting);
+        if facts.own_text || composing || new.value == value {
+            new.value = value;
+            new.caret = caret;
+            new.anchor = anchor;
+        } else {
+            new.caret = char_boundary(&new.value, caret);
+            new.anchor = anchor
+                .map(|at| char_boundary(&new.value, at))
+                .filter(|&at| at != new.caret);
+        }
+    } else if facts.own_text {
+        if let (NodeKind::Text(new), Some(NodeKind::Text(old))) =
+            (kind, live.get(id).map(|node| &node.kind))
+        {
+            new.content.clone_from(&old.content);
+        }
+    }
+}
+
 /// Write what differs between one spare node and its live node.
 fn write_values(
     live: &mut AppTree,
@@ -452,17 +556,18 @@ fn write_values(
 
     let mut class = new.class.clone();
     if !inserted && !facts.own_classes.is_empty() {
-        let own = |token: &&str| facts.own_classes.contains(token);
-        let tokens = new.class.raw().split_whitespace().filter(|t| !own(t));
-        let kept = old.class.raw().split_whitespace().filter(own);
-        class.set_raw(&tokens.chain(kept).collect::<Vec<_>>().join(" "));
+        keep_own_tokens(&mut class, &old.class, facts.own_classes);
     }
-    let kind = target_kind(
+    let mut kind = target_kind(
         (!inserted).then_some(&old.kind),
         new.kind.clone(),
         facts,
         ids,
     );
+    if !inserted {
+        keep_text(live, id, &mut kind, facts);
+    }
+    let old = node(live, id);
     // Parents are written first, so text inherits from the new classes.
     let resolved = live
         .resolve_style(old.parent, &kind, &class)
@@ -521,7 +626,9 @@ fn write_attachments(live: &mut AppTree, id: NodeId, new: &[Attachment], ids: &I
         match old.iter().position(same) {
             Some(at) => {
                 let current = old.remove(at).value;
-                if item.meta.own || (item.meta.equal)(&*current, &*value) {
+                if item.meta.moves {
+                    live.retire(current);
+                } else if item.meta.own || (item.meta.equal)(&*current, &*value) {
                     live.retire(std::mem::replace(&mut value, current));
                 } else {
                     live.retire(current);

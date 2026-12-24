@@ -32,15 +32,6 @@ fn what_cannot_be_applied_whole_is_refused_before_the_first_write() {
     use ReconcileError::{UnknownId, Unsupported};
     assert_refused(
         |spare| {
-            let root = spare.root();
-            spare
-                .push_text_field(root, "", "", "", false, false, None)
-                .unwrap();
-        },
-        Unsupported("a text field"),
-    );
-    assert_refused(
-        |spare| {
             let props = json!({"panel": {"index": 0, "generation": 0}});
             spare.push_custom(spare.root(), "x", props, "").unwrap();
         },

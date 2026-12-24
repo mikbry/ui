@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 pub use mikui_runtime::TextFieldKind;
 use mikui_runtime::{ActionValue, AppTree, ClassParseError, NodeId, RuntimeCtx, StyleClass};
 
@@ -30,7 +31,20 @@ pub struct TextField {
     id: Option<String>,
     accessible_name: Option<String>,
     on_change: Option<Rc<dyn Fn(String)>>,
+    decided: bool,
 }
+
+/// The value is a start value: the field then owns its text and selection.
+const FACTS: Facts = Facts {
+    own_text: true,
+    ..Facts::NONE
+};
+
+/// The application gives the text on every run.
+const DECIDED: Facts = Facts {
+    decided: true,
+    ..Facts::NONE
+};
 
 impl TextField {
     pub fn new(value: impl Into<String>) -> Self {
@@ -46,6 +60,7 @@ impl TextField {
             id: None,
             accessible_name: None,
             on_change: None,
+            decided: false,
         }
     }
 
@@ -116,6 +131,13 @@ impl TextField {
         self
     }
 
+    /// Trial of the comparison: the application decides the text.
+    #[doc(hidden)]
+    pub fn trial_decided(mut self) -> Self {
+        self.decided = true;
+        self
+    }
+
     pub fn value(&self) -> &str {
         &self.value
     }
@@ -173,6 +195,7 @@ impl LowerToTree for TextField {
             invalid,
             id,
         );
+        tree.set_facts(node, if self.decided { &DECIDED } else { &FACTS });
         if let Some(mikui_runtime::NodeKind::TextField(props)) =
             tree.get_mut(node).map(|node| &mut node.kind)
         {

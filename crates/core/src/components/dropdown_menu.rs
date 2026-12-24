@@ -8,6 +8,7 @@ use crate::{
     layout::Direction,
 };
 use mikui_runtime::{
+    reconcile::{Facts, NodeKey},
     view_geometry::{ElementAttributes, ViewGeometry},
     ActionId, AppTree, ClassParseError, NodeId, TextVariant,
 };
@@ -17,7 +18,14 @@ use mikui_style::{
     menubar::MenubarRecipe,
 };
 use std::rc::Rc;
+mod compare;
 pub(super) mod input;
+
+/// Whether the panel or the check mark shows is the menu's own state.
+const SHOWN: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ChoiceLabel;
@@ -187,6 +195,8 @@ pub struct MenuEntry {
     width: MenuWidth,
     action: Option<Rc<dyn Fn()>>,
     change: Option<Rc<dyn Fn(bool)>>,
+    decided: bool,
+    key: Option<String>,
 }
 impl MenuEntry {
     pub fn new(label: impl Into<String>) -> Self {
@@ -208,6 +218,8 @@ impl MenuEntry {
             width: MenuWidth::Default,
             action: None,
             change: None,
+            decided: false,
+            key: None,
         }
     }
     pub fn label(label: impl Into<String>) -> Self {
@@ -225,6 +237,21 @@ impl MenuEntry {
     /// Replace the visual label with passive, two-line content. The entry
     /// keeps its label for accessible naming and typeahead, and owns focus.
     /// Content with nested controls falls back to the original label.
+    /// Trial of the comparison: the application decides the checked value, so
+    /// activating the entry reports the wanted value and changes nothing.
+    #[doc(hidden)]
+    pub fn trial_decided(mut self) -> Self {
+        self.decided = true;
+        self
+    }
+
+    /// Trial of the comparison: what stays the same when entries move.
+    #[doc(hidden)]
+    pub fn trial_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
     pub fn content(mut self, content: impl Component + 'static) -> Self {
         self.content = Some(Box::new(content));
         self
@@ -319,6 +346,7 @@ struct Row {
     inset: bool,
     action: Option<ActionId>,
     change: [Option<ActionId>; 2],
+    decided: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 struct Level {
@@ -375,6 +403,8 @@ impl LowerToTree for DropdownMenu {
         });
         if result.is_err() {
             tree.remove_node(root);
+        } else {
+            compare::keep_state(tree, root);
         }
         result.map(|()| root)
     }
@@ -514,7 +544,8 @@ impl Build<'_> {
                     outputs.extend(row.mark);
                     rows.push(row);
                     items.push(entry.item.clone());
-                    fixed_checks.push(entry.fixed_check && entry.item.kind.checked().is_some());
+                    let fixed = entry.fixed_check || entry.decided;
+                    fixed_checks.push(fixed && entry.item.kind.checked().is_some());
                     height += row_height;
                 }
             }
@@ -580,6 +611,10 @@ impl Build<'_> {
             None
         };
         let control = self.tree.push_view(branch.unwrap_or(panel), style.row)?;
+        if let Some(key) = &entry.key {
+            let outer = branch.unwrap_or(control);
+            self.tree.set_key(outer, NodeKey::Text(key.clone()));
+        }
         self.tree.set_presentation(
             control,
             ViewGeometry {
@@ -721,6 +756,7 @@ impl Build<'_> {
             inset: entry.inset,
             action,
             change,
+            decided: entry.decided,
         })
     }
 }

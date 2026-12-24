@@ -118,6 +118,7 @@ pub(crate) fn bind_button(
         ButtonCommand::Copy(text) => {
             feedback::bind_clipboard(tree, id, text);
             tree.set_presentation(id, CopyState { copied: false });
+            tree.declare_own::<CopyState>(id);
             request_copy
         }
         ButtonCommand::Toggle(pressed) => {

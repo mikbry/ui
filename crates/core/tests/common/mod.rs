@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use mikui_core::components::trial::Trial;
-use mikui_runtime::reconcile::Ids;
+use mikui_runtime::reconcile::{Facts, Ids};
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use serde_json::Value;
 
@@ -116,7 +116,7 @@ fn describe(tree: &AppTree, id: NodeId, own: &[&str]) -> String {
             }
         }
         NodeKind::Custom { props, .. } => {
-            for name in ["on_check_action", "on_uncheck_action"] {
+            for name in ["on_check_action", "on_uncheck_action", "on_toggle_action"] {
                 if let Some(action) = props.get(name).filter(|value| !value.is_null()) {
                     let action = serde_json::from_value(action.clone()).unwrap();
                     assert!(tree.actions().get(action).is_some(), "a dead action");
@@ -161,6 +161,56 @@ pub fn assert_like_fresh(trial: &Trial, fresh: &AppTree, own: &[&str]) {
             fresh.attachment_types(other),
         );
     }
+}
+
+pub fn disclosures(tree: &AppTree) -> Vec<NodeId> {
+    find(
+        tree,
+        |kind| matches!(kind, NodeKind::Custom { type_name, .. } if type_name == "disclosure_trigger"),
+    )
+}
+
+/// Press a disclosure trigger as a host does.
+pub fn press_disclosure(tree: &mut AppTree, id: NodeId) {
+    let action = mikui_core::components::disclosure::toggle_disclosure(tree, id);
+    if let Some(Some(action)) = action {
+        tree.fire_action(action);
+    }
+}
+
+/// Press the `index`th disclosure of a trial.
+pub fn press_item(trial: &Trial, index: usize) {
+    let id = disclosures(&trial.live.borrow())[index];
+    press_disclosure(&mut trial.live.borrow_mut(), id);
+}
+
+/// What the triggers show.
+pub fn open_items(trial: &Trial) -> Vec<bool> {
+    let tree = trial.live.borrow();
+    disclosures(&tree)
+        .into_iter()
+        .map(|id| mikui_core::components::disclosure::is_disclosure_open(&tree, id))
+        .collect()
+}
+
+static IDS_ONLY: Facts = Facts {
+    action_props: &["on_toggle_action"],
+    node_props: &["panel", "highlight_root"],
+    ..Facts::NONE
+};
+
+/// Run `view` with the own state and the hook of every node taken away.
+pub fn run_undeclared(trial: &Trial, view: impl mikui_core::components::Component) {
+    let mut spare = trial.build(view);
+    for id in below(&spare.0, spare.0.root()) {
+        spare.0.clear_own_state(id);
+        spare.0.clear_after_run(id);
+        // Where the ids are is not own state.
+        if disclosures(&spare.0).contains(&id) {
+            spare.0.set_facts(id, &IDS_ONLY);
+        }
+    }
+    trial.apply(spare).unwrap();
 }
 
 /// Counts its own drop.

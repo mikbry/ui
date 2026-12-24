@@ -1,3 +1,7 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use mikui_runtime::reconcile::{Facts, Ids};
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::json;
 
@@ -41,6 +45,95 @@ use crate::headless::Accordion as HeadlessAccordion;
 /// [`mikui_runtime::AppTree::set_class`]'s `"hidden"` class — every
 /// backend already renders `node.resolved.hidden` correctly today, so no
 /// backend-specific visibility sync is needed at all.
+/// `open` is a start value, which the trigger then owns.
+const TRIGGER: Facts = Facts {
+    own_props: &["open"],
+    action_props: &["on_toggle_action"],
+    node_props: &["panel", "highlight_root"],
+    ..Facts::NONE
+};
+
+/// The application gives `open` on every run.
+const DECIDED_TRIGGER: Facts = Facts {
+    decided: true,
+    own_props: &[],
+    ..TRIGGER
+};
+
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+const HIGHLIGHT: Facts = Facts {
+    own_classes: &["bg-muted"],
+    ..Facts::NONE
+};
+
+/// The preview's text is written by a press.
+const PREVIEW: Facts = Facts {
+    own_text: true,
+    ..Facts::NONE
+};
+
+/// The open items as an Accordion's handlers know them. A press writes what the
+/// tree shows here first, so a handler never counts from an old copy.
+#[derive(Clone)]
+pub(crate) struct OpenItems(pub Rc<RefCell<Vec<bool>>>);
+
+impl PartialEq for OpenItems {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Declare what a comparison must keep of one disclosure's nodes.
+pub(crate) fn declare(
+    tree: &mut AppTree,
+    trigger: NodeId,
+    panel: NodeId,
+    highlight: Option<NodeId>,
+    decided: bool,
+) {
+    if decided {
+        tree.set_facts(trigger, &DECIDED_TRIGGER);
+        return;
+    }
+    tree.set_facts(trigger, &TRIGGER);
+    tree.set_facts(panel, &PANEL);
+    if let Some(root) = highlight {
+        tree.set_facts(root, &HIGHLIGHT);
+    }
+}
+
+/// The preview's text follows the live `open`, also when the text is new.
+pub(crate) fn declare_preview(tree: &mut AppTree, text: NodeId, trigger: NodeId) {
+    tree.set_facts(text, &PREVIEW);
+    tree.set_after_run(trigger, |tree, trigger, _| {
+        let open = is_disclosure_open(tree, trigger);
+        write_disclosure_open(tree, trigger, open);
+    });
+}
+
+/// A single-open group keeps one item open after a run, preferably one that was
+/// already shown.
+pub(crate) fn keep_one_open(tree: &mut AppTree, wrapper: NodeId, ids: &Ids) {
+    let open: Vec<_> = disclosure_trigger_ids(tree, wrapper)
+        .into_iter()
+        .filter(|&id| is_disclosure_open(tree, id))
+        .collect();
+    let kept = open
+        .iter()
+        .find(|&&id| !ids.is_inserted(id))
+        .or(open.first());
+    for &id in open.iter().filter(|&id| Some(id) != kept) {
+        write_disclosure_open(tree, id, false);
+        if let Some(content) = content_id_of(tree, id) {
+            set_disclosure_content_open(tree, content, false);
+        }
+    }
+}
+
 struct DisclosureState {
     open: bool,
     disabled: bool,
@@ -229,6 +322,7 @@ pub(crate) struct Trigger {
     pub multiple: bool,
     pub on_toggle_action: Option<ActionId>,
     pub accordion: Option<AccordionAppearance>,
+    pub decided: bool,
 }
 
 /// The trigger and its panel are adjacent siblings, both retained when closed.
@@ -285,6 +379,7 @@ pub(crate) fn push_disclosure_trigger(
     let content_style = StyleClass::from_str(content_tokens.join(" "));
     let _ = content_style.parse()?;
     let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+    declare(tree, trigger_id, content_id, None, trigger.decided);
     Ok((trigger_id, content_id))
 }
 
@@ -334,6 +429,16 @@ pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<Action
     if state.disabled {
         return None;
     }
+    let wrapper_id = tree.get(id)?.parent?;
+    let siblings = disclosure_trigger_ids(tree, wrapper_id);
+    if let Some(items) = tree.binding::<OpenItems>(wrapper_id) {
+        let shown = siblings.iter().map(|&id| is_disclosure_open(tree, id));
+        *items.0.borrow_mut() = shown.collect();
+    }
+    // The application answers with the next run.
+    if tree.is_decided(id) {
+        return Some(state.on_toggle_action);
+    }
 
     if let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) {
         if props["composed"] == true {
@@ -355,8 +460,6 @@ pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<Action
         }
     }
 
-    let wrapper_id = tree.get(id)?.parent?;
-    let siblings = disclosure_trigger_ids(tree, wrapper_id);
     let index = siblings.iter().position(|&sid| sid == id)?;
     let current: Vec<bool> = siblings
         .iter()

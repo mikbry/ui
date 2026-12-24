@@ -311,22 +311,29 @@ fn way_a_cannot_keep_the_feedback_icon_of_a_pressed_button() {
     assert_eq!(leading_icon(&trial), idle, "wrong: it should stay active");
 }
 
-/// One attachment holds the text to copy, which is input, and the running
-/// request, which is the button's own state.
+/// The text to copy is input and the running request is the button's own, so
+/// they are two attachments and data is enough. With a feedback icon the icon
+/// is still part of the node's input, as for the toggle button above.
 #[test]
-fn way_a_cannot_keep_a_pending_copy_through_a_run() {
-    let copy = || Button::new("Copy").copy_text("text");
-    let trial = Trial::new(copy());
+fn a_copy_button_keeps_a_pending_copy_and_takes_new_text() {
+    let copy = |text| Button::new("Copy").copy_text(text);
+    let trial = Trial::new(copy("old"));
     let Some(Effect::CopyWithFeedback { request, .. }) = dispatch(&trial).map(|r| r.effect) else {
         panic!("a copy request");
     };
     let before = marks(&trial);
-    trial.run(copy()).unwrap();
-    assert_ne!(marks(&trial).0, before.0, "wrong: nothing differs");
-    assert!(
-        !confirm_copy(&mut trial.live.borrow_mut(), request),
-        "wrong: the copy is still the newest one"
-    );
+    trial.run(copy("old")).unwrap();
+    assert_untouched(&trial, before);
+    trial.run(copy("new")).unwrap();
+    assert!(confirm_copy(&mut trial.live.borrow_mut(), request));
+    // Success survives a run too.
+    let before = marks(&trial);
+    trial.run(copy("new")).unwrap();
+    assert_untouched(&trial, before);
+    let Some(Effect::CopyWithFeedback { text, .. }) = dispatch(&trial).map(|r| r.effect) else {
+        panic!("a copy request");
+    };
+    assert_eq!(text, "new");
 }
 
 /// Every type the trial's buttons attach, so that a type that holds ids cannot
@@ -364,6 +371,7 @@ fn the_attached_types_are_the_reviewed_ones() {
             "AccessSemantics",
             "ButtonState",
             "ClipboardButton",
+            "ClipboardText",
             "CopyState",
             "ElementAttributes",
             "ElementCommand",

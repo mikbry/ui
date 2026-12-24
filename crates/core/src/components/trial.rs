@@ -12,6 +12,45 @@ use mikui_runtime::{AppTree, NodeId};
 
 use super::{Component, LoweringRegistry};
 
+pub mod table;
+
+/// What a view that runs again needs, however the differences are found.
+///
+/// [`Compared`] builds a spare tree and compares it (way A).
+/// [`table::DescribedTable`] compares what the view declared (way B).
+pub trait Update<Input> {
+    /// Bring the live tree to `input`.
+    fn update(&mut self, input: Input) -> Result<(), ReconcileError>;
+
+    /// The live tree.
+    fn trial(&self) -> &Trial;
+}
+
+/// Way A for any component: `view` turns the input into one.
+pub struct Compared<Input, Output> {
+    trial: Trial,
+    view: fn(&Input) -> Output,
+}
+
+impl<Input, Output: Component> Compared<Input, Output> {
+    pub fn new(view: fn(&Input) -> Output) -> Self {
+        Self {
+            trial: Trial::default(),
+            view,
+        }
+    }
+}
+
+impl<Input, Output: Component> Update<Input> for Compared<Input, Output> {
+    fn update(&mut self, input: Input) -> Result<(), ReconcileError> {
+        self.trial.run((self.view)(&input))
+    }
+
+    fn trial(&self) -> &Trial {
+        &self.trial
+    }
+}
+
 /// A live tree whose root has the view's output as its children.
 #[derive(Default)]
 pub struct Trial {

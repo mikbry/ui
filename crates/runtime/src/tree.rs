@@ -704,12 +704,27 @@ pub struct AppTree {
     reports: std::collections::VecDeque<(ActionId, ActionValue)>,
     /// The value each composing `TextField` had before its composition. Kept
     /// off the node, so its revision does not move. Never printed.
-    compositions: std::collections::HashMap<NodeId, String>,
+    compositions: std::collections::HashMap<NodeId, Composition>,
+}
+
+/// An open composition. Never printed, because it can hold a password.
+#[derive(Clone)]
+struct Composition {
+    /// The text before it began.
+    before: String,
+    /// A decided text that arrived meanwhile and is written when it ends.
+    waiting: Option<String>,
 }
 
 /// The binding that names a `TextField`'s change handler.
 #[derive(PartialEq)]
 struct TextChange(ActionId);
+
+impl crate::reconcile::RemapIds for TextChange {
+    fn remap_ids(&self, ids: &crate::reconcile::Ids) -> Self {
+        Self(ids.action(self.0))
+    }
+}
 
 // Keep local bindings and resolved presentation independent. Most elements
 // need neither. Values are shared across draft snapshots until replaced.
@@ -735,6 +750,8 @@ pub(crate) struct AttachmentMeta {
     pub(crate) remap: Option<Remap>,
     /// The component's own state: a later run never overwrites it.
     pub(crate) own: bool,
+    /// Belongs to a handler and moves with it: replaced, never compared.
+    pub(crate) moves: bool,
     /// Set by a view's build, so a view that stops setting it removes it.
     pub(crate) from_view: bool,
 }
@@ -772,6 +789,7 @@ pub(crate) struct Slot {
     pub(crate) rich_text: Option<Box<crate::rich_text::RichText>>,
     pub(crate) key: Option<crate::reconcile::NodeKey>,
     pub(crate) facts: Option<&'static crate::reconcile::Facts>,
+    pub(crate) after: Option<crate::reconcile::AfterRun>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
     own_revision: u64,
@@ -1256,6 +1274,59 @@ impl AppTree {
         self.declare::<T>(id, |meta| meta.own = true);
     }
 
+    /// Declare that the `T` attached to `id` belongs to the node's handlers.
+    #[doc(hidden)]
+    pub fn declare_moved<T: 'static>(&mut self, id: NodeId) {
+        self.declare::<T>(id, |meta| meta.moves = true);
+    }
+
+    /// Put a newer handler behind a live action id, which stays.
+    #[doc(hidden)]
+    pub fn replace_handler(
+        &mut self,
+        id: ActionId,
+        handler: impl FnMut(&mut RuntimeCtx) + 'static,
+    ) {
+        let handler = std::rc::Rc::new(std::cell::RefCell::new(handler));
+        self.actions.replace(id, handler);
+    }
+
+    /// Run `hook` once a comparison has applied this view's node. It receives
+    /// the live tree, the live node and the translation of the view's ids.
+    #[doc(hidden)]
+    pub fn set_after_run(
+        &mut self,
+        id: NodeId,
+        hook: impl Fn(&mut AppTree, NodeId, &crate::reconcile::Ids) + 'static,
+    ) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].after =
+                Some(crate::reconcile::AfterRun(std::rc::Rc::new(hook)));
+        }
+    }
+
+    /// Forget `id`'s hook, to compare without it.
+    #[doc(hidden)]
+    pub fn clear_after_run(&mut self, id: NodeId) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].after = None;
+        }
+    }
+
+    /// Forget `id`'s facts and what it declared as its own, to compare without
+    /// them. Attachments keep their declared ids.
+    #[doc(hidden)]
+    pub fn clear_own_state(&mut self, id: NodeId) {
+        if self.get(id).is_some() {
+            let slot = &mut self.nodes[id.index as usize];
+            slot.facts = None;
+            for item in &mut slot.attachments {
+                item.meta.own = false;
+                item.meta.moves = false;
+            }
+        }
+    }
+
     fn declare<T: 'static>(&mut self, id: NodeId, set: impl Fn(&mut AttachmentMeta)) {
         if self.get(id).is_none() {
             return;
@@ -1301,7 +1372,9 @@ impl AppTree {
                 mine.iter().any(|item| {
                     item.kind == their.kind
                         && item.meta.type_name == their.meta.type_name
-                        && (their.meta.own || (item.meta.equal)(&*item.value, &*value))
+                        && (their.meta.own
+                            || their.meta.moves
+                            || (item.meta.equal)(&*item.value, &*value))
                 })
             })
     }
@@ -1345,6 +1418,7 @@ impl AppTree {
                     equal: equal_values::<T>,
                     remap: None,
                     own: false,
+                    moves: false,
                     from_view: false,
                 },
             });
@@ -2202,7 +2276,13 @@ impl AppTree {
         }
         if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
             let value = field.value.clone();
-            self.compositions.insert(id, value);
+            self.compositions.insert(
+                id,
+                Composition {
+                    before: value,
+                    waiting: None,
+                },
+            );
         }
     }
 
@@ -2212,16 +2292,27 @@ impl AppTree {
     pub fn begin_text_composition(&mut self, id: NodeId) {
         if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
             let value = field.value.clone();
-            self.compositions.entry(id).or_insert(value);
+            self.compositions.entry(id).or_insert(Composition {
+                before: value,
+                waiting: None,
+            });
         }
     }
 
     /// Queue one report if the composition changed the value. Does nothing
     /// when none is open.
     pub fn end_text_composition(&mut self, id: NodeId) {
-        let Some(before) = self.compositions.remove(&id) else {
+        let Some(composition) = self.compositions.remove(&id) else {
             return;
         };
+        // First what was typed, so that a waiting text does not lose it.
+        self.queue_composed_text(id, &composition.before);
+        if let Some(text) = composition.waiting {
+            self.write_decided_text(id, &text);
+        }
+    }
+
+    fn queue_composed_text(&mut self, id: NodeId, before: &str) {
         let (Some(action), Some(NodeKind::TextField(field))) = (
             self.text_change_action(id),
             self.get(id).map(|node| &node.kind),
@@ -2234,6 +2325,28 @@ impl AppTree {
             let value = ActionValue::Text(field.value.clone());
             self.reports.push_back((action, value));
         }
+    }
+
+    /// Write a decided text, keeping the selection where the text allows.
+    fn write_decided_text(&mut self, id: NodeId, text: &str) {
+        let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) else {
+            return;
+        };
+        let (caret, anchor) = (field.caret, field.anchor);
+        self.update_text_field(id, text, caret, anchor, None);
+    }
+
+    /// For a comparison: keep a composed text on screen. `decided` is the text
+    /// the new view shows. It waits for the composition's end if the
+    /// application changed it. Returns `false` when nothing is composing.
+    pub(crate) fn hold_composed_text(&mut self, id: NodeId, decided: Option<&str>) -> bool {
+        let Some(composition) = self.compositions.get_mut(&id) else {
+            return false;
+        };
+        composition.waiting = decided
+            .filter(|text| *text != composition.before)
+            .map(str::to_owned);
+        true
     }
 
     /// The oldest queued report whose action still exists. Release every
@@ -2265,6 +2378,7 @@ impl AppTree {
             self.actions.remove(previous);
         }
         self.set_binding(id, TextChange(action));
+        self.declare_ids::<TextChange>(id);
         true
     }
 
@@ -2653,11 +2767,13 @@ impl AppTree {
         slot.field = None;
         slot.key = None;
         slot.facts = None;
+        let after = slot.after.take();
         let attachments = std::mem::take(&mut slot.attachments);
         slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
+        self.retire(after);
         if !attachments.is_empty() {
             self.retire(attachments);
         }
@@ -2695,6 +2811,7 @@ impl AppTree {
                 field: None,
                 key: None,
                 facts: None,
+                after: None,
                 attachments: Vec::new(),
                 rich_text: None,
                 direction: None,
