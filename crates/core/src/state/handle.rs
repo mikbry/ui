@@ -1,6 +1,5 @@
 //! The typed handles of a state and of an owner.
 
-use std::any::Any;
 use std::cell::RefCell;
 use std::future::Future;
 use std::marker::PhantomData;
@@ -25,8 +24,12 @@ pub enum StateError {
     /// The state is in use by an enclosing `read` or `update`.
     #[error("the state is already borrowed, so change it after that read or update returns")]
     AlreadyBorrowed,
-    /// A view changes a state, or starts or cancels work, while it runs.
-    #[error("a view is running, so change states and start or cancel work in a handler or a task")]
+    /// A view changes a state, makes one beside its `Cx`, or starts or cancels
+    /// work, while it runs.
+    #[error(
+        "a view is running, so declare its states with `cx.state`, and change states and start or \
+         cancel work in a handler or a task"
+    )]
     ViewRun,
     /// A call that belongs to a view's run is made outside of it.
     #[error(
@@ -156,6 +159,15 @@ impl<T> State<T> {
 }
 
 impl<T: 'static> State<T> {
+    /// A new state of `owner`, also during a run, which then has to free it.
+    pub(crate) fn insert(engine: &Inner, owner: Key, value: T) -> Result<Self, StateError> {
+        let id = engine.insert(owner, Rc::new(RefCell::new(value)))?;
+        Ok(Self {
+            id,
+            value: PhantomData,
+        })
+    }
+
     // The engine is released before the value is borrowed.
     fn cell(&self, engine: &Inner) -> Result<Rc<RefCell<T>>, StateError> {
         let value = engine.value(self.id.key)?;
@@ -258,16 +270,18 @@ impl Scope {
     }
 
     /// A state of this owner. On an error the value is dropped.
+    ///
+    /// It is refused while a view runs, whose own states come from
+    /// [`Cx::state`](crate::application::Cx::state): a run that is thrown away
+    /// would leave this one behind.
     pub fn try_state<T: 'static>(&self, value: T) -> Result<State<T>, StateError> {
-        let value: Rc<dyn Any> = Rc::new(RefCell::new(value));
-        let id = access(self.application)?.insert(self.owner, value)?;
-        Ok(State {
-            id,
-            value: PhantomData,
-        })
+        let engine = access(self.application)?;
+        engine.check_no_run()?;
+        State::insert(&engine, self.owner, value)
     }
 
-    /// A state of this owner.
+    /// A state of this owner. Not while a view runs, see
+    /// [`try_state`](Self::try_state).
     #[track_caller]
     pub fn state<T: 'static>(&self, value: T) -> State<T> {
         expect(self.try_state(value))
@@ -291,12 +305,16 @@ impl Scope {
     }
 
     /// A new owner that is closed with this one, or earlier. It is closed
-    /// from the start when this owner is closed, or when another application's
-    /// code asks for it.
+    /// from the start when this owner is closed, when another application's
+    /// code asks for it, or while a view runs, where it is refused as
+    /// [`close`](Self::close) is.
     pub fn child(&self) -> Scope {
-        let child = access(self.application)
-            .ok()
-            .and_then(|engine| engine.child(self.owner));
+        let child = access(self.application).ok().and_then(|engine| {
+            if engine.refuses() {
+                return None;
+            }
+            engine.child(self.owner)
+        });
         Scope::new(self.application, child.unwrap_or(Key::NONE))
     }
 
@@ -305,13 +323,9 @@ impl Scope {
     /// where it is refused as [`Cx::spawn`](crate::application::Cx::spawn) is.
     pub fn close(&self) {
         if let Some(engine) = find(self.application) {
-            match engine.run.try_borrow_mut().as_deref_mut() {
-                Ok(None) => {}
-                Ok(Some(run)) => return run.refuse(None),
-                // A destructor calls this while the run drops a component.
-                Err(_) => return,
+            if !engine.refuses() {
+                engine.close_owner(self.owner);
             }
-            engine.close_owner(self.owner);
         }
     }
 

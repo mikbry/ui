@@ -251,7 +251,6 @@ fn check_current(application: u64) -> Result<(), StateError> {
 }
 
 /// The engine of the application whose code is running.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn current() -> Option<Rc<Inner>> {
     find(CURRENT.try_with(Cell::get).ok().flatten()?)
 }
@@ -306,7 +305,7 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
-    pub(super) fn child(&self, owner: Key) -> Option<Key> {
+    pub(crate) fn child(&self, owner: Key) -> Option<Key> {
         let mut core = self.core.borrow_mut();
         core.owners.get(owner)?;
         Some(core.add_owner(Some(owner)))
@@ -357,9 +356,19 @@ impl Inner {
         Ok(std::mem::replace(&mut slot.value, value))
     }
 
-    /// Whether a view is running, which may change nothing.
+    /// Whether a view is running, which may change nothing. A destructor may
+    /// ask while the run itself drops a component.
     pub(crate) fn is_running(&self) -> bool {
-        self.run.borrow().is_some()
+        self.run.try_borrow().map_or(true, |run| run.is_some())
+    }
+
+    /// Whether a view is running. The call that asks is then reported as
+    /// refused.
+    pub(super) fn refuses(&self) -> bool {
+        if let Ok(Some(run)) = self.run.try_borrow_mut().as_deref_mut() {
+            run.refuse(None);
+        }
+        self.is_running()
     }
 
     pub(crate) fn check_no_run(&self) -> Result<(), StateError> {
@@ -560,6 +569,7 @@ impl Engine {
     /// Keep `value` for `owner`. On an error the value is dropped.
     pub fn insert(&self, owner: Scope, value: Rc<dyn Any>) -> Result<StateId, StateError> {
         self.check(owner.application())?;
+        self.inner.check_no_run()?;
         self.inner.insert(owner.key(), value)
     }
 

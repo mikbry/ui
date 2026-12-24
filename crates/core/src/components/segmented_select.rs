@@ -152,8 +152,9 @@ impl LowerToTree for SegmentedSelect {
         let id = tree.push_custom(parent, "segmented_select", props, class)?;
         tree.own_actions(id, option_actions.into_iter().flatten());
         tree.set_facts(id, &FACTS);
-        tree.set_before_compare(id, |_, _, kind| {
-            super::keep_in_range(kind, "selected", "options");
+        let selected = json!(selected);
+        tree.set_before_compare(id, move |live, id, kind| {
+            super::keep_in_range(live, id, kind, ("selected", &selected), "options");
         });
         Ok(id)
     }

@@ -187,8 +187,9 @@ impl LowerToTree for MenuList {
         let id = tree.push_custom(parent, "menu_list", props, class)?;
         tree.own_actions(id, item_actions.into_iter().flatten());
         tree.set_facts(id, &FACTS);
-        tree.set_before_compare(id, |_, _, kind| {
-            super::keep_in_range(kind, "selected_index", "items");
+        let selected = json!(selected_index);
+        tree.set_before_compare(id, move |live, id, kind| {
+            super::keep_in_range(live, id, kind, ("selected_index", &selected), "items");
         });
         Ok(id)
     }

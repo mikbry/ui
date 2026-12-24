@@ -455,6 +455,7 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
                     view,
                     &mut pending.errors,
                 )
+                .1
                 .map_err(|error| MikuiError::initialization(format!("window content: {error}")))?;
             }
             self.pending.push(pending);

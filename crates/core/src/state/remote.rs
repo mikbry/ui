@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::engine::{access, contain, discard, Inner, Key};
+use super::engine::{access, contain, current, discard, find, Inner, Key};
 use super::handle::{expect, State, StateError};
 use super::task::{lock, Ready};
 
@@ -153,6 +153,7 @@ fn next_sender() -> u64 {
 /// their order, and senders take turns. It keeps no value alive, and what it
 /// sent is delivered after it is dropped.
 pub struct Remote<T> {
+    application: u64,
     ready: Arc<Mutex<Ready>>,
     sender: u64,
     slot: Key,
@@ -172,6 +173,7 @@ impl<T> Remote<T> {
 impl<T> Clone for Remote<T> {
     fn clone(&self) -> Self {
         Self {
+            application: self.application,
             ready: Arc::clone(&self.ready),
             sender: next_sender(),
             slot: self.slot,
@@ -195,8 +197,9 @@ impl<T: 'static> Remote<T> {
     /// this sender made them.
     ///
     /// Fails with [`StateError::Full`] when a limit of waiting changes is
-    /// reached, and with [`StateError::Closed`] when the owner is gone. The
-    /// closure is then dropped.
+    /// reached, with [`StateError::Closed`] when the owner is gone, and with
+    /// [`StateError::ViewRun`] when a running view calls it, which changes no
+    /// state. The closure is then dropped.
     pub fn update(&self, change: impl FnOnce(&mut T) + Send + 'static) -> Result<(), StateError> {
         let change: Change = Box::new(move |value| {
             if let Some(cell) = value.downcast_ref::<RefCell<T>>() {
@@ -210,7 +213,8 @@ impl<T: 'static> Remote<T> {
     /// right before it, so only the latest one is kept.
     ///
     /// It is never refused as full. Fails with [`StateError::Closed`] when the
-    /// owner is gone, and `value` is then dropped.
+    /// owner is gone, and with [`StateError::ViewRun`] when a running view calls
+    /// it, and `value` is then dropped.
     pub fn set(&self, value: T) -> Result<(), StateError>
     where
         T: Send,
@@ -229,6 +233,11 @@ impl<T: 'static> Remote<T> {
         change: Change,
         put: fn(&mut Changes, u64, Key, Change) -> Sent,
     ) -> Result<(), StateError> {
+        // Another thread finds no engine, so its changes go on during a run.
+        let engines = [find(self.application), current()];
+        if engines.iter().flatten().any(|engine| engine.is_running()) {
+            return Err(StateError::ViewRun);
+        }
         let (result, unkept, wake) = {
             let mut ready = lock(&self.ready);
             if ready.closed || self.is_closed() {
@@ -257,6 +266,7 @@ impl<T: 'static> State<T> {
         let engine = access(application)?;
         let alive = engine.alive(slot)?;
         Ok(Remote {
+            application,
             ready: Arc::clone(&engine.ready),
             sender: next_sender(),
             slot,

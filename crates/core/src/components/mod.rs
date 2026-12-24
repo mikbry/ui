@@ -233,15 +233,45 @@ pub trait Component: Any {
     }
 }
 
+/// Whether `list` is empty, or was before this run. Nothing was chosen from
+/// it then, so what the view gives counts.
+pub(crate) fn had_no_choice(live: &AppTree, id: NodeId, kind: &NodeKind, list: &str) -> bool {
+    let filled = |kind: &NodeKind| match kind {
+        NodeKind::Custom { props, .. } => {
+            props[list].as_array().is_some_and(|list| !list.is_empty())
+        }
+        _ => false,
+    };
+    !filled(kind) || !live.get(id).is_some_and(|node| filled(&node.kind))
+}
+
 /// A comparison keeps an index that the user chose. The view may have
-/// shortened the list it points into: then `kind` gets the last item.
-pub(crate) fn keep_in_range(kind: &mut NodeKind, index: &str, list: &str) {
+/// shortened the list it points into: then `kind` gets the last item. Without
+/// a choice, or when that item is disabled, it gets `given`, the index of the
+/// view.
+pub(crate) fn keep_in_range(
+    live: &AppTree,
+    id: NodeId,
+    kind: &mut NodeKind,
+    (index, given): (&str, &serde_json::Value),
+    list: &str,
+) {
+    let no_choice = had_no_choice(live, id, kind, list);
     let NodeKind::Custom { props, .. } = kind else {
         return;
     };
     let count = props[list].as_array().map_or(0, Vec::len);
-    if props[index].as_u64().is_some_and(|at| at >= count as u64) {
-        props[index] = serde_json::json!(count.checked_sub(1));
+    if no_choice {
+        props[index] = given.clone();
+    } else if props[index].as_u64().is_some_and(|at| at >= count as u64) {
+        let last = count - 1;
+        let disabled =
+            props["option_meta"][last]["disabled"] == true || props["item_disabled"][last] == true;
+        props[index] = if disabled {
+            given.clone()
+        } else {
+            serde_json::json!(last)
+        };
     }
 }
 

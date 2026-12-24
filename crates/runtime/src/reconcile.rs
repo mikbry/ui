@@ -102,20 +102,19 @@ impl std::fmt::Display for Step {
 }
 
 /// The steps from the output under `base` down to `id`, empty when `id` is
-/// `base`. The node directly under `base` counts by its kind alone: its
-/// position and key are those of where the output is put.
-pub fn path_below(tree: &AppTree, mut id: NodeId, base: NodeId) -> Vec<Step> {
+/// `base`. The first `skip` children of `base` are not part of the output, so
+/// they do not count.
+pub fn path_below(tree: &AppTree, mut id: NodeId, base: NodeId, skip: usize) -> Vec<Step> {
     let mut path = Vec::new();
     while let Some(found) = tree.get(id).filter(|_| id != base) {
         let Some(parent) = found.parent else { break };
         let key_of = |id: NodeId| tree.nodes[id.index() as usize].key.as_ref();
         let kind = kind_of(found);
-        let (key, at) = if parent == base {
-            (None, 0)
-        } else if let Some(key) = key_of(id) {
+        let (key, at) = if let Some(key) = key_of(id) {
             (Some(key.clone()), 0)
         } else {
-            let earlier = node(tree, parent).children.iter();
+            let skip = if parent == base { skip } else { 0 };
+            let earlier = node(tree, parent).children.iter().skip(skip);
             let at = earlier
                 .take_while(|&&other| other != id)
                 .filter(|&&other| key_of(other).is_none() && kind_of(node(tree, other)) == kind)
@@ -693,36 +692,45 @@ pub(crate) fn named_actions(tree: &AppTree, id: NodeId) -> Vec<ActionId> {
 /// What an action is for: a name, and its position in the lists on the way.
 type Purpose = (&'static str, Vec<usize>);
 
-/// Call `visit` for every value inside `value`, with its path and its position
-/// in the arrays on the way. It does not look inside a value `visit` takes.
+/// One step into a property: a member's name, or a position in an array.
+#[derive(Clone, Copy)]
+enum Segment<'a> {
+    Member(&'a str),
+    Item(usize),
+}
+
+/// Whether the declared `path` leads to `at`. A name may itself hold a `.` or
+/// be a `*`, so the segments are compared and not their text.
+fn leads_to(path: &str, at: &[Segment<'_>]) -> bool {
+    let mut names = path.split('.');
+    at.iter().all(|segment| match (segment, names.next()) {
+        (Segment::Item(_), name) => name == Some("*"),
+        (Segment::Member(member), name) => name == Some(*member) && *member != "*",
+    }) && names.next().is_none()
+}
+
+/// Call `visit` for every value inside `value`, with the way to it. It does not
+/// look inside a value `visit` takes.
 fn walk<'a>(
     value: &'a serde_json::Value,
-    path: &mut String,
-    at: &mut Vec<usize>,
-    visit: &mut impl FnMut(&str, &[usize], &'a serde_json::Value) -> Result<bool, ReconcileError>,
+    at: &mut Vec<Segment<'a>>,
+    visit: &mut impl FnMut(&[Segment<'a>], &'a serde_json::Value) -> Result<bool, ReconcileError>,
 ) -> Result<(), ReconcileError> {
     use serde_json::Value;
-    let end = path.len();
-    let mut step = |name: &str, index: Option<usize>, value: &'a Value| {
-        if end > 0 {
-            path.push('.');
+    let mut step = |segment, value: &'a Value| {
+        at.push(segment);
+        if !visit(at, value)? {
+            walk(value, at, visit)?;
         }
-        path.push_str(name);
-        at.extend(index);
-        if !visit(path, at, value)? {
-            walk(value, path, at, visit)?;
-        }
-        at.truncate(at.len() - usize::from(index.is_some()));
-        path.truncate(end);
+        at.pop();
         Ok(())
     };
     match value {
         Value::Object(map) => map
             .iter()
-            .try_for_each(|(name, value)| step(name, None, value)),
-        Value::Array(items) => {
-            (items.iter().enumerate()).try_for_each(|(index, value)| step("*", Some(index), value))
-        }
+            .try_for_each(|(name, value)| step(Segment::Member(name), value)),
+        Value::Array(items) => (items.iter().enumerate())
+            .try_for_each(|(index, value)| step(Segment::Item(index), value)),
         _ => Ok(()),
     }
 }
@@ -736,10 +744,13 @@ fn declared_actions<'a>(
     if facts.action_props.is_empty() {
         return found;
     }
-    let (mut path, mut at) = (String::new(), Vec::new());
-    let walked = walk(props, &mut path, &mut at, &mut |path, at, value| {
-        let name = facts.action_props.iter().find(|&&name| name == path);
-        found.extend(name.map(|&name| ((name, at.to_vec()), value)));
+    let walked = walk(props, &mut Vec::new(), &mut |at, value| {
+        let name = facts.action_props.iter().find(|name| leads_to(name, at));
+        let indices = at.iter().filter_map(|segment| match segment {
+            Segment::Item(index) => Some(*index),
+            Segment::Member(_) => None,
+        });
+        found.extend(name.map(|&name| ((name, indices.collect()), value)));
         Ok(name.is_some())
     });
     debug_assert!(walked.is_ok());
@@ -897,13 +908,15 @@ fn validate(live: &mut AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reco
                 if members.is_none() {
                     continue;
                 }
-                let (mut path, mut at) = (String::new(), Vec::new());
-                walk(props, &mut path, &mut at, &mut |path, _, value| {
-                    if facts.action_props.contains(&path) {
+                let names = |paths: &[&str], at: &[Segment<'_>]| {
+                    paths.iter().any(|path| leads_to(path, at))
+                };
+                walk(props, &mut Vec::new(), &mut |at, value| {
+                    if names(facts.action_props, at) {
                         if !value.is_null() {
                             ids.action(declared(value)?);
                         }
-                    } else if facts.node_props.contains(&path) {
+                    } else if names(facts.node_props, at) {
                         if !value.is_null() {
                             ids.node(declared(value)?);
                         }

@@ -130,6 +130,14 @@ impl LowerToTree for InputOtp {
         });
         let id = tree.push_custom(parent, "input_otp", props, class)?;
         tree.set_facts(id, &FACTS);
+        // The view may have shortened the code.
+        tree.set_before_compare(id, |_, _, kind| {
+            if let NodeKind::Custom { props, .. } = kind {
+                let length = props["length"].as_u64().unwrap_or_default() as usize;
+                let value = props["value"].as_str().unwrap_or_default();
+                props["value"] = json!(HeadlessInputOtp::from_value(value, length).value());
+            }
+        });
         tree.own_actions(id, on_complete_action);
         Ok(id)
     }

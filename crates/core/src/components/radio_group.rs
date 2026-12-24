@@ -19,10 +19,17 @@ const FACTS: Facts = Facts {
 /// A choice that the view no longer offers is no choice.
 fn declare(tree: &mut AppTree, id: NodeId) {
     tree.set_facts(id, &FACTS);
-    tree.set_before_compare(id, |_, _, kind| {
+    let selected = match tree.get(id).map(|node| &node.kind) {
+        Some(NodeKind::Custom { props, .. }) => props["selected"].clone(),
+        _ => return,
+    };
+    tree.set_before_compare(id, move |live, id, kind| {
+        let no_choice = super::had_no_choice(live, id, kind, "options");
         if let NodeKind::Custom { props, .. } = kind {
             let count = props["options"].as_array().map_or(0, Vec::len);
-            if props["selected"].as_u64() >= Some(count as u64) {
+            if no_choice {
+                props["selected"] = selected.clone();
+            } else if props["selected"].as_u64() >= Some(count as u64) {
                 props["selected"] = serde_json::Value::Null;
             }
         }

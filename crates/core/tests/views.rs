@@ -3,8 +3,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 
 use mikui_core::application::{Application, Cx, EventContext, RunningWindow, ViewError, Window};
@@ -220,7 +223,10 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
     let polls = Count::default();
     let older: Rc<RefCell<Option<Task>>> = Rc::default();
     let scope = app.scope();
+    // The browser has no blocking work.
+    #[cfg(not(target_arch = "wasm32"))]
     let started = Arc::new(AtomicBool::new(false));
+    #[cfg(not(target_arch = "wasm32"))]
     let in_view = Arc::clone(&started);
     let (states, spawned, polled, old) = (
         Rc::clone(&made),
@@ -242,7 +248,6 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
             let task = cx.spawn(async move { bump(&polled) });
             assert_eq!(task.result(), Some(Err(TaskError::ViewRun)));
             spawned.borrow_mut().push(task);
-            // The browser has no blocking work.
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let started = Arc::clone(&in_view);
@@ -278,7 +283,8 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
                 let errors = window.take_errors();
                 assert!(discarded(&errors, "under one parent"), "{errors:?}");
                 let refused = |error: &&ViewError| matches!(error, ViewError::Refused { .. });
-                assert_eq!(errors.iter().filter(refused).count(), 3);
+                let calls = if cfg!(target_arch = "wasm32") { 2 } else { 3 };
+                assert_eq!(errors.iter().filter(refused).count(), calls);
                 assert_eq!(states.borrow()[0].try_get(), Err(StateError::Closed));
                 b.set(1);
             }),
@@ -305,8 +311,11 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
     assert_eq!(polls.get(), 0);
     // The refused closure was dropped, and with it the only other handle: no
     // thread holds it.
-    assert!(!started.load(Ordering::SeqCst));
-    assert_eq!(Arc::strong_count(&started), 1);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert!(!started.load(Ordering::SeqCst));
+        assert_eq!(Arc::strong_count(&started), 1);
+    }
     assert_eq!(runs.get(), 5);
     let older = older.borrow();
     let older = older.as_ref().expect("spawned");
@@ -731,7 +740,11 @@ fn rows_keep_their_state_by_key() {
             step(move |cx| {
                 let window = window(cx, 0);
                 assert!(discarded(&window.take_errors(), "under one parent have 1"));
-                // The discarded run does not hold up the row's own run.
+                assert_eq!(texts(window), ["a3:0", "a2:0", "a1:0", "b1:0", "b2:0"]);
+            }),
+            step(move |cx| {
+                let window = window(cx, 0);
+                // The discarded run holds up the row's own run for one wake.
                 assert_eq!(texts(window), ["a3:1", "a2:0", "a1:0", "b1:0", "b2:0"]);
                 b.set(vec![2, 1]);
             }),

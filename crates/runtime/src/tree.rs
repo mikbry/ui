@@ -2373,7 +2373,8 @@ impl AppTree {
         }
     }
 
-    pub(crate) fn is_composing(&self, id: NodeId) -> bool {
+    #[doc(hidden)]
+    pub fn is_composing(&self, id: NodeId) -> bool {
         self.compositions.contains_key(&id)
     }
 

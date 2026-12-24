@@ -247,3 +247,65 @@ fn a_removed_spare_parent_is_an_error() {
     assert!(matches!(result, Err(ReconcileError::Unsupported(_))));
     assert_eq!(live.nodes().cloned().collect::<Vec<_>>(), nodes);
 }
+
+/// A run whose only node has `props`, with `facts`, and a second one that
+/// they may name.
+fn apply_props(
+    facts: &'static Facts,
+    props: impl Fn(NodeId, ActionId) -> serde_json::Value,
+) -> Result<serde_json::Value, ReconcileError> {
+    let mut live = AppTree::new();
+    // The ids of the two trees differ.
+    for _ in 0..3 {
+        live.push_view(live.root(), "").unwrap();
+        live.actions_mut().register_local(|_| {});
+    }
+    let parent = live.push_view(live.root(), "").unwrap();
+    let mut spare = AppTree::new();
+    let root = spare.root();
+    let target = spare.push_view(root, "").unwrap();
+    let action = spare.actions_mut().register_local(|_| {});
+    let id = spare
+        .push_custom(root, "x", props(target, action), "")
+        .unwrap();
+    spare.set_facts(id, facts);
+    spare.own_actions(id, [action]);
+    let outcome = reconcile(&mut live, parent, spare, root, &mut Retired::default())?;
+    let NodeKind::Custom { props, .. } = &live.get(outcome.nodes[&id]).unwrap().kind else {
+        panic!("a custom node")
+    };
+    Ok(props.clone())
+}
+
+#[test]
+fn a_member_whose_name_looks_like_a_path_is_not_the_declared_one() {
+    static FACTS: Facts = Facts {
+        node_props: &["info.at", "list.*.at"],
+        action_props: &["on.press", "all.*"],
+        ..Facts::NONE
+    };
+    let undeclared = Err(ReconcileError::Unsupported(
+        "an id in a property that is not declared",
+    ));
+    type Props = fn(NodeId, ActionId) -> serde_json::Value;
+    let alike: [Props; 4] = [
+        |node, _| json!({ "info.at": node }),
+        |node, _| json!({ "list": { "*": { "at": node } } }),
+        |_, action| json!({ "on.press": action }),
+        |_, action| json!({ "all": { "*": action } }),
+    ];
+    for props in alike {
+        assert_eq!(apply_props(&FACTS, props), undeclared);
+    }
+    // The declared ones are found and translated.
+    let nodes = |node, _| json!({ "info": { "at": node }, "list": [{ "at": node }] });
+    let live = apply_props(&FACTS, nodes).unwrap();
+    assert_eq!(live["info"]["at"], live["list"][0]["at"]);
+    assert_ne!(live["info"]["at"]["index"], 1);
+    let press = |_, action| json!({ "on": { "press": action } });
+    let live = apply_props(&FACTS, press).unwrap();
+    assert_ne!(live["on"]["press"]["index"], 0);
+    let all = |_, action| json!({ "all": [action] });
+    let live = apply_props(&FACTS, all).unwrap();
+    assert_ne!(live["all"][0]["index"], 0);
+}

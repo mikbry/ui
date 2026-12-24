@@ -203,12 +203,17 @@ const FACTS: Facts = Facts {
 };
 
 /// Show the kept row in the data the view gives.
-fn keep_choice(kind: &mut NodeKind) {
-    super::keep_in_range(kind, "selected", "categories");
-    super::keep_in_range(kind, "active_series", "series");
-    let NodeKind::Custom { props, .. } = kind else {
-        return;
-    };
+fn keep_choice(live: &AppTree, id: NodeId, kind: &mut NodeKind) {
+    let first = json!(0);
+    super::keep_in_range(live, id, kind, ("selected", &first), "categories");
+    super::keep_in_range(live, id, kind, ("active_series", &first), "series");
+    if let NodeKind::Custom { props, .. } = kind {
+        describe(props);
+    }
+}
+
+/// Say what the selected row shows.
+fn describe(props: &mut Value) {
     if let Some(chart) = model(props) {
         props["a11y"]["description"] = json!(chart.announcement(chart.selected));
     }
@@ -318,17 +323,17 @@ impl LowerToTree for Chart {
                 })
             })
             .collect();
-        let props = json!({
+        let mut props = json!({
             "kind":kind, "categories":self.data.categories(), "series":series, "selected":0,
             "curve": curve,
             "display": self.display.as_ref().map(ChartDisplay::to_props), "active_series": 0,
             "nonpositiveBarColor": self.nonpositive_bar_color,
-            "a11y":{"role":AccessRole::Group, "name":self.title, "focusable":true,
-                "description":self.data.tooltip(0)}
+            "a11y":{"role":AccessRole::Group, "name":self.title, "focusable":true}
         });
+        describe(&mut props);
         let id = tree.push_custom(parent, "chart", props, std::mem::take(&mut self.class))?;
         tree.set_facts(id, &FACTS);
-        tree.set_before_compare(id, |_, _, kind| keep_choice(kind));
+        tree.set_before_compare(id, keep_choice);
         Ok(id)
     }
 }

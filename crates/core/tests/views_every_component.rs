@@ -1563,8 +1563,14 @@ fn a_kept_choice_stays_inside_a_list_that_became_shorter() {
 }
 
 #[cfg(debug_assertions)]
-fn lower(component: impl Component + 'static) -> AppTree {
-    Mikui::new().child(component).into_parts().0
+fn lower(mut component: impl Component + 'static) -> AppTree {
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    let made = LoweringRegistry::with_defaults().lower(&mut component, &mut tree, root);
+    // Only such a component can have a place of its own.
+    let made = made.expect("lowered");
+    assert_eq!(tree.get(root).unwrap().children, [made], "not its one root");
+    tree
 }
 
 /// The root of a component reports the line that called its constructor, for
@@ -1875,6 +1881,461 @@ fn every_component_works_through_a_view() {
         })
         .collect();
     assert!(fixed.is_empty(), "these work now: {fixed:?}");
+}
+
+// Lists and lengths: nothing in them, fewer than before, and nothing any more.
+
+const NAMES: [&str; 3] = ["a", "b", "c"];
+
+/// Three cases of a component that has a list or a length, which `$body`
+/// builds with `$n` entries. The act uses the last of three.
+macro_rules! sized {
+    ($cases:ident, $name:literal, $act:expr, |$view:ident, $n:ident| $body:expr) => {
+        for (size, make) in [
+            (
+                "empty",
+                (|$view: View, alt: bool| {
+                    let $n: usize = if alt { 3 } else { 0 };
+                    $view.child($body)
+                }) as Make,
+            ),
+            ("shorter", |$view, alt| {
+                let $n: usize = if alt { 1 } else { 3 };
+                $view.child($body)
+            }),
+            ("emptied", |$view, alt| {
+                let $n: usize = if alt { 0 } else { 3 };
+                $view.child($body)
+            }),
+        ] {
+            // Nothing can be used in an empty list.
+            let act: Option<Act> = if size == "empty" { None } else { $act };
+            $cases.push(($name, size, make, act));
+        }
+    };
+}
+
+fn choose_last_option(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "select");
+    select::open(tree, id);
+    select::select(tree, id, 2)
+}
+
+fn choose_last_match(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "combobox");
+    combobox::interact(tree, id, combobox::Interaction::Open);
+    combobox::interact(tree, id, combobox::Interaction::Choose(2))?.1
+}
+
+fn pick_last_tab(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "tabs");
+    tabs::select(tree, id, 2)
+}
+
+fn pick_last_radio(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "radio_group");
+    radio_group::select(tree, id, 2)
+}
+
+fn pick_last_segment(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "segmented_select");
+    segmented_select::select(tree, id, 2)
+}
+
+fn pick_last_item(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "menu_list");
+    menu_list::activate(tree, id, 2).flatten()
+}
+
+fn press_last_toggle(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let group = custom(tree, root, "toggle_group");
+    let item = tree.get(group).unwrap().children[2];
+    toggle_group::activate(tree, item).flatten()
+}
+
+fn disclose_last(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = *kinds(tree, root, "disclosure_trigger").last().unwrap();
+    disclosure::toggle_disclosure(tree, id).flatten()
+}
+
+fn fill_code(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "input_otp");
+    input_otp::replace_value(tree, id, "123").flatten()
+}
+
+fn fill_slots(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let editor = custom(tree, root, "text_field");
+    tree.set_text_field_value(editor, "123", 3, None);
+    ViewUpdate::refresh(tree, root);
+    None
+}
+
+fn sizes() -> Vec<(&'static str, &'static str, Make, Option<Act>)> {
+    let mut cases = Vec::new();
+    sized!(cases, "Tabs", Some(pick_last_tab), |v, n| NAMES[..n]
+        .iter()
+        .fold(Tabs::new().default_selected(1), |tabs, name| tabs
+            .tab(*name, Text::new(*name))));
+    sized!(cases, "Tabs decided", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(Tabs::new().selected(2), |tabs, name| tabs
+            .tab(*name, Text::new(*name))));
+    sized!(cases, "SegmentedSelect", Some(pick_last_segment), |v, n| {
+        NAMES[..n]
+            .iter()
+            .fold(SegmentedSelect::new().selected(1), |all, name| {
+                all.option(*name)
+            })
+    });
+    sized!(cases, "RadioGroup", Some(pick_last_radio), |v, n| NAMES
+        [..n]
+        .iter()
+        .fold(RadioGroup::new().selected(1), |all, name| all
+            .option(*name)));
+    sized!(cases, "RadioCards", Some(pick_card), |v, n| NAMES[..n]
+        .iter()
+        .fold(RadioCards::new("plan"), |all, name| all
+            .option(*name, "d")));
+    sized!(cases, "RadioFields", Some(pick_card), |v, n| NAMES[..n]
+        .iter()
+        .fold(RadioGroup::fields("plan"), |all, name| {
+            all.item(RadioItem::new(*name, *name))
+        }));
+    sized!(cases, "Select", Some(choose_last_option), |v, n| NAMES[..n]
+        .iter()
+        .fold(Select::new().selected(1), |all, name| all.option(*name)));
+    sized!(cases, "Select native", Some(choose_last_option), |v, n| {
+        NAMES[..n].iter().fold(Select::native("s"), |all, name| {
+            all.item(SelectOption::new(*name, *name))
+        })
+    });
+    sized!(cases, "Combobox", Some(choose_last_match), |v, n| NAMES
+        [..n]
+        .iter()
+        .fold(Combobox::new("c").value(1), |all, name| all.item(*name)));
+    sized!(cases, "MenuList", Some(pick_last_item), |v, n| NAMES[..n]
+        .iter()
+        .fold(MenuList::new().selected_index(1), |all, name| all
+            .item(*name)));
+    sized!(cases, "Command", Some(filter_command_last), |v, n| NAMES
+        [..n]
+        .iter()
+        .fold(Command::new(), |all, name| all.item(*name)));
+    sized!(cases, "ContextMenu", Some(open_context), |v, n| NAMES[..n]
+        .iter()
+        .fold(ContextMenu::new("Here"), |all, name| all.item(*name)));
+    sized!(cases, "ToggleGroup", Some(press_last_toggle), |v, n| NAMES
+        [..n]
+        .iter()
+        .fold(ToggleGroup::single("t"), |all, name| {
+            all.item(ToggleGroupItem::new(*name))
+        }));
+    sized!(cases, "Accordion", Some(disclose_last), |v, n| NAMES[..n]
+        .iter()
+        .fold(Accordion::new(), |all, name| {
+            all.item(AccordionItem::new(*name).child(Text::new("in")))
+        }));
+    sized!(cases, "InputOtp", Some(fill_code), |v, n| InputOtp::new(n));
+    sized!(cases, "InputOtp slots", Some(fill_slots), |v, n| {
+        InputOtp::new(n).display_slots()
+    });
+    sized!(cases, "Carousel", None, |v, n| NAMES[..n].iter().fold(
+        Carousel::new(press("Back"), press("On")),
+        |all, name| all.slide(Text::new(*name))
+    ));
+    sized!(cases, "MessageScroller", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(MessageScroller::new("t", "d"), |all, name| {
+            all.item(*name, Text::new(*name))
+        }));
+    sized!(cases, "Questionnaire", None, |v, n| Questionnaire::new(
+        NAMES[..n]
+            .iter()
+            .map(|name| mikui_core::headless::questionnaire::Item::new(*name))
+            .collect()
+    ));
+    sized!(cases, "DataTableView", None, |v, n| NAMES[..n].iter().fold(
+        DataTableView::new(
+            data_table::TableController::default(),
+            TextField::new(""),
+            Text::new("Columns"),
+            TableRow::new().cell(TableCell::header_text("Name")),
+        ),
+        |all, name| all.row(name, name, TableRow::new().cell(TableCell::text(*name)))
+    ));
+    sized!(cases, "Table", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(Table::new(), |all, name| {
+            all.row(TableRow::new().cell(TableCell::text(*name)))
+        }));
+    sized!(cases, "DropdownMenu", Some(open_overlay), |v, n| {
+        let entries = NAMES[..n].iter().map(|name| MenuEntry::new(*name));
+        DropdownMenu::new(press("Open")).entries(entries)
+    });
+    sized!(cases, "Menubar", None, |v, n| {
+        let menu = NAMES[..n].iter().fold(
+            mikui_core::headless::MenubarMenu::new("File"),
+            |all, name| all.item(*name),
+        );
+        Menubar::new("Main").menu(menu)
+    });
+    sized!(cases, "NavigationMenu", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(NavigationMenu::new("Site"), |all, name| {
+            let link = NavigationMenuLink::new(*name, "/");
+            all.group(NavigationMenuGroup::new(*name).links([link]))
+        }));
+    sized!(cases, "Pagination", None, |v, n| Pagination::new(3, n));
+    sized!(cases, "PaginationLinks", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(PaginationLinks::new(), |all, name| all
+            .page(*name, "/", false)));
+    sized!(cases, "Breadcrumb", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(Breadcrumb::new(), |all, name| all.item(*name)));
+    sized!(cases, "CodeBlock", None, |v, n| CodeBlock::new(
+        &NAMES[..n].join("\n")
+    )
+    .show_more(2, None));
+    sized!(cases, "KbdGroup", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(KbdGroup::new(), |all, name| all.key(*name)));
+    sized!(cases, "ButtonGroup", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(ButtonGroup::new(), |all, name| all.child(press(name))));
+    sized!(cases, "AvatarGroup", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(AvatarGroup::new(), |all, name| all
+            .avatar(Avatar::new(*name))));
+    sized!(cases, "ItemGroup", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(ItemGroup::new(), |all, name| all.item(Item::new(*name))));
+    sized!(cases, "View", None, |v, n| NAMES[..n]
+        .iter()
+        .fold(View::new(), |all, name| all.child(Text::new(*name))));
+    // A chart has at least one category and one series.
+    cases.push((
+        "Chart",
+        "shorter",
+        |v, alt| v.child(picker_chart(if alt { 1 } else { 3 })),
+        Some(pick_last_row),
+    ));
+    cases
+}
+
+fn filter_command_last(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "command_query");
+    command::set_query(tree, id, "c");
+    None
+}
+
+/// A chart whose summary has one control for each series.
+fn picker_chart(size: usize) -> Chart {
+    let series = NAMES[..size].iter().map(|name| {
+        let values: Vec<f64> = (1..=size).map(|value| value as f64).collect();
+        ChartSeries::new(*name, *name, [1, 2, 3], values)
+    });
+    let categories = NAMES[..size].iter().copied();
+    let data = ChartData::new(categories, series.collect()).expect("data");
+    Chart::new("c", ChartKind::Bar, data).display(chart::ChartDisplay {
+        summary: Some("Visitors".into()),
+        ..Default::default()
+    })
+}
+
+fn pick_last_row(tree: &mut AppTree, root: NodeId) -> Option<ActionId> {
+    let id = custom(tree, root, "chart");
+    chart::select(tree, id, ChartSelection::Row(2));
+    None
+}
+
+/// No index points past the list next to it, and no code is too long.
+fn assert_in_range(tree: &AppTree) {
+    for id in below(tree, tree.root()) {
+        let (type_name, props) = match &tree.get(id).unwrap().kind {
+            NodeKind::Custom { type_name, props } => (type_name, props),
+            NodeKind::TextField(field) => {
+                let found = tree.presentation::<ElementAttributes>(id);
+                let mut found = found.iter().flat_map(|found| &found.0);
+                if let Some((_, length)) = found.find(|(name, _)| *name == "maxlength") {
+                    let length: usize = length.parse().unwrap();
+                    assert!(field.value.len() <= length, "a field over {length}");
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let count = |names: &[&str]| {
+            let list = names.iter().find_map(|name| props[*name].as_array());
+            list.map(Vec::len)
+        };
+        let lists: [(&[&str], &[&str]); 2] = [
+            (
+                &["options", "labels", "items", "categories"],
+                &["selected", "highlighted", "selected_index", "value"],
+            ),
+            (&["series"], &["active_series"]),
+        ];
+        for (list, names) in lists {
+            let Some(count) = count(list) else { continue };
+            for name in names {
+                let Some(at) = props[*name].as_u64() else {
+                    continue;
+                };
+                // Some components name the first one of an empty list too.
+                let last = count.saturating_sub(1) as u64;
+                assert!(at <= last, "{type_name}: {name} is {at} of {count}");
+            }
+        }
+        if let (Some(value), Some(length)) = (props["value"].as_str(), props["length"].as_u64()) {
+            assert!(value.len() as u64 <= length, "{value} in {length} places");
+        }
+    }
+}
+
+/// What a user did in a list that then becomes shorter is brought into the new
+/// one at once, and a run without a change leaves it alone.
+fn settles_at_once(make: Make, act: Act) {
+    let kept: Rc<std::cell::RefCell<(Vec<String>, Option<u64>)>> = Rc::default();
+    let after = Rc::clone(&kept);
+    drive(make, |inputs| {
+        vec![
+            step(move |_| inputs.shown.set(true)),
+            step(move |window| {
+                let root = component(&window.tree);
+                let before = snapshot(&window.tree);
+                if let Some(action) = act(&mut window.tree, root) {
+                    window.fire_action(root, action);
+                }
+                assert!(before != snapshot(&window.tree), "the act changed nothing");
+                inputs.alt.set(true);
+            }),
+            step(move |window| {
+                assert_in_range(&window.tree);
+                assert_ids_live(&window.tree);
+                *kept.borrow_mut() = snapshot(&window.tree);
+                inputs.tick.set(1);
+            }),
+            step(move |window| {
+                let now = snapshot(&window.tree);
+                assert_eq!(
+                    now.0,
+                    after.borrow().0,
+                    "state lost by a run without change"
+                );
+                assert_eq!(now.1, after.borrow().1, "revision moved without a change");
+            }),
+        ]
+    });
+}
+
+/// The failures that remain are those of `UNFIXED`, for the same reasons.
+#[test]
+fn every_list_works_empty_and_shortened() {
+    let mut unexpected = String::new();
+    for (name, size, make, act) in sizes() {
+        let used = act.and_then(|act| failure_of(|| settles_at_once(make, act)));
+        let checks = [
+            ("fresh", failure_of(|| changes_like_fresh(make))),
+            ("quiet", failure_of(|| writes_nothing(make))),
+            ("state", used),
+        ];
+        for (check, failure) in checks {
+            let Some(failure) = failure else { continue };
+            let known = |entry: &&(&str, &str, &str, &str)| {
+                entry.0 == name && entry.1 == check && failure.contains(entry.2)
+            };
+            if UNFIXED.iter().find(known).is_none() {
+                let short: String = failure.chars().take(600).collect();
+                unexpected += &format!("\n== {name} {size} [{check}]: {short}");
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "{unexpected}");
+}
+
+/// What is left of a user's choice in a component of this kind, after `act` and
+/// a run that shortens it.
+fn kept_after(make: Make, act: Act, kind: &'static str, name: &'static str, expected: Value) {
+    drive(make, |inputs| {
+        vec![
+            step(move |_| inputs.shown.set(true)),
+            step(move |window| {
+                let root = component(&window.tree);
+                act(&mut window.tree, root);
+                inputs.alt.set(true);
+            }),
+            step(move |window| {
+                let id = custom(&window.tree, component(&window.tree), kind);
+                let NodeKind::Custom { props, .. } = &window.tree.get(id).unwrap().kind else {
+                    unreachable!()
+                };
+                assert_eq!(props[name], expected);
+            }),
+        ]
+    });
+}
+
+#[test]
+fn a_shorter_code_keeps_the_first_digits() {
+    let make: Make = |v, alt| v.child(InputOtp::new(if alt { 4 } else { 6 }));
+    let act: Act = |tree, root| {
+        let id = custom(tree, root, "input_otp");
+        input_otp::replace_value(tree, id, "123456").flatten()
+    };
+    kept_after(make, act, "input_otp", "value", "1234".into());
+}
+
+#[test]
+fn a_shorter_code_with_slots_keeps_the_first_digits() {
+    let make: Make = |v, alt| v.child(InputOtp::new(if alt { 4 } else { 6 }).display_slots());
+    drive(make, |inputs| {
+        vec![
+            step(move |_| inputs.shown.set(true)),
+            step(move |window| {
+                let root = component(&window.tree);
+                let editor = custom(&window.tree, root, "text_field");
+                window.tree.set_text_field_value(editor, "123456", 6, None);
+                ViewUpdate::refresh(&mut window.tree, root);
+                inputs.alt.set(true);
+            }),
+            step(move |window| {
+                let editor = custom(&window.tree, component(&window.tree), "text_field");
+                let NodeKind::TextField(field) = &window.tree.get(editor).unwrap().kind else {
+                    unreachable!()
+                };
+                assert_eq!((field.value.as_str(), field.caret), ("1234", 4));
+            }),
+        ]
+    });
+}
+
+/// The last item that is left takes the place of a choice that is gone, unless
+/// nobody could have chosen it.
+#[test]
+fn a_choice_that_is_gone_does_not_move_to_a_disabled_item() {
+    let select: Make = |v, alt| {
+        let select = Select::native("s")
+            .item(SelectOption::new("a", "a"))
+            .item(SelectOption::new("b", "b").disabled(true));
+        v.child(if alt {
+            select
+        } else {
+            select.item(SelectOption::new("c", "c"))
+        })
+    };
+    kept_after(select, choose_last_option, "select", "selected", 0.into());
+    let menu: Make = |v, alt| {
+        let menu = MenuList::new().item("a").item_disabled("b");
+        v.child(if alt { menu } else { menu.item("c") })
+    };
+    kept_after(
+        menu,
+        pick_last_item,
+        "menu_list",
+        "selected_index",
+        0.into(),
+    );
 }
 
 // A component with a place of its own, in every container that takes one.

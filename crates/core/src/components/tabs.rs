@@ -25,10 +25,10 @@ const PANEL: Facts = Facts {
 };
 
 /// The panels follow the tab the bar keeps.
-fn declare(tree: &mut AppTree, bar: NodeId, decided: bool) {
+fn declare(tree: &mut AppTree, bar: NodeId, decided: bool, selected: serde_json::Value) {
     tree.set_facts(bar, if decided { &DECIDED_BAR } else { &BAR });
-    tree.set_before_compare(bar, |_, _, kind| {
-        super::keep_in_range(kind, "selected", "labels");
+    tree.set_before_compare(bar, move |live, id, kind| {
+        super::keep_in_range(live, id, kind, ("selected", &selected), "labels");
     });
     tree.set_after_run(bar, |tree, bar, _| {
         let Some(node) = tree.get(bar) else { return };
@@ -217,7 +217,7 @@ impl LowerToTree for Tabs {
         // ever duplicate it.
         let bar = tree.push_custom(wrapper, "tabs", props, "")?;
         tree.own_actions(bar, tab_actions.into_iter().flatten());
-        declare(tree, bar, self.decided);
+        declare(tree, bar, self.decided, json!(selected));
 
         for (index, (_, content)) in tabs.iter_mut().enumerate() {
             // Bare `""`/`"hidden"` — not a `""` marker class —

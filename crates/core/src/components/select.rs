@@ -22,14 +22,14 @@ const FACTS: Facts = Facts {
     ..Facts::NONE
 };
 
-fn declare(tree: &mut AppTree, id: NodeId) {
+fn declare(tree: &mut AppTree, id: NodeId, [selected, highlighted]: [Value; 2]) {
     tree.set_facts(id, &FACTS);
     tree.declare_own::<Raised>(id);
     tree.declare_own::<Typeahead>(id);
     tree.declare_own::<RowWindow>(id);
-    tree.set_before_compare(id, |_, _, kind| {
-        super::keep_in_range(kind, "selected", "options");
-        super::keep_in_range(kind, "highlighted", "options");
+    tree.set_before_compare(id, move |live, id, kind| {
+        super::keep_in_range(live, id, kind, ("selected", &selected), "options");
+        super::keep_in_range(live, id, kind, ("highlighted", &highlighted), "options");
     });
 }
 
@@ -409,7 +409,8 @@ impl LowerToTree for Select {
             unreachable!()
         };
         props["option_actions"] = json!(actions);
-        declare(tree, id);
+        let given = ["selected", "highlighted"].map(|name| props[name].clone());
+        declare(tree, id, given);
         Ok(id)
     }
 }
