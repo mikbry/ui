@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use mikui_c::*;
 
@@ -213,4 +214,41 @@ fn another_applications_states_are_refused_only_while_an_app_is_freed() {
 
         assert_eq!(*peeking.seen.borrow(), [object.data(), ptr::null_mut()]);
     }
+}
+
+/// Moves an app and its state to another thread.
+struct Handoff(*mut MikuiApp, MikuiStateId);
+
+// SAFETY: the thread that made the app does not use it after the move.
+unsafe impl Send for Handoff {}
+
+#[test]
+fn an_app_may_be_used_and_freed_on_another_thread() {
+    static RELEASES: AtomicU32 = AtomicU32::new(0);
+    extern "C" fn release(_: *mut c_void) {
+        RELEASES.fetch_add(1, Ordering::SeqCst);
+    }
+
+    let handoff = std::thread::spawn(|| {
+        let app = mikui_app_new();
+        // SAFETY: `app` is live.
+        let id = unsafe { mikui_app_state_new(app, ptr::null_mut(), Some(release)) };
+        Handoff(app, id)
+    })
+    .join()
+    .expect("made");
+
+    let Handoff(app, id) = handoff;
+    // SAFETY: `app` is live until it is freed here, by its only user.
+    unsafe {
+        assert!(succeeded(mikui_app_state_set(
+            app,
+            id,
+            ptr::null_mut(),
+            Some(release)
+        )));
+        assert_eq!(RELEASES.load(Ordering::SeqCst), 1);
+        mikui_app_free(app);
+    }
+    assert_eq!(RELEASES.load(Ordering::SeqCst), 2);
 }

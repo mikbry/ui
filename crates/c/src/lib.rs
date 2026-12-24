@@ -318,7 +318,9 @@ pub extern "C" fn mikui_app_new() -> *mut MikuiApp {
         let app = MikuiApp {
             tree: RefCell::new(AppTree::new()),
             callbacks: RefCell::new(Vec::new()),
-            engine: Engine::new(),
+            // A registered engine leaves a reference with the thread that
+            // made it, and the host may free the app on another one.
+            engine: Engine::unregistered(),
         };
         Box::into_raw(Box::new(app))
     })
@@ -1689,6 +1691,17 @@ pub static MIKUI_IMAGE_FIT_COVER: c_int = 1;
 mod tests {
     use super::*;
     use std::ffi::CString;
+
+    #[test]
+    fn the_thread_that_makes_an_app_keeps_no_reference_to_its_engine() {
+        let app = mikui_app_new();
+        // SAFETY: `app` is live until it is freed here, once.
+        unsafe {
+            // A handle looks its engine up in the thread's registry.
+            assert!((*app).engine.scope().is_closed());
+            mikui_app_free(app);
+        }
+    }
 
     #[test]
     fn build_a_tree_through_the_handle_api() {

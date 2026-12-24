@@ -166,96 +166,105 @@ async fn closing_drops_the_task_and_its_timer_delivers_nothing() {
     host.engine.close();
 }
 
-/// Counts its drops.
-struct Counted(Rc<Cell<u32>>);
+/// Panics that end only their own task or owner. They need a build that unwinds,
+/// which `mikui-web` does not compile in yet, so nothing runs them today.
+/// `state_panic_abort_dom.rs` covers the default build.
+#[cfg(panic = "unwind")]
+mod unwinding {
+    use super::*;
 
-impl Drop for Counted {
-    fn drop(&mut self) {
-        self.0.set(self.0.get() + 1);
+    /// Counts its drops.
+    struct Counted(Rc<Cell<u32>>);
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
     }
-}
 
-#[wasm_bindgen_test]
-async fn a_panic_ends_only_its_task_and_the_next_turns_run() {
-    let host = host();
-    let scope = host.engine.scope();
-    let (sent, done) = (scope.state(0), scope.state(0));
-    let remote = sent.remote();
-    let panicking = scope.spawn(async move {
-        remote.update(|sent| *sent += 1).expect("open");
-        panic!("on purpose");
-    });
-    let sibling = scope.spawn(async move {
-        sleep(5).await;
-        done.set(1);
-    });
+    #[wasm_bindgen_test]
+    async fn a_panic_ends_only_its_task_and_the_next_turns_run() {
+        let host = host();
+        let scope = host.engine.scope();
+        let (sent, done) = (scope.state(0), scope.state(0));
+        let remote = sent.remote();
+        let panicking = scope.spawn(async move {
+            remote.update(|sent| *sent += 1).expect("open");
+            panic!("on purpose");
+        });
+        let sibling = scope.spawn(async move {
+            sleep(5).await;
+            assert!(!std::thread::panicking());
+            done.set(1);
+        });
 
-    until(|| sibling.is_finished() && sent.get() == 1).await;
+        until(|| sibling.is_finished() && sent.get() == 1).await;
 
-    assert!(matches!(
-        panicking.result(),
-        Some(Err(TaskError::Panicked(text))) if !text.is_empty()
-    ));
-    assert_eq!(sibling.result(), Some(Ok(())));
-    assert_eq!(done.get(), 1);
-    let later = scope.spawn(async move { done.set(2) });
-    until(|| later.is_finished()).await;
-    assert_eq!(done.get(), 2);
-    host.engine.close();
-}
+        assert!(matches!(
+            panicking.result(),
+            Some(Err(TaskError::Panicked(text))) if !text.is_empty()
+        ));
+        assert_eq!(sibling.result(), Some(Ok(())));
+        assert_eq!(done.get(), 1);
+        let later = scope.spawn(async move { done.set(2) });
+        until(|| later.is_finished()).await;
+        assert_eq!(done.get(), 2);
+        host.engine.close();
+    }
 
-#[wasm_bindgen_test]
-async fn a_panic_after_an_await_drops_nothing_twice() {
-    let host = host();
-    let drops = Rc::new(Cell::new(0));
-    let counted = Counted(Rc::clone(&drops));
-    let task = host.engine.scope().spawn(async move {
-        sleep(1).await;
-        drop(counted);
-        panic!("on purpose");
-    });
+    #[wasm_bindgen_test]
+    async fn a_panic_after_an_await_drops_nothing_twice() {
+        let host = host();
+        let drops = Rc::new(Cell::new(0));
+        let counted = Counted(Rc::clone(&drops));
+        let task = host.engine.scope().spawn(async move {
+            sleep(1).await;
+            drop(counted);
+            panic!("on purpose");
+        });
 
-    until(|| task.is_finished()).await;
+        until(|| task.is_finished()).await;
 
-    assert!(matches!(task.result(), Some(Err(TaskError::Panicked(_)))));
-    host.engine.close();
-    assert_eq!(drops.get(), 1);
-}
+        assert!(matches!(task.result(), Some(Err(TaskError::Panicked(_)))));
+        host.engine.close();
+        assert_eq!(drops.get(), 1);
+    }
 
-#[wasm_bindgen_test]
-async fn a_panic_while_a_state_is_in_use_releases_it() {
-    let host = host();
-    let scope = host.engine.scope();
-    let drops = Rc::new(Cell::new(0));
-    let count = scope.state(0);
-    let held = scope.state(Counted(Rc::clone(&drops)));
-    let reading = scope.spawn(async move { count.read(|_| panic!("on purpose")) });
-    let changing = scope.spawn(async move { held.update(|_| panic!("on purpose")) });
-    until(|| reading.is_finished() && changing.is_finished()).await;
-    assert_eq!(count.try_set(1), Ok(()));
+    #[wasm_bindgen_test]
+    async fn a_panic_while_a_state_is_in_use_releases_it() {
+        let host = host();
+        let scope = host.engine.scope();
+        let drops = Rc::new(Cell::new(0));
+        let count = scope.state(0);
+        let held = scope.state(Counted(Rc::clone(&drops)));
+        let reading = scope.spawn(async move { count.read(|_| panic!("on purpose")) });
+        let changing = scope.spawn(async move { held.update(|_| panic!("on purpose")) });
+        until(|| reading.is_finished() && changing.is_finished()).await;
+        assert_eq!(count.try_set(1), Ok(()));
 
-    let remote = count.remote();
-    remote.update(|_| panic!("on purpose")).expect("open");
-    remote.update(|count| *count += 1).expect("open");
-    until(|| count.try_get() == Ok(2)).await;
+        let remote = count.remote();
+        remote.update(|_| panic!("on purpose")).expect("open");
+        remote.update(|count| *count += 1).expect("open");
+        until(|| count.try_get() == Ok(2)).await;
 
-    host.engine.close();
-    assert_eq!(drops.get(), 1, "the state's value is freed with its owner");
-}
+        host.engine.close();
+        assert_eq!(drops.get(), 1, "the state's value is freed with its owner");
+    }
 
-#[wasm_bindgen_test]
-async fn a_panic_in_scoped_code_closes_that_owner_only() {
-    let host = host();
-    let scope = host.engine.scope();
-    let (child, kept) = (scope.child(), scope.state(1));
+    #[wasm_bindgen_test]
+    async fn a_panic_in_scoped_code_closes_that_owner_only() {
+        let host = host();
+        let scope = host.engine.scope();
+        let (child, kept) = (scope.child(), scope.state(1));
 
-    let result = child.run(|| -> () { panic!("on purpose") });
+        let result = child.run(|| -> () { panic!("on purpose") });
 
-    assert!(result.is_err());
-    assert!(child.is_closed());
-    assert_eq!(kept.get(), 1);
-    let task = scope.spawn(async move { kept.set(2) });
-    until(|| task.is_finished()).await;
-    assert_eq!(kept.get(), 2);
-    host.engine.close();
+        assert!(result.is_err());
+        assert!(child.is_closed());
+        assert_eq!(kept.get(), 1);
+        let task = scope.spawn(async move { kept.set(2) });
+        until(|| task.is_finished()).await;
+        assert_eq!(kept.get(), 2);
+        host.engine.close();
+    }
 }

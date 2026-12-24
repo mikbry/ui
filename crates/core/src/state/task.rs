@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
-use super::engine::{abandon, access, contain, discard, enter, find, Inner, Key};
+use super::engine::{access, contain, discard, enter, find, Inner, Key};
 use super::handle::StateError;
 use super::remote::{Change, Changes};
 use crate::platform::WakeHandle;
@@ -33,8 +33,8 @@ pub enum TaskError {
     /// It was spawned while another application was running.
     #[error("the owner belongs to another application, so spawn only in its own")]
     OtherApplication,
-    /// It panicked, with this text. In the browser it is the text of the page's
-    /// error, and what the task held is never dropped.
+    /// It panicked, with this text. With `panic=abort`, the default for
+    /// `wasm32-unknown-unknown`, a panic ends the whole program instead.
     #[error("the task panicked: {0}")]
     Panicked(String),
 }
@@ -271,7 +271,7 @@ impl Inner {
                 self.finish(key, dropped);
             }
             Err(text) => {
-                abandon(future);
+                discard(future);
                 self.finish(key, Err(text));
             }
         }

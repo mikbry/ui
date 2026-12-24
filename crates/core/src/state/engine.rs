@@ -6,6 +6,7 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -240,48 +241,28 @@ pub(super) fn access(application: u64) -> Result<Rc<Inner>, StateError> {
     find(application).ok_or(StateError::Closed)
 }
 
-/// Run application code and keep its panic. In the browser the text is that of
-/// the page's error, and what the code held is never dropped.
+/// Run application code and keep its panic. With `panic=abort` there is nothing
+/// to keep: the panic ends the program, and in the browser nothing may resume
+/// the stopped instance.
 pub(crate) fn contain<R>(run: impl FnOnce() -> R) -> Result<R, String> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        // A guard in the stopped code does not restore it.
-        let _current = Current(CURRENT.try_with(Cell::get).ok().flatten());
-        super::trap::catch(run).map_err(|error| super::trap::report(&error))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::panic::{catch_unwind, AssertUnwindSafe};
-
-        catch_unwind(AssertUnwindSafe(run)).map_err(|payload| {
-            let text = payload
-                .downcast_ref::<&str>()
-                .map(|text| (*text).to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "a value that is not text".to_string());
-            // The payload's destructor is application code too.
-            if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
-                std::mem::forget(again);
-            }
-            text
-        })
-    }
+    catch_unwind(AssertUnwindSafe(run)).map_err(|payload| {
+        let text = payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a value that is not text".to_string());
+        // The payload's destructor is application code too.
+        if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+            std::mem::forget(again);
+        }
+        text
+    })
 }
 
 /// Drop something of the application's, so that a panic in its destructor
 /// does not skip the drops that follow.
 pub(crate) fn discard<T>(item: T) {
     let _ = contain(move || drop(item));
-}
-
-/// Give up a future whose poll panicked.
-pub(super) fn abandon(future: BoxFuture) {
-    // Nothing unwound it in the browser: it still counts as waiting where it was
-    // before the poll, and dropping it would drop again what the poll consumed.
-    #[cfg(target_arch = "wasm32")]
-    std::mem::forget(future);
-    #[cfg(not(target_arch = "wasm32"))]
-    discard(future);
 }
 
 pub(super) struct Inner {
@@ -386,6 +367,24 @@ impl Engine {
     /// [`new`](Self::new) with other limits of waiting changes. Provisional, as
     /// [`Limits`] is.
     pub fn with_limits(limits: Limits) -> Self {
+        let engine = Self::build(limits);
+        let _ = ENGINES.try_with(|engines| {
+            let inner = Rc::downgrade(&engine.inner);
+            engines.borrow_mut().insert(engine.id(), inner);
+        });
+        engine
+    }
+
+    /// An engine that only its own methods reach: handles made from its
+    /// [`scope`](Self::scope) act as if it were closed.
+    ///
+    /// The thread that makes it keeps nothing of it. So a foreign interface may
+    /// hand it to another thread whole, as long as one thread uses it at a time.
+    pub fn unregistered() -> Self {
+        Self::build(Limits::default())
+    }
+
+    fn build(limits: Limits) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let mut core = Core::default();
         let root = core.add_owner(None);
@@ -395,9 +394,6 @@ impl Engine {
             core: RefCell::new(core),
             ready: Arc::new(Mutex::new(Ready::new(Changes::new(limits)))),
             turning: Cell::new(false),
-        });
-        let _ = ENGINES.try_with(|engines| {
-            engines.borrow_mut().insert(inner.id, Rc::downgrade(&inner));
         });
         Self { inner }
     }
