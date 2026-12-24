@@ -50,7 +50,7 @@
 //! for menus, Select and tooltips. See
 //! `docs/architecture/0016-backend-neutral-accessibility-tree.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
@@ -417,25 +417,35 @@ impl AccessTree {
     /// Restrict a snapshot to nodes exposed by a renderer before allocating
     /// native IDs. Overflowing children can remain visible when their parent
     /// is clipped. Lift them to the nearest retained ancestor in source order.
-    /// A part is asked about too, and is dropped with its owner node.
+    /// A part is asked about too, and is dropped with its owner node, wherever
+    /// it hangs. `include` runs once per element, in preorder.
     pub fn retain(&mut self, mut include: impl FnMut(&AccessNode) -> bool) {
         self.retain_targets(|_, node| include(node));
     }
 
     /// [`Self::retain`], with the identity of each element.
     pub fn retain_targets(&mut self, mut include: impl FnMut(AccessTarget, &AccessNode) -> bool) {
+        let order = std::mem::take(&mut self.order);
+        // Every verdict comes first: a part may hang before its owner.
+        let verdicts: Vec<_> = order
+            .iter()
+            .map(|&target| include(target, self.node(target).expect("preorder element")))
+            .collect();
+        let dropped: HashSet<_> = order
+            .iter()
+            .zip(&verdicts)
+            .filter_map(|(&target, &kept)| match target {
+                AccessTarget::Node(id) if !kept => Some(id),
+                _ => None,
+            })
+            .collect();
         let mut parents = HashMap::<AccessTarget, Option<AccessTarget>>::new();
-        for target in std::mem::take(&mut self.order) {
+        for (target, kept) in order.into_iter().zip(verdicts) {
             let parent = self.parent_of(target).and_then(|id| parents[&id]);
-            let owner_dropped = match target {
-                AccessTarget::Node(_) => false,
-                // A part may belong to a node that was never in the tree.
-                AccessTarget::Part(part) => parents
-                    .get(&AccessTarget::Node(part.owner))
-                    .is_some_and(|&kept| kept != Some(AccessTarget::Node(part.owner))),
-            };
-            let node = self.node(target).expect("preorder element");
-            if owner_dropped || !include(target, node) {
+            // A part may belong to a node that was never in the tree.
+            let owner_dropped =
+                matches!(target, AccessTarget::Part(part) if dropped.contains(&part.owner));
+            if owner_dropped || !kept {
                 parents.insert(target, parent);
                 match target {
                     AccessTarget::Node(id) => {
@@ -1465,6 +1475,31 @@ mod tests {
         assert_eq!(access.get(last).unwrap().focus_order, Some(0));
         access.retain(|node| node.id != view);
         assert_projection(&access, &[(text, None, &[]), (last, None, &[])]);
+    }
+
+    #[test]
+    fn a_part_is_dropped_with_its_owner_wherever_it_hangs() {
+        let (tree, view, text, button) = build_view_text_button_tree();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let mut access = compute_accessibility_tree(&tree, &layout);
+        // Under a sibling that comes before the owner in preorder.
+        let part = PartId {
+            owner: button,
+            key: 1,
+        };
+        let bounds = access.get(button).unwrap().bounds;
+        assert!(access.add_part(part, Some(text.into()), Default::default(), bounds));
+        let mut asked = Vec::new();
+        access.retain_targets(|target, _| {
+            asked.push(target);
+            target != button.into()
+        });
+        assert_eq!(
+            asked,
+            [view.into(), text.into(), part.into(), button.into()]
+        );
+        assert!(access.node(part.into()).is_none());
+        assert_eq!(access.len(), 2);
     }
 
     #[test]

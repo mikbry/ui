@@ -1,7 +1,7 @@
 mod text_field;
 
 use super::menubar::accessibility as menus;
-use super::overlay_accessibility::{self, PartKind};
+use super::overlay_accessibility::{self, Hits, PartKind};
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
 use mikui_a11y::native::{
@@ -116,6 +116,8 @@ enum Dispatch {
     OverlayPress(NodeId),
     /// Move a menu's highlight to a row without opening or choosing it.
     RowFocus(NodeId),
+    /// Move a menubar's Tab stop to one of its triggers.
+    BarFocus(NodeId),
     SelectPress(NodeId),
     ContextRow(NodeId, usize, bool),
     Option(NodeId, usize, bool),
@@ -371,7 +373,8 @@ impl Published {
         if !self.controls.contains(&id) {
             return None;
         }
-        let current = overlay_accessibility::tree(app, tree, &self.walk);
+        let hits = Hits::new(app);
+        let current = overlay_accessibility::tree_with(app, tree, &self.walk, &hits);
         let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
         let action = match action {
             AccessibilityAction::Focus => NativeAction::Focus,
@@ -383,8 +386,16 @@ impl Published {
             action,
             &current,
             |target, node| {
-                let (focus, route) =
-                    routes(app, tree, &self.walk, &current, &focus_routes, target, node);
+                let (focus, route) = routes(
+                    app,
+                    tree,
+                    &self.walk,
+                    &current,
+                    &hits,
+                    &focus_routes,
+                    target,
+                    node,
+                );
                 local = route.filter(|route| self.press_routes.get(&target) == Some(route));
                 HostActions {
                     focus,
@@ -420,6 +431,8 @@ impl Published {
                 && in_menu(&current, target);
             return Some(if row {
                 Dispatch::RowFocus(source)
+            } else if overlay_accessibility::is_bar_trigger(&current, target) {
+                Dispatch::BarFocus(source)
             } else {
                 Dispatch::Focus(source)
             });
@@ -450,11 +463,13 @@ fn in_menu(access: &AccessTree, target: AccessTarget) -> bool {
 
 /// What the host can run for an element now: whether it takes focus, and how
 /// it is pressed.
+#[allow(clippy::too_many_arguments)] // One publication's shared state.
 fn routes(
     app: &WgpuApp,
     tree: &AppTree,
     walk: &WalkSnapshot,
     access: &AccessTree,
+    hits: &Hits<'_>,
     focus_routes: &HashSet<NodeId>,
     target: AccessTarget,
     node: &AccessNode,
@@ -477,11 +492,7 @@ fn routes(
             .then(|| PressRoute::Part(kind, overlay_accessibility::part_action(tree, part)));
         return (focus, press);
     }
-    let live_hit = || {
-        app.hit_test_entries()
-            .iter()
-            .any(|hit| hit.node == source && !hit.disabled)
-    };
+    let live_hit = || hits.of(source).any(|hit| !hit.disabled);
     if overlay_accessibility::is_menu_item(node.role) {
         let live =
             !node.disabled && mikui_core::components::overlay::routed(tree, source) && live_hit();
@@ -500,12 +511,7 @@ fn routes(
                 .get(source)
                 .is_some_and(|node| props(node, "context_menu_trigger").is_some()));
     let press = focus
-        .then(|| {
-            app.hit_test_entries()
-                .iter()
-                .filter(|hit| hit.node == source)
-                .find_map(|hit| press_route(app, tree, hit))
-        })
+        .then(|| hits.of(source).find_map(|hit| press_route(app, tree, hit)))
         .flatten();
     (focus, press)
 }
@@ -524,6 +530,19 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             app.blur_focused_text_field();
             // Already highlighted rows report no change.
             app.route_anchored_input(node, mikui_core::components::overlay::Input::Key(""));
+        }
+        Some(Dispatch::BarFocus(node)) => {
+            let mut app = app.borrow_mut();
+            let Some(core) = app.core().cloned() else {
+                return false;
+            };
+            let bounds = app.overlay_bounds();
+            let focus = mikui_core::components::menubar::focus_trigger(
+                core.borrow_mut().tree_mut(),
+                node,
+                bounds,
+            );
+            return app.finish_overlay_transition(focus);
         }
         Some(Dispatch::SelectPress(node)) => {
             let mut app = app.borrow_mut();
@@ -694,12 +713,22 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
     if previous.is_some_and(|p| !p.version.identity.ptr_eq(&version.identity)) {
         projection.retire();
     }
-    let access = overlay_accessibility::tree(app, tree, &walk);
+    let hits = Hits::new(app);
+    let access = overlay_accessibility::tree_with(app, tree, &walk, &hits);
     let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
     let mut press_routes = HashMap::new();
     let mut focus_targets = HashSet::new();
     for (target, node) in access.targets() {
-        let (focus, press) = routes(app, tree, &walk, &access, &focus_routes, target, node);
+        let (focus, press) = routes(
+            app,
+            tree,
+            &walk,
+            &access,
+            &hits,
+            &focus_routes,
+            target,
+            node,
+        );
         if focus {
             focus_targets.insert(target);
         }
@@ -833,6 +862,12 @@ fn native_nodes(
     let panel = app.sidebar.as_ref().map(|sidebar| sidebar.panel);
     let mut nodes = Vec::new();
     let mut groups = HashSet::new();
+    // Published menu items that open a menu, by the menu each opens.
+    let openers: HashMap<_, _> = snapshot
+        .iter()
+        .filter_map(|node| Some((snapshot.controls(node.id)?, node.id)))
+        .collect();
+    let mut submenu_items = HashSet::new();
     let mut within_menu = HashSet::new();
     let mut focus = None;
     for node in snapshot.iter() {
@@ -862,13 +897,22 @@ fn native_nodes(
             if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
                 continue;
             }
-            // Popups and their rows hang from the nearest published group.
-            let mut parent = node.parent;
-            while let Some(id) = parent.filter(|id| !groups.contains(id)) {
+            // A menu that an item opens hangs from that item. Other popups and
+            // their rows hang from the nearest published group.
+            let opener = openers
+                .get(&node.id)
+                .filter(|&id| node.role == AccessRole::Menu && submenu_items.contains(id));
+            let mut parent = opener.copied().or(node.parent);
+            while let Some(id) = parent.filter(|id| opener.is_none() && !groups.contains(id)) {
                 parent = snapshot.get(id).and_then(|node| node.parent);
             }
             if role == AccessibilityRole::Group {
                 groups.insert(node.id);
+            }
+            if matches!(role, AccessibilityRole::Disclosure { .. })
+                && matches!(value, Some(AccessibilityValue::MenuItem { .. }))
+            {
+                submenu_items.insert(node.id);
             }
             let id = node.id.value();
             if let Some(value) = value {
@@ -1212,6 +1256,32 @@ mod tests {
         );
         app.set_surface_size(400, 240, 1.0);
         (Rc::new(RefCell::new(app)), buttons)
+    }
+
+    #[test]
+    fn a_button_with_several_hit_regions_takes_the_first_that_can_be_pressed() {
+        let (app, [first, _]) = buttons();
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let action = {
+            let mut app = app.borrow_mut();
+            let at = app
+                .hit_tests
+                .iter()
+                .position(|hit| hit.node == first)
+                .unwrap();
+            let live = app.hit_tests[at].clone();
+            let mut disabled = live.clone();
+            disabled.disabled = true;
+            let mut inert = live.clone();
+            inert.action = None;
+            app.hit_tests.splice(at..at, [disabled, inert]);
+            live.action.unwrap()
+        };
+        let plan = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(
+            plan.published.press_routes.get(&first.into()),
+            Some(&PressRoute::Button(action))
+        );
     }
 
     #[test]

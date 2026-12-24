@@ -494,7 +494,6 @@ fn scrolled_page(overlay: impl Component + 'static, above: usize, by: f32) -> Ap
     app
 }
 
-/// Each option's label is painted inside its bounds.
 /// `outer` contains `inner`, up to rounding.
 fn holds(outer: Rect, inner: Rect) -> bool {
     let shared = outer.intersect(inner);
@@ -502,6 +501,7 @@ fn holds(outer: Rect, inner: Rect) -> bool {
         && (shared.size.height - inner.size.height).abs() < 0.01
 }
 
+/// Each option's label is painted inside its bounds.
 fn assert_labelled(app: &App, rows: &[(AccessTarget, AccessNode)]) {
     let labels = texts(&app.borrow());
     assert!(!rows.is_empty());
@@ -660,4 +660,427 @@ fn a_tooltip_in_an_unchanged_view_stays_in_the_tree() {
     for _ in 0..2 {
         assert_eq!(role(&read(&app), AccessRole::Tooltip), first);
     }
+}
+
+fn hide(app: &App, id: NodeId) {
+    let mut app = app.borrow_mut();
+    let core = app.core().unwrap().clone();
+    core.borrow_mut().tree_mut().set_presentation(
+        id,
+        mikui_runtime::view_geometry::ElementAttributes(vec![("aria-hidden", "true".into())]),
+    );
+    app.rebuild_scene_from_tree();
+}
+
+fn parent(app: &App, id: NodeId) -> NodeId {
+    let app = app.borrow();
+    let core = app.core().unwrap().borrow();
+    core.tree().get(id).unwrap().parent.unwrap()
+}
+
+#[test]
+fn a_hidden_tooltip_is_not_published_and_describes_nothing() {
+    for hide_wrapper in [false, true] {
+        let app = shared_app(
+            page(Tooltip::new("Saves it").trigger(Button::new("Save").on_press(|| {}))),
+            WIDE,
+        );
+        let save = button(&app.borrow(), "Save");
+        let tooltip = custom(&app.borrow(), "tooltip");
+        let hidden = if hide_wrapper {
+            parent(&app, tooltip)
+        } else {
+            tooltip
+        };
+        hide(&app, hidden);
+        assert!(tab_to(&mut app.borrow_mut(), save));
+        app.borrow_mut().rebuild_scene_from_tree();
+        let open = read(&app);
+        assert!(
+            role(&open, AccessRole::Tooltip).is_empty(),
+            "{hide_wrapper}"
+        );
+        assert!(all(&open, |node| node.description.is_some()).is_empty());
+        assert!(open.described_by(save.into()).is_none());
+    }
+}
+
+#[test]
+fn a_tooltip_under_a_hidden_ancestor_is_not_published() {
+    let app = shared_app(
+        page(View::new().child(View::new().child(Tooltip::new("Hint").visible(true)))),
+        WIDE,
+    );
+    assert_eq!(role(&read(&app), AccessRole::Tooltip).len(), 1);
+    let tooltip = custom(&app.borrow(), "tooltip");
+    let outer = parent(&app, parent(&app, tooltip));
+    hide(&app, outer);
+    assert!(role(&read(&app), AccessRole::Tooltip).is_empty());
+}
+
+#[test]
+fn a_hidden_select_or_context_menu_publishes_no_parts() {
+    let app = shared_app(page(long_select()), WIDE);
+    let id = custom(&app.borrow(), "select");
+    click(&mut app.borrow_mut(), id);
+    assert!(!role(&read(&app), AccessRole::ListBox).is_empty());
+    hide(&app, id);
+    let hidden = read(&app);
+    assert!(hidden.targets().all(|(target, _)| target.owner() != id));
+
+    let app = shared_app(page(context(3)), WIDE);
+    secondary_click(&app);
+    assert!(!role(&read(&app), AccessRole::Menu).is_empty());
+    let id = custom(&app.borrow(), "context_menu_trigger");
+    hide(&app, id);
+    let hidden = read(&app);
+    assert!(hidden.targets().all(|(target, _)| target.owner() != id));
+}
+
+/// Every box, clip and text as the renderer places it: under the transforms open
+/// around it, inside the clips as they stood when each was pushed.
+fn on_screen(app: &App) -> (Vec<Rect>, Vec<(String, Rect)>) {
+    let app = app.borrow();
+    let viewport = Rect::new(Point::new(0., 0.), app.scene().viewport);
+    let mut transforms = vec![crate::types::ActiveTransform::IDENTITY];
+    let mut clips = vec![viewport];
+    let (mut quads, mut texts) = (Vec::new(), Vec::new());
+    for primitive in &app.scene().primitives {
+        let active = *transforms.last().unwrap();
+        let shown = |rect: Rect| {
+            active
+                .affine
+                .transform_rect_bounds(rect)
+                .intersect(*clips.last().unwrap())
+        };
+        match primitive {
+            Primitive::PushTransform(local) => transforms.push(active.compose_local(*local)),
+            Primitive::PopTransform => {
+                transforms.pop();
+            }
+            Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
+                let clip = shown(*rect);
+                clips.push(clip);
+            }
+            Primitive::PopClip => {
+                clips.pop();
+            }
+            Primitive::Quad(quad) => quads.push(shown(quad.rect)),
+            Primitive::Backdrop(backdrop) | Primitive::BackdropWithShadow { backdrop, .. } => {
+                quads.push(shown(backdrop.rect))
+            }
+            #[cfg(feature = "slug")]
+            Primitive::VectorPath(placed)
+            | Primitive::VectorPathWithBorder { fill: placed, .. } => {
+                let bounds = placed.path.bounds;
+                let unit = placed.scale_px_per_unit;
+                quads.push(shown(Rect::new(
+                    Point::new(
+                        placed.origin_px[0] + bounds.min.x * unit,
+                        // Path space is y-up.
+                        placed.origin_px[1] - bounds.max.y * unit,
+                    ),
+                    crate::Size::new(bounds.width() * unit, bounds.height() * unit),
+                )));
+            }
+            Primitive::Text(text) => texts.push((text.content.clone(), shown(text.rect))),
+            _ => {}
+        }
+    }
+    (quads, texts)
+}
+
+fn scale(app: &App, id: NodeId) {
+    let mut app = app.borrow_mut();
+    let core = app.core().unwrap().clone();
+    assert!(core.borrow_mut().tree_mut().set_scale(id, 0.5));
+    app.rebuild_scene_from_tree();
+}
+
+fn close_to(a: Rect, b: Rect) -> bool {
+    let of = |r: Rect| [r.origin.x, r.origin.y, r.size.width, r.size.height];
+    of(a).iter().zip(of(b)).all(|(a, b)| (a - b).abs() < 0.01)
+}
+
+/// The element's bounds are a rectangle the frame painted.
+fn assert_painted(app: &App, access: &AccessTree, want: AccessRole) {
+    let (quads, _) = on_screen(app);
+    let found = role(access, want);
+    assert!(!found.is_empty(), "no {want:?}");
+    for (_, node) in found {
+        let bounds = rect(node.bounds);
+        assert!(
+            quads.iter().any(|&quad| close_to(quad, bounds)),
+            "{want:?} {bounds:?} is not painted: {quads:?}"
+        );
+    }
+}
+
+/// Each row holds the middle of its painted label and is no taller than
+/// `height`.
+fn assert_rows_on_labels(app: &App, rows: &[(AccessTarget, AccessNode)], height: f32) {
+    let (_, texts) = on_screen(app);
+    assert!(!rows.is_empty());
+    for (_, row) in rows {
+        let bounds = rect(row.bounds);
+        let name = row.name.as_deref().unwrap();
+        assert!(
+            texts.iter().any(|(text, painted)| {
+                let middle = painted.center();
+                text == name
+                    && middle.x > bounds.origin.x
+                    && middle.x < bounds.width_end()
+                    && middle.y > bounds.origin.y
+                    && middle.y < bounds.height_end()
+            }),
+            "{name} {bounds:?} is not on its label: {texts:?}"
+        );
+        assert!(bounds.size.height <= height, "{name} {bounds:?}");
+    }
+}
+
+/// The first painted node that opens a menu.
+fn menu_trigger(app: &App) -> NodeId {
+    let app = app.borrow();
+    let found = nodes_where(&app, |_| true).into_iter().find(|&id| {
+        app.hit_test_entries().iter().any(|h| h.node == id)
+            && mikui_core::components::overlay::is_trigger(app.core().unwrap().borrow().tree(), id)
+    });
+    found.expect("a menu trigger")
+}
+
+/// The middle of the node's hit region, where it is painted.
+fn on_screen_center(app: &App, id: NodeId) -> Point {
+    let app = app.borrow();
+    let hit = app.hit_test_entries().iter().find(|h| h.node == id);
+    let hit = hit.unwrap();
+    hit.transform
+        .map_or(hit.rect, |transform| {
+            transform.transform_rect_bounds(hit.rect)
+        })
+        .center()
+}
+
+/// `overlay` in a view scaled to half, and that view's id.
+fn scaled(overlay: impl Component + 'static) -> App {
+    let app = shared_app(page(View::new().child(overlay)), WIDE);
+    let view = nodes_where(&app.borrow(), |kind| matches!(kind, NodeKind::View(_)))[0];
+    scale(&app, view);
+    app
+}
+
+#[test]
+fn a_tooltip_in_a_scaled_view_is_reported_where_it_is_painted() {
+    for root in [false, true] {
+        let app = if root {
+            let app = shared_app(page(Tooltip::new("Hint").visible(true)), WIDE);
+            let id = app.borrow().core().unwrap().borrow().tree().root();
+            scale(&app, id);
+            app
+        } else {
+            scaled(Tooltip::new("Hint").visible(true))
+        };
+        let access = read(&app);
+        assert_painted(&app, &access, AccessRole::Tooltip);
+        assert!(role(&access, AccessRole::Tooltip)[0].1.bounds.size.width < 50.);
+    }
+}
+
+#[test]
+fn an_automatic_tooltip_of_a_scaled_control_is_reported_where_it_is_painted() {
+    let app = scaled(Tooltip::new("Saves it").trigger(Button::new("Save").on_press(|| {})));
+    let save = button(&app.borrow(), "Save");
+    assert!(tab_to(&mut app.borrow_mut(), save));
+    app.borrow_mut().rebuild_scene_from_tree();
+    assert_painted(&app, &read(&app), AccessRole::Tooltip);
+}
+
+#[test]
+fn select_rows_in_a_scaled_view_are_reported_where_they_are_painted() {
+    for scrolled in [false, true] {
+        let app = if scrolled {
+            // The list is clipped by a scroll area inside the scaled view.
+            scaled(ScrollArea::new().class("h-48").child(long_select()))
+        } else {
+            scaled(long_select())
+        };
+        let id = custom(&app.borrow(), "select");
+        let point = on_screen_center(&app, id);
+        click_at(&mut app.borrow_mut(), point);
+        let access = read(&app);
+        let rows = context_rows(&access);
+        assert_rows_on_labels(&app, &rows, 20.);
+        assert_painted(&app, &access, AccessRole::ListBox);
+        let (quads, _) = on_screen(&app);
+        let control = rect(access.node(id.into()).unwrap().bounds);
+        assert!(
+            quads.iter().any(|&quad| close_to(quad, control)),
+            "{control:?}"
+        );
+    }
+}
+
+#[test]
+fn popups_of_scaled_owners_are_reported_where_they_are_painted() {
+    // Context Menu.
+    let app = scaled(context(3));
+    let id = custom(&app.borrow(), "context_menu_trigger");
+    let point = on_screen_center(&app, id);
+    assert!(app.borrow_mut().handle_secondary_press(point));
+    app.borrow_mut().rebuild_scene_from_tree();
+    let access = read(&app);
+    assert_painted(&app, &access, AccessRole::Menu);
+    assert_rows_on_labels(&app, &context_rows(&access), 40.);
+
+    // Menubar::menu.
+    let app = scaled(menubar(3));
+    open_menubar(&app);
+    let access = read(&app);
+    assert_painted(&app, &access, AccessRole::Menu);
+    let rows: Vec<_> = context_rows(&access)
+        .into_iter()
+        .filter(|(target, _)| {
+            access
+                .parent_of(*target)
+                .and_then(|parent| access.node(parent))
+                .is_some_and(|parent| parent.role == AccessRole::Menu)
+        })
+        .collect();
+    assert_rows_on_labels(&app, &rows, 40.);
+
+    // Dropdown Menu and Menubar::dropdown.
+    for bar in [false, true] {
+        let entries = [MenuEntry::new("Copy"), MenuEntry::new("Paste")];
+        let app = if bar {
+            scaled(Menubar::new("Commands").dropdown(MenubarPanel::new("File").entries(entries)))
+        } else {
+            scaled(DropdownMenu::new(Button::new("File")).entries(entries))
+        };
+        let trigger = menu_trigger(&app);
+        let point = on_screen_center(&app, trigger);
+        click_at(&mut app.borrow_mut(), point);
+        let access = read(&app);
+        assert_painted(&app, &access, AccessRole::Menu);
+        assert_rows_on_labels(&app, &menu_rows(&access), 40.);
+    }
+}
+
+/// A list painted in the flow, clipped by a scroll area that is itself scaled.
+#[test]
+fn an_inline_select_clipped_inside_a_scaled_view_is_reported_where_it_is_painted() {
+    let select = (0..30).fold(Select::new(), |select, index| {
+        select.option(format!("Row {index}"))
+    });
+    let app = scaled(ScrollArea::new().class("h-48").child(select));
+    let id = custom(&app.borrow(), "select");
+    let point = on_screen_center(&app, id);
+    click_at(&mut app.borrow_mut(), point);
+    let access = read(&app);
+    let rows = context_rows(&access);
+    assert_rows_on_labels(&app, &rows, 20.);
+    let list = rect(role(&access, AccessRole::ListBox)[0].1.bounds);
+    // The scaled scroll area ends where its clip is painted.
+    let clip = app
+        .borrow()
+        .scene()
+        .primitives
+        .iter()
+        .find_map(|primitive| match primitive {
+            Primitive::PushClipRounded(rect, _) | Primitive::PushClip(rect) => Some(*rect),
+            _ => None,
+        })
+        .unwrap();
+    let hit = app
+        .borrow()
+        .hit_test_entries()
+        .iter()
+        .find(|h| h.node == id)
+        .cloned();
+    let end = hit
+        .and_then(|hit| hit.transform)
+        .unwrap()
+        .transform_rect_bounds(clip)
+        .height_end();
+    for (_, row) in &rows {
+        assert!(
+            rect(row.bounds).height_end() <= end + 0.01,
+            "{:?} ends after {end}",
+            row.bounds
+        );
+    }
+    assert!((list.height_end() - end).abs() < 0.01, "{list:?} {end}");
+}
+
+/// The other nesting: the scale is inside the clip.
+#[test]
+fn an_inline_select_scaled_inside_a_scroll_area_is_clipped_as_painted() {
+    let select = (0..6).fold(Select::new(), |select, index| {
+        select.option(format!("Row {index}"))
+    });
+    let area = ScrollArea::new()
+        .class("h-24")
+        .child(View::new().child(select));
+    let app = shared_app(page(area), WIDE);
+    // The view around the select, inside the scroll area.
+    let id = custom(&app.borrow(), "select");
+    scale(&app, parent(&app, id));
+    let point = on_screen_center(&app, id);
+    click_at(&mut app.borrow_mut(), point);
+    let access = read(&app);
+    let rows = context_rows(&access);
+    // The first row is whole; a later one may show only a sliver.
+    assert_rows_on_labels(&app, &rows[..1], 20.);
+    let clip = app
+        .borrow()
+        .scene()
+        .primitives
+        .iter()
+        .find_map(|primitive| match primitive {
+            Primitive::PushClipRounded(rect, _) | Primitive::PushClip(rect) => Some(*rect),
+            _ => None,
+        })
+        .unwrap();
+    let list = rect(role(&access, AccessRole::ListBox)[0].1.bounds);
+    assert!(
+        (list.height_end() - clip.height_end()).abs() < 0.01,
+        "{list:?} {clip:?}"
+    );
+    for (_, row) in &rows {
+        assert!(rect(row.bounds).height_end() <= clip.height_end() + 0.01);
+    }
+}
+
+/// Windows and Linux do not route a focus request to a trigger, so the ones the
+/// keyboard skips must not say they take focus.
+#[test]
+fn hosts_that_cannot_move_a_menubar_stop_do_not_offer_it() {
+    use crate::app::retained_accessibility::{Owner, Surface};
+
+    let app = app_with(
+        Menubar::new("Commands")
+            .dropdown(MenubarPanel::new("File").entries([MenuEntry::new("New")]))
+            .dropdown(MenubarPanel::new("Edit").entries([MenuEntry::new("Undo")])),
+    );
+    let mut owner = Owner::new(app).expect("an owner");
+    let surface = Surface {
+        width: WIDE.0,
+        height: WIDE.1,
+        dpi_scale: 1.0,
+    };
+    let focusable = owner
+        .turn(
+            surface,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, _, _, _| {
+                snapshot
+                    .iter()
+                    .filter(|node| node.name.as_deref() == Some("Edit"))
+                    .map(|node| node.focusable)
+                    .collect::<Vec<_>>()
+            },
+        )
+        .expect("published");
+    assert_eq!(focusable, [false]);
 }

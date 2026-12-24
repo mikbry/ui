@@ -63,6 +63,9 @@ pub struct FrameSnapshot {
     chart_geometry: bool,
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
+    /// The clip on screen around each node, a renderer with no frame included.
+    /// Nothing under such a renderer, or under a rotation, has one.
+    pub(crate) clips: HashMap<NodeId, Rect>,
     spinner_geometry: bool,
     overlays: OverlayFrames,
     /// Tooltips painted outside the layout, by their tooltip node.
@@ -102,6 +105,7 @@ impl FrameSnapshot {
             chart_geometry: registry.chart_geometry,
             menubar_geometry,
             menubar_transforms: HashMap::new(),
+            clips: HashMap::new(),
             spinner_geometry: registry.spinner_geometry,
             overlays,
             nodes: HashMap::new(),
@@ -155,6 +159,7 @@ impl FrameSnapshot {
             } else {
                 inherited?
             };
+            self.clips.insert(id, clip);
             let panel = matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry

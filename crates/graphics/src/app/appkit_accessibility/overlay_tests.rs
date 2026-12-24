@@ -2,8 +2,8 @@ use super::*;
 use crate::platform::{KeyCode, PhysicalKey};
 use crate::WgpuRendererRegistry;
 use mikui_core::components::{
-    Button, ContextMenu, DropdownMenu, MenuEntry, Menubar, MenubarPanel, Mikui, Select,
-    SelectOption, Tooltip,
+    Button, ContextMenu, DropdownMenu, MenuEntry, Menubar, MenubarMenu, MenubarPanel, Mikui,
+    ScrollArea, Select, SelectOption, Text, Tooltip,
 };
 use mikui_native::appkit::accessibility_tree_is_publishable;
 use std::cell::Cell;
@@ -199,4 +199,229 @@ fn a_tooltip_is_help_on_its_control_and_cannot_be_pressed() {
     let tip = named(&open, "Saves it");
     assert_eq!(open.values.get(&tip.id), Some(&AccessibilityValue::HelpTag));
     refused(&app, &open, tip.id);
+}
+
+/// `overlay` two lines down a scroll area.
+fn in_scroll_area(overlay: impl mikui_core::components::Component + 'static) -> (App, Plan) {
+    let mut area = ScrollArea::new()
+        .class("h-48")
+        .child(Text::new("Line 0"))
+        .child(Text::new("Line 1"))
+        .child(overlay);
+    for index in 0..12 {
+        area = area.child(Text::new(format!("More {index}")));
+    }
+    let app = app(area);
+    let plan = first(&app);
+    (app, plan)
+}
+
+/// The published bounds of everything named `name`, `[x, y, width, height]`.
+fn bounds_of(plan: &Plan, name: &str) -> Vec<[f64; 4]> {
+    plan.nodes
+        .iter()
+        .filter(|node| node.name.as_deref() == Some(name))
+        .map(|node| node.bounds)
+        .collect()
+}
+
+#[test]
+fn clipped_triggers_are_published_where_they_are_painted_or_not_at_all() {
+    type Case = (fn() -> (App, Plan), &'static [&'static str]);
+    let cases: [Case; 5] = [
+        (
+            || {
+                in_scroll_area(
+                    DropdownMenu::new(Button::new("Menu")).entries([MenuEntry::new("Copy")]),
+                )
+            },
+            &["Menu"],
+        ),
+        (
+            || in_scroll_area(Select::native("Fruit").item(SelectOption::new("a", "Apple"))),
+            &["Fruit"],
+        ),
+        (
+            || in_scroll_area(ContextMenu::new("Target").item("Copy")),
+            &["Target"],
+        ),
+        (
+            || {
+                in_scroll_area(
+                    Menubar::new("Commands")
+                        .dropdown(MenubarPanel::new("File").entries([MenuEntry::new("Copy")])),
+                )
+            },
+            &["Commands", "File"],
+        ),
+        (
+            || in_scroll_area(Menubar::new("Commands").menu(MenubarMenu::new("File").item("Copy"))),
+            &["Commands", "File"],
+        ),
+    ];
+    for (build, names) in cases {
+        for name in names {
+            let (app, visible) = build();
+            let [whole] = bounds_of(&visible, name)[..] else {
+                panic!("{name} once in {:?}", visible.nodes);
+            };
+            let [_, y, _, height] = whole;
+            let scroll_by = |plan: &Plan, by: f64| {
+                let area = app.borrow().scroll_area_ids()[0];
+                frame(&app, Some(plan), || {
+                    assert!(app.borrow_mut().scroll_area_by(area, by as f32));
+                })
+            };
+            let half = scroll_by(&visible, y + height / 2.);
+            let [[_, top, _, shown]] = bounds_of(&half, name)[..] else {
+                panic!("{name}, half scrolled out: {:?}", half.nodes);
+            };
+            assert!(
+                // The scroll area clips inside its 1px border.
+                (top - 1.).abs() < 0.5 && (shown - (height / 2. - 1.)).abs() < 0.5,
+                "{name}: {top} {shown} of {whole:?}"
+            );
+            let out = scroll_by(&half, height);
+            {
+                // Clipped or not, the tree numbers what the keyboard does.
+                let app = app.borrow();
+                let core = app.core().unwrap().borrow();
+                let access = overlay_accessibility::tree(&app, core.tree(), &out.published.walk);
+                let mut order: Vec<_> = access
+                    .targets()
+                    .filter_map(|(target, node)| Some((node.focus_order?, target.owner())))
+                    .collect();
+                order.sort_by_key(|&(rank, _)| rank);
+                let order: Vec<_> = order.into_iter().map(|(_, id)| id).collect();
+                assert_eq!(order, app.focus_order(), "{name}");
+            }
+            assert!(
+                bounds_of(&out, name).is_empty(),
+                "{name}, scrolled out: {:?}",
+                bounds_of(&out, name)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_focus_request_moves_the_menubar_stop_to_an_inactive_trigger() {
+    let app = app(Menubar::new("Commands")
+        .dropdown(MenubarPanel::new("File").entries([MenuEntry::new("New")]))
+        .dropdown(MenubarPanel::new("Edit").entries([MenuEntry::new("Undo")]))
+        .dropdown(MenubarPanel::new("Off").disabled(true)));
+    // The tree numbers what the keyboard does.
+    let keyboard_order = |plan: &Plan| {
+        let app = app.borrow();
+        let core = app.core().unwrap().borrow();
+        let access = overlay_accessibility::tree(&app, core.tree(), &plan.published.walk);
+        let mut order: Vec<_> = access
+            .targets()
+            .filter_map(|(target, node)| Some((node.focus_order?, target.owner())))
+            .collect();
+        order.sort_by_key(|&(rank, _)| rank);
+        let order: Vec<_> = order.into_iter().map(|(_, id)| id).collect();
+        assert_eq!(order, app.focus_order());
+        order
+    };
+    let closed = first(&app);
+    let [file, edit, off] = ["File", "Edit", "Off"].map(|name| named(&closed, name).id);
+    let first_stop = keyboard_order(&closed);
+    assert_eq!(first_stop.len(), 1);
+    assert!(named(&closed, "Edit").focusable);
+    assert!(!named(&closed, "Off").focusable);
+    refused(&app, &closed, off);
+
+    let moved = run(&app, &closed, edit, Focus);
+    assert_eq!(moved.focus, Some(edit));
+    let stop = keyboard_order(&moved);
+    assert_eq!(stop.len(), 1);
+    assert_ne!(stop, first_stop);
+    assert!(find(&moved, "Undo").is_none(), "nothing opens");
+    assert!(find(&moved, "New").is_none());
+
+    // With a menu open the request switches menus, as the arrow keys do.
+    let open = run(&app, &moved, file, Press);
+    assert!(find(&open, "New").is_some());
+    let switched = run(&app, &open, edit, Focus);
+    assert_eq!(switched.focus, Some(edit));
+    assert!(find(&switched, "Undo").is_some());
+    assert!(find(&switched, "New").is_none());
+    keyboard_order(&switched);
+}
+
+#[test]
+fn a_submenu_hangs_from_the_item_that_opens_it() {
+    let entries = || [MenuEntry::new("More").submenu([MenuEntry::new("Nested")])];
+    let parent_of = |plan: &Plan, child: &AccessibilityNode| {
+        let parent = child.parent.expect("a parent");
+        plan.nodes.iter().find(|n| n.id == parent).unwrap().clone()
+    };
+    let is_menu = |plan: &Plan, node: &AccessibilityNode| {
+        plan.values.get(&node.id) == Some(&AccessibilityValue::Menu)
+    };
+    for bar in [false, true] {
+        let app = if bar {
+            app(Menubar::new("Commands").dropdown(MenubarPanel::new("File").entries(entries())))
+        } else {
+            app(DropdownMenu::new(Button::new("File")).entries(entries()))
+        };
+        let closed = first(&app);
+        let open = run(&app, &closed, named(&closed, "File").id, Press);
+        let nested = run(&app, &open, named(&open, "More").id, Press);
+        let submenu = parent_of(&nested, named(&nested, "Nested"));
+        assert!(is_menu(&nested, &submenu), "{bar}");
+        assert_eq!(parent_of(&nested, &submenu).id, named(&nested, "More").id);
+        // A bar's trigger is a menu item too. A button is not one.
+        let menu = parent_of(&nested, named(&nested, "More"));
+        assert!(is_menu(&nested, &menu));
+        let above = parent_of(&nested, &menu);
+        assert_eq!(above.id == named(&nested, "File").id, bar, "{above:?}");
+    }
+    // The popup of a bar that the host paints hangs from its trigger.
+    let app = app(Menubar::new("Commands").menu(MenubarMenu::new("File").item("Copy")));
+    let closed = first(&app);
+    let open = run(&app, &closed, named(&closed, "File").id, Press);
+    let menu = parent_of(&open, named(&open, "Copy"));
+    assert!(is_menu(&open, &menu));
+    assert_eq!(parent_of(&open, &menu).id, named(&open, "File").id);
+}
+
+#[test]
+fn visible_disabled_triggers_stay_published() {
+    let select = app(Select::native("Fruit")
+        .item(SelectOption::new("a", "Apple"))
+        .disabled(true));
+    assert!(!named(&first(&select), "Fruit").enabled);
+    let context = app(ContextMenu::new("Target").item("Copy").disabled(true));
+    let plan = first(&context);
+    assert!(
+        plan.nodes
+            .iter()
+            .any(|n| n.name.as_deref() == Some("Target")),
+        "{:?}",
+        plan.nodes
+    );
+}
+
+/// No frame is computed under a rotation; what has a hit region stays, and a
+/// bar stays around its triggers.
+#[test]
+fn a_menubar_without_frames_still_holds_its_triggers() {
+    let app = app(mikui_core::components::View::new().child(
+        Menubar::new("Commands")
+            .dropdown(MenubarPanel::new("File").entries([MenuEntry::new("Copy")])),
+    ));
+    let core = app.borrow().core().unwrap().clone();
+    let view = {
+        let core = core.borrow();
+        let tree = core.tree();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    assert!(core.borrow_mut().tree_mut().set_rotation(view, 0.02));
+    let plan = first(&app);
+    let file = named(&plan, "File");
+    let parent = file.parent.expect("a bar around the trigger");
+    let bar = plan.nodes.iter().find(|n| n.id == parent).unwrap();
+    assert_eq!(bar.name.as_deref(), Some("Commands"));
 }

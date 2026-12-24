@@ -6,7 +6,8 @@
 //! - Rows and tooltips that are painted without a node become parts, addressed
 //!   by their owner and a [`PartKind`].
 //! - Bounds in a popup are the painted, clipped ones. A row scrolled out of a
-//!   popup is absent.
+//!   popup is absent. A trigger or menu bar with nothing painted stays, with
+//!   empty bounds.
 //! - With a modal open, the tree holds only the modal.
 //! - Focus order is `WgpuApp::focus_order`. A highlight that a popup keeps
 //!   itself is reported through the `active` relation, not as a focus stop.
@@ -18,8 +19,8 @@ use mikui_a11y::{AccessTarget, AccessTree, PartId};
 use mikui_core::components::{context_menu, menubar, overlay, select, tooltip};
 use mikui_core::headless::{MenubarFocus, MenubarSelection};
 use mikui_runtime::{
-    view_geometry::ElementAttributes, AccessAction, AccessRole, AccessSemantics, ActionId, AppTree,
-    NodeId, NodeKind,
+    declared_access_semantics, view_geometry::ElementAttributes, AccessAction, AccessRole,
+    AccessSemantics, ActionId, AppTree, NodeId, NodeKind,
 };
 use serde_json::Value;
 
@@ -134,17 +135,50 @@ pub(super) fn reported_focus(access: &AccessTree, focused: Option<NodeId>) -> Op
     trigger_of_popup().or(Some(focused))
 }
 
+/// The hit regions of a completed walk by node, each list in walk order.
+pub(super) struct Hits<'a>(HashMap<NodeId, Vec<&'a HitTestEntry>>);
+
+impl<'a> Hits<'a> {
+    pub(super) fn new(app: &'a WgpuApp) -> Self {
+        let mut by_node = HashMap::<_, Vec<_>>::new();
+        for hit in &app.hit_tests {
+            by_node.entry(hit.node).or_default().push(hit);
+        }
+        Self(by_node)
+    }
+
+    pub(super) fn of(&self, node: NodeId) -> impl Iterator<Item = &'a HitTestEntry> + '_ {
+        self.0.get(&node).into_iter().flatten().copied()
+    }
+}
+
 /// Build the tree for `walk`, which must be the app's latest completed frame
 /// of `tree`.
+#[cfg(any(
+    test,
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
+))]
 pub(super) fn tree(app: &WgpuApp, tree: &AppTree, walk: &WalkSnapshot) -> AccessTree {
+    tree_with(app, tree, walk, &Hits::new(app))
+}
+
+/// [`tree`], with the index its caller already built.
+pub(super) fn tree_with(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+) -> AccessTree {
     let root = modal_root(app, tree).unwrap_or_else(|| tree.root());
     let mut access = super::native_accessibility_tree(tree, walk, root);
     let mut gone = HashSet::new();
     declared_popups(app, tree, walk, &mut access, &mut gone);
-    menubars(app, tree, walk, &mut access, &mut gone);
-    context_menus(app, tree, &mut access);
-    selects(app, tree, &mut access);
+    menubars(app, tree, walk, hits, &mut access);
+    context_menus(app, tree, walk, hits, &mut access);
+    selects(app, tree, walk, hits, &mut access);
     tooltips(tree, walk, root, &mut access);
+    painted_nodes(app, tree, walk, hits, &mut access);
 
     let order = app.focus_order();
     for &id in &order {
@@ -198,16 +232,25 @@ fn configuration(values: &[&Value]) -> u32 {
     hasher.finish() as u32
 }
 
-/// The visible part of `rect`, painted under the clips of `hit`.
-fn painted(app: &WgpuApp, hit: &HitTestEntry, rect: Rect) -> Option<Rect> {
+/// The visible part of `rect`, painted under the transform and clips of `hit`.
+fn painted(app: &WgpuApp, walk: &WalkSnapshot, hit: &HitTestEntry, rect: Rect) -> Option<Rect> {
     let viewport = Rect::new(Point::new(0., 0.), app.scene().viewport);
     let rect = hit
         .transform
         .map_or(rect, |transform| transform.transform_rect_bounds(rect));
+    // `clip_rect` stays in the coordinates inside a scale, so under one the
+    // clip on screen is read from the walk.
+    let scaled = (hit.transform.is_some() && hit.clip_rect.is_some())
+        .then(|| walk.frames.clips.get(&hit.node).copied())
+        .flatten();
     let shown = rect
-        .intersect(hit.clip_rect.unwrap_or(viewport))
+        .intersect(scaled.or(hit.clip_rect).unwrap_or(viewport))
         .intersect(viewport);
-    trigger_visible(hit, shown).then_some(shown)
+    let visible = match scaled {
+        Some(_) => shown.size.width > 0. && shown.size.height > 0.,
+        None => trigger_visible(hit, shown),
+    };
+    visible.then_some(shown)
 }
 
 fn semantics(role: AccessRole, name: Option<&str>, disabled: bool, press: bool) -> AccessSemantics {
@@ -224,6 +267,100 @@ fn semantics(role: AccessRole, name: Option<&str>, disabled: bool, press: bool) 
             Vec::new()
         },
     }
+}
+
+/// The bounds of an element nothing of which is painted.
+fn unpainted() -> mikui_layout::Rect {
+    mikui_layout::Rect::new(
+        mikui_layout::Point::new(0., 0.),
+        mikui_layout::Size::new(0., 0.),
+    )
+}
+
+/// A trigger, menu bar or popup element that is a tree node stands where it is
+/// painted. With nothing painted its bounds are empty. A trigger or bar then
+/// stays in the tree like any clipped button, so the focus order stays the
+/// keyboard's.
+fn painted_nodes(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    access: &mut AccessTree,
+) {
+    use crate::walker::frames::FrameError;
+    let nodes: Vec<_> = access
+        .targets()
+        .filter(|&(target, node)| {
+            matches!(target, AccessTarget::Node(_))
+                && (access.expanded(target).is_some()
+                    || is_menu_item(node.role)
+                    || matches!(
+                        node.role,
+                        AccessRole::Menu | AccessRole::MenuBar | AccessRole::Tooltip
+                    ))
+        })
+        .map(|(target, _)| target.owner())
+        .collect();
+    for id in nodes {
+        // Their builders know which part of the hit region is the trigger.
+        if custom(tree, id, "select").is_some()
+            || custom(tree, id, "context_menu_trigger").is_some()
+        {
+            continue;
+        }
+        let rect = match walk.frames.get(id) {
+            Ok(frame) => Some(frame),
+            Err(FrameError::UnsupportedRenderer | FrameError::UnsupportedRotation) => {
+                hit_bounds(app, tree, walk, hits, id)
+            }
+            Err(_) => None,
+        };
+        access.set_bounds(id.into(), rect.map_or_else(unpainted, layout_rect));
+    }
+}
+
+/// Where a node without a frame is painted: what its hit region shows, or, for
+/// a box that has none, such as a bar, what those below it show together.
+fn hit_bounds(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    id: NodeId,
+) -> Option<Rect> {
+    let own = hits
+        .of(id)
+        .find_map(|hit| painted(app, walk, hit, hit.rect));
+    own.or_else(|| {
+        tree.get(id)?
+            .children
+            .iter()
+            .filter_map(|&child| hit_bounds(app, tree, walk, hits, child))
+            .reduce(|a, b| {
+                let origin = Point::new(a.origin.x.min(b.origin.x), a.origin.y.min(b.origin.y));
+                let size = Size::new(
+                    a.width_end().max(b.width_end()) - origin.x,
+                    a.height_end().max(b.height_end()) - origin.y,
+                );
+                Rect::new(origin, size)
+            })
+    })
+}
+
+/// Whether this is a trigger of a bar, not a row of one of its menus.
+pub(super) fn is_bar_trigger(access: &AccessTree, target: AccessTarget) -> bool {
+    access
+        .node(target)
+        .is_some_and(|node| is_menu_item(node.role))
+        && std::iter::successors(access.parent_of(target), |&t| access.parent_of(t))
+            .filter_map(|t| access.node(t))
+            .find_map(|node| match node.role {
+                AccessRole::Menu => Some(false),
+                AccessRole::MenuBar => Some(true),
+                _ => None,
+            })
+            == Some(true)
 }
 
 /// Menus and tooltips that are tree nodes: relations, names, the highlighted
@@ -278,6 +415,10 @@ fn declared_popups(
             });
         if opens_menu {
             access.set_expanded(target, access.controls(target).is_some());
+        }
+        // One trigger is the Tab stop; each enabled one can be asked for.
+        if is_bar_trigger(access, target) {
+            access.amend(target, |node| node.focusable = !node.disabled);
         }
         let in_popup = std::iter::successors(Some(target), |&t| access.parent_of(t)).any(|t| {
             access
@@ -359,8 +500,8 @@ fn menubars(
     app: &WgpuApp,
     tree: &AppTree,
     walk: &WalkSnapshot,
+    hits: &Hits<'_>,
     access: &mut AccessTree,
-    gone: &mut HashSet<NodeId>,
 ) {
     if walk.frames.menubar_transforms.is_empty() {
         return;
@@ -380,11 +521,14 @@ fn menubars(
         let Some(props) = menubar_panel::props(tree, source) else {
             continue;
         };
-        let (Some(hit), Ok(frame)) = (
-            app.hit_tests.iter().find(|hit| hit.node == source),
-            walk.frames.get(source),
-        ) else {
-            gone.insert(source);
+        let label = props["label"].as_str().map(str::to_owned);
+        let (Some(hit), Ok(frame)) = (hits.of(source).next(), walk.frames.get(source)) else {
+            // Still the Tab stop, so it stays.
+            access.amend(bar, |node| {
+                node.role = AccessRole::MenuBar;
+                node.name = label;
+            });
+            access.set_bounds(bar, unpainted());
             continue;
         };
         let transform = walk.frames.menubar_transforms[&source];
@@ -392,7 +536,7 @@ fn menubars(
         let revision = configuration(&[props]);
         access.amend(bar, |node| {
             node.role = AccessRole::MenuBar;
-            node.name = props["label"].as_str().map(str::to_owned);
+            node.name = label;
         });
         access.set_bounds(bar, layout_rect(frame));
         let active = (walk.focused_node == Some(source))
@@ -479,7 +623,13 @@ fn menubars(
 }
 
 /// Context Menu triggers, and the popup the host paints for one of them.
-fn context_menus(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
+fn context_menus(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    access: &mut AccessTree,
+) {
     let triggers: Vec<_> = access
         .targets()
         .map(|(target, _)| target.owner())
@@ -495,14 +645,11 @@ fn context_menus(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
             node.disabled = disabled;
             node.focusable = !disabled;
         });
-        if let Some(rect) = app
-            .hit_tests
-            .iter()
-            .find(|hit| hit.node == source)
-            .and_then(|hit| painted(app, hit, hit.rect))
-        {
-            access.set_bounds(trigger, layout_rect(rect));
-        }
+        let shown = hits
+            .of(source)
+            .next()
+            .and_then(|hit| painted(app, walk, hit, hit.rect));
+        access.set_bounds(trigger, shown.map_or_else(unpainted, layout_rect));
         let popup = app
             .context_popup
             .as_ref()
@@ -556,7 +703,13 @@ fn context_menus(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
 }
 
 /// Select triggers, and the rows of an open list.
-fn selects(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
+fn selects(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    access: &mut AccessTree,
+) {
     let selects: Vec<_> = access
         .targets()
         .map(|(target, _)| target.owner())
@@ -579,18 +732,12 @@ fn selects(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
             };
         });
         access.set_expanded(control, false);
-        let trigger_hit = app
-            .hit_tests
-            .iter()
-            .find(|hit| hit.node == source && hit.value_rect.is_none());
-        let list_hit = app
-            .hit_tests
-            .iter()
-            .find(|hit| hit.node == source && hit.value_rect.is_some());
+        let trigger_hit = hits.of(source).find(|hit| hit.value_rect.is_none());
+        let list_hit = hits.of(source).find(|hit| hit.value_rect.is_some());
         let floating = tree
             .presentation::<mikui_style::element::ChoiceField>(source)
             .is_some();
-        if let Some(hit) = trigger_hit {
+        let shown = trigger_hit.and_then(|hit| {
             let mut rect = hit.rect;
             // The in-flow control has one region over trigger and list.
             if !floating {
@@ -599,10 +746,9 @@ fn selects(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
                     .height
                     .min(crate::components::select::trigger_height(props));
             }
-            if let Some(rect) = painted(app, hit, rect) {
-                access.set_bounds(control, layout_rect(rect));
-            }
-        }
+            painted(app, walk, hit, rect)
+        });
+        access.set_bounds(control, shown.map_or_else(unpainted, layout_rect));
         let list = if floating { list_hit } else { trigger_hit };
         let Some(hit) = list.filter(|_| props["open"] == true) else {
             continue;
@@ -617,7 +763,7 @@ fn selects(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
                 Size::new(area.size.width, count as f32 * row_height),
             )
         };
-        let Some(list_rect) = painted(app, hit, row_rect(0, rows.len())) else {
+        let Some(list_rect) = painted(app, walk, hit, row_rect(0, rows.len())) else {
             continue;
         };
         let revision = configuration(&[
@@ -643,7 +789,7 @@ fn selects(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
             .or_else(|| select::selected_index(props));
         let selected = select::selected_index(props);
         for (row, item) in rows.iter().enumerate() {
-            let Some(rect) = painted(app, hit, row_rect(row, 1)) else {
+            let Some(rect) = painted(app, walk, hit, row_rect(row, 1)) else {
                 continue;
             };
             match *item {
@@ -688,6 +834,13 @@ fn selects(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
     }
 }
 
+/// Whether the node is in a subtree left out of accessibility. A part has no
+/// node of its own for the tree's traversal to leave out.
+fn hidden(tree: &AppTree, node: NodeId) -> bool {
+    std::iter::successors(tree.get(node), |node| tree.get(node.parent?))
+        .any(|node| declared_access_semantics(tree, node, Default::default()).is_none())
+}
+
 /// Tooltips the walk painted. Each describes its button, if it has one.
 fn tooltips(tree: &AppTree, walk: &WalkSnapshot, root: NodeId, access: &mut AccessTree) {
     let mut seen = HashMap::new();
@@ -704,6 +857,9 @@ fn tooltips(tree: &AppTree, walk: &WalkSnapshot, root: NodeId, access: &mut Acce
         let Some(props) = custom(tree, node, "tooltip") else {
             continue;
         };
+        if hidden(tree, node) {
+            continue;
+        }
         let content = tooltip::content(props);
         let parent = std::iter::successors(tree.get(node).and_then(|n| n.parent), |&id| {
             tree.get(id)?.parent

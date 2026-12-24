@@ -1866,14 +1866,7 @@ pub mod builtins {
                 gap,
                 ctx.scene.viewport,
             );
-            let mut shown = rect.intersect(Rect::new(Point::new(0., 0.), ctx.scene.viewport));
-            let mut ancestor = node.parent;
-            while let Some(id) = ancestor {
-                if let Some(scroll) = ctx.scroll_viewports.get(&id) {
-                    shown = shown.intersect(scroll.rect);
-                }
-                ancestor = ctx.tree.get(id).and_then(|n| n.parent);
-            }
+            let shown = shown_part(ctx.scene, rect);
             if shown.size.width > 0. && shown.size.height > 0. {
                 ctx.registry
                     .painted_tooltips
@@ -1891,6 +1884,42 @@ pub mod builtins {
             );
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
+    }
+
+    /// The part of `rect` the renderer shows if painted next: under the
+    /// transforms open in `scene`, inside each open clip as it stood when
+    /// pushed. A rotation gives the bounding box.
+    fn shown_part(scene: &crate::types::Scene, rect: Rect) -> Rect {
+        use crate::types::{ActiveTransform, Primitive};
+
+        let viewport = Rect::new(Point::new(0., 0.), scene.viewport);
+        let mut transforms = vec![ActiveTransform::IDENTITY];
+        let mut clips = vec![viewport];
+        for primitive in &scene.primitives {
+            let active = transforms
+                .last()
+                .copied()
+                .unwrap_or(ActiveTransform::IDENTITY);
+            let clip = clips.last().copied().unwrap_or(viewport);
+            match primitive {
+                Primitive::PushTransform(local) => transforms.push(active.compose_local(*local)),
+                Primitive::PopTransform => {
+                    transforms.pop();
+                }
+                Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
+                    clips.push(active.affine.transform_rect_bounds(*rect).intersect(clip));
+                }
+                Primitive::PushSelectionPass(..) => clips.push(clip),
+                Primitive::PopClip => {
+                    clips.pop();
+                }
+                _ => {}
+            }
+        }
+        transforms
+            .last()
+            .map_or(rect, |active| active.affine.transform_rect_bounds(rect))
+            .intersect(clips.last().copied().unwrap_or(viewport))
     }
 
     /// In-flow MenuList: one composite node, with separate row hit geometry.

@@ -35,7 +35,7 @@ struct OutsidePress {
 }
 
 impl WgpuApp {
-    fn overlay_bounds(&self) -> Bounds {
+    pub(super) fn overlay_bounds(&self) -> Bounds {
         Bounds {
             x: 0.0,
             y: 0.0,
@@ -187,7 +187,7 @@ impl WgpuApp {
         self.finish_overlay_transition(focus)
     }
 
-    fn finish_overlay_transition(&mut self, focus: Option<NodeId>) -> bool {
+    pub(super) fn finish_overlay_transition(&mut self, focus: Option<NodeId>) -> bool {
         let Some(focus) = focus else { return false };
         self.cancel_pending_gestures();
         self.set_overlay_focus(Some(focus));

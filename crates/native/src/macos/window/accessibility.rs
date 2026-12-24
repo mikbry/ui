@@ -1,4 +1,4 @@
-//! Main-thread child lease for the standard content view owned by AppKitWindow.
+//! Main-thread child lease for the content view owned by AppKitWindow.
 use super::{AppKitWindow, Events};
 use crate::macos::{
     class, class_addMethod, from_objc_bool, ns_string, objc_allocateClassPair,
@@ -41,6 +41,7 @@ extern "C" {
 
 extern "C" {
     fn objc_disposeClassPair(class: Id);
+    fn objc_msgSendSuper();
     fn pthread_main_np() -> i32;
 }
 
@@ -256,6 +257,17 @@ type Reviewed = (
     HashMap<u64, AccessibilityRole>,
 );
 
+/// Whether `child` is the menu that the menu item `parent` opens: the one case
+/// of an element other than a container with a child.
+fn opens_submenu(values: &Values, parent: u64, role: AccessibilityRole, child: u64) -> bool {
+    matches!(role, AccessibilityRole::Disclosure { .. })
+        && matches!(
+            values.get(&parent),
+            Some(AccessibilityValue::MenuItem { .. })
+        )
+        && matches!(values.get(&child), Some(AccessibilityValue::Menu))
+}
+
 /// The rules a candidate must meet as a whole: one node that breaks them
 /// leaves the window without any accessibility tree.
 fn review_tree(
@@ -277,9 +289,9 @@ fn review_tree(
                     || !value.compatible_with(node, bars, popup)
             })
             || node.parent.is_some_and(|id| {
-                !roles
-                    .get(&id)
-                    .is_some_and(|role: &AccessibilityRole| role.is_container())
+                !roles.get(&id).is_some_and(|role: &AccessibilityRole| {
+                    role.is_container() || opens_submenu(values, id, *role, node.id)
+                })
             })
             || roles.insert(node.id, node.role).is_some()
         {
@@ -619,6 +631,87 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     to_objc_bool(with_element(object, |_, state, id| {
         supports(state, id, action)
     }))
+}
+
+/// An `NSPoint` in screen coordinates.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HitPoint {
+    x: f64,
+    y: f64,
+}
+
+/// Of the published elements under `point` below `parent`, keep in `best` the one in the
+/// most popups and, of those, the last in order. A parent's frame does not
+/// bound its children: a submenu lies outside the item that opens it.
+unsafe fn find_hit(parent: Id, point: HitPoint, popups: usize, best: &mut Option<(usize, Id)>) {
+    let children: Id = send0(parent, sel("accessibilityChildren"));
+    if children.is_null() {
+        return;
+    }
+    for index in 0..send0::<usize>(children, sel("count")) {
+        let child: Id = send1(children, sel("objectAtIndex:"), index);
+        // Anything else, such as a native editor, is left to AppKit.
+        if !from_objc_bool(send1(child, sel("isKindOfClass:"), element_class())) {
+            continue;
+        }
+        let role: Id = send0(child, sel("accessibilityRole"));
+        let popup = [
+            NSAccessibilityMenuRole,
+            NSAccessibilityListRole,
+            NSAccessibilityHelpTagRole,
+        ]
+        .into_iter()
+        .any(|popup| from_objc_bool(send1(role, sel("isEqualToString:"), popup)));
+        let popups = popups + usize::from(popup);
+        let frame = send0_rect(child, sel("accessibilityFrame"));
+        if (frame.x..frame.x + frame.width).contains(&point.x)
+            && (frame.y..frame.y + frame.height).contains(&point.y)
+            && best.is_none_or(|(above, _)| popups >= above)
+        {
+            *best = Some((popups, child));
+        }
+        find_hit(child, point, popups, best);
+    }
+}
+
+/// `accessibilityHitTest:` of an owned window's content view. NSView asks no
+/// further than its direct children.
+unsafe extern "C" fn view_hit_test(view: Id, selector: Sel, point: HitPoint) -> Id {
+    let mut best = None;
+    find_hit(view, point, 0, &mut best);
+    if let Some((_, element)) = best {
+        return element;
+    }
+    #[repr(C)]
+    struct Super {
+        receiver: Id,
+        class: Id,
+    }
+    let parent = Super {
+        receiver: view,
+        class: class("NSView"),
+    };
+    let send: unsafe extern "C" fn(*const Super, Sel, HitPoint) -> Id =
+        std::mem::transmute(objc_msgSendSuper as *const ());
+    send(&parent, selector, point)
+}
+
+/// The class of an owned window's content view.
+pub(super) fn content_view_class() -> Id {
+    static CLASS: OnceLock<usize> = OnceLock::new();
+    *CLASS.get_or_init(|| unsafe {
+        let cls = objc_allocateClassPair(class("NSView"), c"MikuiOwnedContentView".as_ptr(), 0);
+        assert!(!cls.is_null(), "could not allocate MikuiOwnedContentView");
+        assert!(from_objc_bool(class_addMethod(
+            cls,
+            sel("accessibilityHitTest:"),
+            view_hit_test as *const _,
+            c"@32@0:8{CGPoint=dd}16".as_ptr(),
+        )));
+        objc_registerClassPair(cls);
+        cls as usize
+    }) as Id
 }
 
 fn element_class() -> Id {

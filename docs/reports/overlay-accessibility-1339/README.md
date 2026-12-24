@@ -300,7 +300,9 @@ and so are the canvas and Console columns.
 
 Limits of this step:
 
-- A row that a popup has scrolled out of view is absent from the tree.
+- A row that a popup has scrolled out of view is absent from the tree. A
+  trigger or menu bar with nothing painted stays in it, with empty bounds, so
+  that the focus order holds; AppKit does not publish it.
 - AppKit: the checked state of a menu item is its value (0 or 1), not a menu
   mark character. The controls relation has no AppKit attribute. A Select
   option is static text in a list, with its selected state.

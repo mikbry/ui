@@ -434,6 +434,19 @@ impl Owner {
             }
         }
         let mut access = overlay_accessibility::tree(&app, tree, &walk);
+        // These hosts move no menubar's Tab stop, so only that stop takes focus.
+        let order = app.focus_order();
+        let skipped: Vec<_> = access
+            .targets()
+            .map(|(target, _)| target)
+            .filter(|&target| {
+                overlay_accessibility::is_bar_trigger(&access, target)
+                    && !order.contains(&target.owner())
+            })
+            .collect();
+        for target in skipped {
+            access.amend(target, |node| node.focusable = false);
+        }
         // These hosts do not map painted parts yet.
         access.retain_targets(|target, node| {
             matches!(target, AccessTarget::Node(_)) && walk.frames.get(node.id).is_ok() && tree.get(node.id).is_some_and(|node| {

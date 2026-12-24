@@ -200,7 +200,9 @@ The original follow-up scope below is retained as historical context.
   (controls, expanded, active, described-by). `mikui-graphics` builds this
   from the completed frame and scopes the tree to the open modal, and every
   host publishes and resolves against that same tree. It covers Dropdown
-  Menu, Context Menu, Menubar, Select and Tooltip. The Windows and Linux
+  Menu, Context Menu, Menubar, Select and Tooltip. A trigger or menu
+  bar with nothing painted keeps its place in the focus order, with empty
+  bounds. The Windows and Linux
   owners do not publish parts yet. Combobox, Hover Card, Toast and the
   roles of the dialog surfaces are not described yet, and the web and
   console hosts do not use this.
