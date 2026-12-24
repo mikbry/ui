@@ -19,15 +19,15 @@ pub use overlay::AnchorSide as HoverCardSide;
 pub const DEFAULT_OPEN_DELAY_MS: u64 = 700;
 pub const DEFAULT_CLOSE_DELAY_MS: u64 = 300;
 
-/// A label trigger with a non-modal, text-only preview. The content subtree
-/// stays hidden in flow even when open. Backends project it separately, using
-/// [`Interaction`] with a monotonic clock or immediate terminal selection.
 /// Whether the card is open is its own state.
 const TRIGGER: Facts = Facts {
     own_props: &["open"],
     ..Facts::NONE
 };
 
+/// A label trigger with a non-modal, text-only preview. The content subtree
+/// stays hidden in flow even when open. Backends project it separately, using
+/// [`Interaction`] with a monotonic clock or immediate terminal selection.
 pub struct HoverCard {
     trigger_label: String,
     trigger: Option<Button>,

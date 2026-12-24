@@ -93,43 +93,6 @@ impl CommandGroup {
     }
 }
 
-/// Cross-platform `Command` (#582) — shadcn's inline `command.tsx`
-/// (`CommandDialog`, the popover-wrapped variant, is out of scope here;
-/// #582's own text names the component, not a specific shell around it,
-/// and the dialog shell would need #271/#652's not-yet-merged overlay
-/// contract anyway).
-///
-/// ## Why this is one `Custom` leaf plus plain `Button`/`Text` siblings,
-/// not a pure composition like [`super::Accordion`]
-///
-/// A live filter-as-you-type needs *some* per-keystroke notification —
-/// [`super::TextField`] deliberately has none (see its own doc: actions
-/// have no payload slot, so there's nothing to hang a changed-value
-/// callback on). `Accordion`/`Collapsible` sidestep this by having the
-/// *host* rebuild the whole subtree on every toggle — fine for a press,
-/// but a per-keystroke rebuild recreates the query node under a fresh
-/// `NodeId` every character, which drops focus and the caret (`mikui-
-/// web`'s DOM-mode has no re-render loop at all to even do this with —
-/// see `mikui_web::high_level::Mikui::run`'s own doc). So the query box
-/// is its own `"command_query"` `Custom` leaf (`type_name`, like
-/// [`super::InputOtp`]'s own), and [`apply_query_key`]/[`set_query`] filter the
-/// item `Button`/empty-state `Text` *siblings in place*, by toggling the
-/// shared `hidden` style class (`mikui_runtime::AppTree::set_class`) —
-/// the same utility `hidden sm:block` already uses, so `mikui-layout`/
-/// `mikui-graphics`'s existing flow/paint/hit-test exclusion and `mikui-
-/// console`'s own `walk_children` (#582 review: it didn't honor `hidden`
-/// at all before this) already make a filtered-out row invisible
-/// everywhere with no new per-backend visibility plumbing.
-///
-/// ## Scope decisions
-///
-/// No fuzzy scoring (cmdk's own `command-score` weighting) — a plain
-/// case-insensitive substring match against each item's `label`. No
-/// visual highlight ring on the currently-highlighted row — `Up`/`Down`
-/// still move it and `Enter` still activates the right one, but nothing
-/// paints which one that is differently from the rest; a highlight cue
-/// is a follow-up, visual-only addition. Selection resets to the first
-/// visible item whenever the query changes.
 /// What is typed and highlighted is the component's own state.
 const QUERY: Facts = Facts {
     own_props: &["query", "caret", "anchor", "highlighted"],
@@ -174,6 +137,43 @@ fn declare(tree: &mut AppTree, query: NodeId) {
     });
 }
 
+/// Cross-platform `Command` (#582) — shadcn's inline `command.tsx`
+/// (`CommandDialog`, the popover-wrapped variant, is out of scope here;
+/// #582's own text names the component, not a specific shell around it,
+/// and the dialog shell would need #271/#652's not-yet-merged overlay
+/// contract anyway).
+///
+/// ## Why this is one `Custom` leaf plus plain `Button`/`Text` siblings,
+/// not a pure composition like [`super::Accordion`]
+///
+/// A live filter-as-you-type needs *some* per-keystroke notification —
+/// [`super::TextField`] deliberately has none (see its own doc: actions
+/// have no payload slot, so there's nothing to hang a changed-value
+/// callback on). `Accordion`/`Collapsible` sidestep this by having the
+/// *host* rebuild the whole subtree on every toggle — fine for a press,
+/// but a per-keystroke rebuild recreates the query node under a fresh
+/// `NodeId` every character, which drops focus and the caret (`mikui-
+/// web`'s DOM-mode has no re-render loop at all to even do this with —
+/// see `mikui_web::high_level::Mikui::run`'s own doc). So the query box
+/// is its own `"command_query"` `Custom` leaf (`type_name`, like
+/// [`super::InputOtp`]'s own), and [`apply_query_key`]/[`set_query`] filter the
+/// item `Button`/empty-state `Text` *siblings in place*, by toggling the
+/// shared `hidden` style class (`mikui_runtime::AppTree::set_class`) —
+/// the same utility `hidden sm:block` already uses, so `mikui-layout`/
+/// `mikui-graphics`'s existing flow/paint/hit-test exclusion and `mikui-
+/// console`'s own `walk_children` (#582 review: it didn't honor `hidden`
+/// at all before this) already make a filtered-out row invisible
+/// everywhere with no new per-backend visibility plumbing.
+///
+/// ## Scope decisions
+///
+/// No fuzzy scoring (cmdk's own `command-score` weighting) — a plain
+/// case-insensitive substring match against each item's `label`. No
+/// visual highlight ring on the currently-highlighted row — `Up`/`Down`
+/// still move it and `Enter` still activates the right one, but nothing
+/// paints which one that is differently from the rest; a highlight cue
+/// is a follow-up, visual-only addition. Selection resets to the first
+/// visible item whenever the query changes.
 pub struct Command {
     items: Vec<CommandItem>,
     groups: Vec<CommandGroup>,

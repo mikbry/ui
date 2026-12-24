@@ -6,6 +6,13 @@ use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 
+/// `selected_index` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected_index"],
+    action_props: &["item_actions.*"],
+    ..Facts::NONE
+};
+
 /// Cross-platform `MenuList` component — a title-screen/pause-style list
 /// with one current selection.
 ///
@@ -28,13 +35,6 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// seeds the selection. Native WGPU and opt-in WebGPU canvas write live
 /// selection back to these props; Console retains its existing backend cursor.
 /// See the #601 implementation note for the remaining DOM integration path.
-/// `selected_index` is a start value, which the component then owns.
-const FACTS: Facts = Facts {
-    own_props: &["selected_index"],
-    action_props: &["item_actions.*"],
-    ..Facts::NONE
-};
-
 pub struct MenuList {
     items: Vec<String>,
     item_disabled: Vec<bool>,

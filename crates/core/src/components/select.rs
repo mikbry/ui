@@ -14,7 +14,6 @@ use crate::headless::{
     Select as HeadlessSelect,
 };
 
-/// A Native Select option. Labels can be translated independently of values.
 /// The choice and the open list are the component's own; `selected` is a
 /// start value.
 const FACTS: Facts = Facts {
@@ -34,6 +33,7 @@ fn declare(tree: &mut AppTree, id: NodeId) {
     });
 }
 
+/// A Native Select option. Labels can be translated independently of values.
 pub struct SelectOption {
     value: String,
     label: String,

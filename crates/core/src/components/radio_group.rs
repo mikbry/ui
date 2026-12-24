@@ -9,17 +9,6 @@ use serde_json::json;
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::RadioGroup as HeadlessRadioGroup;
 
-/// Cross-platform `RadioGroup` component (#581) — a small, fixed set of
-/// mutually-exclusive options, exactly one selectable at a time (or none,
-/// until the user picks one).
-///
-/// Structurally near-identical to [`super::SegmentedSelect`] (same
-/// per-option `ActionId` `on_change` trick, same "every backend drives
-/// the live selection through [`select`]/[`select_next`]/
-/// [`select_previous`]" contract) — see
-/// [`crate::headless::RadioGroup`]'s own doc for the two differences:
-/// wrapping arrow navigation, and an optional (not clamped-to-0) initial
-/// selection.
 /// `selected` is a start value, which the component then owns.
 const FACTS: Facts = Facts {
     own_props: &["selected"],
@@ -40,6 +29,17 @@ fn declare(tree: &mut AppTree, id: NodeId) {
     });
 }
 
+/// Cross-platform `RadioGroup` component (#581) — a small, fixed set of
+/// mutually-exclusive options, exactly one selectable at a time (or none,
+/// until the user picks one).
+///
+/// Structurally near-identical to [`super::SegmentedSelect`] (same
+/// per-option `ActionId` `on_change` trick, same "every backend drives
+/// the live selection through [`select`]/[`select_next`]/
+/// [`select_previous`]" contract) — see
+/// [`crate::headless::RadioGroup`]'s own doc for the two differences:
+/// wrapping arrow navigation, and an optional (not clamped-to-0) initial
+/// selection.
 pub struct RadioGroup {
     options: Vec<String>,
     selected: Option<usize>,

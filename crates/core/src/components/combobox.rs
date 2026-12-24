@@ -10,7 +10,6 @@ use crate::headless::Combobox as HeadlessCombobox;
 
 pub const TYPE_NAME: &str = "combobox";
 
-/// Presentation options shared by the DOM and Canvas projections.
 /// The chosen and typed values are start values, which the component then owns.
 const FACTS: Facts = Facts {
     own_props: &["value", "values", "open", "query", "highlighted"],
@@ -18,6 +17,7 @@ const FACTS: Facts = Facts {
     ..Facts::NONE
 };
 
+/// Presentation options shared by the DOM and Canvas projections.
 #[derive(Clone, Debug, Default)]
 pub struct ComboboxAppearance {
     pub nova: bool,

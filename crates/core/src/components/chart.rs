@@ -196,7 +196,6 @@ pub fn format_number(value: f64) -> String {
     formatted
 }
 
-/// A focusable chart with one cursor shared by all series.
 /// The row and series a user picked are the chart's own state.
 const FACTS: Facts = Facts {
     own_props: &["selected", "active_series", "tooltip_dismissed"],
@@ -215,6 +214,7 @@ fn keep_choice(kind: &mut NodeKind) {
     }
 }
 
+/// A focusable chart with one cursor shared by all series.
 pub struct Chart {
     title: String,
     kind: ChartKind,

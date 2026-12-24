@@ -18,13 +18,13 @@ enum Entry {
 
 pub const TYPE_NAME: &str = "menubar";
 
-/// Horizontal command bar. Use [`Self::dropdown`] for menus composed from
-/// shared elements, including nested menus, checkbox and radio items.
 const FACTS: Facts = Facts {
     action_props: &["actions.*.*"],
     ..Facts::NONE
 };
 
+/// Horizontal command bar. Use [`Self::dropdown`] for menus composed from
+/// shared elements, including nested menus, checkbox and radio items.
 pub struct Menubar {
     label: String,
     menus: Vec<Entry>,

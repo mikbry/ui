@@ -7,19 +7,6 @@ use serde_json::json;
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Toggle as HeadlessToggle;
 
-/// A checked switch by default. Use [`Self::pressed`] for a toggle button.
-///
-/// The switch retains the original `"toggle"` wire schema and browser
-/// checkbox. A pressed button uses the same `"toggle_button"` leaf and
-/// activation path as [`super::ToggleGroup`] items. Both modes support
-/// [`Self::disabled`] and [`Self::on_change`].
-///
-/// ```
-/// use mikui_core::components::{Mikui, Toggle};
-/// let app = Mikui::new()
-///     .child(Toggle::new().label("Notifications").checked(true))
-///     .child(Toggle::new().label("B").aria_label("Bold").pressed(false));
-/// ```
 /// `checked` is a start value, which the component then owns.
 const FACTS: Facts = Facts {
     own_props: &["checked"],
@@ -43,6 +30,19 @@ fn describe(tree: &mut AppTree, id: NodeId) {
     tree.set_presentation(id, semantics);
 }
 
+/// A checked switch by default. Use [`Self::pressed`] for a toggle button.
+///
+/// The switch retains the original `"toggle"` wire schema and browser
+/// checkbox. A pressed button uses the same `"toggle_button"` leaf and
+/// activation path as [`super::ToggleGroup`] items. Both modes support
+/// [`Self::disabled`] and [`Self::on_change`].
+///
+/// ```
+/// use mikui_core::components::{Mikui, Toggle};
+/// let app = Mikui::new()
+///     .child(Toggle::new().label("Notifications").checked(true))
+///     .child(Toggle::new().label("B").aria_label("Bold").pressed(false));
+/// ```
 pub struct Toggle {
     label: String,
     aria_label: String,

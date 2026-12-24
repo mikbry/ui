@@ -7,6 +7,34 @@ use serde_json::json;
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Tabs as HeadlessTabs;
 
+/// `selected` is a start value, which the component then owns.
+const BAR: Facts = Facts {
+    own_props: &["selected"],
+    action_props: &["tab_actions.*"],
+    ..Facts::NONE
+};
+
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+/// The panels follow the tab the bar keeps.
+fn declare(tree: &mut AppTree, bar: NodeId) {
+    tree.set_facts(bar, &BAR);
+    tree.set_before_compare(bar, |_, _, kind| {
+        super::keep_in_range(kind, "selected", "labels");
+    });
+    tree.set_after_run(bar, |tree, bar, _| {
+        let Some(node) = tree.get(bar) else { return };
+        let (Some(wrapper), NodeKind::Custom { props, .. }) = (node.parent, &node.kind) else {
+            return;
+        };
+        let selected = props["selected"].as_u64().unwrap_or(0) as usize;
+        update_panel_visibility(tree, wrapper, selected);
+    });
+}
+
 /// Cross-platform `Tabs` component (#581) — a small, fixed set of
 /// mutually-exclusive panels, exactly one visible at a time, switched by a
 /// row of triggers. See [`crate::headless::Tabs`]'s own doc for the one
@@ -42,34 +70,6 @@ use crate::headless::Tabs as HeadlessTabs;
 /// keep the trigger bar's own `selected` prop and the panels' `hidden`
 /// classes in lock-step — a caller (or a future backend) that wrote
 /// `selected` by any other route would desync the two.
-/// `selected` is a start value, which the component then owns.
-const BAR: Facts = Facts {
-    own_props: &["selected"],
-    action_props: &["tab_actions.*"],
-    ..Facts::NONE
-};
-
-const PANEL: Facts = Facts {
-    own_classes: &["hidden"],
-    ..Facts::NONE
-};
-
-/// The panels follow the tab the bar keeps.
-fn declare(tree: &mut AppTree, bar: NodeId) {
-    tree.set_facts(bar, &BAR);
-    tree.set_before_compare(bar, |_, _, kind| {
-        super::keep_in_range(kind, "selected", "labels");
-    });
-    tree.set_after_run(bar, |tree, bar, _| {
-        let Some(node) = tree.get(bar) else { return };
-        let (Some(wrapper), NodeKind::Custom { props, .. }) = (node.parent, &node.kind) else {
-            return;
-        };
-        let selected = props["selected"].as_u64().unwrap_or(0) as usize;
-        update_panel_visibility(tree, wrapper, selected);
-    });
-}
-
 pub struct Tabs {
     tabs: Vec<(String, Box<dyn Component>)>,
     selected: usize,

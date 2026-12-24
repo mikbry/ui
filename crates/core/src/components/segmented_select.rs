@@ -7,6 +7,13 @@ use serde_json::json;
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::SegmentedSelect as HeadlessSegmentedSelect;
 
+/// `selected` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected"],
+    action_props: &["option_actions.*"],
+    ..Facts::NONE
+};
+
 /// Cross-platform `SegmentedSelect`/"Toggle Group" component (#580) — a
 /// small, fixed set of mutually-exclusive options (language picker, a
 /// small enum choice) selectable by index.
@@ -30,13 +37,6 @@ use crate::headless::SegmentedSelect as HeadlessSegmentedSelect;
 /// Every backend's activation path drives the live selection through
 /// [`select`]/[`select_next`]/[`select_previous`] below — the single
 /// place a transient [`crate::headless::SegmentedSelect`] actually runs.
-/// `selected` is a start value, which the component then owns.
-const FACTS: Facts = Facts {
-    own_props: &["selected"],
-    action_props: &["option_actions.*"],
-    ..Facts::NONE
-};
-
 pub struct SegmentedSelect {
     options: Vec<String>,
     selected: usize,

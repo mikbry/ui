@@ -41,10 +41,6 @@ pub enum ContextMenuKey {
 
 pub use crate::headless::MenuListItem as ContextMenuItem;
 
-/// A labelled trigger and a flat list of actions. The trigger owns the open
-/// state and highlight. Its sibling view owns the original button actions.
-/// Floating hosts leave that view out of layout. The explicit tree API still
-/// exposes it for hosts that walk the content themselves.
 /// Whether the menu is open, and its highlight, are its own state.
 const TRIGGER: Facts = Facts {
     own_props: &["open", "highlighted"],
@@ -62,6 +58,10 @@ const CONTENT: Facts = Facts {
     ..Facts::NONE
 };
 
+/// A labelled trigger and a flat list of actions. The trigger owns the open
+/// state and highlight. Its sibling view owns the original button actions.
+/// Floating hosts leave that view out of layout. The explicit tree API still
+/// exposes it for hosts that walk the content themselves.
 pub struct ContextMenu {
     trigger_label: String,
     items: Vec<ContextMenuItem>,

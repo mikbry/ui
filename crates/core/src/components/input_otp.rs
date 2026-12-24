@@ -24,6 +24,13 @@ pub enum InputOtpKey {
     Backspace,
 }
 
+/// `value` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value"],
+    action_props: &["on_complete_action"],
+    ..Facts::NONE
+};
+
 /// Cross-platform `InputOtp` (#582) — a fixed-length one-time-code field,
 /// shadcn's `input-otp.tsx` (itself a thin wrapper around the `input-otp`
 /// library). Lowers through `NodeKind::Custom` (`type_name =
@@ -34,13 +41,6 @@ pub enum InputOtpKey {
 /// action (Pattern A, same shape [`super::Toggle`]'s `on_check`/
 /// `on_uncheck` use), fired by [`apply_key`] the moment [`HeadlessInputOtp::
 /// is_complete`] transitions from `false` to `true`.
-/// `value` is a start value, which the component then owns.
-const FACTS: Facts = Facts {
-    own_props: &["value"],
-    action_props: &["on_complete_action"],
-    ..Facts::NONE
-};
-
 pub struct InputOtp {
     value: String,
     length: usize,

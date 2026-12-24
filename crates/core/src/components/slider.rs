@@ -9,6 +9,12 @@ use serde_json::json;
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::{HeadlessComponent, Slider as HeadlessSlider};
 
+/// `value` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value"],
+    ..Facts::NONE
+};
+
 /// Cross-platform `Slider` component (#580) — a stepped, keyboard/pointer-
 /// operable numeric range.
 ///
@@ -29,12 +35,6 @@ use crate::headless::{HeadlessComponent, Slider as HeadlessSlider};
 /// the live value through [`set_value`]/[`set_fraction`]/[`increment`]/
 /// etc. below — the single place a transient [`crate::headless::Slider`]
 /// actually runs.
-/// `value` is a start value, which the component then owns.
-const FACTS: Facts = Facts {
-    own_props: &["value"],
-    ..Facts::NONE
-};
-
 pub struct Slider {
     min: f32,
     max: f32,
