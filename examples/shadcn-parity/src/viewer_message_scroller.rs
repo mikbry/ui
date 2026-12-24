@@ -147,6 +147,7 @@ fn animation() -> MessageScroller {
         "Click the button below to send the first message.",
     )
     .hint("Select an animation then click send to see it in action.")
+    .balance_hint()
     .scripted_chat("Reset animated messages", "", false, 15)
     .animation_picker("Animation preset", "Send Message")
     .exchange(
@@ -248,6 +249,7 @@ fn group_chat() -> MessageScroller {
         ),
     )
     .hint("When a user joins, a marker is created. scrollAnchor on the marker marks it as the next turn")
+    .balance_hint()
 }
 
 fn commands() -> MessageScroller {
@@ -255,7 +257,8 @@ fn commands() -> MessageScroller {
         MessageScroller::new("Commands", "Drive the transcript from outside.")
             .position(Position::End)
             .commands()
-            .hint("Use the controls to jump to any message in the conversation."),
+            .hint("Use the controls to jump to any message in the conversation.")
+            .balance_hint(),
         &[
             (
                 "command-activation",
@@ -369,7 +372,8 @@ fn load_history() -> MessageScroller {
         .history(5)
         .history_hint("Restore earlier messages while keeping your place.")
         .history_notice("History loaded", "Scroll up to see earlier messages.")
-        .hint("Click Load History to load the entire conversation");
+        .hint("Click Load History to load the entire conversation")
+        .balance_hint();
     let messages = [
         "Can you summarize the incident channel?",
         "The first alert was a delayed export job. It started backing up around 09:42 UTC and triggered the warning once the retry queue crossed the threshold.\n\nNo customer-facing checkout paths were affected, but exports for larger workspaces were running about 12 minutes behind.",

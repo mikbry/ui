@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 pub use mikui_runtime::TextFieldKind;
 use mikui_runtime::{ActionValue, AppTree, ClassParseError, NodeId, RuntimeCtx, StyleClass};
 
@@ -31,6 +32,12 @@ pub struct TextField {
     accessible_name: Option<String>,
     on_change: Option<Rc<dyn Fn(String)>>,
 }
+
+/// The value is a start value: the field then owns its text and selection.
+const FACTS: Facts = Facts {
+    own_text: true,
+    ..Facts::NONE
+};
 
 impl TextField {
     pub fn new(value: impl Into<String>) -> Self {
@@ -173,6 +180,7 @@ impl LowerToTree for TextField {
             invalid,
             id,
         );
+        tree.set_facts(node, &FACTS);
         if let Some(mikui_runtime::NodeKind::TextField(props)) =
             tree.get_mut(node).map(|node| &mut node.kind)
         {

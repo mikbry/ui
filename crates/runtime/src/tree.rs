@@ -672,7 +672,7 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    nodes: Vec<Slot>,
+    pub(crate) nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
     dirty: bool,
@@ -690,7 +690,7 @@ pub struct AppTree {
     /// (see [`AppTree::epoch`]): any bump invalidates every cached subtree,
     /// trading precision for safety on the untracked-mutation path.
     epoch: u64,
-    actions: ActionRegistry,
+    pub(crate) actions: ActionRegistry,
     /// At most one `TextField` node is focused at a time (#312) — a
     /// singleton, same as a browser's own "one focused element" invariant,
     /// rather than a per-node `focused` flag every backend would have to
@@ -711,30 +711,75 @@ pub struct AppTree {
 #[derive(PartialEq)]
 struct TextChange(ActionId);
 
+impl crate::reconcile::RemapIds for TextChange {
+    fn remap_ids(&self, ids: &crate::reconcile::Ids) -> Self {
+        Self(ids.action(self.0))
+    }
+}
+
 // Keep local bindings and resolved presentation independent. Most elements
 // need neither. Values are shared across draft snapshots until replaced.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum AttachmentKind {
+pub(crate) enum AttachmentKind {
     Binding,
     Presentation,
 }
 
 #[derive(Clone, Debug)]
-struct Attachment {
-    kind: AttachmentKind,
-    value: std::rc::Rc<dyn std::any::Any>,
+pub(crate) struct Attachment {
+    pub(crate) kind: AttachmentKind,
+    pub(crate) value: std::rc::Rc<dyn std::any::Any>,
+    pub(crate) meta: AttachmentMeta,
+}
+
+/// What a later comparison needs to know about an erased attachment.
+#[derive(Clone)]
+pub(crate) struct AttachmentMeta {
+    pub(crate) type_name: &'static str,
+    pub(crate) equal: fn(&dyn std::any::Any, &dyn std::any::Any) -> bool,
+    /// Declared by a type that holds node or action ids.
+    pub(crate) remap: Option<Remap>,
+    /// The component's own state: a later run never overwrites it.
+    pub(crate) own: bool,
+    /// Set by a view's build, so a view that stops setting it removes it.
+    pub(crate) from_view: bool,
+}
+
+pub(crate) type Remap =
+    fn(&dyn std::any::Any, &crate::reconcile::Ids) -> std::rc::Rc<dyn std::any::Any>;
+
+impl std::fmt::Debug for AttachmentMeta {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.type_name)
+    }
+}
+
+fn equal_values<T: PartialEq + 'static>(a: &dyn std::any::Any, b: &dyn std::any::Any) -> bool {
+    a.downcast_ref::<T>() == b.downcast_ref::<T>()
+}
+
+fn remap_value<T: crate::reconcile::RemapIds + 'static>(
+    value: &dyn std::any::Any,
+    ids: &crate::reconcile::Ids,
+) -> std::rc::Rc<dyn std::any::Any> {
+    let value = value.downcast_ref::<T>().expect("declared for this type");
+    std::rc::Rc::new(value.remap_ids(ids))
 }
 
 #[derive(Clone, Debug)]
-struct Slot {
+pub(crate) struct Slot {
     generation: u32,
     node: Option<Node>,
-    field: Option<FieldSlot>,
+    pub(crate) field: Option<FieldSlot>,
     // Only nodes with local bindings or resolved element properties allocate.
-    attachments: Vec<Attachment>,
+    pub(crate) attachments: Vec<Attachment>,
     // Keep scope metadata out of the exhaustive public ViewProps.
-    direction: Option<Direction>,
-    rich_text: Option<Box<crate::rich_text::RichText>>,
+    pub(crate) direction: Option<Direction>,
+    pub(crate) rich_text: Option<Box<crate::rich_text::RichText>>,
+    pub(crate) key: Option<crate::reconcile::NodeKey>,
+    pub(crate) facts: Option<&'static crate::reconcile::Facts>,
+    pub(crate) after: Option<crate::reconcile::AfterRun>,
+    pub(crate) before: Option<crate::reconcile::BeforeCompare>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
     own_revision: u64,
@@ -1182,6 +1227,122 @@ impl AppTree {
         self.set_attachment(id, AttachmentKind::Presentation, value);
     }
 
+    /// Identify a node among its siblings across runs of a view.
+    #[doc(hidden)]
+    pub fn set_key(&mut self, id: NodeId, key: crate::reconcile::NodeKey) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].key = Some(key);
+        }
+    }
+
+    /// Declare which parts of a node are its own state and which hold ids.
+    #[doc(hidden)]
+    pub fn set_facts(&mut self, id: NodeId, facts: &'static crate::reconcile::Facts) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].facts = Some(facts);
+        }
+    }
+
+    /// Declare that the `T` attached to `id` holds node or action ids.
+    #[doc(hidden)]
+    pub fn declare_ids<T: crate::reconcile::RemapIds + 'static>(&mut self, id: NodeId) {
+        self.declare::<T>(id, |meta| meta.remap = Some(remap_value::<T>));
+    }
+
+    /// Declare that the `T` attached to `id` is the component's own state.
+    #[doc(hidden)]
+    pub fn declare_own<T: 'static>(&mut self, id: NodeId) {
+        self.declare::<T>(id, |meta| meta.own = true);
+    }
+
+    /// Declare what an action is for. A comparison pairs a node's actions by
+    /// it, so an id never passes to a handler of another purpose. An action
+    /// named by a `Button`'s `on_press` or by a declared custom property does
+    /// not need it: that name is its purpose.
+    #[doc(hidden)]
+    pub fn set_action_purpose(&mut self, id: ActionId, purpose: &'static str) {
+        self.actions.set_purpose(id, purpose);
+    }
+
+    /// Run `hook` once a comparison has applied this view's node. It receives
+    /// the live tree, the live node and the translation of the view's ids.
+    #[doc(hidden)]
+    pub fn set_after_run(
+        &mut self,
+        id: NodeId,
+        hook: impl Fn(&mut AppTree, NodeId, &crate::reconcile::Ids) + 'static,
+    ) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].after =
+                Some(crate::reconcile::AfterRun(std::rc::Rc::new(hook)));
+        }
+    }
+
+    /// Run `hook` before a comparison compares this view's node with its live
+    /// one. It receives the live tree, the live node and the view's kind, in
+    /// which it can show the live node's own state. An inserted node has none.
+    #[doc(hidden)]
+    pub fn set_before_compare(
+        &mut self,
+        id: NodeId,
+        hook: impl Fn(&AppTree, NodeId, &mut NodeKind) + 'static,
+    ) {
+        if self.get(id).is_some() {
+            self.nodes[id.index as usize].before =
+                Some(crate::reconcile::BeforeCompare(std::rc::Rc::new(hook)));
+        }
+    }
+
+    fn declare<T: 'static>(&mut self, id: NodeId, set: impl Fn(&mut AttachmentMeta)) {
+        if self.get(id).is_none() {
+            return;
+        }
+        for item in &mut self.nodes[id.index as usize].attachments {
+            if item.value.is::<T>() {
+                set(&mut item.meta);
+            }
+        }
+    }
+
+    /// The type names of everything attached to `id`, for diagnostics.
+    #[doc(hidden)]
+    pub fn attachment_types(&self, id: NodeId) -> Vec<&'static str> {
+        if self.get(id).is_none() {
+            return Vec::new();
+        }
+        let items = &self.nodes[id.index as usize].attachments;
+        items.iter().map(|item| item.meta.type_name).collect()
+    }
+
+    /// Whether `other_id` in `other` carries equal attachments, with its ids
+    /// translated by `ids`. Own state is left out.
+    #[doc(hidden)]
+    pub fn attachments_match(
+        &self,
+        id: NodeId,
+        other: &Self,
+        other_id: NodeId,
+        ids: &crate::reconcile::Ids,
+    ) -> bool {
+        if self.get(id).is_none() || other.get(other_id).is_none() {
+            return false;
+        }
+        let mine = &self.nodes[id.index as usize].attachments;
+        let theirs = &other.nodes[other_id.index as usize].attachments;
+        mine.len() == theirs.len()
+            && theirs.iter().all(|their| {
+                let value = match their.meta.remap {
+                    Some(remap) => remap(&*their.value, ids),
+                    None => their.value.clone(),
+                };
+                mine.iter().any(|item| {
+                    item.kind == their.kind
+                        && item.meta.type_name == their.meta.type_name
+                        && (their.meta.own || (item.meta.equal)(&*item.value, &*value))
+                })
+            })
+    }
+
     fn attachment<T: 'static>(&self, id: NodeId, kind: AttachmentKind) -> Option<&T> {
         self.get(id)?;
         self.nodes[id.index as usize]
@@ -1216,6 +1377,13 @@ impl AppTree {
             items.push(Attachment {
                 kind,
                 value: std::rc::Rc::new(value),
+                meta: AttachmentMeta {
+                    type_name: std::any::type_name::<T>(),
+                    equal: equal_values::<T>,
+                    remap: None,
+                    own: false,
+                    from_view: false,
+                },
             });
         }
         self.touch(id);
@@ -1834,7 +2002,7 @@ impl AppTree {
     /// The class of a node, with what plain text directly in a table cell
     /// inherits: the size and leading of its cell, row or table, else the
     /// table's 14px on its paired line. The DOM gets both through CSS.
-    fn resolve_style(
+    pub(crate) fn resolve_style(
         &self,
         parent: Option<NodeId>,
         kind: &NodeKind,
@@ -2113,6 +2281,10 @@ impl AppTree {
         }
     }
 
+    pub(crate) fn is_composing(&self, id: NodeId) -> bool {
+        self.compositions.contains_key(&id)
+    }
+
     /// The oldest queued report whose action still exists. Release every
     /// borrow of the tree the handler may need before firing it.
     pub fn take_action_report(&mut self) -> Option<(ActionId, ActionValue)> {
@@ -2142,6 +2314,8 @@ impl AppTree {
             self.actions.remove(previous);
         }
         self.set_binding(id, TextChange(action));
+        self.declare_ids::<TextChange>(id);
+        self.set_action_purpose(action, "on_change");
         true
     }
 
@@ -2415,7 +2589,12 @@ impl AppTree {
         true
     }
 
-    fn alloc_and_attach(&mut self, parent: NodeId, kind: NodeKind, class: StyleClass) -> NodeId {
+    pub(crate) fn alloc_and_attach(
+        &mut self,
+        parent: NodeId,
+        kind: NodeKind,
+        class: StyleClass,
+    ) -> NodeId {
         assert!(
             self.get(parent).is_some(),
             "AppTree::push_*: parent NodeId {parent:?} is stale or never existed"
@@ -2523,11 +2702,17 @@ impl AppTree {
         slot.node = None;
         slot.rich_text = None;
         slot.field = None;
+        slot.key = None;
+        slot.facts = None;
+        let after = slot.after.take();
+        let before = slot.before.take();
         let attachments = std::mem::take(&mut slot.attachments);
         slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
+        self.retire(after);
+        self.retire(before);
         if !attachments.is_empty() {
             self.retire(attachments);
         }
@@ -2563,6 +2748,10 @@ impl AppTree {
             self.nodes.push(Slot {
                 generation: 0,
                 field: None,
+                key: None,
+                facts: None,
+                after: None,
+                before: None,
                 attachments: Vec::new(),
                 rich_text: None,
                 direction: None,

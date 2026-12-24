@@ -2095,9 +2095,9 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
         ReverseRow, Square, TextContentHeight,
     };
     use mikui_style::element::{
-        DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill, HoverForeground,
-        HoverUnderline, InlineRadii, IntrinsicWidth, Outline, PaintMotion, Paragraph,
-        PreformattedText, SectionSpacing, Shimmer, Surface, Underline,
+        BalancedText, DashedBorder, ExpandedFill, FallbackWidth, Foreground, HoverFill,
+        HoverForeground, HoverUnderline, InlineRadii, IntrinsicWidth, Outline, PaintMotion,
+        Paragraph, PreformattedText, SectionSpacing, Shimmer, Surface, Underline,
     };
     copy::<FollowChildVisibility>(source, id, target, new_id);
     copy::<ViewGeometry>(source, id, target, new_id);
@@ -2126,6 +2126,7 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<FallbackWidth>(source, id, target, new_id);
     copy::<LineClamp>(source, id, target, new_id);
     copy::<Paragraph>(source, id, target, new_id);
+    copy::<BalancedText>(source, id, target, new_id);
     copy::<PreformattedText>(source, id, target, new_id);
     copy::<Underline>(source, id, target, new_id);
     copy::<PaintMotion>(source, id, target, new_id);
@@ -2408,7 +2409,7 @@ mod insertion_presentation_tests {
         TextVariant,
     };
     use mikui_style::element::{
-        ActionHover, DashedBorder, ExpandedFill, FallbackWidth, HoverFill, HoverRing,
+        ActionHover, BalancedText, DashedBorder, ExpandedFill, FallbackWidth, HoverFill, HoverRing,
         HoverUnderline, IntrinsicWidth, Outline, Paint, PreformattedText, TextRow, TextRun,
         Underline,
     };
@@ -2462,6 +2463,7 @@ mod insertion_presentation_tests {
             },
         );
         source.set_presentation(view, IntrinsicWidth(123));
+        source.set_presentation(text, BalancedText::BELOW_MD);
         source.set_presentation(view, FallbackWidth(150));
         source.set_presentation(
             text,
@@ -2510,6 +2512,11 @@ mod insertion_presentation_tests {
         assert_eq!(
             target.presentation::<ExpandedFill>(inserted),
             Some(&ExpandedFill(Paint::Primary))
+        );
+        let balanced = target.get(inserted).unwrap().children[0];
+        assert_eq!(
+            target.presentation::<BalancedText>(balanced),
+            Some(&BalancedText::BELOW_MD)
         );
         assert!(target.presentation::<DashedBorder>(inserted).is_some());
         assert_eq!(target.presentation::<HoverRing>(inserted), Some(&ring));

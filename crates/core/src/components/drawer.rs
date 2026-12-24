@@ -217,6 +217,7 @@ impl Drawer {
                 description,
                 ElementAttributes(vec![("data-slot", "drawer-description".into())]),
             );
+            tree.set_presentation(description, mikui_style::element::BalancedText::ALWAYS);
         }
         if self.children.is_empty() {
             let body = tree.push_view(panel, style.body)?;
@@ -285,5 +286,27 @@ impl Drawer {
             style.geometry,
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod balance_tests {
+    use super::*;
+    use crate::components::Mikui;
+    use mikui_runtime::ButtonVariant;
+
+    #[test]
+    fn the_description_balances_its_lines() {
+        let trigger = Button::new("Open").variant(ButtonVariant::Outline);
+        let (tree, _) = Mikui::new()
+            .child(Drawer::new(trigger, "Goal").description("Set your daily goal."))
+            .into_parts();
+        let balanced = tree.nodes().find_map(|node| match &node.kind {
+            mikui_runtime::NodeKind::Text(text) if text.content == "Set your daily goal." => {
+                tree.presentation::<mikui_style::element::BalancedText>(node.id)
+            }
+            _ => None,
+        });
+        assert_eq!(balanced, Some(&mikui_style::element::BalancedText::ALWAYS));
     }
 }

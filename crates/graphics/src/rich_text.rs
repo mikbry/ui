@@ -4,7 +4,7 @@ use mikui_text::{FontId, LayoutGlyph, LayoutRun, LayoutSpec, TextRenderClass, Te
 
 use crate::types::{FontWeight, TextAlign};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextFaces {
     pub regular: Option<FontId>,
     pub bold: Option<FontId>,
@@ -111,6 +111,7 @@ pub(crate) struct RichLayout {
     pub runs: Vec<LayoutRun>,
     pub width: f32,
     pub height: f32,
+    pub lines: usize,
 }
 
 impl PreparedRichText {
@@ -242,6 +243,7 @@ impl PreparedRichText {
             runs: Vec::new(),
             width: 0.0,
             height: 0.0,
+            lines: lines.len(),
         };
         for line in lines {
             let mut extents = self.base_line;

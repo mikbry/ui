@@ -77,6 +77,9 @@ impl WgpuApp {
         shift: bool,
         text: Option<&str>,
     ) -> Option<NodeId> {
+        if pressed && key != PhysicalKey::Code(KeyCode::Escape) {
+            self.note_focus_input(None);
+        }
         // A focused divider takes arrows, Home and End, and Escape cancels a
         // drag in flight, ahead of the overlay router as in the winit shell.
         {

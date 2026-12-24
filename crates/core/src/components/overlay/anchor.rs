@@ -17,6 +17,15 @@ struct Route {
     owner: NodeId,
     handler: Handler,
 }
+
+impl mikui_runtime::reconcile::RemapIds for Route {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            owner: ids.node(self.owner),
+            handler: self.handler,
+        }
+    }
+}
 impl PartialEq for Route {
     fn eq(&self, other: &Self) -> bool {
         self.owner == other.owner && std::ptr::fn_addr_eq(self.handler, other.handler)
@@ -36,6 +45,16 @@ pub(crate) struct AnchorSpec {
     pub outputs: Vec<NodeId>,
     pub focus: Option<NodeId>,
     pub placement: Option<AnchorPlacement>,
+}
+
+impl mikui_runtime::reconcile::RemapIds for AnchorSpec {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            outputs: self.outputs.iter().map(|&id| ids.node(id)).collect(),
+            focus: self.focus.map(|id| ids.node(id)),
+            ..self.clone()
+        }
+    }
 }
 
 /// Preferred placement of an anchored surface relative to its trigger.
@@ -112,7 +131,9 @@ pub(crate) fn bind_anchor(
 ) {
     tree.set_presentation(panel, OutOfFlow);
     tree.set_binding(panel, spec);
+    tree.declare_ids::<AnchorSpec>(panel);
     tree.set_binding(trigger, Control::Open(root));
+    tree.declare_ids::<Control>(trigger);
     tree.set_binding(
         root,
         Binding {
@@ -126,6 +147,7 @@ pub(crate) fn bind_anchor(
             snaps: vec![],
         },
     );
+    tree.declare_ids::<Binding>(root);
 }
 
 /// Set the preferred initial focus from the currently available panel controls.
@@ -163,6 +185,7 @@ pub(crate) fn close_anchor(tree: &mut AppTree, root: NodeId) -> Option<NodeId> {
 
 pub(crate) fn bind_route(tree: &mut AppTree, target: NodeId, owner: NodeId, handler: Handler) {
     tree.set_binding(target, Route { owner, handler });
+    tree.declare_ids::<Route>(target);
 }
 
 pub fn anchored(tree: &AppTree, panel: NodeId) -> bool {

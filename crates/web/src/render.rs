@@ -854,6 +854,13 @@ fn render_node(
                     css.set_property("text-wrap", "balance")?;
                 }
             }
+            // One with a breakpoint is left to the stylesheet.
+            if tree
+                .presentation::<mikui_style::element::BalancedText>(id)
+                .is_some_and(|balanced| balanced.below_px.is_none())
+            {
+                table_element_style(&el)?.set_property("text-wrap", "balance")?;
+            }
             if let Some(for_id) = &t.for_id {
                 el.set_attribute("for", for_id)?;
             }
