@@ -279,9 +279,6 @@ pub struct WgpuRenderCtx<'a> {
     /// paints — `None` means the bitmap default, same as every other
     /// slug_font_id-shaped field in this crate.
     pub slug_font_id: Option<mikui_text::FontId>,
-    /// The registered face of each weight, for a built-in renderer that
-    /// places a decoration under a label.
-    pub(crate) text_faces: crate::rich_text::TextFaces,
     /// Mirrors [`crate::walker::WalkOptions::caret_visible`] (#351) — see
     /// its doc comment.
     pub caret_visible: bool,
@@ -299,6 +296,10 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
+    /// The registered face of each weight, set by each walk for a built-in
+    /// renderer that places a decoration under a label. Not in
+    /// [`WgpuRenderCtx`], which code outside this crate can construct.
+    pub(crate) text_faces: std::cell::Cell<crate::rich_text::TextFaces>,
     pub(crate) animation_seconds: Option<f32>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) spinner_rotation: f32,
@@ -352,6 +353,7 @@ impl WgpuRendererRegistry {
         Self {
             #[cfg(target_arch = "wasm32")]
             spinner_rotation: 0.0,
+            text_faces: Default::default(),
             animation_seconds: None,
             #[cfg(native_shell)]
             spinner_slots: Default::default(),
@@ -3418,7 +3420,6 @@ mod tests {
             highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
-            text_faces: Default::default(),
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,
@@ -3501,7 +3502,6 @@ mod tests {
             highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
-            text_faces: Default::default(),
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,
@@ -3569,7 +3569,6 @@ mod tests {
             highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
-            text_faces: Default::default(),
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
             blend_space: BlendSpace::Linear,

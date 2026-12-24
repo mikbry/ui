@@ -3624,6 +3624,7 @@ fn walk_app_tree_inner_with_snapshot(
         }
         Some(cache)
     });
+    registry.text_faces.set(measure.text_faces());
     {
         let mut ctx = WgpuRenderCtx {
             tree,
@@ -3653,7 +3654,6 @@ fn walk_app_tree_inner_with_snapshot(
             highlighted_node,
             focused_node,
             slug_font_id: options.slug_font_id,
-            text_faces: measure.text_faces(),
             caret_visible: options.caret_visible,
             focus_ring_fade_delta: options.focus_ring_fade_delta,
             blend_space: options.blend_space,
@@ -7017,7 +7017,8 @@ impl SizedButton {
 }
 
 /// Apply an enabled control's shared colour presentations to its `[fill,
-/// stroke, label]`, reporting which of them were replaced.
+/// stroke, label]`, reporting which of them were replaced. A `hover:` colour
+/// of the control's own class stays, as in the Web renderer.
 pub(crate) fn shared_colors(
     ctx: &crate::bridge::WgpuRenderCtx<'_>,
     id: NodeId,
@@ -7037,29 +7038,38 @@ pub(crate) fn shared_colors(
         }
     };
     let mut replaced = [false; 3];
+    let own_hover = tree.get(id).and_then(|node| node.resolved.hover.as_ref());
+    let own_hover_label = own_hover.is_some_and(|hover| hover.foreground.is_some());
+    let own_hover_fill = own_hover.is_some_and(|hover| hover.background.is_some());
+    let hovered = crate::components::hover::within(tree, ctx.hovered_node, id);
     // A pressed toggle keeps its own ink at rest.
     let pressed = tree
         .presentation::<mikui_core::components::element_command::ButtonState>(id)
         .is_some_and(|state| state.pressed == Some(true));
-    if let Some(color) = tree.presentation::<Foreground>(id).filter(|_| !pressed) {
+    if let Some(color) = tree
+        .presentation::<Foreground>(id)
+        .filter(|_| !pressed && !(hovered && own_hover_label))
+    {
         *label = preformatted::color(color.0, theme);
         replaced[2] = true;
     }
-    let hover_fill = tree
-        .presentation::<HoverFill>(id)
-        .map(|paint| preformatted::color(paint.0, theme));
-    if crate::components::hover::within(tree, ctx.hovered_node, id) {
-        if let Some(color) = tree.presentation::<HoverForeground>(id) {
+    let hover_fill = tree.presentation::<HoverFill>(id);
+    if hovered {
+        if let Some(color) = tree
+            .presentation::<HoverForeground>(id)
+            .filter(|_| !own_hover_label)
+        {
             *label = preformatted::color(color.0, theme);
             replaced[2] = true;
         }
-        if let Some(color) = hover_fill {
-            *fill = composite(color, ctx.current_background);
+        if let Some(paint) = hover_fill.filter(|_| !own_hover_fill) {
+            *fill = composite(preformatted::color(paint.0, theme), ctx.current_background);
             replaced[0] = true;
         }
     }
-    // A transparent hover fill is a control that is never filled.
-    if hover_fill.is_some_and(|color| color.a == 0.0) {
+    // A control that is never filled, which a theme whose hover colour happens
+    // to be transparent does not ask for.
+    if hover_fill == Some(&HoverFill::NONE) && !(hovered && own_hover_fill) {
         (*fill, *stroke) = (Color::TRANSPARENT, Color::TRANSPARENT);
         (replaced[0], replaced[1]) = (true, true);
     }

@@ -182,3 +182,48 @@ fn a_cached_walk_paints_hover_as_a_fresh_one_does() {
         }
     }
 }
+
+/// The button of [`ghost`], with and without a class of its own.
+fn classed(class: &str, shared: bool) -> (Mikui, NodeId) {
+    let mut core = Mikui::new().child(
+        Button::new("Copy")
+            .variant(ButtonVariant::Ghost)
+            .class(class),
+    );
+    let id = button(core.tree(), "Copy");
+    if shared {
+        let tree = core.tree_mut();
+        tree.set_presentation(id, Foreground(Paint::MutedForeground));
+        tree.set_presentation(id, HoverForeground(Paint::Foreground));
+        tree.set_presentation(id, HoverFill(GHOST_HOVER_FILL));
+    }
+    (core, id)
+}
+
+#[test]
+fn a_hover_colour_of_the_controls_own_class_wins_over_the_shared_one() {
+    let class = "hover:bg-card hover:text-accent-foreground";
+    let ((shared, a), (plain, b)) = (classed(class, true), classed(class, false));
+    let (own, other) = (walk(plain.tree(), Some(b)), walk(shared.tree(), Some(a)));
+    assert_eq!(other.scene, own.scene);
+    let (without, id) = classed("", true);
+    assert_ne!(walk(without.tree(), Some(id)).scene, own.scene);
+}
+
+#[test]
+fn a_transparent_theme_colour_does_not_take_a_buttons_border() {
+    let mut core = Mikui::new().child(Button::new("Copy").variant(ButtonVariant::Outline));
+    let id = button(core.tree(), "Copy");
+    let (text_system, offsets) = (BitmapTextSystem::new(), HashMap::new());
+    let mut options = options(&text_system, &offsets, None);
+    options.theme.tokens.muted.a = 0.0;
+    let registry = WgpuRendererRegistry::with_defaults();
+    let plain = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+    core.tree_mut()
+        .set_presentation(id, HoverFill(Paint::Muted));
+    let shared = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+    assert_eq!(shared.scene, plain.scene);
+    core.tree_mut().set_presentation(id, HoverFill::NONE);
+    let never = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+    assert_ne!(never.scene, plain.scene);
+}

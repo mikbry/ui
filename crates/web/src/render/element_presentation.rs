@@ -104,31 +104,84 @@ pub(super) fn hover_underline(tree: &AppTree, id: NodeId, el: &Element) -> Resul
 pub(super) fn button_tone(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
     use mikui_style::element::{Foreground, HoverFill, HoverForeground, Underline};
     let css = super::table_element_style(el)?;
-    if let (Some(rest), Some(hover)) = (
+    // A colour the control's own class sets stays. The page may define any
+    // utility, so the class is read as written.
+    let class = tree.get(id).map_or("", |node| node.class.raw());
+    let own_label = sets_color(class, "text-");
+    if let (Some(rest), Some(hover), false) = (
         tree.presentation::<Foreground>(id),
         tree.presentation::<HoverForeground>(id),
+        own_label,
     ) {
         el.set_attribute("data-mikui-tone", "")?;
-        css.set_property("--mikui-tone", &paint(rest.0))?;
-        css.set_property("--mikui-tone-hover", &paint(hover.0))?;
+        css.set_property("--mikui-tone", &tone(rest.0))?;
+        if !sets_color(class, "hover:text-") {
+            el.set_attribute("data-mikui-tone-hover", "")?;
+            css.set_property("--mikui-tone-hover", &tone(hover.0))?;
+        }
     }
-    if let Some(fill) = tree.presentation::<HoverFill>(id) {
-        // A transparent hover fill is a control that is never filled.
-        use mikui_style::recipe::Color;
-        let none = mikui_style::element::Paint::Themed {
-            light: Color::Transparent,
-            dark: Color::Transparent,
-        };
+    if let Some(fill) = tree
+        .presentation::<HoverFill>(id)
+        .filter(|_| !sets_color(class, "hover:bg-"))
+    {
         el.set_attribute(
             "data-mikui-tone-fill",
-            if fill.0 == none { "none" } else { "" },
+            if *fill == HoverFill::NONE { "none" } else { "" },
         )?;
-        css.set_property("--mikui-tone-fill", &paint(fill.0))?;
+        css.set_property("--mikui-tone-fill", &tone(fill.0))?;
     }
     if let Some(line) = tree.presentation::<Underline>(id) {
         underline(el, *line)?;
     }
     Ok(())
+}
+
+/// Whether `class` has a colour utility with this prefix. `text-` also
+/// starts the utilities for size, alignment and wrapping.
+fn sets_color(class: &str, prefix: &str) -> bool {
+    class
+        .split_whitespace()
+        .filter_map(|token| token.strip_prefix(prefix))
+        .any(|value| {
+            !matches!(
+                value,
+                "xs" | "sm"
+                    | "base"
+                    | "lg"
+                    | "left"
+                    | "center"
+                    | "right"
+                    | "justify"
+                    | "start"
+                    | "end"
+                    | "wrap"
+                    | "nowrap"
+                    | "balance"
+                    | "pretty"
+                    | "ellipsis"
+                    | "clip"
+            ) && !value.ends_with("xl")
+                && !value.starts_with(|c: char| c.is_ascii_digit())
+                && !value
+                    .strip_prefix('[')
+                    .is_some_and(|size| size.starts_with(|c: char| c.is_ascii_digit() || c == '.'))
+        })
+}
+
+/// [`paint`], with the default theme's value where the page defines no token.
+fn tone(value: Paint) -> String {
+    use mikui_style::recipe::{Color, Token};
+    let token = match value {
+        Paint::Foreground => Token::Foreground,
+        Paint::MutedForeground => Token::MutedForeground,
+        Paint::Muted => Token::Muted,
+        Paint::Destructive => Token::Destructive,
+        _ => return paint(value),
+    };
+    paint(Paint::Themed {
+        light: Color::Token(token),
+        dark: Color::Token(token),
+    })
 }
 
 /// The thumb's ring; [`surface`] composes it with the element's stroke.

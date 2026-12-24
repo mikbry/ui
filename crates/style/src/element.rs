@@ -131,6 +131,14 @@ impl Shimmer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoverFill(pub Paint);
 
+impl HoverFill {
+    /// A control that is never filled, at rest or under the pointer.
+    pub const NONE: Self = Self(Paint::Themed {
+        light: crate::recipe::Color::Transparent,
+        dark: crate::recipe::Color::Transparent,
+    });
+}
+
 /// A ring around the element while the pointer is over it: CSS
 /// `box-shadow: 0 0 0 width color`. It does not change the layout bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -186,6 +186,13 @@ impl LowerToTree for CodeBlock {
                 },
             );
             mounted.update_button(tree, action, id);
+            // Another variant keeps the colours its caller chose.
+            let ghost = tree.get(id).is_some_and(|node| {
+                matches!(&node.kind, mikui_runtime::NodeKind::Button(button) if button.variant == ButtonVariant::Ghost)
+            });
+            if !ghost {
+                continue;
+            }
             if action == CodeAction::Expand || self.ghost_actions {
                 tree.set_presentation(id, Foreground(recipe.muted));
                 tree.set_presentation(id, HoverFill(GHOST_HOVER_FILL));

@@ -77,7 +77,9 @@ pub(crate) fn label(ctx: &mut WgpuRenderCtx<'_>, label: Text, underline: Option<
         let line_height = label.style.line_height_px.max(1.);
         let spec = LayoutSpec {
             font_id: ctx
+                .registry
                 .text_faces
+                .get()
                 .for_weight(label.style.weight)
                 .unwrap_or(FontId::BITMAP),
             font_size_px: label.style.font_size_px,

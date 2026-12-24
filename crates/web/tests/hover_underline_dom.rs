@@ -102,3 +102,50 @@ fn disclosure_triggers_underline_on_hover_unless_disabled() {
     wrapper.remove();
     style.remove();
 }
+
+/// A colour the button's own class sets is not overridden, and the shared one
+/// has a value on a page that defines no token.
+#[wasm_bindgen_test]
+fn shared_button_colours_yield_to_the_class_and_have_a_fallback() {
+    use mikui_core::components::code_block::CodeAction;
+    use mikui_core::components::{Button, CodeBlock};
+    use mikui_runtime::ButtonVariant;
+    let action = |class: &str| {
+        Button::new("Run")
+            .variant(ButtonVariant::Ghost)
+            .class(class)
+    };
+    let app = CoreMikui::new()
+        .child(CodeBlock::new("a").action(CodeAction::Replay, action("")))
+        .child(CodeBlock::new("b").action(CodeAction::Replay, action("text-red-500 hover:bg-card")))
+        .child(
+            CodeBlock::new("c").action(CodeAction::Replay, action("text-sm hover:text-red-500")),
+        );
+    let (tree, _) = app.into_parts();
+    let tree = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &tree.borrow(),
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &tree,
+    )
+    .expect("render_tree");
+    let buttons = wrapper.query_selector_all("button").unwrap();
+    let found: Vec<[bool; 3]> = (0..buttons.length())
+        .map(|i| {
+            let button: web_sys::Element = buttons.item(i).unwrap().dyn_into().unwrap();
+            if i == 0 {
+                let style = button.get_attribute("style").unwrap();
+                assert!(style.contains("var(--muted-foreground, oklch("), "{style}");
+            }
+            ["tone", "tone-hover", "tone-fill"]
+                .map(|name| button.has_attribute(&format!("data-mikui-{name}")))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [[true; 3], [false; 3], [true, false, true]],
+        "tone, tone on hover, fill on hover"
+    );
+}

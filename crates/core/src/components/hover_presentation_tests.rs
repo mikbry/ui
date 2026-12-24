@@ -74,3 +74,26 @@ fn slider_thumbs_carry_the_hover_ring() {
         .iter()
         .all(|(_, ring)| ring.0 == mikui_style::slider::THUMB_RING));
 }
+
+#[test]
+fn a_code_block_action_of_another_variant_keeps_its_own_colours() {
+    use super::code_block::CodeAction;
+    use mikui_runtime::ButtonVariant;
+    for (variant, expected) in [
+        (ButtonVariant::Ghost, 1),
+        (ButtonVariant::Outline, 0),
+        (ButtonVariant::Destructive, 0),
+        (ButtonVariant::Primary, 0),
+    ] {
+        let core = Mikui::new().child(
+            CodeBlock::new("a").action(CodeAction::Replay, Button::new("Run").variant(variant)),
+        );
+        assert_eq!(
+            all::<Foreground>(core.tree()).len(),
+            expected,
+            "{variant:?}"
+        );
+        assert_eq!(all::<HoverForeground>(core.tree()).len(), expected);
+        assert_eq!(all::<HoverFill>(core.tree()).len(), expected);
+    }
+}
