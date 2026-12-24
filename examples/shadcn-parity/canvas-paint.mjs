@@ -11,6 +11,9 @@ export function trackMessagePaint() {
     return texture;
   };
 
+  /** Resolves once everything submitted so far is drawn. */
+  window.messagePaintDone = () => target?.device.queue.onSubmittedWorkDone();
+
   window.readMessagePaint = async (x, y, width, height) => {
     const api = await import('./pkg-canvas/shadcn_parity.js');
     const canvas = document.querySelector('canvas');

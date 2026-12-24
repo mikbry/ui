@@ -1,0 +1,135 @@
+name: parity-lock-measure
+
+# #1320: independent runs of one commit, to fill viewer-lock.json
+# (`viewer-lock.mjs add`) or to see the gate pass repeatedly.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'compare: every example; check: the protected ones'
+        type: choice
+        options: [compare, check]
+        default: compare
+      runs:
+        description: Number of runs (1 to 20)
+        default: '4'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      runs: ${{ steps.list.outputs.runs }}
+    steps:
+      - id: list
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RUNS" =~ ^([1-9]|1[0-9]|20)$ ]]; then
+            echo "::error::runs must be a number from 1 to 20"
+            exit 1
+          fi
+          echo "runs=[$(seq -s, 1 "$RUNS")]" >> "$GITHUB_OUTPUT"
+
+  measure:
+    name: measure (${{ matrix.n }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        n: ${{ fromJSON(needs.plan.outputs.runs) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-shadcn-parity-measure-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-shadcn-parity-measure-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            examples/web-showcase/package-lock.json
+            examples/shadcn-parity/reference/package-lock.json
+            examples/shadcn-parity/viewer-reference/package-lock.json
+      - name: Install Mesa/Lavapipe Vulkan ICD (WebGPU adapter)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+          if [ -z "$icd" ]; then
+            echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      - name: Resolve and verify the headless Chrome binary
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH"
+            exit 1
+          fi
+          "$bin" --version
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
+        run: examples/shadcn-parity/build.sh
+      - name: Compare every viewer example with the reference
+        if: inputs.mode == 'compare'
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: node examples/shadcn-parity/compare-viewer.mjs
+      - name: Upload the run
+        if: always() && inputs.mode == 'compare'
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-comparison-${{ matrix.n }}
+          path: examples/shadcn-parity/dist/viewer-comparison/result.json
+          if-no-files-found: error
+      - name: Check the protected examples on both renderers
+        if: inputs.mode == 'check'
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: |
+          status=0
+          for renderer in dom webgpu; do
+            node examples/shadcn-parity/viewer-lock.mjs check --renderer "$renderer" --out "examples/shadcn-parity/dist/viewer-lock/$renderer" || status=1
+            report="examples/shadcn-parity/dist/viewer-lock/$renderer/lock.md"
+            if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          exit "$status"
+      - name: Upload the reports
+        if: always() && inputs.mode == 'check'
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-lock-${{ matrix.n }}
+          path: examples/shadcn-parity/dist/viewer-lock
+          if-no-files-found: warn
