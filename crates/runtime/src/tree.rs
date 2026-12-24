@@ -1481,6 +1481,12 @@ impl AppTree {
         self.nodes.iter().filter_map(|s| s.node.as_ref())
     }
 
+    /// Node slots, freed ones included. For the measurement of the trial.
+    #[doc(hidden)]
+    pub fn node_slots(&self) -> usize {
+        self.nodes.len()
+    }
+
     /// Number of live nodes (excludes the root from caller-visible counts
     /// nowhere — root is always counted; bindings looking for "nodes added
     /// by user code" should subtract 1).
