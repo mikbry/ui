@@ -132,7 +132,7 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 - The DOM pane uses the browser's native picker. Its popup belongs to the OS and is checked through typeahead only. WebGPU paints its own choice list. Neither is the Base Select popup.
 - `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing. The DOM pane draws that switch as a checkbox.
 - `Select` has no heading separated by a rule. Where the pinned menu lists the empty entry, it sits outside the first group. Groups, Scrollable and RTL use `Select::placeholder`, so their prompt cannot be chosen. The DOM picker lists it as a disabled option.
-- `Select` does not take the authored `w-full max-w-48` or `max-w-64` width. Its trigger shrinks to its content.
+- `Select` ignores the authored `w-full max-w-48` and `max-w-64`. The examples give it `w-48` and `w-64` instead, so it does not shrink in a narrower column.
 - The placeholder uses the normal text color instead of the muted color.
 - Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
 
