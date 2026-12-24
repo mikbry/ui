@@ -133,6 +133,7 @@ All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify
 - `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing. The DOM pane draws that switch as a checkbox.
 - `Select` has no heading separated by a rule. Where the pinned menu lists the empty entry, it sits outside the first group. Groups, Scrollable and RTL use `Select::placeholder`, so their prompt cannot be chosen. The DOM picker lists it as a disabled option.
 - `Select` ignores the authored `w-full max-w-48` and `max-w-64`. The examples give it `w-48` and `w-64` instead, so it does not shrink in a narrower column.
+- `Field` always has a label. Align Item puts its Select in a Field with an empty one, which gives it the full width and leaves a gap above it that the reference does not have.
 - The placeholder uses the normal text color instead of the muted color.
 - Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
 
