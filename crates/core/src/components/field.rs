@@ -286,7 +286,6 @@ impl Description {
         tree: &mut AppTree,
         parent: NodeId,
         registry: &LoweringRegistry,
-        balanced: bool,
     ) -> Result<(), ClassParseError> {
         if self.is_empty() {
             return Ok(());
@@ -305,9 +304,6 @@ impl Description {
             mark(tree, prefix.unwrap_or(link), FieldSlot::Description);
         } else {
             let id = tree.push_text(parent, text, TextVariant::Body, style.description)?;
-            if balanced {
-                tree.set_presentation(id, mikui_style::element::BalancedText::ALWAYS);
-            }
             mark(tree, id, FieldSlot::Description);
         }
         Ok(())
@@ -536,20 +532,18 @@ impl LowerToTree for Field {
             );
             Ok(content)
         };
-        // shadcn's `group-has-data-horizontal/field:text-balance`.
-        let balanced = orientation == FieldOrientation::Horizontal;
         let (content, caption, control_root) = if leading {
             let target = control.lower_to_tree(tree, field, registry)?;
             let content = content_view(tree)?;
             let caption = lower_label(tree, content)?;
-            self.description.lower(tree, content, registry, balanced)?;
+            self.description.lower(tree, content, registry)?;
             (content, caption, target)
         } else if orientation == FieldOrientation::Responsive
             || (orientation == FieldOrientation::Horizontal && !self.description.is_empty())
         {
             let content = content_view(tree)?;
             let caption = lower_label(tree, content)?;
-            self.description.lower(tree, content, registry, balanced)?;
+            self.description.lower(tree, content, registry)?;
             (
                 content,
                 caption,
@@ -557,7 +551,7 @@ impl LowerToTree for Field {
             )
         } else if orientation == FieldOrientation::Vertical && self.description_before_control {
             let caption = lower_label(tree, field)?;
-            self.description.lower(tree, field, registry, balanced)?;
+            self.description.lower(tree, field, registry)?;
             let content = content_view(tree)?;
             (
                 content,
@@ -568,7 +562,7 @@ impl LowerToTree for Field {
             let caption = lower_label(tree, field)?;
             let content = content_view(tree)?;
             let target = control.lower_to_tree(tree, content, registry)?;
-            self.description.lower(tree, content, registry, balanced)?;
+            self.description.lower(tree, content, registry)?;
             (content, caption, target)
         };
         if stretches
@@ -893,7 +887,7 @@ impl FieldGroup {
                     if disabled {
                         description.link = description.link.take().map(|link| link.disabled(true));
                     }
-                    description.lower(tree, group, registry, false)?;
+                    description.lower(tree, group, registry)?;
                 }
                 GroupItem::Separator => {
                     let node = Separator::new().lower_to_tree(tree, group, registry)?;
@@ -1071,7 +1065,7 @@ impl LowerToTree for FieldSet {
                 },
             );
         }
-        self.description.lower(tree, set, registry, false)?;
+        self.description.lower(tree, set, registry)?;
         self.group
             .lower(tree, set, registry, self.disabled, false)?;
         Ok(set)
@@ -2283,26 +2277,6 @@ mod tests {
             assert_eq!(
                 ViewInput::dispatch(tree, root, ViewEvent::Activate(control), 500.0),
                 !disabled,
-            );
-        }
-    }
-
-    #[test]
-    fn a_horizontal_field_description_balances_its_lines() {
-        use mikui_style::element::BalancedText;
-        for (horizontal, expected) in [(true, Some(&BalancedText::ALWAYS)), (false, None)] {
-            let field = Field::new("News", crate::components::Checkbox::new())
-                .description("Weekly updates");
-            let field = if horizontal {
-                field.orientation(FieldOrientation::Horizontal)
-            } else {
-                field
-            };
-            let app = Mikui::new().child(field);
-            let description = parts(app.tree(), FieldSlot::Description)[0];
-            assert_eq!(
-                app.tree().presentation::<BalancedText>(description),
-                expected
             );
         }
     }

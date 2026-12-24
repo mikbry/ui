@@ -177,6 +177,7 @@ fn accessibility_keeps_the_focus_that_shows_no_ring() {
     );
 }
 
+#[cfg(winit_shell)]
 #[test]
 fn a_shortcut_chord_does_not_turn_the_ring_on() {
     use crate::platform::{Key, NamedKey};

@@ -4412,11 +4412,9 @@ impl WgpuApp {
             || new_focus.is_some_and(|id| self.navigation_menu_index(id).is_some())
     }
 
-    /// Record which input the focus ring follows, a pointer press on the node
-    /// in `press` or else a key: see [`InteractionState::ring_focus`].
-    /// A pressed key turns the ring on, unless it is Escape, a modifier or
-    /// part of a shortcut.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// A pressed key turns the focus ring on, unless it is Escape, a modifier
+    /// or part of a shortcut.
+    #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
     fn note_focus_key(&mut self, key: &crate::platform::Key) {
         use crate::platform::{Key, NamedKey};
         let quiet = matches!(
@@ -4435,6 +4433,8 @@ impl WgpuApp {
         }
     }
 
+    /// Record which input the focus ring follows, a pointer press on the node
+    /// in `press` or else a key: see [`InteractionState::ring_focus`].
     #[cfg(not(target_arch = "wasm32"))]
     fn note_focus_input(&mut self, press: Option<Option<NodeId>>) {
         let Some(core) = self.core.clone() else {
