@@ -6,10 +6,11 @@ use serde_json::Value;
 use crate::bridge::WgpuRenderCtx;
 use crate::theme::recipe_color;
 use crate::types::{
-    CornerRadii, FontWeight, Point, Quad, Rect, Size, Stroke, TextAlign, TextStyle,
+    CornerRadii, FontWeight, Point, Quad, Rect, Size, Stroke, Text, TextAlign, TextStyle,
 };
 use crate::walker::{icon, HitTestEntry};
 use mikui_style::badge::{badge, BadgePalette};
+use mikui_style::element::Underline;
 
 use super::{composite_over, emit_focus_ring, BlendSpace};
 
@@ -83,30 +84,24 @@ pub(crate) fn paint(
         ),
         Size::new((rect.size.width - leading - trailing).max(0.0), line_height),
     );
-    super::label(
-        ctx.scene,
-        label_rect,
-        label,
-        TextStyle {
-            font_size_px: recipe.font_size as f32,
-            line_height_px: line_height,
-            color: text,
-            align: TextAlign::Center,
-            weight: FontWeight::Medium,
-            ..ctx.theme.body_style()
+    super::underline::label(
+        ctx,
+        Text {
+            rect: label_rect,
+            content: label.to_owned(),
+            style: TextStyle {
+                font_size_px: recipe.font_size as f32,
+                line_height_px: line_height,
+                color: text,
+                align: TextAlign::Center,
+                weight: FontWeight::Medium,
+                ..ctx.theme.body_style()
+            },
         },
+        paint
+            .underline
+            .then(|| Underline::offset(recipe.underline_offset as f32)),
     );
-    if paint.underline {
-        ctx.scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(label_rect.origin.x, label_rect.height_end() - 1.0),
-                Size::new(label_rect.size.width, 1.0),
-            ),
-            fill: text,
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
-    }
     for (position, icon) in [
         (ButtonIconPosition::Start, details.leading_icon),
         (ButtonIconPosition::End, details.trailing_icon),

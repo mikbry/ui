@@ -1,5 +1,7 @@
 //! Shared sizing for disclosure triggers and panels, in logical pixels.
 
+use crate::element::{HoverUnderline, Underline};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AccordionRecipe {
     pub root: &'static str,
@@ -10,6 +12,8 @@ pub struct AccordionRecipe {
     pub font_size: f32,
     pub line_height: f32,
     pub icon: f32,
+    /// The reference's `hover:underline` on the trigger.
+    pub hover_underline: HoverUnderline,
 }
 
 pub const fn accordion(bordered: bool) -> AccordionRecipe {
@@ -30,5 +34,6 @@ pub const fn accordion(bordered: bool) -> AccordionRecipe {
         font_size: 14.0,
         line_height: 20.0,
         icon: 16.0,
+        hover_underline: HoverUnderline(Underline::AUTO),
     }
 }

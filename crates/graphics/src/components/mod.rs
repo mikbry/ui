@@ -85,6 +85,7 @@ pub(crate) mod kbd;
 pub(crate) mod toggle_group;
 pub(crate) use dialog::backdrop as dialog_backdrop;
 mod dropdown_panel;
+pub(crate) mod hover;
 mod image;
 mod info_list;
 mod input_otp;
@@ -126,6 +127,7 @@ mod textarea;
 mod toast;
 mod toggle;
 mod tooltip;
+pub(crate) mod underline;
 
 pub(crate) use alert::paint_alert_container;
 pub use alert::{alert, AlertVariant};

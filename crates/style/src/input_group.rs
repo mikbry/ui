@@ -1,6 +1,13 @@
 //! Presentation of an editor and its accompanying content.
 
-use crate::element::CornerRadius;
+use crate::element::{CornerRadius, Paint};
+use crate::recipe::{Color, Token};
+
+/// A primary action under the pointer: `hover:bg-primary/80`.
+pub const PRIMARY_ACTION_HOVER_FILL: Paint = Paint::Themed {
+    light: Color::Tint(Token::Primary, 0.8),
+    dark: Color::Tint(Token::Primary, 0.8),
+};
 
 pub struct InputGroupRecipe {
     pub group: &'static str,

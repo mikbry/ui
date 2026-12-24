@@ -41,21 +41,17 @@ pub(super) fn container(
                 AttachmentState::Idle => tokens.muted_foreground,
                 _ => tokens.border,
             };
-            let hovered = node.children.iter().any(|id| {
-                ctx.hovered_node == Some(*id)
-                    && ctx.tree.get(*id).is_some_and(|child| {
-                        child.class.conversation() == Some(Slot::AttachmentTrigger)
-                    })
-            });
-            let fill = if hovered {
-                super::composite_over(
-                    tokens.muted.with_alpha(0.5),
-                    tokens.card_fill,
-                    ctx.blend_space,
-                )
-            } else {
-                tokens.card_fill
-            };
+            let fill = ctx
+                .tree
+                .presentation::<mikui_style::element::HoverFill>(node.id)
+                .filter(|_| crate::components::hover::within(ctx.tree, ctx.hovered_node, node.id))
+                .map_or(tokens.card_fill, |hover| {
+                    // The hover fill replaces the card's own.
+                    crate::theme::srgb_over(
+                        super::preformatted::color(hover.0, ctx.theme),
+                        ctx.current_background,
+                    )
+                });
             quad(ctx, rect, fill, attachment_radius(Some(node)), Some(border));
         }
         Some(Slot::Marker(variant)) => {
@@ -273,7 +269,16 @@ pub(super) fn bubble_colors(
         BubbleVariant::Default => (t.primary, t.primary_foreground, None),
         BubbleVariant::Secondary => (t.secondary, t.secondary_foreground, None),
         BubbleVariant::Muted => (t.muted, t.body_foreground, None),
-        BubbleVariant::Tinted => (t.surface.lerp(t.primary, 0.15), t.body_foreground, None),
+        BubbleVariant::Tinted => (
+            super::preformatted::color(
+                mikui_style::message_content::bubble(mikui_style::message_content::Tone::Tinted)
+                    .surface
+                    .fill,
+                ctx.theme,
+            ),
+            t.body_foreground,
+            None,
+        ),
         BubbleVariant::Outline => (t.surface, t.body_foreground, Some(t.border)),
         BubbleVariant::Ghost => return None,
         BubbleVariant::Destructive => (t.destructive.with_alpha(0.15), t.destructive, None),

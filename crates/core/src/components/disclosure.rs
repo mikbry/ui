@@ -254,12 +254,15 @@ pub(crate) fn push_disclosure_trigger(
     if !layout_tokens.is_empty() {
         content_tokens.push(layout_tokens.as_str());
     }
+    let mut hover_underline = None;
     if let Some(appearance) = trigger.accordion {
+        let recipe = mikui_style::accordion::accordion(appearance.inset);
+        hover_underline = Some(recipe.hover_underline);
         props["accordion"] = json!(true);
         props["accordion_divider"] = json!(appearance.divider);
         props["accordion_inset"] = json!(appearance.inset);
         trigger_tokens.push("accordion-trigger");
-        content_tokens.push(mikui_style::accordion::accordion(appearance.inset).panel);
+        content_tokens.push(recipe.panel);
         if appearance.divider {
             trigger_tokens.push("accordion-divider");
             content_tokens.push("accordion-divider");
@@ -275,6 +278,9 @@ pub(crate) fn push_disclosure_trigger(
         trigger_tokens.join(" "),
     )?;
     tree.own_actions(trigger_id, trigger.on_toggle_action);
+    if let Some(underline) = hover_underline {
+        tree.set_presentation(trigger_id, underline);
+    }
 
     let content_style = StyleClass::from_str(content_tokens.join(" "));
     let _ = content_style.parse()?;

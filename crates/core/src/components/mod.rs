@@ -639,6 +639,8 @@ impl Default for Mikui {
 }
 
 #[cfg(test)]
+mod hover_presentation_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use mikui_runtime::ButtonVariant;

@@ -1,5 +1,11 @@
 //! The optional open-state highlight belongs to the collapsible recipe.
 
+use crate::element::{Foreground, HoverFill, HoverForeground, HoverUnderline, Paint, Underline};
+
+/// The preview's "Show more" trigger is the reference's link button:
+/// `underline-offset-4 hover:underline`.
+pub const PREVIEW_HOVER_UNDERLINE: HoverUnderline = HoverUnderline(Underline::offset(4.));
+
 pub fn collapsible(highlight: bool, open: bool, class: &str) -> String {
     let appearance = if highlight {
         "collapsible-highlight"
@@ -29,3 +35,11 @@ pub fn set_highlight(class: &str, open: bool) -> String {
     }
     tokens.join(" ")
 }
+
+/// A trigger that only brightens its text under the pointer:
+/// `text-muted-foreground hover:text-foreground`, with no fill.
+pub const QUIET_TRIGGER: (Foreground, HoverForeground, HoverFill) = (
+    Foreground(Paint::MutedForeground),
+    HoverForeground(Paint::Foreground),
+    HoverFill::NONE,
+);

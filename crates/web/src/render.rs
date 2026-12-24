@@ -602,6 +602,7 @@ fn render_node(
                 table_element_style(&el)?
                     .set_property("--mikui-hover-fill", &element_presentation::paint(hover.0))?;
             }
+            element_presentation::hover_ring(tree, id, &el)?;
             if let Some(surface) = tree.presentation::<mikui_style::element::Surface>(id) {
                 element_presentation::surface(&el, surface)?;
             }
@@ -611,6 +612,7 @@ fn render_node(
                     .set_property("--mikui-hover-color", &element_presentation::paint(hover.0))?;
             }
             element_presentation::foreground(tree, id, &el)?;
+            element_presentation::hover_underline(tree, id, &el)?;
             if let Some(radius) = tree.presentation::<mikui_style::element::CornerRadius>(id) {
                 table_element_style(&el)?
                     .set_property("border-radius", &format!("{}px", radius.0))?;
@@ -826,10 +828,9 @@ fn render_node(
                 el.set_attribute("class", class)?;
             }
             if let Some(line) = tree.presentation::<mikui_style::element::Underline>(id) {
-                let css = table_element_style(&el)?;
-                css.set_property("text-decoration-line", "underline")?;
-                css.set_property("text-underline-offset", &format!("{}px", line.0))?;
+                element_presentation::underline(&el, *line)?;
             }
+            element_presentation::hover_underline(tree, id, &el)?;
             if tree
                 .presentation::<mikui_style::element::Shimmer>(id)
                 .is_some()
@@ -1070,6 +1071,7 @@ fn render_node(
         }
         NodeKind::Button(b) => {
             let button = render_button(tree, node, b, document, owner)?;
+            element_presentation::button_tone(tree, id, &button)?;
             if let Some(avatar) = node
                 .children
                 .first()
@@ -1255,7 +1257,10 @@ fn render_node(
         // cased for the same `id`/`owner` reason `"alert_dialog_trigger"`
         // above is.
         NodeKind::Custom { type_name, props } if type_name == "disclosure_trigger" => {
-            render_disclosure_trigger(node, id, props, document, owner)?
+            let button = render_disclosure_trigger(node, id, props, document, owner)?;
+            element_presentation::hover_underline(tree, id, &button)?;
+            element_presentation::button_tone(tree, id, &button)?;
+            button
         }
         NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
             render_radio_group(node, id, props, document, owner)?
@@ -1274,7 +1279,9 @@ fn render_node(
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::combobox::TYPE_NAME =>
         {
-            combobox::render(document, id, props, node.class.raw(), owner)?
+            let root = combobox::render(document, id, props, node.class.raw(), owner)?;
+            element_presentation::action_hover(tree, id, &root)?;
+            root
         }
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::popover::TYPE_NAME =>

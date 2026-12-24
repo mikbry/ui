@@ -359,6 +359,23 @@ impl LowerToTree for Button {
     }
 }
 
+/// Give an inline link inside a description its underline and hover colour.
+pub(crate) fn description_link(tree: &mut mikui_runtime::AppTree, id: mikui_runtime::NodeId) {
+    let (line, rest, hover) = mikui_style::button::DESCRIPTION_LINK;
+    let Some(node) = tree.get(id) else { return };
+    let children = node.children.clone();
+    if matches!(&node.kind, mikui_runtime::NodeKind::Button(b)
+        if b.variant == mikui_runtime::ButtonVariant::Link)
+    {
+        tree.set_presentation(id, line);
+        tree.set_presentation(id, rest);
+        tree.set_presentation(id, hover);
+    }
+    for child in children {
+        description_link(tree, child);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

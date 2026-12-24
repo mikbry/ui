@@ -57,6 +57,9 @@ impl Rail {
             tree.set_presentation(bar, (recipe.bar)(active));
         }
         tree.set_presentation(thumb, recipe.surface);
+        if let Some(ring) = recipe.hover_ring {
+            tree.set_presentation(thumb, mikui_style::element::HoverRing(ring));
+        }
 
         Ok(Self {
             track,

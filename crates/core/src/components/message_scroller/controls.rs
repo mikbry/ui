@@ -104,6 +104,9 @@ fn set_selection(tree: &mut AppTree, input: &mut ViewInput, position: Position) 
             input.focus = Some(id);
         }
         tree.set_presentation(id, recipe::tab(selected));
+        let (rest, hover) = recipe::tab_text(selected);
+        tree.set_presentation(id, rest);
+        tree.set_presentation(id, hover);
         tree.set_presentation(
             id,
             ElementAttributes(vec![

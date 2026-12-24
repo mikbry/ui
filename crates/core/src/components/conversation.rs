@@ -261,7 +261,15 @@ impl Bubble {
         };
         if let Some(button) = self.button.take() {
             let class = format!("{} {classes} bubble-content-button", button.class_name());
-            control(tree, root, registry, slot, button.class(class))?;
+            let id = control(tree, root, registry, slot, button.class(class))?;
+            if self.variant == BubbleVariant::Tinted {
+                tree.set_presentation(
+                    id,
+                    mikui_style::element::HoverFill(
+                        mikui_style::message_content::TINTED_HOVER_FILL,
+                    ),
+                );
+            }
         } else if let Some(child) = self.child.take() {
             let body = view(tree, root, slot, &format!("flex flex-col {classes}"));
             registry.lower_boxed(child, tree, body)?;
@@ -503,6 +511,13 @@ impl Attachment {
             }
         }
         if let Some(trigger) = self.trigger.take() {
+            // The whole card answers the pointer, its actions included.
+            if !trigger.is_disabled() {
+                tree.set_presentation(
+                    root,
+                    mikui_style::element::HoverFill(mikui_style::message_content::CARD_HOVER_FILL),
+                );
+            }
             control(tree, root, registry, Slot::AttachmentTrigger, trigger)?;
         }
         if !self.actions.is_empty() {

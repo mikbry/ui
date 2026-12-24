@@ -230,8 +230,9 @@ fn translation_diagnostic_geometry_input_and_invalidation() {
         let (dark, stats) = checked_frame(&tree, &registry, &options, &mut cache, "theme");
         assert_eq!((stats.walked, stats.reused), (nodes, 0));
         assert_ne!(previous.scene, dark.scene);
-        // Hover/armed state lives outside tracked props. Exercise the host's
-        // documented epoch contract; the walker cannot infer this change.
+        // Armed state lives outside tracked props and needs the epoch. The
+        // probe changes hover in the same epoch flush to compare a full walk;
+        // hover alone would evict only its own branch.
         options.hovered_node = Some(button);
         tree.mark_dirty();
         let (hovered, stats) =

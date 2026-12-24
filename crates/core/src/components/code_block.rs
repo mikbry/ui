@@ -11,7 +11,10 @@ use mikui_runtime::{
 };
 use mikui_style::{
     code_block::{code_block, CodeBlockRecipe},
-    element::{PreformattedText, TextRow, TextRun},
+    element::{
+        Foreground, HoverFill, HoverForeground, PreformattedText, TextRow, TextRun,
+        GHOST_HOVER_FILL,
+    },
 };
 
 #[derive(Default)]
@@ -23,6 +26,7 @@ pub struct CodeBlock {
     max_height: Option<usize>,
     expanded_height: Option<usize>,
     class: String,
+    ghost_actions: bool,
 }
 
 impl CodeBlock {
@@ -84,6 +88,12 @@ impl CodeBlock {
     }
     pub fn action(mut self, action: CodeAction, button: Button) -> Self {
         self.controls.push((action, button.on_press(|| {})));
+        self
+    }
+    /// Give the header's actions the look of ordinary ghost buttons instead
+    /// of the code block's own foreground tint.
+    pub fn ghost_actions(mut self) -> Self {
+        self.ghost_actions = true;
         self
     }
     pub fn show_more(mut self, collapsed: usize, expanded: Option<usize>) -> Self {
@@ -176,6 +186,21 @@ impl LowerToTree for CodeBlock {
                 },
             );
             mounted.update_button(tree, action, id);
+            // Another variant keeps the colours its caller chose.
+            let ghost = tree.get(id).is_some_and(|node| {
+                matches!(&node.kind, mikui_runtime::NodeKind::Button(button) if button.variant == ButtonVariant::Ghost)
+            });
+            if !ghost {
+                continue;
+            }
+            if action == CodeAction::Expand || self.ghost_actions {
+                tree.set_presentation(id, Foreground(recipe.muted));
+                tree.set_presentation(id, HoverFill(GHOST_HOVER_FILL));
+            } else {
+                tree.set_presentation(id, Foreground(recipe.action));
+                tree.set_presentation(id, HoverFill(recipe.action_hover_fill));
+            }
+            tree.set_presentation(id, HoverForeground(recipe.action_hover));
         }
         mounted.project(tree);
         tree.set_binding(root, mounted);

@@ -8,6 +8,7 @@ use mikui_graphics::types::{
     rect_contains_rounded, Color, CornerRadii, FontWeight, Quad, Stroke, Text, TextAlign,
 };
 use mikui_graphics::walker::RoundedClipChain;
+use mikui_graphics::BlendSpace;
 use mikui_graphics::{HitTestEntry, NodeLayout, Point, Rect, Scene, Size, WgpuTheme};
 use mikui_runtime::{AppTree, Direction, NodeId, NodeKind};
 
@@ -49,6 +50,8 @@ pub(super) struct Comboboxes {
 }
 
 pub(super) struct Paint<'a> {
+    pub cursor: Option<Point>,
+    pub blend: BlendSpace,
     pub scene: &'a mut Scene,
     pub theme: &'a WgpuTheme,
     pub system: &'a dyn mikui_text::TextSystem,
@@ -57,6 +60,25 @@ pub(super) struct Paint<'a> {
 }
 
 impl Paint<'_> {
+    fn fill(&self, fill: mikui_style::element::Paint, backdrop: Color) -> Color {
+        mikui_graphics::css_fill(
+            mikui_graphics::paint_color(fill, self.theme),
+            backdrop,
+            self.blend,
+        )
+    }
+
+    /// The pointer is over `bounds`, a part of the control `hit` drew.
+    fn hovers(&self, hit: &HitTestEntry, bounds: Rect) -> bool {
+        self.cursor.is_some_and(|point| {
+            let rect = bounds.intersect(editor_clip(hit));
+            point.x >= rect.origin.x
+                && point.x < rect.width_end()
+                && point.y >= rect.origin.y
+                && point.y < rect.height_end()
+        })
+    }
+
     fn text_width(&self, content: &str, size: f32) -> f32 {
         let spec = mikui_text::LayoutSpec {
             font_id: self.font,
@@ -354,7 +376,7 @@ impl Comboboxes {
         self.popup = None;
         let mut popup = None;
         for &hit in hits {
-            let Some((_, state)) = owner(tree, hit.node) else {
+            let Some((combobox, state)) = owner(tree, hit.node) else {
                 continue;
             };
             let clip = editor_clip(hit);
@@ -368,7 +390,11 @@ impl Comboboxes {
                 for &(rect, radii) in rounded {
                     paint.scene.push_clip_rounded(rect, radii);
                 }
-                self.paint_controls(paint, hit, &state, rtl, focus == Some(hit.node));
+                let tone = tree
+                    .presentation::<mikui_style::element::ActionHover>(combobox)
+                    .filter(|_| !state.disabled)
+                    .copied();
+                self.paint_controls(paint, hit, &state, tone, rtl, focus == Some(hit.node));
                 for _ in 0..=rounded.len() {
                     paint.scene.pop_clip();
                 }
@@ -394,13 +420,21 @@ impl Comboboxes {
         let rects = |rect: Rect| serde_json::json!({"x": rect.origin.x,"y":rect.origin.y,"width":rect.size.width,"height":rect.size.height});
         let data: Vec<_> = layouts.iter().filter_map(|layout| {
             let (_, state) = owner(tree, layout.node)?;
+            let actions: Vec<_> = self.controls.iter().filter(|control| control.editor == layout.node).filter_map(|control| {
+                let label = match control.target {
+                    Target::Toggle if state.appearance.popup => state.label.clone(),
+                    Target::Toggle | Target::Remove(_) => String::new(),
+                    _ => return None,
+                };
+                Some(serde_json::json!({"label":label,"bounds":rects(control.rect)}))
+            }).collect();
             let rows: Vec<_> = self.controls.iter().filter_map(|control| {
                 if control.editor != layout.node { return None; }
                 let Target::Option(index) = control.target else { return None; };
                 Some(serde_json::json!({"title":state.model.items()[index].label(),"bounds":rects(control.rect),
                     "group":state.group(index),"description":state.description(index)}))
             }).collect();
-            Some(serde_json::json!({"bounds":rects(layout.rect),"rows":rows,"open":state.model.is_open(),
+            Some(serde_json::json!({"bounds":rects(layout.rect),"rows":rows,"actions":actions,"open":state.model.is_open(),
                 "input":state.display(),"query":state.model.query(),"values":state.values,
                 "active":state.model.selected_index(),"value":state.model.value(),"disabled":state.disabled,
                 "rtl":tree.direction(layout.node)==Direction::Rtl,
@@ -476,6 +510,7 @@ impl Comboboxes {
         paint: &mut Paint<'_>,
         hit: &HitTestEntry,
         state: &Snapshot,
+        tone: Option<mikui_style::element::ActionHover>,
         rtl: bool,
         focused: bool,
     ) {
@@ -534,7 +569,23 @@ impl Comboboxes {
                 );
                 let x = if rtl { left + 4.0 } else { left + width - 14.0 };
                 let remove = rect(x, text_top, 14.0, 22.0);
-                label(paint.scene, theme, remove, "×", muted, 13.0, rtl);
+                let over = tone.filter(|_| paint.hovers(hit, remove));
+                let color = tone.map_or(muted, |tone| {
+                    let color = |paint| mikui_graphics::paint_color(paint, theme);
+                    match over {
+                        Some(_) => color(tone.hover_foreground),
+                        None => mikui_graphics::css_fill(
+                            color(tone.foreground).multiply_alpha(tone.rest_opacity),
+                            theme.tokens.muted,
+                            paint.blend,
+                        ),
+                    }
+                });
+                if let Some(tone) = over {
+                    let fill = paint.fill(tone.hover_fill, theme.tokens.muted);
+                    box_fill(paint.scene, remove, fill, 4.0, None);
+                }
+                label(paint.scene, theme, remove, "×", color, 13.0, rtl);
                 self.register_chrome(hit, remove, Target::Remove(index));
                 used += width + 4.0;
             }
@@ -569,6 +620,11 @@ impl Comboboxes {
         };
         if !state.disabled {
             self.register_chrome(hit, button, Target::Toggle);
+        }
+        let over = tone.filter(|_| paint.hovers(hit, button));
+        let hover_fill = over.map(|tone| paint.fill(tone.hover_fill, panel));
+        if let Some(fill) = hover_fill.filter(|_| state.appearance.popup) {
+            box_fill(paint.scene, inner, fill, 5.0, None);
         }
         if state.appearance.popup || state.appearance.leading_icon.is_some() {
             let value = if state.appearance.popup {
@@ -630,8 +686,14 @@ impl Comboboxes {
                 3.0,
                 None,
             );
+            if let Some(fill) = hover_fill {
+                box_fill(paint.scene, button, fill, 5.0, None);
+            }
         }
-        let glyph_color = if state.disabled {
+        let glyph_color = if let Some(tone) = tone {
+            let paint = over.map_or(tone.foreground, |tone| tone.hover_foreground);
+            mikui_graphics::paint_color(paint, theme)
+        } else if state.disabled {
             muted.multiply_alpha(0.45)
         } else {
             muted
@@ -900,6 +962,8 @@ mod tests {
             system: &mikui_text::BitmapTextSystem::new(),
             font: mikui_text::FontId::BITMAP,
             caret: None,
+            cursor: None,
+            blend: mikui_graphics::BlendSpace::Linear,
         };
         boxes.paint(core.tree(), &[&hit], None, &mut paint, viewport, |_, _| {
             true
@@ -958,6 +1022,8 @@ mod tests {
             system: &mikui_text::BitmapTextSystem::new(),
             font: mikui_text::FontId::BITMAP,
             caret: None,
+            cursor: None,
+            blend: mikui_graphics::BlendSpace::Linear,
         };
         boxes.paint(
             core.tree(),
