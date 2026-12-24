@@ -124,6 +124,7 @@ use mikui_text::{
     FontId, FontRegistryRevision, HintingMode, LayoutSpec, TextSystem, VariationSettings,
 };
 
+use crate::balance;
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
     card, composite_over, disabled_dim, disabled_stroke_color, emit_focus_ring,
@@ -616,6 +617,8 @@ pub(crate) struct WalkPaint<'a> {
     /// The focus, where `WalkOptions::focused_node` holds only the node that
     /// gets a ring. `None` when the two are one.
     pub logical_focus: Option<Option<NodeId>>,
+    /// Whether what shows the frame mixes a scrim through the target's alpha.
+    pub scrim_in_alpha: bool,
     /// Where popovers and tooltips stay, when a modal has another viewport
     /// than `modal_viewport` gives them.
     pub anchor_viewport: Option<Rect>,
@@ -1001,7 +1004,6 @@ impl WgpuLeafMeasure<'_> {
         // both; it is a no-op where every line is already exactly one run
         // (bitmap-only text, or any line with no fallback split).
         let mut natural_width = 0.0_f32;
-        let mut line_baselines: Vec<f32> = Vec::new();
         for run in &runs {
             let run_extent = run
                 .glyphs
@@ -1009,20 +1011,105 @@ impl WgpuLeafMeasure<'_> {
                 .map(|g| g.x_px + g.x_advance_px)
                 .fold(0.0_f32, f32::max);
             natural_width = natural_width.max(run.origin_x_px + run_extent);
-            if !line_baselines
-                .iter()
-                .any(|b: &f32| (*b - run.line_y_baseline_px).abs() < f32::EPSILON)
-            {
-                line_baselines.push(run.line_y_baseline_px);
-            }
         }
         let width = max_width_px.map(|w| w.max(0.0)).unwrap_or(natural_width);
-        let height = line_height_px * (line_baselines.len().max(1) as f32);
+        let height = line_height_px * (balance::line_count(&runs).max(1) as f32);
         Measured::new(width, height)
     }
 }
 
+impl WgpuLeafMeasure<'_> {
+    /// The width to wrap a balanced text at, for measurement and paint alike.
+    fn balanced_width(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        width: f32,
+    ) -> Option<f32> {
+        let paragraph = tree.presentation::<Paragraph>(id);
+        let balanced = paragraph.is_some_and(|paragraph| paragraph.balance)
+            || tree
+                .presentation::<mikui_style::element::BalancedText>(id)
+                .is_some_and(|balanced| balanced.applies(self.viewport_width));
+        if !balanced
+            || tree
+                .presentation::<mikui_style::element::PreformattedText>(id)
+                .is_some()
+        {
+            return None;
+        }
+        // A clamped text that does not fit is cut as it wraps greedily.
+        let max_lines = tree
+            .presentation::<mikui_style::element::LineClamp>(id)
+            .map_or(mikui_style::element::BalancedText::MAX_LINES, |lines| {
+                usize::from(lines.0.get()).min(mikui_style::element::BalancedText::MAX_LINES)
+            });
+        let weight = resolved_font_weight(style);
+        let font_size = text_font_size_px(text.variant, style);
+        let spec = LayoutSpec {
+            font_id: self
+                .text_faces()
+                .for_weight(weight)
+                .unwrap_or(FontId::BITMAP),
+            font_size_px: font_size,
+            line_height_px: resolved_line_height_px(font_size, style, paragraph),
+            ..LayoutSpec::default()
+        };
+        if let Some(rich) = tree.rich_text(id) {
+            let key = balance::Key::new(
+                self.text_system,
+                &spec,
+                width,
+                max_lines,
+                format!("{:?}{rich:?}", self.text_faces()),
+            );
+            let prepared = std::cell::OnceCell::new();
+            let prepared = || {
+                prepared
+                    .get_or_init(|| self.prepare_rich_text(rich, text.variant, style, paragraph))
+            };
+            return balance::wrap_width(
+                key,
+                width,
+                max_lines,
+                || prepared().min_content_width(),
+                |width| {
+                    (prepared().layout(Some(width), TextAlign::Start).height / spec.line_height_px)
+                        .round() as usize
+                },
+            );
+        }
+        let content = text.content.as_str();
+        balance::wrap_width(
+            balance::Key::new(
+                self.text_system,
+                &spec,
+                width,
+                max_lines,
+                content.to_owned(),
+            ),
+            width,
+            max_lines,
+            || balance::widest_word(content, &self.text_system.layout(content, &spec, None)),
+            |width| balance::line_count(&self.text_system.layout(content, &spec, Some(width))),
+        )
+    }
+}
+
 impl LeafMeasure for WgpuLeafMeasure<'_> {
+    fn balanced_wrap_width(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        width_px: f32,
+    ) -> Option<f32> {
+        self.balanced_width(tree, id, text, style, width_px)
+    }
+
     fn measure_text(
         &self,
         content: &str,
@@ -1959,6 +2046,22 @@ struct RegisteredLayoutMeasure<'a> {
 }
 
 impl LeafMeasure for RegisteredLayoutMeasure<'_> {
+    fn balanced_wrap_width(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        width_px: f32,
+    ) -> Option<f32> {
+        // A prepared label is one line.
+        if self.labels.is_some_and(|labels| labels.contains_key(&id)) {
+            return None;
+        }
+        self.leaf
+            .balanced_wrap_width(tree, id, text, style, width_px)
+    }
+
     fn measure_text(
         &self,
         content: &str,
@@ -2444,6 +2547,7 @@ pub fn walk_app_tree_windowed_with_focus(
     focus: Option<NodeId>,
     visible: Rect,
     modal: Option<Rect>,
+    scrim_in_alpha: bool,
     popovers: Option<&mikui_core::components::popover::Popovers>,
     dismissed_tooltip: Option<NodeId>,
     text_offsets: Option<&HashMap<NodeId, [f32; 2]>>,
@@ -2461,6 +2565,7 @@ pub fn walk_app_tree_windowed_with_focus(
             popovers,
             dismissed_tooltip,
             logical_focus: Some(focus),
+            scrim_in_alpha,
             ..WalkPaint::default()
         },
         None,
@@ -2534,6 +2639,7 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
             dismissed_tooltip: None,
             preedit,
             logical_focus: None,
+            scrim_in_alpha: false,
             anchor_viewport: None,
             #[cfg(native_shell)]
             menubars: None,
@@ -3219,6 +3325,9 @@ fn paint_alert_dialog_link(
     let Some(width) = layout.text_content_width_px(description.id) else {
         return;
     };
+    // The same lines and alignment as the painted description.
+    let align = text_leaf_align(layout, description);
+    let (offset, width) = wrap_box(layout, description.id, align, width);
     let font_size = text_font_size_px(text.variant, &description.resolved);
     let line_height = resolved_line_height_px(
         font_size,
@@ -3226,28 +3335,34 @@ fn paint_alert_dialog_link(
         ctx.tree.presentation::<Paragraph>(description.id),
     );
     let spec = LayoutSpec {
+        // A description's weight is the regular one.
         font_id: ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         font_size_px: font_size,
         line_height_px: line_height,
-        align: mikui_text::TextAlign::Center,
+        align: map_align(align),
         max_lines: Some(line_budget(rect.size.height, line_height)),
         ..LayoutSpec::default()
     };
+    let (pad_x, _) = mikui_layout::leaf_padding_px(&description.resolved);
     let start = before.chars().count() as u32;
     let range = start..start + label.chars().count() as u32;
     let mut link_rect: Option<Rect> = None;
     for run in ctx.text_system.layout(&text.content, &spec, Some(width)) {
-        let mut glyphs = run
+        // In right-to-left text the glyphs' order is not their clusters'.
+        let extent = run
             .glyphs
             .iter()
-            .filter(|glyph| range.contains(&glyph.cluster));
-        let Some(first) = glyphs.next() else { continue };
-        let last = glyphs.next_back().unwrap_or(first);
-        let x = rect.origin.x + run.origin_x_px + first.x_px;
+            .filter(|glyph| range.contains(&glyph.cluster))
+            .map(|glyph| (glyph.x_px, glyph.x_px + glyph.x_advance_px))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        let Some((left, right)) = extent else {
+            continue;
+        };
+        let x = rect.origin.x + pad_x + offset + run.origin_x_px + left;
         let baseline = rect.origin.y + run.line_y_baseline_px;
         let line = Rect::new(
             Point::new(x, baseline - run.line_ascent_px),
-            Size::new(last.x_px + last.x_advance_px - first.x_px, line_height),
+            Size::new(right - left, line_height),
         );
         ctx.scene.quad(Quad {
             rect: Rect::new(
@@ -3293,21 +3408,21 @@ fn paint_alert_dialog(
     rect: Rect,
     footer: Option<f32>,
     scrim: mikui_style::element::Scrim,
+    recipe: Option<mikui_style::modal::AlertDialogRecipe>,
+    scrim_in_alpha: bool,
 ) {
     let theme = ctx.theme;
-    let radius = theme.card().corner_radius;
-    let stroke = Stroke {
+    let radius = recipe.map_or(theme.card().corner_radius, |recipe| recipe.panel.radius);
+    // A panel with a recipe has its ring outside, so no border of its own.
+    let border = recipe.is_none().then_some(Stroke {
         color: theme.tokens.border,
         width: theme.tokens.spacing.stroke_width_hairline,
-    };
+    });
     let page = Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport);
-    fixed_layers::emit_scrim(
-        ctx.scene,
-        page,
-        scrim,
-        ctx.current_background,
-        ctx.blend_space,
-    );
+    let backdrop = ctx.current_background;
+    fixed_layers::emit_scrim(ctx.scene, page, scrim, backdrop, ctx.blend_space);
+    // What the ring is mixed over.
+    let dimmed = crate::theme::srgb_over(Color::rgba(0.0, 0.0, 0.0, scrim.alpha), backdrop);
     // A modal panel is a floating surface, as the fixed layers paint theirs.
     let (background, foreground) = theme.tokens.popover_colors.unwrap_or_else(|| {
         (
@@ -3315,22 +3430,59 @@ fn paint_alert_dialog(
             seed_ambient_foreground(theme),
         )
     });
+    if let Some(recipe) = recipe {
+        let ring = recipe.panel.ring;
+        let fill = ctx.current_foreground.with_alpha(ring.ring_alpha);
+        let fill = if scrim_in_alpha && ctx.blend_space == BlendSpace::Linear {
+            fill.with_alpha(alpha_over_lowered_alpha(fill, backdrop, scrim.alpha))
+        } else {
+            crate::theme::css_neutral_fill(fill, dimmed, ctx.blend_space)
+        };
+        ctx.scene.quad(Quad {
+            rect: rect.expand(ring.ring_width),
+            fill,
+            corner_radii: CornerRadii::all(radius + ring.ring_width),
+            stroke: None,
+        });
+    }
     ctx.scene.quad(Quad {
         rect,
         fill: background,
         corner_radii: CornerRadii::all(radius),
-        stroke: Some(stroke),
+        stroke: border,
     });
     if let Some(footer) = footer {
-        ctx.scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(rect.origin.x + stroke.width, footer),
-                Size::new(
-                    (rect.size.width - 2.0 * stroke.width).max(0.0),
-                    (rect.height_end() - footer - stroke.width).max(0.0),
+        let inset = border.map_or(0.0, |border| border.width);
+        let line = recipe.map_or(theme.tokens.spacing.stroke_width_hairline, |recipe| {
+            recipe.footer_border
+        });
+        let footer_rect = Rect::new(
+            Point::new(rect.origin.x + inset, footer),
+            Size::new(
+                (rect.size.width - 2.0 * inset).max(0.0),
+                (rect.height_end() - footer - inset).max(0.0),
+            ),
+        );
+        let muted = theme
+            .tokens
+            .muted
+            .multiply_alpha(recipe.map_or(0.5, |recipe| recipe.footer_fill_alpha));
+        let (fill, stroke) = match recipe {
+            // As CSS mixes them over the panel.
+            Some(_) => (
+                crate::theme::css_neutral_fill(muted, background, ctx.blend_space),
+                crate::theme::stroke_for_blend_space(
+                    theme.tokens.border,
+                    muted,
+                    background,
+                    ctx.blend_space,
                 ),
             ),
-            fill: theme.tokens.muted.multiply_alpha(0.5),
+            None => (muted, theme.tokens.border),
+        };
+        ctx.scene.quad(Quad {
+            rect: footer_rect,
+            fill,
             corner_radii: CornerRadii {
                 top_left: 0.0,
                 top_right: 0.0,
@@ -3340,20 +3492,55 @@ fn paint_alert_dialog(
             stroke: None,
         });
         ctx.scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(rect.origin.x + stroke.width, footer),
-                Size::new(
-                    (rect.size.width - 2.0 * stroke.width).max(0.0),
-                    stroke.width,
-                ),
-            ),
-            fill: stroke.color,
+            rect: Rect::new(footer_rect.origin, Size::new(footer_rect.size.width, line)),
+            fill: stroke,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
         });
     }
     ctx.current_background = background;
     ctx.current_foreground = foreground;
+}
+
+/// The linear-blend alpha of `fill` for a target that holds a dimmed page as
+/// premultiplied linear colour under a lowered alpha, and is shown as
+/// `encode(colour / alpha) * alpha`: the alpha that shows what CSS mixes,
+/// `fill` over `page` under a black scrim of `scrim`.
+fn alpha_over_lowered_alpha(fill: Color, page: Color, scrim: f32) -> f32 {
+    let decode = |v: f32| {
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let encode = |v: f32| {
+        if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let (top, under) = (luma(fill), luma(page) * (1.0 - scrim));
+    let target = top * fill.a + under * (1.0 - fill.a);
+    let shown = |a: f32| {
+        let alpha = a + (1.0 - a) * (1.0 - scrim);
+        let colour = a * decode(top) + (1.0 - a) * decode(luma(page)) * (1.0 - scrim);
+        encode((colour / alpha).min(1.0)) * alpha
+    };
+    // `shown` is monotonic in the alpha, towards `top`.
+    let rising = shown(1.0) > shown(0.0);
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..20 {
+        let middle = (low + high) * 0.5;
+        if (shown(middle) < target) == rising {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    (low + high) * 0.5
 }
 
 struct WalkLayout<'a> {
@@ -3438,6 +3625,7 @@ fn walk_app_tree_inner(
             dismissed_tooltip: None,
             preedit,
             logical_focus: None,
+            scrim_in_alpha: false,
             anchor_viewport: None,
             #[cfg(native_shell)]
             menubars: None,
@@ -3471,6 +3659,7 @@ fn walk_app_tree_inner_with_snapshot(
         dismissed_tooltip,
         preedit,
         logical_focus,
+        scrim_in_alpha,
         anchor_viewport,
         #[cfg(native_shell)]
         menubars,
@@ -3861,8 +4050,14 @@ fn walk_app_tree_inner_with_snapshot(
                     .presentation::<mikui_style::element::Scrim>(panel.id)
                     .copied()
                     .unwrap_or(mikui_style::element::Scrim::NONE);
-                paint_alert_dialog(&mut ctx, rect, footer, scrim);
+                let recipe = (!mikui_core::components::dialog::is_dialog(tree, trigger))
+                    .then_some(mikui_style::modal::ALERT_DIALOG);
+                paint_alert_dialog(&mut ctx, rect, footer, scrim, recipe, scrim_in_alpha);
                 ctx.scene.push_clip(rect);
+                if let Some(recipe) = recipe {
+                    ctx.scene
+                        .push_clip_rounded(rect, CornerRadii::all(recipe.panel.radius));
+                }
                 render_view(
                     tree,
                     panel,
@@ -3879,6 +4074,9 @@ fn walk_app_tree_inner_with_snapshot(
                     &mut stats,
                 )?;
                 ctx.scene.pop_clip();
+                if recipe.is_some() {
+                    ctx.scene.pop_clip();
+                }
                 for hit in ctx.hits.iter_mut() {
                     hit.clip_rect = Some(
                         hit.clip_rect
@@ -5130,7 +5328,7 @@ fn render_view(
             } else {
                 ctx.theme.tokens.muted
             },
-            corner_radii: CornerRadii::all(8.0),
+            corner_radii: CornerRadii::all(mikui_style::modal::ALERT_DIALOG.media_radius),
             stroke: None,
         });
     }
@@ -6423,6 +6621,101 @@ pub(crate) fn resolve_text_color(
     }
 }
 
+/// The lines a painted `Text` primitive shows, as `(text, left, right)` in
+/// scene coordinates, spaces at either end left out. `faces` are the regular,
+/// bold and medium fonts the frame was walked with. For browser checks.
+#[doc(hidden)]
+pub fn debug_text_lines(
+    text: &Text,
+    system: &dyn TextSystem,
+    [regular, bold, medium]: [Option<FontId>; 3],
+) -> Vec<(String, f32, f32)> {
+    let faces = TextFaces {
+        regular,
+        bold,
+        medium,
+    };
+    let line_height = text.style.line_height_px.max(1.0);
+    let spec = LayoutSpec {
+        font_id: faces
+            .for_weight(text.style.weight)
+            .unwrap_or(FontId::BITMAP),
+        font_size_px: text.style.font_size_px,
+        line_height_px: line_height,
+        align: map_align(text.style.align),
+        max_lines: Some(line_budget(text.rect.size.height, line_height)),
+        ..LayoutSpec::default()
+    };
+    let chars: Vec<char> = text.content.chars().collect();
+    // By baseline: the first and last character and the inked extent.
+    let mut lines: Vec<(f32, usize, usize, f32, f32)> = Vec::new();
+    for run in system.layout(&text.content, &spec, Some(text.rect.size.width)) {
+        for glyph in &run.glyphs {
+            let cluster = glyph.cluster as usize;
+            if chars.get(cluster).is_none_or(|ch| ch.is_whitespace()) {
+                continue;
+            }
+            let left = text.rect.origin.x + run.origin_x_px + glyph.x_px;
+            let right = left + glyph.x_advance_px;
+            let baseline = run.line_y_baseline_px;
+            match lines
+                .iter_mut()
+                .find(|line| (line.0 - baseline).abs() < 0.5)
+            {
+                Some(line) => {
+                    line.1 = line.1.min(cluster);
+                    line.2 = line.2.max(cluster);
+                    line.3 = line.3.min(left);
+                    line.4 = line.4.max(right);
+                }
+                None => lines.push((baseline, cluster, cluster, left, right)),
+            }
+        }
+    }
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines
+        .into_iter()
+        .map(|(_, first, last, left, right)| (chars[first..=last].iter().collect(), left, right))
+        .collect()
+}
+
+/// A text leaf's alignment: a modal header's when its layout set one, else the
+/// leaf's classes and direction.
+fn text_leaf_align(layout: &mikui_layout::LayoutResult, node: &mikui_runtime::Node) -> TextAlign {
+    use mikui_style::modal::HeaderAlign;
+    let center = match layout.text_align(node.id) {
+        Some(align) => align == HeaderAlign::Center,
+        None => node.resolved.text_center,
+    };
+    if center {
+        TextAlign::Center
+    } else if layout.is_rtl(node.id) {
+        TextAlign::End
+    } else {
+        TextAlign::Start
+    }
+}
+
+/// The box a leaf's lines are wrapped and aligned in, as an offset into its
+/// `width` and a width: a balanced text's narrower box, placed so that its
+/// lines are aligned in the full width.
+fn wrap_box(
+    layout: &mikui_layout::LayoutResult,
+    id: NodeId,
+    align: TextAlign,
+    width: f32,
+) -> (f32, f32) {
+    let Some(wrap) = layout.text_wrap_width_px(id).filter(|&wrap| wrap < width) else {
+        return (0.0, width);
+    };
+    let offset = match align {
+        TextAlign::Start => 0.0,
+        TextAlign::Center => (width - wrap) * 0.5,
+        TextAlign::End => width - wrap,
+    };
+    (offset, wrap)
+}
+
 fn render_text(
     node: &mikui_runtime::Node,
     text: &mikui_runtime::TextProps,
@@ -6473,13 +6766,7 @@ fn render_text(
         ctx.scene.push_clip(rect);
     }
 
-    let align = if style.text_center {
-        TextAlign::Center
-    } else if layout.geometry.is_rtl(node.id) {
-        TextAlign::End
-    } else {
-        TextAlign::Start
-    };
+    let align = text_leaf_align(layout.geometry, node);
 
     let text_style = TextStyle {
         font_size_px: font_size,
@@ -6547,8 +6834,12 @@ fn render_text(
     } else {
         pad_y
     };
+    let (offset, inner_width) = wrap_box(layout.geometry, node.id, align, inner_width);
     let content_rect = Rect::new(
-        Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y + border_top),
+        Point::new(
+            rect.origin.x + pad_x + offset,
+            rect.origin.y + pad_y + border_top,
+        ),
         Size::new(
             inner_width,
             (rect.size.height - pad_y * 2.0 - border_top - border_bottom).max(0.0),

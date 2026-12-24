@@ -4,7 +4,7 @@ use mikui_text::{FontId, LayoutGlyph, LayoutRun, LayoutSpec, TextRenderClass, Te
 
 use crate::types::{FontWeight, TextAlign};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextFaces {
     pub regular: Option<FontId>,
     pub bold: Option<FontId>,

@@ -3,8 +3,8 @@
 
 use super::*;
 use mikui_core::components::{
-    alert_dialog, AlertDialog, Checkbox, Command, InputOtp, Mikui, RadioGroup, Select, Slider,
-    Tabs, TextField, Textarea,
+    alert_dialog, AlertDialog, Checkbox, Command, Dialog, InputOtp, Mikui, Popover, RadioGroup,
+    Select, Slider, Tabs, TextField, Textarea,
 };
 
 fn ringed(app: &WgpuApp) -> Option<NodeId> {
@@ -196,4 +196,65 @@ fn a_shortcut_chord_does_not_turn_the_ring_on() {
     assert_eq!(ringed(&app), None);
     app.note_focus_key(&Key::Character("c".into()));
     assert_eq!(ringed(&app), Some(cancel(&app, trigger)));
+}
+
+// The ring follows the same rule for a popover inside an open modal.
+#[test]
+fn a_popover_in_an_open_dialog_is_ringed_by_keyboard_only() {
+    fn open_dialog() -> (WgpuApp, NodeId) {
+        let core = Mikui::new().child(
+            Dialog::new("Edit", "Edit profile")
+                .child(Popover::new("More", "Details").child(Checkbox::new())),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.rebuild_scene_from_tree();
+        let dialog = {
+            let core = app.core.as_ref().unwrap().borrow();
+            let id = core
+                .tree()
+                .nodes()
+                .find(|node| {
+                    node.class
+                        .raw()
+                        .split_whitespace()
+                        .any(|c| c == "dialog-trigger")
+                })
+                .expect("the dialog's trigger")
+                .id;
+            id
+        };
+        click(&mut app, dialog);
+        let popover = {
+            let core = app.core.as_ref().unwrap().borrow();
+            let id = core
+                .tree()
+                .nodes()
+                .find(
+                    |node| matches!(&node.kind, NodeKind::Button(button) if button.label == "More"),
+                )
+                .expect("the popover's trigger")
+                .id;
+            id
+        };
+        (app, popover)
+    }
+
+    let (mut app, popover) = open_dialog();
+    click(&mut app, popover);
+    assert!(app.focused_node.is_some(), "the click focuses something");
+    assert_eq!(ringed(&app), None, "opened by mouse");
+
+    let (mut app, popover) = open_dialog();
+    // Away from the trigger and back, so that the keyboard moved the focus.
+    assert!(app.apply_tab_press(false));
+    assert!(app.apply_tab_press(true));
+    app.rebuild_scene_from_tree();
+    assert_eq!(app.focused_node, Some(popover));
+    assert_eq!(ringed(&app), Some(popover));
+    for pressed in [true, false] {
+        app.handle_activation_key(PhysicalKey::Code(KeyCode::Enter), "Enter", pressed, false);
+    }
+    app.rebuild_scene_from_tree();
+    assert!(app.focused_node.is_some());
+    assert_eq!(ringed(&app), app.focused_node, "opened by keyboard");
 }

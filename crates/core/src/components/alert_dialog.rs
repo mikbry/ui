@@ -334,7 +334,10 @@ impl LowerToTree for AlertDialog {
             (title, description)
         };
         registry.lower_boxed(Box::new(title), tree, content_id)?;
-        registry.lower_boxed(Box::new(description), tree, content_id)?;
+        let description = registry.lower_boxed(Box::new(description), tree, content_id)?;
+        if use_panel {
+            tree.set_presentation(description, mikui_style::element::BalancedText::BELOW_MD);
+        }
         let cancel_button = Button::new(cancel_label)
             .variant(self.cancel_variant)
             .on_press(move || {
@@ -370,6 +373,9 @@ impl LowerToTree for AlertDialog {
             let media = View::new().class(class).child(icon);
             let id = registry.lower_boxed(Box::new(media), tree, content_id)?;
             tree.set_presentation(id, mikui_runtime::view_geometry::CenterInline);
+            if use_panel {
+                size_media_icon(tree, id);
+            }
         }
         if let Some(link) = description_link {
             let description_link = Button::new(link.label)
@@ -381,6 +387,23 @@ impl LowerToTree for AlertDialog {
         }
 
         Ok(wrapper_id)
+    }
+}
+
+/// An icon that keeps [`Icon`](super::Icon)'s own size takes the media box's,
+/// as shadcn's `[&_svg:not([class*='size-'])]:size-6` does.
+fn size_media_icon(tree: &mut AppTree, media: NodeId) {
+    let Some(&icon) = tree.get(media).and_then(|node| node.children.first()) else {
+        return;
+    };
+    let Some(node) = tree.get_mut(icon) else {
+        return;
+    };
+    let sized = node.class.raw().contains("size-");
+    if let NodeKind::Icon(props) = &mut node.kind {
+        if !sized && props.size == 16 {
+            props.size = mikui_style::modal::ALERT_DIALOG.icon_size as u32;
+        }
     }
 }
 
@@ -858,5 +881,37 @@ mod tests {
         };
         app.tree().actions().fire(b.on_press.unwrap());
         assert!(*fired.borrow());
+    }
+
+    #[test]
+    fn the_panel_sets_balanced_text_and_the_media_icon_size() {
+        use super::super::{Icon, IconLabel};
+        let icon = |size: Option<u32>| {
+            let icon = Icon::status(super::super::IconStatus::Ok, IconLabel::Decorative);
+            icon.size(size.unwrap_or(16))
+        };
+        for (given, expected) in [(None, 24), (Some(20), 20)] {
+            let (tree, _) = Mikui::new()
+                .child(AlertDialog::new("Delete").media(icon(given)))
+                .into_parts();
+            let sizes: Vec<_> = tree
+                .nodes()
+                .filter_map(|node| match &node.kind {
+                    NodeKind::Icon(props) => Some(props.size),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sizes, [expected]);
+            let balanced: Vec<_> = tree
+                .nodes()
+                .filter_map(|node| {
+                    tree.presentation::<mikui_style::element::BalancedText>(node.id)
+                        .map(|balanced| (node.class.raw().to_owned(), *balanced))
+                })
+                .collect();
+            assert_eq!(balanced.len(), 1);
+            assert!(balanced[0].0.contains("alert-dialog-description"));
+            assert_eq!(balanced[0].1, mikui_style::element::BalancedText::BELOW_MD);
+        }
     }
 }

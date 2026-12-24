@@ -2213,6 +2213,7 @@ impl WgpuApp {
                             modal_viewport: None,
                             dismissed_tooltip: None,
                             logical_focus: Some(self.interaction.focused_node),
+                            scrim_in_alpha: false,
                             anchor_viewport: None,
                         },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),

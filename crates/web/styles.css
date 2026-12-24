@@ -2441,6 +2441,9 @@
       justify-content: flex-end;
     }
   }
+  @media (min-width: 48rem) {
+    :where([data-slot="alert-dialog-description"]) { text-wrap: pretty; }
+  }
 }
 
 @layer mikui-defaults {

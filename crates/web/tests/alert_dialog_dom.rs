@@ -272,6 +272,26 @@ fn computed_display(element: &web_sys::Element) -> String {
 }
 
 #[wasm_bindgen_test]
+fn a_balanced_description_is_left_to_the_stylesheet() {
+    let (trigger, _tree) = mount_alert_dialog(
+        AlertDialog::new("Delete")
+            .size(AlertDialogSize::Default)
+            .title("Delete?")
+            .description("This cannot be undone."),
+    );
+    let overlay = trigger.next_element_sibling().unwrap();
+    let description = overlay
+        .query_selector("[data-slot=alert-dialog-description]")
+        .unwrap()
+        .expect("the stylesheet's hook");
+    assert!(description
+        .class_list()
+        .contains("alert-dialog-description"));
+    let inline = description.get_attribute("style").unwrap_or_default();
+    assert!(!inline.contains("text-wrap"), "{inline}");
+}
+
+#[wasm_bindgen_test]
 fn styled_dialog_projects_its_media_links_and_buttons_and_honors_the_action_policy() {
     let choices = Rc::new(std::cell::Cell::new(0));
     let on_action = Rc::clone(&choices);

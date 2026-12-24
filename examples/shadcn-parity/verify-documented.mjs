@@ -10,7 +10,7 @@ const additional = new Map([
   ['accordion', ['accordion', 'text-line-height', 'hover-effects']],
   ['dialog', ['dialog', 'viewer-overlays', 'modal-backdrop']],
   ['button', ['button-canvas']],
-  ['alert-dialog', ['alert-dialog', 'alert-dialog-focus', 'alert-dialog-panel']],
+  ['alert-dialog', ['alert-dialog', 'alert-dialog-focus', 'alert-dialog-panel', 'alert-dialog-parity']],
   ['field', ['field', 'field-slider']],
   ['input', ['input', 'input-form']],
   ['code-block', ['code-block', 'code-block-reference']],

@@ -74,6 +74,20 @@ pub trait LeafMeasure {
         self.measure_text(&text.content, text.variant, style, max_width_px)
     }
 
+    /// The narrower width to wrap a text leaf at, inside the `width_px` it
+    /// was offered, as for balanced lines; `None` wraps at the offered width.
+    /// The leaf's box, its height and its line count do not change.
+    fn balanced_wrap_width(
+        &self,
+        _tree: &mikui_runtime::AppTree,
+        _id: NodeId,
+        _text: &TextProps,
+        _style: &ResolvedStyle,
+        _width_px: f32,
+    ) -> Option<f32> {
+        None
+    }
+
     /// Measure parsed inline text. Backends can use the plain projection.
     fn measure_rich_text(
         &self,

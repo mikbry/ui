@@ -53,6 +53,7 @@ pub struct MessageScroller {
     title: String,
     description: String,
     hint: Option<String>,
+    balance_hint: bool,
     position: Position,
     margin: f32,
     nav: Option<Navigation>,
@@ -162,6 +163,11 @@ impl MessageScroller {
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+    /// Balance the lines of [`hint`](Self::hint).
+    pub fn balance_hint(mut self) -> Self {
+        self.balance_hint = true;
         self
     }
     pub fn anchor(
@@ -749,7 +755,10 @@ impl LowerToTree for MessageScroller {
         };
         outputs.push(button);
         if let Some(hint) = self.hint.take() {
-            tree.push_text(root, hint, TextVariant::Body, recipe::HINT)?;
+            let hint = tree.push_text(root, hint, TextVariant::Body, recipe::HINT)?;
+            if self.balance_hint {
+                tree.set_presentation(hint, mikui_style::element::BalancedText::ALWAYS);
+            }
         }
         let nodes = items.clone();
         let rows = RefCell::new(rows);
@@ -919,6 +928,35 @@ mod tests {
                     .any(|(key, value)| *key == "aria-current"
                         && value == if i == index { "false" } else { "true" }));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+    use crate::components::Mikui;
+
+    #[test]
+    fn the_hint_balances_its_lines_where_asked() {
+        const HINT: &str = "Scroll to read the thread.";
+        let plain = MessageScroller::new("Thread", "").hint(HINT);
+        let asked = MessageScroller::new("Thread", "").hint(HINT).balance_hint();
+        for (scroller, expected) in [
+            (plain, None),
+            (asked, Some(&mikui_style::element::BalancedText::ALWAYS)),
+        ] {
+            let (tree, _) = Mikui::new().child(scroller).into_parts();
+            let hint = tree
+                .nodes()
+                .find(|node| {
+                    matches!(&node.kind, mikui_runtime::NodeKind::Text(text) if text.content == HINT)
+                })
+                .expect("the hint");
+            assert_eq!(
+                tree.presentation::<mikui_style::element::BalancedText>(hint.id),
+                expected
+            );
         }
     }
 }

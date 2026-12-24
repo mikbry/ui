@@ -333,6 +333,9 @@ struct CanvasApp {
     /// no-op. A native window needs no such guard: winit already starts
     /// every fresh window at the OS's own default cursor.
     current_cursor: Option<PointerCursor>,
+    /// The text and quad primitives of the last frame with an open Alert
+    /// Dialog, for [`CanvasHandle::debug_alert_dialogs`].
+    modal_paint: Vec<Primitive>,
     hit_tests: Vec<HitTestEntry>,
     links: links::CanvasLinks,
     files: file_input::CanvasFiles,
@@ -1158,6 +1161,9 @@ impl CanvasApp {
                 focus,
                 visible,
                 modal,
+                // As `draw` chooses: it lowers the target's alpha for a scrim.
+                self.scrim_target_supported
+                    || self.readable.is_some() && mode == CanvasRenderMode::ReadableSrgb,
                 Some(&self.popovers),
                 self.dismissed_tooltip,
                 Some(&self.interaction.text_offsets),
@@ -1453,6 +1459,18 @@ impl CanvasApp {
         }
         self.sync_native_files(viewport);
         self.sync_editor_semantics();
+        self.modal_paint = if mikui_core::components::alert_dialog::open_trigger_ids(
+            self.core.tree(),
+        )
+        .is_empty()
+        {
+            Vec::new()
+        } else {
+            let painted = |primitive: &&Primitive| {
+                matches!(primitive, Primitive::Text(_) | Primitive::Quad(_))
+            };
+            scene.primitives.iter().filter(painted).cloned().collect()
+        };
         Some((scene, mode))
     }
 
@@ -7232,7 +7250,71 @@ impl CanvasHandle {
                 .into_iter()
                 .find(|&(_, id)| id.is_some() && id == focused)
                 .map(|(name, _)| name);
+                // What the last frame painted: the lines of each text, and
+                // the footer's top edge.
+                let lines = |id: Option<NodeId>| {
+                    let id = id?;
+                    let NodeKind::Text(node) = &tree.get(id)?.kind else {
+                        return None;
+                    };
+                    let bounds = app.layouts.iter().find(|layout| layout.node == id)?.rect;
+                    let text = app
+                        .modal_paint
+                        .iter()
+                        .find_map(|primitive| match primitive {
+                            Primitive::Text(text)
+                                if text.content == node.content
+                                    && rect_contains(bounds, text.rect.center()) =>
+                            {
+                                Some(text)
+                            }
+                            _ => None,
+                        })?;
+                    let fonts = [
+                        app.slug_font_id,
+                        app.slug_font_id_bold,
+                        app.slug_font_id_medium,
+                    ];
+                    Some(
+                        mikui_graphics::debug_text_lines(text, app.text_system.as_ref(), fonts)
+                            .into_iter()
+                            .map(|(line, left, right)| serde_json::json!([line, left, right]))
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                let children = tree.get(panel).map_or(&[][..], |node| &node.children);
+                let media = children.iter().copied().skip(4).find(|&id| {
+                    tree.get(id)
+                        .is_some_and(|node| matches!(node.kind, NodeKind::View(_)))
+                });
+                let icon = media.and_then(|id| tree.get(id)?.children.first().copied());
+                let footer = app
+                    .layouts
+                    .iter()
+                    .find(|layout| layout.node == panel)
+                    .and_then(|layout| {
+                        app.modal_paint
+                            .iter()
+                            .find_map(|primitive| match primitive {
+                                Primitive::Quad(quad)
+                                    if quad.rect.origin.x == layout.rect.origin.x
+                                        && quad.rect.size.width == layout.rect.size.width
+                                        && quad.corner_radii.top_left == 0.0
+                                        && quad.corner_radii.bottom_left > 0.0 =>
+                                {
+                                    Some(quad.rect.origin.y)
+                                }
+                                _ => None,
+                            })
+                    });
                 Some(serde_json::json!({
+                    "title": children.first().copied().and_then(rect),
+                    "titleLines": lines(children.first().copied()),
+                    "description": children.get(1).copied().and_then(rect),
+                    "lines": lines(children.get(1).copied()),
+                    "media": media.and_then(rect),
+                    "icon": icon.and_then(rect),
+                    "footer": footer,
                     "focus": focus,
                     "trigger": rect(layout.node),
                     "panel": rect(panel),
@@ -7838,6 +7920,7 @@ pub async fn mount_with_render_mode(
         pointer: PointerState::new(),
         overlay: overlay::Input::default(),
         current_cursor: None,
+        modal_paint: Vec::new(),
         hit_tests: Vec::new(),
         links: links::CanvasLinks::default(),
         files: file_input::CanvasFiles::default(),

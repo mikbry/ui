@@ -22,6 +22,7 @@ const cases = [
   {component: 'questionnaire', example: 'dialog', overlay: 'dialog-overlay'},
 ];
 const themes = ['light', 'dark'];
+const screenCase = component => cases.some(row => row.component === component && row.screen);
 const viewport = {width: 1270, height: 1200, deviceScaleFactor: 1, mobile: false};
 // The top of the window, which every panel of these examples leaves clear.
 const stripHeight = 320;
@@ -183,7 +184,16 @@ function trackCanvasScreen() {
     const background = getComputedStyle(document.querySelector('canvas')).backgroundColor.match(/[\d.]+/g).map(Number);
     return {color: bytes.slice(0, 3).map(v => alpha ? v / alpha : 0), alpha, background: background.slice(0, 3)};
   };
+  window.canvasAlphaMode = () => alphaMode;
 }
+
+// An inline background of the element's own, which an open modal replaces and
+// closing puts back.
+const ownBackground = 'rgb(1, 2, 3)';
+const inlineBackground = `['background-color', 'background-image'].map(name => {
+  const style = document.querySelector('canvas').style;
+  return name + ':' + style.getPropertyValue(name) + '!' + style.getPropertyPriority(name);
+}).join(';')`;
 
 // A display whose transfer curve is not sRGB's, where the browser mixes
 // translucent layers. A pure 1.8 power curve is one that Macs have used; any
@@ -229,6 +239,10 @@ async function canvasStrips({component, example}, theme, label, mode, probe) {
     await delay(500);
     const trigger = await read(find);
     const closed = mode === 'readable' ? await read(`readScrimPaint(${stripHeight})`) : null;
+    if (probe && screenCase(component)) {
+      await read(`document.querySelector('canvas').style.setProperty('background-color', '${ownBackground}', 'important')`);
+    }
+    const before = await read(inlineBackground);
     await click(cdp, trigger);
     // Opened: the whole page changed, and two reads apart in time agree. In
     // direct mode the attachment itself exists only while a modal is open.
@@ -246,6 +260,16 @@ async function canvasStrips({component, example}, theme, label, mode, probe) {
     // `probe` chooses the pixel to read on screen from the closed strip.
     const at = probe?.(closed, trigger);
     const screen = at && await read(`readCanvasScreen(${at.x}, ${at.y})`);
+    if (screenCase(component)) {
+      assert.equal(await read('canvasAlphaMode()'), 'premultiplied', `${component} ${theme} ${mode} open canvas is not opaque`);
+      assert.notEqual(await read(inlineBackground), before, `${component} ${theme} ${mode} open element carries the scrim`);
+      for (const type of ['keyDown', 'keyUp']) {
+        await cdp.send('Input.dispatchKeyEvent', {type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+      }
+      await until(async () => await read(inlineBackground) === before && await read('canvasAlphaMode()') === 'opaque',
+        `${component} ${theme} ${mode}: after Escape the element's own background and the opaque canvas are back`);
+      console.log(`PASS ${component} ${theme} ${mode}: Escape puts the element's background and the opaque canvas back`);
+    }
     return {closed, open, trigger, screen};
   });
 }

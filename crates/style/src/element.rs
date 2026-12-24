@@ -314,6 +314,30 @@ pub struct Paragraph {
     pub balance: bool,
 }
 
+/// Balanced lines on hosts with a text layout engine, CSS `text-wrap:
+/// balance`, while the viewport is narrower than `below_px`; `None` balances at
+/// any width. From that width the text wraps greedily. The Web renderer leaves
+/// this to its stylesheet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BalancedText {
+    pub below_px: Option<f32>,
+}
+
+impl BalancedText {
+    /// Lines beyond which a browser stops balancing a text.
+    pub const MAX_LINES: usize = 6;
+
+    pub const ALWAYS: Self = Self { below_px: None };
+    /// Balance below the 768px breakpoint, `text-pretty` from there.
+    pub const BELOW_MD: Self = Self {
+        below_px: Some(768.0),
+    };
+
+    pub fn applies(self, viewport_width: f32) -> bool {
+        self.below_px.is_none_or(|width| viewport_width < width)
+    }
+}
+
 /// Maximum visible lines of plain, wrapping text. Keep the full accessible string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineClamp(pub std::num::NonZeroU16);
