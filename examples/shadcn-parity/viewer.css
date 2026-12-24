@@ -365,7 +365,7 @@ body {
 
 .icon-button svg { pointer-events: none; }
 
-.icon-button, #source-dialog button {
+.icon-button, #source-dialog button, #result-dialog button {
   font: inherit;
   color: var(--viewer-accent);
   background: transparent;
@@ -376,8 +376,8 @@ body {
 }
 
 .icon-button { padding: 0; }
-#source-dialog button { padding: 0.0625rem 0.375rem; }
-.icon-button:hover, #source-dialog button:hover { background: var(--viewer-selection); }
+#source-dialog button, #result-dialog button { padding: 0.0625rem 0.375rem; }
+.icon-button:hover, #source-dialog button:hover, #result-dialog button:hover { background: var(--viewer-selection); }
 
 .tooltip {
   position: fixed;
@@ -394,7 +394,7 @@ body {
 
 .tooltip[hidden] { display: none; }
 
-#source-dialog {
+#source-dialog, #result-dialog {
   width: min(76rem, 96vw);
   max-width: 96vw;
   padding: 0;
@@ -404,22 +404,22 @@ body {
   color: var(--foreground);
   box-shadow: 0 16px 70px rgb(0 0 0 / 22%);
 }
-#source-dialog[open] {
+#source-dialog[open], #result-dialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   max-height: 88dvh;
 }
-#source-dialog::backdrop { background: rgb(10 15 25 / 40%); }
-#source-dialog header, .source-location {
+#source-dialog::backdrop, #result-dialog::backdrop { background: rgb(10 15 25 / 40%); }
+#source-dialog header, #result-dialog header, .source-location {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
 }
-#source-dialog header { padding: 1rem 1.25rem; border-bottom: 1px solid var(--viewer-divider); }
-#source-dialog h2 { margin: 0; font-size: 1.25rem; }
-#source-dialog p { margin: 0.25rem 0; color: var(--muted-foreground); }
-#source-dialog header button { padding: 0.375rem 0.75rem; border: 1px solid var(--viewer-divider); }
+#source-dialog header, #result-dialog header { padding: 1rem 1.25rem; border-bottom: 1px solid var(--viewer-divider); }
+#source-dialog h2, #result-dialog h2 { margin: 0; font-size: 1.25rem; }
+#source-dialog p, #result-dialog p { margin: 0.25rem 0; color: var(--muted-foreground); }
+#source-dialog header button, #result-dialog header button { padding: 0.375rem 0.75rem; border: 1px solid var(--viewer-divider); }
 .source-columns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
@@ -431,19 +431,19 @@ body {
 }
 .source-columns h3 { margin: 0; padding: 0.875rem 0; font-size: 1rem; }
 .source-columns section { min-width: 0; }
-.source-columns details {
+.source-columns details, .result-body details {
   border: 1px solid var(--viewer-divider);
   border-radius: 0.5rem;
   overflow: hidden;
   margin-bottom: 0.5rem;
 }
-.source-columns summary {
+.source-columns summary, .result-body summary {
   font-weight: bold;
   cursor: pointer;
   padding: 0.5rem 0.75rem;
 }
-.source-columns summary:hover { background: var(--viewer-panel); }
-.source-columns summary:focus-visible { outline-offset: -2px; }
+.source-columns summary:hover, .result-body summary:hover { background: var(--viewer-panel); }
+.source-columns summary:focus-visible, .result-body summary:focus-visible { outline-offset: -2px; }
 .source-location {
   padding: 0.375rem 0.75rem;
   font-size: 0.8125rem;
@@ -463,10 +463,61 @@ body {
 .source-columns code { font: inherit; }
 .source-location button { flex: none; white-space: nowrap; }
 
+.show-result { position: relative; grid-auto-flow: column; justify-content: center; }
+.result-mark { display: grid; }
+.result-mark svg { width: 0.75rem; height: 0.75rem; stroke-width: 3; }
+.result-mark[data-status="matches"] { color: light-dark(#15803d, #4ade80); }
+.result-mark[data-status="differs"] { color: var(--destructive); }
+.result-mark[data-status="unmeasured"] { color: var(--muted-foreground); }
+/* A protected entry: a small triangle in the corner. */
+.show-result[data-protected]::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  inset-inline-end: 1px;
+  border: 0.1875rem solid var(--viewer-accent);
+  border-block-end-color: transparent;
+  border-inline-start-color: transparent;
+}
+
+.result-counts {
+  display: grid;
+  align-content: start;
+  margin-inline-end: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 0.875rem;
+  text-align: end;
+}
+.result-gap { white-space: nowrap; }
+
+.result-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0.875rem 1.25rem 1.25rem; }
+.result-body:focus-visible { outline-offset: -2px; }
+.result-body dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.125rem 0.75rem; margin: 0 0 0.5rem; }
+.result-body dt { color: var(--muted-foreground); }
+.result-body dd { margin: 0; overflow-wrap: anywhere; }
+#result-dialog .result-older { color: var(--foreground); font-weight: 700; }
+.result-body details { margin-block-start: 0.5rem; }
+.result-short { margin-inline-start: 0.75rem; font-weight: 400; color: var(--muted-foreground); }
+.result-side { padding: 0.375rem 0.75rem 0.75rem; }
+.result-side h3 { margin: 0; font-size: 0.9375rem; }
+.result-numbers { margin: 0.25rem 0; padding-inline-start: 1.125rem; }
+.result-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); align-items: start; gap: 0.75rem; }
+.result-pictures figure { margin: 0; min-width: 0; }
+.result-pictures figcaption { margin-block-end: 0.25rem; font-size: 0.75rem; color: var(--muted-foreground); }
+.result-crop { overflow: hidden; border: 1px solid var(--viewer-divider); }
+.result-crop img { display: block; width: 100%; }
+.result-pane img { max-width: none; }
+.result-command { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.result-command code { font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+
 @media (max-width: 650px) {
-  #source-dialog header { padding: 0.75rem; align-items: start; }
-  #source-dialog header p { font-size: 0.8125rem; }
+  #source-dialog header, #result-dialog header { padding: 0.75rem; align-items: start; }
+  #source-dialog header p, #result-dialog header p { font-size: 0.8125rem; }
   .source-columns { padding-inline: 0.75rem; }
+  .result-body { padding-inline: 0.75rem; }
+  .result-counts { max-width: 8.5rem; }
   .source-columns pre { padding: 0.625rem; font-size: 0.75rem; }
   .source-location { font-size: 0.75rem; gap: 0.375rem; }
 }
