@@ -64,6 +64,15 @@ pub struct InlineEndContent {
     pub padding_reduction: u32,
 }
 
+impl crate::reconcile::RemapIds for InlineEndContent {
+    fn remap_ids(&self, ids: &crate::reconcile::Ids) -> Self {
+        Self {
+            child: ids.node(self.child),
+            ..*self
+        }
+    }
+}
+
 /// Lay out the children as a row once the allocated inner width reaches the threshold.
 /// Narrower allocations stack the children in source order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

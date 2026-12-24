@@ -146,13 +146,6 @@ impl LowerToTree for Collapsible {
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);
 
-        let on_toggle_action = self.on_toggle.take().map(|handler| {
-            tree.actions_mut().register_local(move |ctx| {
-                handler();
-                ctx.mark_dirty();
-            })
-        });
-
         let preview = self
             .preview
             .take()
@@ -173,11 +166,21 @@ impl LowerToTree for Collapsible {
             let short = short.unwrap_or_else(|| full.clone());
             (full, short, label)
         });
-        if let Some((full, short, _)) = &preview {
-            super::Text::new(if self.open { full } else { short })
-                .class("text-sm leading-relaxed")
-                .lower_to_tree(tree, wrapper_id, registry)?;
-        }
+        let text_id = match &preview {
+            Some((full, short, _)) => Some(
+                super::Text::new(if self.open { full } else { short })
+                    .class("text-sm leading-relaxed")
+                    .lower_to_tree(tree, wrapper_id, registry)?,
+            ),
+            None => None,
+        };
+
+        let on_toggle_action = self.on_toggle.take().map(|handler| {
+            tree.actions_mut().register_local(move |ctx| {
+                handler();
+                ctx.mark_dirty();
+            })
+        });
 
         let (trigger_id, content_id) = disclosure::push_disclosure_trigger(
             tree,
@@ -191,6 +194,10 @@ impl LowerToTree for Collapsible {
                 accordion: None,
             },
         )?;
+
+        if let Some(text) = text_id {
+            disclosure::declare_preview(tree, text, trigger_id);
+        }
 
         if self.quiet_trigger {
             let (rest, hover, fill) = mikui_style::collapsible::QUIET_TRIGGER;
@@ -278,6 +285,8 @@ impl Collapsible {
             props["on_toggle_action"] = serde_json::json!(action);
             tree.set_custom_props(trigger, &props);
             disclosure::set_disclosure_content_open(tree, panel, self.open);
+            let highlight = self.highlight_open.then_some(root);
+            disclosure::declare(tree, trigger, panel, highlight);
             registry.lower_children(&mut self.content, &mut self.retired.scope(tree), panel)?;
         }
         Ok(root)

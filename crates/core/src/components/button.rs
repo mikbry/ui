@@ -351,6 +351,7 @@ impl LowerToTree for Button {
                         - metrics.icon_padding,
                 },
             );
+            tree.declare_ids::<InlineEndContent>(id);
         }
         if let Some(command) = command {
             element_command::bind_button(tree, id, command, self.feedback_icon.take());

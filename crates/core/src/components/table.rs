@@ -1,3 +1,4 @@
+use mikui_runtime::reconcile::NodeKey;
 use mikui_runtime::{
     AppTree, ClassParseError, NodeId, StyleClass, TableCellKind, TableSectionKind,
 };
@@ -134,6 +135,13 @@ impl LowerToTree for Table {
         self.footer = None;
 
         super::checkbox::sync_table_selection(tree, table_id);
+        // The header checkbox is computed from the live rows, so also after a
+        // comparison.
+        if super::checkbox::has_selection(tree, table_id) {
+            tree.set_after_run(table_id, |tree, table, _| {
+                super::checkbox::sync_table_selection(tree, table);
+            });
+        }
         Ok(table_id)
     }
 }
@@ -147,6 +155,8 @@ fn lower_section(
 ) -> Result<(), ClassParseError> {
     let section_id =
         tree.push_table_section_unchecked(parent, kind, StyleClass::from_str(String::new()));
+    // Without it, a header that appears would take over the body's rows.
+    tree.set_key(section_id, NodeKey::Text(format!("{kind:?}")));
     for row in rows {
         let row_class = std::mem::take(&mut row.class);
         // #63/flex.rs: `NodeKind::TableRow`'s cells lay out side by side
@@ -158,6 +168,9 @@ fn lower_section(
         let row_style = StyleClass::from_str(row_class);
         let _ = row_style.parse()?;
         let row_id = tree.push_table_row_unchecked(section_id, row_style);
+        if let Some(key) = row.key.take() {
+            tree.set_key(row_id, key);
+        }
         for cell in &mut row.cells {
             let cell_class = std::mem::take(&mut cell.class);
             let cell_style = StyleClass::from_str(cell_class);
@@ -176,6 +189,7 @@ fn lower_section(
 /// `mikui_core::components::MenuList`'s items have, rather than a generic
 /// node any `View`/`Card` could `.child()` directly.
 pub struct TableRow {
+    key: Option<NodeKey>,
     class: String,
     cells: Vec<TableCell>,
 }
@@ -183,6 +197,7 @@ pub struct TableRow {
 impl TableRow {
     pub fn new() -> Self {
         Self {
+            key: None,
             class: String::new(),
             cells: Vec::new(),
         }
@@ -190,6 +205,13 @@ impl TableRow {
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// What stays the same when rows move between runs of a view.
+    #[doc(hidden)]
+    pub fn key(mut self, key: impl Into<NodeKey>) -> Self {
+        self.key = Some(key.into());
         self
     }
 

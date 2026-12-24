@@ -42,6 +42,12 @@ pub struct ActionId {
 }
 
 impl ActionId {
+    /// Names no registered action.
+    pub(crate) const NONE: Self = Self {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+
     pub fn index(&self) -> u32 {
         self.index
     }
@@ -99,6 +105,8 @@ struct Slot {
     generation: u32,
     action: Option<LocalAction>,
     owner: Option<NodeId>,
+    /// What the action is for, where no property name says it.
+    purpose: Option<&'static str>,
 }
 
 impl ActionRegistry {
@@ -194,6 +202,7 @@ impl ActionRegistry {
             let slot = &mut self.slots[index as usize];
             slot.action = action;
             slot.owner = self.allocation_owner;
+            slot.purpose = None;
             ActionId {
                 index,
                 generation: slot.generation,
@@ -204,6 +213,7 @@ impl ActionRegistry {
                 generation: 0,
                 action,
                 owner: self.allocation_owner,
+                purpose: None,
             });
             ActionId {
                 index,
@@ -242,6 +252,51 @@ impl ActionRegistry {
             for id in ids {
                 self.remove(id);
             }
+        }
+    }
+
+    /// The actions `node` owns, in the order they were given to it.
+    pub(crate) fn owned(&self, node: NodeId) -> &[ActionId] {
+        self.node_actions.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn purpose(&self, id: ActionId) -> Option<&'static str> {
+        self.contains(id)
+            .then(|| self.slots[id.index as usize].purpose)
+            .flatten()
+    }
+
+    pub(crate) fn set_purpose(&mut self, id: ActionId, purpose: &'static str) {
+        if self.contains(id) {
+            self.slots[id.index as usize].purpose = Some(purpose);
+        }
+    }
+
+    /// Every id that currently names a slot.
+    pub(crate) fn live_ids(&self) -> impl Iterator<Item = ActionId> + '_ {
+        let mut freed = vec![false; self.slots.len()];
+        for &index in &self.free {
+            freed[index as usize] = true;
+        }
+        self.slots
+            .iter()
+            .zip(freed)
+            .enumerate()
+            .filter(|(_, (_, freed))| !freed)
+            .map(|(index, (slot, _))| ActionId {
+                index: index as u32,
+                generation: slot.generation,
+            })
+    }
+
+    /// Put a newer closure behind a live id. The old one is retired.
+    pub(crate) fn replace(&mut self, id: ActionId, action: LocalAction) {
+        if !self.contains(id) {
+            return;
+        }
+        let old = self.slots[id.index as usize].action.replace(action);
+        if let Some(retired) = &mut self.retired {
+            retired.keep(old);
         }
     }
 
