@@ -3624,7 +3624,8 @@ fn walk_app_tree_inner_with_snapshot(
         }
         Some(cache)
     });
-    registry.text_faces.set(measure.text_faces());
+    // A custom renderer can walk another tree with this registry.
+    let _faces = registry.enter_text_faces(measure.text_faces());
     {
         let mut ctx = WgpuRenderCtx {
             tree,
@@ -7027,6 +7028,9 @@ pub(crate) fn shared_colors(
     use mikui_style::element::{Foreground, HoverFill, HoverForeground};
     let (tree, theme) = (ctx.tree, ctx.theme);
     let composite = |color: Color, under: Color| {
+        if color.a == 0.0 {
+            return color;
+        }
         // The linear-light approximation holds for greys; a coloured fill
         // over an opaque ground is composited per channel.
         let channels = [color.r, color.g, color.b];

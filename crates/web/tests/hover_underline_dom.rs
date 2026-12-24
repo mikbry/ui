@@ -103,49 +103,89 @@ fn disclosure_triggers_underline_on_hover_unless_disabled() {
     style.remove();
 }
 
-/// A colour the button's own class sets is not overridden, and the shared one
-/// has a value on a page that defines no token.
+/// Utilities of the page win over the shared tones in the states they name,
+/// and the tones have a value on a page that defines no token.
 #[wasm_bindgen_test]
-fn shared_button_colours_yield_to_the_class_and_have_a_fallback() {
+fn shared_button_colours_yield_to_the_page_and_have_a_fallback() {
     use mikui_core::components::code_block::CodeAction;
     use mikui_core::components::{Button, CodeBlock};
     use mikui_runtime::ButtonVariant;
-    let action = |class: &str| {
-        Button::new("Run")
-            .variant(ButtonVariant::Ghost)
-            .class(class)
-    };
-    let app = CoreMikui::new()
-        .child(CodeBlock::new("a").action(CodeAction::Replay, action("")))
-        .child(CodeBlock::new("b").action(CodeAction::Replay, action("text-red-500 hover:bg-card")))
-        .child(
-            CodeBlock::new("c").action(CodeAction::Replay, action("text-sm hover:text-red-500")),
+    let mut app = CoreMikui::new();
+    for class in [
+        "",
+        "own-text",
+        "own-hover-text",
+        "own-hover-fill",
+        "text-sm/6",
+    ] {
+        app = app.child(
+            CodeBlock::new("a").action(
+                CodeAction::Replay,
+                Button::new("Run")
+                    .variant(ButtonVariant::Ghost)
+                    .class(class),
+            ),
         );
+    }
     let (tree, _) = app.into_parts();
     let tree = Rc::new(RefCell::new(tree));
+    let doc = document();
     let wrapper = render_tree(
         &tree.borrow(),
-        &document(),
+        &doc,
         &WebRendererRegistry::with_defaults(),
         "",
         &tree,
     )
     .expect("render_tree");
-    let buttons = wrapper.query_selector_all("button").unwrap();
-    let found: Vec<[bool; 3]> = (0..buttons.length())
-        .map(|i| {
-            let button: web_sys::Element = buttons.item(i).unwrap().dyn_into().unwrap();
-            if i == 0 {
-                let style = button.get_attribute("style").unwrap();
-                assert!(style.contains("var(--muted-foreground, oklch("), "{style}");
-            }
-            ["tone", "tone-hover", "tone-fill"]
-                .map(|name| button.has_attribute(&format!("data-mikui-{name}")))
-        })
-        .collect();
-    assert_eq!(
-        found,
-        [[true; 3], [false; 3], [true, false, true]],
-        "tone, tone on hover, fill on hover"
-    );
+    let style = doc.create_element("style").unwrap();
+    // The layer order the README asks of a page with utilities.
+    style.set_text_content(Some(&format!(
+        "@layer mikui-defaults, utilities; {}
+         @layer utilities {{
+           .own-text {{ color: rgb(1, 2, 3); }}
+           .own-hover-text[data-test-hover] {{ color: rgb(1, 2, 3); }}
+           .own-hover-fill[data-test-hover] {{ background-color: rgb(1, 2, 3); }}
+         }}
+         button {{ transition: none !important; }}",
+        include_str!("../styles.css").replace(":hover", "[data-test-hover]")
+    )));
+    let body = doc.body().unwrap();
+    body.append_child(&style).unwrap();
+    body.append_child(&wrapper).unwrap();
+
+    let buttons = wrapper
+        .query_selector_all("button[data-mikui-tone]")
+        .unwrap();
+    assert_eq!(buttons.length(), 5);
+    let colours = |i: u32, hover: bool| -> [String; 2] {
+        let button: web_sys::Element = buttons.item(i).unwrap().dyn_into().unwrap();
+        if hover {
+            button.set_attribute("data-test-hover", "").unwrap();
+        }
+        let style = web_sys::window()
+            .unwrap()
+            .get_computed_style(&button)
+            .unwrap()
+            .unwrap();
+        let read =
+            ["color", "background-color"].map(|name| style.get_property_value(name).unwrap());
+        button.remove_attribute("data-test-hover").unwrap();
+        read
+    };
+    let own = "rgb(1, 2, 3)";
+    let (rest, hover) = (colours(0, false), colours(0, true));
+    assert_eq!(rest[0], "oklch(0.556 0 0)", "the default theme's value");
+    assert_ne!(hover[0], rest[0]);
+    assert_ne!(hover[1], rest[1]);
+    assert_eq!([&colours(1, false)[0], &colours(1, true)[0]], [own; 2]);
+    assert_eq!(colours(1, true)[1], hover[1]);
+    assert_eq!(colours(2, false), rest);
+    assert_eq!(colours(2, true), [own.to_string(), hover[1].clone()]);
+    assert_eq!(colours(3, false), rest);
+    assert_eq!(colours(3, true), [hover[0].clone(), own.to_string()]);
+    assert_eq!([colours(4, false), colours(4, true)], [rest, hover]);
+
+    wrapper.remove();
+    style.remove();
 }

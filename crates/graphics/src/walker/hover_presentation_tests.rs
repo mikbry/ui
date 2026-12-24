@@ -227,3 +227,22 @@ fn a_transparent_theme_colour_does_not_take_a_buttons_border() {
     let never = walk_app_tree(core.tree(), &registry, &options).expect("walk");
     assert_ne!(never.scene, plain.scene);
 }
+
+#[test]
+fn a_hover_fill_of_a_transparent_theme_colour_paints_nothing() {
+    let (core, id) = ghost(false);
+    let mut core = core;
+    core.tree_mut()
+        .set_presentation(id, HoverFill(Paint::Muted));
+    let (text_system, offsets) = (BitmapTextSystem::new(), HashMap::new());
+    let mut options = options(&text_system, &offsets, Some(id));
+    // Coloured, so not blended as a grey.
+    options.theme.tokens.muted = crate::types::Color::rgba(0.9, 0.1, 0.1, 0.0);
+    let output = walk_app_tree(
+        core.tree(),
+        &WgpuRendererRegistry::with_defaults(),
+        &options,
+    )
+    .expect("walk");
+    assert!(fills(&output).iter().all(|fill| fill.a == 0.0));
+}

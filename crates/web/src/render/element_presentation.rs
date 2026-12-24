@@ -104,26 +104,15 @@ pub(super) fn hover_underline(tree: &AppTree, id: NodeId, el: &Element) -> Resul
 pub(super) fn button_tone(tree: &AppTree, id: NodeId, el: &Element) -> Result<(), JsValue> {
     use mikui_style::element::{Foreground, HoverFill, HoverForeground, Underline};
     let css = super::table_element_style(el)?;
-    // A colour the control's own class sets stays. The page may define any
-    // utility, so the class is read as written.
-    let class = tree.get(id).map_or("", |node| node.class.raw());
-    let own_label = sets_color(class, "text-");
-    if let (Some(rest), Some(hover), false) = (
+    if let (Some(rest), Some(hover)) = (
         tree.presentation::<Foreground>(id),
         tree.presentation::<HoverForeground>(id),
-        own_label,
     ) {
         el.set_attribute("data-mikui-tone", "")?;
         css.set_property("--mikui-tone", &tone(rest.0))?;
-        if !sets_color(class, "hover:text-") {
-            el.set_attribute("data-mikui-tone-hover", "")?;
-            css.set_property("--mikui-tone-hover", &tone(hover.0))?;
-        }
+        css.set_property("--mikui-tone-hover", &tone(hover.0))?;
     }
-    if let Some(fill) = tree
-        .presentation::<HoverFill>(id)
-        .filter(|_| !sets_color(class, "hover:bg-"))
-    {
+    if let Some(fill) = tree.presentation::<HoverFill>(id) {
         el.set_attribute(
             "data-mikui-tone-fill",
             if *fill == HoverFill::NONE { "none" } else { "" },
@@ -134,38 +123,6 @@ pub(super) fn button_tone(tree: &AppTree, id: NodeId, el: &Element) -> Result<()
         underline(el, *line)?;
     }
     Ok(())
-}
-
-/// Whether `class` has a colour utility with this prefix. `text-` also
-/// starts the utilities for size, alignment and wrapping.
-fn sets_color(class: &str, prefix: &str) -> bool {
-    class
-        .split_whitespace()
-        .filter_map(|token| token.strip_prefix(prefix))
-        .any(|value| {
-            !matches!(
-                value,
-                "xs" | "sm"
-                    | "base"
-                    | "lg"
-                    | "left"
-                    | "center"
-                    | "right"
-                    | "justify"
-                    | "start"
-                    | "end"
-                    | "wrap"
-                    | "nowrap"
-                    | "balance"
-                    | "pretty"
-                    | "ellipsis"
-                    | "clip"
-            ) && !value.ends_with("xl")
-                && !value.starts_with(|c: char| c.is_ascii_digit())
-                && !value
-                    .strip_prefix('[')
-                    .is_some_and(|size| size.starts_with(|c: char| c.is_ascii_digit() || c == '.'))
-        })
 }
 
 /// [`paint`], with the default theme's value where the page defines no token.

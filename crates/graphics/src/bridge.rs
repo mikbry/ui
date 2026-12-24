@@ -296,7 +296,8 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
-    /// The registered face of each weight, set by each walk for a built-in
+    /// The registered face of each weight, set for the length of a walk by
+    /// [`Self::enter_text_faces`], for a built-in
     /// renderer that places a decoration under a label. Not in
     /// [`WgpuRenderCtx`], which code outside this crate can construct.
     pub(crate) text_faces: std::cell::Cell<crate::rich_text::TextFaces>,
@@ -324,7 +325,30 @@ pub struct WgpuRendererRegistry {
     probe_builtin_separator: bool,
 }
 
+/// Puts back the faces of the walk outside this one.
+pub(crate) struct TextFacesScope<'a> {
+    faces: &'a std::cell::Cell<crate::rich_text::TextFaces>,
+    outer: crate::rich_text::TextFaces,
+}
+
+impl Drop for TextFacesScope<'_> {
+    fn drop(&mut self) {
+        self.faces.set(self.outer);
+    }
+}
+
 impl WgpuRendererRegistry {
+    /// Use `faces` until the returned scope ends.
+    pub(crate) fn enter_text_faces(
+        &self,
+        faces: crate::rich_text::TextFaces,
+    ) -> TextFacesScope<'_> {
+        TextFacesScope {
+            outer: self.text_faces.replace(faces),
+            faces: &self.text_faces,
+        }
+    }
+
     /// Visible portion of a scrollable host surface in logical scene coordinates.
     /// Hosts rendering the full surface can leave this unset.
     pub fn set_visible_viewport(&mut self, viewport: Option<crate::types::Rect>) {

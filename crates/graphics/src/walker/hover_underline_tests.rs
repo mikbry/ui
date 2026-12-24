@@ -257,6 +257,7 @@ fn link_button_badge_and_text_lines_sit_the_same_distance_below_the_baseline() {
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 #[test]
 fn a_trigger_line_follows_the_registered_medium_face() {
+    use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use mikui_text::CompositeTextSystem;
 
     const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
@@ -321,4 +322,63 @@ fn a_trigger_line_follows_the_registered_medium_face() {
         (text.rect.origin.y + run.line_y_baseline_px + 1.).round()
     );
     assert!((line.rect.size.width - width).abs() < 0.01);
+
+    // A custom renderer before it that walks a tree of its own with the same
+    // registry and no registered face does not change the line.
+    struct Nested;
+    impl WgpuRenderable for Nested {
+        fn type_name(&self) -> &str {
+            "nested-walk"
+        }
+        fn render(
+            &self,
+            _: &mikui_runtime::Node,
+            _: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
+            let (text_system, scroll_offsets) = (BitmapTextSystem::new(), HashMap::new());
+            let inner = Mikui::new().child(CoreText::new("Inner"));
+            let options = WalkOptions {
+                viewport: Size::new(100., 100.),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &scroll_offsets,
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
+            };
+            walk_app_tree(inner.tree(), ctx.registry, &options)?;
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+    let mut core = core;
+    let tree = core.tree_mut();
+    let root = tree.root();
+    let mut order = tree.get(root).unwrap().children.clone();
+    let nested = tree
+        .push_custom(root, "nested-walk", serde_json::Value::Null, "")
+        .unwrap();
+    order.insert(0, nested);
+    assert!(tree.reorder_children(root, &order));
+    let mut registry = WgpuRendererRegistry::with_defaults();
+    registry.register(Nested);
+    let output = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+    let color = text_of(&output, "Registered face").style.color;
+    let after = output
+        .scene
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            Primitive::Quad(q) if q.rect.size.height == 1. && q.fill == color => Some(*q),
+            _ => None,
+        })
+        .expect("a line");
+    assert_eq!(after.rect.size.width, line.rect.size.width);
 }

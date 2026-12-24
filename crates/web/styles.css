@@ -2986,12 +2986,22 @@
 }
 
 /* Shared hover presentations whose values the element carries as variables.
-   They stand outside the layers: they replace a component's own colours. The
-   renderer leaves out what the element's own class sets. */
-[data-mikui-tone]:not(:disabled, [aria-pressed="true"]) { color: var(--mikui-tone); }
-[data-mikui-tone-hover]:not(:disabled, [aria-disabled="true"]):hover { color: var(--mikui-tone-hover); }
-[data-mikui-tone-fill]:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--mikui-tone-fill); }
-[data-mikui-tone-fill="none"] { background-color: transparent; }
+   A button's tones are defaults: any utility or rule of the page replaces
+   them, in the states it names. */
+@layer mikui-defaults {
+  [data-mikui-tone]:not(:disabled, [aria-pressed="true"]) { color: var(--mikui-tone); }
+  [data-mikui-tone]:not(:disabled, [aria-disabled="true"]):hover { color: var(--mikui-tone-hover); }
+  [data-mikui-tone-fill]:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--mikui-tone-fill); }
+  [data-mikui-tone-fill="none"] { background-color: transparent; }
+}
+/* A grouped ghost action is painted here even in hosts that supply unlayered
+   .btn recipes, like the rest of its recipe above. */
+.input-group > div > button.btn-ghost[data-mikui-tone]:enabled { color: var(--mikui-tone); }
+.input-group > div > button.btn-ghost[data-mikui-tone]:enabled:hover {
+  color: var(--mikui-tone-hover);
+  background: var(--mikui-tone-fill);
+}
+/* These two paint a component's own parts, outside the layers. */
 [data-mikui-hover-ring] { --mikui-active-ring: 0 0 #0000; }
 [data-mikui-hover-ring]:not([aria-disabled="true"]):hover { --mikui-active-ring: var(--mikui-hover-ring); }
 [data-mikui-action-hover] :is(.combobox-field, .combobox-chip) button:enabled {
