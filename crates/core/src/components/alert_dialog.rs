@@ -370,12 +370,11 @@ impl LowerToTree for AlertDialog {
             } else {
                 "alert-dialog-media flex items-center justify-center w-10 h-10"
             };
+            // As shadcn's `[&_svg:not([class*='size-'])]:size-6`.
+            let icon = icon.default_size(mikui_style::modal::ALERT_DIALOG.icon_size as u32);
             let media = View::new().class(class).child(icon);
             let id = registry.lower_boxed(Box::new(media), tree, content_id)?;
             tree.set_presentation(id, mikui_runtime::view_geometry::CenterInline);
-            if use_panel {
-                size_media_icon(tree, id);
-            }
         }
         if let Some(link) = description_link {
             let description_link = Button::new(link.label)
@@ -387,23 +386,6 @@ impl LowerToTree for AlertDialog {
         }
 
         Ok(wrapper_id)
-    }
-}
-
-/// An icon that keeps [`Icon`](super::Icon)'s own size takes the media box's,
-/// as shadcn's `[&_svg:not([class*='size-'])]:size-6` does.
-fn size_media_icon(tree: &mut AppTree, media: NodeId) {
-    let Some(&icon) = tree.get(media).and_then(|node| node.children.first()) else {
-        return;
-    };
-    let Some(node) = tree.get_mut(icon) else {
-        return;
-    };
-    let sized = node.class.raw().contains("size-");
-    if let NodeKind::Icon(props) = &mut node.kind {
-        if !sized && props.size == 16 {
-            props.size = mikui_style::modal::ALERT_DIALOG.icon_size as u32;
-        }
     }
 }
 
@@ -887,10 +869,16 @@ mod tests {
     fn the_panel_sets_balanced_text_and_the_media_icon_size() {
         use super::super::{Icon, IconLabel};
         let icon = |size: Option<u32>| {
-            let icon = Icon::status(super::super::IconStatus::Ok, IconLabel::Decorative);
-            icon.size(size.unwrap_or(16))
+            let icon = Icon::from_document(
+                super::super::icon::fixture::check_document(),
+                IconLabel::Decorative,
+            );
+            match size {
+                Some(size) => icon.size(size),
+                None => icon,
+            }
         };
-        for (given, expected) in [(None, 24), (Some(20), 20)] {
+        for (given, expected) in [(None, 24), (Some(20), 20), (Some(16), 16)] {
             let (tree, _) = Mikui::new()
                 .child(AlertDialog::new("Delete").media(icon(given)))
                 .into_parts();

@@ -1137,8 +1137,9 @@ impl CanvasApp {
             },
         };
         self.popovers.reconcile(self.core.tree());
-        // A dialog is centred in the canvas's own window; a fixed panel and
-        // what hangs off an anchor stay clear of every frame's edge.
+        // A dialog is centred in the canvas's own window while it can be seen
+        // there; a fixed panel and what hangs off an anchor stay clear of
+        // every frame's edge.
         let modal = (!mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
             .is_empty())
         .then(|| self.window_viewport());
@@ -3264,7 +3265,12 @@ impl CanvasApp {
     /// this borrow ends.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> Option<PendingKeyOp> {
         if shows_focus_ring(&event.key()) && !event.ctrl_key() && !event.meta_key() {
+            let before = self.interaction.ring_focus(self.core.tree());
             self.interaction.keyboard_input();
+            // The key itself may not be one that anything handles.
+            if self.interaction.ring_focus(self.core.tree()) != before {
+                self.rebuild_and_render();
+            }
         }
         // #385: fed unconditionally — `shift_held`/`key_ownership` must
         // already be current the instant a dialog opens, not just once

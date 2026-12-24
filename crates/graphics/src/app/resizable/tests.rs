@@ -158,7 +158,6 @@ fn resizable_retained_keys_follow_a_drag_that_shows_no_ring() {
     let (mut app, _, _, [horizontal, _]) = fixture(false);
     assert!(app.update_frame());
     let start = divider(&app, horizontal).center();
-    app.interaction.pointer_input(Some(horizontal));
     assert!(touch(&mut app, 1, TouchPhase::Started, start));
     assert!(touch(&mut app, 1, TouchPhase::Ended, start));
     let core = app.core().unwrap();
@@ -173,6 +172,10 @@ fn resizable_retained_keys_follow_a_drag_that_shows_no_ring() {
         false,
     ));
     assert!(app.resizable_sizes(horizontal).unwrap()[0] > before[0]);
+    // The key brings the ring.
+    let core = app.core().unwrap();
+    let ring = app.interaction.ring_focus(core.borrow().tree());
+    assert_eq!(ring, Some(horizontal));
 }
 
 #[test]

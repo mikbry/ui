@@ -317,7 +317,7 @@ pub struct Paragraph {
 /// Balanced lines on hosts with a text layout engine, CSS `text-wrap:
 /// balance`, while the viewport is narrower than `below_px`; `None` balances at
 /// any width. From that width the text wraps greedily. The Web renderer leaves
-/// this to its stylesheet.
+/// one with a width to its stylesheet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BalancedText {
     pub below_px: Option<f32>,

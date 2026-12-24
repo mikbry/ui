@@ -10,8 +10,8 @@ use std::{
 };
 
 use mikui_core::components::{
-    alert_dialog, overlay, AlertDialog, AlertDialogSize, Button, Component, Drawer, Icon,
-    IconLabel, IconStatus, Mikui, Text, View,
+    alert_dialog, icon, overlay, AlertDialog, AlertDialogSize, Button, Component, Drawer, Icon,
+    IconLabel, Mikui, Text, View,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_style::element::{BalancedText, LineClamp, Paragraph};
@@ -328,7 +328,7 @@ fn balancing_does_not_split_a_word_with_a_hyphen() {
 fn a_drawer_stays_in_the_visible_viewport_and_a_dialog_in_its_own() {
     let full = Rect::new(Point::new(0.0, 0.0), Size::new(500.0, 800.0));
     let visible = Rect::new(Point::new(0.0, 100.0), Size::new(500.0, 400.0));
-    let walk = |tree: &mut AppTree| {
+    let walk = |tree: &mut AppTree, visible: Rect| {
         let (system, face) = system();
         let offsets = HashMap::new();
         walk_app_tree_windowed_with_focus(
@@ -356,7 +356,7 @@ fn a_drawer_stays_in_the_visible_viewport_and_a_dialog_in_its_own() {
     };
     assert!(overlay::activate(&mut tree, trigger, bounds).is_some());
     let input = overlay::layers(&tree, bounds)[0].rect;
-    let painted = rect_of(&walk(&mut tree), panel);
+    let painted = rect_of(&walk(&mut tree, visible), panel);
     assert_eq!(painted.origin, Point::new(input.x, input.y));
     assert_eq!(painted.size, Size::new(input.width, input.height));
 
@@ -367,8 +367,12 @@ fn a_drawer_stays_in_the_visible_viewport_and_a_dialog_in_its_own() {
     assert!(alert_dialog::open_alert_dialog(&mut tree, trigger));
     let wrapper = tree.get(trigger).unwrap().parent.unwrap();
     let panel = tree.get(wrapper).unwrap().children[1];
-    let painted = rect_of(&walk(&mut tree), panel);
+    let painted = rect_of(&walk(&mut tree, visible), panel);
     assert!((painted.center().y - 400.0).abs() <= 1.0, "{painted:?}");
+    // Out of sight there, it goes to the middle of the part that is seen.
+    let top = Rect::new(Point::new(0.0, 0.0), Size::new(500.0, 300.0));
+    let painted = rect_of(&walk(&mut tree, top), panel);
+    assert!((painted.center().y - 150.0).abs() <= 1.0, "{painted:?}");
 }
 
 /// A text system that counts the layouts asked of it.
@@ -540,7 +544,8 @@ fn near(found: [f32; 4], expected: [f32; 4]) {
 }
 
 fn media_dialog() -> AlertDialog {
-    sized().media(Icon::status(IconStatus::Ok, IconLabel::Decorative).size(16))
+    let check = icon::fixture::check_document();
+    sized().media(Icon::from_document(check, IconLabel::Decorative))
 }
 
 #[test]

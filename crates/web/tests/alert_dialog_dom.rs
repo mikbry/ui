@@ -292,11 +292,62 @@ fn a_balanced_description_is_left_to_the_stylesheet() {
 }
 
 #[wasm_bindgen_test]
+fn a_text_balanced_at_any_width_says_so_inline() {
+    let (mut tree, _) = CoreMikui::new()
+        .child(mikui_core::components::Text::new("A hint"))
+        .into_parts();
+    let id = tree.get(tree.root()).unwrap().children[0];
+    tree.set_presentation(id, mikui_style::element::BalancedText::ALWAYS);
+    let tree = Rc::new(RefCell::new(tree));
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = render_tree(&tree.borrow(), &document(), &registry, "", &tree).unwrap();
+    let balanced = wrapper.query_selector("[style*='text-wrap']").unwrap();
+    let style = balanced.expect("balanced").get_attribute("style").unwrap();
+    assert!(style.contains("balance"), "{style}");
+}
+
+#[wasm_bindgen_test]
+fn popover_surfaces_fall_back_to_the_card_then_the_page() {
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(include_str!("../styles.css")));
+    let body = document().body().unwrap();
+    body.append_child(&style).unwrap();
+    let host = document().create_element("div").unwrap();
+    body.append_child(&host).unwrap();
+    let page = "--background: rgb(1, 2, 3); --foreground: rgb(4, 5, 6)";
+    let card = "--card: rgb(7, 8, 9); --card-foreground: rgb(10, 11, 12)";
+    for (theme, background, color) in [
+        (page.to_owned(), "rgb(1, 2, 3)", "rgb(4, 5, 6)"),
+        (format!("{page}; {card}"), "rgb(7, 8, 9)", "rgb(10, 11, 12)"),
+    ] {
+        host.set_attribute("style", &theme).unwrap();
+        for part in [
+            "class=\"mikui-navigation-panel\"",
+            "class=\"mikui-popover\"",
+            "data-slot=\"alert-dialog-content\"",
+        ] {
+            host.set_inner_html(&format!("<div {part}></div>"));
+            let surface = host.first_element_child().unwrap();
+            let computed = web_sys::window()
+                .unwrap()
+                .get_computed_style(&surface)
+                .unwrap()
+                .unwrap();
+            let value = |name: &str| computed.get_property_value(name).unwrap();
+            assert_eq!(value("background-color"), background, "{part}");
+            assert_eq!(value("color"), color, "{part}");
+        }
+    }
+    host.remove();
+    style.remove();
+}
+
+#[wasm_bindgen_test]
 fn a_media_icon_keeps_the_size_it_was_given() {
     let style = document().create_element("style").unwrap();
     style.set_text_content(Some(include_str!("../styles.css")));
     document().body().unwrap().append_child(&style).unwrap();
-    for (given, expected) in [(None, 24.0), (Some(20), 20.0)] {
+    for (given, expected) in [(None, 24.0), (Some(20), 20.0), (Some(16), 16.0)] {
         let icon = Icon::from_document(
             mikui_core::components::icon::fixture::check_document(),
             IconLabel::Decorative,

@@ -627,6 +627,36 @@ pub(crate) struct WalkPaint<'a> {
     pub menubars: Option<&'a crate::app::menubar::Menubars>,
 }
 
+/// Lay a dialog out centred in `window`, or in the part a person can see when
+/// it would otherwise reach outside that.
+fn in_reach<T>(
+    window: Rect,
+    seen: Option<Rect>,
+    mut insert: impl FnMut(mikui_layout::Rect) -> Option<(mikui_layout::Rect, T)>,
+) -> Option<(mikui_layout::Rect, T)> {
+    let bounds = |rect: Rect| {
+        mikui_layout::Rect::new(
+            mikui_layout::Point::new(rect.origin.x, rect.origin.y),
+            mikui_layout::Size::new(rect.size.width, rect.size.height),
+        )
+    };
+    let placed = insert(bounds(window));
+    let Some(seen) = seen.filter(|seen| *seen != window) else {
+        return placed;
+    };
+    let inside = placed.as_ref().is_some_and(|(panel, _)| {
+        panel.origin.x >= seen.origin.x - 0.5
+            && panel.origin.y >= seen.origin.y - 0.5
+            && panel.origin.x + panel.size.width <= seen.origin.x + seen.size.width + 0.5
+            && panel.origin.y + panel.size.height <= seen.origin.y + seen.size.height + 0.5
+    });
+    if inside {
+        placed
+    } else {
+        insert(bounds(seen)).or(placed)
+    }
+}
+
 /// Everything a cache hit needs to match exactly — see the module docs'
 /// "Per-subtree dirty tracking" section for why this is an exact match
 /// rather than a translate-and-reuse. `Eq`-by-value on `f32` fields is
@@ -1101,7 +1131,15 @@ impl WgpuLeafMeasure<'_> {
             ),
             width,
             max_lines,
-            || balance::widest_word(content, &self.text_system.layout(content, &spec, None)),
+            // Per line: a text system may count its clusters from each line.
+            || {
+                content
+                    .split('\n')
+                    .map(|line| {
+                        balance::widest_word(line, &self.text_system.layout(line, &spec, None))
+                    })
+                    .fold(0.0, f32::max)
+            },
             |width| balance::line_count(&self.text_system.layout(content, &spec, Some(width))),
         )
     }
@@ -3741,13 +3779,16 @@ fn walk_app_tree_inner_with_snapshot(
         if !mikui_core::components::dialog::is_dialog(tree, trigger) {
             return None;
         }
-        let visible = mikui_layout::Rect::new(
-            mikui_layout::Point::new(visible.origin.x, visible.origin.y),
-            mikui_layout::Size::new(visible.size.width, visible.size.height),
-        );
-        layout_result
-            .insert_dialog(tree, &registered_measure, viewport.width, panel.id, visible)
-            .map(|(rect, footer)| (trigger, rect, footer))
+        in_reach(visible, anchor_viewport, |visible| {
+            layout_result.insert_dialog(
+                tree,
+                &registered_measure,
+                viewport.width,
+                panel.id,
+                visible,
+            )
+        })
+        .map(|(rect, footer)| (trigger, rect, footer))
     });
     crate::components::navigation_menu::retained::place_controls(
         tree,
@@ -4033,24 +4074,22 @@ fn walk_app_tree_inner_with_snapshot(
         if let Some((trigger, panel)) = alert_dialog_panel(tree) {
             let visible =
                 modal_viewport.unwrap_or(Rect::new(Point::new(0.0, 0.0), options.viewport));
-            let visible = mikui_layout::Rect::new(
-                mikui_layout::Point::new(visible.origin.x, visible.origin.y),
-                mikui_layout::Size::new(visible.size.width, visible.size.height),
-            );
             let geometry = if mikui_core::components::dialog::is_dialog(tree, trigger) {
                 generic_dialog
                     .filter(|(id, _, _)| *id == trigger)
                     .map(|(_, rect, footer)| (rect, footer))
             } else {
-                layout_result
-                    .insert_alert_dialog(
-                        tree,
-                        &registered_measure,
-                        viewport.width,
-                        panel.id,
-                        visible,
-                    )
-                    .map(|(rect, footer)| (rect, Some(footer)))
+                in_reach(visible, anchor_viewport, |visible| {
+                    layout_result
+                        .insert_alert_dialog(
+                            tree,
+                            &registered_measure,
+                            viewport.width,
+                            panel.id,
+                            visible,
+                        )
+                        .map(|(rect, footer)| (rect, Some(footer)))
+                })
             };
             if let Some((rect, footer)) = geometry {
                 let rect = Rect::new(
