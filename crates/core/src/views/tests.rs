@@ -152,13 +152,19 @@ fn a_closed_or_foreign_handle_reaches_nobody() {
                 let other_row = other.scope().run(|| other.state(1)).unwrap();
                 let foreign = Child::default();
                 let other = screen(other, other_row, &foreign);
-                let inside = foreign.clone();
+                let (inside, unmoved) = (foreign.clone(), foreign.clone());
                 drive(
                     other,
                     vec![
                         step(move |_| {
+                            let own = inside.scope.get().unwrap();
+                            assert_eq!(own.key(), first.key(), "an equal place");
+                            assert!(!request_run(first), "from another application");
                             assert!(!request_run(scope), "from another application");
-                            assert!(request_run(inside.scope.get().unwrap()));
+                        }),
+                        step(move |_| {
+                            assert_eq!(unmoved.runs.get(), 1);
+                            assert!(request_run(unmoved.scope.get().unwrap()));
                         }),
                         step(|_| {}),
                     ],

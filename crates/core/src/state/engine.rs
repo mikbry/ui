@@ -250,6 +250,12 @@ fn check_current(application: u64) -> Result<(), StateError> {
     }
 }
 
+/// The engine of the application whose code is running.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn current() -> Option<Rc<Inner>> {
+    find(CURRENT.try_with(Cell::get).ok().flatten()?)
+}
+
 /// The engine of `application`, for teardown, which any code may ask for.
 pub(crate) fn find(application: u64) -> Option<Rc<Inner>> {
     ENGINES

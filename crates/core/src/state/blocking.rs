@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use super::engine::contain;
+use super::engine::{contain, current};
 use super::task::lock;
 
 /// Why work on another thread has no result.
@@ -19,6 +19,9 @@ pub enum BlockingError {
     /// Its thread could not be created, for this reason.
     #[error("the worker thread did not start: {0}")]
     NotStarted(String),
+    /// It was asked for while a view was running.
+    #[error("a view is running, so start work in a handler or a task")]
+    ViewRun,
 }
 
 /// Tells work on another thread that nobody waits for its result.
@@ -56,6 +59,14 @@ pub fn spawn_blocking<R: Send + 'static>(
         result: None,
         waker: None,
     }));
+    if let Some(engine) = current() {
+        if let Some(run) = engine.run.borrow_mut().as_mut() {
+            // Nothing is dropped while the view runs.
+            run.refuse(Some(Box::pin(async move { drop(work) })));
+            lock(&shared).result = Some(Err(BlockingError::ViewRun));
+            return Blocking { shared, stop };
+        }
+    }
     let (of_worker, flag) = (Arc::clone(&shared), Stop(Arc::clone(&stop)));
     let started = std::thread::Builder::new()
         .name("mikui-blocking".into())

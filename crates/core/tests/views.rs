@@ -3,6 +3,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use mikui_core::application::{Application, Cx, EventContext, RunningWindow, ViewError, Window};
@@ -12,7 +14,7 @@ use mikui_core::components::{
     ScrollArea, Text, TextField, View,
 };
 use mikui_core::platform::{PlatformEvent, TestPlatform, TimerToken, WindowId};
-use mikui_core::state::{State, StateError, Task, TaskError};
+use mikui_core::state::{spawn_blocking, State, StateError, Task, TaskError};
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 
 type Count = Rc<Cell<usize>>;
@@ -218,6 +220,8 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
     let polls = Count::default();
     let older: Rc<RefCell<Option<Task>>> = Rc::default();
     let scope = app.scope();
+    let started = Arc::new(AtomicBool::new(false));
+    let in_view = Arc::clone(&started);
     let (states, spawned, polled, old) = (
         Rc::clone(&made),
         Rc::clone(&tasks),
@@ -238,6 +242,10 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
             let task = cx.spawn(async move { bump(&polled) });
             assert_eq!(task.result(), Some(Err(TaskError::ViewRun)));
             spawned.borrow_mut().push(task);
+            let started = Arc::clone(&in_view);
+            drop(spawn_blocking(move |_| {
+                started.store(true, Ordering::SeqCst)
+            }));
             old.borrow().as_ref().expect("spawned").cancel();
             let states = Rc::clone(&states);
             view = view
@@ -266,7 +274,7 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
                 let errors = window.take_errors();
                 assert!(discarded(&errors, "under one parent"), "{errors:?}");
                 let refused = |error: &&ViewError| matches!(error, ViewError::Refused { .. });
-                assert_eq!(errors.iter().filter(refused).count(), 2);
+                assert_eq!(errors.iter().filter(refused).count(), 3);
                 assert_eq!(states.borrow()[0].try_get(), Err(StateError::Closed));
                 b.set(1);
             }),
@@ -291,6 +299,10 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
         ],
     );
     assert_eq!(polls.get(), 0);
+    // The refused closure was dropped, and with it the only other handle: no
+    // thread holds it.
+    assert!(!started.load(Ordering::SeqCst));
+    assert_eq!(Arc::strong_count(&started), 1);
     assert_eq!(runs.get(), 5);
     let older = older.borrow();
     let older = older.as_ref().expect("spawned");
@@ -325,6 +337,7 @@ fn a_run_beside_a_text_field_and_an_open_menu_keeps_their_state() {
         nodes: Vec<NodeId>,
         field: (String, usize, Option<usize>),
         focused: Option<NodeId>,
+        hovered: Option<NodeId>,
         scrolled: Option<f32>,
         menus: usize,
     }
@@ -344,6 +357,7 @@ fn a_run_beside_a_text_field_and_an_open_menu_keeps_their_state() {
             nodes: nodes(window),
             field: (props.value.clone(), props.caret, props.anchor),
             focused: window.tree.focused_text_field(),
+            hovered: window.interaction.hovered(&window.tree),
             scrolled: window.interaction.scroll_offset(&window.tree, area),
             menus: overlay::layers(&window.tree, VIEWPORT).len(),
         }
@@ -376,8 +390,10 @@ fn a_run_beside_a_text_field_and_an_open_menu_keeps_their_state() {
                         _ => {}
                     }
                 }
+                window.interaction.hovered_node = Some(trigger);
                 let held = held(window);
                 assert_eq!(held.menus, 1);
+                assert_eq!(held.hovered, Some(trigger));
                 assert!(held.focused.is_some());
                 // A composing field reports nothing until it ends.
                 assert!(window.tree.take_action_report().is_none());
@@ -594,6 +610,80 @@ fn rows_keep_their_state_by_key() {
             }),
         ],
     );
+}
+
+#[test]
+fn a_row_whose_root_becomes_another_kind_keeps_its_place() {
+    let app = Application::new();
+    let ids = app.state(vec![1, 2, 3]);
+    let main = Count::default();
+    let seen = Rc::clone(&main);
+    let states: Rc<RefCell<HashMap<u32, State<u32>>>> = Rc::default();
+    let kept = Rc::clone(&states);
+    let app = app
+        .window(Window::new().view(move |cx| {
+            bump(&seen);
+            column(ids.get().into_iter().map(|id| {
+                let kept = Rc::clone(&kept);
+                cx.component(id, move |cx| {
+                    let own = cx.state(|| 0);
+                    kept.borrow_mut().insert(id, own);
+                    let label = format!("{id}:{}", own.get());
+                    Shape(match own.get() {
+                        0 => Box::new(Text::new(label)),
+                        _ => Box::new(Button::new(label).on_press(|| {})),
+                    })
+                })
+            }))
+        }))
+        .register::<Shape>();
+    let shown = |window: &RunningWindow| -> Vec<String> {
+        let found = nodes(window).into_iter();
+        found
+            .filter_map(|id| match &window.tree.get(id).unwrap().kind {
+                NodeKind::Text(text) => Some(format!("text {}", text.content)),
+                NodeKind::Button(button) => Some(format!("button {}", button.label)),
+                _ => None,
+            })
+            .collect()
+    };
+    let replaced: Rc<Cell<Option<NodeId>>> = Rc::default();
+    let sorted = Rc::clone(&replaced);
+    drive(
+        app,
+        vec![
+            step(move |_| states.borrow()[&2].set(4)),
+            step(move |cx| {
+                assert_eq!(main.get(), 1, "the row ran alone");
+                let window = window(cx, 0);
+                assert_eq!(shown(window), ["text 1:0", "button 2:4", "text 3:0"]);
+                replaced.set(Some(button(window, "2:4").0));
+                ids.set(vec![3, 1, 2]);
+            }),
+            step(move |cx| {
+                let window = window(cx, 0);
+                assert_eq!(window.take_errors(), []);
+                assert_eq!(shown(window), ["text 3:0", "text 1:0", "button 2:4"]);
+                assert_eq!(Some(button(window, "2:4").0), sorted.get());
+            }),
+        ],
+    );
+}
+
+/// Lowers whatever it holds, as its own output.
+struct Shape(Box<dyn Component>);
+
+impl Component for Shape {}
+
+impl LowerToTree for Shape {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        registry.lower(self.0.as_mut(), tree, parent)
+    }
 }
 
 #[test]
