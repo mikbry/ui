@@ -315,8 +315,8 @@ pub fn reconcile_checked(
 }
 
 /// Make the live node `id` equal to `spare_node`, in its place among its
-/// siblings. A node of another kind is replaced. A key that `spare_node` does
-/// not have is kept.
+/// siblings. A node of another kind, or one that does not have the key of
+/// `spare_node`, is replaced. A key that `spare_node` does not have is kept.
 ///
 /// Ids in the spare subtree must not point outside of it. Hooks of the live
 /// node's ancestors do not run. Only inherited text style is resolved against
@@ -416,6 +416,9 @@ fn plan_children(
         return Err(ReconcileError::Unsupported("the live parent is gone"));
     }
     refuse_windowed(live, Some(parent))?;
+    if spare.get(spare_root).is_none() {
+        return Err(ReconcileError::Unsupported("the spare parent is gone"));
+    }
     let mut plan = Plan {
         parent,
         top: Top::Children(spare_root),
@@ -453,7 +456,8 @@ fn plan_node(
             return Err(ReconcileError::DuplicateKey(new_key.clone()));
         }
     }
-    let found = (kind_of(old) == kind_of(new)).then_some(id);
+    let same_key = new_key.is_none() || new_key == key(live, id);
+    let found = (same_key && kind_of(old) == kind_of(new)).then_some(id);
     let mut plan = Plan {
         parent,
         top: Top::Node {
@@ -489,6 +493,15 @@ fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> HashMap<NodeId, Nod
     for &id in &plan.removed {
         live.remove_node(id);
     }
+    // An action that a node outside names keeps its handler, and a matched
+    // node gets another one.
+    let inside: HashSet<_> = plan.pairs.iter().filter_map(|pair| pair.live).collect();
+    let outside = |live: &AppTree, action: ActionId| {
+        let namers = live.actions.namers(action).iter();
+        namers
+            .filter(|id| !inside.contains(id))
+            .any(|&id| named_actions(live, id).contains(&action))
+    };
     // Handlers are moved, never compared.
     let mut taken = HashSet::new();
     let mut moves = Vec::new();
@@ -497,7 +510,7 @@ fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> HashMap<NodeId, Nod
         let mut old = pair
             .live
             .map_or_else(Vec::new, |id| node_actions(live, id, &old_presses));
-        old.retain(|&to| taken.insert(to));
+        old.retain(|&to| !outside(live, to) && taken.insert(to));
         for from in node_actions(spare, pair.spare, &new_presses) {
             let purpose = new_purposes.get(&from);
             let to = old
@@ -658,6 +671,19 @@ fn match_children(
     Ok(())
 }
 
+/// The actions a node names: a Button's press and the declared properties.
+pub(crate) fn named_actions(tree: &AppTree, id: NodeId) -> Vec<ActionId> {
+    let Some(found) = tree.get(id) else {
+        return Vec::new();
+    };
+    let mut named: Vec<_> = press_of(found).into_iter().collect();
+    if let NodeKind::Custom { props, .. } = &found.kind {
+        let declared = facts(tree, id).action_props.iter();
+        named.extend(declared.filter_map(|&name| props.get(name).and_then(parse::<ActionId>)));
+    }
+    named
+}
+
 /// The press a `Button` names.
 fn press_of(node: &Node) -> Option<ActionId> {
     match &node.kind {
@@ -723,7 +749,7 @@ fn purposes(
 }
 
 /// Refuse, before the first write, everything that could not be applied whole.
-fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), ReconcileError> {
+fn validate(live: &mut AppTree, spare: &AppTree, plan: &Plan) -> Result<(), ReconcileError> {
     use ReconcileError::Unsupported;
 
     check_references(spare, plan)?;
@@ -771,7 +797,8 @@ fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reconcil
     for pair in &plan.pairs {
         for item in &spare.nodes[pair.spare.index() as usize].attachments {
             if let Some(remap) = item.meta.remap {
-                drop(remap(&*item.value, &ids));
+                // Its destructor may read the live tree, borrowed here.
+                live.retire(remap(&*item.value, &ids));
             }
         }
         match &node(spare, pair.spare).kind {
@@ -783,7 +810,12 @@ fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reconcil
             }
             NodeKind::Custom { props, .. } => {
                 let facts = facts(spare, pair.spare);
-                for (name, value) in props.as_object().into_iter().flatten() {
+                // Only the members of an object can be declared.
+                let members = props.as_object().filter(|_| !is_an_id(props));
+                if members.is_none() && holds_an_id(props) {
+                    return Err(Unsupported("an id in a property that is not declared"));
+                }
+                for (name, value) in members.into_iter().flatten() {
                     if facts.action_props.contains(&name.as_str()) {
                         if !value.is_null() {
                             ids.action(declared(value)?);
@@ -870,13 +902,16 @@ fn parse<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Option<T>
 fn holds_an_id(value: &serde_json::Value) -> bool {
     use serde_json::Value;
     match value {
-        Value::Object(map) => {
-            (map.len() == 2 && map.contains_key("index") && map.contains_key("generation"))
-                || map.values().any(holds_an_id)
-        }
+        Value::Object(map) => is_an_id(value) || map.values().any(holds_an_id),
         Value::Array(items) => items.iter().any(holds_an_id),
         _ => false,
     }
+}
+
+fn is_an_id(value: &serde_json::Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        map.len() == 2 && map.contains_key("index") && map.contains_key("generation")
+    })
 }
 
 /// The spare node's kind with live ids and the live node's own properties.
@@ -1056,6 +1091,8 @@ fn write_values(
     }
     slot.key = new_slot.key.clone();
     slot.facts = new_slot.facts;
+    live.note_names(id);
+    let slot = &mut live.nodes[index];
     // Not a change: nothing that is shown differs.
     #[cfg(debug_assertions)]
     {

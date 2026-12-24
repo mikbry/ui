@@ -110,6 +110,9 @@ struct Slot {
     purpose: Option<&'static str>,
     /// Counts registrations, so that the later ones can be found.
     born: u64,
+    /// The nodes that have named this action in a press or a declared
+    /// property. One may be gone or name another by now.
+    namers: Vec<NodeId>,
 }
 
 impl ActionRegistry {
@@ -211,6 +214,7 @@ impl ActionRegistry {
             slot.owner = self.allocation_owner;
             slot.purpose = None;
             slot.born = born;
+            slot.namers.clear();
             ActionId {
                 index,
                 generation: slot.generation,
@@ -223,6 +227,7 @@ impl ActionRegistry {
                 owner: self.allocation_owner,
                 purpose: None,
                 born,
+                namers: Vec::new(),
             });
             ActionId {
                 index,
@@ -278,6 +283,28 @@ impl ActionRegistry {
     pub(crate) fn set_purpose(&mut self, id: ActionId, purpose: &'static str) {
         if self.contains(id) {
             self.slots[id.index as usize].purpose = Some(purpose);
+        }
+    }
+
+    /// Note that `node` names `id`, and forget the namers that `keep` refuses.
+    pub(crate) fn add_namer(&mut self, id: ActionId, node: NodeId, keep: impl Fn(NodeId) -> bool) {
+        if self.contains(id) {
+            let namers = &mut self.slots[id.index as usize].namers;
+            if !namers.contains(&node) {
+                // Only when it has doubled, for an action that many nodes share.
+                if namers.len().is_power_of_two() {
+                    namers.retain(|&other| keep(other));
+                }
+                namers.push(node);
+            }
+        }
+    }
+
+    pub(crate) fn namers(&self, id: ActionId) -> &[NodeId] {
+        if self.contains(id) {
+            &self.slots[id.index as usize].namers
+        } else {
+            &[]
         }
     }
 

@@ -44,15 +44,37 @@ pub(crate) fn declare(
     if let Some(root) = highlight {
         tree.set_facts(root, &HIGHLIGHT);
     }
-}
-
-/// The preview's text follows the live `open`, also when the text is new.
-pub(crate) fn declare_preview(tree: &mut AppTree, text: NodeId, trigger: NodeId) {
-    tree.set_facts(text, &PREVIEW);
+    // The panel, the highlight and a preview's text follow the live `open`,
+    // also when they or the trigger are new.
     tree.set_after_run(trigger, |tree, trigger, _| {
         let open = is_disclosure_open(tree, trigger);
         write_disclosure_open(tree, trigger, open);
+        if let Some(panel) = content_id_of(tree, trigger) {
+            set_disclosure_content_open(tree, panel, open);
+        }
+        sync_highlight(tree, trigger, open);
     });
+}
+
+/// Put the open highlight of `trigger`'s root in step with `open`.
+fn sync_highlight(tree: &mut AppTree, trigger: NodeId, open: bool) {
+    let Some(NodeKind::Custom { props, .. }) = tree.get(trigger).map(|node| &node.kind) else {
+        return;
+    };
+    let root = serde_json::from_value::<NodeId>(props["highlight_root"].clone()).ok();
+    let Some((root, node)) = root.and_then(|root| Some((root, tree.get(root)?))) else {
+        return;
+    };
+    // The recipe's token is the first one; a caller's own is further on.
+    if (node.class.raw().split_whitespace().next() == Some("bg-muted")) != open {
+        let class = mikui_style::collapsible::set_highlight(node.class.raw(), open);
+        let _ = tree.set_class(root, &class);
+    }
+}
+
+/// The preview's text is kept, and written again from the live `open`.
+pub(crate) fn declare_preview(tree: &mut AppTree, text: NodeId) {
+    tree.set_facts(text, &PREVIEW);
 }
 
 /// An Accordion after a comparison. A single-open group keeps one item open,

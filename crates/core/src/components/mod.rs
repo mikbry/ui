@@ -491,7 +491,7 @@ impl LoweringRegistry {
         let type_id = any_ref.type_id();
         let _lowering = crate::views::lowering(type_id);
         if let Some(handler) = self.handlers.get(&type_id) {
-            handler(component, tree, parent, self)
+            handler(component, &mut tree.building(), parent, self)
         } else {
             Err(ClassParseError::UnknownToken(format!(
                 "<unregistered component type {type_id:?}>"

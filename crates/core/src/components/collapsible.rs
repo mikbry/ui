@@ -201,7 +201,7 @@ impl LowerToTree for Collapsible {
         )?;
 
         if let Some(text) = text_id {
-            disclosure::declare_preview(tree, text, trigger_id);
+            disclosure::declare_preview(tree, text);
         }
 
         if self.quiet_trigger {

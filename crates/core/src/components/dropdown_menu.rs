@@ -357,6 +357,9 @@ impl LowerToTree for DropdownMenu {
     ) -> Result<NodeId, ClassParseError> {
         let _origin = self.origin.enter();
         let root = tree.push_view(parent, self.recipe.root)?;
+        // A trigger that reflects the choice, and the label the view gave it,
+        // taken before the menu writes the chosen entry there.
+        let mut reflected = None;
         let result = tree.with_owned_actions(root, |tree| {
             let trigger = self.trigger.lower_to_tree(tree, root, registry)?;
             tree.set_presentation(
@@ -368,6 +371,11 @@ impl LowerToTree for DropdownMenu {
             );
             if self.reflect_choice {
                 tree.set_presentation(trigger, ChoiceLabel);
+                if let Some(mikui_runtime::NodeKind::Button(button)) =
+                    tree.get(trigger).map(|node| &node.kind)
+                {
+                    reflected = Some((trigger, button.label.clone()));
+                }
             }
             if self.prefer_above {
                 tree.set_presentation(trigger, overlay::PreferAbove);
@@ -388,7 +396,7 @@ impl LowerToTree for DropdownMenu {
         if result.is_err() {
             tree.remove_node(root);
         } else {
-            compare::keep_state(tree, root);
+            compare::keep_state(tree, root, reflected);
         }
         result.map(|()| root)
     }
