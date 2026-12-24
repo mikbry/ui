@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {trackMessagePaint} from './canvas-paint.mjs';
+import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
@@ -127,7 +127,7 @@ try {
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
     await cdp.send('Page.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument',
-      {source: `if (navigator.gpu) { (${trackMessagePaint})(); ${setup} }`});
+      {source: `if (navigator.gpu) { ${CANVAS_BACKDROP}; (${trackMessagePaint})(); ${setup} }`});
     const previous = await evaluate(cdp, 'performance.timeOrigin');
     await cdp.send('Page.reload');
     for (let attempt = 0; attempt < 200; attempt++) {

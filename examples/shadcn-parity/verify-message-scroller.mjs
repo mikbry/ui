@@ -1,5 +1,5 @@
 // Exercise the live transcripts through trusted input in all three panes.
-import {trackMessagePaint} from './canvas-paint.mjs';
+import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -201,7 +201,10 @@ async function verify(cdp, host, dir) {
   const releaseClock = () => read('delete performance.now; delete window.heldTime');
   const advanceStream = ms => host === 'gpu' && read(`window.heldTime += ${ms}`);
   // Install before the first viewport change allocates its size-matched texture.
-  if (host === 'gpu') await read(`(${trackMessagePaint})()`);
+  if (host === 'gpu') {
+    await read(CANVAS_BACKDROP);
+    await read(`(${trackMessagePaint})()`);
+  }
   if (host === 'reference') await read(`document.documentElement.dir = ${JSON.stringify(dir)}`);
   const state = row => read(host === 'gpu' ? gpuState(row) : domState(row, host === 'reference'));
   async function until(row, match, label, attempts = 60) {
