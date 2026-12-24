@@ -10,14 +10,14 @@ nowhere else. A folder can go once its last "nowhere" row is gone.
 | Folder | Rows tested elsewhere | Rows tested nowhere else | Main behaviour that would be lost |
 | --- | ---: | ---: | --- |
 | `calendar-dom` | 1 | 19 | Keyboard navigation, focus and range repair of `WebCalendar` |
-| `calendar-native` | 4 | 6 | Pixel readback of the calendar painter; the example's own input handling |
+| `calendar-native` | 5 | 7 | Pixel readback of the calendar painter; the example's own input handling |
 | `carousel-dom` | 1 | 14 | Keyboard, focus and accessibility of `WebCarousel` |
-| `carousel-native` | 7 | 23 | The forward arrow on the last slide without looping; the example's own focus and mount handling |
+| `carousel-native` | 7 | 25 | The forward arrow on the last slide without looping; the example's own focus and mount handling |
 | `date-picker-dom` | 3 | 45 | Focus return, stacked popups, trigger changes and teardown of `WebDatePicker` |
-| `date-picker-native` | 4 | 30 | `Calendar::set_range` moving the active date down to a new end; the example's own overlay handling |
-| `dialog-dom` | 9 | 72 | Nested dialogs, close reasons, popups inside a dialog, all of `WebDrawer` |
+| `date-picker-native` | 4 | 31 | `Calendar::set_range` moving the active date down to a new end; the example's own overlay handling |
+| `dialog-dom` | 9 | 74 | Nested dialogs, close reasons, popups inside a dialog, all of `WebDrawer` |
 | `dropdown-dom` | 5 | 55 | Submenus, focus races, several menus on one page, teardown of `WebDropdown` |
-| `dropdown-native` | 2 | 41 | `OverlayBinding::confirm_key` with a submenu; the example's own menu handling |
+| `dropdown-native` | 2 | 42 | `OverlayBinding::confirm_key` with a submenu; the example's own menu handling |
 | `sheet-dom` | 4 | 34 | Focus, tab order, geometry and teardown of `WebSheet` |
 
 Two folders also have users, which must move first: `dialog-dom/check.mjs` starts 20
@@ -35,7 +35,7 @@ of the `web-showcase` browser scripts in CI, and `native-showcase` depends on
 
 ## Do the checks still pass?
 
-Yes, all of them, run at `23a0df24` on macOS:
+Yes, except one that could not be measured. They were run at `23a0df24` on macOS:
 
 | Checks | Result | In CI |
 | --- | --- | --- |
@@ -43,6 +43,9 @@ Yes, all of them, run at `23a0df24` on macOS:
 | `check.mjs` of the six `-dom` folders, in Chrome; the one of `dialog-dom` includes the Drawer | 6 of 6 passed | no |
 | `sheet-dom/check.mjs --responsive` and `--parity` | passed | no |
 | The four native `acceptance` programs on Metal, with outline and with bitmap text | 8 of 8 runs passed | no |
+| `--window-smoke` of `calendar-native`, `carousel-native` and `date-picker-native`, and the `HEADLESS` start of the first two | passed | no |
+| `--window-smoke` of `dropdown-native` | not measured: 0 of 3 frames were presented, with the display asleep and the screen locked. It is the only one of the four that counts presented frames; the others count redraws | no |
+| The 20 browser scripts that `dialog-dom/check.mjs` starts | passed in main's own CI run | yes, in `browser-scripts` |
 
 ## Native folders
 
@@ -54,7 +57,7 @@ CI job legend (all in `.github/workflows/ci.yml`):
 - probe = `test (workspace-default)`, macOS leg only (push to main, or a PR labelled `ci:full-matrix`); on Linux the test prints a message and passes
 - `-` = nothing to run (verdict is nowhere)
 
-The Rust tests of all four folders run today in `test (workspace-default)`. None of the four `acceptance` binaries is built or run by CI: they need `--features acceptance` and no workflow passes it. Their rows below therefore describe manual checks. None of the four folders has a browser or measuring script.
+The Rust tests of all four folders run today in `test (workspace-default)`. None of the four `acceptance` binaries is built or run by CI: they need `--features acceptance` and no workflow passes it. Their rows below therefore describe manual checks, and so do the rows for the window checks (`--window-smoke`) and the `HEADLESS` start: no workflow runs those either. None of the four folders has a browser or measuring script.
 
 ### dropdown-native
 
@@ -109,6 +112,7 @@ Exercises an example-only `Recipe` (`src/projection.rs`) and winit `Host` (`src/
 | acceptance.rs:378-399 | Native repeat Enter inert; disabled row click inert; Down skips it | Recipe | nowhere (recipe only here). Closest: `crates/core/src/headless/dropdown.rs:413` `pointer_selection_guards_disabled_and_invalid_rows_and_confirms_once`, `crates/graphics/src/input_router.rs:2607` `repeat_of_a_swallowed_key_replays_the_original_verdict`; lacks native decoding into the recipe | - |
 | acceptance.rs:400-427 | Native Space confirm, row click, Escape, focus return | Recipe | nowhere (recipe only here) | - |
 | acceptance.rs:428-441 | Outside press does not open the other menu; blur closes; release after hide inert | Recipe | nowhere (recipe only here). Closest: `crates/graphics/src/input_router.rs:3367` `outside_press_dismisses_only_the_topmost_overlay_when_stacked`, `crates/graphics/src/input_router.rs:3816` `window_focus_loss_dismisses_a_popover_via_the_shared_policy`; lacks cross-mount and remount cases | - |
+| host.rs:61-73, 166-168 (`--window-smoke`) | A real window presents three frames within ten seconds, or the run fails; the failure path has its own Rust test above | `Host` (host.rs), WgpuApp surface | nowhere. `native-showcase --component=dropdown --window-smoke` runs the same host, not in CI | - |
 
 Missing elsewhere:
 
@@ -171,6 +175,7 @@ Tests are in `src/tests.rs`; `acceptance.rs` also drives the AppKit probe fixtur
 | acceptance.rs:373-387 | Focus loss closes; repeats cannot reopen, fresh key can | Recipe | nowhere (recipe only here). Closest: `crates/graphics/src/input_router.rs:3816` `window_focus_loss_dismisses_a_popover_via_the_shared_policy`; lacks key state | - |
 | acceptance.rs:389-404 | Real window resize with a press held: release inert | Recipe | nowhere (recipe only here) | - |
 | acceptance.rs:405-411 | Hidden mounts ignore a late release | Recipe | nowhere (recipe only here) | - |
+| main.rs:111-132 (`--window-smoke`) | With the calendar open, three window redraws run with a renderer and laid-out regions | `Host` (main.rs), Recipe, WgpuApp surface | nowhere (closest: the workspace jobs only compile this program) | - |
 
 Missing elsewhere:
 
@@ -228,13 +233,15 @@ The recipe's mount tracking, host buttons, focus order and activation exist only
 | acceptance.rs:243-258 | Removal with duplicate present: no state transfer, scene empty | Recipe | nowhere (recipe only here). Closest: `crates/runtime/src/tree.rs:3845` `removed_node_slot_is_recycled_with_a_bumped_generation`; lacks recipe state | - |
 | acceptance.rs:266-271 | 1920x1440 at scale 2 gives a 960 logical width | WgpuApp::set_surface_size | covered: `crates/graphics/src/app.rs:9547` `set_surface_size_rebuilds_the_declarative_scene_with_no_stale_frame` | gfx |
 | acceptance.rs:272-276 | Recipe controls present at 960 wide; suppressed, with focus cleared, below 700x700 | Recipe paint | nowhere (recipe only here) | - |
+| main.rs:105-121 (`--window-smoke`) | Three window redraws run with a renderer, and the last host button is laid out | `Host` (main.rs), Recipe, WgpuApp surface | nowhere (closest: the workspace jobs only compile this program) | - |
+| main.rs:137-144 (`HEADLESS`) | Without a window, the registered scene lays out the last host button | Recipe, WgpuRendererRegistry | nowhere outside this folder; its test `input_boundaries_host_ownership_focus_recovery_and_registration` asserts the same | - |
 
 Missing elsewhere:
 
 Library behaviour that loses its only check:
 
 - (manual acceptance only) GPU readback of `carousel()` with a slide drawn through its callback.
-- (runs in CI today and in acceptance) `navigation_key` at the upper non-looping end.
+- (manual acceptance only) `navigation_key` with the forward arrow at the upper non-looping end. The Rust tests of this folder press only the backward arrow at the lower end.
 
 Recipe-only behaviour (goes away with the recipe):
 
@@ -261,13 +268,14 @@ Keyboard arming, pointer capture, focus order and mount tracking exist only here
 | acceptance.rs:79-81 | PageDown clamps to the range end | Calendar | covered: `crates/core/src/headless/calendar.rs:483` `keyboard_crossings_clamps_and_focus_are_independent_of_selection` | core |
 | acceptance.rs:82 | Next has no hit rect when it cannot advance | calendar() | covered: `crates/graphics/src/components/calendar.rs:135` `normal_recipes_respect_disabled_days_and_invalid_geometry` | gfx |
 | acceptance.rs:83-91 | Disabled: key refused, no day is clickable | Calendar, calendar() | covered: `crates/core/src/headless/calendar.rs:483` `keyboard_crossings_clamps_and_focus_are_independent_of_selection`; `crates/graphics/src/components/calendar.rs:135` `normal_recipes_respect_disabled_days_and_invalid_geometry` | core, gfx |
-| acceptance.rs:92-98 | New range clears the selection and clamps the active day | Calendar::set_range | nowhere. Closest: `crates/core/src/headless/calendar.rs:452` `range_selection_notifications_and_structural_repair`, `crates/web/tests/owner_callback_reentry.rs:63` `calendar_change_can_read_selection_through_public_select`; lacks the active date clamped down to the new upper end (the web test covers the cleared selection, in `wasm32-browser-tests`) | - |
+| acceptance.rs:92-98 | New range clears the selection and clamps the active day | Calendar::set_range | covered: `examples/date-picker-native/src/tests.rs:123` `disabled_silhouettes_range_repair_and_navigation_clamps`, on the calendar of its picker; that test goes away if its folder does. Cleared selection also: `crates/web/tests/owner_callback_reentry.rs:65` `calendar_change_can_read_selection_through_public_select` | test (workspace-default) |
+| main.rs:107-121 (`--window-smoke`) | Three window redraws run with a renderer and laid-out regions | `Host` (main.rs), Recipe, WgpuApp surface | nowhere (closest: the workspace jobs only compile this program) | - |
+| main.rs:135-139 (`HEADLESS`) | Without a window, the registered scene has regions | Recipe, WgpuRendererRegistry | nowhere (closest: this folder's one Rust test, which uses the regions without a separate assertion) | - |
 
 Missing elsewhere:
 
 Library behaviour that loses its only check:
 
-- (manual acceptance only) `Calendar::set_range` clamping the active date down. Also checked, in CI, by date-picker-native.
 - (manual acceptance only) GPU readback of `calendar()` (hit rects are tested, paint state is not). Also in date-picker-native.
 
 Recipe-only behaviour (goes away with the recipe):
@@ -577,6 +585,15 @@ Exercises `crates/web/src/dialog.rs` (WebDialog, WebDialogLayer), `crates/web/sr
 
 Harness mode: when `check.mjs` is given a `--<name>` flag it does not load this folder's recipe. It serves the web showcase, runs `check<Name>` imported from `examples/web-showcase/check-<name>.mjs`, then for entries with `samples` navigates to the sample's fragment at two viewport sizes and asserts the first sample is in view, and finally asserts no browser errors. `examples/web-showcase/run-browser-checks.sh` runs 20 scripts this way in `browser-scripts`. `check.mjs` also statically imports `./check-drawer.mjs`, so deleting the folder, or only that file, breaks that CI job until the harness is moved.
 
+#### `check.mjs` with a flag (harness mode)
+
+The assertions of the 20 scripts belong to `examples/web-showcase` and stay with it. These are the harness's own; they run in CI today, in `browser-scripts`.
+
+| Check | Behaviour | Code exercised | Tested elsewhere (path:line, name) | CI job |
+|---|---|---|---|---|
+| check.mjs:139-161 | Loading the page with a fragment shows the first sample of Kbd, Typography, Slider, Toggle and Toggle Group inside the viewport, at 1024x400 and 360x469 | web showcase page and fragment scroll | nowhere for these five (closest: examples/web-showcase/check-input-group.mjs:215 and check-item.mjs:148, same behaviour for Input Group and Item) | - |
+| check.mjs:127, 163 | No browser exception or Rust error while any of the 20 scripts runs | web showcase | nowhere for these 20 (closest: examples/web-showcase/check-resizable.mjs:95, same assertion for the scripts it starts) | - |
+
 #### `check.mjs` without a flag
 
 | Check | Behaviour | Code exercised | Tested elsewhere (path:line, name) | CI job |
@@ -672,6 +689,7 @@ No CI job runs it, and nothing outside this folder uses WebDrawer. The tree Draw
 
 Missing elsewhere:
 
+- The harness's own fragment and browser error checks, as long as `web-showcase` uses it.
 - Every WebDrawer behaviour (all `check-drawer.mjs` rows).
 - WebDialog: close reasons, request_close/generation, open_from and programmatic restore, reentry, consumed/modified/held Escape, nested and covered dialogs, foreign overlay entries, focus repair and empty panel, AX description and heading, default-style bounds, drop and last-layer teardown.
 - Popups inside a modal: Escape and backdrop layering for Combobox, Popover and Menubar.
