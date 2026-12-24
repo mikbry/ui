@@ -396,13 +396,25 @@ impl Inner {
 
     /// A state is being written: every view that read it runs again.
     pub(super) fn changed(&self, state: Key) {
+        self.changed_except(state, &|_| false);
+    }
+
+    /// [`changed`](Self::changed), without the views that have `seen` it.
+    pub(super) fn changed_except(&self, state: Key, seen: &dyn Fn(Key) -> bool) {
         let readers: Vec<_> = match self.core.borrow().slots.get(state) {
             Some(slot) => slot.readers.iter().copied().collect(),
             None => return,
         };
-        for view in readers {
+        for view in readers.into_iter().filter(|&view| !seen(view)) {
             self.request(view);
         }
+    }
+
+    /// Whether the run that is going on gave this resource its first key or a
+    /// new one.
+    pub(super) fn starts_in_run(&self, resource: Key) -> bool {
+        let run = self.run.borrow();
+        run.as_ref().is_some_and(|run| run.starts(resource))
     }
 
     /// Record that the running view read `state`.

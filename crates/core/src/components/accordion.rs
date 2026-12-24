@@ -11,6 +11,7 @@ use crate::headless::Accordion as HeadlessAccordion;
 pub struct AccordionItem {
     trigger_label: String,
     open: bool,
+    decided: Option<bool>,
     disabled: bool,
     content: Vec<Box<dyn Component>>,
 }
@@ -20,13 +21,25 @@ impl AccordionItem {
         Self {
             trigger_label: trigger_label.into(),
             open: false,
+            decided: None,
             disabled: false,
             content: Vec::new(),
         }
     }
 
-    pub fn open(mut self, open: bool) -> Self {
+    /// Whether it starts open. The Accordion owns the state afterwards.
+    pub fn default_open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    /// Whether it is open, decided by the application. A press reports the
+    /// wanted state of every item to [`Accordion::on_toggle`] and changes
+    /// nothing.
+    ///
+    /// This decides the whole Accordion: an item without `open` is closed.
+    pub fn open(mut self, open: bool) -> Self {
+        self.decided = Some(open);
         self
     }
 
@@ -116,9 +129,8 @@ impl Accordion {
     /// would leave the host unable to tell "open index 1" from "the
     /// result of toggling index 1 is index 1 open, everything else
     /// closed" without re-deriving [`crate::headless::Accordion`]'s own
-    /// invariant itself. The host still owns the state and rebuilds from
-    /// it, same contract [`super::Collapsible::on_toggle`] has — this
-    /// vec is just the value to rebuild with.
+    /// invariant itself. When the application decides the items with
+    /// [`AccordionItem::open`], this is what the user asked for.
     pub fn on_toggle<F>(mut self, handler: F) -> Self
     where
         F: Fn(Vec<bool>) + 'static,
@@ -158,9 +170,18 @@ impl LowerToTree for Accordion {
         let multiple = self.multiple;
         let item_count = items.len();
 
+        // One item cannot be decided alone: a press on another may close it.
+        let decided = items.iter().any(|item| item.decided.is_some());
+        let given = |item: &AccordionItem| {
+            if decided {
+                item.decided.unwrap_or(false)
+            } else {
+                item.open
+            }
+        };
         let headless = HeadlessAccordion::builder()
             .multiple(multiple)
-            .items_from(items.iter().map(|item| item.open))
+            .items_from(items.iter().map(given))
             .build();
         let normalized_open: Vec<bool> = (0..item_count).map(|i| headless.is_open(i)).collect();
 
@@ -216,7 +237,9 @@ impl LowerToTree for Accordion {
                             let current = mirror.borrow();
                             disclosure::next_open(&current, multiple, index)
                         };
-                        *mirror.borrow_mut() = next.clone();
+                        if !decided {
+                            *mirror.borrow_mut() = next.clone();
+                        }
                         handler(next);
                         ctx.mark_dirty();
                     }))
@@ -230,9 +253,11 @@ impl LowerToTree for Accordion {
                 disclosure::Trigger {
                     label: std::mem::take(&mut item.trigger_label),
                     open,
+                    decided,
                     disabled: item.disabled,
                     multiple,
                     on_toggle_action,
+                    on_close_action: None,
                     accordion: Some(disclosure::AccordionAppearance {
                         divider: index + 1 < item_count,
                         inset: self.bordered,
@@ -312,7 +337,11 @@ mod tests {
     fn single_mode_lowers_every_item_as_a_trigger_plus_its_always_present_content() {
         let app = Mikui::new().child(
             Accordion::new()
-                .item(AccordionItem::new("One").open(true).child(Text::new("1")))
+                .item(
+                    AccordionItem::new("One")
+                        .default_open(true)
+                        .child(Text::new("1")),
+                )
                 .item(AccordionItem::new("Two").child(Text::new("2"))),
         );
 
@@ -333,8 +362,12 @@ mod tests {
     fn single_mode_enforces_the_invariant_even_if_two_items_are_marked_open() {
         let app = Mikui::new().child(
             Accordion::new()
-                .item(AccordionItem::new("One").open(true))
-                .item(AccordionItem::new("Two").open(true).child(Text::new("2"))),
+                .item(AccordionItem::new("One").default_open(true))
+                .item(
+                    AccordionItem::new("Two")
+                        .default_open(true)
+                        .child(Text::new("2")),
+                ),
         );
 
         let wrapper = wrapper_id(&app);
@@ -349,8 +382,16 @@ mod tests {
         let app = Mikui::new().child(
             Accordion::new()
                 .multiple(true)
-                .item(AccordionItem::new("One").open(true).child(Text::new("1")))
-                .item(AccordionItem::new("Two").open(true).child(Text::new("2"))),
+                .item(
+                    AccordionItem::new("One")
+                        .default_open(true)
+                        .child(Text::new("1")),
+                )
+                .item(
+                    AccordionItem::new("Two")
+                        .default_open(true)
+                        .child(Text::new("2")),
+                ),
         );
 
         let wrapper = wrapper_id(&app);
@@ -364,7 +405,7 @@ mod tests {
         let callback = Rc::clone(&observed);
         let mut app = Mikui::new().child(
             Accordion::new()
-                .item(AccordionItem::new("Open").open(true))
+                .item(AccordionItem::new("Open").default_open(true))
                 .item(AccordionItem::new("Disabled").disabled(true))
                 .item(AccordionItem::new("Next"))
                 .on_toggle(move |value| callback.borrow_mut().push(value)),
@@ -459,7 +500,7 @@ mod tests {
         let reported_in = Rc::clone(&reported);
         let mut app = Mikui::new().child(
             Accordion::new()
-                .item(AccordionItem::new("One").open(true))
+                .item(AccordionItem::new("One").default_open(true))
                 .item(AccordionItem::new("Two"))
                 .on_toggle(move |open| *reported_in.borrow_mut() = open),
         );

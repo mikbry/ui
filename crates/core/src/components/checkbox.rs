@@ -25,6 +25,8 @@ use crate::headless::Checkbox as HeadlessCheckbox;
 /// that method's and [`super::Label::for_id`]'s own doc.
 pub struct Checkbox {
     checked: bool,
+    /// `checked` and `indeterminate` are the application's.
+    decided: bool,
     indeterminate: bool,
     disabled: bool,
     invalid: bool,
@@ -37,9 +39,14 @@ pub struct Checkbox {
     origin: crate::origin::Origin,
 }
 
-/// `checked` is a start value, which the component then owns.
+/// The start values, which the component then owns.
 const FACTS: Facts = Facts {
     own_props: &["checked", "indeterminate"],
+    ..DECIDED_FACTS
+};
+
+/// The view gives every value.
+const DECIDED_FACTS: Facts = Facts {
     action_props: &["on_check_action", "on_uncheck_action"],
     ..Facts::NONE
 };
@@ -50,6 +57,7 @@ impl Checkbox {
         Self {
             origin: crate::origin::Origin::caller(),
             checked: false,
+            decided: false,
             indeterminate: false,
             disabled: false,
             invalid: false,
@@ -62,8 +70,18 @@ impl Checkbox {
         }
     }
 
+    /// Whether it starts checked. The component owns the value afterwards.
+    pub fn default_checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
+    /// Whether it is checked, decided by the application, and with it the
+    /// mark of [`indeterminate`](Self::indeterminate). A press reports the
+    /// wanted value to [`on_change`](Self::on_change) and changes nothing.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
+        self.decided = true;
         self
     }
 
@@ -132,7 +150,8 @@ impl Checkbox {
     }
 
     /// Fires with the checkbox's new value every time [`activate`]
-    /// actually flips it — same no-op-when-disabled contract
+    /// actually flips it, or with the wanted one when the application decides
+    /// [`checked`](Self::checked) — same no-op-when-disabled contract
     /// [`crate::headless::Checkbox::set_checked`] already has.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
@@ -201,6 +220,9 @@ impl LowerToTree for Checkbox {
             if self.invalid {
                 props["invalid"] = json!(true);
             }
+            if self.decided {
+                props["decided"] = json!(true);
+            }
             if self.nova {
                 props["nova"] = json!(true);
             }
@@ -209,7 +231,8 @@ impl LowerToTree for Checkbox {
             }
             props
         })?;
-        tree.set_facts(id, &FACTS);
+        let facts = if self.decided { &DECIDED_FACTS } else { &FACTS };
+        tree.set_facts(id, facts);
         if self.table_role == Some("all") && indeterminate {
             tree.set_binding(id, MixedSelection);
         }
@@ -227,6 +250,9 @@ pub(super) struct MixedSelection;
 /// `on_check_action`/`on_uncheck_action` matches the new value — mirrors
 /// [`super::toggle::activate`] exactly; see that function's own doc for
 /// the full contract every backend's activation path relies on.
+///
+/// A decided checkbox is left as it is, and so is the rest of its table; the
+/// action is the one for the wanted value.
 ///
 /// Returns `None` if `id` isn't a `"checkbox"` node, or the node is
 /// disabled.
@@ -269,6 +295,11 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
     headless.toggle();
     let new_checked = headless.is_checked();
 
+    let action = if new_checked { on_check } else { on_uncheck };
+    if is_decided(props) {
+        return action;
+    }
+
     let mut new_props = props.clone();
     new_props["checked"] = json!(new_checked);
     new_props["indeterminate"] = json!(headless.is_indeterminate());
@@ -281,7 +312,7 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
                     let Some(mut member_props) = checkbox_props(tree, member).cloned() else {
                         continue;
                     };
-                    if member_props["disabled"] != true {
+                    if member_props["disabled"] != true && !is_decided(&member_props) {
                         member_props["checked"] = json!(new_checked);
                         member_props["indeterminate"] = json!(false);
                         tree.set_custom_props(member, &member_props);
@@ -292,11 +323,12 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
         sync_table_selection(tree, table);
     }
 
-    if new_checked {
-        on_check
-    } else {
-        on_uncheck
-    }
+    action
+}
+
+/// Whether the application decides the value.
+fn is_decided(props: &serde_json::Value) -> bool {
+    props["decided"] == true
 }
 
 fn checkbox_props(tree: &AppTree, id: NodeId) -> Option<&serde_json::Value> {
@@ -366,7 +398,8 @@ pub(crate) fn sync_table_selection(tree: &mut AppTree, table: NodeId) {
         });
     for id in items {
         if selection_kind(tree, id) == Some("all") {
-            if let Some(mut props) = checkbox_props(tree, id).cloned() {
+            let props = checkbox_props(tree, id).filter(|props| !is_decided(props));
+            if let Some(mut props) = props.cloned() {
                 props["checked"] = json!(checked_rows && !unchecked_rows);
                 let mixed = tree.binding::<MixedSelection>(table).is_some()
                     || tree.binding::<MixedSelection>(id).is_some();
@@ -402,7 +435,7 @@ mod tests {
     fn checkbox_lowers_to_a_custom_node_with_its_construction_time_state() {
         let app = Mikui::new().child(
             Checkbox::new()
-                .checked(true)
+                .default_checked(true)
                 .indeterminate(false)
                 .disabled(false),
         );
@@ -431,7 +464,7 @@ mod tests {
                 TableCell::new().child(
                     Checkbox::new()
                         .id(id)
-                        .checked(checked)
+                        .default_checked(checked)
                         .disabled(disabled)
                         .select_table_row(),
                 ),
@@ -486,7 +519,12 @@ mod tests {
             .select_all_rows();
         let row = |id, checked| {
             TableRow::new().cell(
-                TableCell::new().child(Checkbox::new().id(id).checked(checked).select_table_row()),
+                TableCell::new().child(
+                    Checkbox::new()
+                        .id(id)
+                        .default_checked(checked)
+                        .select_table_row(),
+                ),
             )
         };
         let mut app = Mikui::new().child(
@@ -536,7 +574,7 @@ mod tests {
                     TableCell::new().child(
                         Checkbox::new()
                             .id(id)
-                            .checked(checked)
+                            .default_checked(checked)
                             .disabled(disabled)
                             .select_table_row(),
                     ),
@@ -581,7 +619,7 @@ mod tests {
 
     #[test]
     fn activate_flips_checked_and_writes_it_back_to_the_tree() {
-        let mut app = Mikui::new().child(Checkbox::new().checked(false));
+        let mut app = Mikui::new().child(Checkbox::new().default_checked(false));
         let root = app.tree().get(app.tree().root()).unwrap();
         let id = root.children[0];
 
@@ -598,7 +636,8 @@ mod tests {
 
     #[test]
     fn activate_on_an_indeterminate_checkbox_clears_it() {
-        let mut app = Mikui::new().child(Checkbox::new().checked(false).indeterminate(true));
+        let mut app =
+            Mikui::new().child(Checkbox::new().default_checked(false).indeterminate(true));
         let root = app.tree().get(app.tree().root()).unwrap();
         let id = root.children[0];
 
@@ -636,7 +675,7 @@ mod tests {
         let seen_in = Rc::clone(&seen);
         let mut app = Mikui::new().child(
             Checkbox::new()
-                .checked(false)
+                .default_checked(false)
                 .on_change(move |checked| seen_in.borrow_mut().push(checked)),
         );
         let root = app.tree().get(app.tree().root()).unwrap();
@@ -649,7 +688,7 @@ mod tests {
 
     #[test]
     fn activate_on_a_disabled_checkbox_is_a_no_op() {
-        let mut app = Mikui::new().child(Checkbox::new().checked(false).disabled(true));
+        let mut app = Mikui::new().child(Checkbox::new().default_checked(false).disabled(true));
         let root = app.tree().get(app.tree().root()).unwrap();
         let id = root.children[0];
 
@@ -666,7 +705,7 @@ mod tests {
     /// ([`activate_preserves_props_it_does_not_own`]).
     #[test]
     fn checkbox_id_reaches_the_lowered_node_and_survives_activate() {
-        let mut app = Mikui::new().child(Checkbox::new().checked(false).id("email-alerts"));
+        let mut app = Mikui::new().child(Checkbox::new().default_checked(false).id("email-alerts"));
         let root = app.tree().get(app.tree().root()).unwrap();
         let id = root.children[0];
         assert_eq!(

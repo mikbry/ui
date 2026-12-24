@@ -21,7 +21,8 @@ use mikui_runtime::{AppTree, ClassParseError, NodeId};
 use crate::application::RunningWindow;
 use crate::components::{Component, LowerToTree, LoweringRegistry, ScrollArea, View};
 use crate::state::engine::{access, contain, discard, Inner, Key};
-use crate::state::{expect, Scope, State, StateError, Task};
+use crate::state::resource::{self, Declared};
+use crate::state::{expect, Resource, Scope, State, StateError, Task};
 
 /// How many errors a window keeps for the application to take.
 const ERRORS_KEPT: usize = 64;
@@ -30,11 +31,12 @@ pub(crate) type Build = Rc<dyn Fn(Cx) -> Box<dyn Component>>;
 /// Where a component is in its owner's output, and its key.
 type PlaceId = (Vec<Step>, NodeKey);
 
-/// What a view function is given to declare states and components.
+/// What a view function is given to declare states, resources and components.
 ///
 /// It is `Copy`, so handlers may keep it to start tasks. It stays on the
-/// interface thread. [`state`](Self::state) and
-/// [`component`](Self::component) are for the run of the view it was given to.
+/// interface thread. [`state`](Self::state),
+/// [`resource`](Self::resource) and [`component`](Self::component) are for the
+/// run of the view it was given to.
 #[derive(Clone, Copy)]
 pub struct Cx {
     application: u64,
@@ -60,7 +62,10 @@ pub enum ViewError {
     #[error("a run of {component} was discarded: {reason}")]
     Discarded { component: String, reason: String },
     /// A run started or cancelled work, which was refused.
-    #[error("{component} started or cancelled work while it ran; do that in a handler or a task")]
+    #[error(
+        "{component} started or cancelled work while it ran; do that in a handler or a task, or \
+         load data with `cx.resource`"
+    )]
     Refused { component: String },
 }
 
@@ -123,6 +128,8 @@ pub(crate) struct Run {
     /// Closed or freed again when the run is discarded.
     made_states: Vec<Key>,
     made_views: Vec<Key>,
+    /// Those of a view that is not applied are dropped once the run is over.
+    resources: Vec<Declared>,
     /// Components that panicked and were on screen before.
     ended: Vec<Key>,
     /// Why the run cannot be applied.
@@ -152,6 +159,12 @@ impl Run {
         }
     }
 
+    /// Whether this run gave `resource` its first key or a new one.
+    pub(crate) fn starts(&self, resource: Key) -> bool {
+        let mut declared = self.resources.iter();
+        declared.any(|declared| declared.slot == resource && declared.starts)
+    }
+
     /// Note that work was started or cancelled during the run.
     pub(crate) fn refuse(&mut self, future: Option<Pin<Box<dyn Future<Output = ()>>>>) {
         let component = self.label();
@@ -179,8 +192,8 @@ impl Run {
 fn order_changed(component: String) -> ViewError {
     ViewError::Discarded {
         component,
-        reason: "the calls of `cx.state` differ from the last run; they must not depend on a \
-                 condition or a loop"
+        reason: "the calls of `cx.state` and `cx.resource` differ from the last run; they must \
+                 not depend on a condition or a loop"
             .into(),
     }
 }
@@ -247,9 +260,38 @@ impl Cx {
         engine
     }
 
+    /// Take the next place among the states and resources of this view. Gives
+    /// the place, and what the last run declared there.
+    fn declare(self, engine: &Inner, kind: TypeId) -> (usize, Option<Key>) {
+        let mut run = engine.run.borrow_mut();
+        let run = run.as_mut().expect("running");
+        let frame = run.frames.last_mut().expect("running");
+        let index = frame.next.states.len();
+        let old = frame.old.as_ref().map(|old| old.states.get(index).copied());
+        let kept = match old {
+            Some(Some((state, old))) if old == kind => Some(state),
+            _ => None,
+        };
+        let changed = old.is_some() && kept.is_none();
+        frame.next.states.push((kept.unwrap_or(Key::NONE), kind));
+        if changed {
+            let component = frame.next.label.to_string();
+            run.failure.get_or_insert(order_changed(component));
+        }
+        (index, kept)
+    }
+
+    /// Note the slot that was made for the place `index`.
+    fn made(run: &mut Run, index: usize, slot: Key) {
+        run.made_states.push(slot);
+        if let Some(frame) = run.frames.last_mut() {
+            frame.next.states[index].0 = slot;
+        }
+    }
+
     /// A state of this view or component. `value` gives it on the first run;
-    /// later runs get the same state. States are told apart by the order of
-    /// these calls, which must not depend on a condition or a loop.
+    /// later runs get the same state. States and resources are told apart by
+    /// the order of these calls, which must not depend on a condition or a loop.
     ///
     /// # Panics
     ///
@@ -257,25 +299,7 @@ impl Cx {
     #[track_caller]
     pub fn state<T: 'static>(self, value: impl FnOnce() -> T) -> State<T> {
         let engine = self.running();
-        let kind = TypeId::of::<T>();
-        let (index, kept) = {
-            let mut run = engine.run.borrow_mut();
-            let run = run.as_mut().expect("running");
-            let frame = run.frames.last_mut().expect("running");
-            let index = frame.next.states.len();
-            let old = frame.old.as_ref().map(|old| old.states.get(index).copied());
-            let kept = match old {
-                Some(Some((state, old))) if old == kind => Some(state),
-                _ => None,
-            };
-            let changed = old.is_some() && kept.is_none();
-            frame.next.states.push((kept.unwrap_or(Key::NONE), kind));
-            if changed {
-                let component = frame.next.label.to_string();
-                run.failure.get_or_insert(order_changed(component));
-            }
-            (index, kept)
-        };
+        let (index, kept) = self.declare(&engine, TypeId::of::<T>());
         if let Some(state) = kept {
             return State::from_parts(self.application, state);
         }
@@ -283,12 +307,70 @@ impl Cx {
         let value = value();
         let state = expect(self.scope().try_state(value));
         if let Some(run) = engine.run.borrow_mut().as_mut() {
-            run.made_states.push(state.key());
-            if let Some(frame) = run.frames.last_mut() {
-                frame.next.states[index].0 = state.key();
-            }
+            Self::made(run, index, state.key());
         }
         state
+    }
+
+    /// Data that this view or component loads by itself. [`resource_for`] with
+    /// a key that never changes.
+    ///
+    /// # Panics
+    ///
+    /// Outside a run of this `Cx`.
+    ///
+    /// [`resource_for`]: Self::resource_for
+    #[track_caller]
+    pub fn resource<T, E, F>(self, load: impl Fn() -> F + 'static) -> Resource<T, E>
+    where
+        T: 'static,
+        E: 'static,
+        F: Future<Output = Result<T, E>> + 'static,
+    {
+        self.resource_for((), move |()| load())
+    }
+
+    /// Data that this view or component loads by itself, and again when `key`
+    /// changes. `load` is called as a task of this owner once the run is
+    /// applied, so a discarded run loads nothing.
+    ///
+    /// A run that gives a new key reads the resource as loading, without the
+    /// old value and error. The request for the old key is cancelled, and its
+    /// result never shows. [`Resource::reload`] keeps the value.
+    ///
+    /// It is for reading: its work may be cancelled or repeated. Resources and
+    /// states are told apart by the order of the calls that declare them, which
+    /// must not depend on a condition or a loop.
+    ///
+    /// # Panics
+    ///
+    /// Outside a run of this `Cx`.
+    #[track_caller]
+    pub fn resource_for<K, T, E, F>(self, key: K, load: impl Fn(K) -> F + 'static) -> Resource<T, E>
+    where
+        K: Clone + Eq + 'static,
+        T: 'static,
+        E: 'static,
+        F: Future<Output = Result<T, E>> + 'static,
+    {
+        let engine = self.running();
+        let kind = TypeId::of::<resource::Kind<K, T, E>>();
+        let (index, kept) = self.declare(&engine, kind);
+        // Compares the keys, which is application code, so no borrow is held.
+        let declared = resource::declare(&engine, self.view, kept, key, load);
+        let (resource, mut declared) = expect(declared);
+        if let Some(run) = engine.run.borrow_mut().as_mut() {
+            if kept.is_none() {
+                Self::made(run, index, declared.slot);
+            }
+            let frames = run.frames.iter().chain(&run.done);
+            declared.early = frames
+                .filter(|frame| frame.next.reads.contains(&declared.slot))
+                .map(|frame| frame.view)
+                .collect();
+            run.resources.push(declared);
+        }
+        resource
     }
 
     /// A component with a place of its own, told apart from its siblings by
@@ -737,6 +819,14 @@ fn apply(
     }
     for view in stale {
         engine.request(view);
+    }
+    // The old work is over, so the new work starts.
+    let declared = std::mem::take(&mut run.resources);
+    let (applied, lost): (Vec<_>, Vec<_>) = (declared.into_iter())
+        .partition(|resource| ran.contains(&resource.view) && engine.has_owner(resource.view));
+    run.resources = lost;
+    for resource in applied {
+        resource.commit(engine, &ran);
     }
     discard(replaced);
     Ok(ran)

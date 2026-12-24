@@ -181,7 +181,7 @@ pub(super) fn spawn(application: u64, owner: Key, name: Option<String>, future: 
 
 impl Inner {
     /// Add a task and queue it, or give the future back when the owner is gone.
-    fn spawn(
+    pub(super) fn spawn(
         &self,
         owner: Key,
         name: Option<String>,
@@ -234,7 +234,7 @@ impl Inner {
         Ok(key)
     }
 
-    fn cancel(&self, key: Key) {
+    pub(super) fn cancel(&self, key: Key) {
         let future = {
             let task = self.core.borrow_mut().remove_task(key);
             task.and_then(|task| task.end(Err(TaskError::Cancelled)))

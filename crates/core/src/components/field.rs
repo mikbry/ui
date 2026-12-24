@@ -2015,7 +2015,7 @@ mod tests {
     fn disabled_set_cascades_and_control_flags_are_preserved() {
         let group = FieldGroup::new()
             .child(Field::new("User", TextField::new("").invalid(true)))
-            .child(Field::new("Send", Checkbox::new().checked(true)));
+            .child(Field::new("Send", Checkbox::new().default_checked(true)));
         let mut app = Mikui::new().child(
             FieldGroup::new()
                 .set(

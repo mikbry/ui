@@ -155,7 +155,12 @@ pub fn describe(tree: &AppTree, id: NodeId, own: &[&str]) -> String {
             }
         }
         NodeKind::Custom { props, .. } => {
-            for name in ["on_check_action", "on_uncheck_action", "on_toggle_action"] {
+            for name in [
+                "on_check_action",
+                "on_uncheck_action",
+                "on_toggle_action",
+                "on_close_action",
+            ] {
                 if let Some(action) = props.get(name).filter(|value| !value.is_null()) {
                     let action = serde_json::from_value(action.clone()).unwrap();
                     assert!(tree.actions().get(action).is_some(), "a dead action");

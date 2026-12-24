@@ -3463,7 +3463,15 @@ fn render_checkbox(
         let target = input.clone();
         let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             sync_checkbox(&owner, id);
-            sync_table_checkboxes(&owner.borrow(), id, &target);
+            let tree = owner.borrow();
+            // The browser has flipped the input by itself, also when the
+            // application decides the value.
+            if let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) {
+                let [checked, indeterminate, _] = checkbox_state(props);
+                target.set_checked(checked);
+                target.set_indeterminate(indeterminate);
+            }
+            sync_table_checkboxes(&tree, id, &target);
         }) as Box<dyn FnMut(_)>);
         input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
         windowed::keep_listener(onchange);

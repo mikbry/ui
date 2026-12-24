@@ -2013,7 +2013,7 @@ mod tests {
                         .child(Progress::new("Clipped").class("w-16 h-16 shrink-0")),
                 )
                 .child(Progress::new("Sync").disabled(true))
-                .child(Checkbox::new().checked(true)),
+                .child(Checkbox::new().default_checked(true)),
         );
         let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
             core,
@@ -2063,7 +2063,7 @@ mod tests {
                 .child(
                     ScrollArea::new().class("w-48 h-10").child(
                         Checkbox::new()
-                            .checked(true)
+                            .default_checked(true)
                             .indeterminate(true)
                             .class("w-16 h-16 shrink-0"),
                     ),
