@@ -5,7 +5,7 @@
 //! / device / queue, negotiates its own `Surface` from an `Arc<Window>`, and
 //! owns the per-frame command encoder and submission end-to-end.
 //!
-//! [`EmbeddedRenderer`](crate::EmbeddedRenderer) is the opposite: a third-party `wgpu`-based host
+//! [`EmbeddedRenderer`] is the opposite: a third-party `wgpu`-based host
 //! (a game or interactive engine) already owns an instance, adapter, device,
 //! queue, and a frame target — its swapchain view, drawn into by its own 3D
 //! scene. `EmbeddedRenderer` creates **none** of those. It borrows the host's
@@ -64,9 +64,9 @@
 //! format alone silently mishandles whichever group the heuristic didn't
 //! anticipate (filed and fixed as part of #175's review — see the module
 //! tests), so [`EmbeddedRenderer::new`](crate::EmbeddedRenderer::new) takes an explicit
-//! [`EmbeddedColorSpace`](crate::EmbeddedColorSpace) instead of guessing:
+//! [`EmbeddedColorSpace`] instead of guessing:
 //!
-//! - [`EmbeddedColorSpace::Linear`](crate::EmbeddedColorSpace::Linear) — the target either auto-encodes sRGB on
+//! - [`EmbeddedColorSpace::Linear`] — the target either auto-encodes sRGB on
 //!   write (`target_format.is_srgb()`) or is itself a linear store that
 //!   expects already-linear values (e.g. `Rgba16Float`). Either way,
 //!   `render_into` writes the same linear vertex colors
@@ -74,7 +74,7 @@
 //!   `ui_triangles.wgsl`'s `fs_ui_triangles` entry point. Alpha blending
 //!   stays physically correct, in linear light — identical in spirit to the
 //!   standalone path.
-//! - [`EmbeddedColorSpace::EncodedUnorm`](crate::EmbeddedColorSpace::EncodedUnorm) — the target is a plain non-sRGB
+//! - [`EmbeddedColorSpace::EncodedUnorm`] — the target is a plain non-sRGB
 //!   UNORM format that stores perceptually-encoded sRGB bytes directly, with
 //!   no hardware transform on write (e.g. `Bgra8Unorm`). `render_into` draws
 //!   through `fs_ui_triangles_encode_srgb` instead, which applies the linear

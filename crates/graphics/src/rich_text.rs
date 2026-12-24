@@ -131,8 +131,8 @@ impl PreparedRichText {
             line_height_px: line_height,
             ..LayoutSpec::default()
         };
-        let base_line = system.layout("", &spec, None).first().map_or_else(
-            || LineExtents {
+        let base_line = system.layout("", &spec, None).first().map_or(
+            LineExtents {
                 above: line_height,
                 below: 0.0,
             },
