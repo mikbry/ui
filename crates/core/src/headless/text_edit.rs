@@ -64,7 +64,7 @@
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// Cursor/selection/composition state for a single-line editable text field.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -93,7 +93,7 @@ struct Composition {
     selection: Option<(usize, usize)>,
 }
 
-impl State for TextEditState {}
+impl ComponentState for TextEditState {}
 
 /// Plain (non-modified) events [`TextEditState`] can [`HeadlessComponent::
 /// handle_event`]. Matches [`KeyboardInteractable::handle_key_down`]'s own

@@ -2,7 +2,7 @@
 //! time zone, parsing, locale, popup, or Date Picker policy. Dates outside the
 //! inclusive range are disabled. Focus and selection are independent.
 use super::{Focusable, HeadlessComponent, KeyboardInteractable};
-use crate::{event::Event, state::State};
+use crate::{event::Event, state::ComponentState};
 use std::fmt;
 
 /// A validated proleptic Gregorian date in years 1..=9999.
@@ -162,7 +162,7 @@ pub struct CalendarState {
     /// Whether the day surface owns keyboard focus; controls are host-owned.
     pub focused: bool,
 }
-impl State for CalendarState {}
+impl ComponentState for CalendarState {}
 #[derive(Debug, Clone)]
 pub enum CalendarEvent {
     Select(CalendarDate),

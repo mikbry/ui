@@ -24,7 +24,7 @@
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// Cursor/selection/composition state for a multi-line editable text area.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,7 +53,7 @@ pub struct TextareaEditState {
     focused: bool,
 }
 
-impl State for TextareaEditState {}
+impl ComponentState for TextareaEditState {}
 
 /// Plain (non-modified) events [`TextareaEditState`] can
 /// [`HeadlessComponent::handle_event`] — see

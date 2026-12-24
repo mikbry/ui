@@ -7,7 +7,7 @@
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// `PageUp` / `PageDown` move this many regular steps at once.
 const PAGE_STEP_FACTOR: f32 = 10.0;
@@ -29,7 +29,7 @@ pub struct SliderState {
     pub dragging: bool,
 }
 
-impl State for SliderState {}
+impl ComponentState for SliderState {}
 
 /// Events for a slider component.
 #[derive(Debug, Clone)]

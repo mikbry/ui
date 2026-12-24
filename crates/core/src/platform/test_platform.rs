@@ -4,7 +4,8 @@
 //! completion timing are scripted; time is virtual.
 //!
 //! Each turn of [`Platform::run`] takes one of: a queued event, a pending wake,
-//! a deferred clipboard completion, the earliest timer. Without
+//! a deferred clipboard completion, the earliest timer. After a wake, a waiting
+//! completion or timer goes before the next wake. Without
 //! `block_for_wake` (not on `wasm32`), the loop ends when none is left.
 //! `Break` leaves undelivered events, timers and completions for the next run.
 
@@ -86,6 +87,8 @@ pub struct TestPlatform {
     menus: Vec<(Option<WindowId>, Menu)>,
     shares: Vec<ShareRequest>,
     source: WakeSource,
+    /// The last turn of the loop that was not an event delivered a wake.
+    after_wake: bool,
     signal: Arc<Signal>,
     #[cfg(not(target_arch = "wasm32"))]
     block: Option<Duration>,
@@ -122,6 +125,7 @@ impl TestPlatform {
                 *waker.woken.lock().unwrap_or_else(PoisonError::into_inner) = true;
                 waker.changed.notify_all();
             }),
+            after_wake: false,
             signal,
             #[cfg(not(target_arch = "wasm32"))]
             block: None,
@@ -262,7 +266,8 @@ impl TestPlatform {
             }
             let event = if let Some(event) = self.take_event() {
                 event
-            } else if self.source.take() {
+            } else if !self.yields_to_other_work() && self.source.take() {
+                self.after_wake = true;
                 PlatformEvent::Wake
             } else if let Some(completion) = self.completions.pop_front() {
                 self.complete(completion);
@@ -281,6 +286,12 @@ impl TestPlatform {
                 return Ok(());
             }
         }
+    }
+
+    // A wake that asks for another one must not starve completions and timers.
+    fn yields_to_other_work(&mut self) -> bool {
+        std::mem::take(&mut self.after_wake)
+            && !(self.completions.is_empty() && self.timers.is_empty())
     }
 
     #[cfg(not(target_arch = "wasm32"))]

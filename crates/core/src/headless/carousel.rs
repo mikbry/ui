@@ -1,7 +1,7 @@
 //! Navigation, responsive selection bounds, and autoplay decisions.
 //! Hosts provide input and timer ticks and project the visible slides.
 use super::{Focusable, HeadlessComponent, KeyboardInteractable};
-use crate::{event::Event, state::State};
+use crate::{event::Event, state::ComponentState};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CarouselOrientation {
@@ -21,7 +21,7 @@ pub struct CarouselState {
     /// Navigation surface focus, not descendant focus.
     pub focused: bool,
 }
-impl State for CarouselState {}
+impl ComponentState for CarouselState {}
 
 #[derive(Debug, Clone)]
 pub enum CarouselEvent {

@@ -1,9 +1,9 @@
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// Core trait for all headless components
 pub trait HeadlessComponent {
-    type State: State;
+    type State: ComponentState;
     type Event: Event;
 
     fn new() -> Self;

@@ -24,6 +24,9 @@
 //! - **Application and window** ([`application::Application`],
 //!   [`application::Window`]) — the shared state, each window's own tree and
 //!   interaction state, and the run loop over a platform (ADR 0022).
+//! - **State and tasks** ([`state::State`], [`state::Scope`],
+//!   [`state::Task`], [`state::Remote`]) — typed values with an owner, async
+//!   work that stops with it, and changes sent from other threads (ADR 0026).
 //! - **Platform services** ([`platform::Platform`]) — the contract each
 //!   environment implements for windows, the event loop, cross-thread wake,
 //!   clipboard and the other services, so mikui touches no platform API
@@ -147,7 +150,7 @@ pub mod prelude {
     pub use crate::geometry::*;
     pub use crate::input::*;
     pub use crate::layout::*;
-    pub use crate::state::*;
+    pub use crate::state::ComponentState;
     pub use crate::style::*;
     pub use crate::theme::*;
 }

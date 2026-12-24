@@ -40,7 +40,7 @@ impl PressAction {
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 // `ButtonVariant` lives in `mikui-runtime` so every binding sees the same
 // enum without going through `mikui-core`. The re-export below keeps the
@@ -57,7 +57,7 @@ pub struct ButtonState {
     pub loading: bool,
 }
 
-impl State for ButtonState {}
+impl ComponentState for ButtonState {}
 
 /// Events for button component
 #[derive(Debug, Clone)]

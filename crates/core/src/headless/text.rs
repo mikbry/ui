@@ -1,6 +1,6 @@
 use super::traits::{Focusable, HeadlessComponent};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 // `TextVariant` lives in `mikui-runtime` so every binding sees the same enum
 // without going through `mikui-core`. The re-export keeps the historical
@@ -15,7 +15,7 @@ pub struct TextState {
     pub selected: bool,
 }
 
-impl State for TextState {}
+impl ComponentState for TextState {}
 
 /// Events for text component
 #[derive(Debug, Clone)]

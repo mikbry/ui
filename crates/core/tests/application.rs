@@ -13,6 +13,7 @@ use mikui_core::platform::{
     ApplicationState, CursorKind, Menu, MenuItemId, Platform, PlatformError, PlatformEvent,
     ShareRequest, TestPlatform, TimerToken, WakeHandle, WindowId, WindowOptions,
 };
+use mikui_core::state::{State, StateError};
 use mikui_core::theme::ThemeMode;
 use mikui_runtime::{NodeId, NodeKind};
 
@@ -363,4 +364,35 @@ fn the_single_window_helper_states_the_count() {
     assert_eq!(options.title, "Only");
     assert_eq!(options.size, Some(size));
     assert_eq!(core.children_len(), 1);
+}
+
+#[test]
+fn a_failed_start_frees_the_application_states_after_the_windows() {
+    struct ReadsOnDrop(State<u8>, Rc<Cell<Option<u8>>>);
+    impl Drop for ReadsOnDrop {
+        fn drop(&mut self) {
+            self.1.set(self.0.try_get().ok());
+        }
+    }
+    let app = Application::new();
+    let state = app.state(7);
+    let read = Rc::new(Cell::new(None));
+    let probe = ReadsOnDrop(state, Rc::clone(&read));
+    let mut platform = Limited {
+        inner: TestPlatform::new(),
+        left: 1,
+    };
+    app.window(Window::new().child(Button::new("first").on_press(move || {
+        let _ = &probe;
+    })))
+    .window(form())
+    .run_on(&mut platform, |_| {})
+    .expect_err("the second window fails");
+
+    assert_eq!(
+        read.get(),
+        Some(7),
+        "the first window closed before the states"
+    );
+    assert_eq!(state.try_get(), Err(StateError::Closed));
 }

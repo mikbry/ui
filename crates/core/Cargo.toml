@@ -40,6 +40,10 @@ mikui-layout = { path = "../layout" }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# One test runs a task beside a tokio runtime; mikui-core itself needs none.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "time", "sync"] }
+
 [features]
 default = []
 serde = ["dep:serde"]

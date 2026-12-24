@@ -21,7 +21,7 @@
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 use mikui_runtime::{AccessAction, AccessRole, AccessSemantics, Direction};
 use std::collections::HashMap;
 
@@ -34,7 +34,7 @@ pub struct RadioGroupState {
     pub focused: bool,
 }
 
-impl State for RadioGroupState {}
+impl ComponentState for RadioGroupState {}
 
 /// Events for a radio-group component.
 #[derive(Debug, Clone)]

@@ -2,7 +2,7 @@ use super::menu_list::{MenuList, MenuListBuilder, MenuListItem};
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::overlay::PopoverState;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// Events for a select component.
 #[derive(Debug, Clone)]
@@ -127,7 +127,7 @@ impl SelectState {
     }
 }
 
-impl State for SelectState {}
+impl ComponentState for SelectState {}
 
 impl Select {
     pub fn builder() -> SelectBuilder {
