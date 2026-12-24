@@ -21,6 +21,25 @@ function element(tag, text, className) {
   return node;
 }
 
+/** Copies `text`; without a clipboard, selects `shown` instead. */
+export function copyButton(label, text, shown) {
+  const copy = element('button', 'Copy');
+  copy.type = 'button';
+  copy.setAttribute('aria-label', 'Copy ' + label);
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = 'Copied';
+    } catch {
+      const selection = document.getSelection();
+      selection.selectAllChildren(shown);
+      copy.textContent = 'Selected';
+    }
+    setTimeout(() => { copy.textContent = 'Copy'; }, 1800);
+  });
+  return copy;
+}
+
 function sourceBlock(label, { path, line, code }, open) {
   const section = element('details');
   section.open = open;
@@ -28,22 +47,8 @@ function sourceBlock(label, { path, line, code }, open) {
   const location = element('div', null, 'source-location');
   const end = line + code.split('\n').length - 1;
   const range = line === end ? line : line + '–' + end;
-  const copy = element('button', 'Copy');
-  copy.type = 'button';
-  copy.setAttribute('aria-label', 'Copy ' + label);
-  copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      copy.textContent = 'Copied';
-    } catch {
-      const selection = document.getSelection();
-      selection.selectAllChildren(pre);
-      copy.textContent = 'Selected';
-    }
-    setTimeout(() => { copy.textContent = 'Copy'; }, 1800);
-  });
-  location.append(element('span', path + ':' + range), copy);
   const pre = element('pre');
+  location.append(element('span', path + ':' + range), copyButton(label, code, pre));
   pre.tabIndex = 0;
   // Remove only common leading indentation for display. Copy uses the
   // original bytes, including indentation. Never interpret source as HTML.

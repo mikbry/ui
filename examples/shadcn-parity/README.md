@@ -122,10 +122,11 @@ so its horizontal padding can differ.
 Run the catalogue check and Chrome verification after building.
 
 ```sh
-node --test examples/shadcn-parity/viewer.test.mjs
+node --test examples/shadcn-parity/viewer.test.mjs examples/shadcn-parity/viewer-results.test.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-layout.mjs
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-texts.mjs
+VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-viewer-results.mjs
 # Requires a WebGPU adapter
 VIEWER_OUT=/tmp/parity-viewer node examples/shadcn-parity/verify-documented.mjs
 cargo test --locked -p shadcn-parity --features webgpu-canvas --lib viewer_
@@ -151,11 +152,13 @@ It reports and never gates: it exits 0 with differences and with examples it
 could not measure, and fails only when it cannot run. The rows are `documented`
 in `viewer.mjs` plus each `viewer-<component>-rows.json`, so a new example is
 included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
-(one row per component), `result.json`, and `images/` with reference, DOM and
-WebGPU side by side for what differs. Options: `--components a,b`,
-`--themes light,dark`, `--states hover,focus,open|none`, `--width`, `--jobs`,
-`--budget-minutes`, `--out`, `--renderers dom,webgpu` (a run with it cannot be
-recorded).
+(one row per component), `result.json`, `index.json` (what the viewer reads),
+and `images/` for what differs: `<name>.png` with reference, DOM and WebGPU side
+by side, and beside it `<name>-dom-diff.png` and `<name>-webgpu-diff.png`, the
+pixels that the number counts in magenta over a faded reference. Options:
+`--components a,b`, `--themes light,dark`, `--states hover,focus,open|none`,
+`--width`, `--jobs`, `--budget-minutes`, `--out`, `--renderers dom,webgpu` (a run
+with it cannot be recorded), and `--example <component>/<id>` (see below).
 
 A component taller than 8192 px, the largest texture every WebGPU adapter
 supports, is compared in batches of rows. All three pages get the same batch
@@ -192,9 +195,46 @@ under `crates/` or this example, and a viewer built from another revision. To re
 `node examples/shadcn-parity/compare-viewer.mjs --from result.json --record`.
 
 **CI.** The `shadcn-parity-compare` job tests the tool
-(`viewer-diff.test.mjs`, `verify-viewer-comparison.mjs`), runs the comparison
+(`viewer-diff.test.mjs`, `verify-viewer-comparison.mjs`,
+`verify-viewer-example.mjs`), runs the comparison
 without gating, adds the table to the job summary and keeps the output for 14
 days as the `viewer-comparison` artifact.
+
+### See the results in the viewer (#1334)
+
+Each example row has a result button with one icon for the DOM pane and one for
+the WebGPU pane: a check (matches), a not-equal sign (differs) or a dash (not
+measured). A small triangle marks a protected example. The component's title
+counts the examples that match on each renderer.
+
+The button opens a panel with the revision, date, browser and graphics adapter of
+the result, then the numbers of every theme and state, and the reference, the
+pane and their difference side by side. A result comes from one run, over both
+themes: a local run or the committed `viewer-comparison.json`, one from the
+running build first, then the newest.
+
+- **Not measured** is never shown as a match: an example no run covers, a
+  renderer, theme or state without an answer. "Not fully measured" means that
+  some of it was measured and nothing that was differs.
+- **Older** means the result is not known to be from the running build
+  (`pkg/build-stamp.json`): its sources have another digest, or without one,
+  another or an uncommitted revision.
+- **Protected** entries are on [viewer-lock.json](viewer-lock.json). The panel
+  says how many of the example's entries are.
+
+The summary holds no pictures; they come from local runs. A full run keeps them
+only for what differs. To compare one example, with a picture of every theme and
+state that was measured:
+
+```sh
+node examples/shadcn-parity/compare-viewer.mjs --example button/size
+```
+
+It runs the example in the same panes as a full run, writes to
+`dist/viewer-comparison/examples/<component>/<id>/` and leaves the full run's
+files alone; reload the viewer to see it. A later full run replaces it. A run
+that lacks a theme, a state or a renderer, has another width or runs out of time
+is not shown by the viewer.
 
 ### Lock the matching examples (#1320)
 

@@ -1,4 +1,5 @@
 import { documentationLink, installTooltips, syncScroll } from './viewer-controls.mjs';
+import { loadResults, resultsView } from './viewer-results.mjs';
 import { codeInspector } from './viewer-source.mjs';
 import { describe, installRowTexts, rowHeading, rowTexts } from './viewer-texts.mjs';
 
@@ -36,8 +37,9 @@ async function fetchJson(file) {
   return response.json();
 }
 
-function mountViewer(entries, sections, sources, texts) {
+function mountViewer(entries, sections, sources, texts, data) {
   const codeButton = codeInspector(sources, sections);
+  const results = resultsView(data);
   const byId = new Map(entries.map(entry => [entry.id, entry]));
   const ids = [...byId.keys()];
   const stateFromLocation = () => viewerState(new URLSearchParams(location.search), ids);
@@ -95,7 +97,8 @@ function mountViewer(entries, sections, sources, texts) {
     document.querySelector('#component-title').textContent = byId.get(component).label;
     docs.replaceChildren(...documentationLinks(component).map(documentationLink));
     const code = codeButton(component, byId.get(component).label);
-    componentSource.replaceChildren(...(code ? [code] : []));
+    const counts = results.counts(component, (sections[component] ?? []).map(row => row.id));
+    componentSource.replaceChildren(...[counts, code].filter(Boolean));
     notices.replaceChildren();
     const pending = pendingExamples[component];
     if (pending?.length) {
@@ -111,7 +114,7 @@ function mountViewer(entries, sections, sources, texts) {
     const explained = rows.length ? rowTexts(component, rows, sources, texts) : [];
     rowHeadings.replaceChildren(...rows.map((row, index) => {
       const name = byId.get(component).label + ' · ' + row.label;
-      return rowHeading({ row, component, text: explained[index], name, actions: [codeButton(component + '/' + row.id, name)] });
+      return rowHeading({ row, component, text: explained[index], name, actions: [results.button(component, row.id, name), codeButton(component + '/' + row.id, name)] });
     }));
     fitRows();
   }
@@ -232,13 +235,14 @@ function mountViewer(entries, sections, sources, texts) {
 
 if (typeof document !== 'undefined') {
   try {
-    const [entries, sections, sources, texts] = await Promise.all([
+    const [entries, sections, sources, texts, data] = await Promise.all([
       fetchJson('./viewer-catalogue.json'),
       Promise.all(documented.map(async id => [id, await fetchJson(`./viewer-${id}-rows.json`)])).then(Object.fromEntries),
       fetchJson('./dist/viewer-sources.json'),
       fetchJson('./viewer-texts.json'),
+      loadResults(),
     ]);
-    mountViewer(entries, sections, sources, texts);
+    mountViewer(entries, sections, sources, texts, data);
     document.documentElement.dataset.smoke = 'pass';
   } catch (error) {
     document.documentElement.dataset.smoke = 'fail';

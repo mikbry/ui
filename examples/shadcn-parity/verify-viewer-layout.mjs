@@ -432,6 +432,11 @@ async function verifyButtons(cdp) {
     buttons[index - 1].focus({ preventScroll: true });
     return buttons[index].dataset.source;
   })()`);
+  // The next row starts with its result button.
+  await tab(cdp);
+  await delay(300);
+  check(await evaluate(cdp, `document.activeElement.dataset.result === '${next}' && document.querySelector('.comparison-scroll').scrollTop > 0`), 'setup: Tab did not scroll to the next row result button');
+  check((await tooltip(cdp))?.text.startsWith('Result of Button'), 'buttons: no tooltip on a result button that focus scrolled into view');
   await tab(cdp);
   await delay(300);
   check(await evaluate(cdp, `document.activeElement.dataset.source === '${next}' && document.querySelector('.comparison-scroll').scrollTop > 0`), 'setup: Tab did not scroll to the next row button');
@@ -513,14 +518,14 @@ async function verifyOrder(cdp) {
   await settle(cdp);
   // The panes come between the column titles and the rows. Which row is cut
   // depends on the fonts, so it is looked up: its code button, the links in the
-  // part shown, "More", then the next row.
+  // part shown, "More", then the next row. Each row's result button comes first.
   const cut = await evaluate(cdp, `(() => {
     const rows = [...document.querySelectorAll('.row-heading')];
     const index = rows.findIndex((row, i) => i + 1 < rows.length && row.querySelector('.text-more:not([hidden])'));
     const nth = i => '.row-heading:nth-child(' + (i + 1) + ') ';
-    return index < 0 ? null : [nth(index) + '.show-source',
+    return index < 0 ? null : [nth(index) + '.show-result', nth(index) + '.show-source',
       ...[...rows[index].querySelectorAll('.row-text a:not([tabindex="-1"])')].map(a => nth(index) + '.row-text a[href="' + a.href + '"]'),
-      nth(index) + '.text-more', nth(index + 1) + '.show-source'];
+      nth(index) + '.text-more', nth(index + 1) + '.show-result', nth(index + 1) + '.show-source'];
   })()`);
   assert.ok(cut, 'setup: Tab order: no cut row');
   for (const expected of [['.component-source button', '.documentation a', '.comparison-scroll'], cut]) {

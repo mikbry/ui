@@ -1329,10 +1329,11 @@ jobs:
           # pointing device, which disables the upstream hover media query.
           CHROME_EXTRA_ARGS: --no-sandbox --disable-gpu --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2
         run: |
-          node --test examples/shadcn-parity/viewer.test.mjs
+          node --test examples/shadcn-parity/viewer.test.mjs examples/shadcn-parity/viewer-results.test.mjs
           node examples/shadcn-parity/verify-viewer.mjs
           node examples/shadcn-parity/verify-viewer-layout.mjs
           node examples/shadcn-parity/verify-viewer-texts.mjs
+          node examples/shadcn-parity/verify-viewer-results.mjs
       - name: Browser launcher lifecycle controls
         run: node examples/shadcn-parity/verify-browser-startup.mjs
       - name: Checkbox reference readiness, late mount and failure paths
@@ -1471,6 +1472,7 @@ jobs:
         run: |
           node --test examples/shadcn-parity/viewer-diff.test.mjs
           node examples/shadcn-parity/verify-viewer-comparison.mjs
+          node examples/shadcn-parity/verify-viewer-example.mjs
       - name: Compare every viewer example with the reference (report only)
         continue-on-error: true
         env:
