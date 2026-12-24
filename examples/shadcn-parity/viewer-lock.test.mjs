@@ -175,6 +175,7 @@ test('add needs enough runs of one clean revision, adapter, width and thresholds
   // A copy of a result file is not another run.
   const one = good();
   assert.throws(() => addEntries(lock(), [good(), one, structuredClone(one)]), /same run is given twice/);
+  assert.throws(() => addEntries(lock(), [one, one, one]), /same run is given twice/);
 });
 
 test('add --only: a refused exact key is an error, a prefix is cut at a slash', () => {

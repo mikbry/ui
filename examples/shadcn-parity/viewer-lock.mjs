@@ -154,7 +154,7 @@ function refuseRuns(lock, runs) {
     if (run.revision.dirty !== false) throw new Error('a run has uncommitted changes');
     if (run.revision.built !== true) throw new Error('a run was not made with a viewer built from its revision');
     if (!run.id) throw new Error('a run has no id: it was made before runs had one');
-    if (runs.some(other => other !== run && other.id === run.id)) throw new Error('the same run is given twice');
+    if (runs.filter(other => other.id === run.id).length > 1) throw new Error('the same run is given twice');
     if (run.partial?.includes('replaced panes')) throw new Error('a run has replaced panes');
     const problems = runProblems(lock, run);
     if (problems.length) throw new Error(problems.join('; '));
