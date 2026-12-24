@@ -13,7 +13,7 @@
 //! operations a test or CI harness needs on top of it: [`press`] a button,
 //! [`set_value`] on a text field, [`set_focus`] on a text field. Each reuses
 //! an existing [`AppTree`] mutator ([`ActionRegistry::fire`][crate::actions::ActionRegistry::fire],
-//! [`AppTree::set_text_field_value`], [`AppTree::focus_text_field`]) rather
+//! [`AppTree::edit_text_field`], [`AppTree::focus_text_field`]) rather
 //! than mutating node state directly, so caret/anchor clamping and the
 //! single-focused-field invariant stay owned in one place.
 //!
@@ -216,9 +216,9 @@ pub fn press(tree: &AppTree, selector: Selector<'_>) -> Result<PressOutcome, Int
     Ok(PressOutcome { action, ctx })
 }
 
-/// Resolve `selector` to an enabled `TextField` and replace its value,
-/// through [`AppTree::set_text_field_value`] so caret clamping stays owned
-/// there. Places the caret at the new value's end with no selection, same
+/// Resolve `selector` to an enabled `TextField` and replace its value as a
+/// user would: through [`AppTree::edit_text_field`], so caret clamping stays
+/// owned there, and then firing the queued reports. Places the caret at the new value's end with no selection, same
 /// as [`crate::tree::TextFieldProps::new`]'s own default.
 pub fn set_value(
     tree: &mut AppTree,
@@ -235,7 +235,12 @@ pub fn set_value(
     if field.disabled {
         return Err(InteractError::Disabled);
     }
-    tree.set_text_field_value(id, value, value.len(), None);
+    tree.edit_text_field(id, value, value.len(), None);
+    while let Some((action, value)) = tree.take_action_report() {
+        if tree.actions().fire_with(action, value).is_dirty() {
+            tree.mark_dirty();
+        }
+    }
     Ok(())
 }
 

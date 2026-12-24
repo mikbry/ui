@@ -158,6 +158,7 @@ impl ActionRegistry {
     /// anything about that table's shape (#562). Replaces any
     /// previously-installed hook; `AppTree::actions_mut()` reaches this
     /// before the tree moves, so the hook travels with it.
+    /// A remote slot does not receive the action's value yet.
     ///
     /// Not consulted by [`fire`](Self::fire) — that method only has
     /// `&self`, and the hook needs `&mut AppTree` (see `RemoteHook`).
@@ -304,7 +305,15 @@ impl ActionRegistry {
     /// dispatch must go through [`AppTree::fire_action`] instead, which
     /// does.
     pub fn fire(&self, id: ActionId) -> RuntimeCtx {
-        let mut ctx = RuntimeCtx::default();
+        self.fire_in(id, RuntimeCtx::default())
+    }
+
+    /// [`fire`](Self::fire) with a value for the handler.
+    pub fn fire_with(&self, id: ActionId, value: ActionValue) -> RuntimeCtx {
+        self.fire_in(id, RuntimeCtx::with_value(value))
+    }
+
+    fn fire_in(&self, id: ActionId, mut ctx: RuntimeCtx) -> RuntimeCtx {
         if let Some(action) = self.get(id) {
             (action.borrow_mut())(&mut ctx);
         }
@@ -330,6 +339,30 @@ impl std::fmt::Debug for ActionRegistry {
     }
 }
 
+/// A value an action carries to its handler.
+///
+/// `Debug` says that a text is there and never prints it, since it can be a
+/// password.
+#[derive(Clone, PartialEq)]
+#[non_exhaustive]
+pub enum ActionValue {
+    Bool(bool),
+    Index(usize),
+    Number(f64),
+    Text(String),
+}
+
+impl std::fmt::Debug for ActionValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bool(value) => f.debug_tuple("Bool").field(value).finish(),
+            Self::Index(value) => f.debug_tuple("Index").field(value).finish(),
+            Self::Number(value) => f.debug_tuple("Number").field(value).finish(),
+            Self::Text(_) => f.write_str("Text(..)"),
+        }
+    }
+}
+
 /// Context passed to a firing action. Actions mark the tree dirty and emit
 /// `RuntimeSignal`s; they do **not** reach for renderer APIs directly.
 /// Renderers observe the signals on the next frame.
@@ -337,9 +370,28 @@ impl std::fmt::Debug for ActionRegistry {
 pub struct RuntimeCtx {
     dirty: bool,
     emitted: Vec<RuntimeSignal>,
+    value: Option<ActionValue>,
 }
 
 impl RuntimeCtx {
+    /// A context that carries `value` to the action.
+    pub fn with_value(value: ActionValue) -> Self {
+        Self {
+            value: Some(value),
+            ..Self::default()
+        }
+    }
+
+    /// The value this action was fired with, if any.
+    pub fn value(&self) -> Option<&ActionValue> {
+        self.value.as_ref()
+    }
+
+    /// Take the value out, so a handler can own it.
+    pub fn take_value(&mut self) -> Option<ActionValue> {
+        self.value.take()
+    }
+
     /// Mark the tree dirty so the next render redraws.
     pub fn mark_dirty(&mut self) {
         self.dirty = true;

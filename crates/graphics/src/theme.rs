@@ -159,7 +159,7 @@ pub(crate) fn resolve_border_tokens_native(
 
 /// `fg` over `bg` blended directly on the sRGB-encoded channels at `fg.a`,
 /// returned opaque: the CSS composite. See [`mikui_color::srgb_over`].
-fn srgb_over(fg: Color, bg: Color) -> Color {
+pub(crate) fn srgb_over(fg: Color, bg: Color) -> Color {
     mikui_color::srgb_over(fg.into(), bg.into()).into()
 }
 

@@ -143,6 +143,7 @@ impl Mount<'_> {
                         ..Default::default()
                     },
                 );
+                tree.set_presentation(toggle, recipe::ROLE_HOVER);
                 tree.push_text(toggle, label, TextVariant::Body, recipe::ROLE_LABEL)?;
                 toggles.push((toggle, role));
             }
@@ -163,6 +164,7 @@ impl Mount<'_> {
                 .lower_to_tree(tree, footer, registry)?
         };
         part(tree, send, "message-scroller-send");
+        crate::components::input_group::action_hover(tree, send);
         let mut controls = vec![self.reset, send];
         controls.extend(toggles.iter().map(|&(id, _)| id));
         let mut outputs = controls.clone();
@@ -356,6 +358,9 @@ mod tests {
                 .height
                 .unwrap()
         };
+        for (toggle, _) in &parts.toggles {
+            assert_eq!(tree.presentation(*toggle), Some(&recipe::ROLE_HOVER));
+        }
         assert_eq!(measure(tree, 0., 300., 0.), None);
         assert!(click(tree, parts.send));
         assert_eq!(measure(tree, 0., 312., 0.), Some(188.));

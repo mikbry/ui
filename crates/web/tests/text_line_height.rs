@@ -119,7 +119,11 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
                     Table::new().class("text-xs").row(
                         TableRow::new()
                             .cell(TableCell::text("small table"))
-                            .cell(TableCell::text("large in small").class("text-4xl")),
+                            .cell(TableCell::text("large in small").class("text-4xl"))
+                            .cell(
+                                TableCell::new()
+                                    .child(View::new().child(Text::new("nested in a small table"))),
+                            ),
                     ),
                 )
                 .child(Table::new().class("text-4xl").row(TableRow::new().cell(
@@ -162,10 +166,12 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
         for (class, expected) in cases.into_iter().chain([
             ("table", 20.),
             ("tight table", 17.5),
-            ("large table", 28.),
-            ("large cell", 40.),
+            // Larger sizes on a table, row or cell keep the table's own text.
+            ("large table", 20.),
+            ("large cell", 20.),
             ("small table", 16.),
-            ("large in small", 40.),
+            ("nested in a small table", 16.),
+            ("large in small", 20.),
             ("nested in a cell", 20.),
             ("heading", 20.),
             ("small heading", 24.),
@@ -180,7 +186,9 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
     }
     for (text, expected) in [
         ("small table", 12.),
-        ("large cell", 36.),
+        ("large cell", 14.),
+        ("nested in a small table", 12.),
+        ("large in small", 14.),
         ("nested in a cell", 14.),
         ("heading", 14.),
         ("small heading", 24.),
@@ -192,6 +200,58 @@ fn text_line_height_follows_its_classes_and_not_the_page() {
     assert_eq!(ratio_outside, 2.);
     foreign.remove();
     body.style().remove_property("line-height").unwrap();
+    css.remove();
+    host.remove();
+}
+
+/// An app's own size and line on a table, row or cell reach all of its text,
+/// plain or nested, also when that element has a size class.
+#[wasm_bindgen_test]
+fn app_typography_on_a_sized_table_reaches_its_text() {
+    let body = document().body().unwrap();
+    let css = document().create_element("style").unwrap();
+    css.set_text_content(Some(&format!(
+        "{}\n.app-type {{ font-size: 20px; line-height: 30px; }}",
+        mikui_web::DEFAULT_COMPONENT_CSS
+    )));
+    document().head().unwrap().append_child(&css).unwrap();
+    let host = document().create_element("div").unwrap();
+    host.set_id("app");
+    body.append_child(&host).unwrap();
+    let app = Mikui::new().unwrap();
+    host.remove_attribute("id").unwrap();
+    let mut view = View::new();
+    let mut names = Vec::new();
+    for size in ["", "text-xs", "text-sm", "text-lg", "text-4xl"] {
+        for part in ["table", "row", "cell"] {
+            let class = |at: &str| {
+                if at == part {
+                    format!("app-type {size}")
+                } else {
+                    String::new()
+                }
+            };
+            let name = format!("{part} {size}");
+            view = view.child(
+                Table::new().class(class("table")).row(
+                    TableRow::new()
+                        .class(class("row"))
+                        .cell(TableCell::text(format!("{name} plain")).class(class("cell")))
+                        .cell(
+                            TableCell::new()
+                                .class(class("cell"))
+                                .child(View::new().child(Text::new(format!("{name} nested")))),
+                        ),
+                ),
+            );
+            names.extend([format!("{name} plain"), format!("{name} nested")]);
+        }
+    }
+    let mount = app.child(view).mount().unwrap();
+    for name in names {
+        assert_eq!(px(mount.root(), &name, "font-size"), 20., "{name}");
+        assert_eq!(px(mount.root(), &name, "line-height"), 30., "{name}");
+    }
     css.remove();
     host.remove();
 }

@@ -284,6 +284,11 @@
   :where([data-mikui-hover-foreground]:hover:not(:disabled, [aria-disabled="true"])) {
     color: var(--mikui-hover-color);
   }
+  :where([data-mikui-hover-underline]:hover:not(:disabled, [aria-disabled="true"])) {
+    text-decoration-line: underline;
+    text-decoration-thickness: var(--mikui-underline-thickness);
+    text-underline-offset: var(--mikui-underline-offset);
+  }
   @keyframes mikui-shimmer {
     from { background-position: 100% 0; }
     to { background-position: 0 0; }
@@ -335,36 +340,39 @@
      a host page's own line height never changes a component's height. These
      three dialogs are mounted on the body, outside the root. */
   :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) { line-height: 1.5; }
+  :where(.table) { font-size: .875rem; }
   /* Each size sets its own line, so a text keeps its height in any host page.
      Only inside what Mik/ui mounts: a host's own markup keeps its style. The
      `leading-*` classes are at the end of this file. */
-  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) {
-    /* The size and line of a table, row or cell reach the plain text of a cell
-       through these, and nothing nested deeper: the column plan measures that
-       text at that size, and any other content at its own. */
-    :where(.table) { --mikui-cell-text: initial; --mikui-cell-line: initial; }
-    :where(:is(td, th) > :is(p, span)) {
-      font-size: var(--mikui-cell-text, inherit);
-      line-height: var(--mikui-cell-line, inherit);
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet), :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) *) {
+    &:where(.text-xs) { line-height: calc(1 / .75); }
+    &:where(.text-sm) { line-height: calc(1.25 / .875); }
+    &:where(.text-base) { line-height: 1.5; }
+    &:where(.text-lg) { line-height: calc(1.75 / 1.125); }
+    &:where(.text-xl) { line-height: calc(1.75 / 1.25); }
+    &:where(.text-2xl) { line-height: calc(2 / 1.5); }
+    &:where(.text-3xl) { line-height: calc(2.25 / 1.875); }
+    &:where(.text-4xl) { line-height: calc(2.5 / 2.25); }
+    /* A table has 14px text. Of the size classes on a table, row or cell only
+       `text-xs` changes it: the column plan measures content nested deeper in a
+       cell at 16px, so a larger size could clip it. An app's own size or line
+       on these elements reaches all of their text by inheritance, so nothing
+       inside a cell may declare one for it. */
+    &:where(.table) { line-height: calc(1.25 / .875); }
+    &:where(.table :is(thead, tbody, tfoot, tr, th, td)) { line-height: inherit; }
+    &:where(.table.text-xs, .table :is(tr, th, td).text-xs) { font-size: .75rem; line-height: calc(1 / .75); }
+    &:where(:is(.table.text-xs, .table .text-xs) :is(tr, th, td):is(.text-sm, .text-base, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl)) {
+      font-size: .875rem;
+      line-height: calc(1.25 / .875);
     }
-    :where(.text-xs) { --mikui-cell-text: .75rem; --mikui-cell-line: calc(1 / .75); line-height: calc(1 / .75); }
-    :where(.text-sm) { --mikui-cell-text: .875rem; --mikui-cell-line: calc(1.25 / .875); line-height: calc(1.25 / .875); }
-    :where(.text-base) { --mikui-cell-text: 1rem; --mikui-cell-line: 1.5; line-height: 1.5; }
-    :where(.text-lg) { --mikui-cell-text: 1.125rem; --mikui-cell-line: calc(1.75 / 1.125); line-height: calc(1.75 / 1.125); }
-    :where(.text-xl) { --mikui-cell-text: 1.25rem; --mikui-cell-line: calc(1.75 / 1.25); line-height: calc(1.75 / 1.25); }
-    :where(.text-2xl) { --mikui-cell-text: 1.5rem; --mikui-cell-line: calc(2 / 1.5); line-height: calc(2 / 1.5); }
-    :where(.text-3xl) { --mikui-cell-text: 1.875rem; --mikui-cell-line: calc(2.25 / 1.875); line-height: calc(2.25 / 1.875); }
-    :where(.text-4xl) { --mikui-cell-text: 2.25rem; --mikui-cell-line: calc(2.5 / 2.25); line-height: calc(2.5 / 2.25); }
-    :where(.table) { line-height: calc(1.25 / .875); }
-    :where(.table :is(thead, tbody, tfoot, tr, th, td)) { line-height: inherit; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-xs) { font-size: .75rem; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-sm) { font-size: .875rem; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-base) { font-size: 1rem; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-lg) { font-size: 1.125rem; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-xl) { font-size: 1.25rem; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-2xl) { font-size: 1.5rem; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-3xl) { font-size: 1.875rem; }
-    :where(:is(p, span, h1, h2, h3, h4, label, code).text-4xl) { font-size: 2.25rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-xs) { font-size: .75rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-sm) { font-size: .875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-base) { font-size: 1rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-lg) { font-size: 1.125rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-xl) { font-size: 1.25rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-2xl) { font-size: 1.5rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-3xl) { font-size: 1.875rem; }
+    &:where(:is(p, span, h1, h2, h3, h4, label, code).text-4xl) { font-size: 2.25rem; }
   }
   :where(p.text-4xl, p.text-3xl, p.text-2xl) { margin: 0; }
   :where(p.text-4xl) { font-size: 2.25rem; }
@@ -610,7 +618,6 @@
   :where(.table) {
     width: 100%;
     caption-side: bottom;
-    font-size: 0.875rem;
     border-collapse: collapse;
     /* #274 review round 8: `render.rs`'s `NodeKind::Table` arm now emits
        an explicit `<colgroup>` of F1-negotiated pixel widths ahead of
@@ -1852,7 +1859,7 @@
       color: var(--muted-foreground, oklch(0.556 0 0));
       @media (prefers-reduced-motion: no-preference) { animation: mikui-attachment 1.6s ease-in-out infinite alternate; }
     }
-    &:has(> :is(button:enabled, a[href])):hover { background: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent); }
+    &[data-mikui-hover-fill]:hover { background: var(--mikui-hover-fill); }
     &:focus-within { box-shadow: 0 0 0 1px var(--ring, oklch(0.708 0 0)); }
     & [data-slot="attachment-media"] {
       display: grid;
@@ -2123,13 +2130,6 @@
   color: inherit;
   border: 0;
 }
-.input-group > div > button.btn-ghost:enabled:hover {
-  background: var(--accent, oklch(0.97 0 0));
-  color: var(--accent-foreground, oklch(0.205 0 0));
-}
-.dark .input-group > div > button.btn-ghost:enabled:hover {
-  background: color-mix(in oklab, var(--accent) 50%, transparent);
-}
 .input-group > div > button.btn:focus-visible {
   outline: 2px solid transparent;
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
@@ -2281,7 +2281,6 @@
     font-weight: 500;
     text-align: start;
   }
-  :where([data-slot="accordion-trigger"]:not([aria-disabled="true"]):hover) { text-decoration: underline; }
   :where([data-slot="accordion-trigger"][aria-disabled="true"]) { opacity: .5; }
   :where([data-slot="accordion-trigger"]:focus-visible) {
     outline: 2px solid transparent;
@@ -2622,10 +2621,6 @@
       border-radius: 0;
       padding: 0;
     }
-    &[data-variant="tinted"] > .bubble-content-button:hover {
-      background: oklch(from var(--primary) .88 calc(c * .5) h);
-      .dark & { background: oklch(from var(--primary) .35 calc(c * .5) h); }
-    }
     &:has([data-side="top"], [data-side="bottom"]) { margin-block: 0; }
     & > .bubble-reaction-content[data-slot="bubble-reactions"] {
       padding: 0;
@@ -2644,7 +2639,6 @@
     color: var(--muted-foreground);
     font: inherit;
     cursor: pointer;
-    &:hover { text-decoration: underline; }
     & > svg { width: 1rem; height: 1rem; }
   }
   .mikui-tooltip-automatic.mikui-tooltip {
@@ -3031,11 +3025,40 @@
 @layer mikui-defaults {
   /* An explicit `leading-*` wins over a size and over a recipe's own line, so
      these come last and count one class. */
-  :where([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) {
-    .leading-none { --mikui-cell-line: 1; line-height: 1; }
-    .leading-tight { --mikui-cell-line: 1.25; line-height: 1.25; }
-    .leading-snug { --mikui-cell-line: 1.375; line-height: 1.375; }
-    .leading-normal { --mikui-cell-line: 1.5; line-height: 1.5; }
-    .leading-relaxed { --mikui-cell-line: 1.625; line-height: 1.625; }
+  :where(:is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet), :is([data-mikui-root], .mikui-dialog, .mikui-drawer, .mikui-sheet) *) {
+    &.leading-none { line-height: 1; }
+    &.leading-tight { line-height: 1.25; }
+    &.leading-snug { line-height: 1.375; }
+    &.leading-normal { line-height: 1.5; }
+    &.leading-relaxed { line-height: 1.625; }
   }
+}
+
+/* Shared hover presentations whose values the element carries as variables.
+   A button's tones are defaults: any utility or rule of the page replaces
+   them, in the states it names. */
+@layer mikui-defaults {
+  [data-mikui-tone]:not(:disabled, [aria-pressed="true"]) { color: var(--mikui-tone); }
+  [data-mikui-tone]:not(:disabled, [aria-disabled="true"]):hover { color: var(--mikui-tone-hover); }
+  [data-mikui-tone-fill]:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--mikui-tone-fill); }
+  [data-mikui-tone-fill="none"] { background-color: transparent; }
+}
+/* A grouped ghost action is painted here even in hosts that supply unlayered
+   .btn recipes, like the rest of its recipe above. */
+.input-group > div > button.btn-ghost[data-mikui-tone]:enabled { color: var(--mikui-tone); }
+.input-group > div > button.btn-ghost[data-mikui-tone]:enabled:hover {
+  color: var(--mikui-tone-hover);
+  background: var(--mikui-tone-fill);
+}
+/* These two paint a component's own parts, outside the layers. */
+[data-mikui-hover-ring] { --mikui-active-ring: 0 0 #0000; }
+[data-mikui-hover-ring]:not([aria-disabled="true"]):hover { --mikui-active-ring: var(--mikui-hover-ring); }
+[data-mikui-action-hover] :is(.combobox-field, .combobox-chip) button:enabled {
+  color: var(--mikui-action);
+  opacity: var(--mikui-action-opacity);
+}
+[data-mikui-action-hover] :is(.combobox-field, .combobox-chip) button:enabled:hover {
+  color: var(--mikui-action-hover);
+  background-color: var(--mikui-action-fill);
+  opacity: 1;
 }

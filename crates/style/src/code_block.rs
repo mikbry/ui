@@ -1,5 +1,6 @@
 //! Code display recipe. Syntax parsing and interaction live in mikui-core.
 use crate::element::{Paint, Surface};
+use crate::recipe::{Color, Token};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CodeBlockRecipe {
@@ -16,6 +17,11 @@ pub struct CodeBlockRecipe {
     pub function: Paint,
     pub highlight: Paint,
     pub removed: Paint,
+    /// The header's actions: ghost buttons tinted with the foreground,
+    /// `hover:bg-foreground/5 dark:hover:bg-foreground/10`.
+    pub action: Paint,
+    pub action_hover: Paint,
+    pub action_hover_fill: Paint,
     pub font_size: f32,
     pub padding: u32,
     pub action_padding_top: u32,
@@ -69,6 +75,16 @@ pub fn code_block(small: bool, destructive: bool) -> CodeBlockRecipe {
             light: 0.10,
             dark: 0.10,
         },
+        action: if destructive {
+            Paint::Destructive
+        } else {
+            Paint::MutedForeground
+        },
+        action_hover: Paint::Foreground,
+        action_hover_fill: Paint::Themed {
+            light: Color::Tint(Token::Foreground, 0.05),
+            dark: Color::Tint(Token::Foreground, 0.10),
+        },
         font_size,
         padding: if small { 12 } else { 16 },
         action_padding_top: if small { 4 } else { 8 },
@@ -106,5 +122,24 @@ impl CodeBlockRecipe {
         };
         let bottom = if expandable { padding / 2.0 } else { padding };
         (top, bottom)
+    }
+}
+
+#[cfg(test)]
+mod hover_tests {
+    use super::*;
+
+    #[test]
+    fn a_header_action_brightens_over_a_tint_of_the_foreground() {
+        let recipe = code_block(false, false);
+        assert_eq!(recipe.action, Paint::MutedForeground);
+        assert_eq!(recipe.action_hover, Paint::Foreground);
+        assert_eq!(
+            recipe.action_hover_fill,
+            Paint::Themed {
+                light: Color::Tint(Token::Foreground, 0.05),
+                dark: Color::Tint(Token::Foreground, 0.10),
+            }
+        );
     }
 }
