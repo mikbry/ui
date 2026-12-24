@@ -154,6 +154,31 @@ fn resizable_retained_tab_reveals_the_divider_and_enables_its_keys() {
 }
 
 #[test]
+fn resizable_retained_keys_follow_a_drag_that_shows_no_ring() {
+    let (mut app, _, _, [horizontal, _]) = fixture(false);
+    assert!(app.update_frame());
+    let start = divider(&app, horizontal).center();
+    assert!(touch(&mut app, 1, TouchPhase::Started, start));
+    assert!(touch(&mut app, 1, TouchPhase::Ended, start));
+    let core = app.core().unwrap();
+    assert_eq!(app.focused_node, Some(horizontal));
+    assert_eq!(app.interaction.ring_focus(core.borrow().tree()), None);
+    let before = app.resizable_sizes(horizontal).unwrap();
+    assert!(key(
+        &mut app,
+        KeyCode::ArrowRight,
+        NamedKey::ArrowRight,
+        ElementState::Pressed,
+        false,
+    ));
+    assert!(app.resizable_sizes(horizontal).unwrap()[0] > before[0]);
+    // The key brings the ring.
+    let core = app.core().unwrap();
+    let ring = app.interaction.ring_focus(core.borrow().tree());
+    assert_eq!(ring, Some(horizontal));
+}
+
+#[test]
 fn resizable_retained_focus_uses_document_order_and_owns_key_releases() {
     let (mut app, _, button, [horizontal, vertical]) = fixture(true);
     assert!(app.update_frame());

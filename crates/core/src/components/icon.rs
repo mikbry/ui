@@ -71,6 +71,8 @@ use super::{Component, LowerToTree, LoweringRegistry};
 pub struct Icon {
     class: String,
     props: Option<IconProps>,
+    /// Whether [`Self::size`] was called.
+    sized: bool,
 }
 
 impl Icon {
@@ -94,6 +96,7 @@ impl Icon {
                 label,
                 fallback: '\u{2022}',
             }),
+            sized: false,
         }
     }
 
@@ -129,7 +132,18 @@ impl Icon {
     /// Side of the square box in logical pixels.
     pub fn size(mut self, size: u32) -> Self {
         self.props_mut().size = size;
+        self.sized = true;
         self
+    }
+
+    /// `size` for an icon that was given none, by [`Self::size`] or by a
+    /// `size-` class.
+    pub(super) fn default_size(self, size: u32) -> Self {
+        if self.sized || self.class.contains("size-") {
+            self
+        } else {
+            self.size(size)
+        }
     }
 
     /// Choose [`IconColor::Text`] (the default) or a token.
