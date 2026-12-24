@@ -245,6 +245,32 @@ impl ActionRegistry {
         }
     }
 
+    /// The actions `node` owns, in the order they were given to it.
+    pub(crate) fn owned(&self, node: NodeId) -> &[ActionId] {
+        self.node_actions.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every id that currently names a slot.
+    pub(crate) fn live_ids(&self) -> impl Iterator<Item = ActionId> + '_ {
+        (0..self.slots.len() as u32)
+            .filter(|index| !self.free.contains(index))
+            .map(|index| ActionId {
+                index,
+                generation: self.slots[index as usize].generation,
+            })
+    }
+
+    /// Put a newer closure behind a live id. The old one is retired.
+    pub(crate) fn replace(&mut self, id: ActionId, action: LocalAction) {
+        if !self.contains(id) {
+            return;
+        }
+        let old = self.slots[id.index as usize].action.replace(action);
+        if let Some(retired) = &mut self.retired {
+            retired.keep(old);
+        }
+    }
+
     /// Remove `id`'s action: bump the slot's generation and return its index
     /// to the `free` pool so a later registration can recycle it. Returns
     /// the previously-stored action, or `None` if the slot was already

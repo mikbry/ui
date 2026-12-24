@@ -63,6 +63,8 @@ pub mod diff;
 pub mod icon;
 pub mod interact;
 pub mod props;
+#[doc(hidden)]
+pub mod reconcile;
 pub mod rich_text;
 pub mod semantics;
 pub mod style;

@@ -1,0 +1,552 @@
+//! Apply a freshly built tree to a live one.
+//!
+//! A view runs again and lowers into a spare [`AppTree`]. [`reconcile`] makes
+//! the children of a live parent equal to the spare tree's root children,
+//! keeping the identity of the nodes and actions that match.
+//!
+//! Children with a key match by key, the others by kind and by position among
+//! those without a key. What a component keeps for itself, and where it keeps
+//! ids, is declared as data ([`Facts`], [`RemapIds`]); nothing here knows a
+//! component.
+//!
+//! Matching and validation come first and write nothing, so an error leaves
+//! the live tree as it was. A matched node's handlers move into its live
+//! action ids, which therefore do not change. `transform` is never read or
+//! written, because hosts animate it.
+
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::mem::Discriminant;
+
+use crate::actions::ActionId;
+use crate::tree::{AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind, Retired};
+
+/// Identifies a node among its siblings across runs.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum NodeKey {
+    Number(u64),
+    Text(String),
+}
+
+impl From<u64> for NodeKey {
+    fn from(value: u64) -> Self {
+        Self::Number(value)
+    }
+}
+
+impl From<&str> for NodeKey {
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_owned())
+    }
+}
+
+/// What a component declares about one of its nodes. Data only.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Facts {
+    /// The application decides the value, so a press does not change it.
+    pub decided: bool,
+    /// Custom props that are the component's own state.
+    pub own_props: &'static [&'static str],
+    /// Class tokens that are the component's own state.
+    pub own_classes: &'static [&'static str],
+    /// Custom props that hold an action id.
+    pub action_props: &'static [&'static str],
+    /// Custom props that hold a node id.
+    pub node_props: &'static [&'static str],
+}
+
+impl Facts {
+    pub const NONE: Self = Self {
+        decided: false,
+        own_props: &[],
+        own_classes: &[],
+        action_props: &[],
+        node_props: &[],
+    };
+}
+
+/// An attachment that holds node or action ids.
+pub trait RemapIds {
+    /// A copy with every id translated.
+    fn remap_ids(&self, ids: &Ids) -> Self;
+}
+
+/// Translates ids of one tree into ids of another.
+pub struct Ids {
+    nodes: HashMap<NodeId, NodeId>,
+    actions: HashMap<ActionId, ActionId>,
+    unknown: Cell<bool>,
+}
+
+impl Ids {
+    pub fn new(nodes: HashMap<NodeId, NodeId>, actions: HashMap<ActionId, ActionId>) -> Self {
+        Self {
+            nodes,
+            actions,
+            unknown: Cell::new(false),
+        }
+    }
+
+    pub fn node(&self, id: NodeId) -> NodeId {
+        self.nodes.get(&id).copied().unwrap_or_else(|| {
+            self.unknown.set(true);
+            id
+        })
+    }
+
+    pub fn action(&self, id: ActionId) -> ActionId {
+        self.actions.get(&id).copied().unwrap_or_else(|| {
+            self.unknown.set(true);
+            id
+        })
+    }
+}
+
+/// Why a spare tree was not applied.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReconcileError {
+    DuplicateKey(NodeKey),
+    /// An id in the view's output points outside of it.
+    UnknownId,
+    Unsupported(&'static str),
+}
+
+/// Make the children of `parent` in `live` equal to those of `spare_root`.
+///
+/// `spare` is consumed. It and every replaced handler or value go to
+/// `retired`, which the caller drops after it has released the borrow of
+/// `live` (see [`Retired::with_borrow`]).
+pub fn reconcile(
+    live: &mut AppTree,
+    parent: NodeId,
+    spare: AppTree,
+    spare_root: NodeId,
+    retired: &mut Retired,
+) -> Result<(), ReconcileError> {
+    let live = &mut *retired.scope(live);
+    let result = apply(live, parent, &spare, spare_root);
+    live.retire(spare);
+    result
+}
+
+struct Pair {
+    spare: NodeId,
+    live: Option<NodeId>,
+}
+
+#[derive(Default)]
+struct Plan {
+    /// The spare nodes, parents before their children.
+    pairs: Vec<Pair>,
+    /// Live subtrees that nothing matches.
+    removed: Vec<NodeId>,
+}
+
+fn apply(
+    live: &mut AppTree,
+    parent: NodeId,
+    spare: &AppTree,
+    spare_root: NodeId,
+) -> Result<(), ReconcileError> {
+    if live.get(parent).is_none() {
+        return Err(ReconcileError::Unsupported("the live parent is gone"));
+    }
+    let mut plan = Plan::default();
+    match_children(live, Some(parent), spare, spare_root, &mut plan)?;
+    validate(live, spare, &plan)?;
+
+    let mut nodes = HashMap::from([(spare_root, parent)]);
+    let mut inserted = HashSet::new();
+    for pair in &plan.pairs {
+        let id = pair.live.unwrap_or_else(|| {
+            let node = node(spare, pair.spare);
+            let parent = nodes[&node.parent.expect("below the spare root")];
+            let id = live.alloc_and_attach(parent, node.kind.clone(), node.class.clone());
+            inserted.insert(id);
+            id
+        });
+        nodes.insert(pair.spare, id);
+    }
+
+    // Handlers are moved, never compared.
+    let mut actions = HashMap::new();
+    let mut changed_actions = HashSet::new();
+    for pair in &plan.pairs {
+        let id = nodes[&pair.spare];
+        let new = node_actions(spare, pair.spare);
+        // An inserted node still holds the spare's ids, which can name live
+        // actions of other nodes.
+        let old = if inserted.contains(&id) {
+            Vec::new()
+        } else {
+            node_actions(live, id)
+        };
+        for (index, &from) in new.iter().enumerate() {
+            let closure = spare.actions.get(from).expect("validated").clone();
+            let to = match old.get(index) {
+                Some(&to) => {
+                    live.actions.replace(to, closure);
+                    to
+                }
+                None => {
+                    let to = live.actions.register_local_action(closure);
+                    live.own_action(id, to);
+                    changed_actions.insert(id);
+                    to
+                }
+            };
+            actions.insert(from, to);
+        }
+        for &gone in old.iter().skip(new.len()) {
+            live.actions.remove(gone);
+            changed_actions.insert(id);
+        }
+    }
+
+    let ids = Ids::new(nodes, actions);
+    for pair in &plan.pairs {
+        let id = ids.nodes[&pair.spare];
+        let changed = write_values(live, id, spare, pair.spare, inserted.contains(&id), &ids);
+        if changed || changed_actions.contains(&id) {
+            live.touch(id);
+        }
+    }
+
+    for id in plan.removed {
+        live.remove_node(id);
+    }
+    let parents = std::iter::once(spare_root).chain(plan.pairs.iter().map(|pair| pair.spare));
+    for from in parents {
+        let children = &node(spare, from).children;
+        let order: Vec<_> = children.iter().map(|child| ids.nodes[child]).collect();
+        live.reorder_children(ids.nodes[&from], &order);
+    }
+    Ok(())
+}
+
+fn node(tree: &AppTree, id: NodeId) -> &Node {
+    tree.get(id).expect("a node of the plan")
+}
+
+type Kind<'a> = (Discriminant<NodeKind>, Option<&'a str>);
+
+fn kind_of(node: &Node) -> Kind<'_> {
+    let type_name = match &node.kind {
+        NodeKind::Custom { type_name, .. } => Some(type_name.as_str()),
+        _ => None,
+    };
+    (std::mem::discriminant(&node.kind), type_name)
+}
+
+fn match_children(
+    live: &AppTree,
+    live_parent: Option<NodeId>,
+    spare: &AppTree,
+    spare_parent: NodeId,
+    plan: &mut Plan,
+) -> Result<(), ReconcileError> {
+    let old = live_parent.map_or(&[][..], |id| &node(live, id).children);
+    let mut keyed = HashMap::new();
+    let mut unkeyed: HashMap<Kind, VecDeque<NodeId>> = HashMap::new();
+    for &id in old {
+        match &live.nodes[id.index() as usize].key {
+            Some(key) => {
+                keyed.insert(key, id);
+            }
+            None => unkeyed
+                .entry(kind_of(node(live, id)))
+                .or_default()
+                .push_back(id),
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut matched = HashSet::new();
+    for &from in &node(spare, spare_parent).children {
+        let kind = kind_of(node(spare, from));
+        let found = match &spare.nodes[from.index() as usize].key {
+            Some(key) => {
+                if !seen.insert(key) {
+                    return Err(ReconcileError::DuplicateKey(key.clone()));
+                }
+                keyed
+                    .get(key)
+                    .copied()
+                    .filter(|&id| kind_of(node(live, id)) == kind)
+            }
+            None => unkeyed.get_mut(&kind).and_then(VecDeque::pop_front),
+        };
+        matched.extend(found);
+        plan.pairs.push(Pair {
+            spare: from,
+            live: found,
+        });
+        match_children(live, found, spare, from, plan)?;
+    }
+    plan.removed
+        .extend(old.iter().copied().filter(|id| !matched.contains(id)));
+    Ok(())
+}
+
+/// The actions of a node: those it owns, and a Button's `on_press`, which is
+/// registered before its node exists.
+fn node_actions(tree: &AppTree, id: NodeId) -> Vec<ActionId> {
+    let mut actions = tree.actions.owned(id).to_vec();
+    if let NodeKind::Button(ButtonProps {
+        on_press: Some(action),
+        ..
+    }) = node(tree, id).kind
+    {
+        if !actions.contains(&action) && tree.actions.contains(action) {
+            actions.push(action);
+        }
+    }
+    actions
+}
+
+/// Refuse, before the first write, everything that could not be applied whole.
+fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), ReconcileError> {
+    use ReconcileError::Unsupported;
+
+    let mut own_nodes = HashMap::new();
+    let mut own_actions = HashMap::new();
+    for pair in &plan.pairs {
+        own_nodes.insert(pair.spare, pair.spare);
+        for action in node_actions(spare, pair.spare) {
+            if spare.actions.get(action).is_none() {
+                return Err(Unsupported("an action without a local handler"));
+            }
+            own_actions.insert(action, action);
+        }
+        if matches!(node(spare, pair.spare).kind, NodeKind::TextField(_)) {
+            return Err(Unsupported("a text field"));
+        }
+        let windowed = spare.windowed_rows(pair.spare).is_some()
+            || pair.live.is_some_and(|id| live.windowed_rows(id).is_some());
+        if windowed {
+            return Err(Unsupported("windowed rows"));
+        }
+    }
+    if spare
+        .actions
+        .live_ids()
+        .any(|id| !own_actions.contains_key(&id))
+    {
+        return Err(Unsupported("an action that no node of the view owns"));
+    }
+
+    // Translating every id to itself finds the ones that point elsewhere.
+    let ids = Ids::new(own_nodes, own_actions);
+    for pair in &plan.pairs {
+        for item in &spare.nodes[pair.spare.index() as usize].attachments {
+            if let Some(remap) = item.meta.remap {
+                drop(remap(&*item.value, &ids));
+            }
+        }
+        match &node(spare, pair.spare).kind {
+            NodeKind::Button(ButtonProps {
+                on_press: Some(action),
+                ..
+            }) => {
+                ids.action(*action);
+            }
+            NodeKind::Custom { props, .. } => {
+                let facts = facts(spare, pair.spare);
+                for (name, value) in props.as_object().into_iter().flatten() {
+                    if facts.action_props.contains(&name.as_str()) {
+                        if let Some(id) = parse::<ActionId>(value) {
+                            ids.action(id);
+                        }
+                    } else if facts.node_props.contains(&name.as_str()) {
+                        if let Some(id) = parse::<NodeId>(value) {
+                            ids.node(id);
+                        }
+                    } else if holds_an_id(value) {
+                        return Err(Unsupported("an id in a property that is not declared"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if ids.unknown.get() {
+        return Err(ReconcileError::UnknownId);
+    }
+    Ok(())
+}
+
+fn facts(tree: &AppTree, id: NodeId) -> &'static Facts {
+    tree.nodes[id.index() as usize]
+        .facts
+        .unwrap_or(&Facts::NONE)
+}
+
+fn parse<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Option<T> {
+    T::deserialize(value).ok()
+}
+
+/// Node and action ids are written the same way in JSON.
+fn holds_an_id(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            (map.len() == 2 && map.contains_key("index") && map.contains_key("generation"))
+                || map.values().any(holds_an_id)
+        }
+        Value::Array(items) => items.iter().any(holds_an_id),
+        _ => false,
+    }
+}
+
+/// The spare node's kind with live ids and the live node's own properties.
+fn target_kind(live: Option<&NodeKind>, mut kind: NodeKind, facts: &Facts, ids: &Ids) -> NodeKind {
+    match &mut kind {
+        NodeKind::Button(button) => {
+            button.on_press = button.on_press.map(|id| ids.action(id));
+        }
+        NodeKind::Custom { props, .. } => {
+            if let Some(props) = props.as_object_mut() {
+                for name in facts.action_props {
+                    if let Some(value) = props.get_mut(*name) {
+                        if let Some(id) = parse(value) {
+                            *value = serde_json::json!(ids.action(id));
+                        }
+                    }
+                }
+                for name in facts.node_props {
+                    if let Some(value) = props.get_mut(*name) {
+                        if let Some(id) = parse(value) {
+                            *value = serde_json::json!(ids.node(id));
+                        }
+                    }
+                }
+                if let Some(NodeKind::Custom { props: old, .. }) = live {
+                    for name in facts.own_props {
+                        if let Some(value) = old.get(*name) {
+                            props.insert((*name).to_owned(), value.clone());
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    kind
+}
+
+/// Write what differs between one spare node and its live node.
+fn write_values(
+    live: &mut AppTree,
+    id: NodeId,
+    spare: &AppTree,
+    from: NodeId,
+    inserted: bool,
+    ids: &Ids,
+) -> bool {
+    let index = id.index() as usize;
+    let new = node(spare, from);
+    let new_slot = &spare.nodes[from.index() as usize];
+    let facts = facts(spare, from);
+    let old = node(live, id);
+    let mut changed = false;
+
+    let mut class = new.class.clone();
+    if !inserted && !facts.own_classes.is_empty() {
+        let own = |token: &&str| facts.own_classes.contains(token);
+        let tokens = new.class.raw().split_whitespace().filter(|t| !own(t));
+        let kept = old.class.raw().split_whitespace().filter(own);
+        class.set_raw(&tokens.chain(kept).collect::<Vec<_>>().join(" "));
+    }
+    let kind = target_kind(
+        (!inserted).then_some(&old.kind),
+        new.kind.clone(),
+        facts,
+        ids,
+    );
+    // Parents are written first, so text inherits from the new classes.
+    let resolved = live
+        .resolve_style(old.parent, &kind, &class)
+        .unwrap_or_default();
+    let old = live.get_mut(id).expect("a node of the plan");
+    if old.kind != kind {
+        old.kind = kind;
+        changed = true;
+    }
+    if old.class != class {
+        old.class = class;
+        changed = true;
+    }
+    if old.resolved != resolved {
+        old.resolved = resolved;
+        changed = true;
+    }
+
+    let slot = &mut live.nodes[index];
+    if slot.direction != new_slot.direction {
+        slot.direction = new_slot.direction;
+        changed = true;
+    }
+    if slot.field != new_slot.field {
+        slot.field = new_slot.field;
+        changed = true;
+    }
+    let runs = |text: &Option<Box<crate::rich_text::RichText>>| {
+        text.as_ref().map(|text| {
+            let runs = text.runs().map(|(run, style)| (run.to_owned(), style));
+            runs.collect::<Vec<_>>()
+        })
+    };
+    if runs(&slot.rich_text) != runs(&new_slot.rich_text) {
+        slot.rich_text = new_slot.rich_text.clone();
+        changed = true;
+    }
+    slot.key = new_slot.key.clone();
+    slot.facts = new_slot.facts;
+    changed | write_attachments(live, id, &new_slot.attachments, ids)
+}
+
+fn write_attachments(live: &mut AppTree, id: NodeId, new: &[Attachment], ids: &Ids) -> bool {
+    let index = id.index() as usize;
+    let mut old = std::mem::take(&mut live.nodes[index].attachments);
+    let mut items = Vec::with_capacity(new.len());
+    let mut changed = false;
+    for item in new {
+        let mut value = match item.meta.remap {
+            Some(remap) => remap(&*item.value, ids),
+            None => item.value.clone(),
+        };
+        let same = |other: &Attachment| {
+            other.kind == item.kind && (*other.value).type_id() == (*item.value).type_id()
+        };
+        match old.iter().position(same) {
+            Some(at) => {
+                let current = old.remove(at).value;
+                if item.meta.own || (item.meta.equal)(&*current, &*value) {
+                    live.retire(std::mem::replace(&mut value, current));
+                } else {
+                    live.retire(current);
+                    changed = true;
+                }
+            }
+            None => changed = true,
+        }
+        let mut meta = item.meta.clone();
+        meta.from_view = true;
+        items.push(Attachment {
+            kind: item.kind,
+            value,
+            meta,
+        });
+    }
+    for item in old {
+        if item.meta.from_view {
+            live.retire(item.value);
+            changed = true;
+        } else {
+            // Added while running, so it is not the view's to remove.
+            items.push(item);
+        }
+    }
+    live.nodes[index].attachments = items;
+    changed
+}

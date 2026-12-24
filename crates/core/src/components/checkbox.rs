@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -33,7 +34,22 @@ pub struct Checkbox {
     class: String,
     html_id: Option<String>,
     on_change: Option<Rc<dyn Fn(bool)>>,
+    decided: bool,
 }
+
+/// `checked` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["checked", "indeterminate"],
+    action_props: &["on_check_action", "on_uncheck_action"],
+    ..Facts::NONE
+};
+
+/// The application gives `checked` on every run.
+const DECIDED: Facts = Facts {
+    decided: true,
+    own_props: &[],
+    ..FACTS
+};
 
 impl Checkbox {
     pub fn new() -> Self {
@@ -48,11 +64,20 @@ impl Checkbox {
             class: String::new(),
             html_id: None,
             on_change: None,
+            decided: false,
         }
     }
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
+        self
+    }
+
+    /// Trial of the comparison: the application decides `checked` and
+    /// `indeterminate`, so a press reports the wanted value and nothing else.
+    #[doc(hidden)]
+    pub fn trial_decided(mut self) -> Self {
+        self.decided = true;
         self
     }
 
@@ -196,6 +221,7 @@ impl LowerToTree for Checkbox {
             }
             props
         })?;
+        tree.set_facts(id, if self.decided { &DECIDED } else { &FACTS });
         if self.table_role == Some("all") && indeterminate {
             tree.set_binding(id, MixedSelection);
         }
@@ -255,6 +281,10 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
     headless.toggle();
     let new_checked = headless.is_checked();
 
+    if tree.is_decided(id) {
+        return if new_checked { on_check } else { on_uncheck };
+    }
+
     let mut new_props = props.clone();
     new_props["checked"] = json!(new_checked);
     new_props["indeterminate"] = json!(headless.is_indeterminate());
@@ -263,7 +293,7 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
     if let Some(table) = selection_table(tree, id) {
         if new_props["table_selection"] == "all" {
             for member in table_checkboxes(tree, table) {
-                if selection_kind(tree, member) == Some("row") {
+                if selection_kind(tree, member) == Some("row") && !tree.is_decided(member) {
                     let Some(mut member_props) = checkbox_props(tree, member).cloned() else {
                         continue;
                     };
@@ -342,7 +372,7 @@ pub(crate) fn sync_table_selection(tree: &mut AppTree, table: NodeId) {
             (any_checked || checked, any_unchecked || !checked)
         });
     for id in items {
-        if selection_kind(tree, id) == Some("all") {
+        if selection_kind(tree, id) == Some("all") && !tree.is_decided(id) {
             if let Some(mut props) = checkbox_props(tree, id).cloned() {
                 props["checked"] = json!(checked_rows && !unchecked_rows);
                 let mixed = tree.binding::<MixedSelection>(table).is_some()

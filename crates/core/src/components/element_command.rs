@@ -1,5 +1,6 @@
 //! Element commands and the platform effects they can request.
 
+use mikui_runtime::reconcile::{Ids, RemapIds};
 use mikui_runtime::{AppTree, ButtonIconPosition, IconDocument, NodeId, NodeKind};
 
 #[derive(Clone, Copy)]
@@ -11,6 +12,15 @@ pub struct ElementCommand {
 impl PartialEq for ElementCommand {
     fn eq(&self, other: &Self) -> bool {
         self.owner == other.owner && std::ptr::fn_addr_eq(self.invoke, other.invoke)
+    }
+}
+
+impl RemapIds for ElementCommand {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self {
+            owner: ids.node(self.owner),
+            invoke: self.invoke,
+        }
     }
 }
 
@@ -48,6 +58,15 @@ pub struct ButtonState {
     pub pressed: Option<bool>,
 }
 
+impl RemapIds for ButtonState {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self {
+            controls: ids.node(self.controls),
+            ..*self
+        }
+    }
+}
+
 pub(crate) enum ButtonCommand {
     Copy(String),
     Toggle(bool),
@@ -73,6 +92,7 @@ pub(crate) fn bind_button(
     id: NodeId,
     command: ButtonCommand,
     replacement: Option<(ButtonIconPosition, IconDocument)>,
+    decided: bool,
 ) {
     if let Some((position, active)) = replacement {
         if let Some(NodeKind::Button(props)) = tree.get(id).map(|node| &node.kind) {
@@ -103,10 +123,18 @@ pub(crate) fn bind_button(
         ButtonCommand::Toggle(pressed) => {
             tree.set_binding(id, feedback::Pressed(pressed));
             project_pressed(tree, id, pressed);
-            toggle_pressed
+            tree.declare_ids::<ButtonState>(id);
+            if decided {
+                keep_pressed
+            } else {
+                tree.declare_own::<feedback::Pressed>(id);
+                tree.declare_own::<ButtonState>(id);
+                toggle_pressed
+            }
         }
     };
     tree.set_binding(id, ElementCommand { owner: id, invoke });
+    tree.declare_ids::<ElementCommand>(id);
 }
 
 /// Transfer an ordinary Button command from fresh staging into its live tree.
@@ -170,6 +198,11 @@ pub fn expire_copy(tree: &mut AppTree, request: CopyRequest) -> bool {
     project_icon(tree, id, false);
     tree.set_presentation(id, CopyState { copied: false });
     true
+}
+
+/// A decided button waits for the application to say whether it is pressed.
+fn keep_pressed(_: &mut AppTree, _: NodeId, _: NodeId) -> Option<CommandResult> {
+    None
 }
 
 fn toggle_pressed(tree: &mut AppTree, _owner: NodeId, id: NodeId) -> Option<CommandResult> {

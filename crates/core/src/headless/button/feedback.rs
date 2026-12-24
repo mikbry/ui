@@ -92,3 +92,30 @@ pub fn expire_copy(tree: &mut AppTree, request: CopyRequest) -> bool {
     tree.set_binding(id, button);
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::trial::Trial;
+    use crate::components::Button;
+
+    /// The other half of the copy button's problem in the comparison trial:
+    /// declared as own state, so that a pending request survives, the same
+    /// attachment never takes the new text.
+    #[test]
+    fn way_a_cannot_give_a_copy_button_new_text_as_own_state() {
+        let trial = Trial::default();
+        let build = |text| {
+            let mut spare = trial.build(Button::new("Copy").copy_text(text));
+            let root = spare.0.root();
+            let id = spare.0.get(root).unwrap().children[0];
+            spare.0.declare_own::<ClipboardButton>(id);
+            spare
+        };
+        trial.apply(build("old")).unwrap();
+        trial.apply(build("new")).unwrap();
+        let tree = trial.live.borrow();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        assert_eq!(clipboard_text(&tree, id), Some("old"), "wrong: new text");
+    }
+}

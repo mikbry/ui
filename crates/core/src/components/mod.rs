@@ -106,6 +106,8 @@ pub mod toast;
 pub mod toggle;
 pub mod toggle_group;
 pub mod tooltip;
+#[doc(hidden)]
+pub mod trial;
 pub mod view;
 pub mod view_input;
 

@@ -24,6 +24,7 @@ pub struct Button {
     command: Option<element_command::ButtonCommand>,
     feedback_icon: Option<(ButtonIconPosition, mikui_runtime::IconDocument)>,
     details: Option<Box<ButtonDetails>>,
+    decided: bool,
 }
 
 impl Button {
@@ -42,6 +43,7 @@ impl Button {
             command: None,
             feedback_icon: None,
             details: None,
+            decided: false,
         }
     }
 
@@ -211,6 +213,14 @@ impl Button {
         self
     }
 
+    /// Trial of the comparison: the application decides whether a toggle
+    /// button is pressed.
+    #[doc(hidden)]
+    pub fn trial_decided(mut self) -> Self {
+        self.decided = true;
+        self
+    }
+
     /// Replace the configured icon while pressed or after a successful copy.
     pub fn feedback_icon(
         mut self,
@@ -351,9 +361,11 @@ impl LowerToTree for Button {
                         - metrics.icon_padding,
                 },
             );
+            tree.declare_ids::<InlineEndContent>(id);
         }
         if let Some(command) = command {
-            element_command::bind_button(tree, id, command, self.feedback_icon.take());
+            let icon = self.feedback_icon.take();
+            element_command::bind_button(tree, id, command, icon, self.decided);
         }
         Ok(id)
     }
