@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
-import {DRAWN, ON_CANVAS, escape, ledger, mouse, pixels, until, useAmiri} from './modal-parity.mjs';
+import {DRAWN, escape, ledger, mouse, pixels, resize, until, useAmiri} from './modal-parity.mjs';
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5, 6];
@@ -129,7 +129,7 @@ const trigger = (host, index) => host === 'gpu'
       const r = triggers[${index}], canvas = document.querySelector('canvas');
       scrollBy(0, canvas.getBoundingClientRect().y + r.y - innerHeight / 2);
       const bounds = canvas.getBoundingClientRect();
-      return ${ON_CANVAS}(canvas, {x: bounds.x + r.x, y: bounds.y + r.y});
+      return {x: bounds.x + r.x, y: bounds.y + r.y};
     })`
   : `(() => {
       const buttons = [...document.querySelectorAll('button[aria-haspopup=dialog]')].filter(b => b.getClientRects().length);
@@ -198,8 +198,7 @@ const pass = (host, theme, cases, paint) => open(host, theme, async ({cdp, read,
   for (const [width, indices] of Object.entries(cases)) {
     for (const index of indices.filter(i => painted.includes(`${width}/${i}`) === paint)) {
       const key = `${width}/${index}`;
-      await cdp.send('Emulation.setDeviceMetricsOverride',
-        {width: Number(width), height: 820, deviceScaleFactor: scale, mobile: false});
+      await resize(cdp, host, {width: Number(width), height: 820, deviceScaleFactor: scale});
       const label = `${host} ${theme} ${key}`;
       const point = await settled(() => read(trigger(host, index)), `${label} trigger`);
       await mouse(cdp, point);

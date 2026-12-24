@@ -44,26 +44,21 @@ export const DRAWN = `new Promise((done, fail) => {
   Promise.resolve(window.messagePaintDone()).then(() => { clearTimeout(timer); done(true); }, fail);
 })`;
 
-// A point of the window, once the canvas has taken the window's size: until then
-// the canvas reports where things were in the previous one, and two reads of
-// that agree. Its pixel ratio is then 1 or 2, and the point lies on it.
-export const ON_CANVAS = `((canvas, point) => {
-  const bounds = canvas.getBoundingClientRect();
-  const sized = [1, 2].includes(canvas.width / bounds.width);
-  return sized && point.x > bounds.left && point.x < bounds.right ? point : null;
-})`;
-
-// Sets the window of a canvas page and waits until the canvas has taken it and
-// drawn: until then it reports where things were in the previous window.
-export async function resize(cdp, viewport) {
-  await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
+// Sets the window and, for a canvas page, has the canvas take its size and pixel
+// ratio. The browser applies the two one after the other, and the canvas reads
+// both only when its size changes: it could keep the former ratio, or report
+// where things were in the former window. Its resize listener lays out at once.
+export async function resize(cdp, host, {width, height, deviceScaleFactor = 1}) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor, mobile: false});
+  if (host !== 'gpu') return;
   await until(() => evaluate(cdp, `(async () => {
+    if (innerWidth !== ${width} || devicePixelRatio !== ${deviceScaleFactor}) return false;
+    dispatchEvent(new Event('resize'));
     const canvas = document.querySelector('canvas');
-    const width = canvas?.getBoundingClientRect().width;
-    if (innerWidth !== ${viewport.width} || !width || canvas.width !== Math.round(width * devicePixelRatio)) return false;
+    if (canvas.width !== Math.round(canvas.getBoundingClientRect().width * devicePixelRatio)) return false;
     for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
     return true;
-  })()`, {awaitPromise: true}), `the canvas at ${viewport.width} px`);
+  })()`, {awaitPromise: true}), `the canvas at ${width} px, ratio ${deviceScaleFactor}`);
 }
 
 export async function mouse(cdp, point) {

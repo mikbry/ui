@@ -47,8 +47,7 @@ function open(host, component, run) {
       await read(CANVAS_BACKDROP);
       await read(`(${trackMessagePaint})()`);
     }
-    if (host === 'gpu') await resize(cdp, viewport);
-    else await cdp.send('Emulation.setDeviceMetricsOverride', viewport);
+    await resize(cdp, host, viewport);
     return run(cdp, read);
   });
 }

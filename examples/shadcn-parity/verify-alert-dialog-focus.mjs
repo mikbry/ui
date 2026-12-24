@@ -115,7 +115,7 @@ function canvas() {
     await read(CANVAS_BACKDROP);
     await read(`(${trackMessagePaint})()`);
     // A new width allocates a new attachment, which the hook then sees.
-    await resize(cdp, viewport);
+    await resize(cdp, 'gpu', viewport);
     const state = () => read("import('./pkg-canvas/shadcn_parity.js').then(m => JSON.parse(m.debug_alert_dialogs()))");
     // The canvas-local rectangles of the debug state, in the window.
     const inWindow = async rect => {

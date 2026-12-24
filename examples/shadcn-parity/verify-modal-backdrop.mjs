@@ -228,7 +228,7 @@ async function canvasStrips({component, example}, theme, label, mode, probe) {
     await read(`(${trackScrimPaint})()`);
     await read(`(${trackCanvasScreen})()`);
     // A new width allocates a new attachment, which the hook then sees.
-    await resize(cdp, viewport);
+    await resize(cdp, 'gpu', viewport);
     const find = `import('./pkg-canvas/shadcn_parity.js').then(m => {
       // A dialog's trigger is not yet a Button element and carries no label.
       const part = JSON.parse(m.debug_example_controls()).find(part => part.example === '${example}'
