@@ -73,7 +73,7 @@ const fixtures = {
   'pkg/build-stamp.json': { source: { digest: 'build', head: HEADS.build, production: { dirty: false }, fixture: { dirty: false }, workspace: { dirty: false } } },
   'dist/viewer-comparison/index.json': {
     runs: {
-      // A full run keeps the pictures of what differs only.
+      // A full run with `--pictures differing`.
       full: local(run(['ghost', 'destructive'], ({ example, renderer, theme, state }) => (example === 'destructive' && renderer === 'dom' && theme === 'light' && !state ? differs : null)),
         'full-run', null, { pictures: { 'button/destructive-light': PICTURE }, differences: { 'button/destructive-light': ['dom', 'webgpu'] } }),
       'button/size': local(single, 'single-run', 'button/size', {
@@ -88,7 +88,7 @@ const fixtures = {
 const COLOURS = { reference: [200, 30, 30], dom: [30, 160, 30], webgpu: [30, 60, 200], difference: [230, 0, 110] };
 const solid = ([width, height], colour) => ({ width, height, channels: 3, data: Buffer.from(Array(width * height).fill(colour).flat()) });
 const sheet = encodePng(sideBySide(['reference', 'dom', 'webgpu'].map(pane => solid(PICTURE, COLOURS[pane]))));
-for (const path of ['examples/button/size/images/button/size-light', 'examples/button/size/images/button/size-light-hover-0', 'images/button/destructive-light']) {
+for (const path of ['examples/button/size/images/single-run/button/size-light', 'examples/button/size/images/single-run/button/size-light-hover-0', 'images/full-run/button/destructive-light']) {
   fixtures[`dist/viewer-comparison/${path}.png`] = sheet;
   for (const renderer of ['dom', 'webgpu']) fixtures[`dist/viewer-comparison/${path}-${renderer}-diff.png`] = encodePng(solid(PICTURE, COLOURS.difference));
 }
@@ -307,7 +307,8 @@ async function verifyProvenance(cdp) {
     ['link', /No run has a result for this example\..*--example button\/link/],
     ['outline', /Reason: reference: pane did not load in time.*/],
     ['default', /WebGPU: not measured/],
-    ['ghost', /A full run keeps pictures only of what differs\..*--example button\/ghost/],
+    ['size', /nothing opens in the reference/],
+    ['ghost', /This run saved no picture of it\..*--example button\/ghost/],
   ]) {
     await open(cdp, id);
     got = await panel(cdp);
@@ -315,7 +316,7 @@ async function verifyProvenance(cdp) {
       await evaluate(cdp, `document.querySelector('[data-entry="dark/hover"] summary').click()`);
       await until(async () => pattern.test((await panel(cdp)).text), `${id}: no reason`);
     } else assert.match(got.text, pattern, id);
-    if (id !== 'ghost') assert.doesNotMatch(got.verdict, id === 'default' ? /WebGPU: matches/ : /matches/, id);
+    if (!['ghost', 'size'].includes(id)) assert.doesNotMatch(got.verdict, id === 'default' ? /WebGPU: matches/ : /matches/, id);
     await close(cdp);
   }
 }
@@ -361,7 +362,7 @@ async function verifyStamped() {
       await open(cdp, 'destructive');
       await decoded(cdp, 6);
       const sources = await evaluate(cdp, "[...document.querySelectorAll('#result-dialog img')].map(i => new URL(i.src).pathname + new URL(i.src).search)");
-      assert.ok(sources.every(source => source.startsWith('/dist/b/fixture-build/dist/viewer-comparison/images/button/destructive-light') && source.endsWith('?run=full-run')), sources[0]);
+      assert.ok(sources.every(source => source.startsWith('/dist/b/fixture-build/dist/viewer-comparison/images/full-run/button/destructive-light')), sources[0]);
       await close(cdp);
       await open(cdp, 'size');
       await decoded(cdp, 6);

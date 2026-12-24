@@ -119,9 +119,10 @@ export function statusOf(run, renderer, component, example) {
 
 export const statusWords = ({ status, measured }) => (status !== 'unmeasured' ? status : measured ? 'not fully measured' : 'not measured');
 
-/** Whether a result is from another build than the one running. */
+/** Whether a result is from another revision or other sources than the running build. */
 export function isOlder(run, stamp) {
   const source = stamp?.source;
+  if (source?.head && run.revision?.head !== source.head) return true;
   if (run.source && source?.digest) return run.source !== source.digest;
   const clean = [source?.production, source?.fixture, source?.workspace].every(part => part?.dirty === false);
   return !(clean && source.head && run.revision?.head === source.head && run.revision.dirty === false);
@@ -262,17 +263,17 @@ function figure(caption, alt, src, pane) {
 
 function pictures({ picked, component, example, theme, slot, renderer, result, name }) {
   const none = why => noPicture(why, component, example);
-  if (result?.status === 'not-applicable') return element('div', 'result-none', element('p', '', 'Neither side reacts, so there is no picture.'));
+  if (result?.status === 'not-applicable') return element('div', 'result-none', element('p', '', `${sentence(noReaction(slot))}, so there is no picture.`));
   if (result?.status !== 'measured') return none('Not measured, so there is no picture.');
   if (!picked.local) return none('There is no local run for this result, so there is no picture.');
   const key = `${component}/${example}-${theme}${slot === 'rest' ? '' : `-${slot}`}`;
   const size = picked.run.pictures?.[key];
-  if (!Array.isArray(size) || !size.every(n => Number.isFinite(n) && n > 0) || ![component, example, slot].every(part => ID.test(part))) {
-    return none(picked.key === 'full' ? 'A full run keeps pictures only of what differs.' : 'This run saved no picture of it.');
+  if (!Array.isArray(size) || !size.every(n => Number.isFinite(n) && n > 0) || ![component, example, slot, picked.run.id].every(part => ID.test(part))) {
+    return none('This run saved no picture of it.');
   }
   const [width, height] = size;
   const folder = picked.key === 'full' ? '' : `examples/${component}/${example}/`;
-  const file = suffix => new URL(`./dist/viewer-comparison/${folder}images/${component}/${key.split('/')[1]}${suffix}.png?run=${encodeURIComponent(picked.run.id)}`, import.meta.url).href;
+  const file = suffix => new URL(`./dist/viewer-comparison/${folder}images/${picked.run.id}/${component}/${key.split('/')[1]}${suffix}.png`, import.meta.url).href;
   const what = `${name}, ${theme}, ${slotName(slot)}`;
   const figures = [
     figure('Reference', `Reference: ${what}`, file(''), { index: 0, width, height }),
@@ -288,10 +289,14 @@ function pictures({ picked, component, example, theme, slot, renderer, result, n
   return row;
 }
 
+/** For opening, only the reference was tried. */
+const noReaction = slot => (slot.startsWith('open') ? 'nothing opens in the reference' : 'neither side reacts');
+const sentence = text => `${text[0].toUpperCase()}${text.slice(1)}`;
+
 function numbers(run, slot, result, isProtected) {
   const lines = [];
   if (!result) lines.push('No result in this run.');
-  else if (result.status === 'not-applicable') lines.push('Neither side reacts.');
+  else if (result.status === 'not-applicable') lines.push(`${sentence(noReaction(slot))}.`);
   else if (result.status !== 'measured') lines.push(`Reason: ${result.reason ?? 'not kept'}`);
   else {
     const limit = run.thresholds?.[slot === 'rest' ? 'rowShare' : 'stateShare'];
@@ -304,8 +309,8 @@ function numbers(run, slot, result, isProtected) {
   return element('ul', 'result-numbers', ...lines.map(line => element('li', '', line)));
 }
 
-const resultWord = result => (result?.status === 'measured' ? (result.differs ? 'differs' : 'matches')
-  : result?.status === 'not-applicable' ? 'neither side reacts' : 'not measured');
+const resultWord = (result, slot) => (result?.status === 'measured' ? (result.differs ? 'differs' : 'matches')
+  : result?.status === 'not-applicable' ? noReaction(slot) : 'not measured');
 
 function provenance(data, { picked, sides }, component) {
   const lines = [];
@@ -355,7 +360,7 @@ function sections(data, { picked, sides }, component, example, name) {
   return all.map(({ theme, slot, found }, index) => {
     const title = `${THEME_NAMES[theme]} · ${slotName(slot)}`;
     const summary = element('summary', '', element('span', 'result-title', title),
-      element('span', 'result-short', RENDERERS.map((renderer, i) => `${PANE_NAMES[renderer]} ${resultWord(found[i])}`).join(', ')));
+      element('span', 'result-short', RENDERERS.map((renderer, i) => `${PANE_NAMES[renderer]} ${resultWord(found[i], slot)}`).join(', ')));
     const details = element('details', '', summary);
     details.dataset.entry = `${theme}/${slot}`;
     const fill = () => {
@@ -363,7 +368,7 @@ function sections(data, { picked, sides }, component, example, name) {
       details.append(...RENDERERS.map((renderer, i) => {
         const result = found[i];
         const isProtected = sides[i].lock.listed.includes(`${theme}/${slot}`);
-        const side = element('div', 'result-side', element('h3', '', `${PANE_NAMES[renderer]}: ${resultWord(result)}`),
+        const side = element('div', 'result-side', element('h3', '', `${PANE_NAMES[renderer]}: ${resultWord(result, slot)}`),
           numbers(picked?.run, slot, result, isProtected),
           picked ? pictures({ picked, component, example, theme, slot, renderer, result, name })
             : noPicture('There is no local run for this example, so there is no picture.', component, example));

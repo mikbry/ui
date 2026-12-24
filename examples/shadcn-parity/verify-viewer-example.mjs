@@ -36,7 +36,7 @@ async function shown(cdp, run) {
     sources: [...d.querySelectorAll('img')].map(i => i.src), verdict: d.querySelector('header p').textContent }))(document.querySelector('#result-dialog'))`);
   assert.match(got.from, /local run/);
   assert.equal(got.older, false, 'the result of this build is marked as older');
-  assert.ok(got.sources.every(source => source.endsWith(`?run=${run.id}`)), got.sources[0]);
+  assert.ok(got.sources.every(source => source.includes(`/images/${run.id}/`)), got.sources[0]);
   assert.doesNotMatch(got.verdict, /not measured/);
 }
 
@@ -45,8 +45,8 @@ try {
   // A full run and another example that must be left alone.
   const full = { id: 'full-run', at: '2000-01-01T00:00:00.000Z', registered: { button: ['demo'] } };
   const other = { id: 'other-run', at: '2000-01-01T00:00:00.000Z', example: 'button/size' };
-  const kept = join(out, 'images', 'button', 'demo-light.png');
-  mkdirSync(join(out, 'images', 'button'), { recursive: true });
+  const kept = join(out, 'images', 'full-run', 'button', 'demo-light.png');
+  mkdirSync(join(out, 'images', 'full-run', 'button'), { recursive: true });
   writeFileSync(kept, 'full');
   writeFileSync(join(out, 'result.json'), 'full');
   writeFileSync(join(out, 'index.json'), JSON.stringify({ runs: { full, 'button/size': other } }));
@@ -71,7 +71,7 @@ try {
     const name = `button/default-${r.theme}${r.state ? `-${r.state}-${r.n}` : ''}`;
     assert.equal(run.pictures[name]?.length, 2, `no picture listed for ${name}`);
     assert.ok(run.differences[name].includes(r.renderer), `no difference listed for ${r.renderer} ${name}`);
-    for (const file of [name, `${name}-${r.renderer}-diff`]) assert.ok(existsSync(join(folder, 'images', `${file}.png`)), file);
+    for (const file of [name, `${name}-${r.renderer}-diff`]) assert.ok(existsSync(join(folder, 'images', run.id, `${file}.png`)), file);
   }
 
   const files = name => (name.startsWith('dist/viewer-comparison/') ? readFileSync(join(out, name.slice('dist/viewer-comparison/'.length))) : undefined);
@@ -81,6 +81,7 @@ try {
     await command();
     const again = index();
     assert.notEqual(again[EXAMPLE].id, run.id);
+    assert.ok(!existsSync(join(folder, 'images', run.id)), 'the pictures of the replaced run are left');
     assert.deepEqual([again.full, again['button/size']], [full, other]);
     assert.deepEqual(Object.keys(again).sort(), ['button/default', 'button/size', 'full']);
     assert.equal(readFileSync(kept, 'utf8'), 'full');

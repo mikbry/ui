@@ -3,7 +3,7 @@
 // Run ./build.sh first. Usage: README.md "Compare every viewer example".
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -512,7 +512,7 @@ const wholeOf = pane => ({ x: 0, y: 0, width: pane.width, height: pane.height })
 
 /** reference | DOM | WebGPU in one file, and the difference of each renderer beside it. */
 function saveImages(context, [component, name, images, differences]) {
-  const dir = join(context.options.outDir, 'images', component);
+  const dir = join(context.options.outDir, 'images', context.id, component);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${name}.png`), encodePng(sideBySide(images)));
   const present = images.filter(Boolean);
@@ -743,15 +743,18 @@ async function adapterOf(context, browser) {
 export async function runComparison(input = {}) {
   const options = {
     components: documented, themes: THEMES, states: STATES, width: WIDTH, jobs: 4, budgetMinutes: 0,
-    outDir: DEFAULT_OUT, log: console.log, pictures: 'differing', ...input,
+    outDir: DEFAULT_OUT, log: console.log, pictures: 'differing', keepImages: null, ...input,
   };
   const at = new Date().toISOString();
-  const source = readBuildStamp(here)?.source?.digest;
+  // Files edited since the build are not what its stamp describes.
+  const stamp = readBuildStamp(here);
+  const source = stamp?.bundle?.digest === bundleIdentity(here).digest ? stamp.source?.digest : undefined;
+  const id = randomUUID();
   const rows = loadRows(here, options.components);
   if (!rows.length) throw new Error('no rows to compare');
   // Imported here: it starts the server and needs a built viewer.
   const { withPage, evaluate, port } = await import('./measure-input-text.mjs');
-  rmSync(join(options.outDir, 'images'), { recursive: true, force: true });
+  pruneImages(options.outDir, options.keepImages);
   mkdirSync(options.outDir, { recursive: true });
   const revision = revisionOf(here);
   const end = options.budgetMinutes ? Date.now() + options.budgetMinutes * 60000 : Infinity;
@@ -759,7 +762,7 @@ export async function runComparison(input = {}) {
   const context = {
     wants: (renderer, component, example, theme, slot) => renderers.includes(renderer)
       && (!options.only || options.only.has(`${renderer}/${component}/${example}/${theme}/${slot}`)),
-    options, port, adapter: null, browser: null, rows: [], states: [], brokenImages: new Set(), unstable: new Set(),
+    id, options, port, adapter: null, browser: null, rows: [], states: [], brokenImages: new Set(), unstable: new Set(),
     pictures: {}, differences: {},
     loadTimeout: options.loadTimeout ?? Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000),
     expired: () => Date.now() > end,
@@ -852,7 +855,7 @@ export async function runComparison(input = {}) {
   if (context.brokenImages.size) options.log(`images that did not load: ${[...context.brokenImages].sort().join(', ')}`);
   if (context.unstable.size) options.log(`frames that never held still: ${[...context.unstable].sort().join(', ')}`);
   return {
-    schema: 'mikui-viewer-comparison/1', id: randomUUID(), revision, browser: context.browser, adapter: context.adapter,
+    schema: 'mikui-viewer-comparison/1', id, revision, browser: context.browser, adapter: context.adapter,
     platform: process.platform, date: new Date().toISOString().slice(0, 10), width: options.width, thresholds: THRESHOLDS,
     at, source, partial, themes: options.themes, stateKinds: options.states, pictures: context.pictures, differences: context.differences,
     registered: Object.fromEntries(options.components.map(c => [c, rows.filter(r => r.component === c).map(r => r.id)])),
@@ -898,11 +901,11 @@ function writeIndex(dir, index) {
   renameSync(`${file}.tmp`, file);
 }
 
-export function removeLocal(dir, key) {
-  const index = readIndex(dir);
-  if (!Object.hasOwn(index.runs, key)) return;
-  delete index.runs[key];
-  writeIndex(dir, index);
+/** Each run has its own folder of pictures; only that of `keep` stays. */
+function pruneImages(dir, keep) {
+  const images = join(dir, 'images');
+  if (!existsSync(images)) return;
+  for (const name of readdirSync(images)) if (name !== keep) rmSync(join(images, name), { recursive: true, force: true });
 }
 
 /** The results about `example` alone, of a run that had the other rows in its panes. */
@@ -915,19 +918,17 @@ export function narrowRun(run, example) {
 }
 
 /**
- * Lists a run in `<dir>/index.json`, or removes its entry when the viewer cannot
- * show it. Returns why not, or null.
+ * Lists a run in `<dir>/index.json`. A run that the viewer cannot show changes
+ * nothing there, so the earlier result stays. Returns why not, or null.
  */
 export function writeLocal(dir, run, example = null) {
   const key = example ?? 'full';
   // A run of some components or of one example is still complete for those.
   const lacking = run.partial.filter(part => part !== 'components' && !(example && part === 'selection'));
   if (run.width !== WIDTH) lacking.push('width');
-  if (lacking.length) {
-    removeLocal(dir, key);
-    return lacking.join(', ');
-  }
   const kept = example ? narrowRun(run, example) : run;
+  if (![...kept.rows, ...kept.states].some(r => r.result.status === 'measured')) lacking.push('nothing was measured');
+  if (lacking.length) return lacking.join(', ');
   const index = readIndex(dir);
   const { id, at, pictures, differences } = run;
   const own = object => Object.fromEntries(Object.entries(object).filter(([name]) => !example || name.startsWith(`${example}-`)));
@@ -939,6 +940,7 @@ export function writeLocal(dir, run, example = null) {
   for (const name of replaced) delete index.runs[name];
   writeIndex(dir, index);
   for (const name of replaced) rmSync(exampleDir(dir, name), { recursive: true, force: true });
+  pruneImages(example ? exampleDir(dir, example) : dir, id);
   return null;
 }
 
@@ -964,11 +966,11 @@ const verdict = (run, example) => {
 function arguments_(argv) {
   const { values } = parseArgs({
     args: argv,
-    options: Object.fromEntries(['components', 'themes', 'states', 'renderers', 'width', 'jobs', 'budget-minutes', 'out', 'from', 'example'].map(name => [name, { type: 'string' }])
+    options: Object.fromEntries(['components', 'themes', 'states', 'renderers', 'width', 'jobs', 'budget-minutes', 'out', 'from', 'example', 'pictures'].map(name => [name, { type: 'string' }])
       .concat([['record', { type: 'boolean' }]])),
   });
   if (values.example !== undefined) {
-    const clash = ['components', 'themes', 'states', 'renderers', 'width', 'record', 'from'].filter(name => values[name] !== undefined);
+    const clash = ['components', 'themes', 'states', 'renderers', 'width', 'record', 'from', 'pictures'].filter(name => values[name] !== undefined);
     if (clash.length) throw new Error(`--example cannot be combined with ${clash.map(name => `--${name}`).join(', ')}`);
   }
   const list = (name, known, fallback) => {
@@ -995,6 +997,7 @@ function arguments_(argv) {
       jobs: Math.round(number('jobs', 4)),
       budgetMinutes: number('budget-minutes', 0),
       outDir: resolve(values.out ?? DEFAULT_OUT),
+      pictures: list('pictures', ['measured', 'differing'], ['measured'])[0],
     },
   };
 }
@@ -1004,9 +1007,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const { record: keep, from, example, options } = arguments_(process.argv.slice(2));
     if (example !== undefined) {
       const selected = exampleOptions(example, options);
-      // A run that stops half way must not leave an entry that points at removed pictures.
-      removeLocal(options.outDir, example);
-      const run = await runComparison(selected);
+      const run = await runComparison({ ...selected, keepImages: readIndex(options.outDir).runs[example]?.id });
       (await import('./measure-input-text.mjs')).closeServer();
       const kept = narrowRun(run, example);
       writeFileSync(join(selected.outDir, 'result.json'), `${JSON.stringify(kept)}\n`);
@@ -1021,9 +1022,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`recorded in ${RECORDS.join(' and ')}`);
     } else {
       const started = Date.now();
-      // The run overwrites the pictures that this entry points at.
-      removeLocal(options.outDir, 'full');
-      const run = await runComparison(options);
+      const run = await runComparison({ ...options, keepImages: readIndex(options.outDir).runs.full?.id });
       (await import('./measure-input-text.mjs')).closeServer();
       const key = runKey(run);
       // No change against the record for a renderer that did not run.

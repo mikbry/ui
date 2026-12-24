@@ -136,7 +136,8 @@ const stamp = (digest, head = 'aaaaaaaaaaaa', dirty = false) => ({ source: { dig
 test('a result is older unless it is known to be from the running build', () => {
   const at = (source, revision) => ({ source, revision });
   const clean = { head: 'aaaaaaaaaaaa', dirty: false };
-  assert.equal(isOlder(at('one', clean), stamp('one', 'b')), false);
+  assert.equal(isOlder(at('one', clean), stamp('one', 'b')), true);
+  assert.equal(isOlder(at('one', clean), stamp('one')), false);
   assert.equal(isOlder(at('one', clean), stamp('two')), true);
   assert.equal(isOlder(at(undefined, clean), stamp('two')), false);
   assert.equal(isOlder(at('one', clean), stamp(undefined)), false);
@@ -199,7 +200,10 @@ test('the index keeps the full run and single examples apart', () => {
   const folder = key => join(dir, 'examples', key);
   const single = (example, at) => {
     mkdirSync(folder(example), { recursive: true });
-    return writeLocal(dir, run({ id: example + at, at, partial: ['components', 'selection'], pictures: { [`${example}-light`]: [640, 280] } }), example);
+    const one = run({ id: example + at, at, partial: ['components', 'selection'], pictures: { [`${example}-light`]: [640, 280] } });
+    const [component, id] = example.split('/');
+    for (const r of [...one.rows, ...one.states]) if (r.example === 'x') Object.assign(r, { component, example: id });
+    return writeLocal(dir, one, example);
   };
   try {
     writeFileSync(join(dir, 'index.json'), '{ damaged');
@@ -224,12 +228,24 @@ test('the index keeps the full run and single examples apart', () => {
 
     for (const over of [{ partial: ['themes'] }, { partial: ['states'] }, { partial: ['selection'] }, { partial: ['time budget'] },
       { partial: ['replaced panes'] }, { width: 800 }]) {
-      writeLocal(dir, run());
-      assert.ok(writeLocal(dir, run(over)), JSON.stringify(over));
-      assert.equal(readIndex(dir).runs.full, undefined);
+      assert.ok(writeLocal(dir, run({ id: 'refused', ...over })), JSON.stringify(over));
+      assert.equal(readIndex(dir).runs.full.id, 'run');
     }
+
+    // A run that measured nothing, however new, takes nothing away.
+    const nothing = run({ id: 'nothing', at: '2027-01-01T00:00:00.000Z' });
+    for (const item of [...nothing.rows, ...nothing.states]) item.result = unmeasured('pane did not load in time');
+    const before = readFileSync(join(dir, 'index.json'), 'utf8');
+    assert.equal(writeLocal(dir, nothing), 'nothing was measured');
+    assert.equal(readFileSync(join(dir, 'index.json'), 'utf8'), before);
+    assert.ok(existsSync(folder('a/y')));
+
+    // A listed run replaces the pictures of the one before it.
+    for (const id of ['run', 'next']) mkdirSync(join(dir, 'images', id), { recursive: true });
+    assert.equal(writeLocal(dir, run({ id: 'next', at: '2026-01-06T00:00:00.000Z' })), null);
+    assert.deepEqual(['run', 'next'].map(id => existsSync(join(dir, 'images', id))), [false, true]);
     assert.ok(writeLocal(dir, run({ partial: ['components', 'selection', 'time budget'] }), 'a/y'));
-    assert.equal(readIndex(dir).runs['a/y'], undefined);
+    assert.equal(readIndex(dir).runs['a/y'].at, '2026-01-09T00:00:00.000Z');
     assert.ok(!existsSync(join(dir, 'index.json.tmp')));
     assert.doesNotThrow(() => JSON.parse(readFileSync(join(dir, 'index.json'))));
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -153,12 +153,13 @@ could not measure, and fails only when it cannot run. The rows are `documented`
 in `viewer.mjs` plus each `viewer-<component>-rows.json`, so a new example is
 included without a change. Output goes to `dist/viewer-comparison/`: `table.md`
 (one row per component), `result.json`, `index.json` (what the viewer reads),
-and `images/` for what differs: `<name>.png` with reference, DOM and WebGPU side
+and `images/<run>/<component>/`: `<name>.png` with reference, DOM and WebGPU side
 by side, and beside it `<name>-dom-diff.png` and `<name>-webgpu-diff.png`, the
 pixels that the number counts in magenta over a faded reference. Options:
 `--components a,b`, `--themes light,dark`, `--states hover,focus,open|none`,
 `--width`, `--jobs`, `--budget-minutes`, `--out`, `--renderers dom,webgpu` (a run
-with it cannot be recorded), and `--example <component>/<id>` (see below).
+with it cannot be recorded), `--pictures measured|differing` (default: of all that
+was measured), and `--example <component>/<id>` (see below).
 
 A component taller than 8192 px, the largest texture every WebGPU adapter
 supports, is compared in batches of rows. All three pages get the same batch
@@ -217,14 +218,13 @@ running build first, then the newest.
   renderer, theme or state without an answer. "Not fully measured" means that
   some of it was measured and nothing that was differs.
 - **Older** means the result is not known to be from the running build
-  (`pkg/build-stamp.json`): its sources have another digest, or without one,
-  another or an uncommitted revision.
+  (`pkg/build-stamp.json`): it has another revision or its sources have another
+  digest, or without a digest, an uncommitted revision.
 - **Protected** entries are on [viewer-lock.json](viewer-lock.json). The panel
   says how many of the example's entries are.
 
-The summary holds no pictures; they come from local runs. A full run keeps them
-only for what differs. To compare one example, with a picture of every theme and
-state that was measured:
+The summary holds no pictures; they come from local runs, of every
+theme and state that was measured. To compare one example:
 
 ```sh
 node examples/shadcn-parity/compare-viewer.mjs --example button/size
@@ -234,7 +234,8 @@ It runs the example in the same panes as a full run, writes to
 `dist/viewer-comparison/examples/<component>/<id>/` and leaves the full run's
 files alone; reload the viewer to see it. A later full run replaces it. A run
 that lacks a theme, a state or a renderer, has another width or runs out of time
-is not shown by the viewer.
+is not shown by the viewer, nor one that measured nothing; the earlier result
+then stays.
 
 ### Lock the matching examples (#1320)
 
