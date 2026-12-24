@@ -80,6 +80,8 @@ pub mod appkit {
         AppKitInput, AppKitInputSession, AppKitInputSessionId, AppKitInputSnapshot,
         AppKitModifiers, AppKitPointerPosition, AppKitScrollDelta, AppKitWindowId,
     };
+    #[doc(hidden)]
+    pub use crate::macos::window::accessibility_tree_is_publishable;
     pub use crate::macos::window::{
         AccessibilityAction, AccessibilityAttachment, AccessibilityControls,
         AccessibilityGeneration, AccessibilityNode, AccessibilityRole, AccessibilityValue,

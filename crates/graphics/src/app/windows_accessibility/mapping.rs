@@ -19,6 +19,12 @@ pub(super) fn update(
             AccessRole::Button => Role::Button,
             AccessRole::ProgressBar => Role::ProgressIndicator,
             AccessRole::Generic | AccessRole::ScrollView | AccessRole::Group => Role::Group,
+            // Menus and tooltips have no UIA roles of their own here yet.
+            // Keep their names readable: a generic container is skipped.
+            AccessRole::Menu | AccessRole::MenuBar => Role::Group,
+            AccessRole::MenuItem
+            | AccessRole::MenuItemCheckbox(_)
+            | AccessRole::MenuItemRadio(_) => Role::Label,
             _ => Role::GenericContainer,
         };
         let mut node = Node::new(role);

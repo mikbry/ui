@@ -15,6 +15,8 @@ mod accessibility;
 mod application;
 mod keys;
 mod text_input;
+#[doc(hidden)]
+pub use accessibility::accessibility_tree_is_publishable;
 pub use accessibility::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityControls, AccessibilityGeneration,
     AccessibilityNode, AccessibilityRole, AccessibilityValue,
@@ -337,6 +339,17 @@ impl AppKitWindow {
                 send0::<()>(window.as_ptr(), sel("release"));
                 panic!("AppKit window has no content view");
             };
+            // Replace AppKit's plain view with one whose accessibility hit
+            // test reaches nested elements.
+            let view: Id = send0(accessibility::content_view_class(), sel("alloc"));
+            let init: unsafe extern "C" fn(Id, Sel, NSRect) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let frame = send0_rect(content.as_ptr(), sel("frame"));
+            let view = init(view, sel("initWithFrame:"), frame);
+            send1::<_, ()>(window.as_ptr(), sel("setContentView:"), view);
+            // The window retains its content view.
+            send0::<()>(view, sel("release"));
+            let content = NonNull::new(view).expect("AppKit could not create a content view");
             send0::<Id>(content.as_ptr(), sel("retain"));
             // Report the pointer leaving the content view while the window
             // stays key: AppKit sends no coordinate outside the view for it.

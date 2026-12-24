@@ -72,7 +72,7 @@ mod tests {
         let walk = walk.unwrap();
         let app = app.borrow();
         let core = app.core().unwrap().borrow();
-        let access = compute_accessibility_subtree(core.tree(), &walk.layout, core.tree().root());
+        let access = crate::app::overlay_accessibility::tree(&app, core.tree(), &walk);
         assert_eq!(access.get(editor).unwrap().role, AccessRole::TextField);
         assert!(!is_focus_control(core.tree(), &walk, editor));
         let candidate = plan(&app, None, walk).unwrap();
