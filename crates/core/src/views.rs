@@ -307,6 +307,7 @@ impl Cx {
         self.running();
         Placed {
             key: key.into(),
+            origin: crate::origin::Origin::caller(),
             owner: self,
             build: Rc::new(move |cx| Box::new(component(cx))),
         }
@@ -332,6 +333,7 @@ pub(crate) struct Placed {
     key: NodeKey,
     owner: Cx,
     build: Build,
+    pub(crate) origin: crate::origin::Origin,
 }
 
 impl Component for Placed {}
@@ -427,6 +429,7 @@ impl LowerToTree for Placed {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let engine = access(self.owner.application).map_err(|_| outside_its_run())?;
         let view = match self.enter(&engine, tree, parent) {
             Some(Ok(view)) => view,

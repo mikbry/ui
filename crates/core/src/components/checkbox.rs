@@ -34,6 +34,7 @@ pub struct Checkbox {
     class: String,
     html_id: Option<String>,
     on_change: Option<Rc<dyn Fn(bool)>>,
+    origin: crate::origin::Origin,
 }
 
 /// `checked` is a start value, which the component then owns.
@@ -44,8 +45,10 @@ const FACTS: Facts = Facts {
 };
 
 impl Checkbox {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             checked: false,
             indeterminate: false,
             disabled: false,
@@ -141,6 +144,7 @@ impl Checkbox {
 }
 
 impl Default for Checkbox {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -159,6 +163,7 @@ impl LowerToTree for Checkbox {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         let checked = self.checked;
         let indeterminate = self.indeterminate;

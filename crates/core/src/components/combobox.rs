@@ -28,6 +28,7 @@ pub struct Combobox {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 #[derive(Default)]
@@ -55,8 +56,10 @@ struct OptionProps {
 
 impl Combobox {
     /// Creates a combobox with an accessible label.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             props: Props {
                 label: label.into(),
                 placeholder: "Search options…".into(),
@@ -169,6 +172,7 @@ impl LowerToTree for Combobox {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         StyleClass::from_str(&self.class).parse()?;
         let mut props = std::mem::take(&mut self.props);

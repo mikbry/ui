@@ -43,11 +43,14 @@ pub struct Collapsible {
     layout: Option<Box<dyn Component>>,
     highlight_open: bool,
     on_toggle: Option<std::rc::Rc<dyn Fn()>>,
+    origin: crate::origin::Origin,
 }
 
 impl Collapsible {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger_label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger_label: trigger_label.into(),
             open: false,
             disabled: false,
@@ -64,6 +67,7 @@ impl Collapsible {
 
     /// Lay out one [`CollapsibleTrigger`] and one [`CollapsibleContent`]
     /// alongside other content. The slots can live in different containers.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn composed(layout: impl Component + 'static) -> Self {
         let mut collapsible = Self::new("");
         collapsible.layout = Some(Box::new(layout));
@@ -138,6 +142,7 @@ impl LowerToTree for Collapsible {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
         if let Some(layout) = self.layout.take() {
             return self.lower_composition(tree, parent, registry, layout, &class);
@@ -299,11 +304,14 @@ pub struct CollapsibleTrigger {
     button: Option<Button>,
     expanded: Option<Button>,
     indicator: Option<(mikui_runtime::IconDocument, mikui_runtime::IconDocument)>,
+    origin: crate::origin::Origin,
 }
 
 impl CollapsibleTrigger {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(button: Button) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             button: Some(button),
             expanded: None,
             indicator: None,
@@ -335,6 +343,7 @@ impl LowerToTree for CollapsibleTrigger {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let (button, class) = self
             .button
             .take()
@@ -364,13 +373,25 @@ impl LowerToTree for CollapsibleTrigger {
 }
 
 /// A retained content slot for a [composed Collapsible](Collapsible::composed).
-#[derive(Default)]
 pub struct CollapsibleContent {
     class: String,
     children: Vec<Box<dyn Component>>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for CollapsibleContent {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            class: Default::default(),
+            children: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl CollapsibleContent {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -395,6 +416,7 @@ impl LowerToTree for CollapsibleContent {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let panel = View::new()
             .class(format!("collapsible-panel hidden {}", self.class))
             .lower_to_tree(tree, parent, registry)?;

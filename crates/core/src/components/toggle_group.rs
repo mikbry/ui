@@ -72,7 +72,6 @@ impl ToggleGroupItem {
 
 /// A named group with one tab stop. Arrows move focus without selecting.
 /// In single mode pressing the selected item clears the group.
-#[derive(Default)]
 pub struct ToggleGroup {
     label: String,
     mode: ToggleGroupMode,
@@ -80,9 +79,26 @@ pub struct ToggleGroup {
     disabled: bool,
     class: String,
     on_change: Option<Rc<dyn Fn(usize, bool)>>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for ToggleGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            label: Default::default(),
+            mode: Default::default(),
+            items: Default::default(),
+            disabled: Default::default(),
+            class: Default::default(),
+            on_change: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl ToggleGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn single(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
@@ -90,6 +106,7 @@ impl ToggleGroup {
         }
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn multiple(label: impl Into<String>) -> Self {
         Self {
             mode: ToggleGroupMode::Multiple,
@@ -129,6 +146,7 @@ impl LowerToTree for ToggleGroup {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let multiple = self.mode == ToggleGroupMode::Multiple;
         let id = tree.push_custom(
             parent,

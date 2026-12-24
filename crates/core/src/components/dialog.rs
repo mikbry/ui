@@ -25,11 +25,14 @@ pub struct Dialog {
     scrollable: bool,
     footer_start: bool,
     width: DialogWidth,
+    origin: crate::origin::Origin,
 }
 
 impl Dialog {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger: trigger.into(),
             title: title.into(),
             description: String::new(),
@@ -98,6 +101,7 @@ impl LowerToTree for Dialog {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = tree.push_view(parent, "dialog-root")?;
         let result = self.lower_dialog(tree, root, registry);
         if result.is_err() {

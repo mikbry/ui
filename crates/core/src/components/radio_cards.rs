@@ -18,13 +18,27 @@ struct OptionLabel {
     badge: Option<String>,
 }
 
-#[derive(Default)]
 pub struct RadioCards {
     options: Vec<OptionLabel>,
     selected: usize,
     name: String,
     on_change: Option<Rc<dyn Fn(usize)>>,
     disabled: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for RadioCards {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            options: Default::default(),
+            selected: Default::default(),
+            name: Default::default(),
+            on_change: Default::default(),
+            disabled: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +60,7 @@ impl PartialEq for Change {
 }
 
 impl RadioCards {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -88,6 +103,7 @@ impl LowerToTree for RadioCards {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let style = choice(false);
         let root = tree.push_view(parent, style.group)?;
         let disabled = self.disabled || tree.inherits_disabled(root);

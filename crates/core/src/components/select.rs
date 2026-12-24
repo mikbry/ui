@@ -47,7 +47,6 @@ type ValueHandler = Rc<dyn Fn(&str)>;
 /// Single-choice control. Both recipes use the same headless selection,
 /// original option indices and actions. Native Select adds form metadata
 /// and group headings without inserting synthetic options into that index space.
-#[derive(Default)]
 pub struct Select {
     options: Vec<String>,
     metadata: Vec<OptionMeta>,
@@ -66,14 +65,43 @@ pub struct Select {
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
     on_value_change: Option<ValueHandler>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for Select {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            options: Default::default(),
+            metadata: Default::default(),
+            semantics: Default::default(),
+            native: Default::default(),
+            legacy_geometry: Default::default(),
+            label: Default::default(),
+            name: Default::default(),
+            placeholder: Default::default(),
+            required: Default::default(),
+            small: Default::default(),
+            selected: Default::default(),
+            disabled: Default::default(),
+            html_id: Default::default(),
+            class: Default::default(),
+            retired: Default::default(),
+            on_change: Default::default(),
+            on_value_change: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl Select {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Native Select recipe with an accessible name.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn native(label: impl Into<String>) -> Self {
         Self {
             native: true,
@@ -248,6 +276,7 @@ impl LowerToTree for Select {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let metadata = std::mem::take(&mut self.metadata);

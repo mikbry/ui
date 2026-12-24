@@ -48,11 +48,14 @@ pub struct Tabs {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Tabs {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             tabs: Vec::new(),
             selected: 0,
             disabled: false,
@@ -103,6 +106,7 @@ impl Tabs {
 }
 
 impl Default for Tabs {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -117,6 +121,7 @@ impl LowerToTree for Tabs {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let tabs = &mut self.tabs;
         let class = std::mem::take(&mut self.class);

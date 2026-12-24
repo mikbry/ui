@@ -5,6 +5,7 @@ use crate::components::{Field, FieldOrientation, Select, View};
 impl PaginationLinks {
     /// The caller supplies options, selection and any change handler. Resizing
     /// the page does not itself follow a link or change the current page.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_page_size(self, label: impl Into<String>, select: Select) -> View {
         let style = mikui_style::pagination::page_size();
         let field = Field::new(label, select.with_default_width(style.select))

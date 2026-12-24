@@ -27,12 +27,15 @@ pub struct Calendar {
     state: Value,
     class: String,
     presets: Vec<(String, CalendarDate)>,
+    origin: crate::origin::Origin,
 }
 
 impl Calendar {
     /// A calendar begins on the supplied day, without an implicit selection.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(today: CalendarDate) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             state: json!({"today": date_number(today), "view": date_number(today), "active": date_number(today),
               "start": date_number(CalendarDate::new(1900, 1, 1).unwrap()), "end": date_number(CalendarDate::MAX),
               "months": 1, "cell": 28}),
@@ -329,6 +332,7 @@ impl LowerToTree for Calendar {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         sync_active_date(&mut self.state);
         let state = &self.state;
         let locale = locale(state);

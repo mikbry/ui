@@ -67,6 +67,8 @@ pub mod props;
 pub mod reconcile;
 pub mod rich_text;
 pub mod semantics;
+#[doc(hidden)]
+pub mod source;
 pub mod style;
 pub mod tree;
 pub mod view_geometry;

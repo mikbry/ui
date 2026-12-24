@@ -36,14 +36,17 @@ pub struct DropdownMenu {
     reflect_choice: bool,
     content: MenuContent,
     recipe: MenuRecipe,
+    origin: crate::origin::Origin,
 }
 
 impl DropdownMenu {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(mut trigger: Button) -> Self {
         if trigger.on_press_handler().is_none() {
             trigger = trigger.on_press(|| {});
         }
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger,
             prefer_above: false,
             reflect_choice: false,
@@ -352,6 +355,7 @@ impl LowerToTree for DropdownMenu {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = tree.push_view(parent, self.recipe.root)?;
         let result = tree.with_owned_actions(root, |tree| {
             let trigger = self.trigger.lower_to_tree(tree, root, registry)?;

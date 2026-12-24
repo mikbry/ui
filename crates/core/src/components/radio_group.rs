@@ -27,11 +27,14 @@ pub struct RadioGroup {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl RadioGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             options: Vec::new(),
             selected: None,
             disabled: false,
@@ -89,6 +92,7 @@ impl RadioGroup {
 }
 
 impl Default for RadioGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -107,6 +111,7 @@ impl LowerToTree for RadioGroup {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let class = std::mem::take(&mut self.class);

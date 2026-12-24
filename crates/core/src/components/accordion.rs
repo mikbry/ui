@@ -72,11 +72,14 @@ pub struct Accordion {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_toggle: Option<std::rc::Rc<dyn Fn(Vec<bool>)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Accordion {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: Vec::new(),
             multiple: false,
             bordered: false,
@@ -126,6 +129,7 @@ impl Accordion {
 }
 
 impl Default for Accordion {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -140,6 +144,7 @@ impl LowerToTree for Accordion {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let custom_class = std::mem::take(&mut self.class);
         let recipe = mikui_style::accordion::accordion(self.bordered);

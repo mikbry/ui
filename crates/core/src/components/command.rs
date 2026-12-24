@@ -139,11 +139,14 @@ pub struct Command {
     retired: mikui_runtime::tree::Retired,
     disabled: bool,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Command {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: Vec::new(),
             groups: Vec::new(),
             nova: false,
@@ -205,6 +208,7 @@ impl Command {
 }
 
 impl Default for Command {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -233,6 +237,7 @@ impl LowerToTree for Command {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let items = std::mem::take(&mut self.items);

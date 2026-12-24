@@ -38,11 +38,14 @@ pub struct HoverCard {
     open_delay: Duration,
     close_delay: Duration,
     retired: mikui_runtime::tree::Retired,
+    origin: crate::origin::Origin,
 }
 
 impl HoverCard {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger_label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger_label: trigger_label.into(),
             trigger: None,
             content: String::new(),
@@ -63,6 +66,7 @@ impl HoverCard {
     }
 
     /// Create a rich preview using an ordinary button or button link.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_trigger(trigger: Button) -> Self {
         Self {
             trigger: Some(trigger),
@@ -154,6 +158,7 @@ impl LowerToTree for HoverCard {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(trigger) = self.trigger.take() {
             return self.lower_preview(tree, parent, registry, trigger);
         }

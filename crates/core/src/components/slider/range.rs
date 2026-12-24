@@ -22,11 +22,14 @@ pub struct RangeSlider {
     step: f32,
     disabled: bool,
     description: Option<Description>,
+    origin: crate::origin::Origin,
 }
 
 impl RangeSlider {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>, values: [f32; 2]) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.into(),
             values,
             min: 0.,
@@ -82,6 +85,7 @@ impl LowerToTree for RangeSlider {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = tree.push_view(parent, style::GROUP)?;
         let disabled = self.disabled || tree.inherits_disabled(root);
         let model = Model::new(self.min, self.max, self.step, self.values);

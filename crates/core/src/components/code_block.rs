@@ -17,7 +17,6 @@ use mikui_style::{
     },
 };
 
-#[derive(Default)]
 pub struct CodeBlock {
     content: CodeContent,
     controls: Vec<(CodeAction, Button)>,
@@ -27,15 +26,36 @@ pub struct CodeBlock {
     expanded_height: Option<usize>,
     class: String,
     ghost_actions: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for CodeBlock {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            content: Default::default(),
+            controls: Default::default(),
+            small: Default::default(),
+            destructive: Default::default(),
+            max_height: Default::default(),
+            expanded_height: Default::default(),
+            class: Default::default(),
+            ghost_actions: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl CodeBlock {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(source: &str) -> Self {
         Self::highlighted(source, "text")
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn highlighted(source: &str, language: &str) -> Self {
         Self::lines(source.split('\n').map(|s| CodeLine::parse(s, language)))
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn lines(lines: impl IntoIterator<Item = CodeLine>) -> Self {
         Self {
             content: CodeContent {
@@ -115,6 +135,7 @@ impl LowerToTree for CodeBlock {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = code_block(self.small, self.destructive);
         let root = tree.push_view(parent, format!("{} {}", recipe.root, self.class))?;
         tree.set_presentation(root, recipe.surface);

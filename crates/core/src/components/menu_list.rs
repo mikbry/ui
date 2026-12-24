@@ -35,11 +35,14 @@ pub struct MenuList {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl MenuList {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: Vec::new(),
             item_disabled: Vec::new(),
             disabled: false,
@@ -116,6 +119,7 @@ impl MenuList {
 }
 
 impl Default for MenuList {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -130,6 +134,7 @@ impl LowerToTree for MenuList {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let items = std::mem::take(&mut self.items);
         let item_disabled = std::mem::take(&mut self.item_disabled);

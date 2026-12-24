@@ -8,6 +8,7 @@ pub struct Text {
     content: TextContent,
     class: String,
     variant: TextVariant,
+    origin: crate::origin::Origin,
 }
 
 enum TextContent {
@@ -16,8 +17,10 @@ enum TextContent {
 }
 
 impl Text {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             content: TextContent::Plain(content.into()),
             class: String::new(),
             variant: TextVariant::Body,
@@ -31,6 +34,7 @@ impl Text {
     /// authored bold and italic faces when available through the host's
     /// text system. Backends without inline styling receive the plain text
     /// with its breaks.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_markup(markup: &str) -> Self {
         Self {
             content: TextContent::Rich(RichText::from_markup(markup)),
@@ -73,6 +77,7 @@ impl LowerToTree for Text {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let content = std::mem::replace(&mut self.content, TextContent::Plain(String::new()));
         let class = std::mem::take(&mut self.class);
         let variant = self.variant;

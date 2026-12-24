@@ -100,11 +100,14 @@ pub struct AlertDialog {
     disabled: bool,
     on_cancel: Option<Rc<dyn Fn()>>,
     on_action: Option<Rc<dyn Fn()>>,
+    origin: crate::origin::Origin,
 }
 
 impl AlertDialog {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger_label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger_label: trigger_label.into(),
             title: String::new(),
             description: String::new(),
@@ -247,6 +250,7 @@ impl LowerToTree for AlertDialog {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let trigger_label = std::mem::take(&mut self.trigger_label);

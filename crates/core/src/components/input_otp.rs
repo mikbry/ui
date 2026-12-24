@@ -40,11 +40,14 @@ pub struct InputOtp {
     class: String,
     on_complete: Option<Rc<dyn Fn()>>,
     slots: Option<slots::Options>,
+    origin: crate::origin::Origin,
 }
 
 impl InputOtp {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(length: usize) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             value: String::new(),
             length,
             disabled: false,
@@ -94,6 +97,7 @@ impl LowerToTree for InputOtp {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(options) = self.slots.take() {
             return slots::lower(self, options, tree, parent, _registry);
         }

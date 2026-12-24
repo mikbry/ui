@@ -29,11 +29,14 @@ pub struct Textarea {
     html_id: Option<String>,
     accessible_name: Option<String>,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Textarea {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             value: value.into(),
             placeholder: String::new(),
             rows: 3,
@@ -90,6 +93,7 @@ impl Textarea {
 }
 
 impl Default for Textarea {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new("")
     }
@@ -108,6 +112,7 @@ impl LowerToTree for Textarea {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let value = std::mem::take(&mut self.value);
         let placeholder = std::mem::take(&mut self.placeholder);
         let class = std::mem::take(&mut self.class);

@@ -766,6 +766,13 @@ fn remap_value<T: crate::reconcile::RemapIds + 'static>(
     std::rc::Rc::new(value.remap_ids(ids))
 }
 
+#[cfg(debug_assertions)]
+#[derive(Clone, Debug)]
+pub(crate) struct NodeMeta {
+    /// The application line that created the node's component.
+    source: Option<&'static std::panic::Location<'static>>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Slot {
     generation: u32,
@@ -780,6 +787,10 @@ pub(crate) struct Slot {
     pub(crate) facts: Option<&'static crate::reconcile::Facts>,
     pub(crate) after: Option<crate::reconcile::AfterRun>,
     pub(crate) before: Option<crate::reconcile::BeforeCompare>,
+    /// Facts about the node that no renderer reads. Writing them does not mark
+    /// it. Release builds have none yet.
+    #[cfg(debug_assertions)]
+    pub(crate) meta: Option<Box<NodeMeta>>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
     own_revision: u64,
@@ -1406,6 +1417,15 @@ impl AppTree {
             });
         }
         self.touch(id);
+    }
+
+    /// The file, line and column of the application code that created the
+    /// component `id` belongs to. Development builds only.
+    #[cfg(debug_assertions)]
+    pub fn source(&self, id: NodeId) -> Option<&'static std::panic::Location<'static>> {
+        self.get(id)?;
+        let meta = self.nodes[id.index as usize].meta.as_ref();
+        meta.and_then(|meta| meta.source)
     }
 
     /// Composition belongs to the allocation, outside the public node and snapshot schemas.
@@ -2619,6 +2639,17 @@ impl AppTree {
             "AppTree::push_*: parent NodeId {parent:?} is stale or never existed"
         );
         let id = self.alloc_node(Some(parent), kind, class);
+        #[cfg(debug_assertions)]
+        {
+            // Only the line passes from a parent to what is made under it.
+            let source = crate::source::current().unwrap_or_else(|| self.source(parent));
+            let meta = source.map(|source| {
+                Box::new(NodeMeta {
+                    source: Some(source),
+                })
+            });
+            self.nodes[id.index as usize].meta = meta;
+        }
         // Attach to parent in a second step so the borrow checker is happy.
         if let Some(parent_node) = self.get_mut(parent) {
             parent_node.children.push(id);
@@ -2723,6 +2754,10 @@ impl AppTree {
         slot.field = None;
         slot.key = None;
         slot.facts = None;
+        #[cfg(debug_assertions)]
+        {
+            slot.meta = None;
+        }
         let after = slot.after.take();
         let before = slot.before.take();
         let attachments = std::mem::take(&mut slot.attachments);
@@ -2771,6 +2806,8 @@ impl AppTree {
                 facts: None,
                 after: None,
                 before: None,
+                #[cfg(debug_assertions)]
+                meta: None,
                 attachments: Vec::new(),
                 rich_text: None,
                 direction: None,

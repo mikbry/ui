@@ -51,19 +51,24 @@ pub struct InputGroup {
     disabled: bool,
     rounded: bool,
     retired: Retired,
+    origin: crate::origin::Origin,
 }
 
 impl InputGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(field: TextField) -> Self {
         Self::with_editor(Editor::Field(field))
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn textarea(area: Textarea) -> Self {
         Self::with_editor(Editor::Area(area))
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     fn with_editor(editor: Editor) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             editor,
             slots: Default::default(),
             class: String::new(),
@@ -146,6 +151,7 @@ impl LowerToTree for InputGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let staged = self
             .slots
             .iter()
@@ -158,6 +164,7 @@ impl LowerToTree for InputGroup {
             disabled,
             rounded,
             retired,
+            origin: _,
         } = self;
         let recipe = input_group();
         let disabled = *disabled;

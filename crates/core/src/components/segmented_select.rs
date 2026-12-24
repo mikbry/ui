@@ -36,11 +36,14 @@ pub struct SegmentedSelect {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl SegmentedSelect {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             options: Vec::new(),
             selected: 0,
             disabled: false,
@@ -92,6 +95,7 @@ impl SegmentedSelect {
 }
 
 impl Default for SegmentedSelect {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -106,6 +110,7 @@ impl LowerToTree for SegmentedSelect {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let class = std::mem::take(&mut self.class);

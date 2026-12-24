@@ -1056,6 +1056,11 @@ fn write_values(
     }
     slot.key = new_slot.key.clone();
     slot.facts = new_slot.facts;
+    // Not a change: nothing that is shown differs.
+    #[cfg(debug_assertions)]
+    {
+        slot.meta.clone_from(&new_slot.meta);
+    }
     changed | write_attachments(live, id, &new_slot.attachments, ids)
 }
 

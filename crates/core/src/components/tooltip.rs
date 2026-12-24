@@ -19,6 +19,7 @@ pub struct Tooltip {
     props: Value,
     class: String,
     trigger: Option<Button>,
+    origin: crate::origin::Origin,
 }
 
 /// A keyboard hint attached to a focusable control.
@@ -26,6 +27,7 @@ pub struct ShortcutTooltip {
     trigger: Button,
     caption: String,
     keys: Option<KbdGroup>,
+    origin: crate::origin::Origin,
 }
 
 impl Component for ShortcutTooltip {}
@@ -37,6 +39,7 @@ impl LowerToTree for ShortcutTooltip {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         use mikui_runtime::view_geometry::{ElementAttributes, ViewGeometry};
 
         let recipe = mikui_style::tooltip::tooltip();
@@ -129,12 +132,14 @@ impl LowerToTree for ShortcutTooltip {
 
 impl Tooltip {
     /// Compose an anchored description with a shortcut on an inverse surface.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn shortcut(
         trigger: Button,
         caption: impl Into<String>,
         keys: KbdGroup,
     ) -> ShortcutTooltip {
         ShortcutTooltip {
+            origin: crate::origin::Origin::caller(),
             trigger,
             caption: caption.into(),
             keys: Some(keys.inverted()),
@@ -142,16 +147,20 @@ impl Tooltip {
     }
 
     /// A timed description for a button with no keyboard shortcut.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn description(trigger: Button, caption: impl Into<String>) -> ShortcutTooltip {
         ShortcutTooltip {
+            origin: crate::origin::Origin::caller(),
             trigger,
             caption: caption.into(),
             keys: None,
         }
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(content: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             props: json!({"content": content.into(), "visible": false}),
             class: String::new(),
             trigger: None,
@@ -212,6 +221,7 @@ impl LowerToTree for Tooltip {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         if let Some(mut trigger) = self.trigger.take() {
             let root = tree.push_view(parent, "flex flex-col")?;
             let result = (|| {

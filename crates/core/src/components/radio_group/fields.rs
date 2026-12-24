@@ -50,7 +50,6 @@ impl RadioItem {
     }
 }
 type Change = Rc<dyn Fn(&str)>;
-#[derive(Default)]
 pub struct RadioFields {
     name: String,
     description: Option<String>,
@@ -62,9 +61,30 @@ pub struct RadioFields {
     cards: bool,
     simple: bool,
     on_change: Option<Change>,
+    origin: crate::origin::Origin,
+}
+
+impl Default for RadioFields {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            name: Default::default(),
+            description: Default::default(),
+            items: Default::default(),
+            selected: Default::default(),
+            disabled: Default::default(),
+            required: Default::default(),
+            invalid: Default::default(),
+            cards: Default::default(),
+            simple: Default::default(),
+            on_change: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 impl RadioGroup {
     /// A named group of value-bearing fields using the same single-selection model.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn fields(name: impl Into<String>) -> RadioFields {
         RadioFields {
             name: name.into(),
@@ -245,6 +265,7 @@ impl LowerToTree for RadioFields {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId> {
+        let _origin = self.origin.enter();
         let outer = if let Some(copy) = &self.description {
             let outer = tree.push_view(parent, style::FIELDSET)?;
             tree.set_presentation(

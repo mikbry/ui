@@ -24,13 +24,27 @@ pub enum ButtonGroupOrientation {
 ///         .child(Button::new("Publish").on_press(|| println!("published"))),
 /// );
 /// ```
-#[derive(Default)]
 pub struct ButtonGroup {
     label: String,
     class: String,
     orientation: ButtonGroupOrientation,
     members: Vec<(Member, bool)>,
     pending_separator: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for ButtonGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            label: Default::default(),
+            class: Default::default(),
+            orientation: Default::default(),
+            members: Default::default(),
+            pending_separator: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 enum Member {
@@ -70,11 +84,13 @@ impl LowerToTree for InputButtonGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.0.origin.enter();
         self.0.lower_to_tree(tree, parent, registry)
     }
 }
 
 impl ButtonGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -134,6 +150,7 @@ impl LowerToTree for ButtonGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let (axis, divider) = match self.orientation {
             ButtonGroupOrientation::Horizontal => ("flex", SeparatorOrientation::Vertical),
             ButtonGroupOrientation::Vertical => ("flex flex-col", SeparatorOrientation::Horizontal),

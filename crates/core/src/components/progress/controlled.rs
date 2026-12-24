@@ -18,15 +18,18 @@ pub struct ControlledProgress {
     layout: View,
     model: Model,
     name: String,
+    origin: crate::origin::Origin,
 }
 
 impl ControlledProgress {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(progress: Progress, slider: Slider) -> Self {
         let model = slider.model();
         let state = model.state();
         let name = progress_name(Some(&progress.name)).to_owned();
         let progress = progress.controlled_range(state.value, state.min, state.max);
         Self {
+            origin: crate::origin::Origin::caller(),
             layout: Progress::controlled_layout(progress, slider.rail_root()),
             model: Model(Rc::new(RefCell::new(model))),
             name,
@@ -50,6 +53,7 @@ impl LowerToTree for ControlledProgress {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = self.layout.lower_to_tree(tree, parent, registry)?;
         let children = &tree.get(root).expect("just mounted").children;
         let (progress, slider) = (children[0], children[1]);

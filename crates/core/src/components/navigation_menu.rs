@@ -103,11 +103,14 @@ pub struct NavigationMenu {
     open_delay: Duration,
     close_delay: Duration,
     retired: mikui_runtime::tree::Retired,
+    origin: crate::origin::Origin,
 }
 
 impl NavigationMenu {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.into(),
             entries: vec![],
             direction: None,
@@ -272,6 +275,7 @@ impl LowerToTree for NavigationMenu {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let style = navigation_menu(NavigationPanel::List);
         let entries = std::mem::take(&mut self.entries);
         self.retired.edit(tree, |tree| {

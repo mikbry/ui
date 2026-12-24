@@ -402,6 +402,15 @@ impl LoweringRegistry {
                 let typed = any
                     .downcast_mut::<T>()
                     .expect("LoweringRegistry: TypeId matched but downcast failed");
+                // An application's own component keeps no line, and takes
+                // none from a composite around it.
+                #[cfg(debug_assertions)]
+                let _foreign = {
+                    let library = ["mikui_core::", "mikui_graphics::", "mikui_console::"];
+                    let name = std::any::type_name::<T>();
+                    (!library.iter().any(|own| name.starts_with(own)))
+                        .then(|| mikui_runtime::source::enter(None))
+                };
                 typed.lower_to_tree(tree, parent, registry)
             }),
         );

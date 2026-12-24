@@ -117,11 +117,14 @@ pub struct Card {
     spacing: Option<u8>,
     direction: Option<Direction>,
     spacing_options: Vec<u8>,
+    origin: crate::origin::Origin,
 }
 
 impl Card {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             class: String::new(),
             retired: Default::default(),
             children: VecDeque::new(),
@@ -212,6 +215,7 @@ impl Card {
 }
 
 impl Default for Card {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -233,6 +237,7 @@ impl LowerToTree for Card {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let composed = self.spacing.is_some()
             || !self.spacing_options.is_empty()
             || self.size == CardSize::Sm

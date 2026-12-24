@@ -96,11 +96,14 @@ pub struct ChartTooltip {
     pub label: Option<String>,
     pub items: Vec<ChartTooltipItem>,
     pub indicator: ChartIndicator,
+    origin: crate::origin::Origin,
 }
 
 impl ChartTooltip {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: Option<&str>, items: Vec<ChartTooltipItem>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.map(str::to_owned),
             items,
             indicator: ChartIndicator::Dot,
@@ -128,6 +131,7 @@ impl ChartTooltip {
         json!({"label": self.label, "indicator": indicator, "items": items})
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_props(props: &Value) -> Option<Self> {
         let items = props["items"]
             .as_array()?
@@ -146,6 +150,7 @@ impl ChartTooltip {
             _ => ChartIndicator::Dot,
         };
         Some(Self {
+            origin: crate::origin::Origin::caller(),
             label: props["label"].as_str().map(str::to_owned),
             items,
             indicator,
@@ -161,6 +166,7 @@ impl LowerToTree for ChartTooltip {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         tree.push_custom(parent, "chart_tooltip", self.to_props(), "chart-tooltip")
     }
 }
@@ -198,12 +204,15 @@ pub struct Chart {
     curve: ChartCurve,
     nonpositive_bar_color: Option<[u8; 3]>,
     display: Option<ChartDisplay>,
+    origin: crate::origin::Origin,
 }
 
 impl Chart {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(title: impl Into<String>, kind: ChartKind, data: ChartData) -> Self {
         let title = title.into();
         Self {
+            origin: crate::origin::Origin::caller(),
             title: if title.trim().is_empty() {
                 "Chart".into()
             } else {
@@ -242,6 +251,7 @@ impl Chart {
     }
 
     /// A sibling data alternative, with explicit column and row headers.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn table(&self, category: &str) -> Table {
         let mut header = TableRow::new().cell(TableCell::header_text(category).class("flex-1"));
         for series in self.data.series() {
@@ -268,6 +278,7 @@ impl LowerToTree for Chart {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let kind = match self.kind {
             ChartKind::Bar => "bar",
             ChartKind::Line => "line",
@@ -358,6 +369,7 @@ impl ChartModel {
             .unwrap_or_else(|| self.data.categories()[row].chars().take(3).collect())
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn tooltip(&self, row: usize) -> ChartTooltip {
         let items = self
             .visible_series()

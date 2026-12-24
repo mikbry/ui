@@ -35,6 +35,7 @@ pub struct Slider {
     value: f32,
     disabled: bool,
     class: String,
+    origin: crate::origin::Origin,
 }
 
 impl Slider {
@@ -52,8 +53,10 @@ impl Slider {
         super::View::new().class(format!("{} {}", mikui_style::slider::ROOT, self.class))
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             min: 0.0,
             max: 1.0,
             step: 0.1,
@@ -95,6 +98,7 @@ impl Slider {
 }
 
 impl Default for Slider {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -109,6 +113,7 @@ impl LowerToTree for Slider {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let class = std::mem::take(&mut self.class);
 
         // Route the construction-time value through the headless

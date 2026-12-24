@@ -27,11 +27,14 @@ pub struct Toggle {
     disabled: bool,
     class: String,
     on_change: Option<Rc<dyn Fn(bool)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Toggle {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: String::new(),
             aria_label: String::new(),
             button: false,
@@ -91,6 +94,7 @@ impl Toggle {
 }
 
 impl Default for Toggle {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -105,6 +109,7 @@ impl LowerToTree for Toggle {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let label = std::mem::take(&mut self.label);
         let class = std::mem::take(&mut self.class);
         let checked = self.checked;

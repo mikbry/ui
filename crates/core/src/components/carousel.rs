@@ -20,11 +20,14 @@ pub struct Carousel {
     previous: Button,
     next: Button,
     slides: Vec<Box<dyn Component>>,
+    origin: crate::origin::Origin,
 }
 
 impl Carousel {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(previous: Button, next: Button) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: "Carousel".into(),
             orientation: CarouselOrientation::Horizontal,
             visible: [1, 1],
@@ -101,6 +104,7 @@ impl LowerToTree for Carousel {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let vertical = self.orientation == CarouselOrientation::Vertical;
         let root = tree.push_view(parent, self.recipe.root)?;
         let controls = tree.push_view(root, self.recipe.controls(vertical))?;

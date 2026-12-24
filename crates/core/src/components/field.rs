@@ -120,11 +120,14 @@ pub struct Field {
     label_adornment: Option<LabelAdornment>,
     class: String,
     width: Option<FieldWidth>,
+    origin: crate::origin::Origin,
 }
 
 impl Field {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>, control: impl Into<FieldControl>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.into(),
             control: control.into(),
             orientation: FieldOrientation::default(),
@@ -425,6 +428,7 @@ impl LowerToTree for Field {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let style = field_recipe();
         let grouped = matches!(self.control, FieldControl::RadioGroup(_));
         let leading = matches!(self.control, FieldControl::Checkbox(_))
@@ -648,7 +652,6 @@ impl LowerToTree for Field {
 }
 
 /// A vertical collection. Separators and titles never enter focus order.
-#[derive(Default)]
 pub struct FieldGroup {
     items: Vec<GroupItem>,
     class: String,
@@ -657,6 +660,23 @@ pub struct FieldGroup {
     orientation: FieldOrientation,
     row: GroupRow,
     retired: mikui_runtime::tree::Retired,
+    origin: crate::origin::Origin,
+}
+
+impl Default for FieldGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            items: Default::default(),
+            class: Default::default(),
+            width: Default::default(),
+            compact: Default::default(),
+            orientation: Default::default(),
+            row: Default::default(),
+            retired: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -679,6 +699,7 @@ enum GroupItem {
 }
 
 impl FieldGroup {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -949,6 +970,7 @@ impl LowerToTree for FieldGroup {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         self.lower(tree, parent, registry, false, false)
     }
 }
@@ -962,11 +984,14 @@ pub struct FieldSet {
     compact: bool,
     class: String,
     width: Option<FieldWidth>,
+    origin: crate::origin::Origin,
 }
 
 impl FieldSet {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(legend: impl Into<String>, group: FieldGroup) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             legend: legend.into(),
             description: Description::default(),
             group,
@@ -977,6 +1002,7 @@ impl FieldSet {
         }
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn without_legend(group: FieldGroup) -> Self {
         Self::new("", group)
     }
@@ -1027,6 +1053,7 @@ impl LowerToTree for FieldSet {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let style = field_recipe();
         let class = if self.compact || self.group.compact {
             style.set_compact
