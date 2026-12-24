@@ -27,7 +27,7 @@ pub fn kbd(inverted: bool) -> KbdRecipe {
         },
         width_floor: "w-3 h-0",
         chord: "flex items-center shrink-0 gap-1",
-        separator: "text-sm",
+        separator: "text-sm leading-normal",
         sentence: "flex flex-wrap items-center justify-center gap-1",
         prose: "text-sm text-muted-foreground",
         stack: "flex flex-col items-center gap-4",
