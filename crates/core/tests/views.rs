@@ -14,7 +14,7 @@ use mikui_core::components::{
     ScrollArea, Text, TextField, View,
 };
 use mikui_core::platform::{PlatformEvent, TestPlatform, TimerToken, WindowId};
-use mikui_core::state::{spawn_blocking, State, StateError, Task, TaskError};
+use mikui_core::state::{State, StateError, Task, TaskError};
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 
 type Count = Rc<Cell<usize>>;
@@ -242,10 +242,14 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
             let task = cx.spawn(async move { bump(&polled) });
             assert_eq!(task.result(), Some(Err(TaskError::ViewRun)));
             spawned.borrow_mut().push(task);
-            let started = Arc::clone(&in_view);
-            drop(spawn_blocking(move |_| {
-                started.store(true, Ordering::SeqCst)
-            }));
+            // The browser has no blocking work.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let started = Arc::clone(&in_view);
+                drop(mikui_core::state::spawn_blocking(move |_| {
+                    started.store(true, Ordering::SeqCst)
+                }));
+            }
             old.borrow().as_ref().expect("spawned").cancel();
             let states = Rc::clone(&states);
             view = view
