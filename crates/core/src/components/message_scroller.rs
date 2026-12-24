@@ -597,6 +597,10 @@ impl LowerToTree for MessageScroller {
         let mut rows = Vec::new();
         for row in self.rows.drain(..) {
             let item = tree.push_view(content, recipe::ITEM)?;
+            // Before the child, whose states are found by the path to it.
+            if let Some(key) = crate::views::place_key(row.child.as_ref()) {
+                tree.set_key(item, key);
+            }
             let anchor = row.label.is_some() || row.role == Some(AnchorRole::User);
             roles.push(row.role);
             row_links.push(row.label.as_ref().and_then(|_| outline.next()));

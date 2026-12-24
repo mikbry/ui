@@ -15,17 +15,18 @@ use super::handle::{Scope, StateError, StateId};
 use super::remote::{Change, Changes, Limits};
 use super::task::{lock, BoxFuture, Ready, TaskEntry, TaskError};
 use crate::platform::WakeHandle;
+use crate::views::{Run, ViewData};
 
 /// A place in an [`Arena`]. The generation tells a reused place apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct Key {
-    pub(super) index: u32,
-    pub(super) generation: u32,
+pub(crate) struct Key {
+    pub(crate) index: u32,
+    pub(crate) generation: u32,
 }
 
 impl Key {
     /// Never live: generations start at 1.
-    pub(super) const NONE: Self = Self {
+    pub(crate) const NONE: Self = Self {
         index: 0,
         generation: 0,
     };
@@ -36,7 +37,7 @@ struct Entry<T> {
     value: Option<T>,
 }
 
-pub(super) struct Arena<T> {
+pub(crate) struct Arena<T> {
     entries: Vec<Entry<T>>,
     free: Vec<u32>,
     live: usize,
@@ -86,7 +87,7 @@ impl<T> Arena<T> {
             .as_ref()
     }
 
-    pub(super) fn get_mut(&mut self, key: Key) -> Option<&mut T> {
+    pub(crate) fn get_mut(&mut self, key: Key) -> Option<&mut T> {
         self.entry(key)?.value.as_mut()
     }
 
@@ -105,6 +106,12 @@ impl<T> Arena<T> {
     fn is_empty(&self) -> bool {
         self.live == 0
     }
+
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.entries
+            .iter_mut()
+            .filter_map(|entry| entry.value.as_mut())
+    }
 }
 
 #[derive(Default)]
@@ -117,10 +124,12 @@ pub(super) struct Owner {
     alive: Arc<AtomicBool>,
 }
 
-struct Slot {
+pub(crate) struct Slot {
     value: Rc<dyn Any>,
     /// The flag of its owner.
     alive: Arc<AtomicBool>,
+    /// The views whose applied run read it.
+    pub(crate) readers: BTreeSet<Key>,
 }
 
 /// What closing owners took out, to be dropped after the engine is released.
@@ -129,12 +138,17 @@ struct Removed {
     futures: Vec<BoxFuture>,
     changes: Vec<Change>,
     values: Vec<Rc<dyn Any>>,
+    views: Vec<ViewData>,
+    /// The readers of the states that were freed.
+    readers: Vec<Key>,
 }
 
 #[derive(Default)]
-pub(super) struct Core {
+pub(crate) struct Core {
     pub(super) owners: Arena<Owner>,
-    slots: Arena<Slot>,
+    pub(crate) slots: Arena<Slot>,
+    /// The views that have been run, by their owner.
+    pub(crate) views: HashMap<Key, ViewData>,
     pub(super) tasks: Arena<TaskEntry>,
 }
 
@@ -175,6 +189,14 @@ impl Core {
                 continue;
             };
             owner.alive.store(false, Ordering::SeqCst);
+            if let Some(view) = self.views.remove(&key) {
+                for &read in &view.reads {
+                    if let Some(slot) = self.slots.get_mut(read) {
+                        slot.readers.remove(&key);
+                    }
+                }
+                removed.views.push(view);
+            }
             if let Some(parent) = owner.parent.and_then(|parent| self.owners.get_mut(parent)) {
                 parent.children.remove(&key);
             }
@@ -184,11 +206,12 @@ impl Core {
                     .futures
                     .extend(task.and_then(|task| task.end(Err(TaskError::Closed))));
             }
-            let values = owner
-                .slots
-                .iter()
-                .filter_map(|&slot| Some(self.slots.remove(slot)?.value));
-            removed.values.extend(values);
+            for &slot in &owner.slots {
+                if let Some(slot) = self.slots.remove(slot) {
+                    removed.readers.extend(slot.readers);
+                    removed.values.push(slot.value);
+                }
+            }
         }
         removed
     }
@@ -228,7 +251,7 @@ fn check_current(application: u64) -> Result<(), StateError> {
 }
 
 /// The engine of `application`, for teardown, which any code may ask for.
-pub(super) fn find(application: u64) -> Option<Rc<Inner>> {
+pub(crate) fn find(application: u64) -> Option<Rc<Inner>> {
     ENGINES
         .try_with(|engines| engines.borrow().get(&application).and_then(Weak::upgrade))
         .ok()
@@ -236,7 +259,7 @@ pub(super) fn find(application: u64) -> Option<Rc<Inner>> {
 }
 
 /// The engine of `application`, for a handle that is used.
-pub(super) fn access(application: u64) -> Result<Rc<Inner>, StateError> {
+pub(crate) fn access(application: u64) -> Result<Rc<Inner>, StateError> {
     check_current(application)?;
     find(application).ok_or(StateError::Closed)
 }
@@ -265,10 +288,12 @@ pub(crate) fn discard<T>(item: T) {
     let _ = contain(move || drop(item));
 }
 
-pub(super) struct Inner {
-    pub(super) id: u64,
+pub(crate) struct Inner {
+    pub(crate) id: u64,
     root: Key,
-    pub(super) core: RefCell<Core>,
+    pub(crate) core: RefCell<Core>,
+    /// The view run that is going on.
+    pub(crate) run: RefCell<Option<Run>>,
     pub(super) ready: Arc<Mutex<Ready>>,
     /// A turn is running, so another one inside it does nothing.
     pub(super) turning: Cell<bool>,
@@ -281,7 +306,7 @@ impl Inner {
         Some(core.add_owner(Some(owner)))
     }
 
-    pub(super) fn has_owner(&self, owner: Key) -> bool {
+    pub(crate) fn has_owner(&self, owner: Key) -> bool {
         self.core.borrow().owners.get(owner).is_some()
     }
 
@@ -292,7 +317,11 @@ impl Inner {
             drop(value);
             return Err(StateError::Closed);
         };
-        let key = core.slots.insert_with(|_| Slot { value, alive });
+        let key = core.slots.insert_with(|_| Slot {
+            value,
+            alive,
+            readers: BTreeSet::new(),
+        });
         if let Some(owner) = core.owners.get_mut(owner) {
             owner.slots.insert(key);
         }
@@ -322,8 +351,85 @@ impl Inner {
         Ok(std::mem::replace(&mut slot.value, value))
     }
 
+    /// Whether a view is running, which may change nothing.
+    pub(crate) fn is_running(&self) -> bool {
+        self.run.borrow().is_some()
+    }
+
+    pub(crate) fn check_no_run(&self) -> Result<(), StateError> {
+        if self.is_running() {
+            return Err(StateError::ViewRun);
+        }
+        Ok(())
+    }
+
+    /// Ask for another run of a live view. `false` when there is none.
+    pub(crate) fn request(&self, view: Key) -> bool {
+        if !self.core.borrow().views.contains_key(&view) {
+            return false;
+        }
+        let wake = {
+            let mut ready = lock(&self.ready);
+            if ready.closed {
+                return false;
+            }
+            ready.due.insert(view);
+            ready.wake.clone()
+        };
+        if let Some(wake) = wake {
+            // The loop is gone: the request waits for another one.
+            let _ = wake.wake();
+        }
+        true
+    }
+
+    /// The views that are asked for, which a pass takes over.
+    pub(crate) fn take_due(&self) -> BTreeSet<Key> {
+        std::mem::take(&mut lock(&self.ready).due)
+    }
+
+    /// A state is being written: every view that read it runs again.
+    pub(super) fn changed(&self, state: Key) {
+        let readers: Vec<_> = match self.core.borrow().slots.get(state) {
+            Some(slot) => slot.readers.iter().copied().collect(),
+            None => return,
+        };
+        for view in readers {
+            self.request(view);
+        }
+    }
+
+    /// Record that the running view read `state`.
+    pub(super) fn record_read(&self, state: Key) {
+        if let Some(run) = self.run.borrow_mut().as_mut() {
+            run.record_read(state);
+        }
+    }
+
+    /// Free one state whose owner stays.
+    pub(crate) fn free_slot(&self, state: Key) {
+        let slot = {
+            let mut core = self.core.borrow_mut();
+            let core = &mut *core;
+            let slot = core.slots.remove(state);
+            if slot.is_some() {
+                for owner in core.owners.values_mut() {
+                    owner.slots.remove(&state);
+                }
+            }
+            slot
+        };
+        if let Some(slot) = slot {
+            for &view in &slot.readers {
+                self.request(view);
+            }
+            let _current = enter(self.id);
+            discard(slot.value);
+        }
+    }
+
     /// Close an owner and everything under it.
-    pub(super) fn close_owner(&self, owner: Key) {
+    pub(crate) fn close_owner(&self, owner: Key) {
         let removed = {
             let mut core = self.core.borrow_mut();
             let changes = if owner == self.root {
@@ -335,8 +441,12 @@ impl Inner {
             removed.changes = changes;
             removed
         };
+        for view in removed.readers {
+            self.request(view);
+        }
         let _current = enter(self.id);
         removed.futures.into_iter().for_each(discard);
+        removed.views.into_iter().for_each(discard);
         removed.changes.into_iter().for_each(discard);
         removed.values.into_iter().for_each(discard);
     }
@@ -392,6 +502,7 @@ impl Engine {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             root,
             core: RefCell::new(core),
+            run: RefCell::new(None),
             ready: Arc::new(Mutex::new(Ready::new(Changes::new(limits)))),
             turning: Cell::new(false),
         });
@@ -444,6 +555,8 @@ impl Engine {
     /// new value is dropped.
     pub fn replace(&self, id: StateId, value: Rc<dyn Any>) -> Result<Rc<dyn Any>, StateError> {
         self.check(id.application())?;
+        self.inner.check_no_run()?;
+        self.inner.changed(id.key());
         self.inner.replace(id.key(), value)
     }
 
@@ -452,6 +565,10 @@ impl Engine {
             return Err(StateError::OtherApplication);
         }
         check_current(self.inner.id)
+    }
+
+    pub(crate) fn inner(&self) -> &Inner {
+        &self.inner
     }
 
     /// Whether the application has no state and no task.

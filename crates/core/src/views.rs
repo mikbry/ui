@@ -1,0 +1,849 @@
+//! Views: functions of state that run again (ADR 0026).
+//!
+//! A view is an owner of the engine with a function. A run builds a spare tree
+//! and a record of the states declared, the states read and the components
+//! placed. The record counts only once the comparison has applied the tree.
+
+use std::any::{Any, TypeId};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::future::Future;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::rc::Rc;
+
+use mikui_runtime::reconcile::{
+    path_below, reconcile_checked, reconcile_node_checked, same_kind, Matches, NodeKey, Step,
+};
+use mikui_runtime::tree::Retired;
+use mikui_runtime::{AppTree, ClassParseError, NodeId};
+
+use crate::application::RunningWindow;
+use crate::components::{Component, LowerToTree, LoweringRegistry, ScrollArea, View};
+use crate::state::engine::{access, contain, discard, Inner, Key};
+use crate::state::{expect, Scope, State, StateError, Task};
+
+/// How many errors a window keeps for the application to take.
+const ERRORS_KEPT: usize = 64;
+
+pub(crate) type Build = Rc<dyn Fn(Cx) -> Box<dyn Component>>;
+/// Where a component is in its owner's output, and its key.
+type PlaceId = (Vec<Step>, NodeKey);
+
+/// What a view function is given to declare states and components.
+///
+/// It is `Copy`, so handlers may keep it to start tasks. It stays on the
+/// interface thread. [`state`](Self::state) and
+/// [`component`](Self::component) are for the run of the view it was given to.
+#[derive(Clone, Copy)]
+pub struct Cx {
+    application: u64,
+    view: Key,
+    local: PhantomData<*const ()>,
+}
+
+impl std::fmt::Debug for Cx {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Cx").field(&self.scope()).finish()
+    }
+}
+
+/// Why a view or a component did not do what it was asked to. A window keeps
+/// these until [`RunningWindow::take_errors`] takes them.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ViewError {
+    /// Its function or one of its handlers panicked, and it has ended.
+    #[error("{component} panicked and ended: {message}")]
+    Panicked { component: String, message: String },
+    /// A run was not applied. The screen is as the run before left it.
+    #[error("a run of {component} was discarded: {reason}")]
+    Discarded { component: String, reason: String },
+    /// A run started or cancelled work, which was refused.
+    #[error("{component} started or cancelled work while it ran; do that in a handler or a task")]
+    Refused { component: String },
+}
+
+/// What is kept of the last applied run of a view.
+#[derive(Clone)]
+pub(crate) struct ViewData {
+    build: Build,
+    /// The view that placed it; `None` for a window's main view.
+    parent: Option<Key>,
+    /// The live node of a component.
+    node: Option<NodeId>,
+    /// Whether it can run without the view that placed it.
+    alone: bool,
+    applied: bool,
+    states: Vec<(Key, TypeId)>,
+    pub(crate) reads: BTreeSet<Key>,
+    places: HashMap<PlaceId, Key>,
+    label: Rc<str>,
+}
+
+/// A view that is running.
+struct Frame {
+    view: Key,
+    /// The record of this run.
+    next: ViewData,
+    old: Option<ViewData>,
+    /// The spare node under which the output is lowered.
+    base: NodeId,
+    /// How many components were being lowered when it started.
+    depth: usize,
+    /// The spare node of a component's output.
+    root: Option<NodeId>,
+}
+
+impl Frame {
+    fn new(view: Key, data: &ViewData, applied: bool, base: NodeId) -> Self {
+        Self {
+            view,
+            next: ViewData {
+                alone: true,
+                applied: true,
+                states: Vec::new(),
+                reads: BTreeSet::new(),
+                places: HashMap::new(),
+                ..data.clone()
+            },
+            old: applied.then(|| data.clone()),
+            base,
+            depth: lowering_depth(),
+            root: None,
+        }
+    }
+}
+
+/// The run of one view, with those of the components inside it.
+#[derive(Default)]
+pub(crate) struct Run {
+    frames: Vec<Frame>,
+    done: Vec<Frame>,
+    /// Closed or freed again when the run is discarded.
+    made_states: Vec<Key>,
+    made_views: Vec<Key>,
+    /// Components that panicked and were on screen before.
+    ended: Vec<Key>,
+    /// Why the run cannot be applied.
+    failure: Option<ViewError>,
+    reports: Vec<ViewError>,
+    /// Refused futures, dropped once the run is over.
+    refused: Vec<Pin<Box<dyn Future<Output = ()>>>>,
+}
+
+impl Run {
+    fn label(&self) -> String {
+        let frame = self.frames.last();
+        frame.map_or_else(String::new, |frame| frame.next.label.to_string())
+    }
+
+    fn fail(&mut self, reason: impl Into<String>) {
+        let component = self.label();
+        self.failure.get_or_insert(ViewError::Discarded {
+            component,
+            reason: reason.into(),
+        });
+    }
+
+    pub(crate) fn record_read(&mut self, state: Key) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.next.reads.insert(state);
+        }
+    }
+
+    /// Note that work was started or cancelled during the run.
+    pub(crate) fn refuse(&mut self, future: Option<Pin<Box<dyn Future<Output = ()>>>>) {
+        let component = self.label();
+        self.reports.push(ViewError::Refused { component });
+        self.refused.extend(future);
+    }
+
+    /// Finish the frames from `at` on; only the last one is returned.
+    fn finish(&mut self, at: usize) -> Option<Frame> {
+        self.frames.truncate(at + 1);
+        let frame = self.frames.pop()?;
+        let declared = |data: &ViewData| data.states.len();
+        if frame
+            .old
+            .as_ref()
+            .is_some_and(|old| declared(old) != declared(&frame.next))
+        {
+            let component = frame.next.label.to_string();
+            self.failure.get_or_insert(order_changed(component));
+        }
+        Some(frame)
+    }
+}
+
+fn order_changed(component: String) -> ViewError {
+    ViewError::Discarded {
+        component,
+        reason: "the calls of `cx.state` differ from the last run; they must not depend on a \
+                 condition or a loop"
+            .into(),
+    }
+}
+
+thread_local! {
+    /// The types of the components being lowered, outermost first.
+    static LOWERING: RefCell<Vec<TypeId>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct Lowering;
+
+impl Drop for Lowering {
+    fn drop(&mut self) {
+        let _ = LOWERING.try_with(|types| types.borrow_mut().pop());
+    }
+}
+
+/// Note that a component of this type is lowered until the guard is dropped.
+pub(crate) fn lowering(component: TypeId) -> Lowering {
+    let _ = LOWERING.try_with(|types| types.borrow_mut().push(component));
+    Lowering
+}
+
+fn lowering_depth() -> usize {
+    LOWERING.with(|types| types.borrow().len())
+}
+
+/// Whether every component lowered since `depth` leaves what is inside it as
+/// it was lowered, so that a part of it can run again alone.
+fn leaves_children_since(depth: usize) -> bool {
+    let safe = [
+        TypeId::of::<View>(),
+        TypeId::of::<ScrollArea>(),
+        TypeId::of::<Placed>(),
+    ];
+    LOWERING.with(|types| types.borrow().iter().skip(depth).all(|t| safe.contains(t)))
+}
+
+impl Cx {
+    fn new(application: u64, view: Key) -> Self {
+        Self {
+            application,
+            view,
+            local: PhantomData,
+        }
+    }
+
+    /// The owner of this view or component.
+    pub fn scope(self) -> Scope {
+        Scope::new(self.application, self.view)
+    }
+
+    #[track_caller]
+    fn running(self) -> Rc<Inner> {
+        let engine = expect(access(self.application));
+        let ours = engine.run.borrow().as_ref().is_some_and(|run| {
+            run.frames
+                .last()
+                .is_some_and(|frame| frame.view == self.view)
+        });
+        if !ours {
+            expect::<()>(Err(StateError::OutsideViewRun));
+        }
+        engine
+    }
+
+    /// A state of this view or component. `value` gives it on the first run;
+    /// later runs get the same state. States are told apart by the order of
+    /// these calls, which must not depend on a condition or a loop.
+    ///
+    /// # Panics
+    ///
+    /// Outside a run of this `Cx`.
+    #[track_caller]
+    pub fn state<T: 'static>(self, value: impl FnOnce() -> T) -> State<T> {
+        let engine = self.running();
+        let kind = TypeId::of::<T>();
+        let (index, kept) = {
+            let mut run = engine.run.borrow_mut();
+            let run = run.as_mut().expect("running");
+            let frame = run.frames.last_mut().expect("running");
+            let index = frame.next.states.len();
+            let old = frame.old.as_ref().map(|old| old.states.get(index).copied());
+            let kept = match old {
+                Some(Some((state, old))) if old == kind => Some(state),
+                _ => None,
+            };
+            let changed = old.is_some() && kept.is_none();
+            frame.next.states.push((kept.unwrap_or(Key::NONE), kind));
+            if changed {
+                let component = frame.next.label.to_string();
+                run.failure.get_or_insert(order_changed(component));
+            }
+            (index, kept)
+        };
+        if let Some(state) = kept {
+            return State::from_parts(self.application, state);
+        }
+        // Application code, so no borrow is held.
+        let value = value();
+        let state = expect(self.scope().try_state(value));
+        if let Some(run) = engine.run.borrow_mut().as_mut() {
+            run.made_states.push(state.key());
+            if let Some(frame) = run.frames.last_mut() {
+                frame.next.states[index].0 = state.key();
+            }
+        }
+        state
+    }
+
+    /// A component with a place of its own, told apart from its siblings by
+    /// `key`. Its states and tasks, and the focus and scroll position inside
+    /// it, move with the key and are freed when it goes.
+    ///
+    /// # Panics
+    ///
+    /// Outside a run of this `Cx`.
+    #[track_caller]
+    pub fn component<C: Component>(
+        self,
+        key: impl Into<NodeKey>,
+        component: impl Fn(Cx) -> C + 'static,
+    ) -> impl Component {
+        self.running();
+        Placed {
+            key: key.into(),
+            owner: self,
+            build: Rc::new(move |cx| Box::new(component(cx))),
+        }
+    }
+
+    /// [`Scope::spawn`] for this owner. Not while the view runs.
+    pub fn spawn(self, future: impl Future<Output = ()> + 'static) -> Task {
+        self.scope().spawn(future)
+    }
+
+    /// [`Scope::spawn_named`] for this owner. Not while the view runs.
+    pub fn spawn_named(
+        self,
+        name: impl Into<String>,
+        future: impl Future<Output = ()> + 'static,
+    ) -> Task {
+        self.scope().spawn_named(name, future)
+    }
+}
+
+/// What [`Cx::component`] returns.
+pub(crate) struct Placed {
+    key: NodeKey,
+    owner: Cx,
+    build: Build,
+}
+
+impl Component for Placed {}
+
+/// The key of a component that has a place of its own. A container that puts
+/// each child in a node of its own gives that node the key before it lowers
+/// the child.
+pub(crate) fn place_key(component: &dyn Component) -> Option<NodeKey> {
+    let component: &dyn Any = component;
+    component
+        .downcast_ref::<Placed>()
+        .map(|placed| placed.key.clone())
+}
+
+fn outside_its_run() -> ClassParseError {
+    ClassParseError::UnknownToken("<a component of `cx.component` outside its run>".into())
+}
+
+/// What stands where a component has no output.
+fn placeholder(
+    tree: &mut AppTree,
+    parent: NodeId,
+    key: NodeKey,
+) -> Result<NodeId, ClassParseError> {
+    let id = tree.push_view(parent, "hidden")?;
+    tree.set_key(id, key);
+    Ok(id)
+}
+
+impl Placed {
+    /// Start the run of this component, or say why there is none.
+    fn enter(&self, engine: &Inner, tree: &AppTree, parent: NodeId) -> Option<Result<Key, ()>> {
+        let mut run = engine.run.borrow_mut();
+        let run = run.as_mut()?;
+        let top = run.frames.last()?;
+        if top.view != self.owner.view {
+            return None;
+        }
+        if parent == top.base && top.next.parent.is_some() {
+            run.fail(
+                "a component cannot be the whole output of another one; put a `View` around it",
+            );
+            return Some(Err(()));
+        }
+        let path = path_below(tree, parent, top.base);
+        let at: Vec<_> = path.iter().map(Step::to_string).collect();
+        let at = match at.as_slice() {
+            [] => String::new(),
+            at => format!(" at {}", at.join("/")),
+        };
+        let label = format!("component {}{at} in {}", self.key, top.next.label);
+        let id = (path, self.key.clone());
+        if top.next.places.contains_key(&id) {
+            run.fail(format!("two components under one parent have {}", self.key));
+            return Some(Err(()));
+        }
+        let kept = top.old.as_ref().and_then(|old| old.places.get(&id));
+        let kept = kept.copied().filter(|&view| engine.has_owner(view));
+        let alone = top.next.alone && leaves_children_since(top.depth);
+        let owner = Scope::new(self.owner.application, top.view);
+        let view = kept.unwrap_or_else(|| {
+            let view = owner.child().key();
+            run.made_views.push(view);
+            view
+        });
+        let top = run.frames.last_mut()?;
+        top.next.places.insert(id, view);
+        let parent_view = top.view;
+        let old = engine.core.borrow().views.get(&view).cloned();
+        let data = ViewData {
+            build: Rc::clone(&self.build),
+            parent: Some(parent_view),
+            node: old.as_ref().and_then(|old| old.node),
+            alone,
+            applied: old.is_some(),
+            states: Vec::new(),
+            reads: BTreeSet::new(),
+            places: HashMap::new(),
+            label: label.into(),
+        };
+        let mut frame = Frame::new(view, &data, false, parent);
+        frame.next.alone = alone;
+        frame.old = old;
+        run.frames.push(frame);
+        Some(Ok(view))
+    }
+}
+
+impl LowerToTree for Placed {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let engine = access(self.owner.application).map_err(|_| outside_its_run())?;
+        let view = match self.enter(&engine, tree, parent) {
+            Some(Ok(view)) => view,
+            // The run is discarded, but lowering goes on.
+            Some(Err(())) => return placeholder(tree, parent, self.key.clone()),
+            None => return Err(outside_its_run()),
+        };
+        let (at, done, mark) = {
+            let run = engine.run.borrow();
+            let run = run.as_ref().expect("running");
+            (
+                run.frames.len() - 1,
+                run.done.len(),
+                tree.built_mark(parent),
+            )
+        };
+        let cx = Cx::new(self.owner.application, view);
+        let lowered = contain(|| {
+            let component = (self.build)(cx);
+            registry.lower_boxed(component, tree, parent)
+        });
+        match lowered {
+            Ok(Ok(root)) => {
+                tree.set_key(root, self.key.clone());
+                let one = tree.built_mark(parent).0 == mark.0 + 1;
+                if let Some(run) = engine.run.borrow_mut().as_mut() {
+                    if let Some(mut frame) = run.finish(at) {
+                        frame.root = Some(root);
+                        // A component of several nodes is run by its parent.
+                        frame.next.alone &= one;
+                        run.done.push(frame);
+                    }
+                }
+                Ok(root)
+            }
+            Ok(Err(error)) => Err(error),
+            Err(message) => {
+                tree.discard_built(parent, mark);
+                if let Some(run) = engine.run.borrow_mut().as_mut() {
+                    run.frames.truncate(at + 1);
+                    run.done.truncate(done);
+                    if let Some(frame) = run.frames.pop() {
+                        run.reports.push(ViewError::Panicked {
+                            component: frame.next.label.to_string(),
+                            message,
+                        });
+                        if frame.old.is_some() {
+                            run.ended.push(frame.view);
+                        }
+                        if let Some(top) = run.frames.last_mut() {
+                            top.next.places.retain(|_, &mut other| other != frame.view);
+                        }
+                    }
+                }
+                placeholder(tree, parent, self.key.clone())
+            }
+        }
+    }
+}
+
+/// Ask for another run of a view. A state write does the same for each view
+/// that read it. A closed view, or one of another application, is refused.
+#[cfg(test)]
+pub(crate) fn request_run(view: Scope) -> bool {
+    access(view.application()).is_ok_and(|engine| engine.request(view.key()))
+}
+
+/// The record of a window's main view, before its first run.
+pub(crate) fn declare_main(engine: &Inner, window: Scope, build: Build) -> Key {
+    let view = window.child().key();
+    let data = ViewData {
+        build,
+        parent: None,
+        node: None,
+        alone: true,
+        applied: false,
+        states: Vec::new(),
+        reads: BTreeSet::new(),
+        places: HashMap::new(),
+        label: "the main view".into(),
+    };
+    engine.core.borrow_mut().views.insert(view, data);
+    view
+}
+
+pub(crate) fn report(errors: &mut Vec<ViewError>, error: ViewError) {
+    if errors.len() == ERRORS_KEPT {
+        errors.remove(0);
+    }
+    errors.push(error);
+}
+
+/// End a view: its nodes go and its owner closes. `retired` is dropped by the
+/// caller.
+fn end(engine: &Inner, tree: &mut AppTree, view: Key, retired: &mut Retired) {
+    let Some((parent, node)) =
+        (engine.core.borrow().views.get(&view)).map(|data| (data.parent, data.node))
+    else {
+        return;
+    };
+    let gone = match parent {
+        None => tree.get(tree.root()).map(|root| root.children.clone()),
+        Some(_) => node.map(|node| vec![node]),
+    };
+    let mut live = retired.scope(tree);
+    for node in gone.into_iter().flatten() {
+        live.remove_node(node);
+    }
+    drop(live);
+    if let Some(parent) = parent {
+        if let Some(data) = engine.core.borrow_mut().views.get_mut(&parent) {
+            data.places.retain(|_, &mut other| other != view);
+        }
+    }
+    engine.close_owner(view);
+}
+
+/// Run one view and apply what it gives to `tree`. Returns the views that ran.
+/// An error means that the run was discarded. Panics and refused calls go to
+/// `errors`.
+pub(crate) fn run_view(
+    engine: &Inner,
+    registry: &LoweringRegistry,
+    tree: &mut AppTree,
+    view: Key,
+    errors: &mut Vec<ViewError>,
+) -> Result<Vec<Key>, ViewError> {
+    let Some(data) = engine.core.borrow().views.get(&view).cloned() else {
+        return Ok(Vec::new());
+    };
+    let mut spare = AppTree::new();
+    let mut retired = Retired::default();
+    let root = spare.root();
+    // What a component may read from above it while it is lowered.
+    let above = data.node.and_then(|node| tree.get(node)?.parent);
+    if let Some(above) = above {
+        spare.set_direction(root, Some(tree.direction(above)));
+    }
+    let frame = Frame::new(view, &data, data.applied, root);
+    *engine.run.borrow_mut() = Some(Run {
+        frames: vec![frame],
+        ..Run::default()
+    });
+    let cx = Cx::new(engine.id, view);
+    let lowered = contain(|| {
+        let mut spare = retired.scope(&mut spare);
+        let component = (data.build)(cx);
+        registry.lower_boxed(component, &mut spare, root)
+    });
+    // From here on nothing is "in a run".
+    let mut run = engine.run.borrow_mut().take().expect("running");
+    let mut result = Ok(Vec::new());
+    match lowered {
+        Err(message) => {
+            report(
+                errors,
+                ViewError::Panicked {
+                    component: data.label.to_string(),
+                    message,
+                },
+            );
+            abandon(engine, &run);
+            end(engine, tree, view, &mut retired);
+            discard(spare);
+        }
+        Ok(lowered) => {
+            let main = run.finish(0).expect("the view's frame");
+            let applied = match (run.failure.take(), lowered) {
+                (Some(failure), _) => Err(failure),
+                (None, Err(error)) => Err(ViewError::Discarded {
+                    component: data.label.to_string(),
+                    reason: error.to_string(),
+                }),
+                (None, Ok(output)) => {
+                    apply(engine, tree, spare, output, main, &mut run, &mut retired)
+                }
+            };
+            match applied {
+                Ok(ran) => result = Ok(ran),
+                Err(error) => {
+                    abandon(engine, &run);
+                    for &view in &run.ended {
+                        end(engine, tree, view, &mut retired);
+                    }
+                    result = Err(error);
+                }
+            }
+        }
+    }
+    for error in run.reports.drain(..) {
+        report(errors, error);
+    }
+    discard(run);
+    discard(data);
+    discard(retired);
+    result
+}
+
+/// Free what a discarded run made.
+fn abandon(engine: &Inner, run: &Run) {
+    for &view in &run.made_views {
+        engine.close_owner(view);
+    }
+    for &state in &run.made_states {
+        engine.free_slot(state);
+    }
+}
+
+/// Compare the spare tree with the live one, and keep the record of the run.
+fn apply(
+    engine: &Inner,
+    tree: &mut AppTree,
+    spare: AppTree,
+    output: NodeId,
+    mut main: Frame,
+    run: &mut Run,
+    retired: &mut Retired,
+) -> Result<Vec<Key>, ViewError> {
+    let discarded = |reason: String| ViewError::Discarded {
+        component: main.next.label.to_string(),
+        reason,
+    };
+    let place = main.next.parent.is_some();
+    if place {
+        main.root = Some(output);
+    }
+    // Each component's output, and the live node it has to end up in.
+    let expected: Vec<_> = (run.done.iter().chain([&main]))
+        .filter_map(|frame| Some((frame.root?, frame.old.as_ref().and_then(|old| old.node))))
+        .collect();
+    let check = |live: &AppTree, spare: &AppTree, matches: &Matches| {
+        expected.iter().all(|&(root, node)| {
+            let Some(&found) = matches.get(&root) else {
+                return false;
+            };
+            let Some(old) = node.and_then(|node| live.get(node)) else {
+                return true;
+            };
+            match found {
+                Some(found) => found == old.id,
+                None => spare.get(root).is_some_and(|new| !same_kind(old, new)),
+            }
+        })
+    };
+    let outcome = if place {
+        let node = main.next.node.filter(|&node| tree.get(node).is_some());
+        let one = spare.get(spare.root()).map(|root| root.children.len()) == Some(1);
+        let Some(node) = node.filter(|_| one) else {
+            discard(spare);
+            return Err(discarded("its output cannot be applied alone".into()));
+        };
+        reconcile_node_checked(tree, node, spare, output, retired, &check)
+    } else {
+        let root = tree.root();
+        let spare_root = spare.root();
+        reconcile_checked(tree, root, spare, spare_root, retired, &check)
+    };
+    let nodes = outcome
+        .map_err(|error| discarded(format!("{error:?}")))?
+        .nodes;
+
+    let mut ran = Vec::new();
+    let mut left = Vec::new();
+    let mut stale = Vec::new();
+    let mut replaced = Vec::new();
+    for mut frame in run.done.drain(..).chain([main]) {
+        let view = frame.view;
+        // Application code may have closed it while the view ran.
+        if !engine.has_owner(view) {
+            continue;
+        }
+        if let Some(root) = frame.root {
+            frame.next.node = nodes.get(&root).copied();
+        }
+        let mut core = engine.core.borrow_mut();
+        let core = &mut *core;
+        let old = core.views.remove(&view);
+        if let Some(old) = &old {
+            for &read in &old.reads {
+                if let Some(slot) = core.slots.get_mut(read) {
+                    slot.readers.remove(&view);
+                }
+            }
+            let kept: HashSet<_> = frame.next.places.values().collect();
+            let gone = old.places.values().filter(|&other| !kept.contains(other));
+            left.extend(gone.copied());
+        }
+        for &read in &frame.next.reads {
+            match core.slots.get_mut(read) {
+                Some(slot) => {
+                    slot.readers.insert(view);
+                }
+                None => stale.push(view),
+            }
+        }
+        core.views.insert(view, frame.next);
+        replaced.extend([old, frame.old]);
+        ran.push(view);
+    }
+    // Components that were made and then dropped again, after a panic.
+    let unused = run.made_views.iter().filter(|view| !ran.contains(view));
+    left.extend(unused.copied());
+    for view in left {
+        engine.close_owner(view);
+    }
+    for view in stale {
+        engine.request(view);
+    }
+    discard(replaced);
+    Ok(ran)
+}
+
+/// The main view above `view`, and how many views are above it.
+fn main_of(engine: &Inner, view: Key) -> Option<(Key, usize)> {
+    let core = engine.core.borrow();
+    let mut at = view;
+    let mut depth = 0;
+    while let Some(parent) = core.views.get(&at)?.parent {
+        at = parent;
+        depth += 1;
+    }
+    Some((at, depth))
+}
+
+/// The nearest view from `view` up that can run by itself.
+fn runner(engine: &Inner, tree: &AppTree, mut view: Key) -> Option<Key> {
+    let core = engine.core.borrow();
+    loop {
+        let data = core.views.get(&view)?;
+        let Some(parent) = data.parent else {
+            return Some(view);
+        };
+        if data.alone && data.node.is_some_and(|node| tree.get(node).is_some()) {
+            return Some(view);
+        }
+        view = parent;
+    }
+}
+
+/// Run the views that are due, parents before children, each at most once.
+pub(crate) fn run_due(engine: &Inner, registry: &LoweringRegistry, windows: &mut [RunningWindow]) {
+    let mut runners = BTreeSet::new();
+    for view in engine.take_due() {
+        let Some((main, _)) = main_of(engine, view) else {
+            continue;
+        };
+        let window = windows.iter().position(|window| window.view == Some(main));
+        let Some(index) = window else {
+            continue;
+        };
+        if let Some(view) = runner(engine, &windows[index].tree, view) {
+            if let Some((_, depth)) = main_of(engine, view) {
+                runners.insert((depth, view, index));
+            }
+        }
+    }
+    let mut ran = HashSet::new();
+    for (_, view, index) in runners {
+        if ran.contains(&view) {
+            continue;
+        }
+        let window = &mut windows[index];
+        match run_view(engine, registry, &mut window.tree, view, &mut window.errors) {
+            Ok(views) => ran.extend(views),
+            Err(error) => report(&mut window.errors, error),
+        }
+        window.interaction.prune(&window.tree);
+    }
+}
+
+/// A handler of `node` panicked: the innermost component that holds the node
+/// ends.
+pub(crate) fn end_at(engine: &Inner, window: &mut RunningWindow, node: NodeId, message: String) {
+    let Some(main) = window.view else {
+        return;
+    };
+    let places: HashMap<NodeId, (usize, Key)> = {
+        let views: Vec<_> = engine
+            .core
+            .borrow()
+            .views
+            .iter()
+            .filter_map(|(&view, data)| Some((view, data.node?)))
+            .collect();
+        let mut places = HashMap::new();
+        for (view, node) in views {
+            if let Some((_, depth)) = main_of(engine, view).filter(|&(of, _)| of == main) {
+                let deepest = places.entry(node).or_insert((depth, view));
+                *deepest = (*deepest).max((depth, view));
+            }
+        }
+        places
+    };
+    let mut at = window.tree.get(node);
+    let view = loop {
+        let Some(node) = at else { break main };
+        if let Some(&(_, view)) = places.get(&node.id) {
+            break view;
+        }
+        at = node.parent.and_then(|parent| window.tree.get(parent));
+    };
+    let Some(label) = (engine.core.borrow().views.get(&view)).map(|data| data.label.to_string())
+    else {
+        return;
+    };
+    report(
+        &mut window.errors,
+        ViewError::Panicked {
+            component: label,
+            message,
+        },
+    );
+    let mut retired = Retired::default();
+    end(engine, &mut window.tree, view, &mut retired);
+    window.interaction.prune(&window.tree);
+    discard(retired);
+}
+
+#[cfg(test)]
+mod tests;

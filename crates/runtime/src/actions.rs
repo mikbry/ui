@@ -96,6 +96,7 @@ pub struct ActionRegistry {
     /// Optional hook [`fire`](Self::fire) calls for a live *remote* slot
     /// (#562) — see [`set_remote_hook`](Self::set_remote_hook).
     remote_hook: RefCell<Option<RemoteHook>>,
+    born: u64,
 }
 
 #[derive(Clone)]
@@ -107,6 +108,8 @@ struct Slot {
     owner: Option<NodeId>,
     /// What the action is for, where no property name says it.
     purpose: Option<&'static str>,
+    /// Counts registrations, so that the later ones can be found.
+    born: u64,
 }
 
 impl ActionRegistry {
@@ -117,6 +120,7 @@ impl ActionRegistry {
             allocation_owner: self.allocation_owner,
             node_actions: self.node_actions.clone(),
             retired: Some(Default::default()),
+            born: self.born,
             // Dispatch hooks belong to the live owner, never the draft.
             remote_hook: RefCell::new(None),
         }
@@ -127,6 +131,7 @@ impl ActionRegistry {
         std::mem::swap(&mut self.free, &mut other.free);
         std::mem::swap(&mut self.allocation_owner, &mut other.allocation_owner);
         std::mem::swap(&mut self.node_actions, &mut other.node_actions);
+        std::mem::swap(&mut self.born, &mut other.born);
     }
 
     pub fn new() -> Self {
@@ -198,11 +203,14 @@ impl ActionRegistry {
     /// [`ActionRegistry::remove`]) if one is available, otherwise append a
     /// fresh slot at `generation == 0`.
     fn alloc_slot(&mut self, action: Option<LocalAction>) -> ActionId {
+        self.born += 1;
+        let born = self.born;
         let id = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
             slot.action = action;
             slot.owner = self.allocation_owner;
             slot.purpose = None;
+            slot.born = born;
             ActionId {
                 index,
                 generation: slot.generation,
@@ -214,6 +222,7 @@ impl ActionRegistry {
                 action,
                 owner: self.allocation_owner,
                 purpose: None,
+                born,
             });
             ActionId {
                 index,
@@ -269,6 +278,22 @@ impl ActionRegistry {
     pub(crate) fn set_purpose(&mut self, id: ActionId, purpose: &'static str) {
         if self.contains(id) {
             self.slots[id.index as usize].purpose = Some(purpose);
+        }
+    }
+
+    /// How many registrations there have been.
+    pub(crate) fn born(&self) -> u64 {
+        self.born
+    }
+
+    /// Remove what was registered after `mark`.
+    pub(crate) fn remove_born_after(&mut self, mark: u64) {
+        let later: Vec<_> = self
+            .live_ids()
+            .filter(|id| self.slots[id.index as usize].born > mark)
+            .collect();
+        for id in later {
+            self.remove(id);
         }
     }
 

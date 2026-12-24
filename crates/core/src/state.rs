@@ -33,6 +33,7 @@
 mod blocking;
 pub(crate) mod engine;
 mod handle;
+pub(crate) use handle::expect;
 mod remote;
 mod task;
 

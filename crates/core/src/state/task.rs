@@ -1,7 +1,7 @@
 //! Tasks: futures that the engine polls on the interface thread.
 
 use std::cell::OnceCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -37,6 +37,9 @@ pub enum TaskError {
     /// `wasm32-unknown-unknown`, a panic ends the whole program instead.
     #[error("the task panicked: {0}")]
     Panicked(String),
+    /// It was spawned while a view was running.
+    #[error("a view is running, so spawn in a handler or a task")]
+    ViewRun,
 }
 
 pub(super) type BoxFuture = Pin<Box<dyn Future<Output = ()>>>;
@@ -56,6 +59,8 @@ pub(super) struct Ready {
     pub(super) changes: Changes,
     pub(super) wake: Option<WakeHandle>,
     pub(super) closed: bool,
+    /// The views that are asked to run again.
+    pub(super) due: BTreeSet<Key>,
 }
 
 impl Ready {
@@ -72,7 +77,11 @@ impl Ready {
             return None;
         }
         self.wake = Some(wake);
-        self.waiting()
+        if self.due.is_empty() {
+            self.waiting()
+        } else {
+            self.wake.clone()
+        }
     }
 
     fn waiting(&self) -> Option<WakeHandle> {
@@ -84,6 +93,7 @@ impl Ready {
     pub(super) fn close(&mut self) -> Vec<Change> {
         self.closed = true;
         self.queue.clear();
+        self.due.clear();
         self.wake = None;
         self.changes.drain()
     }
@@ -148,6 +158,14 @@ impl TaskEntry {
 pub(super) fn spawn(application: u64, owner: Key, name: Option<String>, future: BoxFuture) -> Task {
     let outcome = Outcome::default();
     let refused = match access(application) {
+        Ok(engine) if engine.is_running() => {
+            // Nothing is dropped while the view runs.
+            if let Some(run) = engine.run.borrow_mut().as_mut() {
+                run.refuse(Some(future));
+            }
+            let _ = outcome.set(Err(TaskError::ViewRun));
+            return Task::new(application, Key::NONE, outcome);
+        }
         Ok(engine) => match engine.spawn(owner, name, future, &outcome) {
             Ok(key) => return Task::new(application, key, outcome),
             Err(future) => (TaskError::Closed, future),
@@ -321,6 +339,10 @@ impl Task {
     /// until it yields. It may be called from anywhere on the interface thread.
     pub fn cancel(&self) {
         if let Some(engine) = find(self.application) {
+            if let Some(run) = engine.run.borrow_mut().as_mut() {
+                run.refuse(None);
+                return;
+            }
             engine.cancel(self.key);
         }
     }

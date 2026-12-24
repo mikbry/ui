@@ -6,7 +6,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use super::engine::{access, contain, enter, find, Key};
+use super::engine::{access, contain, enter, find, Inner, Key};
 use super::task::{self, Task};
 
 /// Why a state or an owner cannot be used.
@@ -25,6 +25,14 @@ pub enum StateError {
     /// The state is in use by an enclosing `read` or `update`.
     #[error("the state is already borrowed, so change it after that read or update returns")]
     AlreadyBorrowed,
+    /// A view changes a state, or starts or cancels work, while it runs.
+    #[error("a view is running, so change states and start or cancel work in a handler or a task")]
+    ViewRun,
+    /// A call that belongs to a view's run is made outside of it.
+    #[error(
+        "no run of this `Cx` is going on, so use it only in the view function it was given to"
+    )]
+    OutsideViewRun,
 }
 
 /// Code run with [`Scope::run`] panicked, and its owner is closed.
@@ -122,7 +130,7 @@ impl<T> std::fmt::Debug for State<T> {
 }
 
 #[track_caller]
-pub(super) fn expect<R>(result: Result<R, StateError>) -> R {
+pub(crate) fn expect<R>(result: Result<R, StateError>) -> R {
     match result {
         Ok(value) => value,
         Err(error) => panic!("{error}"),
@@ -133,19 +141,33 @@ impl<T> State<T> {
     pub(super) fn id(&self) -> StateId {
         self.id
     }
+
+    /// The handle of a state that is known to hold a `T`.
+    pub(crate) fn from_parts(application: u64, key: Key) -> Self {
+        Self {
+            id: StateId::from_key(application, key),
+            value: PhantomData,
+        }
+    }
+
+    pub(crate) fn key(&self) -> Key {
+        self.id.key
+    }
 }
 
 impl<T: 'static> State<T> {
     // The engine is released before the value is borrowed.
-    fn cell(&self) -> Result<Rc<RefCell<T>>, StateError> {
-        let value = access(self.id.application)?.value(self.id.key)?;
+    fn cell(&self, engine: &Inner) -> Result<Rc<RefCell<T>>, StateError> {
+        let value = engine.value(self.id.key)?;
         value.downcast().map_err(|_| StateError::Closed)
     }
 
     /// Call `read` with the value.
     pub fn try_read<R>(&self, read: impl FnOnce(&T) -> R) -> Result<R, StateError> {
-        let cell = self.cell()?;
+        let engine = access(self.id.application)?;
+        let cell = self.cell(&engine)?;
         let value = cell.try_borrow().map_err(|_| StateError::AlreadyBorrowed)?;
+        engine.record_read(self.id.key);
         let result = read(&value);
         drop(value);
         Ok(result)
@@ -176,10 +198,14 @@ impl<T: 'static> State<T> {
 
     /// Call `update` with the value, to change it.
     pub fn try_update<R>(&self, update: impl FnOnce(&mut T) -> R) -> Result<R, StateError> {
-        let cell = self.cell()?;
+        let engine = access(self.id.application)?;
+        engine.check_no_run()?;
+        let cell = self.cell(&engine)?;
         let mut value = cell
             .try_borrow_mut()
             .map_err(|_| StateError::AlreadyBorrowed)?;
+        // Before `update`, which may panic after it has changed something.
+        engine.changed(self.id.key);
         let result = update(&mut value);
         drop(value);
         Ok(result)
@@ -215,7 +241,7 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub(super) fn new(application: u64, owner: Key) -> Self {
+    pub(crate) fn new(application: u64, owner: Key) -> Self {
         Self {
             application,
             owner,
@@ -223,11 +249,11 @@ impl Scope {
         }
     }
 
-    pub(super) fn application(self) -> u64 {
+    pub(crate) fn application(self) -> u64 {
         self.application
     }
 
-    pub(super) fn key(self) -> Key {
+    pub(crate) fn key(self) -> Key {
         self.owner
     }
 

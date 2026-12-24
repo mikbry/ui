@@ -283,6 +283,7 @@ impl Inner {
             };
             match self.value(slot) {
                 Ok(value) => {
+                    self.changed(slot);
                     // A panic ends this change only.
                     let _ = contain(|| change(value.as_ref()));
                     // The owner may have closed: then this drops the value.

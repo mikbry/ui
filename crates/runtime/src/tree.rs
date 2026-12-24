@@ -1235,6 +1235,25 @@ impl AppTree {
         }
     }
 
+    /// Where building under `parent` stands, for
+    /// [`discard_built`](Self::discard_built).
+    #[doc(hidden)]
+    pub fn built_mark(&self, parent: NodeId) -> (usize, u64) {
+        let children = self.get(parent).map_or(0, |node| node.children.len());
+        (children, self.actions.born())
+    }
+
+    /// Remove the children `parent` got after `mark`, and the actions
+    /// registered since then, also those no node owns yet.
+    #[doc(hidden)]
+    pub fn discard_built(&mut self, parent: NodeId, mark: (usize, u64)) {
+        let later = self.get(parent).map(|node| node.children.clone());
+        for child in later.into_iter().flatten().skip(mark.0) {
+            self.remove_node(child);
+        }
+        self.actions.remove_born_after(mark.1);
+    }
+
     /// Declare which parts of a node are its own state and which hold ids.
     #[doc(hidden)]
     pub fn set_facts(&mut self, id: NodeId, facts: &'static crate::reconcile::Facts) {

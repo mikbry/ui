@@ -32,6 +32,7 @@ use crate::tree::{AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind, Reti
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum NodeKey {
     Number(u64),
+    Negative(i64),
     Text(String),
 }
 
@@ -40,6 +41,108 @@ impl From<u64> for NodeKey {
         Self::Number(value)
     }
 }
+
+impl From<u32> for NodeKey {
+    fn from(value: u32) -> Self {
+        Self::Number(value.into())
+    }
+}
+
+impl From<usize> for NodeKey {
+    fn from(value: usize) -> Self {
+        Self::Number(value as u64)
+    }
+}
+
+impl From<i64> for NodeKey {
+    fn from(value: i64) -> Self {
+        u64::try_from(value).map_or(Self::Negative(value), Self::Number)
+    }
+}
+
+/// The type an integer literal gets.
+impl From<i32> for NodeKey {
+    fn from(value: i32) -> Self {
+        i64::from(value).into()
+    }
+}
+
+impl From<String> for NodeKey {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
+impl std::fmt::Display for NodeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Number(number) => write!(f, "{number}"),
+            Self::Negative(number) => write!(f, "{number}"),
+            Self::Text(text) => write!(f, "{text:?}"),
+        }
+    }
+}
+
+/// One step from a node of a view's output to a node below it, by the rule
+/// that matches children: the key, or the position among those without a key.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Step {
+    key: Option<NodeKey>,
+    at: usize,
+    kind: (Discriminant<NodeKind>, Option<String>),
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.key {
+            Some(key) => write!(f, "{key}"),
+            None => write!(f, "{}", self.at),
+        }
+    }
+}
+
+/// The steps from the output under `base` down to `id`, empty when `id` is
+/// `base`. The node directly under `base` counts by its kind alone: its
+/// position and key are those of where the output is put.
+pub fn path_below(tree: &AppTree, mut id: NodeId, base: NodeId) -> Vec<Step> {
+    let mut path = Vec::new();
+    while let Some(found) = tree.get(id).filter(|_| id != base) {
+        let Some(parent) = found.parent else { break };
+        let key_of = |id: NodeId| tree.nodes[id.index() as usize].key.as_ref();
+        let kind = kind_of(found);
+        let (key, at) = if parent == base {
+            (None, 0)
+        } else if let Some(key) = key_of(id) {
+            (Some(key.clone()), 0)
+        } else {
+            let earlier = node(tree, parent).children.iter();
+            let at = earlier
+                .take_while(|&&other| other != id)
+                .filter(|&&other| key_of(other).is_none() && kind_of(node(tree, other)) == kind)
+                .count();
+            (None, at)
+        };
+        path.push(Step {
+            key,
+            at,
+            kind: (kind.0, kind.1.map(str::to_owned)),
+        });
+        id = parent;
+    }
+    path.reverse();
+    path
+}
+
+/// Whether a comparison could match these two nodes by their kinds.
+pub fn same_kind(a: &Node, b: &Node) -> bool {
+    kind_of(a) == kind_of(b)
+}
+
+/// The live node each spare node would be written to; `None` for a new one.
+pub type Matches = HashMap<NodeId, Option<NodeId>>;
+
+/// Refuses a comparison before anything is written.
+pub type Check<'a> = &'a dyn Fn(&AppTree, &AppTree, &Matches) -> bool;
 
 impl From<&str> for NodeKey {
     fn from(value: &str) -> Self {
@@ -194,7 +297,19 @@ pub fn reconcile(
     spare_root: NodeId,
     retired: &mut Retired,
 ) -> Result<Outcome, ReconcileError> {
-    run(&mut retired.scope(live), spare, |live, spare| {
+    reconcile_checked(live, parent, spare, spare_root, retired, &|_, _, _| true)
+}
+
+/// [`reconcile`], unless `check` refuses the matching.
+pub fn reconcile_checked(
+    live: &mut AppTree,
+    parent: NodeId,
+    spare: AppTree,
+    spare_root: NodeId,
+    retired: &mut Retired,
+    check: Check<'_>,
+) -> Result<Outcome, ReconcileError> {
+    run(&mut retired.scope(live), spare, check, |live, spare| {
         plan_children(live, parent, spare, spare_root)
     })
 }
@@ -215,7 +330,19 @@ pub fn reconcile_node(
     spare_node: NodeId,
     retired: &mut Retired,
 ) -> Result<Outcome, ReconcileError> {
-    run(&mut retired.scope(live), spare, |live, spare| {
+    reconcile_node_checked(live, id, spare, spare_node, retired, &|_, _, _| true)
+}
+
+/// [`reconcile_node`], unless `check` refuses the matching.
+pub fn reconcile_node_checked(
+    live: &mut AppTree,
+    id: NodeId,
+    spare: AppTree,
+    spare_node: NodeId,
+    retired: &mut Retired,
+    check: Check<'_>,
+) -> Result<Outcome, ReconcileError> {
+    run(&mut retired.scope(live), spare, check, |live, spare| {
         plan_node(live, id, spare, spare_node)
     })
 }
@@ -246,12 +373,19 @@ struct Plan {
 fn run(
     live: &mut AppTree,
     spare: AppTree,
+    check: Check<'_>,
     plan: impl FnOnce(&AppTree, &AppTree) -> Result<Plan, ReconcileError>,
 ) -> Result<Outcome, ReconcileError> {
     let mark = |live: &AppTree| (live.subtree_revision(live.root()), live.epoch());
     let before = mark(live);
     let result = plan(live, &spare).and_then(|plan| {
         validate(live, &spare, &plan)?;
+        let matches = plan.pairs.iter().map(|pair| (pair.spare, pair.live));
+        if !check(live, &spare, &matches.collect()) {
+            return Err(ReconcileError::Unsupported(
+                "a component was matched to a node that is not its own",
+            ));
+        }
         Ok(apply(live, &spare, plan))
     });
     live.retire(spare);

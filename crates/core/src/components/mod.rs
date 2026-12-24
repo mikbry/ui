@@ -300,6 +300,7 @@ impl LoweringRegistry {
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
         reg.register::<View>();
+        reg.register::<crate::views::Placed>();
         reg.register::<Attachment>();
         reg.register::<AttachmentGroup>();
         reg.register::<Bubble>();
@@ -479,6 +480,7 @@ impl LoweringRegistry {
     ) -> Result<NodeId, ClassParseError> {
         let any_ref: &dyn Any = component;
         let type_id = any_ref.type_id();
+        let _lowering = crate::views::lowering(type_id);
         if let Some(handler) = self.handlers.get(&type_id) {
             handler(component, tree, parent, self)
         } else {

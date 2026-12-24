@@ -109,6 +109,10 @@ impl LowerToTree for Carousel {
         let count = self.slides.len();
         for (index, child) in self.slides.iter_mut().enumerate() {
             let item = tree.push_view(track, self.recipe.slide)?;
+            // Before the child, whose states are found by the path to it.
+            if let Some(key) = crate::views::place_key(child.as_ref()) {
+                tree.set_key(item, key);
+            }
             registry.lower(child.as_mut(), tree, item)?;
             if vertical {
                 tree.set_presentation(

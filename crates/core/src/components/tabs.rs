@@ -171,6 +171,10 @@ impl LowerToTree for Tabs {
             // lower *and* every later `select`/`select_next` write-back.
             let panel_class = if index == selected { "" } else { "hidden" };
             let panel = tree.push_view(wrapper, panel_class)?;
+            // Before the content, whose states are found by the path to it.
+            if let Some(key) = crate::views::place_key(content.as_ref()) {
+                tree.set_key(panel, key);
+            }
             registry.lower(content.as_mut(), tree, panel)?;
         }
         tree.retire(std::mem::take(tabs));
