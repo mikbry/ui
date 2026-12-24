@@ -106,6 +106,15 @@ function runProblems(lock, run) {
   return problems;
 }
 
+/** Why a pane of the key, on either side, gave no reliable image although it was measured. */
+function incomplete(run, key) {
+  const { renderer, component, theme } = parts(key);
+  const sides = [PANE_NAMES.reference, PANE_NAMES[renderer]];
+  if (sides.some(side => run.unstable.includes(`${component} ${theme} ${side}`))) return 'the pane never held still';
+  if (sides.some(side => run.brokenImages.some(text => text.startsWith(`${component} ${side}: `)))) return 'images in the pane did not load';
+  return null;
+}
+
 /**
  * Judges what the list protects of `renderers`. `registered` is what the viewer
  * has now, `{ component: [example] }`; `run` is null when nothing could be run.
@@ -120,7 +129,8 @@ export function judge(lock, run, { registered, renderers = RENDERERS }) {
     const { component, example } = parts(key);
     if (!registered[component]?.includes(example)) { failures.push({ key, reason: 'the example is no longer registered' }); continue; }
     const found = results ? results(key) : [];
-    const reason = verdictOf(found);
+    let reason = verdictOf(found);
+    if (reason === 'matches') reason = incomplete(run, key) ?? reason;
     if (reason !== 'matches') failures.push({ key, reason, result: found[0]?.result });
   }
   return { ok: !problems.length && !failures.length, renderers, protectedKeys, problems, failures };
@@ -133,10 +143,7 @@ const unsteady = (run, key) => {
   // One late read in a pane: its other entries are the next to miss.
   if ([...run.rows, ...run.states].some(item => item.renderer === renderer && item.component === component && item.theme === theme
     && item.result.reason === UNREAD)) return 'the canvas of this pane was not read in time in a run';
-  const sides = [PANE_NAMES.reference, PANE_NAMES[renderer]];
-  if (sides.some(side => run.unstable.includes(`${component} ${theme} ${side}`))) return 'the pane never held still';
-  if (sides.some(side => run.brokenImages.some(text => text.startsWith(`${component} ${side}: `)))) return 'images in the pane did not load';
-  return null;
+  return incomplete(run, key);
 };
 
 function refuseRuns(lock, runs) {

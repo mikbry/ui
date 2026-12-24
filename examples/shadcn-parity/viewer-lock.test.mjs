@@ -65,6 +65,21 @@ test('only one measured result that does not differ passes', () => {
   assert.equal(verdict([hover], run([item(hover), { ...whole, examples: ['rtl'] }, { ...whole, state: 'open' }, { ...whole, theme: 'dark' }])).ok, true);
 });
 
+test('a match from a pane that never held still or had broken images fails, on either side', () => {
+  const key = 'webgpu/alert/demo/light/rest';
+  const of = extra => reasons(verdict([key], run([item(key)], extra), { renderers: ['webgpu'] }));
+  for (const side of ['WebGPU', 'reference']) {
+    assert.deepEqual(of({ unstable: [`alert light ${side}`] }), ['the pane never held still']);
+    assert.deepEqual(of({ brokenImages: [`alert ${side}: 1`] }), ['images in the pane did not load']);
+  }
+  // Another theme, renderer or component says nothing about it, nor does a late read of another entry.
+  assert.deepEqual(of({
+    unstable: ['alert dark WebGPU', 'alert light DOM', 'alert-dialog light WebGPU'], brokenImages: ['alert DOM: 1', 'alert-dialog WebGPU: 1'],
+  }), []);
+  const late = item('webgpu/alert/rtl/light/hover-1', { status: 'not-measured', reason: UNREAD });
+  assert.equal(verdict([key], run([item(key), late]), { renderers: ['webgpu'] }).ok, true);
+});
+
 test('an example no longer registered fails, also when the run has a result for it', () => {
   const gone = 'dom/alert/gone/light/rest';
   assert.deepEqual(reasons(verdict([gone], run([item(gone)]))), ['the example is no longer registered']);

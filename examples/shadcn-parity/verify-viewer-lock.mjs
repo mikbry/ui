@@ -69,6 +69,20 @@ try {
     script: `new MutationObserver(() => document.querySelector('[data-example="demo"]')?.remove()).observe(document, { childList: true, subtree: true });`,
   });
   await fails('a pane that does not load', 'not measured: pane did not load in time', { url: () => './no-such-pane.html' }, { loadTimeout: 8000 });
+  // The compared pixels stay within the limit in these two: it is the capture that cannot be relied on.
+  await fails('an image that does not load', 'images in the pane did not load', {
+    script: `addEventListener('DOMContentLoaded', () => document.body.append(Object.assign(new Image(), { style: 'display:none!important', src: 'data:image/png;base64,AA' })));`,
+  });
+  await fails('a pane that never holds still', 'the pane never held still', {
+    script: `addEventListener('DOMContentLoaded', () => {
+      const dot = document.createElement('i');
+      dot.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px';
+      document.body.append(dot);
+      let n = 0;
+      const step = () => { dot.style.background = 'rgb(' + (n++ % 251) + ' 0 0)'; requestAnimationFrame(step); };
+      step();
+    });`,
+  });
 
   await check('a run of selected keys gives the verdicts of a full run', async () => {
     const full = resultsOf(await run({ components: ['accordion'] }));

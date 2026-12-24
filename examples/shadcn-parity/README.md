@@ -222,9 +222,11 @@ it after 200 ms and a click toggles it, so a slow click closes it).
 `viewer-lock-<renderer>` artifact with `images/`) names each failing entry and
 why: `differs` with the share of wrong pixels or the findings, or why there is
 no answer. A missing, unloadable or unmeasured example fails; it never counts as
-matching. A run on another kind of adapter than the list's (`linux-software`),
-at another width or with other thresholds fails as a whole, so on a desktop with
-a graphics card `check` reports the differences but cannot pass.
+matching. Neither does a match in a pane that never held still or whose images
+did not load, on the renderer's side or the reference's. A run on another kind of
+adapter than the list's (`linux-software`), at another width or with other
+thresholds fails as a whole, so on a desktop with a graphics card `check` reports
+the differences but cannot pass.
 
 **Adding after a fix.** Run the `parity-lock-measure` workflow on the branch
 (mode `compare`), download the `viewer-comparison-<n>` artifacts into separate
