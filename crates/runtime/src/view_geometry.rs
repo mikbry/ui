@@ -150,3 +150,48 @@ pub struct CornerAdornment(pub u32);
 /// Exact side length for a square cell in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Square(pub u32);
+
+/// Space a View takes on one side of a viewport width, on top of its class.
+/// `gap`, `height` and `ratio` replace what the class would give.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpacingAt {
+    pub inline: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub gap: f32,
+    pub height: Option<f32>,
+    /// Width over height.
+    pub ratio: Option<f32>,
+    /// Center the View's own text lines.
+    pub center_text: bool,
+}
+
+/// A View's [`SpacingAt`] below and from the viewport width `from`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spacing {
+    pub from: f32,
+    pub narrow: SpacingAt,
+    pub wide: SpacingAt,
+}
+
+impl Spacing {
+    pub fn at(&self, viewport_width: f32) -> &SpacingAt {
+        if viewport_width >= self.from {
+            &self.wide
+        } else {
+            &self.narrow
+        }
+    }
+}
+
+/// A child taken out of its parent's column and placed against the top and
+/// inline end of the parent's content box.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CornerPinned {
+    pub end: f32,
+    pub top: f32,
+}
+
+/// Grow to fill the column from this viewport width up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillFrom(pub f32);

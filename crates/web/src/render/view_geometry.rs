@@ -352,6 +352,9 @@ pub(super) fn project(tree: &AppTree, id: NodeId, element: &Element) -> Result<(
 }
 
 fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), JsValue> {
+    if let Some(spacing) = tree.presentation::<mikui_runtime::view_geometry::Spacing>(id) {
+        project_spacing(spacing, element)?;
+    }
     let Some(geometry) = tree.presentation::<ViewGeometry>(id) else {
         return Ok(());
     };
@@ -417,6 +420,29 @@ fn apply_geometry(tree: &AppTree, id: NodeId, element: &Element) -> Result<(), J
     }
     if geometry.clip {
         style.set_property("overflow", "hidden")?;
+    }
+    Ok(())
+}
+
+/// A stylesheet lays a spaced View out, and reads its values from variables.
+/// Each such View sets all of them, so none is inherited from an outer one.
+fn project_spacing(
+    spacing: &mikui_runtime::view_geometry::Spacing,
+    element: &Element,
+) -> Result<(), JsValue> {
+    let style = super::table_element_style(element)?;
+    for (prefix, at) in [("narrow", spacing.narrow), ("wide", spacing.wide)] {
+        for (name, px) in [
+            ("inline", at.inline),
+            ("top", at.top),
+            ("bottom", at.bottom),
+            ("gap", at.gap),
+        ] {
+            style.set_property(&format!("--mikui-{prefix}-{name}"), &format!("{px}px"))?;
+        }
+    }
+    if let Some(ratio) = spacing.narrow.ratio {
+        style.set_property("--mikui-shape", &ratio.to_string())?;
     }
     Ok(())
 }

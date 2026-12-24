@@ -2,7 +2,7 @@
 use super::{overlay, Button, Component, LowerToTree, LoweringRegistry, ScrollArea, View};
 pub use crate::headless::surface::{Edge, SnapPoint};
 use mikui_runtime::{
-    view_geometry::{ElementAttributes, Frameless, ViewGeometry},
+    view_geometry::{CornerPinned, ElementAttributes, Frameless, Spacing, SpacingAt, ViewGeometry},
     AppTree, ClassParseError, NodeId, TextVariant,
 };
 use mikui_style::drawer::{drawer, DrawerRecipe};
@@ -22,6 +22,9 @@ pub struct Drawer {
     children: Vec<Box<dyn Component>>,
     footer: Vec<(Box<dyn Component>, bool)>,
     placeholder: bool,
+    ratio: Option<f32>,
+    /// In another drawer's footer, where its trigger takes the width.
+    in_footer: bool,
 }
 
 fn actionable(button: Button) -> Button {
@@ -49,6 +52,8 @@ impl Drawer {
             children: vec![],
             footer: vec![],
             placeholder: false,
+            ratio: None,
+            in_footer: false,
         }
     }
     pub fn recipe(mut self, recipe: DrawerRecipe) -> Self {
@@ -106,6 +111,13 @@ impl Drawer {
         self.placeholder = true;
         self
     }
+    /// The placeholder, on the top or bottom edge, in this shape rather than
+    /// at the recipe's height.
+    pub fn placeholder_ratio(mut self, width: u16, height: u16) -> Self {
+        self.placeholder = true;
+        self.ratio = Some(f32::from(width) / f32::from(height.max(1)));
+        self
+    }
 }
 impl Component for Drawer {}
 impl LowerToTree for Drawer {
@@ -116,7 +128,14 @@ impl LowerToTree for Drawer {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let style = self.recipe;
-        let root = tree.push_view(parent, style.root)?;
+        let root = tree.push_view(
+            parent,
+            if self.in_footer {
+                "flex flex-col"
+            } else {
+                style.root
+            },
+        )?;
         tree.set_presentation(
             root,
             ElementAttributes(vec![("data-slot", "drawer".into())]),
@@ -138,6 +157,15 @@ impl Drawer {
         let style = self.recipe;
         self.trigger.set_rounded(style.round_controls);
         let trigger = self.trigger.lower_to_tree(tree, root, registry)?;
+        if self.in_footer {
+            tree.set_presentation(
+                trigger,
+                ViewGeometry {
+                    full_width: true,
+                    ..Default::default()
+                },
+            );
+        }
         tree.set_presentation(
             trigger,
             ElementAttributes(vec![
@@ -146,9 +174,63 @@ impl Drawer {
             ]),
         );
         let panel = tree.push_view(root, format!("hidden {}", style.panel))?;
+        let space = style.spacing;
+        // The breakpoint from which `wide` takes over.
+        let from = style.geometry.breakpoint;
+        let wide = self.wide.unwrap_or(self.edge);
+        let side = |edge| matches!(edge, Edge::Left | Edge::Right);
+        let center = wide == Edge::Center;
+        // Spacing on an edge below the breakpoint and from it, or of a centered
+        // panel from it.
+        let spacing = |narrow: SpacingAt, edge: SpacingAt, centered: SpacingAt| Spacing {
+            from,
+            narrow,
+            wide: if center { centered } else { edge },
+        };
+        let at = |inline, top, bottom, gap| SpacingAt {
+            inline,
+            top,
+            bottom,
+            gap,
+            ..Default::default()
+        };
+        let (pad, frame) = (space.padding, style.frame.border);
+        let border = at(frame, frame, frame, 0.);
+        tree.set_presentation(
+            panel,
+            spacing(
+                border,
+                border,
+                at(
+                    space.center_padding,
+                    space.center_padding,
+                    space.center_padding,
+                    space.center_gap,
+                ),
+            ),
+        );
+        tree.set_presentation(panel, style.frame);
+        let edge_name = |edge| match edge {
+            Edge::Top => "top",
+            Edge::Right => "right",
+            Edge::Bottom => "bottom",
+            Edge::Left => "left",
+            Edge::Center => "center",
+        };
         tree.set_presentation(
             panel,
             ElementAttributes(vec![
+                ("data-edge", edge_name(self.edge).into()),
+                ("data-wide-edge", edge_name(wide).into()),
+                (
+                    "data-snaps",
+                    if self.stops.is_empty() {
+                        "false"
+                    } else {
+                        "true"
+                    }
+                    .into(),
+                ),
                 ("data-slot", "drawer-content".into()),
                 ("role", "dialog".into()),
                 ("aria-label", self.title.clone()),
@@ -177,9 +259,14 @@ impl Drawer {
                 row,
                 ViewGeometry {
                     full_width: true,
+                    height: Some(space.handle_row),
                     ..Default::default()
                 },
             );
+            // The bar lies at the row's far end.
+            let above = space.handle_row.saturating_sub(style.handle_size.1) as f32;
+            let row_space = at(0., above, 0., 0.);
+            tree.set_presentation(row, spacing(row_space, row_space, row_space));
             let handle = tree.push_view(row, style.handle)?;
             tree.set_presentation(
                 handle,
@@ -196,6 +283,24 @@ impl Drawer {
         tree.set_presentation(
             header,
             ElementAttributes(vec![("data-slot", "drawer-header".into())]),
+        );
+        let narrow_header = SpacingAt {
+            center_text: !side(self.edge),
+            ..at(pad, pad, 0., space.title_gap)
+        };
+        // Center the title's taller box on the centered panel's line.
+        let lift = (space.title_line - space.center_title_line) / 2.;
+        // A header on the top or bottom edge is centered at any width.
+        tree.set_presentation(
+            header,
+            spacing(
+                narrow_header,
+                SpacingAt {
+                    center_text: !side(wide),
+                    ..at(pad, pad, 0., space.wide_title_gap)
+                },
+                at(0., -lift, 0., space.wide_title_gap - lift),
+            ),
         );
         let title = tree.push_text(header, &self.title, TextVariant::Body, style.title)?;
         tree.set_presentation(
@@ -217,21 +322,82 @@ impl Drawer {
                 description,
                 ElementAttributes(vec![("data-slot", "drawer-description".into())]),
             );
-            tree.set_presentation(description, mikui_style::element::BalancedText::ALWAYS);
+            // A centered panel sets it as a dialog does, without balancing.
+            let balance = if center {
+                mikui_style::element::BalancedText::BELOW_MD
+            } else {
+                mikui_style::element::BalancedText::ALWAYS
+            };
+            tree.set_presentation(description, balance);
         }
+        let body_space = at(pad, pad, pad, pad);
+        let body_spacing = spacing(body_space, body_space, at(0., 0., 0., pad));
         if self.children.is_empty() {
             let body = tree.push_view(panel, style.body)?;
+            tree.set_presentation(body, body_spacing);
+            tree.set_presentation(
+                body,
+                ElementAttributes(vec![("data-slot", "drawer-body".into())]),
+            );
             if self.placeholder {
+                // A side panel's placeholder fills it, as one with snap points
+                // fills what its stop leaves.
+                let fixed = !side(self.edge) && self.stops.is_empty();
                 let placeholder = View::new()
-                    .class(style.placeholder)
+                    .class(if fixed { "" } else { style.placeholder })
                     .lower_to_tree(tree, body, registry)?;
-                tree.set_presentation(placeholder, style.placeholder_surface);
+                let mut surface = style.placeholder_surface;
+                if self.ratio.is_some() {
+                    surface.radius = 0.;
+                }
+                tree.set_presentation(placeholder, surface);
+                let shape = SpacingAt {
+                    height: (fixed && self.ratio.is_none()).then_some(space.placeholder_height),
+                    ratio: self.ratio.filter(|_| fixed),
+                    ..Default::default()
+                };
+                // From the breakpoint a panel that moves to a side fills it.
+                let fills = side(wide);
+                if fills && fixed {
+                    tree.set_presentation(
+                        placeholder,
+                        mikui_runtime::view_geometry::FillFrom(from),
+                    );
+                }
+                tree.set_presentation(
+                    placeholder,
+                    spacing(
+                        shape,
+                        if fills { SpacingAt::default() } else { shape },
+                        shape,
+                    ),
+                );
+                tree.set_presentation(
+                    placeholder,
+                    ElementAttributes(vec![
+                        ("data-slot", "drawer-placeholder".into()),
+                        (
+                            "data-shape",
+                            if self.ratio.is_some() {
+                                "ratio"
+                            } else {
+                                "block"
+                            }
+                            .into(),
+                        ),
+                    ]),
+                );
             }
         } else {
             let body = ScrollArea::new()
                 .class(style.body)
                 .lower_to_tree(tree, panel, registry)?;
             tree.set_presentation(body, Frameless);
+            tree.set_presentation(body, body_spacing);
+            tree.set_presentation(
+                body,
+                ElementAttributes(vec![("data-slot", "drawer-body".into())]),
+            );
             for item in &mut self.children {
                 registry.lower(item.as_mut(), tree, body)?;
             }
@@ -243,10 +409,17 @@ impl Drawer {
                 footer,
                 ElementAttributes(vec![("data-slot", "drawer-footer".into())]),
             );
+            let below = at(pad, 0., pad, space.footer_gap);
+            tree.set_presentation(
+                footer,
+                spacing(below, below, at(0., 0., 0., space.footer_gap)),
+            );
             for (item, dismiss) in &mut self.footer {
                 let any: &mut dyn std::any::Any = item.as_mut();
                 if let Some(button) = any.downcast_mut::<Button>() {
                     button.set_rounded(style.round_controls);
+                } else if let Some(nested) = any.downcast_mut::<Drawer>() {
+                    nested.in_footer = true;
                 }
                 let id = registry.lower(item.as_mut(), tree, footer)?;
                 if matches!(
@@ -269,6 +442,36 @@ impl Drawer {
                     close.push(id);
                 }
             }
+        }
+        // Last, so that the content keeps the initial focus.
+        if center {
+            let corner = Button::new("")
+                .accessible_name("Close")
+                .size(super::ButtonSize::IconSm)
+                .variant(mikui_runtime::ButtonVariant::Secondary)
+                .icon(
+                    super::ButtonIconPosition::Start,
+                    super::icon::glyph::cross_document(),
+                )
+                .class("hidden md:flex")
+                .on_press(|| {});
+            let mut corner = corner;
+            corner.set_rounded(style.round_controls);
+            let id = corner.lower_to_tree(tree, panel, registry)?;
+            // Against the panel's corner, not its padded content.
+            let inset = space.close_inset - space.center_padding;
+            tree.set_presentation(
+                id,
+                CornerPinned {
+                    end: inset,
+                    top: inset,
+                },
+            );
+            tree.set_presentation(
+                id,
+                ElementAttributes(vec![("data-slot", "drawer-close-button".into())]),
+            );
+            close.push(id);
         }
         overlay::bind(
             tree,
@@ -308,5 +511,65 @@ mod balance_tests {
             _ => None,
         });
         assert_eq!(balanced, Some(&mikui_style::element::BalancedText::ALWAYS));
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    use crate::components::Mikui;
+
+    const VIEW: overlay::Bounds = overlay::Bounds {
+        x: 0.,
+        y: 0.,
+        width: 448.,
+        height: 820.,
+    };
+
+    fn open(drawer: Drawer) -> (AppTree, NodeId) {
+        let (mut tree, _) = Mikui::new().child(drawer).into_parts();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(&tree, root).unwrap();
+        overlay::activate(&mut tree, trigger, VIEW).unwrap();
+        (tree, panel)
+    }
+
+    #[test]
+    fn a_bottom_panel_is_as_high_as_the_recorded_content_and_no_higher_than_the_gap_allows() {
+        let (mut tree, panel) = open(Drawer::new(Button::new("Open"), "Title"));
+        let rect = |tree: &AppTree| overlay::layers(tree, VIEW)[0].rect;
+        assert_eq!((rect(&tree).y, rect(&tree).height), (104., 708.));
+        assert!(overlay::record_extent(&mut tree, panel, 476.));
+        assert!(!overlay::record_extent(&mut tree, panel, 476.));
+        assert_eq!((rect(&tree).y, rect(&tree).height), (336., 476.));
+        overlay::record_extent(&mut tree, panel, 2000.);
+        assert_eq!(rect(&tree).height, 708.);
+    }
+
+    #[test]
+    fn a_narrow_side_panel_takes_three_quarters_of_the_window() {
+        let (tree, panel) = open(Drawer::new(Button::new("Open"), "Title").side(Edge::Left));
+        assert!(!overlay::is_content_sized(&tree, panel, VIEW.width));
+        let rect = overlay::layers(&tree, VIEW)[0].rect;
+        assert_eq!((rect.width, rect.height), (336., 804.));
+    }
+
+    #[test]
+    fn a_parent_under_a_content_high_panel_takes_its_height() {
+        let inner = Drawer::new(Button::new("More"), "Inner");
+        let (mut tree, outer) = open(Drawer::new(Button::new("Open"), "Outer").footer(inner));
+        let layer = overlay::layers(&tree, VIEW)[0];
+        let root = tree
+            .nodes()
+            .filter_map(|node| overlay::parts(&tree, node.id))
+            .find(|&(trigger, panel)| panel != outer && overlay::contains(&tree, outer, trigger))
+            .unwrap();
+        overlay::activate(&mut tree, root.0, VIEW).unwrap();
+        overlay::record_extent(&mut tree, layer.panel, 500.);
+        overlay::record_extent(&mut tree, root.1, 400.);
+        let layers = overlay::layers(&tree, VIEW);
+        assert_eq!(layers[1].rect.height, 400.);
+        assert_eq!(layers[0].rect.height, 400.);
+        assert_eq!(layers[0].rect.y, layers[1].rect.y - 12.);
     }
 }

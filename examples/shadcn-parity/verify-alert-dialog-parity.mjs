@@ -6,10 +6,9 @@
 // Geometry is relative to the panel. Run `./build.sh` first. An argument such
 // as `420/3` or `420` runs only the matching light cases.
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {setTimeout as delay} from 'node:timers/promises';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
+import {DRAWN, escape, ledger, mouse, pixels, until, useAmiri} from './modal-parity.mjs';
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -41,58 +40,6 @@ const differences = [
   ...Object.entries(painted).flatMap(([theme, keys]) => keys.map(key =>
     ({host: `canvas ${theme}`, key, field: 'action edge', cause: inset}))),
 ];
-
-// The canvas sets Arabic in its bundled Amiri, while a browser picks a system
-// font that differs between machines. The DOM pages get the same file for the
-// Arabic blocks only, so that the two sides wrap and place one font.
-const amiri = (await readFile(new URL('../../crates/text/tests/fixtures/amiri/Amiri-Regular.ttf', import.meta.url)))
-  .toString('base64');
-// A later @font-face of the page's own family wins for the blocks it names,
-// given the same weight as the face it takes over from.
-const useAmiri = `(async () => {
-  const family = getComputedStyle(document.body).fontFamily.split(',')[0].replace(/["']/g, '').trim();
-  document.head.append(Object.assign(document.createElement('style'), {textContent: [400, 500, 700].map(weight =>
-    '@font-face { font-family: "' + family + '"; font-weight: ' + weight + '; src: url(data:font/ttf;base64,${amiri});'
-    + ' unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }').join('')}));
-  await Promise.all([400, 500, 700].map(weight => document.fonts.load(weight + ' 16px "' + family + '"', '\\u0644')));
-  await document.fonts.ready;
-  return true;
-})()`;
-
-async function until(read, label, timeout = 60000) {
-  const deadline = Date.now() + timeout;
-  let failure;
-  do {
-    try {
-      const value = await read();
-      if (value) return value;
-    } catch (error) {
-      failure = error;
-    }
-    await delay(40);
-  } while (Date.now() < deadline);
-  assert.fail(`timed out: ${label}${failure ? `: ${failure.message}` : ''}`);
-}
-
-// A software adapter draws slower than this script asks for frames: without a
-// wait for what is submitted, the frames pile up until a read times out.
-const DRAWN = `new Promise((done, fail) => {
-  const timer = setTimeout(() => fail(Error('the canvas was not drawn in 60 s')), 60000);
-  Promise.resolve(window.messagePaintDone()).then(() => { clearTimeout(timer); done(true); }, fail);
-})`;
-
-async function mouse(cdp, point) {
-  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
-  for (const type of ['mousePressed', 'mouseReleased']) {
-    await cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1});
-  }
-}
-
-async function escape(cdp) {
-  for (const type of ['keyDown', 'keyUp']) {
-    await cdp.send('Input.dispatchKeyEvent', {type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
-  }
-}
 
 // The open panel of a DOM page, in window coordinates, its parts relative to it.
 const DOM_STATE = `(() => {
@@ -163,31 +110,6 @@ const trigger = (host, index) => host === 'gpu'
 const closed = host => host === 'gpu'
   ? "import('./pkg-canvas/shadcn_parity.js').then(m => JSON.parse(m.debug_alert_dialogs()).every(d => !d.open))"
   : "![...document.querySelectorAll('[data-slot=alert-dialog-content]')].some(e => e.getClientRects().length)";
-
-// Pixels at points relative to the panel: from the reference's and the DOM's
-// screenshot, and from the canvas's attachment, which a software adapter's
-// screenshot does not show.
-async function pixels(cdp, host, read, state, points, scale) {
-  const [x, y, width, height] = state.window;
-  const left = Math.floor(x) - 8, top = Math.floor(y) - 8;
-  const size = {width: Math.ceil(width) + 17, height: Math.ceil(height) + 17};
-  const at = points.map(([px, py]) => [Math.floor((x + px) * scale) - left * scale, Math.floor((y + py) * scale) - top * scale]);
-  const pick = `image => ${JSON.stringify(at)}.map(([x, y]) => [...image.data.slice((y * image.width + x) * 4, (y * image.width + x) * 4 + 3)])`;
-  if (host === 'gpu') return read(`readMessagePaint(${left}, ${top}, ${size.width}, ${size.height}).then(${pick})`);
-  const scroll = await read('[scrollX, scrollY]');
-  const shot = await cdp.send('Page.captureScreenshot',
-    {format: 'png', clip: {x: left + scroll[0], y: top + scroll[1], ...size, scale: 1}});
-  return read(`new Promise((done, fail) => {
-    const image = new Image();
-    image.onerror = () => fail(Error('screenshot did not decode'));
-    image.onload = () => {
-      const context = Object.assign(document.createElement('canvas'), {width: image.width, height: image.height}).getContext('2d');
-      context.drawImage(image, 0, 0);
-      done((${pick})(context.getImageData(0, 0, image.width, image.height)));
-    };
-    image.src = 'data:image/png;base64,${shot.data}';
-  })`);
-}
 
 // Where the outline and the fills are read, relative to the panel.
 function probes({window: [, , width, height], footer, action}) {
@@ -275,30 +197,6 @@ function collect(host, theme, cases) {
   });
 }
 
-const failures = [];
-const seen = new Set();
-// The host and case of every comparison made.
-const ran = new Set();
-
-// One comparison: a failure, unless it is a listed difference, which fails
-// when it no longer differs.
-function judge(host, key, field, same, found) {
-  ran.add(`${host} ${key}`);
-  const listed = differences.find(d => d.host === host && d.key === key && d.field === field);
-  if (listed) {
-    seen.add(listed);
-    if (same) failures.push(`${host} ${key} ${field} no longer differs: remove it from the list (${listed.cause})`);
-  } else if (!same) {
-    failures.push(`${host} ${key} ${field}: ${found}`);
-  }
-}
-
-function check(host, key, field, actual, expected, tolerance = 1) {
-  const same = actual !== undefined && actual !== null && typeof actual === typeof expected
-    && (typeof expected === 'number' ? Math.abs(actual - expected) <= tolerance : actual === expected);
-  judge(host, key, field, same, `${JSON.stringify(actual)}, reference ${JSON.stringify(expected)}`);
-}
-
 const sides = ['x', 'y', 'width', 'height'];
 function compare(host, key, actual, reference) {
   check(host, key, 'panel.width', actual.window[2], reference.window[2]);
@@ -328,6 +226,8 @@ function compare(host, key, actual, reference) {
   }
 }
 
+const {judge, check, finish} = ledger(differences);
+
 function comparePixels(theme, key, actual, reference) {
   assert.deepEqual(actual.probes, reference.probes, `${theme} ${key} probes`);
   reference.probes.forEach((name, i) => {
@@ -356,15 +256,8 @@ try {
     const [theirs, ours] = await Promise.all(['reference', 'gpu'].map(host => collect(host, 'dark', dark)));
     comparePixels('dark', '420/0', ours['420/0'], theirs['420/0']);
   }
-  // A listed field that a case that ran never compared is stale.
-  for (const d of differences) {
-    if (ran.has(`${d.host} ${d.key}`) && !seen.has(d)) {
-      failures.push(`${d.host} ${d.key} ${d.field} is listed but was not compared`);
-    }
-  }
   if (process.env.PARITY_DUMP) console.log(JSON.stringify({reference, gpu}));
-  assert.equal(failures.length, 0, `${failures.length} differences\n${failures.join('\n')}`);
-  for (const d of seen) console.log(`DIFFERS ${d.host} ${d.key} ${d.field}: ${d.cause}`);
+  finish();
   console.log(`PASS Alert Dialog geometry, lines and paint: ${Object.keys(reference).length} light cases`
     + `${only.length ? '' : ' and dark'} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
 } finally {

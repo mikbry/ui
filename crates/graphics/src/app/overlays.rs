@@ -46,8 +46,11 @@ impl WgpuApp {
 
     fn overlay_layers(&self, tree: &AppTree) -> Vec<Layer> {
         let mut layers = overlay::layers(tree, self.overlay_bounds());
+        let width = self.overlay_bounds().width;
         layers.retain_mut(|layer| {
-            if !overlay::anchored(tree, layer.panel) {
+            if !overlay::anchored(tree, layer.panel)
+                && !overlay::is_content_sized(tree, layer.panel, width)
+            {
                 return true;
             }
             let Some(frame) = self.layouts.iter().find(|frame| frame.node == layer.panel) else {
@@ -248,6 +251,18 @@ impl WgpuApp {
     pub(super) fn reconcile_anchored_layout(&mut self) -> bool {
         let Some(core) = &self.core else { return false };
         let bounds = self.overlay_bounds();
+        {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            for layer in overlay::layers(tree, bounds) {
+                if !overlay::is_content_sized(tree, layer.panel, bounds.width) {
+                    continue;
+                }
+                if let Some(frame) = self.layouts.iter().find(|frame| frame.node == layer.panel) {
+                    overlay::record_extent(tree, layer.panel, frame.rect.size.height);
+                }
+            }
+        }
         let laid_out = |id| self.layouts.iter().any(|frame| frame.node == id);
         let visible = |id| {
             self.hit_tests.iter().any(|hit| {
@@ -473,6 +488,8 @@ mod tests {
                 .child(
                     DropdownMenu::new(Button::new("Open Menu")).entries([MenuEntry::new("Apply")]),
                 )
+                // Room below the menu, which would cover the button.
+                .child(mikui_core::components::View::new().class("h-32"))
                 .close(Button::new("Close Drawer").on_press(move || closed.set(closed.get() + 1))),
         );
         let find = |label| {

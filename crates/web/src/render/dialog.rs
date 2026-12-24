@@ -73,9 +73,6 @@ pub(super) fn wire(
     if let Some(description) = children.item(0) {
         description.remove();
     }
-    if let Some(close) = content.query_selector(".dialog-corner-close")? {
-        close.remove();
-    }
     let layer = layer(document)?;
     let title = props["title"].as_str().unwrap_or("Dialog");
     let modal = Rc::new(WebDialog::new(
@@ -98,15 +95,9 @@ pub(super) fn wire(
         },
     )?;
     element.remove_attribute("style")?;
-    let close = modal.close_button();
-    element.append_child(&close)?;
-    close.set_class_name("btn btn-ghost dialog-corner-close");
-    close.set_attribute("aria-label", "Close")?;
-    close.set_text_content(Some("×"));
-    if props["close_button"] != true {
-        close.set_hidden(true);
-    }
-
+    // The content's own corner button, an ordinary Button, stands in for the
+    // native one, which stays for hosts without one.
+    modal.close_button().set_hidden(true);
     let footer_controls = content.query_selector_all(".dialog-dismiss")?;
     for index in 0..footer_controls.length() {
         let Some(control) = footer_controls

@@ -2,13 +2,21 @@
 use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind, TextVariant};
 use serde_json::json;
 
-use super::{Button, ButtonSize, Component, LowerToTree, LoweringRegistry, ScrollArea, Text};
+use super::{
+    Button, ButtonIconPosition, ButtonSize, Component, LowerToTree, LoweringRegistry, ScrollArea,
+    Text,
+};
 
-/// The width of a modal's content panel at a suitable viewport.
+/// The maximum width of a modal's content panel in a viewport of 640 logical
+/// pixels or more. A narrower viewport has no maximum: the panel keeps 16
+/// pixels on each side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DialogWidth {
+    /// 320 pixels.
     Small,
+    /// 448 pixels.
     Medium,
+    /// 384 pixels.
     #[default]
     Default,
 }
@@ -137,6 +145,7 @@ impl Dialog {
         )?;
         tree.set_presentation(panel, mikui_runtime::view_geometry::OutOfFlow);
         tree.set_presentation(panel, mikui_style::element::Scrim::MODAL);
+        tree.set_presentation(panel, mikui_style::modal::DIALOG.frame);
         let limit = match self.width {
             DialogWidth::Small => mikui_style::dialog::SMALL,
             DialogWidth::Medium => mikui_style::dialog::MEDIUM,
@@ -157,9 +166,11 @@ impl Dialog {
             .class(class)
             .lower_to_tree(tree, panel, registry)?;
         let body = if self.scrollable {
-            ScrollArea::new()
-                .class("dialog-scroll-region w-full")
-                .lower_to_tree(tree, panel, registry)?
+            let body = ScrollArea::new()
+                .class("dialog-scroll-region px-4")
+                .lower_to_tree(tree, panel, registry)?;
+            tree.set_presentation(body, mikui_runtime::view_geometry::Frameless);
+            body
         } else {
             tree.push_view(panel, "flex flex-col gap-3 dialog-body")?
         };
@@ -179,10 +190,14 @@ impl Dialog {
             button.lower_to_tree(tree, footer, registry)?;
         }
         if self.show_close {
-            Button::new("×")
+            Button::new("")
                 .accessible_name("Close")
-                .size(ButtonSize::IconXs)
+                .size(ButtonSize::IconSm)
                 .variant(ButtonVariant::Ghost)
+                .icon(
+                    ButtonIconPosition::Start,
+                    super::icon::glyph::cross_document(),
+                )
                 .class("dialog-corner-close dialog-dismiss")
                 .on_press(|| {})
                 .lower_to_tree(tree, panel, registry)?;

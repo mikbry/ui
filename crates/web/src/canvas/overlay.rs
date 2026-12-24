@@ -668,14 +668,25 @@ impl CanvasApp {
         }) {
             return true;
         }
+        let width = self.logical_size.0;
+        let mut resized = false;
         for layer in &mut self.overlay.layers {
-            if overlay::anchored(self.core.tree(), layer.panel) {
+            let sized = overlay::is_content_sized(self.core.tree(), layer.panel, width);
+            if sized || overlay::anchored(self.core.tree(), layer.panel) {
                 if let Some(panel) = layouts.iter().find(|layout| layout.node == layer.panel) {
                     layer.rect = bounds(panel.rect);
+                    if sized {
+                        resized |= overlay::record_extent(
+                            self.core.tree_mut(),
+                            layer.panel,
+                            panel.rect.size.height,
+                        );
+                    }
                 }
             }
         }
-        false
+        // A new height moves what input, swipes and stacking see.
+        resized
     }
 
     pub(super) fn hover_overlay_control(&mut self, cursor: Point) {

@@ -3455,16 +3455,11 @@ fn paint_alert_dialog(
     rect: Rect,
     footer: Option<f32>,
     scrim: mikui_style::element::Scrim,
-    recipe: Option<mikui_style::modal::AlertDialogRecipe>,
+    frame: mikui_style::modal::ModalFrame,
     scrim_in_alpha: bool,
 ) {
     let theme = ctx.theme;
-    let radius = recipe.map_or(theme.card().corner_radius, |recipe| recipe.panel.radius);
-    // A panel with a recipe has its ring outside, so no border of its own.
-    let border = recipe.is_none().then_some(Stroke {
-        color: theme.tokens.border,
-        width: theme.tokens.spacing.stroke_width_hairline,
-    });
+    let radius = frame.panel.radius;
     let page = Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport);
     let backdrop = ctx.current_background;
     fixed_layers::emit_scrim(ctx.scene, page, scrim, backdrop, ctx.blend_space);
@@ -3477,56 +3472,40 @@ fn paint_alert_dialog(
             seed_ambient_foreground(theme),
         )
     });
-    if let Some(recipe) = recipe {
-        let ring = recipe.panel.ring;
-        let fill = ctx.current_foreground.with_alpha(ring.ring_alpha);
-        let fill = if scrim_in_alpha && ctx.blend_space == BlendSpace::Linear {
-            fill.with_alpha(alpha_over_lowered_alpha(fill, backdrop, scrim.alpha))
-        } else {
-            crate::theme::css_neutral_fill(fill, dimmed, ctx.blend_space)
-        };
-        ctx.scene.quad(Quad {
-            rect: rect.expand(ring.ring_width),
-            fill,
-            corner_radii: CornerRadii::all(radius + ring.ring_width),
-            stroke: None,
-        });
-    }
+    let ring = frame.panel.ring;
+    let fill = ctx.current_foreground.with_alpha(ring.ring_alpha);
+    let fill = if scrim_in_alpha && ctx.blend_space == BlendSpace::Linear {
+        fill.with_alpha(alpha_over_lowered_alpha(fill, backdrop, scrim.alpha))
+    } else {
+        crate::theme::css_neutral_fill(fill, dimmed, ctx.blend_space)
+    };
+    // The ring is outside the panel, which has no border of its own.
+    ctx.scene.quad(Quad {
+        rect: rect.expand(ring.ring_width),
+        fill,
+        corner_radii: CornerRadii::all(radius + ring.ring_width),
+        stroke: None,
+    });
     ctx.scene.quad(Quad {
         rect,
         fill: background,
         corner_radii: CornerRadii::all(radius),
-        stroke: border,
+        stroke: None,
     });
     if let Some(footer) = footer {
-        let inset = border.map_or(0.0, |border| border.width);
-        let line = recipe.map_or(theme.tokens.spacing.stroke_width_hairline, |recipe| {
-            recipe.footer_border
-        });
         let footer_rect = Rect::new(
-            Point::new(rect.origin.x + inset, footer),
-            Size::new(
-                (rect.size.width - 2.0 * inset).max(0.0),
-                (rect.height_end() - footer - inset).max(0.0),
-            ),
+            Point::new(rect.origin.x, footer),
+            Size::new(rect.size.width, (rect.height_end() - footer).max(0.0)),
         );
-        let muted = theme
-            .tokens
-            .muted
-            .multiply_alpha(recipe.map_or(0.5, |recipe| recipe.footer_fill_alpha));
-        let (fill, stroke) = match recipe {
-            // As CSS mixes them over the panel.
-            Some(_) => (
-                crate::theme::css_neutral_fill(muted, background, ctx.blend_space),
-                crate::theme::stroke_for_blend_space(
-                    theme.tokens.border,
-                    muted,
-                    background,
-                    ctx.blend_space,
-                ),
-            ),
-            None => (muted, theme.tokens.border),
-        };
+        let muted = theme.tokens.muted.multiply_alpha(frame.footer_fill_alpha);
+        // As CSS mixes them over the panel.
+        let fill = crate::theme::css_neutral_fill(muted, background, ctx.blend_space);
+        let stroke = crate::theme::stroke_for_blend_space(
+            theme.tokens.border,
+            muted,
+            background,
+            ctx.blend_space,
+        );
         ctx.scene.quad(Quad {
             rect: footer_rect,
             fill,
@@ -3539,7 +3518,10 @@ fn paint_alert_dialog(
             stroke: None,
         });
         ctx.scene.quad(Quad {
-            rect: Rect::new(footer_rect.origin, Size::new(footer_rect.size.width, line)),
+            rect: Rect::new(
+                footer_rect.origin,
+                Size::new(footer_rect.size.width, frame.footer_border),
+            ),
             fill: stroke,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
@@ -3799,7 +3781,15 @@ fn walk_app_tree_inner_with_snapshot(
     // A host's input finds fixed panels in the visible viewport, not in the
     // one a dialog is centred in.
     let layer_viewport = anchor_viewport.unwrap_or(visible);
-    let mut layers = fixed_layers::open(tree, layer_viewport);
+    let mut layers = fixed_layers::open(tree, layer_viewport, |panel, width| {
+        Some(mikui_layout::measure_fixed_height(
+            tree,
+            &registered_measure,
+            options.viewport.width,
+            panel,
+            width,
+        ))
+    });
     let hairline = options.theme.tokens.spacing.stroke_width_hairline;
     let radius = options.theme.scroll_area_container().corner_radius;
     let (mut clamped_scroll_offsets, mut scroll_content_lens, mut scroll_viewports) =
@@ -4069,6 +4059,7 @@ fn walk_app_tree_inner_with_snapshot(
             },
             &mut layouts,
             &mut stats,
+            scrim_in_alpha,
         )?;
         // The legacy modal owns input above the fixed pane containing its trigger.
         if let Some((trigger, panel)) = alert_dialog_panel(tree) {
@@ -4101,14 +4092,14 @@ fn walk_app_tree_inner_with_snapshot(
                     .presentation::<mikui_style::element::Scrim>(panel.id)
                     .copied()
                     .unwrap_or(mikui_style::element::Scrim::NONE);
-                let recipe = (!mikui_core::components::dialog::is_dialog(tree, trigger))
-                    .then_some(mikui_style::modal::ALERT_DIALOG);
-                paint_alert_dialog(&mut ctx, rect, footer, scrim, recipe, scrim_in_alpha);
+                let frame = tree
+                    .presentation::<mikui_style::modal::ModalFrame>(panel.id)
+                    .copied()
+                    .unwrap_or(mikui_style::modal::FRAME);
+                paint_alert_dialog(&mut ctx, rect, footer, scrim, frame, scrim_in_alpha);
                 ctx.scene.push_clip(rect);
-                if let Some(recipe) = recipe {
-                    ctx.scene
-                        .push_clip_rounded(rect, CornerRadii::all(recipe.panel.radius));
-                }
+                ctx.scene
+                    .push_clip_rounded(rect, CornerRadii::all(frame.panel.radius));
                 render_view(
                     tree,
                     panel,
@@ -4125,9 +4116,7 @@ fn walk_app_tree_inner_with_snapshot(
                     &mut stats,
                 )?;
                 ctx.scene.pop_clip();
-                if recipe.is_some() {
-                    ctx.scene.pop_clip();
-                }
+                ctx.scene.pop_clip();
                 for hit in ctx.hits.iter_mut() {
                     hit.clip_rect = Some(
                         hit.clip_rect
