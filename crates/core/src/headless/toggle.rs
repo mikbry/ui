@@ -1,6 +1,6 @@
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// State for a toggle component
 #[derive(Debug, Clone, Default)]
@@ -10,7 +10,7 @@ pub struct ToggleState {
     pub focused: bool,
 }
 
-impl State for ToggleState {}
+impl ComponentState for ToggleState {}
 
 /// Events for toggle component
 #[derive(Debug, Clone)]
