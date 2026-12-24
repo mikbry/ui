@@ -181,6 +181,7 @@ pub(super) fn layout(
         size: Size::new(width, height + top + bottom),
         children,
         text_content_width: None,
+        text_wrap_width: None,
         custom_content_offset: None,
     }
 }

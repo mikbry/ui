@@ -69,6 +69,7 @@ pub mod menubar;
 pub mod message;
 pub mod message_content;
 pub mod message_scroller;
+pub mod modal;
 pub mod native_select;
 pub mod navigation_menu;
 pub mod pagination;

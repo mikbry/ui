@@ -17,7 +17,9 @@ struct ScrimParams {
     sigma: vec2<f32>,
     // 1 when the target holds linear-light values, 0 when it holds encoded.
     linear_target: u32,
-    _pad: u32,
+    // 1 when the target's alpha carries the colour: whatever shows the target
+    // lays it over an opaque `color` and so mixes the two itself.
+    in_alpha: u32,
 };
 
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
@@ -118,6 +120,18 @@ fn fs_scrim_composite(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f3
     let blurred = sum / total;
 
     let cover = params.color.a;
+    if (params.in_alpha == 1u) {
+        // What stays of the page is its share of the mix.
+        if (blurred.a <= 0.0) {
+            return vec4<f32>(0.0);
+        }
+        let page = clamp(blurred.rgb / blurred.a, vec3<f32>(0.0), vec3<f32>(1.0));
+        let share = blurred.a * (1.0 - cover);
+        if (params.linear_target == 0u) {
+            return vec4<f32>(page * share, share);
+        }
+        return vec4<f32>(srgb_to_linear(page) * share, share);
+    }
     let alpha = cover + blurred.a * (1.0 - cover);
     if (alpha <= 0.0) {
         return vec4<f32>(0.0);

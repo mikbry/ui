@@ -3154,6 +3154,7 @@ name = "mikui-layout"
 version = "0.10.0"
 dependencies = [
  "mikui-runtime",
+ "mikui-style",
  "mikui-text",
  "serde_json",
 ]

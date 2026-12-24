@@ -111,6 +111,7 @@ mod input_group;
 mod measured_row;
 
 use mikui_runtime::view_geometry as geometry;
+use mikui_style::modal::HeaderAlign;
 use std::collections::{HashMap, HashSet};
 
 use mikui_runtime::conversation::{
@@ -185,6 +186,8 @@ pub struct LayoutResult {
     rtl: HashSet<NodeId>,
     rects: HashMap<NodeId, Rect>,
     text_content_widths: HashMap<NodeId, f32>,
+    text_wrap_widths: HashMap<NodeId, f32>,
+    text_aligns: HashMap<NodeId, HeaderAlign>,
     custom_content_offsets: HashMap<NodeId, Point>,
 }
 
@@ -214,6 +217,19 @@ impl LayoutResult {
     /// from this layout.
     pub fn text_content_width_px(&self, id: NodeId) -> Option<f32> {
         self.text_content_widths.get(&id).copied()
+    }
+
+    /// The narrower width a balanced `Text` leaf is wrapped at, inside
+    /// [`Self::text_content_width_px`]. Its lines are still aligned in the
+    /// full width.
+    pub fn text_wrap_width_px(&self, id: NodeId) -> Option<f32> {
+        self.text_wrap_widths.get(&id).copied()
+    }
+
+    /// The alignment a modal's header gives a text leaf, in place of the
+    /// leaf's own classes.
+    pub fn text_align(&self, id: NodeId) -> Option<HeaderAlign> {
+        self.text_aligns.get(&id).copied()
     }
 
     /// The resolved content origin of an opted-in custom container.
@@ -401,8 +417,9 @@ impl LayoutResult {
     }
 
     /// Place a modal Alert Dialog out of flow, retaining its real title,
-    /// description and control geometry for paint and input. Returns panel
-    /// bounds and the footer's top edge in scene coordinates.
+    /// description and control geometry for paint and input, from
+    /// [`mikui_style::modal::ALERT_DIALOG`]. Returns panel bounds and the
+    /// footer's top edge in scene coordinates.
     pub fn insert_alert_dialog(
         &mut self,
         tree: &AppTree,
@@ -416,36 +433,53 @@ impl LayoutResult {
         else {
             return None;
         };
+        let recipe = mikui_style::modal::ALERT_DIALOG;
         let small = tree.presentation::<geometry::EqualActions>(panel).is_some();
-        let wide = !small && viewport_width >= 640.0;
-        let width = visible.size.width.min(if wide { 384.0 } else { 320.0 });
-        let inset = 16.0;
+        let wide = recipe.wide(small, viewport_width);
+        let width = visible.size.width.min(if wide {
+            recipe.panel.wide_width
+        } else {
+            recipe.panel.narrow_width
+        });
+        let inset = recipe.panel.padding;
         let inner = (width - 2.0 * inset).max(0.0);
         let measure_node =
             |id, width| layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
-        let title_node = measure_node(*title, inner);
-        let description_node = measure_node(*description, inner);
+        // All positions are left-to-right; `flatten` mirrors them.
         let mut y = inset;
         let mut children = Vec::new();
+        let mut column = 0.0;
+        let mut media_bottom = inset;
         for &id in extra {
             if tree.presentation::<geometry::CenterInline>(id).is_some() {
-                let icon = measure_node(id, 40.0);
-                children.push((id, Point::new((width - icon.size.width) * 0.5, y), icon));
-                y += 54.0;
+                let media = measure_node(id, recipe.media_size);
+                let size = media.size;
+                if wide {
+                    column = size.width + recipe.media_column_gap;
+                    media_bottom = inset + size.height;
+                    children.push((id, Point::new(inset, inset), media));
+                } else {
+                    children.push((id, Point::new((width - size.width) * 0.5, y), media));
+                    y += size.height + recipe.media_gap;
+                }
             }
         }
-        y += title_node.size.height + 6.0;
+        let text_width = (inner - column).max(0.0);
+        let title_node = measure_node(*title, text_width);
+        let description_node = measure_node(*description, text_width);
+        let title_height = title_node.size.height;
+        children.push((*title, Point::new(inset + column, y), title_node));
+        y += title_height + recipe.title_gap;
+        let description_height = description_node.size.height;
         children.push((
-            *title,
-            Point::new(inset, y - title_node.size.height - 6.0),
-            title_node,
+            *description,
+            Point::new(inset + column, y),
+            description_node,
         ));
-        children.push((*description, Point::new(inset, y), description_node));
-        y += children.last()?.2.size.height;
-        let footer = y + 16.0;
-        let button_y = footer + inset + 1.0;
-        let gap = 8.0;
-        let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        y += description_height;
+        let footer = y.max(media_bottom) + recipe.footer_gap;
+        let button_y = footer + recipe.footer_border + inset;
+        let gap = recipe.button_gap;
         let button_width = if small {
             (inner - gap).max(0.0) * 0.5
         } else {
@@ -459,13 +493,13 @@ impl LayoutResult {
                 action_node.size.width = button_width;
             }
             let buttons_width = cancel_node.size.width + action_node.size.width + gap;
-            let offset = if wide {
+            // A wide footer has its row at the end side.
+            let cancel_x = if wide {
                 width - inset - buttons_width
             } else {
                 inset
             };
-            let cancel_x = offset;
-            let action_x = offset + cancel_node.size.width + gap;
+            let action_x = cancel_x + cancel_node.size.width + gap;
             let height = cancel_node.size.height.max(action_node.size.height);
             children.push((*cancel, Point::new(cancel_x, button_y), cancel_node));
             children.push((*action, Point::new(action_x, button_y), action_node));
@@ -490,8 +524,13 @@ impl LayoutResult {
             size: Size::new(width, height),
             children,
             text_content_width: None,
+            text_wrap_width: None,
             custom_content_offset: None,
         };
+        let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        let align = recipe.header_align(small, viewport_width);
+        self.text_aligns.insert(*title, align);
+        self.text_aligns.insert(*description, align);
         flatten(tree, panel, &computed, origin, rtl, self);
         Some((Rect::new(origin, computed.size), origin.y + footer))
     }
@@ -866,6 +905,9 @@ fn flatten(
     if let Some(w) = computed.text_content_width {
         out.text_content_widths.insert(id, w);
     }
+    if let Some(w) = computed.text_wrap_width {
+        out.text_wrap_widths.insert(id, w);
+    }
     if let Some(offset) = computed.custom_content_offset {
         out.custom_content_offsets.insert(id, offset);
     }
@@ -896,6 +938,7 @@ struct ComputedNode {
     /// `size` — `size` stays whatever the measurer reported for that
     /// input, not `avail_width` substituted directly.
     text_content_width: Option<f32>,
+    text_wrap_width: Option<f32>,
     custom_content_offset: Option<Point>,
 }
 
@@ -905,6 +948,7 @@ impl ComputedNode {
             size,
             children: Vec::new(),
             text_content_width: None,
+            text_wrap_width: None,
             custom_content_offset: None,
         }
     }
@@ -914,6 +958,7 @@ impl ComputedNode {
             size,
             children: Vec::new(),
             text_content_width: Some(content_width),
+            text_wrap_width: None,
             custom_content_offset: None,
         }
     }
@@ -1955,7 +2000,10 @@ fn layout_subtree_inner(
                     size = Size::new(avail_width.min(32.0), 32.0);
                 }
             }
-            ComputedNode::text_leaf(size, inner_avail_width)
+            let mut computed = ComputedNode::text_leaf(size, inner_avail_width);
+            computed.text_wrap_width =
+                measure.balanced_wrap_width(tree, id, t, style, inner_avail_width);
+            computed
         }
         NodeKind::Button(b) => {
             let intrinsic = button_layout_size(
@@ -2278,6 +2326,7 @@ fn layout_container(
             size: Size::new(box_width, height),
             children,
             text_content_width: None,
+            text_wrap_width: None,
             custom_content_offset: None,
         };
     }
@@ -2506,6 +2555,7 @@ fn layout_container(
         size: Size::new(box_width, own_height),
         children,
         text_content_width: None,
+        text_wrap_width: None,
         custom_content_offset: custom_insets.map(|_| content_offset),
     }
 }
@@ -3150,6 +3200,7 @@ fn layout_table(
                     size: Size::new(row_width, row_height),
                     children: cell_children,
                     text_content_width: None,
+                    text_wrap_width: None,
                     custom_content_offset: None,
                 },
             ));
@@ -3173,6 +3224,7 @@ fn layout_table(
                 size: Size::new(section_width, section_height),
                 children: row_children,
                 text_content_width: None,
+                text_wrap_width: None,
                 custom_content_offset: None,
             },
         ));
@@ -3190,6 +3242,7 @@ fn layout_table(
         size: Size::new(box_width, own_height),
         children,
         text_content_width: None,
+        text_wrap_width: None,
         custom_content_offset: None,
     }
 }

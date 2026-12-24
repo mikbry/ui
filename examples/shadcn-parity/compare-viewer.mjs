@@ -8,7 +8,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inflateSync } from 'node:zlib';
-import { trackMessagePaint } from './canvas-paint.mjs';
+import { CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { decodePixels } from './matrix-metrics.mjs';
 import {
   batchRows, compareRest, compareState, crop, differenceImage, encodePng, isOneColour, loadRows, notMeasured, openedOutside, PANE_NAMES, record, recordRefusal,
@@ -235,7 +235,7 @@ async function loadPane(context, page, pane, { component, theme, rows: heights, 
   const [dom, reference, webgpu] = paneUrls({ component, theme });
   const path = override.url?.(component, theme) ?? { reference, dom, webgpu }[pane];
   for (const identifier of page.scripts.splice(0)) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
-  const sources = canvas ? [`if (globalThis.GPUDevice) (${trackMessagePaint})();`, RECORD_ADAPTER] : [NO_CARET];
+  const sources = canvas ? [CANVAS_BACKDROP, `if (globalThis.GPUDevice) (${trackMessagePaint})();`, RECORD_ADAPTER] : [NO_CARET];
   sources.push(TRACK_TIMERS);
   if (override.script) sources.push(override.script);
   for (const source of sources) page.scripts.push((await page.send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier);

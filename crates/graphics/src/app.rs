@@ -2074,6 +2074,10 @@ impl WgpuApp {
             // use of it) would conflict with that.
             let core = self.core.as_ref().expect("checked Some above");
             let registry = self.registry.as_ref().expect("checked Some above");
+            let ring = self
+                .core
+                .as_ref()
+                .and_then(|core| self.interaction.ring_focus(core.borrow().tree()));
             let options = WalkOptions {
                 viewport: self.scene.viewport,
                 theme: self.theme,
@@ -2108,7 +2112,7 @@ impl WgpuApp {
                 scroll_offsets: &self.interaction.scroll_offsets,
                 hovered_node: self.interaction.hovered_node,
                 armed_node: self.armed_node,
-                focused_node: self.interaction.focused_node,
+                focused_node: ring,
                 // #351: freshly computed from wall-clock elapsed time on
                 // every rebuild, not from `caret_blink_last_visible` (which
                 // exists only to decide whether `on_about_to_wait_tick` owes
@@ -2208,6 +2212,9 @@ impl WgpuApp {
                             popovers: Some(&self.popovers),
                             modal_viewport: None,
                             dismissed_tooltip: None,
+                            logical_focus: Some(self.interaction.focused_node),
+                            scrim_in_alpha: false,
+                            anchor_viewport: None,
                         },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     );
@@ -2224,6 +2231,13 @@ impl WgpuApp {
                         }
                     }
                 };
+                // Accessibility follows the focus, not the ring.
+                if let Some(pass) = &mut pass_snapshot {
+                    pass.focused_node = self
+                        .interaction
+                        .focused_node
+                        .filter(|&id| core_ref.tree().get(id).is_some());
+                }
                 // Windowed layout may have mounted Comboboxes after editor
                 // preparation. Lay out their real editors before resolving Tab.
                 let tree = core_ref.tree();
@@ -2284,6 +2298,8 @@ impl WgpuApp {
             registry
                 .resizable
                 .reconcile(core.borrow().tree(), &output.layouts);
+            // The walk painted the ring; keys go to the focused divider.
+            registry.resizable.set_focus(self.interaction.focused_node);
             // Clear dirty after the walk completes so a future action
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
@@ -4398,6 +4414,46 @@ impl WgpuApp {
             || new_focus.is_some_and(|id| self.navigation_menu_index(id).is_some())
     }
 
+    /// A pressed key turns the focus ring on, unless it is Escape, a modifier
+    /// or part of a shortcut.
+    #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
+    fn note_focus_key(&mut self, key: &crate::platform::Key) {
+        use crate::platform::{Key, NamedKey};
+        let quiet = matches!(
+            key,
+            Key::Named(
+                NamedKey::Escape
+                    | NamedKey::Shift
+                    | NamedKey::Control
+                    | NamedKey::Alt
+                    | NamedKey::Super
+                    | NamedKey::CapsLock
+            )
+        );
+        if !(quiet || self.ctrl_held || self.cmd_held) {
+            self.note_focus_input(None);
+        }
+    }
+
+    /// Record which input the focus ring follows, a pointer press on the node
+    /// in `press` or else a key: see [`InteractionState::ring_focus`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn note_focus_input(&mut self, press: Option<Option<NodeId>>) {
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        let mut core = core.borrow_mut();
+        let before = self.interaction.ring_focus(core.tree());
+        match press {
+            Some(target) => self.interaction.pointer_input(target),
+            None => self.interaction.keyboard_input(),
+        }
+        // Retained paint does not track the focus.
+        if self.interaction.ring_focus(core.tree()) != before {
+            core.tree_mut().mark_dirty();
+        }
+    }
+
     /// Modal open/close/restore focus assignment. Sets focus directly (the
     /// modal owns it, so no blur side effects) and invalidates retained paint,
     /// since button paint reads `focused_node` without a tracked mutation.
@@ -4568,6 +4624,7 @@ impl WgpuApp {
     /// windowed probe can change the frame and its hit targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn apply_tab_press(&mut self, shift: bool) -> bool {
+        self.note_focus_input(None);
         self.bind_interaction();
         self.menubars.cancel_press();
         let closed_anchor = self.dismiss_anchored_on_tab();
@@ -6260,6 +6317,8 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        let target = crate::pointer::hit_test(&self.hit_tests, cursor).map(|hit| hit.node);
+        self.note_focus_input(Some(target));
         self.bind_interaction();
         // Keep ownership of this press even after resetting marked text.
         // The popup still shows results for the last committed query.
@@ -8565,6 +8624,9 @@ impl ApplicationHandler for WgpuApp {
                 is_synthetic,
                 ..
             } => {
+                if !is_synthetic && event.state == ElementState::Pressed {
+                    self.note_focus_key(&event.logical_key);
+                }
                 if event.state == ElementState::Pressed
                     && self.apply_sidebar_shortcut(&event.logical_key, event.repeat, is_synthetic)
                 {
@@ -21656,3 +21718,6 @@ mod tests {
         assert!(reopened == first, "AppKit reopen should paint Cancel");
     }
 }
+#[cfg(test)]
+#[path = "app_focus_ring_tests.rs"]
+mod focus_ring_tests;

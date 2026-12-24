@@ -122,6 +122,7 @@ impl WgpuApp {
         self.pointer.cancel();
         self.cancel_pending_activation_key();
         self.handle_text_field_focus_click(None);
+        self.note_focus_input(Some(Some(hit.node)));
         self.sync_focused_node_on_click(Some(hit.node));
         self.repaint_resizable();
         true
@@ -203,6 +204,7 @@ impl WgpuApp {
         };
         if self.with_resizable(node, |split| split.key_down(key, false)) {
             self.resizable_input.keys.insert(physical, node);
+            self.note_focus_input(None);
             self.repaint_resizable();
             return true;
         }

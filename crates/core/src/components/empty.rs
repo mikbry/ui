@@ -248,7 +248,11 @@ impl LowerToTree for Empty {
                         TextVariant::Caption,
                         recipe.description,
                     )?;
-                    draft.set_presentation(id, recipe.paragraph);
+                    // The muted form sets its description in a narrower column with
+                    // `text-pretty`, so its lines are not balanced.
+                    let mut paragraph = recipe.paragraph;
+                    paragraph.balance &= !muted;
+                    draft.set_presentation(id, paragraph);
                     part(draft, id, "empty-description");
                 }
 
@@ -343,6 +347,23 @@ mod tests {
         assert_eq!(header.children.len(), 1);
         assert!(matches!(&child(tree, header, 0).kind, NodeKind::Text(t)
             if t.content == "No files" && t.variant == TextVariant::Heading3));
+    }
+
+    #[test]
+    fn a_muted_state_does_not_balance_its_description() {
+        for (empty, expected) in [
+            (Empty::new("Inbox"), true),
+            (Empty::new("Inbox").muted(), false),
+        ] {
+            let (tree, _) = crate::components::Mikui::new()
+                .child(empty.description("Nothing here."))
+                .into_parts();
+            let balance = tree.nodes().find_map(|node| {
+                tree.presentation::<mikui_style::element::Paragraph>(node.id)
+                    .map(|paragraph| paragraph.balance)
+            });
+            assert_eq!(balance, Some(expected));
+        }
     }
 
     #[test]

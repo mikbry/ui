@@ -309,9 +309,16 @@ mod tests {
         let vars = oklch_vars(block);
 
         for (css_name, css_value) in &vars {
+            // A popover's colours have no field of their own: a modal panel
+            // is painted with the card's, so the two must stay equal.
+            let css_name = match *css_name {
+                "popover" => "card",
+                "popover-foreground" => "card-foreground",
+                name => name,
+            };
             let (field_name, _) = COLOR_TOKEN_FIELDS
                 .iter()
-                .find(|(_, name)| name == css_name)
+                .find(|(_, name)| *name == css_name)
                 .unwrap_or_else(|| {
                     panic!(
                         "tokens.css's {block_name} block defines --{css_name}, \

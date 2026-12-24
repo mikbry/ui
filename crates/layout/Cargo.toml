@@ -10,6 +10,7 @@ description = "Backend-neutral flex layout engine for mikui: consumes AppTree + 
 
 [dependencies]
 mikui-runtime = { path = "../runtime" }
+mikui-style = { path = "../style" }
 serde_json = { workspace = true }
 
 [dev-dependencies]

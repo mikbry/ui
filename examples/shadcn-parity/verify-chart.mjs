@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { CANVAS_BACKDROP, trackMessagePaint } from './canvas-paint.mjs';
 import { closeServer, evaluate, port, withPage } from './measure-input-text.mjs';
 
 const files = { dom: 'mikui.html', ref: 'viewer-reference/index.html', gpu: 'webgpu.html' };
@@ -51,7 +52,47 @@ function gpuPoint(cdp, index, field, fraction) {
   })`, { awaitPromise: true });
 }
 
+// The chart's box with a margin around it, where a focus ring would be.
+const ringMargin = 6;
+function chartPaint(cdp) {
+  return evaluate(cdp, `${canvasCharts}.then(async charts => {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const rect = charts.at(4).plot;
+    const bounds = document.querySelector('canvas').getBoundingClientRect();
+    const image = await window.readMessagePaint(bounds.x + rect.x - ${ringMargin}, bounds.y + rect.y - ${ringMargin},
+      rect.width + ${2 * ringMargin}, rect.height + ${2 * ringMargin});
+    let edge = '', all = '';
+    for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
+      const pixel = String.fromCharCode(...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4));
+      all += pixel;
+      if (x < ${ringMargin} - 1 || y < ${ringMargin} - 1 || x > image.width - ${ringMargin} || y > image.height - ${ringMargin}) edge += pixel;
+    }
+    return {edge, all};
+  })`, { awaitPromise: true });
+}
+
+// A chart focused by a click keeps its cursor and tooltip when the pointer
+// leaves it, and shows no focus ring.
+async function verifyClickFocus(cdp) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  const point = await gpuPoint(cdp, 4, 'plot', 0.25);
+  await pointer(cdp, { x: 1, y: 1 });
+  const idle = await chartPaint(cdp);
+  await pointer(cdp, point, true);
+  await waitFor(cdp, `${canvasCharts}.then(charts => charts[4].row)`, 'February', 'Canvas click selects February');
+  const hovered = await chartPaint(cdp);
+  assert.notEqual(hovered.all, idle.all, 'Canvas paints a cursor and tooltip under the pointer');
+  await pointer(cdp, { x: 1, y: 1 });
+  const left = await chartPaint(cdp);
+  assert.ok(left.all === hovered.all, 'Canvas keeps the cursor and tooltip of a chart focused by a click');
+  assert.ok(left.edge === idle.edge, 'Canvas shows no focus ring around a chart focused by a click');
+}
+
 async function verify(cdp, host) {
+  if (host === 'gpu') {
+    await evaluate(cdp, CANVAS_BACKDROP);
+    await evaluate(cdp, `(${trackMessagePaint})()`);
+  }
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 360, height: 820, deviceScaleFactor: 1, mobile: false,
   });
@@ -70,6 +111,7 @@ async function verify(cdp, host) {
     assert.equal(await evaluate(cdp, `${canvasCharts}.then(charts => charts.at(-1).rtl)`, { awaitPromise: true }), true);
     await pointer(cdp, await gpuPoint(cdp, -1, 'plot', 0.92));
     await waitFor(cdp, `${canvasCharts}.then(charts => charts.at(-1).row)`, 'يناير', 'Canvas puts Arabic January at the right edge');
+    await verifyClickFocus(cdp);
   } else {
     const mobile = `${row('demo')} button:nth-child(2)`;
     const picker = await domPoint(cdp, mobile);
@@ -95,7 +137,8 @@ async function verify(cdp, host) {
 try {
   const hosts = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(files);
   for (const host of hosts) {
-    await withPage(`http://127.0.0.1:${port}/${files[host]}?component=chart`, cdp => verify(cdp, host));
+    const mode = host === 'gpu' ? '&canvasRenderMode=readable' : '';
+    await withPage(`http://127.0.0.1:${port}/${files[host]}?component=chart${mode}`, cdp => verify(cdp, host));
   }
 } finally {
   closeServer();

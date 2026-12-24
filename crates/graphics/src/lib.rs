@@ -147,6 +147,9 @@ pub mod bidi_text;
 #[cfg(feature = "opentype-shaping")]
 pub mod retained_label;
 
+mod balance;
+#[cfg(all(test, feature = "slug"))]
+mod modal_panel_tests;
 mod rich_text;
 mod tessellation;
 #[cfg(all(test, feature = "slug"))]
@@ -203,11 +206,13 @@ pub use scroll::{ScrollState, WheelDelta};
 pub use text_edit::TextEditState;
 pub use toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
 pub use tooltip::TooltipState;
+#[doc(hidden)]
+pub use walker::debug_text_lines;
 pub use walker::icon::render_document as paint_icon_document;
 pub use walker::{
     preformatted_text_viewport, walk_app_tree_windowed_in_viewport,
-    walk_app_tree_windowed_with_overlays, walk_app_tree_windowed_with_presentation,
-    windowed_tab_gaps, TextViewport,
+    walk_app_tree_windowed_with_focus, walk_app_tree_windowed_with_overlays,
+    walk_app_tree_windowed_with_presentation, windowed_tab_gaps, TextViewport,
 };
 
 pub use walker::{

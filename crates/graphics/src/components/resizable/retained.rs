@@ -74,6 +74,13 @@ impl MountedResizables {
         self.0.borrow_mut().clear();
     }
 
+    /// Give the keys to the divider of `node`, whether or not it has a ring.
+    pub(crate) fn set_focus(&self, node: Option<NodeId>) {
+        for (id, mount) in self.0.borrow_mut().iter_mut() {
+            mount.split.set_focused(node == Some(*id));
+        }
+    }
+
     pub(crate) fn reconcile(&self, tree: &AppTree, layouts: &[NodeLayout]) {
         self.0.borrow_mut().retain(|id, mount| {
             if tree.get(*id).is_none() {
