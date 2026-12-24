@@ -7,6 +7,7 @@ use crate::{
     overlay::{DismissOn, OverlayEntry, OverlayStack},
 };
 use mikui_runtime::{
+    reconcile::{Ids, RemapIds},
     view_geometry::{ElementAttributes, OutOfFlow},
     AppTree, NodeId, NodeKind,
 };
@@ -71,6 +72,27 @@ pub(crate) struct Binding {
 enum Control {
     Open(NodeId),
     Close(NodeId),
+}
+
+impl RemapIds for Control {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        match *self {
+            Self::Open(root) => Self::Open(ids.node(root)),
+            Self::Close(root) => Self::Close(ids.node(root)),
+        }
+    }
+}
+
+impl RemapIds for Binding {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self {
+            trigger: ids.node(self.trigger),
+            panel: ids.node(self.panel),
+            close: self.close.iter().map(|&id| ids.node(id)).collect(),
+            snaps: self.snaps.clone(),
+            ..*self
+        }
+    }
 }
 
 /// Reinitialize the contents of a retained sheet when it opens again.
