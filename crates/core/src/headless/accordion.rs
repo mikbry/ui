@@ -8,7 +8,7 @@
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 #[derive(Debug, Clone, Default)]
 pub struct AccordionState {
@@ -18,7 +18,7 @@ pub struct AccordionState {
     pub focused: bool,
 }
 
-impl State for AccordionState {}
+impl ComponentState for AccordionState {}
 
 #[derive(Debug, Clone)]
 pub enum AccordionEvent {

@@ -22,7 +22,7 @@
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// State for a checkbox component.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub struct CheckboxState {
     pub focused: bool,
 }
 
-impl State for CheckboxState {}
+impl ComponentState for CheckboxState {}
 
 /// Events for a checkbox component.
 #[derive(Debug, Clone)]

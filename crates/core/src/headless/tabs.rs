@@ -16,7 +16,7 @@
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// State for a tabs component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub struct TabsState {
     pub focused: bool,
 }
 
-impl State for TabsState {}
+impl ComponentState for TabsState {}
 
 /// Events for a tabs component.
 #[derive(Debug, Clone)]
