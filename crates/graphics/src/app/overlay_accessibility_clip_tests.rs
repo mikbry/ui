@@ -451,3 +451,88 @@ fn a_replayed_trigger_keeps_its_clip() {
     let end = clip_end(&app, Nesting::ScaledAroundCard);
     assert!((rect(first).height_end() - end).abs() < 0.01, "{first:?}");
 }
+
+/// The host paints a menu bar's popup apart from the bar, which a scale can
+/// move out of its card.
+#[test]
+fn a_menubar_popup_is_published_when_its_bar_is_clipped_away() {
+    let wrapper = View::new().class("h-40 shrink-0").child(menubar(3));
+    let app = shared_app(page(card("h-12", wrapper)), WIDE);
+    open_menubar(&app);
+    let view = parent_of_first(&app, Nesting::ScaledInsideCard);
+    scale(&app, view);
+    assert!(app.borrow().menubars.popup.is_some());
+    let access = read(&app);
+    let bar = role(&access, AccessRole::MenuBar);
+    assert_eq!(bar.len(), 1);
+    assert_eq!(bar[0].1.bounds.size.height, 0.);
+    assert_painted(&app, &access, AccessRole::Menu);
+    let menu = role(&access, AccessRole::Menu)[0].0;
+    assert_eq!(access.parent_of(menu), Some(bar[0].0));
+    // No trigger is left, so every item is a row of the popup.
+    let rows = role(&access, AccessRole::MenuItem);
+    let names: Vec<_> = rows
+        .iter()
+        .filter_map(|(_, row)| row.name.clone())
+        .collect();
+    assert_eq!(names, ["Row 0", "Row 1", "Row 2"]);
+    assert_rows_on_labels(&app, &rows, 40.);
+}
+
+/// What the rectangle of the first clip leaves of the node, on screen.
+fn clip_overlap(app: &App, node: NodeId) -> Rect {
+    let clip = painted_clips(app)[0];
+    let app = app.borrow();
+    let mut hits = app.hit_test_entries().iter();
+    let hit = hits.find(|hit| hit.node == node).unwrap();
+    hit.transform
+        .map_or(hit.rect, |t| t.transform_rect_bounds(hit.rect))
+        .intersect(clip)
+}
+
+/// A trigger behind the corner of a rounded mask is not painted, whatever the
+/// opacity or the scale of its bar.
+#[test]
+fn a_menubar_trigger_behind_a_rounded_corner_stays_out() {
+    let triggers = |change: fn(&mut mikui_runtime::AppTree, NodeId)| {
+        // Two pixels of the bar are inside the bottom right corner of the
+        // area, and none of them inside its rounding.
+        let row = View::new()
+            .class("flex flex-row w-[700px] shrink-0")
+            .child(View::new().class("w-95 shrink-0"))
+            .child(menubar(3));
+        let area = ScrollArea::new()
+            .class("h-96 w-96")
+            .child(View::new().class("h-95 shrink-0"))
+            .child(row);
+        let app = shared_app(page(area), WIDE);
+        let bar = custom(&app.borrow(), "menubar");
+        {
+            let mut app = app.borrow_mut();
+            let core = app.core().unwrap().clone();
+            change(core.borrow_mut().tree_mut(), bar);
+            app.rebuild_scene_from_tree();
+        }
+        assert!(app
+            .borrow()
+            .scene()
+            .primitives
+            .iter()
+            .any(|primitive| matches!(primitive, Primitive::PushClipRounded(..))));
+        let shown = clip_overlap(&app, bar);
+        assert!(shown.size.width > 0. && shown.size.height > 0., "{shown:?}");
+        assert!(
+            shown.size.width <= 2. && shown.size.height <= 2.,
+            "{shown:?}"
+        );
+        role(&read(&app), AccessRole::MenuItem).len()
+    };
+    assert_eq!(triggers(|_, _| {}), 0);
+    assert_eq!(triggers(|tree, bar| assert!(tree.set_opacity(bar, 0.5))), 0);
+    // The mask is scaled with what it cuts.
+    let scaled = triggers(|tree, _| {
+        let root = tree.root();
+        assert!(tree.set_scale(root, 0.5));
+    });
+    assert_eq!(scaled, 0);
+}

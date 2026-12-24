@@ -245,27 +245,21 @@ fn painted(app: &WgpuApp, walk: &WalkSnapshot, hit: &HitTestEntry, rect: Rect) -
     let scaled = hit
         .transform
         .and_then(|_| walk.frames.paint_clip(hit.node, hit.value_rect.is_some()));
+    if let Some(clip) = scaled {
+        return clip.cut(rect);
+    }
     let shown = rect
-        .intersect(scaled.or(hit.clip_rect).unwrap_or(viewport))
+        .intersect(hit.clip_rect.unwrap_or(viewport))
         .intersect(viewport);
-    let visible = match scaled {
-        Some(_) => shown.size.width > 0. && shown.size.height > 0.,
-        None => trigger_visible(hit, shown),
-    };
-    visible.then_some(shown)
+    trigger_visible(hit, shown).then_some(shown)
 }
 
 /// The node's frame, cut by the clips it was painted in.
 fn frame(walk: &WalkSnapshot, id: NodeId) -> Result<Rect, FrameError> {
     let frame = walk.frames.get(id)?;
-    let Some(clip) = walk.frames.paint_clip(id, false) else {
-        return Ok(frame);
-    };
-    let shown = frame.intersect(clip);
-    if shown.size.width > 0. && shown.size.height > 0. {
-        Ok(shown)
-    } else {
-        Err(FrameError::FullyClipped)
+    match walk.frames.paint_clip(id, false) {
+        Some(clip) => clip.cut(frame).ok_or(FrameError::FullyClipped),
+        None => Ok(frame),
     }
 }
 
@@ -536,15 +530,9 @@ fn menubars(
             continue;
         };
         let label = props["label"].as_str().map(str::to_owned);
-        let (Some(hit), Ok(frame)) = (hits.of(source).next(), frame(walk, source)) else {
-            // Still the Tab stop, so it stays.
-            access.amend(bar, |node| {
-                node.role = AccessRole::MenuBar;
-                node.name = label;
-            });
-            access.set_bounds(bar, unpainted());
-            continue;
-        };
+        // A bar with nothing painted is still the Tab stop, so it stays. Its
+        // popup is painted apart from it, and can show without it.
+        let shown = hits.of(source).next().zip(frame(walk, source).ok());
         let transform = walk.frames.menubar_transforms[&source];
         let model = menubar::model(props);
         let revision = configuration(&[props]);
@@ -552,7 +540,10 @@ fn menubars(
             node.role = AccessRole::MenuBar;
             node.name = label;
         });
-        access.set_bounds(bar, layout_rect(frame));
+        access.set_bounds(
+            bar,
+            shown.map_or_else(unpainted, |(_, frame)| layout_rect(frame)),
+        );
         let active = (walk.focused_node == Some(source))
             .then(|| {
                 app.menubars
@@ -564,19 +555,22 @@ fn menubars(
         for (index, (menu, rect)) in model
             .menus()
             .iter()
-            .zip(metrics.triggers(&model, hit.rect))
+            .zip(
+                shown
+                    .map(|(hit, _)| metrics.triggers(&model, hit.rect))
+                    .into_iter()
+                    .flatten(),
+            )
             .enumerate()
         {
-            let rect = transform.transform_rect_bounds(rect).intersect(frame);
-            // A rounded mask is kept in the coordinates inside a scale.
-            let visible = if hit.transform.is_some() {
-                rect.size.width > 0. && rect.size.height > 0.
-            } else {
-                trigger_visible(hit, rect)
-            };
-            if !visible {
+            let rect = transform.transform_rect_bounds(rect);
+            let Some(rect) = walk
+                .frames
+                .paint_clip(source, false)
+                .and_then(|clip| clip.cut(rect))
+            else {
                 continue;
-            }
+            };
             let trigger = PartKind::MenubarTrigger(index).id(source, revision);
             access.add_part(
                 trigger,
@@ -596,7 +590,6 @@ fn menubars(
                 access.set_active(bar, trigger);
             }
         }
-        // Only a published bar can own the popup.
         let Some(popup) = popup else { continue };
         let menu = &model.menus()[popup.menu];
         let trigger = AccessTarget::Part(PartKind::MenubarTrigger(popup.menu).id(source, revision));

@@ -292,22 +292,22 @@ pub(crate) fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
     if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
         return false;
     }
-    // A rectangular intersection can still be entirely outside a
-    // rounded scroll mask. Test its nearest point to each clip center.
-    if let Some(clips) = &hit.rounded_clip {
-        for &(clip, radii) in clips.iter() {
-            let nearest = Point::new(
-                clip.center().x.clamp(visible.origin.x, visible.width_end()),
-                clip.center()
-                    .y
-                    .clamp(visible.origin.y, visible.height_end()),
-            );
-            if !crate::types::rect_contains_rounded(clip, radii, nearest) {
-                return false;
-            }
-        }
-    }
-    true
+    hit.rounded_clip
+        .as_ref()
+        .is_none_or(|clips| inside_rounded(clips, visible))
+}
+
+/// A rectangular intersection can still be entirely outside a rounded scroll
+/// mask. Test its nearest point to each clip center.
+fn inside_rounded(clips: &[(Rect, CornerRadii)], visible: Rect) -> bool {
+    clips.iter().all(|&(clip, radii)| {
+        let center = clip.center();
+        let nearest = Point::new(
+            center.x.clamp(visible.origin.x, visible.width_end()),
+            center.y.clamp(visible.origin.y, visible.height_end()),
+        );
+        crate::types::rect_contains_rounded(clip, radii, nearest)
+    })
 }
 
 /// Per-node layout snapshot captured during the walk. The bridge
@@ -3738,6 +3738,7 @@ fn walk_app_tree_inner_with_snapshot(
             .as_ref()
             .is_some_and(|cache| cache.custom_probe.is_some())
             && registry.probe_has_builtin_separator(),
+        marks: frames::PaintMarks::new(snapshot.is_some()),
         ..WalkTraversal::default()
     };
 
@@ -4466,7 +4467,7 @@ fn walk_node_or_cached(
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
-        if entry.key == key {
+        if entry.key == key && entry.marks.serve(&stats.marks) {
             #[cfg(test)]
             if let Some(probe) = &mut cache.custom_probe {
                 probe.eligible_hits += u32::from(probe.roots.contains(&node.id));

@@ -17,12 +17,14 @@
 //! added. Hosts must bind this owned snapshot to their tree/window incarnation
 //! and publication generation, then convert it through their actual view.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 
 use crate::components::ScrollAreaViewport;
-use crate::types::{ActiveTransform, NodeTransform, Point, Primitive, Rect, Scene, Size};
+use crate::types::{
+    ActiveTransform, Affine2, CornerRadii, NodeTransform, Point, Primitive, Rect, Scene, Size,
+};
 
 /// Absence or a geometry case this bounded projection cannot advertise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,36 +53,80 @@ struct PaintMark {
 }
 
 /// The marks of one walk, or of one cached subtree, relative to its start.
+/// Only a walk that captures a snapshot keeps them.
 #[derive(Clone, Debug, Default)]
-pub(super) struct PaintMarks(Vec<PaintMark>);
+pub(super) struct PaintMarks {
+    kept: bool,
+    marks: Vec<PaintMark>,
+}
 
 impl PaintMarks {
+    pub(super) fn new(kept: bool) -> Self {
+        Self {
+            kept,
+            marks: Vec::new(),
+        }
+    }
+
     pub(super) fn len(&self) -> usize {
-        self.0.len()
+        self.marks.len()
+    }
+
+    /// A subtree cached without marks cannot stand in a walk that keeps them.
+    pub(super) fn serve(&self, walk: &Self) -> bool {
+        self.kept || !walk.kept
     }
 
     /// `node` is painted next.
     pub(super) fn record(&mut self, node: NodeId, floating: bool, scene: &Scene) {
-        let at = scene.primitives.len();
-        self.0.push(PaintMark { node, floating, at });
+        if self.kept {
+            let at = scene.primitives.len();
+            self.marks.push(PaintMark { node, floating, at });
+        }
     }
 
     /// A cached range is appended to `scene` next.
     pub(super) fn replay(&mut self, cached: &Self, scene: &Scene) {
-        let base = scene.primitives.len();
-        self.0.extend(cached.0.iter().map(|&mark| PaintMark {
-            at: base + mark.at,
-            ..mark
-        }));
+        if self.kept {
+            let base = scene.primitives.len();
+            self.marks
+                .extend(cached.marks.iter().map(|&mark| PaintMark {
+                    at: base + mark.at,
+                    ..mark
+                }));
+        }
     }
 
     /// The marks from `from` on, relative to the primitive `start`.
     pub(super) fn since(&self, from: usize, start: usize) -> Self {
-        let marks = self.0[from..].iter().map(|&mark| PaintMark {
+        let marks = self.marks[from..].iter().map(|&mark| PaintMark {
             at: mark.at - start,
             ..mark
         });
-        Self(marks.collect())
+        Self {
+            kept: self.kept,
+            marks: marks.collect(),
+        }
+    }
+}
+
+/// Every clip in force at one place in the scene, on screen.
+#[derive(Clone, Debug)]
+pub(crate) struct PaintClip {
+    rect: Rect,
+    /// Rounded masks. One under a rotation counts as its bounding box only.
+    rounded: Arc<Vec<(Rect, CornerRadii)>>,
+}
+
+#[allow(dead_code)] // Read where an accessibility host is compiled.
+impl PaintClip {
+    /// The bounds of what shows of `rect`, if anything does.
+    pub(crate) fn cut(&self, rect: Rect) -> Option<Rect> {
+        let shown = rect.intersect(self.rect);
+        (shown.size.width > 0.0
+            && shown.size.height > 0.0
+            && super::inside_rounded(&self.rounded, shown))
+        .then_some(shown)
     }
 }
 
@@ -107,9 +153,9 @@ pub struct FrameSnapshot {
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
     /// The paint clip on screen around each painted node.
-    clips: HashMap<NodeId, Rect>,
+    clips: HashMap<NodeId, PaintClip>,
     /// The same around each list lifted out of its card, where it was painted.
-    floating_clips: HashMap<NodeId, Rect>,
+    floating_clips: HashMap<NodeId, PaintClip>,
     spinner_geometry: bool,
     overlays: OverlayFrames,
     /// Tooltips painted outside the layout, by their tooltip node.
@@ -132,34 +178,37 @@ impl FrameSnapshot {
     /// The clip on screen in force where `node` was painted, or its list when
     /// that was lifted out of its card.
     #[allow(dead_code)] // Read where an accessibility host is compiled.
-    pub(crate) fn paint_clip(&self, node: NodeId, floating: bool) -> Option<Rect> {
+    pub(crate) fn paint_clip(&self, node: NodeId, floating: bool) -> Option<&PaintClip> {
         floating
             .then(|| self.floating_clips.get(&node))
             .flatten()
             .or_else(|| self.clips.get(&node))
-            .copied()
     }
 
     /// Read from the finished scene the clip in force at each mark: every open
     /// clip as it stood when pushed, a rotated one as its bounding box.
     pub(super) fn record_clips(&mut self, scene: &Scene, marks: &PaintMarks) {
-        let mut marks = marks.0.clone();
+        let mut marks = marks.marks.clone();
         marks.sort_by_key(|mark| mark.at);
         let mut marks = marks.into_iter().peekable();
         let viewport = Rect::new(Point::new(0.0, 0.0), self.viewport);
         let mut transforms = vec![ActiveTransform::IDENTITY];
-        let mut clips = vec![viewport];
+        let outermost = PaintClip {
+            rect: viewport,
+            rounded: Arc::default(),
+        };
+        let mut clips = vec![outermost.clone()];
         for at in 0..=scene.primitives.len() {
             let active = transforms
                 .last()
                 .copied()
                 .unwrap_or(ActiveTransform::IDENTITY);
-            let clip = clips.last().copied().unwrap_or(viewport);
+            let clip = clips.last().unwrap_or(&outermost).clone();
             while let Some(mark) = marks.next_if(|mark| mark.at == at) {
                 if mark.floating {
-                    self.floating_clips.insert(mark.node, clip);
+                    self.floating_clips.insert(mark.node, clip.clone());
                 } else {
-                    self.clips.insert(mark.node, clip);
+                    self.clips.insert(mark.node, clip.clone());
                 }
             }
             match scene.primitives.get(at) {
@@ -169,8 +218,31 @@ impl FrameSnapshot {
                 Some(Primitive::PopTransform) => {
                     transforms.pop();
                 }
-                Some(Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _)) => {
-                    clips.push(active.affine.transform_rect_bounds(*rect).intersect(clip));
+                Some(Primitive::PushClip(rect)) => clips.push(PaintClip {
+                    rect: active
+                        .affine
+                        .transform_rect_bounds(*rect)
+                        .intersect(clip.rect),
+                    ..clip
+                }),
+                Some(Primitive::PushClipRounded(rect, radii)) => {
+                    let Affine2 { a, b, .. } = active.affine;
+                    let shown = active.affine.transform_rect_bounds(*rect);
+                    let mut rounded = clip.rounded;
+                    if b == 0.0 {
+                        let scale = a.abs();
+                        let radii = CornerRadii {
+                            top_left: radii.top_left * scale,
+                            top_right: radii.top_right * scale,
+                            bottom_right: radii.bottom_right * scale,
+                            bottom_left: radii.bottom_left * scale,
+                        };
+                        Arc::make_mut(&mut rounded).push((shown, radii));
+                    }
+                    clips.push(PaintClip {
+                        rect: shown.intersect(clip.rect),
+                        rounded,
+                    });
                 }
                 Some(Primitive::PushSelectionPass(..)) => clips.push(clip),
                 Some(Primitive::PopClip) => {
@@ -400,5 +472,72 @@ fn visible(rect: Rect) -> Result<Rect, FrameError> {
         Err(FrameError::FullyClipped)
     } else {
         Ok(rect)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{walk_app_tree_windowed_with_snapshot, WalkCache, WalkOptions, WalkPaint};
+    use super::*;
+    use mikui_core::components::{Button, Mikui, ScrollArea};
+
+    /// Only a walk that captures a snapshot marks nodes, and a subtree cached
+    /// by one that did not is walked again for it.
+    #[test]
+    fn a_snapshot_has_every_clip_after_a_walk_without_one() {
+        let area = ScrollArea::new().class("h-24").child(Button::new("Copy"));
+        let mut core = Mikui::new().child(area);
+        let button = core
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, NodeKind::Button(_)))
+            .unwrap()
+            .id;
+        let (text_system, offsets) = (mikui_text::BitmapTextSystem::new(), HashMap::new());
+        let options = WalkOptions {
+            viewport: Size::new(400., 600.),
+            theme: crate::theme::WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: crate::BlendSpace::Linear,
+        };
+        let registry = crate::bridge::WgpuRendererRegistry::with_defaults();
+        let mut cache = WalkCache::new();
+        let mut walk = |snapshot: Option<&mut Option<super::super::WalkSnapshot>>| {
+            walk_app_tree_windowed_with_snapshot(
+                core.tree_mut(),
+                &registry,
+                &options,
+                Some(&mut cache),
+                false,
+                WalkPaint::default(),
+                snapshot,
+            )
+            .unwrap()
+            .1
+        };
+        walk(None);
+        assert!(walk(None).reused > 0);
+        let clip = |walked: Option<super::super::WalkSnapshot>| {
+            let frames = walked.unwrap().frames;
+            frames.paint_clip(button, false).map(|clip| clip.rect)
+        };
+        let (mut first, mut replayed) = (None, None);
+        walk(Some(&mut first));
+        assert!(walk(Some(&mut replayed)).reused > 0);
+        let first = clip(first).expect("the button's clip");
+        assert!(first.size.height <= 96., "{first:?}");
+        assert_eq!(clip(replayed), Some(first));
+        // Marks do no harm to a walk that has no use for them.
+        assert!(walk(None).reused > 0);
     }
 }
