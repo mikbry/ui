@@ -51,6 +51,16 @@ struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Items(Vec<Item>);
+impl mikui_runtime::reconcile::RemapIds for Items {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        let item = |item: &Item| Item {
+            control: ids.node(item.control),
+            mark: ids.node(item.mark),
+            ..item.clone()
+        };
+        Self(self.0.iter().map(item).collect())
+    }
+}
 #[derive(Clone)]
 struct Change(Rc<dyn Fn(usize)>);
 impl PartialEq for Change {
@@ -162,6 +172,7 @@ impl LowerToTree for RadioCards {
             return Ok(root);
         }
         tree.set_binding(root, Items(items));
+        tree.declare_ids::<Items>(root);
         if let Some(handler) = self.on_change.clone() {
             tree.set_binding(root, Change(handler));
             tree.set_binding(root, ViewResponse::default());
@@ -182,6 +193,7 @@ impl LowerToTree for RadioCards {
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         Ok(root)
     }
 }

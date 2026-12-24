@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -41,6 +42,34 @@ use crate::headless::Tabs as HeadlessTabs;
 /// keep the trigger bar's own `selected` prop and the panels' `hidden`
 /// classes in lock-step — a caller (or a future backend) that wrote
 /// `selected` by any other route would desync the two.
+/// `selected` is a start value, which the component then owns.
+const BAR: Facts = Facts {
+    own_props: &["selected"],
+    action_props: &["tab_actions.*"],
+    ..Facts::NONE
+};
+
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+/// The panels follow the tab the bar keeps.
+fn declare(tree: &mut AppTree, bar: NodeId) {
+    tree.set_facts(bar, &BAR);
+    tree.set_before_compare(bar, |_, _, kind| {
+        super::keep_in_range(kind, "selected", "labels");
+    });
+    tree.set_after_run(bar, |tree, bar, _| {
+        let Some(node) = tree.get(bar) else { return };
+        let (Some(wrapper), NodeKind::Custom { props, .. }) = (node.parent, &node.kind) else {
+            return;
+        };
+        let selected = props["selected"].as_u64().unwrap_or(0) as usize;
+        update_panel_visibility(tree, wrapper, selected);
+    });
+}
+
 pub struct Tabs {
     tabs: Vec<(String, Box<dyn Component>)>,
     selected: usize,
@@ -165,6 +194,7 @@ impl LowerToTree for Tabs {
         // ever duplicate it.
         let bar = tree.push_custom(wrapper, "tabs", props, "")?;
         tree.own_actions(bar, tab_actions.into_iter().flatten());
+        declare(tree, bar);
 
         for (index, (_, content)) in tabs.iter_mut().enumerate() {
             // Bare `""`/`"hidden"` — not a `""` marker class —
@@ -176,6 +206,7 @@ impl LowerToTree for Tabs {
             // lower *and* every later `select`/`select_next` write-back.
             let panel_class = if index == selected { "" } else { "hidden" };
             let panel = tree.push_view(wrapper, panel_class)?;
+            tree.set_facts(panel, &PANEL);
             // Before the content, whose states are found by the path to it.
             if let Some(key) = crate::views::place_key(content.as_ref()) {
                 tree.set_key(panel, key);

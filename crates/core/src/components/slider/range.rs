@@ -70,6 +70,17 @@ struct Parts {
     label: String,
     output: Option<NodeId>,
 }
+impl mikui_runtime::reconcile::RemapIds for Parts {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            bars: self.bars.map(|id| ids.node(id)),
+            handles: self.handles.map(|id| ids.node(id)),
+            output: self.output.map(|id| ids.node(id)),
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Format(Description);
 impl PartialEq for Format {
@@ -149,6 +160,7 @@ impl LowerToTree for RangeSlider {
             .chain(output)
             .collect();
         tree.set_binding(root, parts);
+        tree.declare_ids::<Parts>(root);
         tree.set_binding(
             root,
             ViewInput {
@@ -165,6 +177,7 @@ impl LowerToTree for RangeSlider {
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         Ok(root)
     }
 }
@@ -256,6 +269,7 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
     binding.focus = Some(parts.handles[parts.model.active()]);
     project(tree, &parts);
     tree.set_binding(root, parts);
+    tree.declare_ids::<Parts>(root);
     tree.set_binding(root, binding);
     true
 }

@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -27,6 +28,13 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// seeds the selection. Native WGPU and opt-in WebGPU canvas write live
 /// selection back to these props; Console retains its existing backend cursor.
 /// See the #601 implementation note for the remaining DOM integration path.
+/// `selected_index` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected_index"],
+    action_props: &["item_actions.*"],
+    ..Facts::NONE
+};
+
 pub struct MenuList {
     items: Vec<String>,
     item_disabled: Vec<bool>,
@@ -178,6 +186,10 @@ impl LowerToTree for MenuList {
         });
         let id = tree.push_custom(parent, "menu_list", props, class)?;
         tree.own_actions(id, item_actions.into_iter().flatten());
+        tree.set_facts(id, &FACTS);
+        tree.set_before_compare(id, |_, _, kind| {
+            super::keep_in_range(kind, "selected_index", "items");
+        });
         Ok(id)
     }
 }

@@ -212,6 +212,7 @@ impl LowerToTree for Questionnaire {
                 handle: input::handle,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         Ok(root)
     }
 }

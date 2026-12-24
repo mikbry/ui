@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
@@ -19,6 +20,11 @@ pub const TYPE_NAME: &str = "menubar";
 
 /// Horizontal command bar. Use [`Self::dropdown`] for menus composed from
 /// shared elements, including nested menus, checkbox and radio items.
+const FACTS: Facts = Facts {
+    action_props: &["actions.*.*"],
+    ..Facts::NONE
+};
+
 pub struct Menubar {
     label: String,
     menus: Vec<Entry>,
@@ -141,6 +147,7 @@ impl LowerToTree for Menubar {
             props["actions"] = json!(actions);
             tree.set_custom_props(id, &props);
             tree.own_actions(id, actions.into_iter().flatten().flatten());
+            tree.set_facts(id, &FACTS);
         }
         Ok(id)
     }

@@ -391,7 +391,8 @@ impl LowerToTree for NavigationMenu {
                 let expanded = indicator(15., 9., '⌃')?;
                 super::view::set_visible(tree, expanded, false);
                 let panel = tree.push_view(wrapper, format!("hidden {}", style.panel))?;
-                tree.set_binding(
+                overlay::bind_indicators(
+                    tree,
                     panel,
                     overlay::Indicators {
                         collapsed,

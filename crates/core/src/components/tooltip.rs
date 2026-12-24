@@ -1,6 +1,7 @@
 //! Tooltip schema shared with the existing WGPU atom: controlled by its host, or
 //! attached to a button.
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
@@ -15,6 +16,18 @@ use crate::overlay::{place_anchored, Anchor, Side};
 /// [`TooltipState`], publishes visibility with [`update`], and places this node
 /// last for WGPU paint order. The description never takes focus or handles
 /// pointer input itself.
+/// A tooltip with a trigger shows and places itself.
+const AUTOMATIC: Facts = Facts {
+    own_props: &[
+        "visible",
+        "anchor_x",
+        "anchor_y",
+        "anchor_width",
+        "anchor_height",
+    ],
+    ..Facts::NONE
+};
+
 pub struct Tooltip {
     props: Value,
     class: String,
@@ -226,12 +239,13 @@ impl LowerToTree for Tooltip {
             let root = tree.push_view(parent, "flex flex-col")?;
             let result = (|| {
                 trigger.lower_to_tree(tree, root, registry)?;
-                tree.push_custom(
+                let id = tree.push_custom(
                     root,
                     "tooltip",
                     self.props.clone(),
                     std::mem::take(&mut self.class),
                 )?;
+                tree.set_facts(id, &AUTOMATIC);
                 Ok(root)
             })();
             if result.is_err() {

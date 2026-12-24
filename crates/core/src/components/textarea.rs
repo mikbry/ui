@@ -1,3 +1,4 @@
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -20,6 +21,12 @@ use crate::headless::TextareaEditState;
 /// Unlike [`super::TextField`], it has no `.on_change(...)` yet. The current
 /// value lives in the tree itself — any code holding a `NodeId` and the tree
 /// reads it back directly.
+/// The value is a start value: the area then owns its text and selection.
+const FACTS: Facts = Facts {
+    own_props: &["value", "caret", "anchor", "preferred_column"],
+    ..Facts::NONE
+};
+
 pub struct Textarea {
     value: String,
     placeholder: String,
@@ -131,6 +138,7 @@ impl LowerToTree for Textarea {
             props["id"] = id.into();
         }
         let id = tree.push_custom(parent, "textarea", props, class)?;
+        tree.set_facts(id, &FACTS);
         if self.autosize {
             tree.set_presentation(
                 id,

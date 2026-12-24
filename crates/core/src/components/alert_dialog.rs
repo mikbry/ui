@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::json;
 
@@ -21,6 +22,23 @@ impl AlertDialogSize {
             Self::Sm => "sm",
         }
     }
+}
+
+/// Whether a dialog is open, and its highlight, are its own state.
+const TRIGGER: Facts = Facts {
+    own_props: &["open", "highlighted"],
+    ..Facts::NONE
+};
+
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+/// Declare what a comparison must keep of one dialog's nodes.
+pub(super) fn declare(tree: &mut AppTree, trigger: NodeId, panel: NodeId) {
+    tree.set_facts(trigger, &TRIGGER);
+    tree.set_facts(panel, &PANEL);
 }
 
 struct DescriptionLink {
@@ -297,7 +315,7 @@ impl LowerToTree for AlertDialog {
             "highlighted": 0,
             "disabled": disabled,
         });
-        tree.push_custom(
+        let trigger = tree.push_custom(
             wrapper_id,
             "alert_dialog_trigger",
             trigger_props,
@@ -312,6 +330,7 @@ impl LowerToTree for AlertDialog {
         let content_style = StyleClass::from_str(content_class.to_owned());
         let _ = content_style.parse()?;
         let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+        declare(tree, trigger, content_id);
         tree.set_presentation(content_id, mikui_style::element::Scrim::MODAL);
         if use_panel {
             tree.set_presentation(content_id, mikui_runtime::view_geometry::OutOfFlow);

@@ -161,9 +161,11 @@ pub struct Facts {
     /// other token, where the component puts them. Anywhere else they are
     /// input.
     pub own_leading_classes: &'static [&'static str],
-    /// Custom props that hold an action id.
+    /// Custom props that hold an action id. An id deeper in a property is
+    /// named by a path: member names joined by `.`, with `*` for every item of
+    /// an array, as in `options.*.action`.
     pub action_props: &'static [&'static str],
-    /// Custom props that hold a node id.
+    /// Custom props that hold a node id, named as `action_props` are.
     pub node_props: &'static [&'static str],
     /// A Text's content, a Button's label, or a TextField's value and
     /// selection, is the component's own state.
@@ -678,10 +680,87 @@ pub(crate) fn named_actions(tree: &AppTree, id: NodeId) -> Vec<ActionId> {
     };
     let mut named: Vec<_> = press_of(found).into_iter().collect();
     if let NodeKind::Custom { props, .. } = &found.kind {
-        let declared = facts(tree, id).action_props.iter();
-        named.extend(declared.filter_map(|&name| props.get(name).and_then(parse::<ActionId>)));
+        let declared = declared_actions(props, facts(tree, id));
+        named.extend(
+            declared
+                .into_iter()
+                .filter_map(|(_, value)| parse::<ActionId>(value)),
+        );
     }
     named
+}
+
+/// What an action is for: a name, and its position in the lists on the way.
+type Purpose = (&'static str, Vec<usize>);
+
+/// Call `visit` for every value inside `value`, with its path and its position
+/// in the arrays on the way. It does not look inside a value `visit` takes.
+fn walk<'a>(
+    value: &'a serde_json::Value,
+    path: &mut String,
+    at: &mut Vec<usize>,
+    visit: &mut impl FnMut(&str, &[usize], &'a serde_json::Value) -> Result<bool, ReconcileError>,
+) -> Result<(), ReconcileError> {
+    use serde_json::Value;
+    let end = path.len();
+    let mut step = |name: &str, index: Option<usize>, value: &'a Value| {
+        if end > 0 {
+            path.push('.');
+        }
+        path.push_str(name);
+        at.extend(index);
+        if !visit(path, at, value)? {
+            walk(value, path, at, visit)?;
+        }
+        at.truncate(at.len() - usize::from(index.is_some()));
+        path.truncate(end);
+        Ok(())
+    };
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .try_for_each(|(name, value)| step(name, None, value)),
+        Value::Array(items) => {
+            (items.iter().enumerate()).try_for_each(|(index, value)| step("*", Some(index), value))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The values in `props` that are declared to hold actions.
+fn declared_actions<'a>(
+    props: &'a serde_json::Value,
+    facts: &Facts,
+) -> Vec<(Purpose, &'a serde_json::Value)> {
+    let mut found = Vec::new();
+    if facts.action_props.is_empty() {
+        return found;
+    }
+    let (mut path, mut at) = (String::new(), Vec::new());
+    let walked = walk(props, &mut path, &mut at, &mut |path, at, value| {
+        let name = facts.action_props.iter().find(|&&name| name == path);
+        found.extend(name.map(|&name| ((name, at.to_vec()), value)));
+        Ok(name.is_some())
+    });
+    debug_assert!(walked.is_ok());
+    found
+}
+
+/// Change every value of `props` that `path` names.
+fn change_at(props: &mut serde_json::Value, path: &str, change: &impl Fn(&mut serde_json::Value)) {
+    let (name, rest) = path.split_once('.').unwrap_or((path, ""));
+    let next = |value: &mut serde_json::Value| {
+        if rest.is_empty() {
+            change(value);
+        } else {
+            change_at(value, rest, change);
+        }
+    };
+    if name == "*" {
+        props.as_array_mut().into_iter().flatten().for_each(next);
+    } else if let Some(value) = props.get_mut(name) {
+        next(value);
+    }
 }
 
 /// The press a `Button` names.
@@ -718,7 +797,7 @@ fn node_actions(tree: &AppTree, id: NodeId, named: &HashSet<ActionId>) -> Vec<Ac
 fn purposes(
     tree: &AppTree,
     nodes: impl Iterator<Item = NodeId> + Clone,
-) -> HashMap<ActionId, &'static str> {
+) -> HashMap<ActionId, Purpose> {
     let mut found = HashMap::new();
     for id in nodes.clone() {
         match &node(tree, id).kind {
@@ -726,12 +805,12 @@ fn purposes(
                 on_press: Some(action),
                 ..
             }) => {
-                found.insert(*action, "on_press");
+                found.insert(*action, ("on_press", Vec::new()));
             }
             NodeKind::Custom { props, .. } => {
-                for &name in facts(tree, id).action_props {
-                    if let Some(action) = props.get(name).and_then(parse) {
-                        found.insert(action, name);
+                for (purpose, value) in declared_actions(props, facts(tree, id)) {
+                    if let Some(action) = parse(value) {
+                        found.insert(action, purpose);
                     }
                 }
             }
@@ -741,7 +820,7 @@ fn purposes(
     for id in nodes {
         for &action in tree.actions.owned(id) {
             if let Some(purpose) = tree.actions.purpose(action) {
-                found.insert(action, purpose);
+                found.insert(action, (purpose, Vec::new()));
             }
         }
     }
@@ -810,24 +889,31 @@ fn validate(live: &mut AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reco
             }
             NodeKind::Custom { props, .. } => {
                 let facts = facts(spare, pair.spare);
-                // Only the members of an object can be declared.
+                // Only what is inside an object can be declared.
                 let members = props.as_object().filter(|_| !is_an_id(props));
                 if members.is_none() && holds_an_id(props) {
                     return Err(Unsupported("an id in a property that is not declared"));
                 }
-                for (name, value) in members.into_iter().flatten() {
-                    if facts.action_props.contains(&name.as_str()) {
+                if members.is_none() {
+                    continue;
+                }
+                let (mut path, mut at) = (String::new(), Vec::new());
+                walk(props, &mut path, &mut at, &mut |path, _, value| {
+                    if facts.action_props.contains(&path) {
                         if !value.is_null() {
                             ids.action(declared(value)?);
                         }
-                    } else if facts.node_props.contains(&name.as_str()) {
+                    } else if facts.node_props.contains(&path) {
                         if !value.is_null() {
                             ids.node(declared(value)?);
                         }
-                    } else if holds_an_id(value) {
+                    } else if is_an_id(value) {
                         return Err(Unsupported("an id in a property that is not declared"));
+                    } else {
+                        return Ok(false);
                     }
-                }
+                    Ok(true)
+                })?;
             }
             _ => {}
         }
@@ -858,11 +944,10 @@ fn check_references(spare: &AppTree, plan: &Plan) -> Result<(), ReconcileError> 
                 found.push((*action, "on_press"));
             }
             NodeKind::Custom { props, .. } => {
-                for &name in facts(spare, pair.spare).action_props {
-                    let Some(value) = props.get(name).filter(|value| !value.is_null()) else {
-                        continue;
-                    };
-                    found.push((declared(value)?, name));
+                for ((name, _), value) in declared_actions(props, facts(spare, pair.spare)) {
+                    if !value.is_null() {
+                        found.push((declared(value)?, name));
+                    }
                 }
             }
             _ => {}
@@ -921,26 +1006,28 @@ fn target_kind(live: Option<&NodeKind>, mut kind: NodeKind, facts: &Facts, ids: 
             button.on_press = button.on_press.map(|id| ids.action(id));
         }
         NodeKind::Custom { props, .. } => {
-            if let Some(props) = props.as_object_mut() {
-                for name in facts.action_props {
-                    if let Some(value) = props.get_mut(*name) {
+            if props.is_object() {
+                for path in facts.action_props {
+                    change_at(props, path, &|value| {
                         if let Some(id) = parse(value) {
                             *value = serde_json::json!(ids.action(id));
                         }
-                    }
+                    });
                 }
-                for name in facts.node_props {
-                    if let Some(value) = props.get_mut(*name) {
+                for path in facts.node_props {
+                    change_at(props, path, &|value| {
                         if let Some(id) = parse(value) {
                             *value = serde_json::json!(ids.node(id));
                         }
-                    }
+                    });
                 }
-                if let Some(NodeKind::Custom { props: old, .. }) = live {
-                    for name in facts.own_props {
-                        if let Some(value) = old.get(*name) {
-                            props.insert((*name).to_owned(), value.clone());
-                        }
+            }
+            if let (Some(props), Some(NodeKind::Custom { props: old, .. })) =
+                (props.as_object_mut(), live)
+            {
+                for name in facts.own_props {
+                    if let Some(value) = old.get(*name) {
+                        props.insert((*name).to_owned(), value.clone());
                     }
                 }
             }
@@ -1092,11 +1179,10 @@ fn write_values(
     slot.key = new_slot.key.clone();
     slot.facts = new_slot.facts;
     live.note_names(id);
-    let slot = &mut live.nodes[index];
     // Not a change: nothing that is shown differs.
     #[cfg(debug_assertions)]
     {
-        slot.meta.clone_from(&new_slot.meta);
+        live.nodes[index].meta.clone_from(&new_slot.meta);
     }
     changed | write_attachments(live, id, &new_slot.attachments, ids)
 }

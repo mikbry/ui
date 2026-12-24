@@ -1,3 +1,4 @@
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AccessRole, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
@@ -196,6 +197,24 @@ pub fn format_number(value: f64) -> String {
 }
 
 /// A focusable chart with one cursor shared by all series.
+/// The row and series a user picked are the chart's own state.
+const FACTS: Facts = Facts {
+    own_props: &["selected", "active_series", "tooltip_dismissed"],
+    ..Facts::NONE
+};
+
+/// Show the kept row in the data the view gives.
+fn keep_choice(kind: &mut NodeKind) {
+    super::keep_in_range(kind, "selected", "categories");
+    super::keep_in_range(kind, "active_series", "series");
+    let NodeKind::Custom { props, .. } = kind else {
+        return;
+    };
+    if let Some(chart) = model(props) {
+        props["a11y"]["description"] = json!(chart.announcement(chart.selected));
+    }
+}
+
 pub struct Chart {
     title: String,
     kind: ChartKind,
@@ -307,7 +326,10 @@ impl LowerToTree for Chart {
             "a11y":{"role":AccessRole::Group, "name":self.title, "focusable":true,
                 "description":self.data.tooltip(0)}
         });
-        tree.push_custom(parent, "chart", props, std::mem::take(&mut self.class))
+        let id = tree.push_custom(parent, "chart", props, std::mem::take(&mut self.class))?;
+        tree.set_facts(id, &FACTS);
+        tree.set_before_compare(id, |_, _, kind| keep_choice(kind));
+        Ok(id)
     }
 }
 

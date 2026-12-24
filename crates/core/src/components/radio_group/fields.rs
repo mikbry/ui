@@ -404,6 +404,7 @@ impl LowerToTree for RadioFields {
                     handle: input,
                 },
             );
+            tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         }
         Ok(outer.unwrap_or(root))
     }

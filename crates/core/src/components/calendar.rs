@@ -535,6 +535,8 @@ fn lower_caption(
 }
 
 fn compact_picker(tree: &mut AppTree, id: NodeId) {
+    // The pickers follow the calendar's month, not a choice of their own.
+    tree.set_facts(id, &mikui_runtime::reconcile::Facts::NONE);
     if let Some(NodeKind::Custom { props, .. }) = tree.get_mut(id).map(|node| &mut node.kind) {
         props["visible_rows"] = json!(6);
         props["trigger_height"] = json!(26);

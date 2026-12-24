@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ClassParseError, NodeId, NodeKind, StyleClass,
 };
@@ -44,6 +45,23 @@ pub use crate::headless::MenuListItem as ContextMenuItem;
 /// state and highlight. Its sibling view owns the original button actions.
 /// Floating hosts leave that view out of layout. The explicit tree API still
 /// exposes it for hosts that walk the content themselves.
+/// Whether the menu is open, and its highlight, are its own state.
+const TRIGGER: Facts = Facts {
+    own_props: &["open", "highlighted"],
+    ..Facts::NONE
+};
+
+/// The host keeps whether a rich menu is open.
+const RICH_TRIGGER: Facts = Facts {
+    action_props: &["actions.*"],
+    ..Facts::NONE
+};
+
+const CONTENT: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
 pub struct ContextMenu {
     trigger_label: String,
     items: Vec<ContextMenuItem>,
@@ -186,6 +204,7 @@ impl LowerToTree for ContextMenu {
                 props["actions"] = json!(actions);
                 tree.set_custom_props(id, &props);
             }
+            tree.set_facts(id, &RICH_TRIGGER);
             return Ok(wrapper_id);
         }
 
@@ -195,11 +214,13 @@ impl LowerToTree for ContextMenu {
             "highlighted": 0,
             "disabled": disabled,
         });
-        tree.push_custom(wrapper_id, "context_menu_trigger", trigger_props, "")?;
+        let trigger = tree.push_custom(wrapper_id, "context_menu_trigger", trigger_props, "")?;
+        tree.set_facts(trigger, &TRIGGER);
 
         let content_style = StyleClass::from_str("hidden".to_string());
         let _ = content_style.parse()?;
         let content_id = tree.push_view_unchecked(wrapper_id, content_style);
+        tree.set_facts(content_id, &CONTENT);
         for (index, item) in items.into_iter().enumerate() {
             let mut button = Button::new(item.label())
                 .variant(ButtonVariant::Ghost)

@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -29,6 +30,13 @@ use crate::headless::SegmentedSelect as HeadlessSegmentedSelect;
 /// Every backend's activation path drives the live selection through
 /// [`select`]/[`select_next`]/[`select_previous`] below — the single
 /// place a transient [`crate::headless::SegmentedSelect`] actually runs.
+/// `selected` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected"],
+    action_props: &["option_actions.*"],
+    ..Facts::NONE
+};
+
 pub struct SegmentedSelect {
     options: Vec<String>,
     selected: usize,
@@ -143,6 +151,10 @@ impl LowerToTree for SegmentedSelect {
         });
         let id = tree.push_custom(parent, "segmented_select", props, class)?;
         tree.own_actions(id, option_actions.into_iter().flatten());
+        tree.set_facts(id, &FACTS);
+        tree.set_before_compare(id, |_, _, kind| {
+            super::keep_in_range(kind, "selected", "options");
+        });
         Ok(id)
     }
 }

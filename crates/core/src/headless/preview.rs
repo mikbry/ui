@@ -25,6 +25,17 @@ impl Timing {
         }
     }
 
+    /// Take the delays and rules of `given`, and keep what has happened.
+    pub(crate) fn configure(&mut self, given: Self) {
+        *self = Self {
+            pinned: self.pinned,
+            since: self.since,
+            active: self.active,
+            suppressed: self.suppressed,
+            ..given
+        };
+    }
+
     /// Keyboard users get a description at once. Pointer users dwell first.
     pub(crate) fn description() -> Self {
         Self {

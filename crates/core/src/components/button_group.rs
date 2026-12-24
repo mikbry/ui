@@ -181,6 +181,7 @@ impl LowerToTree for ButtonGroup {
                 Member::Input(mut input) => {
                     let editor = input.lower_to_tree(tree, group, registry)?;
                     tree.set_binding(group, FieldTarget(editor));
+                    tree.declare_ids::<FieldTarget>(group);
                     tree.set_presentation(
                         editor,
                         ViewGeometry {

@@ -1,5 +1,6 @@
 mod fields;
 pub use fields::{RadioFields, RadioItem};
+use mikui_runtime::reconcile::Facts;
 use std::rc::Rc;
 
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
@@ -19,6 +20,26 @@ use crate::headless::RadioGroup as HeadlessRadioGroup;
 /// [`crate::headless::RadioGroup`]'s own doc for the two differences:
 /// wrapping arrow navigation, and an optional (not clamped-to-0) initial
 /// selection.
+/// `selected` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["selected"],
+    action_props: &["option_actions.*"],
+    ..Facts::NONE
+};
+
+/// A choice that the view no longer offers is no choice.
+fn declare(tree: &mut AppTree, id: NodeId) {
+    tree.set_facts(id, &FACTS);
+    tree.set_before_compare(id, |_, _, kind| {
+        if let NodeKind::Custom { props, .. } = kind {
+            let count = props["options"].as_array().map_or(0, Vec::len);
+            if props["selected"].as_u64() >= Some(count as u64) {
+                props["selected"] = serde_json::Value::Null;
+            }
+        }
+    });
+}
+
 pub struct RadioGroup {
     options: Vec<String>,
     selected: Option<usize>,
@@ -117,7 +138,7 @@ impl LowerToTree for RadioGroup {
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
         let on_change = super::take_handler(tree, &mut self.on_change);
-        tree.push_custom_with_actions(parent, "radio_group", class, |actions| {
+        let id = tree.push_custom_with_actions(parent, "radio_group", class, |actions| {
             let option_actions: Vec<Option<ActionId>> = (0..options.len())
                 .map(|index| {
                     on_change.as_ref().map(|handler| {
@@ -142,7 +163,9 @@ impl LowerToTree for RadioGroup {
                 props["id"] = id.into();
             }
             props
-        })
+        })?;
+        declare(tree, id);
+        Ok(id)
     }
 }
 

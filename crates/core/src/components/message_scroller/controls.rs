@@ -94,6 +94,7 @@ pub(super) fn position_tabs(
     set_selection(tree, &mut input, position);
     tree.set_binding(list, controller);
     tree.set_binding(list, input);
+    tree.declare_ids::<ViewInput>(list);
     Ok(())
 }
 
@@ -144,6 +145,7 @@ fn position_input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32
     drop(model);
     set_selection(tree, &mut input, position);
     tree.set_binding(root, input);
+    tree.declare_ids::<ViewInput>(root);
     controller.wake.request();
     true
 }

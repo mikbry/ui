@@ -36,7 +36,7 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 
-use mikui_runtime::{AppTree, ClassParseError, NodeId};
+use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 
 pub mod accordion;
 pub mod alert;
@@ -233,6 +233,18 @@ pub trait Component: Any {
     }
 }
 
+/// A comparison keeps an index that the user chose. The view may have
+/// shortened the list it points into: then `kind` gets the last item.
+pub(crate) fn keep_in_range(kind: &mut NodeKind, index: &str, list: &str) {
+    let NodeKind::Custom { props, .. } = kind else {
+        return;
+    };
+    let count = props[list].as_array().map_or(0, Vec::len);
+    if props[index].as_u64().is_some_and(|at| at >= count as u64) {
+        props[index] = serde_json::json!(count.checked_sub(1));
+    }
+}
+
 /// Lowering trait — converts a builder value into one or more nodes in an
 /// [`AppTree`] and returns the id of the inserted root for that builder.
 ///
@@ -284,7 +296,7 @@ type LowerFn = std::rc::Rc<
 /// same shape works for every binding.
 #[derive(Clone)]
 pub struct LoweringRegistry {
-    handlers: HashMap<TypeId, LowerFn>,
+    handlers: HashMap<TypeId, (&'static str, LowerFn)>,
 }
 
 impl LoweringRegistry {
@@ -391,9 +403,11 @@ impl LoweringRegistry {
 
     /// Register `T` so the registry can lower it. Re-registering overwrites.
     pub fn register<T: LowerToTree + 'static>(&mut self) -> &mut Self {
-        self.handlers.insert(
-            TypeId::of::<T>(),
-            std::rc::Rc::new(|comp, tree, parent, registry| {
+        let lower: LowerFn = std::rc::Rc::new(
+            |comp: &mut dyn Component,
+             tree: &mut AppTree,
+             parent: NodeId,
+             registry: &LoweringRegistry| {
                 // Same downcast pattern `mikui-web`'s `WebRendererRegistry`
                 // uses: cast `&mut dyn Component` to `&mut dyn Any` (works
                 // because `Component: Any`) and then downcast to the
@@ -412,9 +426,17 @@ impl LoweringRegistry {
                         .then(|| mikui_runtime::source::enter(None))
                 };
                 typed.lower_to_tree(tree, parent, registry)
-            }),
+            },
         );
+        let name = std::any::type_name::<T>();
+        self.handlers.insert(TypeId::of::<T>(), (name, lower));
         self
+    }
+
+    /// The type names of the registered components, for coverage tests.
+    #[doc(hidden)]
+    pub fn registered(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.handlers.values().map(|&(name, _)| name)
     }
 
     pub fn has_lowering_for<T: 'static>(&self) -> bool {
@@ -490,7 +512,7 @@ impl LoweringRegistry {
         let any_ref: &dyn Any = component;
         let type_id = any_ref.type_id();
         let _lowering = crate::views::lowering(type_id);
-        if let Some(handler) = self.handlers.get(&type_id) {
+        if let Some((_, handler)) = self.handlers.get(&type_id) {
             handler(component, &mut tree.building(), parent, self)
         } else {
             Err(ClassParseError::UnknownToken(format!(

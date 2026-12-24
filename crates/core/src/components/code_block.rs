@@ -207,6 +207,8 @@ impl LowerToTree for CodeBlock {
                 },
             );
             mounted.update_button(tree, action, id);
+            tree.declare_ids::<ElementCommand>(id);
+            tree.declare_ids::<crate::components::element_command::ButtonState>(id);
             // Another variant keeps the colours its caller chose.
             let ghost = tree.get(id).is_some_and(|node| {
                 matches!(&node.kind, mikui_runtime::NodeKind::Button(button) if button.variant == ButtonVariant::Ghost)
@@ -225,6 +227,7 @@ impl LowerToTree for CodeBlock {
         }
         mounted.project(tree);
         tree.set_binding(root, mounted);
+        tree.declare_ids::<CodeBlockMount>(root);
         Ok(root)
     }
 }
@@ -246,6 +249,20 @@ pub struct CodeBlockMount {
     recipe: CodeBlockRecipe,
     max_height: Option<usize>,
     expanded_height: Option<usize>,
+}
+
+impl mikui_runtime::reconcile::RemapIds for CodeBlockMount {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            body: ids.node(self.body),
+            controls: self
+                .controls
+                .iter()
+                .map(|&(action, id)| (action, ids.node(id)))
+                .collect(),
+            ..self.clone()
+        }
+    }
 }
 
 impl CodeBlockMount {

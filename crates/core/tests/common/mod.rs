@@ -139,11 +139,12 @@ fn without_ids(value: &Value) -> Value {
                 .map(|(name, value)| (name.clone(), without_ids(value)))
                 .collect(),
         ),
+        Value::Array(items) => Value::Array(items.iter().map(without_ids).collect()),
         value => value.clone(),
     }
 }
 
-fn describe(tree: &AppTree, id: NodeId, own: &[&str]) -> String {
+pub fn describe(tree: &AppTree, id: NodeId, own: &[&str]) -> String {
     let node = tree.get(id).unwrap();
     let mut kind = node.kind.clone();
     match &mut kind {
@@ -183,14 +184,25 @@ fn describe(tree: &AppTree, id: NodeId, own: &[&str]) -> String {
 /// The live tree equals one built fresh from the same input, ids aside, and
 /// with the custom props named in `own` aside.
 pub fn assert_like_fresh(screen: &Screen, fresh: &AppTree, own: &[&str]) {
-    let live = screen.live.borrow();
-    let ours = below(&live, live.root());
+    assert_trees_alike(&screen.live.borrow(), fresh, own);
+}
+
+/// [`assert_like_fresh`] for a live tree that no [`Screen`] holds.
+pub fn assert_trees_alike(live: &AppTree, fresh: &AppTree, own: &[&str]) {
+    let ours = below(live, live.root());
     let theirs = below(fresh, fresh.root());
     assert_eq!(ours.len(), theirs.len(), "node count");
     let map: HashMap<_, _> = theirs.iter().copied().zip(ours.iter().copied()).collect();
-    let ids = Ids::new(map, HashMap::new());
+    let actions = map.iter().filter_map(|(&theirs, &ours)| {
+        Some((
+            fresh.text_change_action(theirs)?,
+            live.text_change_action(ours)?,
+        ))
+    });
+    let actions = actions.collect();
+    let ids = Ids::new(map, actions);
     for (&mine, &other) in ours.iter().zip(&theirs) {
-        assert_eq!(describe(&live, mine, own), describe(fresh, other, own));
+        assert_eq!(describe(live, mine, own), describe(fresh, other, own));
         assert!(
             live.attachments_match(mine, fresh, other, &ids),
             "attachments differ: {:?} and {:?}",

@@ -45,6 +45,17 @@ struct Parts {
     model: Model,
 }
 
+impl mikui_runtime::reconcile::RemapIds for Parts {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            progress: ids.node(self.progress),
+            slider: ids.node(self.slider),
+            rail: self.rail.remap_ids(ids),
+            model: self.model.clone(),
+        }
+    }
+}
+
 impl Component for ControlledProgress {}
 impl LowerToTree for ControlledProgress {
     fn lower_to_tree(
@@ -86,6 +97,7 @@ impl LowerToTree for ControlledProgress {
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         tree.set_binding(
             root,
             Parts {
@@ -95,6 +107,7 @@ impl LowerToTree for ControlledProgress {
                 model: self.model.clone(),
             },
         );
+        tree.declare_ids::<Parts>(root);
         Ok(root)
     }
 }

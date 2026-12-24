@@ -149,7 +149,9 @@ impl MenuContent {
                 menubar: Some(recipe),
             },
             Some(label),
-        )
+        )?;
+        compare::keep_state(tree, root, None);
+        Ok(())
     }
 
     fn lower(

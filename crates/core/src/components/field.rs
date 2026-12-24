@@ -32,6 +32,12 @@ pub enum FieldControl {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct FieldTarget(pub NodeId);
 
+impl mikui_runtime::reconcile::RemapIds for FieldTarget {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
+
 enum LabelAdornment {
     Required,
     Badge(Box<Badge>),
@@ -958,6 +964,7 @@ fn bind_editor_labels(tree: &mut AppTree, group: NodeId) {
         .collect();
     for (id, editor) in bindings {
         tree.set_binding(id, EditorLabel(editor));
+        tree.declare_ids::<EditorLabel>(id);
     }
 }
 
@@ -2285,6 +2292,7 @@ mod tests {
                         handle: |_, _, event, _| matches!(event, ViewEvent::Activate(_)),
                     },
                 );
+                tree.declare_ids::<crate::components::view_input::ViewInput>(root);
                 Ok(root)
             }
         }

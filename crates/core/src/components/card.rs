@@ -310,6 +310,7 @@ impl LowerToTree for Card {
             props["card_target"] = serde_json::json!(id);
             props["card_spacing_options"] = serde_json::json!(self.spacing_options);
             tree.set_custom_props(group, &props);
+            tree.set_facts(group, &PICKER);
         }
         if let Some(direction) = self.direction {
             tree.set_direction(id, Some(direction));
@@ -409,6 +410,12 @@ impl LowerToTree for Card {
         Ok(if picker.is_some() { parent } else { id })
     }
 }
+
+/// The picker names its card.
+const PICKER: mikui_runtime::reconcile::Facts = mikui_runtime::reconcile::Facts {
+    node_props: &["card_target"],
+    ..mikui_runtime::reconcile::Facts::NONE
+};
 
 pub fn spacing_choice(tree: &AppTree, group: NodeId) -> Option<(NodeId, u8)> {
     let group = tree.get(group)?;

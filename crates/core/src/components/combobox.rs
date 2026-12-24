@@ -1,3 +1,4 @@
+use mikui_runtime::reconcile::Facts;
 use mikui_style::element::{ActionHover, Paint, GHOST_HOVER_FILL};
 use std::rc::Rc;
 
@@ -10,6 +11,13 @@ use crate::headless::Combobox as HeadlessCombobox;
 pub const TYPE_NAME: &str = "combobox";
 
 /// Presentation options shared by the DOM and Canvas projections.
+/// The chosen and typed values are start values, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value", "values", "open", "query", "highlighted"],
+    action_props: &["options.*.action"],
+    ..Facts::NONE
+};
+
 #[derive(Clone, Debug, Default)]
 pub struct ComboboxAppearance {
     pub nova: bool,
@@ -249,6 +257,7 @@ impl LowerToTree for Combobox {
             tree.set_presentation(id, action_hover(config_multiple, config_popup));
         }
         tree.own_actions(id, actions);
+        tree.set_facts(id, &FACTS);
         Ok(id)
     }
 }

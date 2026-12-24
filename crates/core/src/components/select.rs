@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use mikui_style::{
     element::{LabelBox, Raised},
@@ -14,6 +15,25 @@ use crate::headless::{
 };
 
 /// A Native Select option. Labels can be translated independently of values.
+/// The choice and the open list are the component's own; `selected` is a
+/// start value.
+const FACTS: Facts = Facts {
+    own_props: &["selected", "open", "highlighted"],
+    action_props: &["option_actions.*"],
+    ..Facts::NONE
+};
+
+fn declare(tree: &mut AppTree, id: NodeId) {
+    tree.set_facts(id, &FACTS);
+    tree.declare_own::<Raised>(id);
+    tree.declare_own::<Typeahead>(id);
+    tree.declare_own::<RowWindow>(id);
+    tree.set_before_compare(id, |_, _, kind| {
+        super::keep_in_range(kind, "selected", "options");
+        super::keep_in_range(kind, "highlighted", "options");
+    });
+}
+
 pub struct SelectOption {
     value: String,
     label: String,
@@ -389,6 +409,7 @@ impl LowerToTree for Select {
             unreachable!()
         };
         props["option_actions"] = json!(actions);
+        declare(tree, id);
         Ok(id)
     }
 }

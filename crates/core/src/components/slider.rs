@@ -2,6 +2,7 @@ pub(crate) mod rail;
 mod range;
 pub use range::RangeSlider;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -28,6 +29,12 @@ use crate::headless::{HeadlessComponent, Slider as HeadlessSlider};
 /// the live value through [`set_value`]/[`set_fraction`]/[`increment`]/
 /// etc. below — the single place a transient [`crate::headless::Slider`]
 /// actually runs.
+/// `value` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value"],
+    ..Facts::NONE
+};
+
 pub struct Slider {
     min: f32,
     max: f32,
@@ -132,7 +139,15 @@ impl LowerToTree for Slider {
             "value": state.value,
             "disabled": state.disabled,
         });
-        tree.push_custom(parent, "slider", props, class)
+        let id = tree.push_custom(parent, "slider", props, class)?;
+        tree.set_facts(id, &FACTS);
+        // The view may have moved the range or the step.
+        tree.set_before_compare(id, |_, _, kind| {
+            if let NodeKind::Custom { props, .. } = kind {
+                props["value"] = json!(model(props).state().value);
+            }
+        });
+        Ok(id)
     }
 }
 

@@ -123,7 +123,7 @@ impl Dialog {
             DialogWidth::Medium => "medium",
             DialogWidth::Default => "default",
         };
-        tree.push_custom(
+        let trigger = tree.push_custom(
             root,
             "alert_dialog_trigger",
             json!({
@@ -139,6 +139,7 @@ impl Dialog {
             root,
             format!("alert-dialog-panel dialog-panel dialog-width-{width} hidden"),
         )?;
+        super::alert_dialog::declare(tree, trigger, panel);
         tree.set_presentation(panel, mikui_runtime::view_geometry::OutOfFlow);
         tree.set_presentation(panel, mikui_style::element::Scrim::MODAL);
         let limit = match self.width {

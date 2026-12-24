@@ -1,4 +1,5 @@
 use super::view::set_visible;
+use mikui_runtime::reconcile::Facts;
 use std::rc::Rc;
 
 use mikui_runtime::{
@@ -129,6 +130,50 @@ impl CommandGroup {
 /// paints which one that is differently from the rest; a highlight cue
 /// is a follow-up, visual-only addition. Selection resets to the first
 /// visible item whenever the query changes.
+/// What is typed and highlighted is the component's own state.
+const QUERY: Facts = Facts {
+    own_props: &["query", "caret", "anchor", "highlighted"],
+    node_props: &[
+        "list",
+        "empty",
+        "groups.*.heading",
+        "groups.*.separator",
+        "groups.*.items.*",
+    ],
+    ..Facts::NONE
+};
+
+/// What shows in the list follows the query.
+const ROW: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+/// Filter the list again by the live query, for rows the view has just given.
+fn declare(tree: &mut AppTree, query: NodeId) {
+    tree.set_facts(query, &QUERY);
+    let list = list_for_query(tree, query).and_then(|list| tree.get(list));
+    let rows: Vec<_> = list.map_or_else(Vec::new, |list| list.children.clone());
+    for row in rows.into_iter().filter(|&row| row != query) {
+        tree.set_facts(row, &ROW);
+    }
+    tree.set_after_run(query, |tree, query, _| {
+        let Some(state) = read_query_state(tree, query) else {
+            return;
+        };
+        refilter(tree, query, &state.query);
+        // Fewer rows may show than the highlight counts.
+        let visible = visible_button_ids(tree, query).len();
+        if let Some(NodeKind::Custom { props, .. }) = tree.get(query).map(|node| &node.kind) {
+            if props["highlighted"].as_u64() >= Some(visible.max(1) as u64) {
+                let mut props = props.clone();
+                props["highlighted"] = json!(0);
+                tree.set_custom_props(query, &props);
+            }
+        }
+    });
+}
+
 pub struct Command {
     items: Vec<CommandItem>,
     groups: Vec<CommandGroup>,
@@ -373,6 +418,7 @@ impl LowerToTree for Command {
             tree.set_custom_props(query_id, &props);
             refilter(tree, query_id, "");
         }
+        declare(tree, query_id);
 
         Ok(wrapper_id)
     }

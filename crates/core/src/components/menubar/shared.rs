@@ -1,5 +1,6 @@
 //! Bind the shared trigger group to anchored action menus.
 
+use mikui_runtime::reconcile::{Ids, RemapIds};
 use std::rc::Rc;
 
 use mikui_runtime::{
@@ -92,6 +93,26 @@ struct Group {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Owner(NodeId);
+
+impl RemapIds for Owner {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
+
+impl RemapIds for Group {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        let remap = |trigger: &Trigger| Trigger {
+            root: ids.node(trigger.root),
+            control: ids.node(trigger.control),
+            ..trigger.clone()
+        };
+        Self {
+            triggers: self.triggers.iter().map(remap).collect(),
+            ..self.clone()
+        }
+    }
+}
 
 impl Menubar {
     pub(super) fn lower_shared(
@@ -228,6 +249,7 @@ fn lower_panel(
     overlay::bind_route(tree, control, root, route_trigger);
     overlay::bind_trigger_group(tree, control, group);
     tree.set_binding(root, Owner(group));
+    tree.declare_ids::<Owner>(root);
     panel
         .content
         .lower_in_bar(tree, registry, root, control, style, &panel.label)?;
@@ -271,6 +293,7 @@ fn project(tree: &mut AppTree, root: NodeId, group: Group) {
         );
     }
     tree.set_binding(root, group);
+    tree.declare_ids::<Group>(root);
 }
 
 fn enabled(tree: &AppTree, group: &Group, width: f32) -> Vec<bool> {

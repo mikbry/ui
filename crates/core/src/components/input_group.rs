@@ -209,6 +209,7 @@ impl LowerToTree for InputGroup {
             }
             prepend_class(tree, editor, recipe.editor)?;
             tree.set_binding(group, FieldTarget(editor));
+            tree.declare_ids::<FieldTarget>(group);
             lower_slots(tree, row, trailing, &recipe, registry)?;
             if !bottom.is_empty() {
                 let end = tree.push_view(group, recipe.block_end)?;
@@ -363,6 +364,7 @@ fn bind_editor_labels(tree: &mut AppTree, group: NodeId, editor: NodeId) {
         .collect();
     for label in labels {
         tree.set_binding(label, super::view_input::EditorLabel(editor));
+        tree.declare_ids::<super::view_input::EditorLabel>(label);
     }
 }
 

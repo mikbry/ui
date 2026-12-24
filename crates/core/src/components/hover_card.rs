@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{
     view_geometry::{ElementAttributes, Frameless, ViewGeometry},
     AppTree, ClassParseError, Direction, NodeId, NodeKind, StyleClass, TextVariant,
@@ -21,6 +22,12 @@ pub const DEFAULT_CLOSE_DELAY_MS: u64 = 300;
 /// A label trigger with a non-modal, text-only preview. The content subtree
 /// stays hidden in flow even when open. Backends project it separately, using
 /// [`Interaction`] with a monotonic clock or immediate terminal selection.
+/// Whether the card is open is its own state.
+const TRIGGER: Facts = Facts {
+    own_props: &["open"],
+    ..Facts::NONE
+};
+
 pub struct HoverCard {
     trigger_label: String,
     trigger: Option<Button>,
@@ -181,7 +188,8 @@ impl LowerToTree for HoverCard {
             "open_delay_ms": self.open_delay.as_millis().min(u64::MAX.into()) as u64,
             "close_delay_ms": self.close_delay.as_millis().min(u64::MAX.into()) as u64,
         });
-        tree.push_custom(wrapper_id, "hover_card_trigger", trigger_props, "")?;
+        let trigger = tree.push_custom(wrapper_id, "hover_card_trigger", trigger_props, "")?;
+        tree.set_facts(trigger, &TRIGGER);
 
         let content_style = StyleClass::from_str("hidden".to_string());
         let _ = content_style.parse()?;

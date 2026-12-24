@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -19,6 +20,29 @@ use crate::headless::Toggle as HeadlessToggle;
 ///     .child(Toggle::new().label("Notifications").checked(true))
 ///     .child(Toggle::new().label("B").aria_label("Bold").pressed(false));
 /// ```
+/// `checked` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["checked"],
+    action_props: &["on_check_action", "on_uncheck_action"],
+    ..Facts::NONE
+};
+
+/// What the toggle is called and whether it is pressed, from its properties.
+fn describe(tree: &mut AppTree, id: NodeId) {
+    let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind) else {
+        return;
+    };
+    let label = props["label"].as_str().filter(|label| !label.is_empty());
+    let semantics = mikui_runtime::AccessSemantics {
+        role: mikui_runtime::AccessRole::ToggleButton(props["checked"] == true),
+        name: label.map(str::to_owned),
+        focusable: true,
+        actions: vec![mikui_runtime::AccessAction::Press],
+        ..Default::default()
+    };
+    tree.set_presentation(id, semantics);
+}
+
 pub struct Toggle {
     label: String,
     aria_label: String,
@@ -150,17 +174,11 @@ impl LowerToTree for Toggle {
             "on_uncheck_action": on_uncheck_action,
         });
         let id = tree.push_custom(parent, "toggle", props, class)?;
-        tree.set_presentation(
-            id,
-            mikui_runtime::AccessSemantics {
-                role: mikui_runtime::AccessRole::ToggleButton(checked),
-                name: (!label.is_empty()).then_some(label),
-                focusable: true,
-                actions: vec![mikui_runtime::AccessAction::Press],
-                ..Default::default()
-            },
-        );
+        describe(tree, id);
         tree.own_actions(id, on_check_action.into_iter().chain(on_uncheck_action));
+        tree.set_facts(id, &FACTS);
+        tree.declare_own::<mikui_runtime::AccessSemantics>(id);
+        tree.set_after_run(id, |tree, id, _| describe(tree, id));
         Ok(id)
     }
 }

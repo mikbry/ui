@@ -230,6 +230,7 @@ impl LowerToTree for AvatarGroup {
                         handle: resize_group,
                     },
                 );
+                tree.declare_ids::<crate::components::view_input::ViewInput>(id);
             }
         }
         Ok(id)

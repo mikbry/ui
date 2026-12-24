@@ -195,6 +195,7 @@ impl LowerToTree for Carousel {
                 visible: self.visible,
             },
         );
+        tree.declare_ids::<Binding>(root);
         let outputs = [root, previous, next]
             .into_iter()
             .chain(caption)
@@ -220,6 +221,7 @@ impl LowerToTree for Carousel {
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         navigate(tree, root, Navigation::Resize, 0.0);
         Ok(root)
     }
@@ -233,6 +235,22 @@ pub struct Parts {
     pub track: NodeId,
     pub next: NodeId,
     pub caption: Option<NodeId>,
+}
+
+impl mikui_runtime::reconcile::RemapIds for Binding {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        let p = self.parts;
+        Self {
+            parts: Parts {
+                previous: ids.node(p.previous),
+                controls: ids.node(p.controls),
+                track: ids.node(p.track),
+                next: ids.node(p.next),
+                caption: p.caption.map(|id| ids.node(id)),
+            },
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

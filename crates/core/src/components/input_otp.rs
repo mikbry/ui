@@ -3,6 +3,7 @@ use std::rc::Rc;
 pub mod slots;
 pub use crate::headless::InputOtpPattern;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
@@ -33,6 +34,13 @@ pub enum InputOtpKey {
 /// action (Pattern A, same shape [`super::Toggle`]'s `on_check`/
 /// `on_uncheck` use), fired by [`apply_key`] the moment [`HeadlessInputOtp::
 /// is_complete`] transitions from `false` to `true`.
+/// `value` is a start value, which the component then owns.
+const FACTS: Facts = Facts {
+    own_props: &["value"],
+    action_props: &["on_complete_action"],
+    ..Facts::NONE
+};
+
 pub struct InputOtp {
     value: String,
     length: usize,
@@ -121,6 +129,7 @@ impl LowerToTree for InputOtp {
             "on_complete_action": on_complete_action,
         });
         let id = tree.push_custom(parent, "input_otp", props, class)?;
+        tree.set_facts(id, &FACTS);
         tree.own_actions(id, on_complete_action);
         Ok(id)
     }
