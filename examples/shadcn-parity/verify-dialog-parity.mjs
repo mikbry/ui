@@ -10,8 +10,15 @@
 // matching light cases.
 import assert from 'node:assert/strict';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
-import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
-import {DRAWN, escape, ledger, mouse, pixels, until, useAmiri} from './modal-parity.mjs';
+
+// Headless Linux can report no pointing device, and then no hover style
+// applies. Set before measure-input-text.mjs, which reads the variable, loads.
+process.env.CHROME_EXTRA_ARGS ??= '';
+if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
+  process.env.CHROME_EXTRA_ARGS += ' --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+}
+const {closeServer, evaluate, port, withPage} = await import('./measure-input-text.mjs');
+const {DRAWN, escape, ledger, mouse, pixels, until, useAmiri} = await import('./modal-parity.mjs');
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5];
