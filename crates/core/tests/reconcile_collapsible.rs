@@ -167,23 +167,39 @@ fn own_state_survives_a_run_that_changes_something_else() {
     }
 }
 
-/// `bg-muted` is the open highlight, so a caller's own use of the token counts
-/// as the component's state too.
+/// `bg-muted` is the open highlight, which the component puts in front of every
+/// other class. A caller's own use of the token is input: a run can remove it,
+/// open or closed.
 #[test]
-fn way_a_cannot_tell_a_callers_highlight_token_from_the_components() {
+fn a_callers_highlight_token_is_told_apart_from_the_components() {
     let log = Log::default();
-    let first = Input {
+    let tinted = Input {
         class: "bg-muted",
         ..input(Form::Highlight)
     };
-    let trial = Trial::new(view(first, &log));
-    trial.run(view(input(Form::Highlight), &log)).unwrap();
-    let tree = trial.live.borrow();
-    let root = tree.get(tree.root()).unwrap().children[0];
-    assert!(
-        tree.get(root).unwrap().class.raw().contains("bg-muted"),
-        "wrong: the caller removed it"
-    );
+    let tokens = |trial: &Trial| {
+        let tree = trial.live.borrow();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        let class = tree.get(root).unwrap().class.raw().to_owned();
+        class
+            .split_whitespace()
+            .filter(|&t| t == "bg-muted")
+            .count()
+    };
+    for open in [false, true] {
+        let trial = Trial::new(view(tinted, &log));
+        if open {
+            press(&trial);
+        }
+        trial.run(view(tinted, &log)).unwrap();
+        assert_eq!(tokens(&trial), 1 + usize::from(open));
+        trial.run(view(input(Form::Highlight), &log)).unwrap();
+        assert_eq!(tokens(&trial), usize::from(open), "open: {open}");
+        trial.run(view(tinted, &log)).unwrap();
+        assert_eq!(tokens(&trial), 1 + usize::from(open));
+        press(&trial);
+        assert_eq!(tokens(&trial), 1 + usize::from(!open));
+    }
 }
 
 #[test]

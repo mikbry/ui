@@ -1,13 +1,18 @@
 //! Memory of the comparison trial, counted in the bytes asked of the
 //! allocator. `trial_memory <T|M> <A|B>` measures the 300 row table,
-//! `trial_memory seven` runs a small view of all seven components.
+//! `trial_memory seven` runs a small view of all seven components. It fails
+//! when a run leaves memory behind that it should not.
+//!
+//! Both ways are counted above one baseline: the bare table that way A lowers
+//! from the raw input. A peak is the largest count above it, so it includes
+//! what a way keeps between runs.
 
 mod trial_common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
 
-use mikui_core::components::trial::table::{DescribedTable, TableData};
+use mikui_core::components::trial::table::DescribedTable;
 use mikui_core::components::trial::{Compared, Trial, Update};
 use mikui_core::components::{
     Accordion, AccordionItem, Button, Checkbox, Collapsible, DropdownMenu, MenuEntry, Table,
@@ -58,36 +63,27 @@ fn live() -> isize {
     LIVE.load(Relaxed)
 }
 
-/// What `run` needed at most above what was live before it.
-fn peak_of(run: impl FnOnce()) -> isize {
-    let before = live();
-    PEAK.store(before, Relaxed);
+/// The largest count above `floor` while `run` ran.
+fn peak_above(floor: isize, run: impl FnOnce()) -> isize {
+    PEAK.store(live(), Relaxed);
     run();
-    PEAK.load(Relaxed) - before
+    PEAK.load(Relaxed) - floor
 }
 
 trait Way: Sized {
-    fn mount(input: &Input) -> Self;
+    fn new() -> Self;
     fn run(&mut self, input: &Input);
-    /// A tree with nothing but what the way's first run lowers.
-    fn bare(input: &Input) -> Trial;
     /// A run that is built and not applied.
     fn throw_away(&self, input: &Input);
 }
 
 impl Way for Compared<Input, Table> {
-    fn mount(input: &Input) -> Self {
-        let mut way = Compared::new(view_a);
-        way.run(input);
-        way
+    fn new() -> Self {
+        Compared::new(view_a)
     }
 
     fn run(&mut self, input: &Input) {
         self.update(input.clone()).expect("the run applies");
-    }
-
-    fn bare(input: &Input) -> Trial {
-        Trial::new(view_a(input))
     }
 
     fn throw_away(&self, input: &Input) {
@@ -96,19 +92,12 @@ impl Way for Compared<Input, Table> {
 }
 
 impl Way for DescribedTable<Input> {
-    fn mount(input: &Input) -> Self {
-        let mut way = DescribedTable::new(view_b);
-        way.run(input);
-        way
+    fn new() -> Self {
+        DescribedTable::new(view_b)
     }
 
     fn run(&mut self, input: &Input) {
         self.update(input.clone()).expect("the run applies");
-    }
-
-    fn bare(input: &Input) -> Trial {
-        let data: TableData = view_b(input);
-        Trial::new(data.component())
     }
 
     fn throw_away(&self, input: &Input) {
@@ -118,8 +107,8 @@ impl Way for DescribedTable<Input> {
 
 /// The input, and the same input with one cell's text changed to another of
 /// the same length.
-fn inputs(mixed: bool) -> (Input, Input) {
-    let a = raw(mixed, 300);
+fn inputs(shape: Shape) -> (Input, Input) {
+    let a = raw(shape, 300);
     let mut b = (*a).clone();
     let text = &mut b.rows[150].texts[1];
     text.pop();
@@ -127,31 +116,37 @@ fn inputs(mixed: bool) -> (Input, Input) {
     (a, std::rc::Rc::new(b))
 }
 
-fn table<W: Way>(name: &str, mixed: bool) {
-    let (a, b) = inputs(mixed);
+fn table<W: Way>(name: &str, shape: Shape) {
+    let (a, b) = inputs(shape);
     // Once through everything, so that what is set up once is not counted.
     {
-        let mut way = W::mount(&a);
+        let mut way = W::new();
+        way.run(&a);
         way.run(&b);
         way.throw_away(&b);
-        drop(W::bare(&a));
+        drop(Trial::new(view_a(&a)));
     }
     println!("case {name}: 300 rows, bytes");
     let start = live();
 
-    let bare = W::bare(&a);
+    let bare = Trial::new(view_a(&a));
     let alone = live() - start;
     drop(bare);
     assert_eq!(live(), start, "the bare table left memory behind");
+    let floor = start + alone;
 
-    let mut way = W::mount(&a);
-    let mounted = live() - start;
+    let mut way = None;
+    let mounting = peak_above(floor, || {
+        let mounted = way.insert(W::new());
+        mounted.run(&a);
+    });
+    let mut way = way.expect("mounted");
     let level = live();
     let mut retained = [0; 3];
     let mut peaks = [0; 2];
     for run in 1..=1000 {
         let input = if run % 2 == 1 { &b } else { &a };
-        let peak = peak_of(|| way.run(input));
+        let peak = peak_above(floor, || way.run(input));
         match run {
             1 => (retained[0], peaks[0]) = (live() - level, peak),
             100 => retained[1] = live() - level,
@@ -162,22 +157,24 @@ fn table<W: Way>(name: &str, mixed: bool) {
     }
 
     let before = live();
-    let peak = peak_of(|| way.throw_away(&b));
+    let thrown = peak_above(floor, || way.throw_away(&b));
     let after = live();
+    assert_eq!(after, before, "a thrown away run left memory behind");
     drop(way);
     let end = live();
 
     println!("{name} table-alone {alone}");
-    println!("{name} mounted-with-way {mounted}");
-    println!("{name} kept-between-runs-above-table {}", mounted - alone);
-    println!("{name} peak-above-during-first-run {}", peaks[0]);
-    println!("{name} peak-above-during-any-run {}", peaks[1]);
+    println!("{name} kept-between-runs-above-table {}", level - floor);
+    println!("{name} peak-above-table-at-mount {mounting}");
+    println!("{name} peak-above-table-first-run {}", peaks[0]);
+    println!("{name} peak-above-table-any-run {}", peaks[1]);
+    println!("{name} peak-above-table-thrown-away-run {thrown}");
+    let largest = mounting.max(peaks[1]).max(thrown);
+    println!("{name} peak-above-table-largest {largest}");
     println!("{name} retained-after-1-run {}", retained[0]);
     println!("{name} retained-after-100-runs {}", retained[1]);
     println!("{name} retained-after-1000-runs {}", retained[2]);
-    println!("{name} thrown-away-run-before {}", before - start);
-    println!("{name} thrown-away-run-after {}", after - start);
-    println!("{name} thrown-away-run-peak-above {peak}");
+    println!("{name} thrown-away-run-left {}", after - before);
     println!("{name} left-after-drop-of-everything {}", end - start);
     assert_eq!(end, start, "memory was left behind");
 }
@@ -298,6 +295,20 @@ fn seven_components() {
         DROPPED.load(Relaxed) - dropped_before,
         end - start,
     );
+    let grown = |mark: &(i32, usize, usize, usize, isize, usize, usize)| {
+        let &(_, actions, nodes, slots, bytes, made, dropped) = mark;
+        (actions, nodes, slots, bytes, made - dropped)
+    };
+    assert_eq!(
+        grown(&marks[0]),
+        grown(&marks[1]),
+        "the tree, its memory or its handlers grew between run 100 and run 10000"
+    );
+    assert_eq!(
+        MADE.load(Relaxed) - made_before,
+        DROPPED.load(Relaxed) - dropped_before,
+        "a handler was not dropped"
+    );
     assert_eq!(end, start, "memory was left behind");
 }
 
@@ -308,11 +319,11 @@ fn main() {
         ["seven"] => seven_components(),
         [table_name @ ("T" | "M"), way @ ("A" | "B")] => {
             let name = format!("{way}-{table_name}");
-            let mixed = table_name == "M";
+            let shape = Shape::named(table_name);
             if way == "A" {
-                table::<Compared<Input, Table>>(&name, mixed);
+                table::<Compared<Input, Table>>(&name, shape);
             } else {
-                table::<DescribedTable<Input>>(&name, mixed);
+                table::<DescribedTable<Input>>(&name, shape);
             }
         }
         _ => panic!("usage: trial_memory <T|M> <A|B>, or trial_memory seven"),

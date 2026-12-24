@@ -705,6 +705,10 @@ pub struct AppTree {
     /// The value each composing `TextField` had before its composition. Kept
     /// off the node, so its revision does not move. Never printed.
     compositions: std::collections::HashMap<NodeId, Composition>,
+    /// A decided component was asked to change. Only a run of the view can
+    /// answer, also when no state changed. Not the dirty flag: nothing shown
+    /// has changed.
+    run_due: bool,
 }
 
 /// An open composition. Never printed, because it can hold a password.
@@ -938,6 +942,7 @@ impl AppTree {
             // The draft collects only its own reports.
             reports: Default::default(),
             compositions: self.compositions.clone(),
+            run_due: self.run_due,
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -951,6 +956,7 @@ impl AppTree {
             self.actions.swap_allocations(&mut draft.actions);
             std::mem::swap(&mut self.compositions, &mut draft.compositions);
             self.reports.append(&mut draft.reports);
+            self.run_due = draft.run_due;
         }
         (result, draft)
     }
@@ -970,6 +976,7 @@ impl AppTree {
             focused_text_field: None,
             reports: Default::default(),
             compositions: Default::default(),
+            run_due: false,
         };
         // The root is allocated like any other node so its NodeId follows the
         // same `(index, generation)` shape FFI handles use.
@@ -1262,6 +1269,19 @@ impl AppTree {
                 .is_some_and(|facts| facts.decided)
     }
 
+    /// Say that a decided component was asked to change.
+    #[doc(hidden)]
+    pub fn request_run(&mut self) {
+        self.run_due = true;
+    }
+
+    /// Whether a run is due because of [`request_run`](Self::request_run),
+    /// which this forgets.
+    #[doc(hidden)]
+    pub fn take_run_request(&mut self) -> bool {
+        std::mem::take(&mut self.run_due)
+    }
+
     /// Declare that the `T` attached to `id` holds node or action ids.
     #[doc(hidden)]
     pub fn declare_ids<T: crate::reconcile::RemapIds + 'static>(&mut self, id: NodeId) {
@@ -1278,6 +1298,15 @@ impl AppTree {
     #[doc(hidden)]
     pub fn declare_moved<T: 'static>(&mut self, id: NodeId) {
         self.declare::<T>(id, |meta| meta.moves = true);
+    }
+
+    /// Declare what an action is for. A comparison pairs a node's actions by
+    /// it, so an id never passes to a handler of another purpose. An action
+    /// named by a `Button`'s `on_press` or by a declared custom property does
+    /// not need it: that name is its purpose.
+    #[doc(hidden)]
+    pub fn set_action_purpose(&mut self, id: ActionId, purpose: &'static str) {
+        self.actions.set_purpose(id, purpose);
     }
 
     /// Put a newer handler behind a live action id, which stays.
@@ -2258,6 +2287,9 @@ impl AppTree {
         }
         let (changed, text_changed) = self.update_text_field(id, value, caret, anchor, None);
         if text_changed && !self.compositions.contains_key(&id) {
+            if self.is_decided(id) {
+                self.request_run();
+            }
             self.queue_text_report(id);
         }
         changed
@@ -2311,6 +2343,13 @@ impl AppTree {
         let Some(composition) = self.compositions.remove(&id) else {
             return;
         };
+        let typed = matches!(
+            self.get(id).map(|node| &node.kind),
+            Some(NodeKind::TextField(field)) if field.value != composition.before
+        );
+        if typed && self.is_decided(id) {
+            self.request_run();
+        }
         // First what was typed, so that a waiting text does not lose it.
         self.queue_composed_text(id, &composition.before);
         if let Some(text) = composition.waiting {
@@ -2385,6 +2424,7 @@ impl AppTree {
         }
         self.set_binding(id, TextChange(action));
         self.declare_ids::<TextChange>(id);
+        self.set_action_purpose(action, "on_change");
         true
     }
 

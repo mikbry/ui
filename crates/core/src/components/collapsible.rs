@@ -44,6 +44,7 @@ pub struct Collapsible {
     highlight_open: bool,
     on_toggle: Option<std::rc::Rc<dyn Fn()>>,
     decided: bool,
+    on_open_change: Option<Box<dyn Fn(bool)>>,
 }
 
 impl Collapsible {
@@ -61,6 +62,7 @@ impl Collapsible {
             highlight_open: false,
             on_toggle: None,
             decided: false,
+            on_open_change: None,
         }
     }
 
@@ -115,6 +117,14 @@ impl Collapsible {
         self
     }
 
+    /// Trial of the comparison: report the wanted open state, which makes the
+    /// component decided.
+    #[doc(hidden)]
+    pub fn trial_on_open_change(mut self, handler: impl Fn(bool) + 'static) -> Self {
+        self.on_open_change = Some(Box::new(handler));
+        self
+    }
+
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
         self
@@ -149,6 +159,7 @@ impl LowerToTree for Collapsible {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
+        self.decided |= self.on_open_change.is_some();
         if let Some(layout) = self.layout.take() {
             return self.lower_composition(tree, parent, registry, layout, &class);
         }
@@ -184,12 +195,9 @@ impl LowerToTree for Collapsible {
             ),
             None => None,
         };
-        let on_toggle_action = self.on_toggle.take().map(|handler| {
-            tree.actions_mut().register_local(move |ctx| {
-                handler();
-                ctx.mark_dirty();
-            })
-        });
+        let on_toggle_action = self
+            .toggle_handler()
+            .map(|handler| tree.actions_mut().register_local(handler));
 
         let (trigger_id, content_id) = disclosure::push_disclosure_trigger(
             tree,
@@ -237,6 +245,25 @@ impl LowerToTree for Collapsible {
 }
 
 impl Collapsible {
+    /// What a press runs, if anything listens. The wanted value is the
+    /// opposite of what the view gave.
+    fn toggle_handler(&mut self) -> Option<impl FnMut(&mut mikui_runtime::RuntimeCtx)> {
+        let on_toggle = self.on_toggle.take();
+        let report = self.on_open_change.take();
+        let wanted = !self.open;
+        (on_toggle.is_some() || report.is_some()).then_some(
+            move |ctx: &mut mikui_runtime::RuntimeCtx| {
+                if let Some(handler) = &on_toggle {
+                    handler();
+                }
+                if let Some(report) = &report {
+                    report(wanted);
+                }
+                ctx.mark_dirty();
+            },
+        )
+    }
+
     fn lower_composition(
         &mut self,
         tree: &mut AppTree,
@@ -279,12 +306,9 @@ impl Collapsible {
             pending.extend(node.children.iter());
         }
         if let (Some((trigger, mut props)), Some(panel)) = (trigger, panel) {
-            let action = self.on_toggle.take().map(|handler| {
-                tree.register_node_action(trigger, move |ctx| {
-                    handler();
-                    ctx.mark_dirty();
-                })
-            });
+            let action = self
+                .toggle_handler()
+                .and_then(|handler| tree.register_node_action(trigger, handler));
             props["disabled"] = serde_json::json!(self.disabled || props["disabled"] == true);
             props["open"] = serde_json::json!(self.open);
             props["panel"] = serde_json::json!(panel);

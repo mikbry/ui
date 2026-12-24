@@ -296,13 +296,17 @@ fn a_replaced_handler_may_enter_the_tree_again() {
 
 #[test]
 fn a_text_field_in_a_moved_item_keeps_its_text_focus_and_composition() {
+    let log = Rc::new(RefCell::new(Vec::new()));
     let build = |keys: &[&'static str]| {
-        keys.iter().fold(Accordion::new(), |accordion, &key| {
+        let group = Accordion::new().multiple(true);
+        keys.iter().fold(group, |accordion, &key| {
+            let log = log.clone();
+            let field = TextField::new(key).on_change(move |text| log.borrow_mut().push(text));
             accordion.item(
                 AccordionItem::new(key)
                     .trial_key(key)
                     .open(true)
-                    .child(TextField::new(key)),
+                    .child(field),
             )
         })
     };
@@ -310,6 +314,7 @@ fn a_text_field_in_a_moved_item_keeps_its_text_focus_and_composition() {
     let field = find(&trial.live.borrow(), |kind| {
         matches!(kind, mikui_runtime::NodeKind::TextField(_))
     })[1];
+    assert_eq!(open_items(&trial), [true, true], "the field is on screen");
     {
         let mut tree = trial.live.borrow_mut();
         tree.focus_text_field(field);
@@ -317,14 +322,22 @@ fn a_text_field_in_a_moved_item_keeps_its_text_focus_and_composition() {
         tree.edit_text_field(field, "bに", 4, Some(1));
     }
     trial.run(build(&["b", "new", "a"])).unwrap();
-    let tree = trial.live.borrow();
-    assert_eq!(tree.focused_text_field(), Some(field));
-    let Some(mikui_runtime::NodeKind::TextField(props)) = tree.get(field).map(|node| &node.kind)
-    else {
-        panic!("the field is gone");
-    };
-    assert_eq!(
-        (props.value.as_str(), props.caret, props.anchor),
-        ("bに", 4, Some(1))
-    );
+    assert!(open_items(&trial)[0], "and still is, after its move");
+    {
+        let mut tree = trial.live.borrow_mut();
+        assert_eq!(tree.focused_text_field(), Some(field));
+        let Some(mikui_runtime::NodeKind::TextField(props)) =
+            tree.get(field).map(|node| &node.kind)
+        else {
+            panic!("the field is gone");
+        };
+        assert_eq!(
+            (props.value.as_str(), props.caret, props.anchor),
+            ("bに", 4, Some(1))
+        );
+        assert!(tree.take_action_report().is_none(), "still composing");
+        tree.end_text_composition(field);
+    }
+    assert!(!trial.answer(View::new).unwrap(), "it owns its text");
+    assert_eq!(*log.borrow(), ["bに"]);
 }

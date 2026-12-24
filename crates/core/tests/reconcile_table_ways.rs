@@ -295,3 +295,37 @@ fn both_ways_let_a_replaced_handler_enter_the_tree_again() {
         assert_eq!(drops.get(), 2, "{name}");
     }
 }
+
+/// The old handler's last owner is the old data, which the described table
+/// drops after it has released the tree.
+#[test]
+fn a_replaced_handler_of_a_described_table_may_enter_the_tree_again() {
+    let drops = Rc::new(Count::new(0));
+    let mut table = DescribedTable::new(TableData::clone);
+    let live = Rc::downgrade(&table.trial().live);
+    let data = |handler: Rc<dyn Fn()>| TableData {
+        rows: vec![Row {
+            key: 1,
+            class: String::new(),
+            cells: vec![Cell::Button {
+                label: "Edit".into(),
+                disabled: false,
+                on_press: Some(handler),
+            }],
+        }],
+    };
+    let guarded = || {
+        let guard = Reenter(live.clone(), drops.clone());
+        data(Rc::new(move || {
+            let _keep = &guard;
+        }))
+    };
+    table.update(guarded()).unwrap();
+    table.update(guarded()).unwrap();
+    assert_eq!(drops.get(), 1, "replaced");
+    table.update(data(Rc::new(|| {}))).unwrap();
+    assert_eq!(drops.get(), 2);
+    table.update(guarded()).unwrap();
+    table.update(TableData::default()).unwrap();
+    assert_eq!(drops.get(), 3, "removed with its row");
+}

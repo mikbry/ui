@@ -425,3 +425,25 @@ fn a_replaced_handler_may_enter_the_tree_again() {
     trial.run(View::new()).unwrap();
     assert_eq!(drops.get(), 2);
 }
+
+/// The application takes the composed text as it is while the composition is
+/// open: that is what it then shows, whatever is typed afterwards.
+#[test]
+fn a_given_text_equal_to_the_composed_one_is_kept_when_typing_goes_on() {
+    let log = Log::default();
+    let trial = Trial::new(view(decided(), &log));
+    composition(&trial, true);
+    edit(&trial, "Adaに", 6, None);
+    let next = Input {
+        value: "Adaに",
+        ..decided()
+    };
+    let before = marks(&trial);
+    trial.run(view(next, &log)).unwrap();
+    assert_untouched(&trial, before);
+    edit(&trial, "Adaにほ", 9, None);
+    composition(&trial, false);
+    assert_eq!(props(&trial).value, "Adaに");
+    fire(&trial);
+    assert_eq!(reports(&log), [(1, "Adaにほ".into())]);
+}

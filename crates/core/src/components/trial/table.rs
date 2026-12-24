@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use mikui_runtime::reconcile::{reconcile, NodeKey, ReconcileError};
+use mikui_runtime::reconcile::{reconcile_within, NodeKey, ReconcileError};
 use mikui_runtime::tree::Retired;
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind, StyleClass, TableSectionKind};
 use serde_json::json;
@@ -139,8 +139,9 @@ impl<Input> Update<Input> for DescribedTable<Input> {
         }
         match &self.shown {
             None => self.trial.run(data.component())?,
+            // What a run replaces is dropped as in way A: after the borrow.
             Some(shown) => Retired::with_borrow(&self.trial.live, |live, retired| {
-                patch(&self.trial, shown, &data, live, retired)
+                patch(&self.trial, shown, &data, &mut retired.scope(live))
             })?,
         }
         // The old data, with its handlers, is dropped after the borrow.
@@ -163,7 +164,6 @@ fn patch(
     shown: &TableData,
     data: &TableData,
     live: &mut AppTree,
-    retired: &mut Retired,
 ) -> Result<(), ReconcileError> {
     let table = children(live, live.root())[0];
     let section = match children(live, table).first() {
@@ -215,7 +215,7 @@ fn patch(
         } else {
             let spare = trial.build(Table::new().row(row.component()));
             let spare_row = (0..3).fold(spare.0.root(), |id, _| children(&spare.0, id)[0]);
-            reconcile(live, id, spare.0, spare_row, retired)?;
+            reconcile_within(live, id, spare.0, spare_row)?;
         }
     }
     live.reorder_children(section, &order);

@@ -25,6 +25,7 @@ pub struct Button {
     feedback_icon: Option<(ButtonIconPosition, mikui_runtime::IconDocument)>,
     details: Option<Box<ButtonDetails>>,
     decided: bool,
+    on_pressed_change: Option<std::rc::Rc<dyn Fn(bool)>>,
 }
 
 impl Button {
@@ -44,6 +45,7 @@ impl Button {
             feedback_icon: None,
             details: None,
             decided: false,
+            on_pressed_change: None,
         }
     }
 
@@ -221,6 +223,14 @@ impl Button {
         self
     }
 
+    /// Trial of the comparison: report the wanted pressed state of a toggle
+    /// button, which makes it decided.
+    #[doc(hidden)]
+    pub fn trial_on_pressed_change(mut self, handler: impl Fn(bool) + 'static) -> Self {
+        self.on_pressed_change = Some(std::rc::Rc::new(handler));
+        self
+    }
+
     /// Replace the configured icon while pressed or after a successful copy.
     pub fn feedback_icon(
         mut self,
@@ -285,6 +295,14 @@ impl LowerToTree for Button {
         let _ = style.parse()?;
         let submit = self.submit && !self.has_href();
         let command = self.command.take().filter(|_| !self.has_href());
+        // What a press asks for: the opposite of what the view gave.
+        let wanted = match (&command, self.on_pressed_change.take()) {
+            (Some(element_command::ButtonCommand::Toggle(pressed)), Some(report)) => {
+                Some((report, !pressed))
+            }
+            _ => None,
+        };
+        let decided = self.decided || wanted.is_some();
         let action_id: Option<ActionId> =
             (submit || on_press.is_some() || command.is_some()).then(|| {
                 // Wrap the v0.4.1-style `Fn()` into the runtime's
@@ -294,6 +312,9 @@ impl LowerToTree for Button {
                 tree.actions_mut().register_local(move |ctx| {
                     if let Some(handler) = &on_press {
                         handler();
+                    }
+                    if let Some((report, value)) = &wanted {
+                        report(*value);
                     }
                     ctx.mark_dirty();
                 })
@@ -365,7 +386,7 @@ impl LowerToTree for Button {
         }
         if let Some(command) = command {
             let icon = self.feedback_icon.take();
-            element_command::bind_button(tree, id, command, icon, self.decided);
+            element_command::bind_button(tree, id, command, icon, decided);
         }
         Ok(id)
     }

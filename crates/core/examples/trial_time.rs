@@ -1,26 +1,34 @@
 //! Time of one run, for the comparison trial. One case per process:
-//! `trial_time <way A|B> <table T|M> <operation> <rows> [runs]`.
+//! `trial_time <way A|B> <table T|M|S> <operation> <rows> [runs]`. Table S, with
+//! row selection, is measured with way A only.
 //!
 //! Operations: `same` and `longer` change one cell to a text of the same length
 //! or a longer one, `none` changes nothing, `sort` reverses the rows, `insert`
 //! adds a row in the middle, `layout` times the layout after a change, `skip`
 //! and `sleep` check the measurement itself, `equal` checks that both ways
-//! mount the same tree.
+//! mount the same tree and that their handlers of each kind do the same.
+//!
+//! Times are wall time. The standard library has no clock for one thread's CPU
+//! time, and no dependency of this package offers one.
 
 mod trial_common;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::hint::black_box;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mikui_core::components::trial::table::{DescribedTable, TableData};
 use mikui_core::components::trial::{Compared, Trial, Update};
-use mikui_core::components::Table;
+use mikui_core::components::{checkbox, Table};
 use mikui_layout::{compute_layout, LeafMeasure, Measured, Size};
-use mikui_runtime::reconcile::reconcile;
+use mikui_runtime::reconcile::{reconcile, Ids};
 use mikui_runtime::tree::Retired;
-use mikui_runtime::{AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TextVariant};
+use mikui_runtime::{
+    ActionId, AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
+    TextVariant,
+};
 
 use trial_common::*;
 
@@ -178,13 +186,20 @@ fn children(tree: &AppTree, id: NodeId) -> &[NodeId] {
 }
 
 /// The column of a row's first text.
-fn first_text_column(mixed: bool) -> usize {
-    usize::from(mixed)
+fn first_text_column(shape: Shape) -> usize {
+    usize::from(shape.has_controls())
 }
 
+/// The table and the section of its body rows.
 fn rows_of(tree: &AppTree) -> (NodeId, NodeId) {
     let table = children(tree, tree.root())[0];
-    (table, children(tree, table)[0])
+    let body = children(tree, table).iter().copied().find(|&section| {
+        matches!(
+            &tree.get(section).expect("a section").kind,
+            NodeKind::TableSection(section) if section.kind == TableSectionKind::Body
+        )
+    });
+    (table, body.expect("a body"))
 }
 
 fn snapshot(trial: &Trial) -> Before {
@@ -255,12 +270,12 @@ fn next(current: &Input, operation: Operation, run: usize) -> (Input, Option<(us
                 let last = text.pop().expect("a text");
                 text.push(if last == 'a' { 'b' } else { 'a' });
             }
-            target = Some((row, column + first_text_column(raw.mixed)));
+            target = Some((row, column + first_text_column(raw.shape)));
         }
         Operation::Sort => raw.rows.reverse(),
         Operation::Insert => {
             let key = 1_000_000 + run as u64;
-            raw.rows.insert(raw.rows.len() / 2, raw_row(raw.mixed, key));
+            raw.rows.insert(raw.rows.len() / 2, raw_row(raw.shape, key));
         }
         Operation::None => {}
     }
@@ -284,7 +299,7 @@ fn check(
             let NodeKind::Text(shown) = &tree.get(text).unwrap().kind else {
                 panic!("not a text")
             };
-            let wanted = &input.rows[row].texts[column - first_text_column(input.mixed)];
+            let wanted = &input.rows[row].texts[column - first_text_column(input.shape)];
             assert_eq!(&shown.content, wanted, "the change did not arrive");
             assert_one(&tree, before, text);
         }
@@ -327,15 +342,16 @@ fn report(case: &str, part: &str, mut samples: Vec<Duration>) {
     );
 }
 
-fn runs_of(way: &str, mixed: bool, operation: Operation, rows: usize, runs: usize, case: &str) {
-    let mut current = raw(mixed, rows);
+fn runs_of(way: &str, shape: Shape, operation: Operation, rows: usize, runs: usize, case: &str) {
+    let mut current = raw(shape, rows);
     let mut way = Way::new(way);
     way.update(current.clone());
     let mut sums = Vec::new();
     let (mut builds, mut applies, mut drops) = (Vec::new(), Vec::new(), Vec::new());
     // Sum runs and part runs take turns, so that both see the same machine.
     for run in 0..2 * (WARM_UP + runs) {
-        let (input, target) = next(&current, operation, run);
+        // A sum run and the part run after it change the same cell.
+        let (input, target) = next(&current, operation, run / 2);
         let before = snapshot(way.trial());
         let measured = run >= 2 * WARM_UP;
         let in_parts = run % 2 == 1;
@@ -392,8 +408,8 @@ fn runs_of(way: &str, mixed: bool, operation: Operation, rows: usize, runs: usiz
 }
 
 /// Layout of the table after a change of one cell. The change is not timed.
-fn layout(way: &str, mixed: bool, rows: usize, runs: usize, case: &str) {
-    let mut current = raw(mixed, rows);
+fn layout(way: &str, shape: Shape, rows: usize, runs: usize, case: &str) {
+    let mut current = raw(shape, rows);
     let mut way = Way::new(way);
     way.update(current.clone());
     let mut samples = Vec::new();
@@ -414,32 +430,116 @@ fn layout(way: &str, mixed: bool, rows: usize, runs: usize, case: &str) {
     report(case, "layout", samples);
 }
 
-/// Both ways mount the same nodes, so their times are of the same table.
-fn equal(mixed: bool, rows: usize) {
-    let shape = |name: &str| {
-        let mut way = Way::new(name);
-        way.update(raw(mixed, rows));
-        let tree = way.trial().live.borrow();
-        let nodes = tree.nodes().map(|node| {
-            let mut kind = format!("{:?}", node.kind);
-            // Action ids may differ.
-            if let Some(at) = kind.find("ActionId") {
-                kind.truncate(at);
+/// Every property of every node, parents first, with ids written alike.
+fn properties(tree: &AppTree) -> Vec<(NodeId, String)> {
+    fn without_ids(value: &mut serde_json::Value) {
+        use serde_json::Value;
+        match value {
+            Value::Object(map) if map.len() == 2 && map.contains_key("generation") => {
+                *value = Value::from("id");
             }
-            if let NodeKind::Custom { type_name, props } = &node.kind {
-                kind = format!("{type_name} {}", props["checked"]);
+            Value::Object(map) => map.values_mut().for_each(without_ids),
+            Value::Array(items) => items.iter_mut().for_each(without_ids),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    let mut pending = vec![tree.root()];
+    while let Some(id) = pending.pop() {
+        let node = tree.get(id).expect("a live node");
+        pending.extend(node.children.iter().rev());
+        let mut kind = node.kind.clone();
+        match &mut kind {
+            NodeKind::Button(button) => {
+                if let Some(action) = &mut button.on_press {
+                    *action = ActionId::from_raw(0, 0);
+                }
             }
-            (kind, node.class.raw().to_owned(), node.children.len())
-        });
-        (nodes.collect::<Vec<_>>(), tree.actions().len())
+            NodeKind::Custom { props, .. } => without_ids(props),
+            _ => {}
+        }
+        let described = format!(
+            "{kind:?} class={:?} resolved={:?} direction={:?} field={:?} decided={} children={}",
+            node.class.raw(),
+            node.resolved,
+            tree.local_direction(id),
+            tree.field_slot(id),
+            tree.is_decided(id),
+            node.children.len(),
+        );
+        found.push((id, described));
+    }
+    found
+}
+
+/// Press the checkbox of the second row, whose key is 1, twice, to check and
+/// uncheck it, and its button once. Return what each handler added.
+fn press_each_kind(trial: &Trial, input: &Input) -> Vec<u64> {
+    let cells: Vec<NodeId> = {
+        let tree = trial.live.borrow();
+        let row = children(&tree, rows_of(&tree).1)[1];
+        let cells = children(&tree, row).iter();
+        cells.map(|&cell| children(&tree, cell)[0]).collect()
     };
-    let (a, b) = (shape("A"), shape("B"));
-    assert_eq!(a, b, "the ways mount different tables");
+    let mut added = Vec::new();
+    for node in cells {
+        let is_checkbox = matches!(
+            &trial.live.borrow().get(node).expect("a node").kind,
+            NodeKind::Custom { type_name, .. } if type_name == "checkbox"
+        );
+        for _ in 0..if is_checkbox { 2 } else { 1 } {
+            let action = if is_checkbox {
+                checkbox::activate(&mut trial.live.borrow_mut(), node)
+            } else {
+                match &trial.live.borrow().get(node).expect("a node").kind {
+                    NodeKind::Button(button) => button.on_press,
+                    _ => None,
+                }
+            };
+            if let Some(action) = action {
+                input.presses.set(0);
+                trial.live.borrow_mut().fire_action(action);
+                added.push(input.presses.get());
+            }
+        }
+    }
+    added
+}
+
+/// Both ways mount the same nodes with the same handlers, so their times are of
+/// the same table.
+fn equal(shape: Shape, rows: usize) {
+    let mount = |name: &str| {
+        let input = raw(shape, rows);
+        let mut way = Way::new(name);
+        way.update(input.clone());
+        (way, input)
+    };
+    let ((a, input_a), (b, input_b)) = (mount("A"), mount("B"));
+    let (nodes, actions) = {
+        let (left, right) = (a.trial().live.borrow(), b.trial().live.borrow());
+        let (ours, theirs) = (properties(&left), properties(&right));
+        assert_eq!(ours.len(), theirs.len(), "node counts");
+        let map = theirs.iter().zip(&ours).map(|(from, to)| (from.0, to.0));
+        let ids = Ids::new(map.collect::<HashMap<_, _>>(), HashMap::new());
+        for ((id, mine), (other, its)) in ours.iter().zip(&theirs) {
+            assert_eq!(mine, its, "the ways mount different nodes");
+            assert!(left.attachments_match(*id, &right, *other, &ids));
+        }
+        assert_eq!(left.actions().len(), right.actions().len());
+        (ours.len(), left.actions().len())
+    };
+    let pressed = press_each_kind(a.trial(), &input_a);
+    assert_eq!(pressed, press_each_kind(b.trial(), &input_b));
+    let expected: &[u64] = if shape.has_controls() {
+        &[1, 1001, 1]
+    } else {
+        &[]
+    };
+    assert_eq!(pressed, expected, "check, uncheck, press");
     println!(
-        "equal: {} rows, {} nodes, {} actions, both ways",
-        rows,
-        a.0.len(),
-        a.1
+        "equal: {rows} rows, {nodes} nodes, {actions} actions, {} handlers fired, both ways",
+        pressed.len()
     );
 }
 
@@ -448,11 +548,7 @@ fn main() {
     let [way, table, operation, rows, rest @ ..] = &args[..] else {
         panic!("usage: trial_time <A|B> <T|M> <operation> <rows> [runs]");
     };
-    let mixed = match table.as_str() {
-        "T" => false,
-        "M" => true,
-        _ => panic!("the table is T or M"),
-    };
+    let shape = Shape::named(table);
     let rows: usize = rows.parse().expect("a number of rows");
     let runs = rest.first().map_or(200, |n| n.parse().expect("runs"));
     let case = format!("{way}-{table}-{operation}-{rows}");
@@ -464,9 +560,9 @@ fn main() {
         "insert" => Operation::Insert,
         "skip" => Operation::Skip,
         "sleep" => Operation::Sleep,
-        "layout" => return layout(way, mixed, rows, runs, &case),
-        "equal" => return equal(mixed, rows),
+        "layout" => return layout(way, shape, rows, runs, &case),
+        "equal" => return equal(shape, rows),
         _ => panic!("an unknown operation"),
     };
-    runs_of(way, mixed, operation, rows, runs, &case);
+    runs_of(way, shape, operation, rows, runs, &case);
 }

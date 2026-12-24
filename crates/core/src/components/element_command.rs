@@ -202,7 +202,8 @@ pub fn expire_copy(tree: &mut AppTree, request: CopyRequest) -> bool {
 }
 
 /// A decided button waits for the application to say whether it is pressed.
-fn keep_pressed(_: &mut AppTree, _: NodeId, _: NodeId) -> Option<CommandResult> {
+fn keep_pressed(tree: &mut AppTree, _: NodeId, _: NodeId) -> Option<CommandResult> {
+    tree.request_run();
     None
 }
 

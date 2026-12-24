@@ -5,12 +5,12 @@
 //! the live one, and this hook then merges the two and projects the result with
 //! the menu's own code.
 
-use mikui_runtime::reconcile::{Ids, RemapIds};
+use mikui_runtime::reconcile::{Facts, Ids, RemapIds};
 use mikui_runtime::view_geometry::ElementAttributes;
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_style::element::Surface;
 
-use super::{input, overlay, AnchorSpec, Kind, Level, Row, SHOWN};
+use super::{input, overlay, AnchorSpec, ChoiceLabel, Kind, Level, Row, SHOWN};
 
 impl RemapIds for Level {
     fn remap_ids(&self, ids: &Ids) -> Self {
@@ -53,6 +53,23 @@ fn levels(tree: &AppTree, top: NodeId) -> Vec<(NodeId, NodeId, Level, AnchorSpec
     found
 }
 
+/// A trigger that reflects the choice shows the chosen entry, so its label is
+/// the menu's own. The hook writes the given one while nothing is chosen.
+const REFLECTED: Facts = Facts {
+    own_text: true,
+    ..Facts::NONE
+};
+
+/// The trigger of a menu that reflects its choice, and the label the view gave.
+fn reflected(tree: &AppTree, top: NodeId) -> Option<(NodeId, String)> {
+    let (trigger, _) = overlay::parts(tree, top)?;
+    tree.presentation::<ChoiceLabel>(trigger)?;
+    match &tree.get(trigger)?.kind {
+        NodeKind::Button(button) => Some((trigger, button.label.clone())),
+        _ => None,
+    }
+}
+
 /// Declare what a comparison must keep of a freshly lowered menu.
 pub(super) fn keep_state(tree: &mut AppTree, top: NodeId) {
     let view = levels(tree, top);
@@ -69,7 +86,13 @@ pub(super) fn keep_state(tree: &mut AppTree, top: NodeId) {
             }
         }
     }
-    tree.set_after_run(top, move |live, _, ids| merge(live, &view, ids));
+    let given = reflected(tree, top);
+    if let Some((trigger, _)) = &given {
+        tree.set_facts(*trigger, &REFLECTED);
+    }
+    tree.set_after_run(top, move |live, _, ids| {
+        merge(live, &view, given.as_ref(), ids)
+    });
 }
 
 fn group(kind: &Kind) -> Option<&str> {
@@ -137,7 +160,12 @@ fn carry(new: &mut Level, old: &Level) -> Vec<(String, bool)> {
     keys
 }
 
-fn merge(live: &mut AppTree, view: &[(NodeId, NodeId, Level, AnchorSpec)], ids: &Ids) {
+fn merge(
+    live: &mut AppTree,
+    view: &[(NodeId, NodeId, Level, AnchorSpec)],
+    given: Option<&(NodeId, String)>,
+    ids: &Ids,
+) {
     let mut keys = Vec::new();
     let mut merged: Vec<_> = view
         .iter()
@@ -159,6 +187,20 @@ fn merge(live: &mut AppTree, view: &[(NodeId, NodeId, Level, AnchorSpec)], ids: 
                 .sync_check_with_policy(name, *value, &level.fixed_checks);
         }
     }
+    // While nothing is chosen, the trigger shows what the view gave.
+    let chosen = merged.first().is_some_and(|(_, _, level, _)| {
+        let items = level.model.items.iter();
+        items
+            .map(|item| &item.kind)
+            .any(|kind| matches!(kind, Kind::Radio { checked: true, .. }))
+    });
+    if let Some((trigger, label)) = given.filter(|_| !chosen) {
+        let trigger = ids.node(*trigger);
+        if let Some(NodeKind::Button(button)) = live.get(trigger).map(|node| &node.kind) {
+            let disabled = button.disabled;
+            live.set_button_state(trigger, label, disabled);
+        }
+    }
     for (root, panel, level, mut spec) in merged {
         // `project` sets the focus too. Writing it once keeps a run that
         // changes nothing from counting as a change.
@@ -175,49 +217,84 @@ mod tests {
     use crate::components::{overlay, Button, DropdownMenu, MenuEntry};
     use mikui_runtime::NodeId;
 
-    /// The trigger's label shows the chosen radio entry, but it is also the
-    /// view's input. A run writes the given label and the hook writes the
-    /// chosen one back: right on screen, but counted as a change.
-    #[test]
-    fn way_a_cannot_leave_a_reflected_choice_untouched() {
-        let menu = || {
-            DropdownMenu::new(Button::new("Size"))
-                .reflect_choice()
-                .entries([
-                    MenuEntry::new("Small").radio("size", true),
-                    MenuEntry::new("Large").radio("size", false),
-                ])
+    /// The trigger's label shows the chosen radio entry. `chosen` is the
+    /// view's start value for "Large".
+    fn menu(trigger: &str, large: &str, chosen: bool) -> DropdownMenu {
+        DropdownMenu::new(Button::new(trigger))
+            .reflect_choice()
+            .entries([
+                MenuEntry::new("Small")
+                    .trial_key("small")
+                    .radio("size", false),
+                MenuEntry::new(large)
+                    .trial_key("large")
+                    .radio("size", chosen),
+            ])
+    }
+
+    fn trigger(trial: &Trial) -> (NodeId, NodeId) {
+        let tree = trial.live.borrow();
+        let root = tree.get(tree.root()).unwrap().children[0];
+        (root, tree.get(root).unwrap().children[0])
+    }
+
+    fn label(trial: &Trial) -> String {
+        let (_, trigger) = trigger(trial);
+        let tree = trial.live.borrow();
+        match &tree.get(trigger).unwrap().kind {
+            mikui_runtime::NodeKind::Button(button) => button.label.clone(),
+            _ => unreachable!(),
+        }
+    }
+
+    fn choose_large(trial: &Trial) {
+        let (root, trigger) = trigger(trial);
+        let large = {
+            let tree = trial.live.borrow();
+            tree.binding::<super::Level>(root).unwrap().rows[1].control
         };
-        let trial = Trial::new(menu());
         let viewport = overlay::Bounds {
             x: 0.,
             y: 0.,
             width: 800.,
             height: 600.,
         };
-        let (trigger, large): (NodeId, NodeId) = {
-            let tree = trial.live.borrow();
-            let root = tree.get(tree.root()).unwrap().children[0];
-            let level = tree.binding::<super::Level>(root).unwrap();
-            let trigger = tree.get(root).unwrap().children[0];
-            (trigger, level.rows[1].control)
-        };
         for target in [trigger, large] {
             let mut tree = trial.live.borrow_mut();
             overlay::route(&mut tree, target, overlay::Input::Activate, viewport);
         }
-        let label = || {
-            let tree = trial.live.borrow();
-            match &tree.get(trigger).unwrap().kind {
-                mikui_runtime::NodeKind::Button(button) => button.label.clone(),
-                _ => unreachable!(),
-            }
-        };
-        assert_eq!(label(), "Large");
-        let before = trial.live.borrow().subtree_revision(trial.root());
-        trial.run(menu()).unwrap();
-        assert_eq!(label(), "Large");
-        let after = trial.live.borrow().subtree_revision(trial.root());
-        assert_ne!(after, before, "wrong: nothing differs");
+    }
+
+    fn revision(trial: &Trial) -> Option<u64> {
+        trial.live.borrow().subtree_revision(trial.root())
+    }
+
+    #[test]
+    fn a_reflected_choice_is_left_untouched_by_an_equal_run() {
+        let trial = Trial::new(menu("Size", "Large", false));
+        choose_large(&trial);
+        assert_eq!(label(&trial), "Large");
+        let before = revision(&trial);
+        trial.run(menu("Size", "Large", false)).unwrap();
+        assert_eq!(label(&trial), "Large");
+        assert_eq!(revision(&trial), before);
+    }
+
+    #[test]
+    fn a_reflected_label_follows_the_given_one_while_nothing_is_chosen() {
+        let trial = Trial::new(menu("Size", "Large", false));
+        trial.run(menu("Width", "Large", false)).unwrap();
+        assert_eq!(label(&trial), "Width");
+        let before = revision(&trial);
+        trial.run(menu("Width", "Large", false)).unwrap();
+        assert_eq!(revision(&trial), before);
+    }
+
+    #[test]
+    fn a_reflected_label_follows_the_chosen_entrys_new_label() {
+        let trial = Trial::new(menu("Size", "Large", false));
+        choose_large(&trial);
+        trial.run(menu("Size", "Larger", false)).unwrap();
+        assert_eq!(label(&trial), "Larger");
     }
 }

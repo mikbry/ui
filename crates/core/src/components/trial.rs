@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use mikui_runtime::reconcile::{reconcile, ReconcileError};
 use mikui_runtime::tree::Retired;
-use mikui_runtime::{AppTree, NodeId};
+use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 
 use super::{Component, LoweringRegistry};
 
@@ -95,12 +95,34 @@ impl Trial {
         self.apply(self.build(view))
     }
 
+    /// What a host does after it has routed an event: fire the queued
+    /// reports, then run the view if a decided component was asked to change.
+    /// Returns whether it ran.
+    pub fn answer<C: Component>(&self, view: impl FnOnce() -> C) -> Result<bool, ReconcileError> {
+        loop {
+            // No borrow is held while a handler runs.
+            let Some((id, value)) = self.live.borrow_mut().take_action_report() else {
+                break;
+            };
+            let action = self.live.borrow().actions().get(id).cloned();
+            let mut context = RuntimeCtx::with_value(value);
+            if let Some(action) = action {
+                if let Ok(mut handler) = action.try_borrow_mut() {
+                    handler(&mut context);
+                };
+            }
+        }
+        if !self.live.borrow_mut().take_run_request() {
+            return Ok(false);
+        }
+        let applied = self.run(view());
+        if applied.is_err() {
+            self.live.borrow_mut().request_run();
+        }
+        applied.map(|()| true)
+    }
+
     pub fn root(&self) -> NodeId {
         self.live.borrow().root()
     }
-}
-
-/// What hosts run after rows of a selectable table came or went.
-pub fn sync_table_selection(tree: &mut AppTree, table: NodeId) {
-    super::checkbox::sync_table_selection(tree, table);
 }

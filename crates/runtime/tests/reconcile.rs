@@ -193,3 +193,15 @@ fn way_a_cannot_tell_table_sections_apart_without_their_key() {
         "wrong: the body's row is now the header's"
     );
 }
+
+#[test]
+fn two_actions_of_one_purpose_on_a_node_are_refused() {
+    assert_refused(
+        |spare| {
+            let view = spare.push_view(spare.root(), "").unwrap();
+            spare.register_node_action(view, |_| {});
+            spare.register_node_action(view, |_| {});
+        },
+        ReconcileError::Unsupported("two actions of one purpose on a node"),
+    );
+}

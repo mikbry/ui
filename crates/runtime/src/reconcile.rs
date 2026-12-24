@@ -14,8 +14,9 @@
 //!
 //! Matching and validation come first and write nothing, so an error leaves
 //! the live tree as it was. A matched node's handlers move into its live
-//! action ids, which therefore do not change. `transform` is never read or
-//! written, because hosts animate it.
+//! action ids, paired by what each action is for, so an id never passes to a
+//! handler of another purpose. What goes is freed before anything new is
+//! allocated. `transform` is never read or written, because hosts animate it.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -53,12 +54,16 @@ pub struct Facts {
     pub own_props: &'static [&'static str],
     /// Class tokens that are the component's own state.
     pub own_classes: &'static [&'static str],
+    /// Class tokens that are the component's own state only in front of every
+    /// other token, where the component puts them. Anywhere else they are
+    /// input.
+    pub own_leading_classes: &'static [&'static str],
     /// Custom props that hold an action id.
     pub action_props: &'static [&'static str],
     /// Custom props that hold a node id.
     pub node_props: &'static [&'static str],
-    /// A Text's content, or a TextField's value and selection, is the
-    /// component's own state.
+    /// A Text's content, a Button's label, or a TextField's value and
+    /// selection, is the component's own state.
     pub own_text: bool,
 }
 
@@ -67,6 +72,7 @@ impl Facts {
         decided: false,
         own_props: &[],
         own_classes: &[],
+        own_leading_classes: &[],
         action_props: &[],
         node_props: &[],
         own_text: false,
@@ -150,7 +156,18 @@ pub fn reconcile(
     spare_root: NodeId,
     retired: &mut Retired,
 ) -> Result<(), ReconcileError> {
-    let live = &mut *retired.scope(live);
+    reconcile_within(&mut retired.scope(live), parent, spare, spare_root)
+}
+
+/// [`reconcile`] for a caller that already holds `live` inside a
+/// [`Retired::scope`], which then receives `spare` and what is replaced.
+#[doc(hidden)]
+pub fn reconcile_within(
+    live: &mut AppTree,
+    parent: NodeId,
+    spare: AppTree,
+    spare_root: NodeId,
+) -> Result<(), ReconcileError> {
     let result = apply(live, parent, &spare, spare_root);
     live.retire(spare);
     result
@@ -182,6 +199,44 @@ fn apply(
     match_children(live, Some(parent), spare, spare_root, &mut plan)?;
     validate(live, spare, &plan)?;
 
+    let new_purposes = purposes(spare, plan.pairs.iter().map(|pair| pair.spare));
+    let old_purposes = purposes(live, plan.pairs.iter().filter_map(|pair| pair.live));
+
+    let new_presses = presses(spare, plan.pairs.iter().map(|pair| pair.spare));
+    let old_presses = presses(live, plan.pairs.iter().filter_map(|pair| pair.live));
+
+    // What goes is freed first, so that what comes can take its slots.
+    for &id in &plan.removed {
+        live.remove_node(id);
+    }
+    // Handlers are moved, never compared. Two nodes can name one action: the
+    // first has it.
+    let mut claimed = HashSet::new();
+    let mut taken = HashSet::new();
+    let mut moves = Vec::new();
+    let mut changed_actions = HashSet::new();
+    for pair in &plan.pairs {
+        let mut old = pair
+            .live
+            .map_or_else(Vec::new, |id| node_actions(live, id, &old_presses));
+        old.retain(|&to| taken.insert(to));
+        for from in node_actions(spare, pair.spare, &new_presses) {
+            if !claimed.insert(from) {
+                continue;
+            }
+            let purpose = new_purposes.get(&from);
+            let to = old
+                .iter()
+                .position(|to| old_purposes.get(to) == purpose)
+                .map(|at| old.remove(at));
+            moves.push((pair.spare, from, to));
+        }
+        for gone in old {
+            live.actions.remove(gone);
+            changed_actions.extend(pair.live);
+        }
+    }
+
     let mut nodes = HashMap::from([(spare_root, parent)]);
     let mut inserted = HashSet::new();
     for pair in &plan.pairs {
@@ -195,45 +250,26 @@ fn apply(
         nodes.insert(pair.spare, id);
     }
 
-    // Handlers are moved, never compared.
     let mut actions = HashMap::new();
-    let mut changed_actions = HashSet::new();
-    // A trigger's press is its own and owned by its wrapper, so two nodes can
-    // name one action.
-    let mut taken = HashSet::new();
-    for pair in &plan.pairs {
-        let id = nodes[&pair.spare];
-        let mut new = node_actions(spare, pair.spare);
-        new.retain(|from| !actions.contains_key(from));
-        // An inserted node still holds the spare's ids, which can name live
-        // actions of other nodes.
-        let mut old = if inserted.contains(&id) {
-            Vec::new()
-        } else {
-            node_actions(live, id)
+    for (from_node, from, to) in moves {
+        let closure = spare.actions.get(from).expect("validated").clone();
+        let to = match to {
+            Some(to) => {
+                live.actions.replace(to, closure);
+                to
+            }
+            None => {
+                let id = nodes[&from_node];
+                let to = live.actions.register_local_action(closure);
+                live.own_action(id, to);
+                if let Some(purpose) = spare.actions.purpose(from) {
+                    live.actions.set_purpose(to, purpose);
+                }
+                changed_actions.insert(id);
+                to
+            }
         };
-        old.retain(|to| !taken.contains(to));
-        for (index, &from) in new.iter().enumerate() {
-            let closure = spare.actions.get(from).expect("validated").clone();
-            let to = match old.get(index) {
-                Some(&to) => {
-                    live.actions.replace(to, closure);
-                    to
-                }
-                None => {
-                    let to = live.actions.register_local_action(closure);
-                    live.own_action(id, to);
-                    changed_actions.insert(id);
-                    to
-                }
-            };
-            actions.insert(from, to);
-            taken.insert(to);
-        }
-        for &gone in old.iter().skip(new.len()) {
-            live.actions.remove(gone);
-            changed_actions.insert(id);
-        }
+        actions.insert(from, to);
     }
 
     let mut ids = Ids::new(nodes, actions);
@@ -246,9 +282,6 @@ fn apply(
         }
     }
 
-    for id in plan.removed {
-        live.remove_node(id);
-    }
     let parents = std::iter::once(spare_root).chain(plan.pairs.iter().map(|pair| pair.spare));
     for from in parents {
         let children = &node(spare, from).children;
@@ -328,20 +361,68 @@ fn match_children(
     Ok(())
 }
 
+/// The press a `Button` names.
+fn press_of(node: &Node) -> Option<ActionId> {
+    match &node.kind {
+        NodeKind::Button(button) => button.on_press,
+        _ => None,
+    }
+}
+
+/// The presses that these nodes name.
+fn presses(tree: &AppTree, nodes: impl Iterator<Item = NodeId>) -> HashSet<ActionId> {
+    nodes.filter_map(|id| press_of(node(tree, id))).collect()
+}
+
 /// The actions of a node: those it owns, and a Button's `on_press`, which is
-/// registered before its node exists.
-fn node_actions(tree: &AppTree, id: NodeId) -> Vec<ActionId> {
+/// registered before its node exists. A press belongs to the Button that names
+/// it, not to a wrapper that owns everything registered below it, so one of
+/// `named` is left to its Button.
+fn node_actions(tree: &AppTree, id: NodeId, named: &HashSet<ActionId>) -> Vec<ActionId> {
+    let press = press_of(node(tree, id));
     let mut actions = tree.actions.owned(id).to_vec();
-    if let NodeKind::Button(ButtonProps {
-        on_press: Some(action),
-        ..
-    }) = node(tree, id).kind
-    {
+    actions.retain(|action| !named.contains(action) || Some(*action) == press);
+    if let Some(action) = press {
         if !actions.contains(&action) && tree.actions.contains(action) {
             actions.push(action);
         }
     }
     actions
+}
+
+/// What each action of these nodes is for: what was declared for it, or the
+/// name under which a node refers to it.
+fn purposes(
+    tree: &AppTree,
+    nodes: impl Iterator<Item = NodeId> + Clone,
+) -> HashMap<ActionId, &'static str> {
+    let mut found = HashMap::new();
+    for id in nodes.clone() {
+        match &node(tree, id).kind {
+            NodeKind::Button(ButtonProps {
+                on_press: Some(action),
+                ..
+            }) => {
+                found.insert(*action, "on_press");
+            }
+            NodeKind::Custom { props, .. } => {
+                for &name in facts(tree, id).action_props {
+                    if let Some(action) = props.get(name).and_then(parse) {
+                        found.insert(action, name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for id in nodes {
+        for &action in tree.actions.owned(id) {
+            if let Some(purpose) = tree.actions.purpose(action) {
+                found.insert(action, purpose);
+            }
+        }
+    }
+    found
 }
 
 /// Refuse, before the first write, everything that could not be applied whole.
@@ -350,13 +431,18 @@ fn validate(live: &AppTree, spare: &AppTree, plan: &Plan) -> Result<(), Reconcil
 
     let mut own_nodes = HashMap::new();
     let mut own_actions = HashMap::new();
+    let purposes = purposes(spare, plan.pairs.iter().map(|pair| pair.spare));
+    let presses = presses(spare, plan.pairs.iter().map(|pair| pair.spare));
     for pair in &plan.pairs {
         own_nodes.insert(pair.spare, pair.spare);
-        for action in node_actions(spare, pair.spare) {
+        let mut seen = HashSet::new();
+        for action in node_actions(spare, pair.spare, &presses) {
             if spare.actions.get(action).is_none() {
                 return Err(Unsupported("an action without a local handler"));
             }
-            own_actions.insert(action, action);
+            if own_actions.insert(action, action).is_none() && !seen.insert(purposes.get(&action)) {
+                return Err(Unsupported("two actions of one purpose on a node"));
+            }
         }
         let windowed = spare.windowed_rows(pair.spare).is_some()
             || pair.live.is_some_and(|id| live.windowed_rows(id).is_some());
@@ -498,6 +584,24 @@ fn keep_own_tokens(class: &mut StyleClass, live: &StyleClass, own: &[&str]) {
     class.set_raw(&merged.join(" "));
 }
 
+/// As [`keep_own_tokens`], for tokens that are the component's only in front.
+fn keep_leading_tokens(class: &mut StyleClass, live: &StyleClass, own: &[&str]) {
+    fn split<'a>(class: &'a StyleClass, own: &[&str]) -> (Vec<&'a str>, Vec<&'a str>) {
+        let mut tokens: Vec<_> = class.raw().split_whitespace().collect();
+        let front = tokens.iter().take_while(|t| own.contains(*t)).count();
+        let rest = tokens.split_off(front);
+        (tokens, rest)
+    }
+    let (front, old) = split(live, own);
+    let (_, new) = split(class, own);
+    if new == old {
+        *class = live.clone();
+        return;
+    }
+    let merged = [front, new].concat().join(" ");
+    class.set_raw(&merged);
+}
+
 /// The last character boundary of `text` that is not after `at`.
 fn char_boundary(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
@@ -516,9 +620,8 @@ fn keep_text(live: &mut AppTree, id: NodeId, kind: &mut NodeKind, facts: &Facts)
         };
         let (value, caret, anchor) = (old.value.clone(), old.caret, old.anchor);
         let decided = (!facts.own_text).then_some(new.value.as_str());
-        // A composed text equal to the view's needs no waiting.
-        let waiting = decided.filter(|text| *text != value);
-        let composing = live.hold_composed_text(id, waiting);
+        // Also a text equal to the composed one waits: typing may go on.
+        let composing = live.hold_composed_text(id, decided);
         if facts.own_text || composing || new.value == value {
             new.value = value;
             new.caret = caret;
@@ -530,10 +633,14 @@ fn keep_text(live: &mut AppTree, id: NodeId, kind: &mut NodeKind, facts: &Facts)
                 .filter(|&at| at != new.caret);
         }
     } else if facts.own_text {
-        if let (NodeKind::Text(new), Some(NodeKind::Text(old))) =
-            (kind, live.get(id).map(|node| &node.kind))
-        {
-            new.content.clone_from(&old.content);
+        match (kind, live.get(id).map(|node| &node.kind)) {
+            (NodeKind::Text(new), Some(NodeKind::Text(old))) => {
+                new.content.clone_from(&old.content);
+            }
+            (NodeKind::Button(new), Some(NodeKind::Button(old))) => {
+                new.label.clone_from(&old.label);
+            }
+            _ => {}
         }
     }
 }
@@ -557,6 +664,9 @@ fn write_values(
     let mut class = new.class.clone();
     if !inserted && !facts.own_classes.is_empty() {
         keep_own_tokens(&mut class, &old.class, facts.own_classes);
+    }
+    if !inserted && !facts.own_leading_classes.is_empty() {
+        keep_leading_tokens(&mut class, &old.class, facts.own_leading_classes);
     }
     let mut kind = target_kind(
         (!inserted).then_some(&old.kind),

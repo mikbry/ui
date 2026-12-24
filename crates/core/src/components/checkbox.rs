@@ -282,6 +282,7 @@ pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
     let new_checked = headless.is_checked();
 
     if tree.is_decided(id) {
+        tree.request_run();
         return if new_checked { on_check } else { on_uncheck };
     }
 
@@ -358,6 +359,15 @@ fn table_checkboxes(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
         }
     }
     selected
+}
+
+/// Whether any checkbox below `table`, shown or not, selects its rows.
+pub(crate) fn has_selection(tree: &AppTree, table: NodeId) -> bool {
+    tree.get(table).is_some_and(|node| {
+        node.children
+            .iter()
+            .any(|&id| selection_kind(tree, id).is_some() || has_selection(tree, id))
+    })
 }
 
 pub(crate) fn sync_table_selection(tree: &mut AppTree, table: NodeId) {

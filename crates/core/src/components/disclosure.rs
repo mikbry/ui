@@ -65,8 +65,10 @@ const PANEL: Facts = Facts {
     ..Facts::NONE
 };
 
+/// The recipe puts the open highlight in front; a caller's own token stays
+/// where the caller wrote it.
 const HIGHLIGHT: Facts = Facts {
-    own_classes: &["bg-muted"],
+    own_leading_classes: &["bg-muted"],
     ..Facts::NONE
 };
 
@@ -437,6 +439,7 @@ pub fn toggle_disclosure(tree: &mut AppTree, id: NodeId) -> Option<Option<Action
     }
     // The application answers with the next run.
     if tree.is_decided(id) {
+        tree.request_run();
         return Some(state.on_toggle_action);
     }
 

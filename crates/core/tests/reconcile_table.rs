@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use common::*;
-use mikui_core::components::trial::{sync_table_selection, Trial};
+use mikui_core::components::trial::Trial;
 use mikui_core::components::{Button, Checkbox, Table, TableCell, TableRow, Text, View};
 use mikui_runtime::reconcile::ReconcileError;
 use mikui_runtime::{NodeId, NodeKind};
@@ -426,32 +426,28 @@ fn selection_follows_its_rows_through_a_sort() {
     assert_eq!(header(&trial), (false, false));
 }
 
+/// Compare and apply without the hooks a view declares.
+fn run_without_hook(trial: &Trial, view: Table) {
+    let mut spare = trial.build(view);
+    for id in below(&spare.0, spare.0.root()) {
+        spare.0.clear_after_run(id);
+    }
+    trial.apply(spare).unwrap();
+}
+
 /// The header checkbox is computed from the live rows: it is neither input nor
-/// state of its own, and the comparison does not compute it.
+/// state of its own, and the comparison does not compute it. The Table's hook
+/// does.
 #[test]
 fn way_a_cannot_update_the_header_checkbox_when_rows_change() {
     let log = Log::default();
     let trial = Trial::new(view(&rows(&["a", "b"]), &log));
     press_header(&trial);
-    trial.run(view(&rows(&["a", "b", "new"]), &log)).unwrap();
+    run_without_hook(&trial, view(&rows(&["a", "b", "new"]), &log));
     assert_eq!(selected(&trial), ["a", "b"]);
     assert_eq!(header(&trial), (true, false), "wrong: not all rows are");
-
-    press_row(&trial, "a");
-    assert_eq!(header(&trial), (false, false));
-    trial.run(view(&rows(&["b"]), &log)).unwrap();
-    assert_eq!(header(&trial), (false, false), "wrong: all rows are");
 }
 
-/// What a host would have to call after every applied run.
-fn sync(trial: &Trial) {
-    let mut tree = trial.live.borrow_mut();
-    let table = find(&tree, |kind| matches!(kind, NodeKind::Table(_)))[0];
-    sync_table_selection(&mut tree, table);
-}
-
-/// A header that appears takes its value from the view's rows, not from the
-/// live ones.
 #[test]
 fn way_a_cannot_check_a_header_that_appears_over_checked_rows() {
     let log = Log::default();
@@ -462,11 +458,9 @@ fn way_a_cannot_check_a_header_that_appears_over_checked_rows() {
     let trial = Trial::new(view(&without, &log));
     press_row(&trial, "a");
     press_row(&trial, "b");
-    trial.run(view(&rows(&["a", "b"]), &log)).unwrap();
+    run_without_hook(&trial, view(&rows(&["a", "b"]), &log));
     assert_eq!(selected(&trial), ["a", "b"]);
     assert_eq!(header(&trial), (false, false), "wrong: all rows are");
-    sync(&trial);
-    assert_eq!(header(&trial), (true, false));
 }
 
 /// No row comes or goes: the given rows change, and the header keeps what it
@@ -479,28 +473,51 @@ fn way_a_cannot_update_the_header_when_decided_rows_change() {
         ..rows(&["a", "b"])
     };
     let trial = Trial::new(view(&given(&[]), &log));
-    trial.run(view(&given(&["a", "b"]), &log)).unwrap();
+    run_without_hook(&trial, view(&given(&["a", "b"]), &log));
     assert_eq!(selected(&trial), ["a", "b"]);
     assert_eq!(header(&trial), (false, false), "wrong: all rows are");
-    sync(&trial);
-    assert_eq!(header(&trial), (true, false));
 }
 
 #[test]
-fn an_explicit_selection_sync_after_a_run_repairs_the_header() {
+fn the_header_follows_the_rows_after_every_run() {
     let log = Log::default();
     let trial = Trial::new(view(&rows(&["a", "b"]), &log));
     press_header(&trial);
     trial.run(view(&rows(&["a", "b", "new"]), &log)).unwrap();
-    sync(&trial);
     assert_eq!(header(&trial), (false, false));
     trial.run(view(&rows(&["a"]), &log)).unwrap();
-    sync(&trial);
     assert_eq!(header(&trial), (true, false));
     let before = marks(&trial);
     trial.run(view(&rows(&["a"]), &log)).unwrap();
-    sync(&trial);
     assert_untouched(&trial, before);
+}
+
+#[test]
+fn a_header_that_appears_over_checked_rows_is_checked() {
+    let log = Log::default();
+    let without = Input {
+        header: false,
+        ..rows(&["a", "b"])
+    };
+    let trial = Trial::new(view(&without, &log));
+    press_row(&trial, "a");
+    press_row(&trial, "b");
+    trial.run(view(&rows(&["a", "b"]), &log)).unwrap();
+    assert_eq!(header(&trial), (true, false));
+}
+
+#[test]
+fn the_header_follows_decided_rows_that_change() {
+    let log = Log::default();
+    let given = |on: &[&'static str]| Input {
+        decided_rows: Some(on.to_vec()),
+        ..rows(&["a", "b"])
+    };
+    let trial = Trial::new(view(&given(&[]), &log));
+    trial.run(view(&given(&["a", "b"]), &log)).unwrap();
+    assert_eq!(header(&trial), (true, false));
+    trial.run(view(&given(&["a"]), &log)).unwrap();
+    assert_eq!(header(&trial), (false, false));
 }
 
 #[test]

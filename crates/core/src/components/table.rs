@@ -135,6 +135,13 @@ impl LowerToTree for Table {
         self.footer = None;
 
         super::checkbox::sync_table_selection(tree, table_id);
+        // The header checkbox is computed from the live rows, so also after a
+        // comparison.
+        if super::checkbox::has_selection(tree, table_id) {
+            tree.set_after_run(table_id, |tree, table, _| {
+                super::checkbox::sync_table_selection(tree, table);
+            });
+        }
         Ok(table_id)
     }
 }

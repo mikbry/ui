@@ -99,6 +99,8 @@ struct Slot {
     generation: u32,
     action: Option<LocalAction>,
     owner: Option<NodeId>,
+    /// What the action is for, where no property name says it.
+    purpose: Option<&'static str>,
 }
 
 impl ActionRegistry {
@@ -194,6 +196,7 @@ impl ActionRegistry {
             let slot = &mut self.slots[index as usize];
             slot.action = action;
             slot.owner = self.allocation_owner;
+            slot.purpose = None;
             ActionId {
                 index,
                 generation: slot.generation,
@@ -204,6 +207,7 @@ impl ActionRegistry {
                 generation: 0,
                 action,
                 owner: self.allocation_owner,
+                purpose: None,
             });
             ActionId {
                 index,
@@ -248,6 +252,18 @@ impl ActionRegistry {
     /// The actions `node` owns, in the order they were given to it.
     pub(crate) fn owned(&self, node: NodeId) -> &[ActionId] {
         self.node_actions.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn purpose(&self, id: ActionId) -> Option<&'static str> {
+        self.contains(id)
+            .then(|| self.slots[id.index as usize].purpose)
+            .flatten()
+    }
+
+    pub(crate) fn set_purpose(&mut self, id: ActionId, purpose: &'static str) {
+        if self.contains(id) {
+            self.slots[id.index as usize].purpose = Some(purpose);
+        }
     }
 
     /// Every id that currently names a slot.

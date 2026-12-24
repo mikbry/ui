@@ -6,6 +6,7 @@
 #   sh crates/core/examples/trial_measure.sh target/release/examples [part...]
 #
 # Parts: main, layout, scaling, checks, memory. Without a part, all of them.
+# It fails when a self-check or the growth of the seven components does.
 # Times are in microseconds: median, 95th percentile, worst.
 set -eu
 
@@ -56,10 +57,12 @@ for wanted in "$@"; do
     main)
         # 300 rows, 5 processes, 20 warm-up and 200 measured runs each.
         # Way B has no header, footer, selection or cell classes.
-        for table in T M; do
-            "$bin/trial_time" A $table equal 300
+        # Table S, with row selection, has way A only.
+        for table in T M S; do
+            [ $table = S ] || "$bin/trial_time" A $table equal 300
             for operation in same longer none sort; do
                 for way in A B; do
+                    [ $table = S ] && [ $way = B ] && continue
                     cases 5 $way $table $operation 300
                 done
             done
@@ -69,18 +72,20 @@ for wanted in "$@"; do
         # The existing layout with a fixed text measure (7 px a character,
         # 16 px a line), viewport 1200 by 800. The trees of both ways are
         # equal, so way A's is used.
-        for table in T M; do
+        for table in T M S; do
             cases 5 A $table layout 300
         done
         ;;
     scaling)
         # One process each, medians are what counts. 1 row inserted in the
         # middle goes with the same change of a cell.
-        # Table M, the larger of the two.
-        for operation in same insert; do
-            cases 1 A M $operation 300 40
-            cases 1 A M $operation 1000 20
-            cases 1 A M $operation 3000 10
+        # Tables M and S, the larger ones.
+        for table in M S; do
+            for operation in same insert; do
+                cases 1 A $table $operation 300 40
+                cases 1 A $table $operation 1000 20
+                cases 1 A $table $operation 3000 10
+            done
         done
         ;;
     checks)
@@ -94,8 +99,11 @@ for wanted in "$@"; do
                 awk '$2 == "sum" { print $3 }' "$out" >>"$sums"
             done
             awk -v way=$way '{ sum[NR] = $1 } END {
-                printf "check way %s: skip faster than same: %s\n", way, (sum[2] < sum[1]) ? "yes" : "NO"
-                printf "check way %s: 1 ms sleep shows: %s (+%.1f us)\n", way, (sum[3] - sum[1] >= 900) ? "yes" : "NO", sum[3] - sum[1]
+                faster = sum[2] < sum[1]
+                shows = sum[3] - sum[1] >= 900
+                printf "check way %s: skip faster than same: %s\n", way, faster ? "yes" : "NO"
+                printf "check way %s: 1 ms sleep shows: %s (+%.1f us)\n", way, shows ? "yes" : "NO", sum[3] - sum[1]
+                exit !(NR == 3 && faster && shows)
             }' "$sums"
         done
         ;;

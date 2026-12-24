@@ -233,6 +233,7 @@ pub(super) fn handle(
             if let Some(value) =
                 wanted.filter(|&value| row.decided && kind.checked() != Some(value))
             {
+                tree.request_run();
                 actions.extend(row.change[usize::from(value)]);
             }
             if let Some(value) = checked_change {

@@ -291,24 +291,44 @@ fn leading_icon(trial: &Trial) -> mikui_runtime::IconDocument {
     }
 }
 
+fn with_feedback() -> Button {
+    Button::new("Star")
+        .icon(ButtonIconPosition::Start, icon(false))
+        .feedback_icon(ButtonIconPosition::Start, icon(true))
+}
+
 /// The pressed state survives, but the icon that shows it is written into the
 /// node's input, so the run puts the idle icon back.
 #[test]
 fn way_a_cannot_keep_the_feedback_icon_of_a_pressed_button() {
-    let toggle = || {
-        Button::new("Star")
-            .icon(ButtonIconPosition::Start, icon(false))
-            .feedback_icon(ButtonIconPosition::Start, icon(true))
-            .toggle_pressed(false)
-    };
+    let toggle = || with_feedback().toggle_pressed(false);
     let trial = Trial::new(toggle());
-    let idle = leading_icon(&trial);
     dispatch(&trial);
-    let active = leading_icon(&trial);
-    assert_ne!(active, idle);
+    assert_eq!(leading_icon(&trial), icon(true).into());
     trial.run(toggle()).unwrap();
     assert_eq!(pressed(&trial), Some(true));
-    assert_eq!(leading_icon(&trial), idle, "wrong: it should stay active");
+    assert_eq!(
+        leading_icon(&trial),
+        icon(false).into(),
+        "wrong: it should stay active"
+    );
+}
+
+#[test]
+fn way_a_cannot_keep_the_feedback_icon_of_a_copied_button() {
+    let copy = || with_feedback().copy_text("x");
+    let trial = Trial::new(copy());
+    let Some(Effect::CopyWithFeedback { request, .. }) = dispatch(&trial).map(|r| r.effect) else {
+        panic!("a copy request");
+    };
+    assert!(confirm_copy(&mut trial.live.borrow_mut(), request));
+    assert_eq!(leading_icon(&trial), icon(true).into());
+    trial.run(copy()).unwrap();
+    assert_eq!(
+        leading_icon(&trial),
+        icon(false).into(),
+        "wrong: the copy succeeded"
+    );
 }
 
 /// The text to copy is input and the running request is the button's own, so

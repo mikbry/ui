@@ -748,6 +748,15 @@ impl Build<'_> {
                 })
             })
         });
+        for (action, purpose) in [
+            (action, "on_select"),
+            (change[0], "on_uncheck"),
+            (change[1], "on_check"),
+        ] {
+            if let Some(action) = action {
+                self.tree.set_action_purpose(action, purpose);
+            }
+        }
         Ok(Row {
             control,
             mark,
