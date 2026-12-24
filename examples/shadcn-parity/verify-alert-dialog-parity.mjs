@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import {CANVAS_BACKDROP, trackMessagePaint} from './canvas-paint.mjs';
 import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
-import {DRAWN, escape, ledger, mouse, pixels, until, useAmiri} from './modal-parity.mjs';
+import {DRAWN, ON_CANVAS, escape, ledger, mouse, pixels, until, useAmiri} from './modal-parity.mjs';
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -97,7 +97,7 @@ const trigger = (host, index) => host === 'gpu'
       const r = dialogs[${index}].trigger, canvas = document.querySelector('canvas');
       scrollBy(0, canvas.getBoundingClientRect().y + r.y + r.height / 2 - innerHeight / 2);
       const bounds = canvas.getBoundingClientRect();
-      return {x: bounds.x + r.x + r.width / 2, y: bounds.y + r.y + r.height / 2};
+      return ${ON_CANVAS}(canvas, {x: bounds.x + r.x + r.width / 2, y: bounds.y + r.y + r.height / 2});
     })`
   : `(() => {
       const buttons = [...document.querySelectorAll('button[aria-haspopup=dialog]')].filter(b => b.getClientRects().length);

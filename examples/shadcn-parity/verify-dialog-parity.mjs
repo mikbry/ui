@@ -18,7 +18,7 @@ if (!process.env.CHROME_EXTRA_ARGS.includes('--blink-settings')) {
   process.env.CHROME_EXTRA_ARGS += ' --blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
 }
 const {closeServer, evaluate, port, withPage} = await import('./measure-input-text.mjs');
-const {DRAWN, escape, ledger, mouse, pixels, until, useAmiri} = await import('./modal-parity.mjs');
+const {DRAWN, ON_CANVAS, escape, ledger, mouse, pixels, until, useAmiri} = await import('./modal-parity.mjs');
 
 const pages = {reference: 'viewer-reference/index.html', dom: 'mikui.html', gpu: 'webgpu.html'};
 const all = [0, 1, 2, 3, 4, 5];
@@ -131,7 +131,7 @@ const trigger = (host, index) => host === 'gpu'
       const r = dialogs[${index}].trigger, canvas = document.querySelector('canvas');
       scrollBy(0, canvas.getBoundingClientRect().y + r.y + r.height / 2 - innerHeight / 2);
       const bounds = canvas.getBoundingClientRect();
-      return {x: bounds.x + r.x + r.width / 2, y: bounds.y + r.y + r.height / 2};
+      return ${ON_CANVAS}(canvas, {x: bounds.x + r.x + r.width / 2, y: bounds.y + r.y + r.height / 2});
     })`
   : `(() => {
       const buttons = [...document.querySelectorAll('button[aria-haspopup=dialog]')].filter(b => b.getClientRects().length);

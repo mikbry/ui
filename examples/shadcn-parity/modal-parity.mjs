@@ -44,6 +44,15 @@ export const DRAWN = `new Promise((done, fail) => {
   Promise.resolve(window.messagePaintDone()).then(() => { clearTimeout(timer); done(true); }, fail);
 })`;
 
+// A point of the window, once the canvas has taken the window's size: until then
+// the canvas reports where things were in the previous one, and two reads of
+// that agree. Its pixel ratio is then 1 or 2, and the point lies on it.
+export const ON_CANVAS = `((canvas, point) => {
+  const bounds = canvas.getBoundingClientRect();
+  const sized = [1, 2].includes(canvas.width / bounds.width);
+  return sized && point.x > bounds.left && point.x < bounds.right ? point : null;
+})`;
+
 export async function mouse(cdp, point) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
   for (const type of ['mousePressed', 'mouseReleased']) {
