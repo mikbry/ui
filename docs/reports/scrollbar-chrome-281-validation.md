@@ -79,10 +79,11 @@ MIKUI_SCROLLBAR_GPU_BACKEND=metal cargo test -p mikui-wgpu --locked --no-default
 # Lavapipe, using the same two feature configurations:
 cargo test -p mikui-wgpu --locked --features gpu-tests,slug --lib components::scrollbar -- --nocapture --test-threads=1
 cargo test -p mikui-wgpu --locked --no-default-features --features gpu-tests --lib components::scrollbar -- --nocapture --test-threads=1
-# Existing #759 Metal recording, fixture unchanged:
-cargo run --locked -p scrollbar-track-audit -- examples/scrollbar-track-audit/native-metal.json
-cargo run --locked -p scrollbar-track-audit --no-default-features -- examples/scrollbar-track-audit/native-metal.json
 ```
+
+The Metal recording of the track audit (#759) was also checked, unchanged, with
+both feature sets. That program is no longer in the repository; its
+[conclusions and sources](token-audits-452.md#scrollbar-track) are.
 
 The full locked matrix includes Python and separates the three mutually
 incompatible showcases:

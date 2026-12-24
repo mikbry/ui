@@ -1,6 +1,6 @@
 # Translucent token audit (#452)
 
-Follow-up after #724: [isolated Destructive idle audit](../destructive-token-audit/README.md)
+Follow-up after #724: [isolated Destructive idle audit](../../docs/reports/token-audits-452.md#destructive-button-idle)
 adds real Chromium DOM/WebGPU captures and native Metal readbacks without
 changing production recipes or public theme fields.
 
@@ -82,7 +82,7 @@ The following candidates were inspected and intentionally retain their values:
 | --- | --- |
 | Input and Outline fill `/30`, Outline hover `/50` | Already resolve through the helper for Linear and preserve CSS alpha for `SrgbDirect`. DOM dark/10 interiors are 21 idle and 28 Outline hover; dark/23 are 33 and 40. Light input is transparent. No additional alpha correction. |
 | Input selection | Already solid `input_selection_fill`, not the obsolete primary/40 cited in the issue. No translucent selection token to calibrate. |
-| Scrollbar track | [Isolated track measurement](../scrollbar-track-audit/README.md): Chrome CSS/canvas and linear Metal readbacks show zero track effect against a track-free control. No tuning. Already transparent. DOM thumb is opaque 229 light, and approximately 35/46 on the two dark backdrops. WGPU's dark `border` alpha is an authored 0.16 rather than CSS 0.10; calibrating it would not by itself establish the same palette. |
+| Scrollbar track | [Isolated track measurement](../../docs/reports/token-audits-452.md#scrollbar-track): Chrome CSS/canvas and linear Metal readbacks show zero track effect against a track-free control. No tuning. Already transparent. DOM thumb is opaque 229 light, and approximately 35/46 on the two dark backdrops. WGPU's dark `border` alpha is an authored 0.16 rather than CSS 0.10; calibrating it would not by itself establish the same palette. |
 | Destructive | DOM hover/held is `(233,25,35)` light/white and `(158,64,66)` dark/10, `(163,69,71)` dark/23. The landed dark `/60` replaces, rather than multiplies, the token's authored 0.92 alpha. The helper averages channel solutions: it cannot exactly reproduce a saturated CSS composite using one alpha. Retain the recipe and authored idle palette; a channel-aware material conversion is outside this neutral-alpha correction. |
 | Secondary hover `/80` | Runtime behavior is unchanged. Reproducible baseline and test-only candidate measurements, plus implementation options, are separated below. Native dark quantization remains a separate limitation. |
 | `surface`, `card_fill`, `border`, `card_border`, `secondary`, `accent`, associated labels | Constructors explicitly preserve authored dark HUD/material opacity overrides. These are not literal CSS opacity matches. Do not blanket-convert the shared tokens, which also feed non-CSS components. |
