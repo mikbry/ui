@@ -292,6 +292,36 @@ fn a_balanced_description_is_left_to_the_stylesheet() {
 }
 
 #[wasm_bindgen_test]
+fn a_media_icon_keeps_the_size_it_was_given() {
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(include_str!("../styles.css")));
+    document().body().unwrap().append_child(&style).unwrap();
+    for (given, expected) in [(None, 24.0), (Some(20), 20.0)] {
+        let icon = Icon::from_document(
+            mikui_core::components::icon::fixture::check_document(),
+            IconLabel::Decorative,
+        );
+        let icon = match given {
+            Some(size) => icon.size(size),
+            None => icon,
+        };
+        let (trigger, _tree) = mount_alert_dialog(AlertDialog::new("Delete").media(icon));
+        trigger.click();
+        let svg = trigger
+            .next_element_sibling()
+            .unwrap()
+            .query_selector("[data-slot=alert-dialog-media] svg")
+            .unwrap()
+            .unwrap();
+        let bounds = svg.get_bounding_client_rect();
+        assert_eq!((bounds.width(), bounds.height()), (expected, expected));
+        trigger.next_element_sibling().unwrap().remove();
+        trigger.remove();
+    }
+    style.remove();
+}
+
+#[wasm_bindgen_test]
 fn styled_dialog_projects_its_media_links_and_buttons_and_honors_the_action_policy() {
     let choices = Rc::new(std::cell::Cell::new(0));
     let on_action = Rc::clone(&choices);

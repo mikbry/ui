@@ -10,8 +10,8 @@ use std::{
 };
 
 use mikui_core::components::{
-    alert_dialog, AlertDialog, AlertDialogSize, Component, Icon, IconLabel, IconStatus, Mikui,
-    Text, View,
+    alert_dialog, overlay, AlertDialog, AlertDialogSize, Button, Component, Drawer, Icon,
+    IconLabel, IconStatus, Mikui, Text, View,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_style::element::{BalancedText, LineClamp, Paragraph};
@@ -24,9 +24,10 @@ use crate::{
     balance::counter::LAYOUTS,
     bridge::WgpuRendererRegistry,
     theme::WgpuTheme,
-    types::{Primitive, Rect, Size, TextAlign},
+    types::{Point, Primitive, Rect, Size, TextAlign},
     walker::{
-        debug_text_lines, walk_app_tree, walk_app_tree_cached, WalkCache, WalkOptions, WalkOutput,
+        debug_text_lines, walk_app_tree, walk_app_tree_cached, walk_app_tree_windowed_with_focus,
+        WalkCache, WalkOptions, WalkOutput,
     },
     BlendSpace,
 };
@@ -308,6 +309,68 @@ fn rich_text_is_balanced_too() {
     assert!(balanced.1 < greedy.1, "{balanced:?} {greedy:?}");
 }
 
+#[test]
+fn balancing_does_not_split_a_word_with_a_hyphen() {
+    let content = "Reads client-side-configuration now";
+    for width in 150..260 {
+        let (text, _) = lone(content, "text-sm", width as f32, always);
+        let (greedy, _) = lone(content, "text-sm", width as f32, |_, _| {});
+        let whole = |lines: &[(String, f32, f32)]| {
+            lines
+                .iter()
+                .any(|line| line.0.contains("client-side-configuration"))
+        };
+        assert_eq!(whole(&text.lines), whole(&greedy.lines), "{width}");
+    }
+}
+
+#[test]
+fn a_drawer_stays_in_the_visible_viewport_and_a_dialog_in_its_own() {
+    let full = Rect::new(Point::new(0.0, 0.0), Size::new(500.0, 800.0));
+    let visible = Rect::new(Point::new(0.0, 100.0), Size::new(500.0, 400.0));
+    let walk = |tree: &mut AppTree| {
+        let (system, face) = system();
+        let offsets = HashMap::new();
+        walk_app_tree_windowed_with_focus(
+            tree,
+            &WgpuRendererRegistry::with_defaults(),
+            &options(500.0, &system, face, &offsets),
+            None,
+            visible,
+            Some(full),
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .0
+    };
+    let (mut tree, root) = mount(Drawer::new(Button::new("Open"), "Move").child(Text::new("Body")));
+    let (trigger, panel) = overlay::parts(&tree, root).unwrap();
+    let bounds = overlay::Bounds {
+        x: visible.origin.x,
+        y: visible.origin.y,
+        width: visible.size.width,
+        height: visible.size.height,
+    };
+    assert!(overlay::activate(&mut tree, trigger, bounds).is_some());
+    let input = overlay::layers(&tree, bounds)[0].rect;
+    let painted = rect_of(&walk(&mut tree), panel);
+    assert_eq!(painted.origin, Point::new(input.x, input.y));
+    assert_eq!(painted.size, Size::new(input.width, input.height));
+
+    let (mut tree, _) = Mikui::new()
+        .child(View::new().child(AlertDialog::new("Delete").size(AlertDialogSize::Default)))
+        .into_parts();
+    let trigger = alert_trigger(&tree);
+    assert!(alert_dialog::open_alert_dialog(&mut tree, trigger));
+    let wrapper = tree.get(trigger).unwrap().parent.unwrap();
+    let panel = tree.get(wrapper).unwrap().children[1];
+    let painted = rect_of(&walk(&mut tree), panel);
+    assert!((painted.center().y - 400.0).abs() <= 1.0, "{painted:?}");
+}
+
 /// A text system that counts the layouts asked of it.
 struct Counting {
     inner: CompositeTextSystem,
@@ -401,14 +464,17 @@ fn dialog(component: AlertDialog, width: f32, rtl: bool) -> Dialog {
     open(&mut tree, width, rtl)
 }
 
-fn open(tree: &mut AppTree, width: f32, rtl: bool) -> Dialog {
-    let trigger = tree
-        .nodes()
+fn alert_trigger(tree: &AppTree) -> NodeId {
+    tree.nodes()
         .find_map(|node| {
             matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger")
                 .then_some(node.id)
         })
-        .unwrap();
+        .unwrap()
+}
+
+fn open(tree: &mut AppTree, width: f32, rtl: bool) -> Dialog {
+    let trigger = alert_trigger(tree);
     if rtl {
         let view = tree.get(tree.root()).unwrap().children[0];
         assert!(tree.set_direction(view, Some(mikui_runtime::Direction::Rtl)));

@@ -156,8 +156,9 @@ pub(crate) fn widest_word(text: &str, runs: &[LayoutRun]) -> f32 {
         }
         word += advance;
         widest = widest.max(word);
-        // A line may break after a hyphen and between ideographs.
-        if ch == '-' || ch >= '\u{2e80}' {
+        // The wrappers break at spaces only, not after a hyphen. Between
+        // ideographs their split of a long word is a break like any other.
+        if ch >= '\u{2e80}' {
             word = 0.0;
         }
     }
@@ -180,6 +181,20 @@ mod tests {
         assert!((50.0..50.25).contains(&found), "{found}");
         assert_eq!(lines(found), lines(80.0));
         assert_eq!(lines(found - PRECISION_PX), 3);
+    }
+
+    #[test]
+    fn a_width_the_caller_rejects_is_not_chosen() {
+        // As for rich text that is taller at the narrower width.
+        let rejecting = |width| {
+            if width < 65.0 {
+                usize::MAX
+            } else {
+                lines(width)
+            }
+        };
+        let found = wrap_width(None, 80.0, 6, || 10.0, rejecting).unwrap();
+        assert!((65.0..65.25).contains(&found), "{found}");
     }
 
     #[test]

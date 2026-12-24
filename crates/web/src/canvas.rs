@@ -1137,11 +1137,10 @@ impl CanvasApp {
             },
         };
         self.popovers.reconcile(self.core.tree());
-        // A modal is centred in the canvas's own window, as a fixed overlay
-        // is; what hangs off an anchor stays clear of every frame's edge.
-        let modal = (self.overlay_modal_open()
-            || !mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
-                .is_empty())
+        // A dialog is centred in the canvas's own window; a fixed panel and
+        // what hangs off an anchor stay clear of every frame's edge.
+        let modal = (!mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree())
+            .is_empty())
         .then(|| self.window_viewport());
         let visible = overlay_viewport.unwrap_or_else(|| {
             if self.popovers.top().is_none()

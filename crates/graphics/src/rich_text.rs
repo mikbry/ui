@@ -111,6 +111,7 @@ pub(crate) struct RichLayout {
     pub runs: Vec<LayoutRun>,
     pub width: f32,
     pub height: f32,
+    pub lines: usize,
 }
 
 impl PreparedRichText {
@@ -242,6 +243,7 @@ impl PreparedRichText {
             runs: Vec::new(),
             width: 0.0,
             height: 0.0,
+            lines: lines.len(),
         };
         for line in lines {
             let mut extents = self.base_line;

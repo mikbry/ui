@@ -619,8 +619,8 @@ pub(crate) struct WalkPaint<'a> {
     pub logical_focus: Option<Option<NodeId>>,
     /// Whether what shows the frame mixes a scrim through the target's alpha.
     pub scrim_in_alpha: bool,
-    /// Where popovers and tooltips stay, when a modal has another viewport
-    /// than `modal_viewport` gives them.
+    /// Where fixed panels, popovers and tooltips stay, when dialogs are
+    /// centred in another viewport.
     pub anchor_viewport: Option<Rect>,
     // Only WgpuApp owns the trigger strip and its popup.
     #[cfg(native_shell)]
@@ -1070,14 +1070,23 @@ impl WgpuLeafMeasure<'_> {
                 prepared
                     .get_or_init(|| self.prepare_rich_text(rich, text.variant, style, paragraph))
             };
+            // The box keeps the height of the full width, so a width at which
+            // taller runs need more is no candidate.
+            let height = std::cell::OnceCell::new();
             return balance::wrap_width(
                 key,
                 width,
                 max_lines,
                 || prepared().min_content_width(),
-                |width| {
-                    (prepared().layout(Some(width), TextAlign::Start).height / spec.line_height_px)
-                        .round() as usize
+                |at| {
+                    let layout = prepared().layout(Some(at), TextAlign::Start);
+                    let full = *height
+                        .get_or_init(|| prepared().layout(Some(width), TextAlign::Start).height);
+                    if layout.height > full + 0.01 {
+                        usize::MAX
+                    } else {
+                        layout.lines
+                    }
                 },
             );
         }
@@ -2537,7 +2546,7 @@ pub fn walk_app_tree_windowed_with_overlays(
 /// focus ring off a focus that came from a pointer:
 /// `options.focused_node` is then only the node to ring, and `focus` the
 /// focused node, which layout and the returned snapshot follow. `modal` is the
-/// viewport modals are centred in, where it differs from `visible`.
+/// viewport dialogs are centred in, where it differs from `visible`.
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 pub fn walk_app_tree_windowed_with_focus(
@@ -3746,7 +3755,10 @@ fn walk_app_tree_inner_with_snapshot(
         logical_focus,
         options.viewport.width,
     );
-    let mut layers = fixed_layers::open(tree, visible);
+    // A host's input finds fixed panels in the visible viewport, not in the
+    // one a dialog is centred in.
+    let layer_viewport = anchor_viewport.unwrap_or(visible);
+    let mut layers = fixed_layers::open(tree, layer_viewport);
     let hairline = options.theme.tokens.spacing.stroke_width_hairline;
     let radius = options.theme.scroll_area_container().corner_radius;
     let (mut clamped_scroll_offsets, mut scroll_content_lens, mut scroll_viewports) =
@@ -3762,7 +3774,7 @@ fn walk_app_tree_inner_with_snapshot(
         if !fixed_layers::place(
             source.tree(),
             layer,
-            visible,
+            layer_viewport,
             &layout_result,
             &scroll_viewports,
             &registered_measure,
@@ -4006,7 +4018,7 @@ fn walk_app_tree_inner_with_snapshot(
         fixed_layers::paint(
             tree,
             &layers,
-            visible,
+            layer_viewport,
             &mut ctx,
             &WalkLayout {
                 geometry: &layout_result,

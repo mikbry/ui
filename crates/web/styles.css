@@ -2390,15 +2390,6 @@
     border-radius: var(--radius-md, .375rem);
     background: var(--muted, oklch(0.97 0 0));
   }
-  /* An icon without a size class is 24 px here. Its own size is inline. */
-  :where([data-slot="alert-dialog-media"] > .mikui-icon:not([class*="size-"])) {
-    width: 1.5rem !important;
-    height: 1.5rem !important;
-  }
-  :where([data-slot="alert-dialog-media"] > .mikui-icon:not([class*="size-"]) > svg) {
-    width: 100%;
-    height: 100%;
-  }
   :where([data-slot="alert-dialog-media"][data-variant="destructive"]) {
     color: var(--destructive, oklch(0.577 0.245 27.325));
     background: color-mix(in srgb, currentColor 10%, transparent);
