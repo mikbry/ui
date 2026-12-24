@@ -779,7 +779,7 @@ fn apply(
     let mut replaced = Vec::new();
     for mut frame in run.done.drain(..).chain([main]) {
         let view = frame.view;
-        // Application code may have closed it while the view ran.
+        // The record of a closed view is not kept.
         if !engine.has_owner(view) {
             continue;
         }

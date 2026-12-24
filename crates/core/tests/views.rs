@@ -317,6 +317,135 @@ fn a_discarded_run_keeps_the_previous_reads_and_starts_nothing() {
     );
 }
 
+#[test]
+fn a_run_cannot_close_an_owner() {
+    let app = Application::new();
+    let mode = app.state(0);
+    let own = Rc::new(Cell::new(None::<(Cx, State<i32>)>));
+    let made = Rc::clone(&own);
+    let app = app.window(Window::new().view(move |cx| {
+        let mode = mode.get();
+        let count = cx.state(|| 5);
+        made.set(Some((cx, count)));
+        let view = View::new().child(Text::new(format!("{mode}: {}", count.get())));
+        match mode {
+            1 => {
+                cx.scope().close();
+                view.child(twins(cx))
+            }
+            2 => {
+                assert!(cx.scope().run(|| panic!("inside")).is_err());
+                view.child(twins(cx))
+            }
+            // This run is applied.
+            3 => {
+                cx.scope().close();
+                view
+            }
+            _ => view,
+        }
+    }));
+    let task: Rc<RefCell<Option<Task>>> = Rc::default();
+    let spawned = Rc::clone(&task);
+    let first = Rc::clone(&own);
+    let check = move |cx: &mut EventContext<'_>, shown: &str, thrown_away: bool| {
+        let window = window(cx, 0);
+        let errors = window.take_errors();
+        let refused = |error: &&ViewError| matches!(error, ViewError::Refused { .. });
+        assert_eq!(errors.iter().filter(refused).count(), 1, "{errors:?}");
+        assert_eq!(discarded(&errors, "under one parent"), thrown_away);
+        assert_eq!(texts(window), [shown]);
+        let (view, count) = own.get().expect("run");
+        assert!(!view.scope().is_closed());
+        assert_eq!(count.try_get(), Ok(5));
+        assert!(!task.borrow().as_ref().expect("spawned").is_finished());
+    };
+    let (closed, panicked, applied) = (check.clone(), check.clone(), check);
+    drive(
+        app,
+        vec![
+            step(move |_| {
+                let (view, _) = first.get().expect("run");
+                *spawned.borrow_mut() = Some(view.spawn(std::future::pending()));
+                mode.set(1);
+            }),
+            step(move |cx| {
+                closed(cx, "0: 5", true);
+                mode.set(2);
+            }),
+            step(move |cx| {
+                panicked(cx, "0: 5", true);
+                mode.set(3);
+            }),
+            step(move |cx| {
+                applied(cx, "3: 5", false);
+                mode.set(4);
+            }),
+            step(|cx| assert_eq!(texts(window(cx, 0)), ["4: 5"])),
+        ],
+    );
+}
+
+/// Closes an owner, if it has one, when it is dropped.
+struct Closes(Option<Cx>);
+
+impl Drop for Closes {
+    fn drop(&mut self) {
+        if let Some(cx) = self.0 {
+            cx.scope().close();
+        }
+    }
+}
+
+#[test]
+fn a_destructor_that_closes_an_owner_during_a_run_ends_nothing_else() {
+    let app = Application::new().register::<Breaks>();
+    let bad = app.state(false);
+    let app = app.window(Window::new().view(move |cx| {
+        let bad = bad.get();
+        View::new()
+            .child(Text::new(format!("bad {bad}")))
+            .child(cx.component("outer", move |inner| {
+                let guard = Closes(bad.then_some(cx));
+                let row = inner.component("row", move |_| {
+                    let _ = &guard;
+                    Text::new("row")
+                });
+                View::new().child(row).child(Breaks(bad))
+            }))
+    }));
+    drive(
+        app,
+        vec![
+            step(move |_| bad.set(true)),
+            step(move |cx| {
+                let window = window(cx, 0);
+                assert!(panicked(&window.take_errors(), "component \"outer\""));
+                assert_eq!(texts(window), ["bad true"]);
+                bad.set(false);
+            }),
+            step(|cx| assert_eq!(texts(window(cx, 0)), ["bad false", "row"])),
+        ],
+    );
+}
+
+/// Panics while it is lowered, when told to.
+struct Breaks(bool);
+
+impl Component for Breaks {}
+
+impl LowerToTree for Breaks {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        assert!(!self.0, "broken");
+        tree.push_view(parent, "")
+    }
+}
+
 const VIEWPORT: Bounds = Bounds {
     x: 0.,
     y: 0.,

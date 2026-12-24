@@ -301,9 +301,16 @@ impl Scope {
     }
 
     /// Stop the owner's tasks and free its states, children first. It may be
-    /// called from anywhere on the interface thread.
+    /// called from anywhere on the interface thread, but not while a view runs,
+    /// where it is refused as [`Cx::spawn`](crate::application::Cx::spawn) is.
     pub fn close(&self) {
         if let Some(engine) = find(self.application) {
+            match engine.run.try_borrow_mut().as_deref_mut() {
+                Ok(None) => {}
+                Ok(Some(run)) => return run.refuse(None),
+                // A destructor calls this while the run drops a component.
+                Err(_) => return,
+            }
             engine.close_owner(self.owner);
         }
     }
@@ -314,7 +321,8 @@ impl Scope {
     }
 
     /// Run code for this owner, with its application current. A panic closes
-    /// this owner and no other, in a build whose panics unwind. With
+    /// this owner and no other, in a build whose panics unwind. While a view
+    /// runs, the owner stays open, as [`close`](Self::close) is refused. With
     /// `panic=abort`, the default for `wasm32-unknown-unknown`, it ends the
     /// whole program.
     pub fn run<R>(&self, run: impl FnOnce() -> R) -> Result<R, Panicked> {
