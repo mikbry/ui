@@ -263,7 +263,7 @@ function figure(caption, alt, src, pane) {
 
 function pictures({ picked, component, example, theme, slot, renderer, result, name }) {
   const none = why => noPicture(why, component, example);
-  if (result?.status === 'not-applicable') return element('div', 'result-none', element('p', '', `${sentence(noReaction(slot))}, so there is no picture.`));
+  if (result?.status === 'not-applicable') return element('div', 'result-none', element('p', '', `${noReaction(slot)}, so there is no picture.`));
   if (result?.status !== 'measured') return none('Not measured, so there is no picture.');
   if (!picked.local) return none('There is no local run for this result, so there is no picture.');
   const key = `${component}/${example}-${theme}${slot === 'rest' ? '' : `-${slot}`}`;
@@ -290,13 +290,12 @@ function pictures({ picked, component, example, theme, slot, renderer, result, n
 }
 
 /** For opening, only the reference was tried. */
-const noReaction = slot => (slot.startsWith('open') ? 'nothing opens in the reference' : 'neither side reacts');
-const sentence = text => `${text[0].toUpperCase()}${text.slice(1)}`;
+const noReaction = slot => (slot.startsWith('open') ? 'Nothing opens in the reference' : 'Neither side reacts');
 
 function numbers(run, slot, result, isProtected) {
   const lines = [];
   if (!result) lines.push('No result in this run.');
-  else if (result.status === 'not-applicable') lines.push(`${sentence(noReaction(slot))}.`);
+  else if (result.status === 'not-applicable') lines.push(`${noReaction(slot)}.`);
   else if (result.status !== 'measured') lines.push(`Reason: ${result.reason ?? 'not kept'}`);
   else {
     const limit = run.thresholds?.[slot === 'rest' ? 'rowShare' : 'stateShare'];
@@ -310,7 +309,7 @@ function numbers(run, slot, result, isProtected) {
 }
 
 const resultWord = (result, slot) => (result?.status === 'measured' ? (result.differs ? 'differs' : 'matches')
-  : result?.status === 'not-applicable' ? noReaction(slot) : 'not measured');
+  : result?.status === 'not-applicable' ? (slot.startsWith('open') ? 'not tried' : 'neither side reacts') : 'not measured');
 
 function provenance(data, { picked, sides }, component) {
   const lines = [];

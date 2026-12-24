@@ -241,7 +241,7 @@ async function verifyPanel(cdp) {
   assert.deepEqual(got.sections.map(s => s.title), themes);
   assert.deepEqual(got.sections.map(s => s.open), themes.map((_, i) => i === 0));
   assert.equal(got.sections[0].short, 'DOM matches, WebGPU differs');
-  assert.equal(got.sections[4].short, 'DOM neither side reacts, WebGPU neither side reacts');
+  assert.equal(got.sections[4].short, 'DOM not tried, WebGPU not tried');
   // Pictures of a closed section are not loaded.
   assert.deepEqual(got.sections.map(s => s.images), themes.map((_, i) => (i === 0 ? 6 : 0)));
   const side = renderer => evaluate(cdp, `[...document.querySelectorAll('[data-entry="light/rest"] [data-renderer="${renderer}"] li')].map(li => li.textContent)`);
@@ -262,7 +262,7 @@ async function verifyPanel(cdp) {
     assert.equal(new Set(figures.map(f => Math.round(f.y))).size, 1, `${renderer}: the pictures are not side by side`);
     for (const [i, colour] of [COLOURS.reference, COLOURS[pane], COLOURS.difference].entries()) {
       const figure = figures[i];
-      assert.ok(figure.alt.includes('Button · Size') && figure.src.endsWith('?run=single-run'), figure.src);
+      assert.ok(figure.alt.includes('Button · Size') && figure.src.includes('/images/single-run/'), figure.src);
       assert.ok(Math.abs(figure.width / figure.height - PICTURE[0] / PICTURE[1]) < 0.05, `${renderer}: picture ${i} is ${figure.width} x ${figure.height}`);
       // Near each corner: only the wanted pane shows.
       for (const [fx, fy] of [[0.04, 0.1], [0.96, 0.1], [0.04, 0.9], [0.96, 0.9], [0.5, 0.5]]) {
@@ -271,6 +271,8 @@ async function verifyPanel(cdp) {
       }
     }
   }
+  await evaluate(cdp, `document.querySelector('[data-entry="light/open-0"] summary').click()`);
+  await until(() => evaluate(cdp, `(text => text.includes('Nothing opens in the reference.') && !text.includes('either side'))(document.querySelector('[data-entry="light/open-0"]').textContent)`), 'opening is not explained');
   // Opening a section loads its pictures; a missing file says so.
   await evaluate(cdp, `document.querySelector('[data-entry="light/hover-0"] summary').click(); document.querySelector('[data-entry="dark/rest"] summary').click()`);
   await until(() => evaluate(cdp, `document.querySelectorAll('[data-entry="light/hover-0"] img').length === 6`), 'hover pictures did not load');
@@ -307,7 +309,6 @@ async function verifyProvenance(cdp) {
     ['link', /No run has a result for this example\..*--example button\/link/],
     ['outline', /Reason: reference: pane did not load in time.*/],
     ['default', /WebGPU: not measured/],
-    ['size', /nothing opens in the reference/],
     ['ghost', /This run saved no picture of it\..*--example button\/ghost/],
   ]) {
     await open(cdp, id);
@@ -316,7 +317,7 @@ async function verifyProvenance(cdp) {
       await evaluate(cdp, `document.querySelector('[data-entry="dark/hover"] summary').click()`);
       await until(async () => pattern.test((await panel(cdp)).text), `${id}: no reason`);
     } else assert.match(got.text, pattern, id);
-    if (!['ghost', 'size'].includes(id)) assert.doesNotMatch(got.verdict, id === 'default' ? /WebGPU: matches/ : /matches/, id);
+    if (id !== 'ghost') assert.doesNotMatch(got.verdict, id === 'default' ? /WebGPU: matches/ : /matches/, id);
     await close(cdp);
   }
 }
