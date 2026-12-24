@@ -1,7 +1,7 @@
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::input::{NavigationDelegate, NavigationIntent, Routed};
-use crate::state::State;
+use crate::state::ComponentState;
 
 /// A single entry in a [`MenuList`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub struct MenuListState {
     pub selected_index: Option<usize>,
 }
 
-impl State for MenuListState {}
+impl ComponentState for MenuListState {}
 
 /// Events for menu list component
 #[derive(Debug, Clone)]

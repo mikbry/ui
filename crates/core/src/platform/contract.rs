@@ -90,7 +90,9 @@ pub enum PlatformEvent {
     Input { window: WindowId, event: InputEvent },
     /// A timer set with [`Platform::set_timer`] is due.
     Timer(TimerToken),
-    /// A [`WakeHandle`] was used since the last `Wake`.
+    /// A [`WakeHandle`] was used since the last `Wake`. A platform serves
+    /// input, timers and completions between wakes, also when each wake asks
+    /// for another.
     Wake,
     /// A menu item was chosen.
     Menu(MenuItemId),
