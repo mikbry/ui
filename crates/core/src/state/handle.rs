@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use super::engine::{access, contain, enter, find, Key};
 use super::task::{self, Task};
+use super::trap::{catch, resume};
 
 /// Why a state or an owner cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -33,7 +34,7 @@ pub enum StateError {
 pub struct Panicked(String);
 
 impl Panicked {
-    /// The panic's text.
+    /// The panic's text, or in the browser that of the page's error.
     pub fn message(&self) -> &str {
         &self.0
     }
@@ -146,9 +147,11 @@ impl<T: 'static> State<T> {
     pub fn try_read<R>(&self, read: impl FnOnce(&T) -> R) -> Result<R, StateError> {
         let cell = self.cell()?;
         let value = cell.try_borrow().map_err(|_| StateError::AlreadyBorrowed)?;
-        let result = read(&value);
+        // A panic releases the value in the browser too.
+        let result = catch(|| read(&value));
         drop(value);
-        Ok(result)
+        drop(cell);
+        Ok(resume(result))
     }
 
     /// Call `read` with the value.
@@ -180,9 +183,10 @@ impl<T: 'static> State<T> {
         let mut value = cell
             .try_borrow_mut()
             .map_err(|_| StateError::AlreadyBorrowed)?;
-        let result = update(&mut value);
+        let result = catch(|| update(&mut value));
         drop(value);
-        Ok(result)
+        drop(cell);
+        Ok(resume(result))
     }
 
     /// Call `update` with the value, to change it.
@@ -288,7 +292,8 @@ impl Scope {
     }
 
     /// Run code for this owner, with its application current. A panic closes
-    /// this owner and no other. A browser cannot catch one.
+    /// this owner and no other. In the browser, what the code held is then never
+    /// dropped.
     pub fn run<R>(&self, run: impl FnOnce() -> R) -> Result<R, Panicked> {
         let _current = enter(self.application);
         contain(run).map_err(|text| {

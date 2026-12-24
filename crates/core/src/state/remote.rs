@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use super::engine::{access, contain, discard, Inner, Key};
 use super::handle::{expect, State, StateError};
 use super::task::{lock, Ready};
+use super::trap::{catch, resume};
 
 /// How many changes one turn applies, at most. Provisional, until measurements
 /// settle it.
@@ -200,7 +201,10 @@ impl<T: 'static> Remote<T> {
     pub fn update(&self, change: impl FnOnce(&mut T) + Send + 'static) -> Result<(), StateError> {
         let change: Change = Box::new(move |value| {
             if let Some(cell) = value.downcast_ref::<RefCell<T>>() {
-                change(&mut cell.borrow_mut());
+                let mut value = cell.borrow_mut();
+                let result = catch(|| change(&mut value));
+                drop(value);
+                resume(result);
             }
         });
         self.send(change, Changes::push)

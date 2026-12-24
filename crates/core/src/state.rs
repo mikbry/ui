@@ -35,6 +35,7 @@ pub(crate) mod engine;
 mod handle;
 mod remote;
 mod task;
+mod trap;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use blocking::{spawn_blocking, Blocking, BlockingError, Stop};
