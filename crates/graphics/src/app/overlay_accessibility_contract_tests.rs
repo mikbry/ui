@@ -1084,3 +1084,6 @@ fn hosts_that_cannot_move_a_menubar_stop_do_not_offer_it() {
         .expect("published");
     assert_eq!(focusable, [false]);
 }
+
+#[path = "overlay_accessibility_clip_tests.rs"]
+mod clips;

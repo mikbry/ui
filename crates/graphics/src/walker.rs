@@ -586,6 +586,7 @@ struct WalkTraversal<'a> {
     saw_custom: bool,
     floating_clip_depth: usize,
     floating: Vec<FloatingPaint>,
+    marks: frames::PaintMarks,
     preedit: Option<PreeditPaint<'a>>,
     logical_focus: Option<NodeId>,
     #[cfg(native_shell)]
@@ -704,6 +705,7 @@ struct CacheEntry {
     primitives: Vec<Primitive>,
     hits: Vec<HitTestEntry>,
     layouts: Vec<NodeLayout>,
+    marks: frames::PaintMarks,
 }
 
 /// Persistent, caller-owned cache backing [`walk_app_tree_cached`] (#229).
@@ -4275,6 +4277,7 @@ fn walk_app_tree_inner_with_snapshot(
             focused_node: logical_focus,
         };
         captured.frames.tooltips = registry.painted_tooltips.take();
+        captured.frames.record_clips(&scene, &stats.marks);
         *snapshot = Some(captured);
     }
 
@@ -4472,6 +4475,7 @@ fn walk_node_or_cached(
             if let Some(tape) = &mut cache.copy_probe {
                 tape.hit(node.id, key);
             }
+            stats.marks.replay(&entry.marks, ctx.scene);
             ctx.scene
                 .primitives
                 .extend(entry.primitives.iter().cloned());
@@ -4488,6 +4492,7 @@ fn walk_node_or_cached(
     let primitives_start = ctx.scene.primitives.len();
     let hits_start = ctx.hits.len();
     let layouts_start = layouts.len();
+    let marks_start = stats.marks.len();
 
     walk_node(
         tree,
@@ -4521,6 +4526,7 @@ fn walk_node_or_cached(
                 primitives: ctx.scene.primitives[primitives_start..].to_vec(),
                 hits: ctx.hits[hits_start..].to_vec(),
                 layouts: layouts[layouts_start..].to_vec(),
+                marks: stats.marks.since(marks_start, primitives_start),
             },
         );
         #[cfg(test)]
@@ -4587,6 +4593,7 @@ fn walk_node(
     }
     let hits_start = ctx.hits.len();
     let floating_start = stats.floating.len();
+    stats.marks.record(node.id, false, ctx.scene);
     let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
     if has_transform {
         ctx.scene.pop_transform();
@@ -5996,6 +6003,7 @@ fn render_card(
                     hit.visible_anchor(ctx.scene.viewport)
                         .is_some_and(|visible| trigger_visible(hit, visible))
                 }) {
+                    stats.marks.record(floating.anchor, true, ctx.scene);
                     ctx.scene.primitives.extend(floating.primitives);
                     ctx.hits.extend(floating.hits);
                 }

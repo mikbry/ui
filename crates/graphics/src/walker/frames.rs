@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use mikui_runtime::{view_geometry::OutOfFlow, AppTree, NodeId, NodeKind};
 
 use crate::components::ScrollAreaViewport;
-use crate::types::{ActiveTransform, NodeTransform, Point, Rect, Size};
+use crate::types::{ActiveTransform, NodeTransform, Point, Primitive, Rect, Scene, Size};
 
 /// Absence or a geometry case this bounded projection cannot advertise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,49 @@ pub enum FrameError {
     UnsupportedRenderer,
     /// Invalid geometry, including non-finite arithmetic.
     InvalidGeometry,
+}
+
+/// Where a node's paint starts in the scene.
+#[derive(Clone, Copy, Debug)]
+struct PaintMark {
+    node: NodeId,
+    /// A list painted after the card it was lifted out of.
+    floating: bool,
+    at: usize,
+}
+
+/// The marks of one walk, or of one cached subtree, relative to its start.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PaintMarks(Vec<PaintMark>);
+
+impl PaintMarks {
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// `node` is painted next.
+    pub(super) fn record(&mut self, node: NodeId, floating: bool, scene: &Scene) {
+        let at = scene.primitives.len();
+        self.0.push(PaintMark { node, floating, at });
+    }
+
+    /// A cached range is appended to `scene` next.
+    pub(super) fn replay(&mut self, cached: &Self, scene: &Scene) {
+        let base = scene.primitives.len();
+        self.0.extend(cached.0.iter().map(|&mark| PaintMark {
+            at: base + mark.at,
+            ..mark
+        }));
+    }
+
+    /// The marks from `from` on, relative to the primitive `start`.
+    pub(super) fn since(&self, from: usize, start: usize) -> Self {
+        let marks = self.0[from..].iter().map(|&mark| PaintMark {
+            at: mark.at - start,
+            ..mark
+        });
+        Self(marks.collect())
+    }
 }
 
 /// Absolute overlay clips bypass their ordinary ancestors' scroll and transforms.
@@ -63,9 +106,10 @@ pub struct FrameSnapshot {
     chart_geometry: bool,
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
-    /// The clip on screen around each node, a renderer with no frame included.
-    /// Nothing under such a renderer, or under a rotation, has one.
-    pub(crate) clips: HashMap<NodeId, Rect>,
+    /// The paint clip on screen around each painted node.
+    clips: HashMap<NodeId, Rect>,
+    /// The same around each list lifted out of its card, where it was painted.
+    floating_clips: HashMap<NodeId, Rect>,
     spinner_geometry: bool,
     overlays: OverlayFrames,
     /// Tooltips painted outside the layout, by their tooltip node.
@@ -83,6 +127,58 @@ impl FrameSnapshot {
             .get(&id)
             .copied()
             .unwrap_or(Err(FrameError::MissingLayout))
+    }
+
+    /// The clip on screen in force where `node` was painted, or its list when
+    /// that was lifted out of its card.
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub(crate) fn paint_clip(&self, node: NodeId, floating: bool) -> Option<Rect> {
+        floating
+            .then(|| self.floating_clips.get(&node))
+            .flatten()
+            .or_else(|| self.clips.get(&node))
+            .copied()
+    }
+
+    /// Read from the finished scene the clip in force at each mark: every open
+    /// clip as it stood when pushed, a rotated one as its bounding box.
+    pub(super) fn record_clips(&mut self, scene: &Scene, marks: &PaintMarks) {
+        let mut marks = marks.0.clone();
+        marks.sort_by_key(|mark| mark.at);
+        let mut marks = marks.into_iter().peekable();
+        let viewport = Rect::new(Point::new(0.0, 0.0), self.viewport);
+        let mut transforms = vec![ActiveTransform::IDENTITY];
+        let mut clips = vec![viewport];
+        for at in 0..=scene.primitives.len() {
+            let active = transforms
+                .last()
+                .copied()
+                .unwrap_or(ActiveTransform::IDENTITY);
+            let clip = clips.last().copied().unwrap_or(viewport);
+            while let Some(mark) = marks.next_if(|mark| mark.at == at) {
+                if mark.floating {
+                    self.floating_clips.insert(mark.node, clip);
+                } else {
+                    self.clips.insert(mark.node, clip);
+                }
+            }
+            match scene.primitives.get(at) {
+                Some(Primitive::PushTransform(local)) => {
+                    transforms.push(active.compose_local(*local));
+                }
+                Some(Primitive::PopTransform) => {
+                    transforms.pop();
+                }
+                Some(Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _)) => {
+                    clips.push(active.affine.transform_rect_bounds(*rect).intersect(clip));
+                }
+                Some(Primitive::PushSelectionPass(..)) => clips.push(clip),
+                Some(Primitive::PopClip) => {
+                    clips.pop();
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn capture(
@@ -106,6 +202,7 @@ impl FrameSnapshot {
             menubar_geometry,
             menubar_transforms: HashMap::new(),
             clips: HashMap::new(),
+            floating_clips: HashMap::new(),
             spinner_geometry: registry.spinner_geometry,
             overlays,
             nodes: HashMap::new(),
@@ -159,7 +256,6 @@ impl FrameSnapshot {
             } else {
                 inherited?
             };
-            self.clips.insert(id, clip);
             let panel = matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry

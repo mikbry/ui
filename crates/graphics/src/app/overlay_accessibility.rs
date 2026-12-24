@@ -26,6 +26,7 @@ use serde_json::Value;
 
 use super::{WalkSnapshot, WgpuApp};
 use crate::types::{Point, Rect, Size};
+use crate::walker::frames::FrameError;
 use crate::walker::{menubar as menubar_panel, trigger_visible, HitTestEntry};
 
 /// What a part stands for. Its owner is the node that paints it.
@@ -239,10 +240,11 @@ fn painted(app: &WgpuApp, walk: &WalkSnapshot, hit: &HitTestEntry, rect: Rect) -
         .transform
         .map_or(rect, |transform| transform.transform_rect_bounds(rect));
     // `clip_rect` stays in the coordinates inside a scale, so under one the
-    // clip on screen is read from the walk.
-    let scaled = (hit.transform.is_some() && hit.clip_rect.is_some())
-        .then(|| walk.frames.clips.get(&hit.node).copied())
-        .flatten();
+    // clip on screen is the one the node was painted in. A region with its own
+    // value rect is a list, which may have left its card.
+    let scaled = hit
+        .transform
+        .and_then(|_| walk.frames.paint_clip(hit.node, hit.value_rect.is_some()));
     let shown = rect
         .intersect(scaled.or(hit.clip_rect).unwrap_or(viewport))
         .intersect(viewport);
@@ -251,6 +253,20 @@ fn painted(app: &WgpuApp, walk: &WalkSnapshot, hit: &HitTestEntry, rect: Rect) -
         None => trigger_visible(hit, shown),
     };
     visible.then_some(shown)
+}
+
+/// The node's frame, cut by the clips it was painted in.
+fn frame(walk: &WalkSnapshot, id: NodeId) -> Result<Rect, FrameError> {
+    let frame = walk.frames.get(id)?;
+    let Some(clip) = walk.frames.paint_clip(id, false) else {
+        return Ok(frame);
+    };
+    let shown = frame.intersect(clip);
+    if shown.size.width > 0. && shown.size.height > 0. {
+        Ok(shown)
+    } else {
+        Err(FrameError::FullyClipped)
+    }
 }
 
 fn semantics(role: AccessRole, name: Option<&str>, disabled: bool, press: bool) -> AccessSemantics {
@@ -288,7 +304,6 @@ fn painted_nodes(
     hits: &Hits<'_>,
     access: &mut AccessTree,
 ) {
-    use crate::walker::frames::FrameError;
     let nodes: Vec<_> = access
         .targets()
         .filter(|&(target, node)| {
@@ -309,7 +324,7 @@ fn painted_nodes(
         {
             continue;
         }
-        let rect = match walk.frames.get(id) {
+        let rect = match frame(walk, id) {
             Ok(frame) => Some(frame),
             Err(FrameError::UnsupportedRenderer | FrameError::UnsupportedRotation) => {
                 hit_bounds(app, tree, walk, hits, id)
@@ -434,8 +449,7 @@ fn declared_popups(
                 node.focusable = !node.disabled;
             }
         });
-        use crate::walker::frames::FrameError;
-        match walk.frames.get(id) {
+        match frame(walk, id) {
             Ok(frame) => access.set_bounds(target, layout_rect(frame)),
             Err(FrameError::FullyClipped | FrameError::MissingLayout | FrameError::Invisible) => {
                 gone.insert(id);
@@ -522,7 +536,7 @@ fn menubars(
             continue;
         };
         let label = props["label"].as_str().map(str::to_owned);
-        let (Some(hit), Ok(frame)) = (hits.of(source).next(), walk.frames.get(source)) else {
+        let (Some(hit), Ok(frame)) = (hits.of(source).next(), frame(walk, source)) else {
             // Still the Tab stop, so it stays.
             access.amend(bar, |node| {
                 node.role = AccessRole::MenuBar;
@@ -554,7 +568,13 @@ fn menubars(
             .enumerate()
         {
             let rect = transform.transform_rect_bounds(rect).intersect(frame);
-            if !trigger_visible(hit, rect) {
+            // A rounded mask is kept in the coordinates inside a scale.
+            let visible = if hit.transform.is_some() {
+                rect.size.width > 0. && rect.size.height > 0.
+            } else {
+                trigger_visible(hit, rect)
+            };
+            if !visible {
                 continue;
             }
             let trigger = PartKind::MenubarTrigger(index).id(source, revision);
