@@ -714,7 +714,7 @@ function revisionOf(dir) {
     dirty: status === null ? null : status !== '',
     built,
     // What was measured: the commit can have moved on since the build.
-    ...(measured && { build: { head: stamp.source.head, dirty: ['production', 'fixture'].some(part => stamp.source[part].dirty !== false) } }),
+    ...(measured && { build: { head: stamp.source.head, dirty: ['production', 'fixture', 'workspace'].some(part => stamp.source[part].dirty !== false) } }),
     mergeBase: quietly(() => git('merge-base', 'HEAD', 'origin/main')),
     // CI checks out a temporary merge commit: keep the two commits it was made of.
     merged: quietly(() => git('log', '-1', '--format=%s').match(/^Merge ([0-9a-f]{40}) into ([0-9a-f]{40})$/)?.slice(1)) ?? null,
