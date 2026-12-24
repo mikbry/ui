@@ -307,6 +307,8 @@ pub struct WgpuRendererRegistry {
     #[cfg(native_shell)]
     // Scene transform index and pixels per Spinner path unit, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
+    /// Visible rectangles of the tooltips the current walk painted.
+    pub(crate) painted_tooltips: std::cell::RefCell<Vec<(NodeId, crate::types::Rect)>>,
     #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     visible_viewport: Option<crate::types::Rect>,
@@ -381,6 +383,7 @@ impl WgpuRendererRegistry {
             animation_seconds: None,
             #[cfg(native_shell)]
             spinner_slots: Default::default(),
+            painted_tooltips: Default::default(),
             #[cfg(native_shell)]
             resizable: Default::default(),
             visible_viewport: None,
@@ -1825,7 +1828,7 @@ pub mod builtins {
 
         fn render(
             &self,
-            _node: &Node,
+            node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
@@ -1863,6 +1866,13 @@ pub mod builtins {
                 gap,
                 ctx.scene.viewport,
             );
+            let shown = shown_part(ctx.scene, rect);
+            if shown.size.width > 0. && shown.size.height > 0. {
+                ctx.registry
+                    .painted_tooltips
+                    .borrow_mut()
+                    .push((node.id, shown));
+            }
             let from = ctx.scene.primitives.len();
             crate::components::tooltip(ctx.scene, rect, content, ctx.theme);
             crate::theme::resolve_border_tokens(
@@ -1874,6 +1884,42 @@ pub mod builtins {
             );
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
+    }
+
+    /// The part of `rect` the renderer shows if painted next: under the
+    /// transforms open in `scene`, inside each open clip as it stood when
+    /// pushed. A rotation gives the bounding box.
+    fn shown_part(scene: &crate::types::Scene, rect: Rect) -> Rect {
+        use crate::types::{ActiveTransform, Primitive};
+
+        let viewport = Rect::new(Point::new(0., 0.), scene.viewport);
+        let mut transforms = vec![ActiveTransform::IDENTITY];
+        let mut clips = vec![viewport];
+        for primitive in &scene.primitives {
+            let active = transforms
+                .last()
+                .copied()
+                .unwrap_or(ActiveTransform::IDENTITY);
+            let clip = clips.last().copied().unwrap_or(viewport);
+            match primitive {
+                Primitive::PushTransform(local) => transforms.push(active.compose_local(*local)),
+                Primitive::PopTransform => {
+                    transforms.pop();
+                }
+                Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
+                    clips.push(active.affine.transform_rect_bounds(*rect).intersect(clip));
+                }
+                Primitive::PushSelectionPass(..) => clips.push(clip),
+                Primitive::PopClip => {
+                    clips.pop();
+                }
+                _ => {}
+            }
+        }
+        transforms
+            .last()
+            .map_or(rect, |active| active.affine.transform_rect_bounds(rect))
+            .intersect(clips.last().copied().unwrap_or(viewport))
     }
 
     /// In-flow MenuList: one composite node, with separate row hit geometry.

@@ -292,22 +292,22 @@ pub(crate) fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
     if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
         return false;
     }
-    // A rectangular intersection can still be entirely outside a
-    // rounded scroll mask. Test its nearest point to each clip center.
-    if let Some(clips) = &hit.rounded_clip {
-        for &(clip, radii) in clips.iter() {
-            let nearest = Point::new(
-                clip.center().x.clamp(visible.origin.x, visible.width_end()),
-                clip.center()
-                    .y
-                    .clamp(visible.origin.y, visible.height_end()),
-            );
-            if !crate::types::rect_contains_rounded(clip, radii, nearest) {
-                return false;
-            }
-        }
-    }
-    true
+    hit.rounded_clip
+        .as_ref()
+        .is_none_or(|clips| inside_rounded(clips, visible))
+}
+
+/// A rectangular intersection can still be entirely outside a rounded scroll
+/// mask. Test its nearest point to each clip center.
+fn inside_rounded(clips: &[(Rect, CornerRadii)], visible: Rect) -> bool {
+    clips.iter().all(|&(clip, radii)| {
+        let center = clip.center();
+        let nearest = Point::new(
+            center.x.clamp(visible.origin.x, visible.width_end()),
+            center.y.clamp(visible.origin.y, visible.height_end()),
+        );
+        crate::types::rect_contains_rounded(clip, radii, nearest)
+    })
 }
 
 /// Per-node layout snapshot captured during the walk. The bridge
@@ -586,6 +586,7 @@ struct WalkTraversal<'a> {
     saw_custom: bool,
     floating_clip_depth: usize,
     floating: Vec<FloatingPaint>,
+    marks: frames::PaintMarks,
     preedit: Option<PreeditPaint<'a>>,
     logical_focus: Option<NodeId>,
     #[cfg(native_shell)]
@@ -704,6 +705,7 @@ struct CacheEntry {
     primitives: Vec<Primitive>,
     hits: Vec<HitTestEntry>,
     layouts: Vec<NodeLayout>,
+    marks: frames::PaintMarks,
 }
 
 /// Persistent, caller-owned cache backing [`walk_app_tree_cached`] (#229).
@@ -3721,6 +3723,7 @@ fn walk_app_tree_inner_with_snapshot(
         not(target_arch = "wasm32")
     ))]
     RETAINED_LABEL_WALKS.set(RETAINED_LABEL_WALKS.get() + 1);
+    registry.painted_tooltips.borrow_mut().clear();
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -3735,6 +3738,7 @@ fn walk_app_tree_inner_with_snapshot(
             .as_ref()
             .is_some_and(|cache| cache.custom_probe.is_some())
             && registry.probe_has_builtin_separator(),
+        marks: frames::PaintMarks::new(snapshot.is_some()),
         ..WalkTraversal::default()
     };
 
@@ -4254,7 +4258,7 @@ fn walk_app_tree_inner_with_snapshot(
     }
 
     if let Some(snapshot) = snapshot {
-        *snapshot = Some(WalkSnapshot {
+        let mut captured = WalkSnapshot {
             frames: frames::FrameSnapshot::capture(
                 tree,
                 &layout_result,
@@ -4272,7 +4276,10 @@ fn walk_app_tree_inner_with_snapshot(
             ),
             layout: layout_result,
             focused_node: logical_focus,
-        });
+        };
+        captured.frames.tooltips = registry.painted_tooltips.take();
+        captured.frames.record_clips(&scene, &stats.marks);
+        *snapshot = Some(captured);
     }
 
     Ok((
@@ -4460,7 +4467,7 @@ fn walk_node_or_cached(
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
-        if entry.key == key {
+        if entry.key == key && entry.marks.serve(&stats.marks) {
             #[cfg(test)]
             if let Some(probe) = &mut cache.custom_probe {
                 probe.eligible_hits += u32::from(probe.roots.contains(&node.id));
@@ -4469,6 +4476,7 @@ fn walk_node_or_cached(
             if let Some(tape) = &mut cache.copy_probe {
                 tape.hit(node.id, key);
             }
+            stats.marks.replay(&entry.marks, ctx.scene);
             ctx.scene
                 .primitives
                 .extend(entry.primitives.iter().cloned());
@@ -4485,6 +4493,7 @@ fn walk_node_or_cached(
     let primitives_start = ctx.scene.primitives.len();
     let hits_start = ctx.hits.len();
     let layouts_start = layouts.len();
+    let marks_start = stats.marks.len();
 
     walk_node(
         tree,
@@ -4518,6 +4527,7 @@ fn walk_node_or_cached(
                 primitives: ctx.scene.primitives[primitives_start..].to_vec(),
                 hits: ctx.hits[hits_start..].to_vec(),
                 layouts: layouts[layouts_start..].to_vec(),
+                marks: stats.marks.since(marks_start, primitives_start),
             },
         );
         #[cfg(test)]
@@ -4584,6 +4594,7 @@ fn walk_node(
     }
     let hits_start = ctx.hits.len();
     let floating_start = stats.floating.len();
+    stats.marks.record(node.id, false, ctx.scene);
     let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
     if has_transform {
         ctx.scene.pop_transform();
@@ -5104,7 +5115,7 @@ fn paint_automatic_tooltip(
     dismissed: Option<NodeId>,
 ) {
     use mikui_core::{components::tooltip, geometry as geo};
-    let Some((props, anchor)) = [ctx.hovered_node, focused]
+    let Some((anchor_id, props, anchor)) = [ctx.hovered_node, focused]
         .into_iter()
         .flatten()
         .filter(|&id| Some(id) != dismissed)
@@ -5116,12 +5127,16 @@ fn paint_automatic_tooltip(
                 .find(|hit| hit.node == id)?
                 .visible_anchor(ctx.scene.viewport)?
                 .intersect(viewport);
-            (anchor.size.width > 0.0 && anchor.size.height > 0.0).then_some((props, anchor))
+            (anchor.size.width > 0.0 && anchor.size.height > 0.0).then_some((id, props, anchor))
         })
     else {
         return;
     };
     let label = tooltip::content(props);
+    let owner = tree
+        .get(anchor_id)
+        .and_then(|node| tooltip::automatic(tree, node.parent?))
+        .map(|(_, tooltip, _)| tooltip);
     let mut props = props.clone();
     tooltip::write_anchor(
         &mut props,
@@ -5170,6 +5185,12 @@ fn paint_automatic_tooltip(
         ),
         Size::new(placed.size.width, placed.size.height),
     );
+    if let Some(owner) = owner {
+        ctx.registry
+            .painted_tooltips
+            .borrow_mut()
+            .push((owner, rect));
+    }
     ctx.scene.quad(Quad {
         rect,
         fill: ctx.theme.tokens.body_foreground,
@@ -5983,6 +6004,7 @@ fn render_card(
                     hit.visible_anchor(ctx.scene.viewport)
                         .is_some_and(|visible| trigger_visible(hit, visible))
                 }) {
+                    stats.marks.record(floating.anchor, true, ctx.scene);
                     ctx.scene.primitives.extend(floating.primitives);
                     ctx.hits.extend(floating.hits);
                 }

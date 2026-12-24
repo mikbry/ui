@@ -128,6 +128,26 @@ pub enum AccessRole {
     RadioGroup,
     /// A multiline editable text control.
     Textarea,
+    /// A popup list of commands.
+    Menu,
+    /// A persistent row of menu triggers.
+    MenuBar,
+    /// A command, or a trigger that opens a further menu.
+    MenuItem,
+    /// A command with an independent checked value.
+    MenuItemCheckbox(bool),
+    /// One checked choice among a group of commands.
+    MenuItemRadio(bool),
+    /// A popup list of choices.
+    ListBox,
+    /// One choice in a [Self::ListBox], with its selected value.
+    ListBoxOption(bool),
+    /// A floating description of a control.
+    Tooltip,
+    /// A window of its own above the page.
+    Dialog,
+    /// A [Self::Dialog] that asks for an answer.
+    AlertDialog,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -231,6 +251,58 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
         }
     }
     semantics
+}
+
+/// Apply the accessibility attributes a component declares on its element:
+/// menu and tooltip roles with their name, disabled and checked state.
+/// Returns `None` for an element whose subtree is left out (`aria-hidden`).
+///
+/// For an accessibility tree only. The DOM and terminal renderers read the
+/// attributes themselves and use [tree_access_semantics].
+pub fn declared_access_semantics(
+    tree: &crate::AppTree,
+    node: &Node,
+    mut semantics: AccessSemantics,
+) -> Option<AccessSemantics> {
+    let Some(attributes) = tree.presentation::<crate::view_geometry::ElementAttributes>(node.id)
+    else {
+        return Some(semantics);
+    };
+    let attribute = |name: &str| {
+        attributes
+            .0
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(value.as_str()))
+    };
+    let is = |name: &str| attribute(name).is_some_and(|value| value.eq_ignore_ascii_case("true"));
+    if is("aria-hidden") {
+        return None;
+    }
+    let role = match attribute("role") {
+        Some("menu") => AccessRole::Menu,
+        Some("menubar") => AccessRole::MenuBar,
+        Some("menuitem") => AccessRole::MenuItem,
+        Some("menuitemcheckbox") => AccessRole::MenuItemCheckbox(is("aria-checked")),
+        Some("menuitemradio") => AccessRole::MenuItemRadio(is("aria-checked")),
+        Some("tooltip") => AccessRole::Tooltip,
+        _ => return Some(semantics),
+    };
+    semantics.role = role;
+    if let Some(name) = explicit_accessible_name(tree, node.id) {
+        semantics.name = Some(name.to_owned());
+    }
+    semantics.disabled |= is("aria-disabled") || tree.inherits_disabled(node.id);
+    let item = matches!(
+        role,
+        AccessRole::MenuItem | AccessRole::MenuItemCheckbox(_) | AccessRole::MenuItemRadio(_)
+    );
+    semantics.actions = if item && !semantics.disabled {
+        vec![AccessAction::Press]
+    } else {
+        Vec::new()
+    };
+    semantics.focusable &= !semantics.disabled;
+    Some(semantics)
 }
 
 /// Derive a node's accessibility semantics from its kind and presentation slot (#68).

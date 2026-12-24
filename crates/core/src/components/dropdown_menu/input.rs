@@ -181,6 +181,12 @@ pub(super) fn handle(
     let index = index?;
     let (outcome, checked_change) = match event {
         Input::Hover => (level.model.point(index)?, None),
+        // Highlight this row without opening or choosing it, as a screen
+        // reader's focus request does. No key reports empty text.
+        Input::Key("") => {
+            level.model.point(index)?;
+            (Outcome::Focus, None)
+        }
         Input::Activate | Input::Key("Enter" | " ") => {
             level.model.select_with_checks(index, &level.fixed_checks)?
         }

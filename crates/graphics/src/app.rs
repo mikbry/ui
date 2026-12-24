@@ -104,6 +104,13 @@ pub use appkit_input::AppKitRetainedInput;
 pub(crate) mod combobox;
 #[cfg(not(target_arch = "wasm32"))]
 mod navigation_menu;
+#[cfg(any(
+    all(target_os = "macos", feature = "appkit-host"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+mod overlay_accessibility;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlays;
 #[cfg(not(target_arch = "wasm32"))]
@@ -163,6 +170,11 @@ mod hit_transform_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app/interaction_store_tests.rs"]
 mod interaction_store_tests;
+
+// #1339: what assistive technology is given while an overlay is open.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app/overlay_accessibility_tests.rs"]
+mod overlay_accessibility_tests;
 
 // #1206: select-all follows the logical key and the host's chord.
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -12,10 +12,20 @@ use mikui_runtime::{AppTree, NodeId};
 /// Only the anchor and last painted geometry are host state. The tree
 /// remains the sole owner of the list, selection and actions.
 pub(super) struct Popup {
-    trigger: NodeId,
+    pub(super) trigger: NodeId,
     pointer: Option<Point>,
-    panel: Option<panel::Popup>,
+    pub(super) panel: Option<panel::Popup>,
     armed: Option<NodeId>,
+}
+
+#[cfg(test)]
+impl Popup {
+    pub(super) fn measure(&self) -> Vec<(String, Rect)> {
+        self.panel
+            .as_ref()
+            .map(panel::Popup::measure)
+            .unwrap_or_default()
+    }
 }
 
 pub(super) fn paint(
@@ -195,7 +205,7 @@ impl WgpuApp {
         Some(self.confirm_context_row(id))
     }
 
-    fn confirm_context_row(&mut self, id: NodeId) -> bool {
+    pub(super) fn confirm_context_row(&mut self, id: NodeId) -> bool {
         let Some(core) = self.core.clone() else {
             return false;
         };

@@ -1,0 +1,195 @@
+// The shared tree of each open overlay: role, name, description, state, focus
+// rank, actions and owner, one element per line in reading order.
+pub(super) fn listing(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Context Menu (items)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- View
+    Group "Target" focus=0 <- Custom(context_menu_trigger) <trigger>
+      Menu "Target" <- Custom(context_menu_trigger) <trigger>
+      MenuItem "Copy" actions=[Press] <- Custom(context_menu_trigger) <trigger>
+      MenuItem "Unavailable" disabled <- Custom(context_menu_trigger) <trigger>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
+        "Dropdown Menu" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- View
+    Button "Menu" focus=0 actions=[Press] <- Button(Menu) <trigger>
+    Menu "Menu" <- View <panel>
+      ScrollView - focus=1 <- ScrollArea
+        MenuItem "Copy" focus=2 actions=[Press] <- View
+        MenuItem "Unavailable" disabled <- View
+        MenuItemCheckbox(true) "Ticked" actions=[Press] <- View
+        Generic - <- View
+          MenuItem "More" actions=[Press] <- View
+  Button "After" focus=3 actions=[Press] <- Button(After)
+"#
+        }
+        "Dropdown Menu submenu" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- View
+    Button "Menu" focus=0 actions=[Press] <- Button(Menu)
+    Menu "Menu" <- View
+      ScrollView - focus=1 <- ScrollArea
+        MenuItem "Copy" actions=[Press] <- View
+        MenuItem "Unavailable" disabled <- View
+        MenuItemCheckbox(true) "Ticked" actions=[Press] <- View
+        Generic - <- View
+          MenuItem "More" focus=2 actions=[Press] <- View <trigger>
+          Menu "More" <- View <panel>
+            ScrollView - focus=3 <- ScrollArea
+              MenuItem "Nested" focus=4 actions=[Press] <- View
+  Button "After" focus=5 actions=[Press] <- Button(After)
+"#
+        }
+        "Menubar (MenubarMenu)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  MenuBar "Commands" focus=0 <- Custom(menubar) <trigger>
+    MenuItem "File" actions=[Press] <- Custom(menubar) <trigger>
+    Menu "File" <- Custom(menubar) <trigger>
+    MenuItem "Open" actions=[Press] <- Custom(menubar) <trigger>
+    MenuItem "Unavailable" disabled <- Custom(menubar) <trigger>
+    MenuItem "Edit" actions=[Press] <- Custom(menubar) <trigger>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
+        "Menubar (MenubarPanel)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  MenuBar "Commands" <- View
+    Generic - <- View
+      MenuItem "File" focus=0 actions=[Press] <- View <trigger>
+      Menu "File" <- View <panel>
+        ScrollView - focus=1 <- ScrollArea
+          Generic - <- View
+            MenuItem "Copy" actions=[Press] <- View
+            MenuItem "Unavailable" disabled <- View
+            MenuItemCheckbox(true) "Ticked" actions=[Press] <- View
+            Generic - <- View
+              MenuItem "More" actions=[Press] <- View
+    Generic - <- View
+      MenuItem "Edit" actions=[Press] <- View
+  Button "After" focus=2 actions=[Press] <- Button(After)
+"#
+        }
+        "Select (Select::new().option)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  ComboBox - focus=0 actions=[Press] <- Custom(select) <panel>
+    ListBox - <- Custom(select) <panel>
+    ListBoxOption(true) "One" actions=[Press] <- Custom(select) <panel>
+    ListBoxOption(false) "Two" actions=[Press] <- Custom(select) <panel>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
+        "Select (Select::native)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  ComboBox "Fruit" focus=0 actions=[Press] <- Custom(select) <panel>
+    ListBox "Fruit" <- Custom(select) <panel>
+    ListBoxOption(true) "Apple" actions=[Press] <- Custom(select) <panel>
+    StaticText "Stone" <- Custom(select) <panel>
+    ListBoxOption(false) "Plum" actions=[Press] <- Custom(select) <panel>
+    StaticText "Gone" <- Custom(select) <panel>
+    ListBoxOption(false) "Mango" disabled <- Custom(select) <panel>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
+        "Tooltip (Tooltip::new().trigger, painted by the walker)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- View
+    Button "Save" desc="Saves it" focus=0 actions=[Press] <- Button(Save) <trigger>
+    Tooltip "Saves it" <- Custom(tooltip) <panel>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
+        "Tooltip (host-controlled, visible)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Button "After" focus=0 actions=[Press] <- Button(After)
+  Tooltip "Saves it" <- Custom(tooltip) <panel>
+"#
+        }
+        "Alert Dialog (no size)" => {
+            r#"  Generic - <- View <panel>
+    StaticText "Delete it?" <- Text(Delete it?)
+    StaticText "This is final" <- Text(This is final)
+    Button "Cancel" focus=0 actions=[Press] <- Button(Cancel)
+    Button "Continue" focus=1 actions=[Press] <- Button(Continue)
+"#
+        }
+        "Alert Dialog (size)" => {
+            r#"  Generic - <- View <panel>
+    Heading(2) "Delete it?" <- Text(Delete it?)
+    StaticText "This is final" <- Text(This is final)
+    Button "Cancel" focus=0 actions=[Press] <- Button(Cancel)
+    Button "Continue" focus=1 actions=[Press] <- Button(Continue)
+"#
+        }
+        "Dialog" => {
+            r#"  Generic - <- View <panel>
+    Heading(2) "Edit profile" <- Text(Edit profile)
+    StaticText "Change it" <- Text(Change it)
+    Generic - <- View
+      StaticText "Body copy" <- Text(Body copy)
+    Generic - <- View
+      Button "Save" focus=0 actions=[Press] <- Button(Save)
+    Button "Close" focus=1 actions=[Press] <- Button(×)
+"#
+        }
+        "Drawer (modal)" => {
+            r#"  Generic - <- View <panel>
+    Generic - <- View
+      StaticText "Settings" <- Text(Settings)
+      StaticText "Change them" <- Text(Change them)
+    ScrollView - focus=0 <- ScrollArea
+      StaticText "Body copy" <- Text(Body copy)
+    Generic - <- View
+      Button "Done" focus=1 actions=[Press] <- Button(Done)
+"#
+        }
+        "Drawer (not modal)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- View
+    Button "Open" focus=0 actions=[Press] <- Button(Open) <trigger>
+    Generic - <- View <panel>
+      Generic - <- View
+        StaticText "Settings" <- Text(Settings)
+        StaticText "Change them" <- Text(Change them)
+      ScrollView - focus=1 <- ScrollArea
+        StaticText "Body copy" <- Text(Body copy)
+      Generic - <- View
+        Button "Done" focus=2 actions=[Press] <- Button(Done)
+  Button "After" focus=3 actions=[Press] <- Button(After)
+"#
+        }
+        "Mobile Sidebar" => {
+            r#"  Generic - <- Custom(wgpu_sidebar_panel) <panel>
+    Generic - <- View
+      Heading(3) "Navigation" <- Text(Navigation)
+      Button "Close sidebar" focus=0 actions=[Press] <- Button(Close sidebar)
+    ScrollView - focus=1 <- ScrollArea
+      Generic - <- View
+        Button "Home" focus=2 actions=[Press] <- Button(Home)
+"#
+        }
+        "Menu inside a Drawer" => {
+            r#"  Generic - <- View
+    Generic - <- View
+      StaticText "Settings" <- Text(Settings)
+    ScrollView - focus=0 <- ScrollArea
+      Generic - <- View
+        Button "Menu" focus=1 actions=[Press] <- Button(Menu) <trigger>
+        Menu "Menu" <- View <panel>
+          ScrollView - focus=2 <- ScrollArea
+            MenuItem "Copy" focus=3 actions=[Press] <- View
+"#
+        }
+        "Alert Dialog over a Drawer" => {
+            r#"  Generic - <- View <panel>
+    Heading(2) "Delete it?" <- Text(Delete it?)
+    StaticText "This is final" <- Text(This is final)
+    Button "Cancel" focus=0 actions=[Press] <- Button(Cancel)
+    Button "Continue" focus=1 actions=[Press] <- Button(Continue)
+"#
+        }
+        _ => return None,
+    })
+}

@@ -382,6 +382,28 @@ fn route_trigger(
     focus(tree, root, group, index, destination, viewport)
 }
 
+/// Move the roving Tab stop to the trigger `control`, for a focus request
+/// from assistive technology. An open menu moves with it, as with the arrow
+/// keys; a closed one stays closed. Returns what takes focus, or `None` for a
+/// disabled trigger or an element that is not a trigger.
+pub fn focus_trigger(tree: &mut AppTree, control: NodeId, viewport: Bounds) -> Option<NodeId> {
+    let menu_root = tree.get(control)?.parent?;
+    let root = tree.binding::<Owner>(menu_root)?.0;
+    let group = tree.binding::<Group>(root)?.clone();
+    let index = group
+        .triggers
+        .iter()
+        .position(|trigger| trigger.control == control)?;
+    if !enabled(tree, &group, viewport.width)[index] {
+        return None;
+    }
+    let destination = match open_index(tree, &group, viewport) {
+        Some(open) if open != index => Destination::Menu(InitialFocus::Panel),
+        _ => Destination::Trigger,
+    };
+    focus(tree, root, group, index, destination, viewport)
+}
+
 pub(in crate::components) fn switch_from_panel(
     tree: &mut AppTree,
     menu_root: NodeId,
