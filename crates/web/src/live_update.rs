@@ -478,6 +478,21 @@ impl DomMount {
         WebToastViewport::bind(&slot, parent, placement, focus_return)
     }
 
+    /// Trial of the comparison only: change the mounted tree for what the
+    /// document does not show (a handler behind its action id), or in step
+    /// with a change the caller has already made to the document. It writes
+    /// nothing to the DOM and checks no binding.
+    #[doc(hidden)]
+    pub fn trial_edit<T>(&self, edit: impl FnOnce(&mut AppTree) -> T) -> Result<T, DomUpdateError> {
+        if self.owner.try_borrow_mut().is_err() {
+            return Err(DomUpdateError::Busy);
+        }
+        Ok(mikui_runtime::tree::Retired::with_borrow(
+            &self.owner,
+            |tree, retired| edit(&mut retired.scope(tree)),
+        ))
+    }
+
     /// Set or clear an ordinary View's local direction without remounting
     /// its descendants. Supports the same ordinary ancestry as text edits.
     pub fn set_direction(
