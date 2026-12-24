@@ -3,8 +3,11 @@
 
 // Lucide paths (viewer-reference/LICENSE-lucide.txt).
 const icons = {
+  check: ['M20 6 9 17l-5-5'],
   code: ['m16 18 6-6-6-6', 'm8 6-6 6 6 6'],
+  dash: ['M5 12h14'],
   'external-link': ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
+  'not-equal': ['M5 9h14', 'M5 15h14', 'M19 5 5 19'],
 };
 
 export function icon(name) {
