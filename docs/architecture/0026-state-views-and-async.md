@@ -2,10 +2,9 @@
 
 ## Status
 
-Proposed, 2026-12-23 ([issue
+Accepted, 2026-12-24, by the maintainer. Proposed 2026-12-23 ([issue
 #1330](https://github.com/mikbry/ui/issues/1330)). Completes [ADR
-0022](0022-application-core.md). Awaiting the maintainer's approval; no code of
-the view layer is merged before it.
+0022](0022-application-core.md).
 
 ## Context
 
