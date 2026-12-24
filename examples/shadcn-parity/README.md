@@ -218,8 +218,8 @@ running build first, then the newest.
   renderer, theme or state without an answer. "Not fully measured" means that
   some of it was measured and nothing that was differs.
 - **Older** means the result is not known to be from the running build
-  (`pkg/build-stamp.json`): it has another revision or its sources have another
-  digest, or without a digest, an uncommitted revision.
+  (`pkg/build-stamp.json`): the build it measured was of another revision
+  or other sources, or of an uncommitted revision without a digest.
 - **Protected** entries are on [viewer-lock.json](viewer-lock.json). The panel
   says how many of the example's entries are.
 

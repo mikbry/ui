@@ -138,6 +138,9 @@ test('a result is older unless it is known to be from the running build', () => 
   const clean = { head: 'aaaaaaaaaaaa', dirty: false };
   assert.equal(isOlder(at('one', clean), stamp('one', 'b')), true);
   assert.equal(isOlder(at('one', clean), stamp('one')), false);
+  // A commit after the build: the build is what was measured.
+  assert.equal(isOlder(at('one', { head: 'b', dirty: false, build: clean }), stamp('one')), false);
+  assert.equal(isOlder(at('one', { ...clean, build: { head: 'b', dirty: false } }), stamp('one')), true);
   assert.equal(isOlder(at('one', clean), stamp('two')), true);
   assert.equal(isOlder(at(undefined, clean), stamp('two')), false);
   assert.equal(isOlder(at('one', clean), stamp(undefined)), false);

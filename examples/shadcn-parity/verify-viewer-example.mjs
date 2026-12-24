@@ -64,6 +64,7 @@ try {
   const run = index()[EXAMPLE];
   assert.equal(run.example, EXAMPLE);
   assert.ok(run.id && run.at && run.source);
+  assert.equal(run.revision.build.head, JSON.parse(readFileSync(new URL('pkg/build-stamp.json', import.meta.url), 'utf8')).source.head);
   assert.deepEqual(Object.keys(run.entries.webgpu), ['button/default/dark', 'button/default/light']);
   // Every measured theme and state has its picture, whether it differs or not.
   const measured = [...result.rows, ...result.states].filter(r => r.result.status === 'measured');

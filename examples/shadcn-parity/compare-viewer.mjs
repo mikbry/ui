@@ -705,13 +705,16 @@ function revisionOf(dir) {
   const status = quietly(() => git('status', '--porcelain', '--', ...sources));
   // The viewer served is the one build.sh made from these sources.
   const stamp = readBuildStamp(dir);
-  const built = Boolean(stamp?.source?.head) && stamp.bundle?.digest === bundleIdentity(dir).digest
+  const measured = Boolean(stamp?.source?.head) && stamp.bundle?.digest === bundleIdentity(dir).digest;
+  const built = measured
     && ['production', 'fixture'].every(part => stamp.source[part].dirtyPaths.every(path => NOT_BUILT.some(name => path === `${own}/${name}`)))
     && quietly(() => git('diff', '--name-only', stamp.source.head, 'HEAD', '--', ...sources)) === '';
   return {
     head: quietly(() => git('rev-parse', 'HEAD')),
     dirty: status === null ? null : status !== '',
     built,
+    // What was measured: the commit can have moved on since the build.
+    ...(measured && { build: { head: stamp.source.head, dirty: ['production', 'fixture'].some(part => stamp.source[part].dirty !== false) } }),
     mergeBase: quietly(() => git('merge-base', 'HEAD', 'origin/main')),
     // CI checks out a temporary merge commit: keep the two commits it was made of.
     merged: quietly(() => git('log', '-1', '--format=%s').match(/^Merge ([0-9a-f]{40}) into ([0-9a-f]{40})$/)?.slice(1)) ?? null,

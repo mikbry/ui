@@ -119,13 +119,17 @@ export function statusOf(run, renderer, component, example) {
 
 export const statusWords = ({ status, measured }) => (status !== 'unmeasured' ? status : measured ? 'not fully measured' : 'not measured');
 
+/** The revision of the build that a run measured, or of the checkout when that is not known. */
+export const revisionOf = run => run.revision?.build ?? run.revision;
+
 /** Whether a result is from another revision or other sources than the running build. */
 export function isOlder(run, stamp) {
   const source = stamp?.source;
-  if (source?.head && run.revision?.head !== source.head) return true;
+  const revision = revisionOf(run);
+  if (source?.head && revision?.head !== source.head) return true;
   if (run.source && source?.digest) return run.source !== source.digest;
   const clean = [source?.production, source?.fixture, source?.workspace].every(part => part?.dirty === false);
-  return !(clean && source.head && run.revision?.head === source.head && run.revision.dirty === false);
+  return !(clean && source.head && revision?.head === source.head && revision.dirty === false);
 }
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -315,9 +319,10 @@ function provenance(data, { picked, sides }, component) {
   const lines = [];
   if (picked) {
     const { run, older } = picked;
+    const revision = revisionOf(run);
     const gpu = [run.adapter?.vendor, run.adapter?.architecture, run.adapter?.device, run.adapter?.description].filter(Boolean).join(' ');
     const facts = [
-      ['Revision', short(run.revision?.head) + (run.revision?.dirty ? ' with uncommitted changes' : '')],
+      ['Revision', short(revision?.head) + (revision?.dirty ? ' with uncommitted changes' : '')],
       ['Date', run.date ?? 'unknown'],
       ['Browser', run.browser ?? 'unknown'],
       ['Graphics adapter', `${gpu || 'not reported'} (${adapterKind(run.adapter)})`],
@@ -326,8 +331,8 @@ function provenance(data, { picked, sides }, component) {
     lines.push(element('dl', '', ...facts.flatMap(([term, value]) => [element('dt', '', term), element('dd', '', String(value))])));
     if (older) {
       const build = data.stamp?.source?.head;
-      lines.push(element('p', 'result-older', `Older result: it is from ${short(run.revision?.head)}, the running build is from ${short(build)}`
-        + `${build && build === run.revision?.head ? ', and one of them has other or uncommitted sources' : ''}.`));
+      lines.push(element('p', 'result-older', `Older result: it is from ${short(revision?.head)}, the running build is from ${short(build)}`
+        + `${build && build === revision?.head ? ', and one of them has other or uncommitted sources' : ''}.`));
     }
     const own = list => (Array.isArray(list) ? list.filter(line => String(line).startsWith(`${component} `)) : []);
     if (own(run.unstable).length) lines.push(element('p', 'result-note', `A pane of this component never held still: ${own(run.unstable).join(', ')}.`));
