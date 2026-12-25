@@ -13,9 +13,10 @@ use std::time::Duration;
 use mikui_core::application::{Application, Cx, EventContext, RunningWindow, ViewError, Window};
 use mikui_core::components::overlay::{self, Bounds, Input};
 use mikui_core::components::{
-    Button, Card, Carousel, Component, DropdownMenu, LowerToTree, LoweringRegistry, MenuEntry,
-    ScrollArea, Text, TextField, View,
+    Button, Card, Carousel, Component, DirectionProvider, DropdownMenu, LowerToTree,
+    LoweringRegistry, MenuEntry, ScrollArea, Text, TextField, View,
 };
+use mikui_core::layout::Direction;
 use mikui_core::platform::{PlatformEvent, TestPlatform, TimerToken, WindowId};
 use mikui_core::state::{State, StateError, Task, TaskError};
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
@@ -1330,4 +1331,135 @@ fn state_calls_that_change_and_calls_outside_a_run_are_errors() {
         ],
     );
     assert!(parent.get());
+}
+
+/// Panics when it is dropped.
+struct Bomb(Count);
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        bump(&self.0);
+        if !std::thread::panicking() {
+            panic!("boom in a destructor");
+        }
+    }
+}
+
+/// Has no lowering, which is an error of the run that meets it.
+struct Unknown;
+
+impl Component for Unknown {}
+
+/// The spare tree of a refused run holds application values, whose destructors
+/// must not reach the loop.
+#[test]
+#[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
+fn a_refused_run_drops_its_spare_tree_without_passing_on_a_panic() {
+    let app = Application::new();
+    let mode = app.state(0);
+    let dropped = Count::default();
+    let drops = Rc::clone(&dropped);
+    let app = app.window(Window::new().view(move |cx| {
+        let mode = mode.get();
+        let mut view = View::new().child(Text::new(format!("{mode}")));
+        if mode == 1 || mode == 2 {
+            let drops = Rc::clone(&drops);
+            view = view.child(cx.component("bomb", move |_| {
+                let bomb = Bomb(Rc::clone(&drops));
+                Button::new("bomb").on_press(move || {
+                    let _ = &bomb;
+                })
+            }));
+        }
+        match mode {
+            1 => view.child(twins(cx)),
+            2 => view.child(Unknown),
+            _ => view,
+        }
+    }));
+    let (first, second) = (Rc::clone(&dropped), Rc::clone(&dropped));
+    drive(
+        app,
+        vec![
+            step(move |_| mode.set(1)),
+            step(move |cx| {
+                assert_eq!(first.get(), 1);
+                let window = window(cx, 0);
+                assert!(discarded(&window.take_errors(), "under one parent"));
+                mode.set(2);
+            }),
+            step(move |cx| {
+                assert_eq!(second.get(), 2);
+                let window = window(cx, 0);
+                assert!(discarded(&window.take_errors(), "unregistered"));
+                mode.set(3);
+            }),
+            step(|cx| assert_eq!(texts(window(cx, 0)), ["3"])),
+        ],
+    );
+}
+
+/// Notes the direction it is lowered under, as a component that mirrors its
+/// keys or its drawing reads it.
+struct Probe(String, Rc<RefCell<Vec<Direction>>>);
+
+impl Component for Probe {}
+
+impl LowerToTree for Probe {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        self.1.borrow_mut().push(tree.direction(parent));
+        registry.lower(&mut Text::new(self.0.clone()), tree, parent)
+    }
+}
+
+#[test]
+fn a_part_under_a_direction_provider_runs_alone_in_the_same_direction() {
+    let app = Application::new();
+    let direction = app.state(Direction::Rtl);
+    let count = app.state(0);
+    let main = Count::default();
+    let seen = Rc::clone(&main);
+    let probed: Rc<RefCell<Vec<Direction>>> = Rc::default();
+    let probes = Rc::clone(&probed);
+    let app = app
+        .window(Window::new().view(move |cx| {
+            bump(&seen);
+            let probes = Rc::clone(&probes);
+            DirectionProvider::new().direction(direction.get()).child(
+                cx.component("part", move |_| {
+                    Probe(count.get().to_string(), Rc::clone(&probes))
+                }),
+            )
+        }))
+        .register::<Probe>();
+    let (one, two, three) = (Rc::clone(&main), Rc::clone(&main), Rc::clone(&main));
+    drive(
+        app,
+        vec![
+            step(move |_| count.set(1)),
+            step(move |cx| {
+                assert_eq!(one.get(), 1, "the part ran alone");
+                let window = window(cx, 0);
+                assert_eq!(texts(window), ["1"]);
+                direction.set(Direction::Ltr);
+            }),
+            step(move |_| {
+                assert_eq!(two.get(), 2);
+                count.set(2);
+            }),
+            step(move |cx| {
+                assert_eq!(three.get(), 2, "the part ran alone");
+                let window = window(cx, 0);
+                let node = text_node(window, "2");
+                assert_eq!(window.tree.direction(node), Direction::Ltr);
+            }),
+        ],
+    );
+    use Direction::{Ltr, Rtl};
+    assert_eq!(*probed.borrow(), [Rtl, Rtl, Ltr, Ltr]);
 }
