@@ -194,6 +194,12 @@ pub fn assert_like_fresh(screen: &Screen, fresh: &AppTree, own: &[&str]) {
 
 /// [`assert_like_fresh`] for a live tree that no [`Screen`] holds.
 pub fn assert_trees_alike(live: &AppTree, fresh: &AppTree, own: &[&str]) {
+    assert_trees_alike_but(live, fresh, own, &[]);
+}
+
+/// [`assert_trees_alike`], leaving out the attachments of a node that carries
+/// exactly the `unlike` types.
+pub fn assert_trees_alike_but(live: &AppTree, fresh: &AppTree, own: &[&str], unlike: &[&str]) {
     let ours = below(live, live.root());
     let theirs = below(fresh, fresh.root());
     assert_eq!(ours.len(), theirs.len(), "node count");
@@ -208,8 +214,9 @@ pub fn assert_trees_alike(live: &AppTree, fresh: &AppTree, own: &[&str]) {
     let ids = Ids::new(map, actions);
     for (&mine, &other) in ours.iter().zip(&theirs) {
         assert_eq!(describe(live, mine, own), describe(fresh, other, own));
+        let left_out = !unlike.is_empty() && live.attachment_types(mine) == unlike;
         assert!(
-            live.attachments_match(mine, fresh, other, &ids),
+            left_out || live.attachments_match(mine, fresh, other, &ids),
             "attachments differ: {:?} and {:?}",
             live.attachment_types(mine),
             fresh.attachment_types(other),

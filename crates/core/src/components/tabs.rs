@@ -4,7 +4,7 @@ use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{Component, Identities, Identity, LowerToTree, LoweringRegistry};
 use crate::headless::Tabs as HeadlessTabs;
 
 /// `selected` is a start value, which the component then owns.
@@ -25,9 +25,20 @@ const PANEL: Facts = Facts {
 };
 
 /// The panels follow the tab the bar keeps.
-fn declare(tree: &mut AppTree, bar: NodeId, decided: bool, selected: serde_json::Value) {
+fn declare(
+    tree: &mut AppTree,
+    bar: NodeId,
+    decided: bool,
+    selected: serde_json::Value,
+    tabs: Identities,
+) {
     tree.set_facts(bar, if decided { &DECIDED_BAR } else { &BAR });
+    tree.set_binding(bar, tabs.clone());
     tree.set_before_compare(bar, move |live, id, kind| {
+        // A decided position is the application's.
+        if !decided {
+            super::follow_item(live, id, kind, "selected", &tabs);
+        }
         super::keep_in_range(live, id, kind, ("selected", &selected), "labels");
     });
     tree.set_after_run(bar, |tree, bar, _| {
@@ -115,6 +126,9 @@ impl Tabs {
     /// the *final* tab count (can be called before or after `.tab(...)`
     /// calls); an out-of-range index clamps to the last tab, matching
     /// [`crate::headless::TabsBuilder::build`]'s own behavior.
+    ///
+    /// When a view runs again, the chosen tab is found by the key of its
+    /// content, or by its label.
     pub fn default_selected(mut self, index: usize) -> Self {
         self.selected = index;
         self
@@ -217,9 +231,9 @@ impl LowerToTree for Tabs {
         // ever duplicate it.
         let bar = tree.push_custom(wrapper, "tabs", props, "")?;
         tree.own_actions(bar, tab_actions.into_iter().flatten());
-        declare(tree, bar, self.decided, json!(selected));
 
-        for (index, (_, content)) in tabs.iter_mut().enumerate() {
+        let mut identities = Vec::with_capacity(tab_count);
+        for (index, (label, content)) in tabs.iter_mut().enumerate() {
             // Bare `""`/`"hidden"` — not a `""` marker class —
             // since nothing (no CSS rule, no resolver, no renderer) ever
             // reads anything but `hidden` off this node; a structural-only
@@ -231,11 +245,18 @@ impl LowerToTree for Tabs {
             let panel = tree.push_view(wrapper, panel_class)?;
             tree.set_facts(panel, &PANEL);
             // Before the content, whose states are found by the path to it.
-            if let Some(key) = crate::views::place_key(content.as_ref()) {
+            let key = crate::views::place_key(content.as_ref());
+            identities.push(match &key {
+                Some(key) => Identity::Key(key.clone()),
+                None => Identity::Label(label.clone()),
+            });
+            if let Some(key) = key {
                 tree.set_key(panel, key);
             }
             registry.lower(content.as_mut(), tree, panel)?;
         }
+        let identities = Identities(identities);
+        declare(tree, bar, self.decided, json!(selected), identities);
         tree.retire(std::mem::take(tabs));
 
         Ok(wrapper)

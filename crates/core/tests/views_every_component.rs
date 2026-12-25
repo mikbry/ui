@@ -19,7 +19,7 @@ use serde_json::Value;
 
 mod common;
 
-use common::{assert_trees_alike, below, describe};
+use common::{assert_trees_alike, assert_trees_alike_but, below, describe};
 
 const VIEWPORT: Bounds = Bounds {
     x: 0.,
@@ -2494,7 +2494,13 @@ fn holds(holder: &Holder) -> bool {
                 } else {
                     assert_eq!(parts.get(), 2, "{name}: the part did not run again");
                     seen.set(views.get() == 1);
-                    assert_trees_alike(&window.tree, &fresh, &[]);
+                    // A tab bar remembers the key of a part, which the build
+                    // from nothing does not have.
+                    let unlike: &[&str] = match name {
+                        "Tabs" => &["mikui_core::components::Identities"],
+                        _ => &[],
+                    };
+                    assert_trees_alike_but(&window.tree, &fresh, &[], unlike);
                 }
                 at += 1;
             }

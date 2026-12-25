@@ -17,7 +17,7 @@ use mikui_runtime::reconcile::{
     path_below, reconcile_checked, reconcile_node_checked, same_kind, Matches, NodeKey, Step,
 };
 use mikui_runtime::tree::Retired;
-use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
+use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 
 use crate::application::RunningWindow;
 use crate::components::{
@@ -724,7 +724,15 @@ fn end(engine: &Inner, tree: &mut AppTree, view: Key, retired: &mut Retired) {
     };
     let mut live = retired.scope(tree);
     for node in gone.into_iter().flatten() {
+        // A header checkbox counts the rows below it.
+        let table = std::iter::successors(live.get(node), |node| live.get(node.parent?))
+            .skip(1)
+            .find(|node| matches!(node.kind, NodeKind::Table(_)))
+            .map(|node| node.id);
         live.remove_node(node);
+        if let Some(table) = table {
+            crate::components::checkbox::sync_table_selection(&mut live, table);
+        }
     }
     drop(live);
     if let Some(parent) = parent {

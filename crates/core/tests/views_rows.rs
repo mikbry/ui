@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use mikui_core::application::{Application, Cx, EventContext, RunningWindow, ViewError, Window};
 use mikui_core::components::{
-    Button, Checkbox, Component, LowerToTree, LoweringRegistry, Table, TableCell, TableRow, Text,
-    View,
+    tabs, Button, Checkbox, Component, LowerToTree, LoweringRegistry, Table, TableCell, TableRow,
+    Tabs, Text, View,
 };
 use mikui_core::platform::{PlatformEvent, TestPlatform, TimerToken};
 use mikui_core::state::{Resource, State, StateError, Task, TaskError};
@@ -1127,4 +1127,108 @@ fn time_of_one_changed_cell_in_300_rows() {
             times.len()
         );
     }
+}
+
+#[test]
+fn a_chosen_tab_is_followed_by_its_key_before_its_label() {
+    let app = Application::new();
+    // Keys and titles, in order.
+    let pages = app.state(vec![(1, "a"), (2, "b")]);
+    let app = app.window(Window::new().view(move |cx| {
+        pages
+            .get()
+            .into_iter()
+            .fold(Tabs::new(), |tabs, (id, title)| {
+                tabs.tab(
+                    title,
+                    cx.component(id, move |_| Text::new(format!("page {id}"))),
+                )
+            })
+    }));
+    let chosen = |window: &RunningWindow| {
+        nodes(window)
+            .into_iter()
+            .find_map(|id| match &window.tree.get(id).unwrap().kind {
+                NodeKind::Custom { type_name, props } if type_name == "tabs" => {
+                    Some((id, props["selected"].as_u64().unwrap()))
+                }
+                _ => None,
+            })
+            .expect("a bar")
+    };
+    drive(
+        app,
+        vec![
+            step(move |cx| {
+                let window = window(cx);
+                let (bar, _) = chosen(window);
+                tabs::select(&mut window.tree, bar, 1);
+                // The chosen page takes the other one's title.
+                pages.set(vec![(3, "new"), (1, "b"), (2, "a")]);
+            }),
+            step(move |cx| {
+                let window = window(cx);
+                assert_eq!(chosen(window).1, 2);
+                let shown: Vec<_> = nodes(window)
+                    .into_iter()
+                    .filter_map(|id| match &window.tree.get(id).unwrap().kind {
+                        NodeKind::Text(text) => {
+                            let panel = window.tree.get(id).unwrap().parent.unwrap();
+                            let hidden = window.tree.get(panel).unwrap().resolved.hidden;
+                            (!hidden).then(|| text.content.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(shown, ["page 2"]);
+            }),
+        ],
+    );
+}
+
+#[test]
+#[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
+fn a_row_that_ends_leaves_the_header_checkbox_up_to_date() {
+    let app =
+        Application::new().window(Window::new().view(move |cx| {
+            let header =
+                TableRow::new().cell(TableCell::header().child(Checkbox::new().select_all_rows()));
+            Table::new().header(header).rows(
+                cx,
+                [1, 2],
+                |&id| id,
+                |_, id| {
+                    TableRow::new()
+                        .cell(
+                            TableCell::new()
+                                .child(Checkbox::new().default_checked(id == 1).select_table_row()),
+                        )
+                        .cell(TableCell::new().child(
+                            Button::new(format!("explode {id}")).on_press(|| panic!("boom")),
+                        ))
+                },
+            )
+        }));
+    let header_checked = |window: &RunningWindow| {
+        nodes(window)
+            .into_iter()
+            .find_map(|id| match &window.tree.get(id).unwrap().kind {
+                NodeKind::Custom { type_name, props } if type_name == "checkbox" => {
+                    Some(props["checked"] == true)
+                }
+                _ => None,
+            })
+            .expect("a header checkbox")
+    };
+    drive(
+        app,
+        vec![step(move |cx| {
+            let window = window(cx);
+            assert!(!header_checked(window));
+            press(window, "explode 2");
+            assert!(panicked(&window.take_errors(), "boom"));
+            // No run is due: the view read no state.
+            assert!(header_checked(window));
+        })],
+    );
 }
