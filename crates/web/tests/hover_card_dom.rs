@@ -8,10 +8,10 @@ use mikui_core::components::{Button, HoverCard, Mikui as CoreMikui};
 use mikui_runtime::{AppTree, NodeId, NodeKind, TextVariant};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
 
@@ -93,10 +93,9 @@ async fn retained_controls_in_a_scrollable_preview_update_before_and_after_open(
         .set_text_field_state(field, "Before", "", false)
         .unwrap());
     let trigger = preview_element(&mount, "[data-slot=hover-card-trigger]");
-    mouse_boundary(&trigger, "pointerenter");
-    sleep_ms(70).await;
     let panel = preview_element(&mount, "[data-slot=hover-card-content]");
-    assert!(panel.matches(":popover-open").unwrap());
+    mouse_boundary(&trigger, "pointerenter");
+    until("the preview opens", || is_open(&panel)).await;
     let action = panel.query_selector("button").unwrap().unwrap();
     let input = panel
         .query_selector("input")
@@ -157,15 +156,20 @@ async fn rich_preview_uses_hover_delay_and_remains_open_across_its_interactive_c
     let trigger = preview_element(&mount, "[data-slot=hover-card-trigger]");
     let panel = preview_element(&mount, "[data-slot=hover-card-content]");
     let button = preview_element(&mount, "[data-slot=hover-card-content] button");
+    stop_time();
     mouse_boundary(&trigger, "pointerenter");
-    assert!(!panel.matches(":popover-open").unwrap());
+    assert!(!is_open(&panel));
     mouse_boundary(&trigger, "pointerleave");
-    sleep_ms(70).await;
-    assert!(!panel.matches(":popover-open").unwrap());
+    advance(40.);
+    settle().await;
+    assert!(!is_open(&panel));
 
     mouse_boundary(&trigger, "pointerenter");
-    sleep_ms(70).await;
-    assert!(panel.matches(":popover-open").unwrap());
+    advance(29.);
+    settle().await;
+    assert!(!is_open(&panel), "one millisecond of the delay is left");
+    advance(2.);
+    until("the preview opens", || is_open(&panel)).await;
     let heading = preview_element(&mount, "h4[data-slot=hover-card-heading]");
     assert!(!heading.id().is_empty());
     assert_eq!(
@@ -189,16 +193,20 @@ async fn rich_preview_uses_hover_delay_and_remains_open_across_its_interactive_c
     );
     mouse_boundary(&trigger, "pointerleave");
     mouse_boundary(&panel, "pointerenter");
-    sleep_ms(70).await;
-    assert!(panel.matches(":popover-open").unwrap());
+    advance(40.);
+    settle().await;
+    assert!(is_open(&panel));
     button.focus().unwrap();
     mouse_boundary(&panel, "pointerleave");
-    sleep_ms(70).await;
-    assert!(panel.matches(":popover-open").unwrap());
+    advance(40.);
+    settle().await;
+    assert!(is_open(&panel));
     button.blur().unwrap();
-    assert!(panel.matches(":popover-open").unwrap());
-    sleep_ms(70).await;
-    assert!(!panel.matches(":popover-open").unwrap());
+    advance(29.);
+    settle().await;
+    assert!(is_open(&panel), "one millisecond of the delay is left");
+    advance(2.);
+    until("the preview closes", || !is_open(&panel)).await;
     drop(mount);
     host.remove();
 }
@@ -216,8 +224,7 @@ async fn tall_preview_without_heading_uses_trigger_name_and_scrolls_to_its_actio
     let viewport = preview_element(&mount, "[data-slot=hover-card-viewport]");
     let action = preview_element(&mount, "[data-slot=hover-card-content] button");
     mouse_boundary(&trigger, "pointerenter");
-    sleep_ms(50).await;
-    assert!(panel.matches(":popover-open").unwrap());
+    until("the preview opens", || is_open(&panel)).await;
     assert_eq!(
         panel.get_attribute("aria-label").as_deref(),
         Some("Product")
@@ -225,7 +232,7 @@ async fn tall_preview_without_heading_uses_trigger_name_and_scrolls_to_its_actio
     assert!(viewport.scroll_height() > viewport.client_height());
     let before = action.get_bounding_client_rect().bottom();
     viewport.set_scroll_top(viewport.scroll_height());
-    sleep_ms(70).await;
+    settle().await;
     assert!(viewport.scroll_top() > 0);
     assert!(action.get_bounding_client_rect().bottom() < before);
     assert!(
@@ -248,9 +255,11 @@ async fn tall_preview_without_heading_uses_trigger_name_and_scrolls_to_its_actio
         .unwrap()
         .dispatch_event(&web_sys::Event::new("resize").unwrap())
         .unwrap();
-    sleep_ms(70).await;
-    assert!(panel.client_width() > 112);
-    assert!(viewport.client_height() < old_height);
+    until("the panel is laid out again", || {
+        panel.client_width() > 112 && viewport.client_height() < old_height
+    })
+    .await;
+    settle().await;
     assert_eq!(viewport.scroll_top(), 80);
     drop(mount);
     host.remove();
@@ -261,25 +270,27 @@ async fn rich_preview_opens_for_keyboard_focus_and_escape_suppresses_reopening()
     let (mount, host) = mount_rich_preview();
     let trigger = preview_element(&mount, "[data-slot=hover-card-trigger]");
     let panel = preview_element(&mount, "[data-slot=hover-card-content]");
+    stop_time();
     trigger.focus().unwrap();
-    sleep_ms(70).await;
-    assert!(panel.matches(":popover-open").unwrap());
+    advance(31.);
+    until("focus opens the preview", || is_open(&panel)).await;
     assert_eq!(
         document().active_element().unwrap(),
         web_sys::Element::from(trigger.clone())
     );
     trigger.dispatch_event(&escape_event()).unwrap();
-    assert!(!panel.matches(":popover-open").unwrap());
-    sleep_ms(70).await;
-    assert!(!panel.matches(":popover-open").unwrap());
+    assert!(!is_open(&panel));
+    advance(40.);
+    settle().await;
+    assert!(!is_open(&panel));
     assert_eq!(
         document().active_element().unwrap(),
         web_sys::Element::from(trigger.clone())
     );
     trigger.blur().unwrap();
     trigger.focus().unwrap();
-    sleep_ms(70).await;
-    assert!(panel.matches(":popover-open").unwrap());
+    advance(31.);
+    until("a new focus opens the preview", || is_open(&panel)).await;
     drop(mount);
     host.remove();
 }
@@ -290,6 +301,64 @@ async fn sleep_ms(ms: i32) {
         let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
     });
     JsFuture::from(promise).await.expect("timer promise");
+}
+
+thread_local! {
+    static NOW: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+/// Move the time that cards read forward by `ms`; it stands still otherwise,
+/// so no delay ends because the machine is slow.
+///
+/// The first call replaces `performance.now()` for the rest of the page. It is
+/// never given back: time would run backwards for a card that is still there.
+fn advance(ms: f64) {
+    let performance = document().default_view().unwrap().performance().unwrap();
+    let now = NOW.get().unwrap_or_else(|| {
+        let now = Closure::wrap(Box::new(|| NOW.get().unwrap()) as Box<dyn Fn() -> f64>);
+        let start = performance.now();
+        js_sys::Reflect::set(&performance, &"now".into(), now.as_ref()).unwrap();
+        now.forget();
+        start
+    });
+    NOW.set(Some(now + ms));
+    assert_eq!(performance.now(), now + ms, "cards read the test's time");
+}
+
+/// Stop the time that cards read.
+fn stop_time() {
+    advance(0.);
+}
+
+/// Wait for a state that must come. The limit only ends a broken test.
+async fn until(what: &str, ready: impl Fn() -> bool) {
+    let start = js_sys::Date::now();
+    while !ready() {
+        assert!(
+            js_sys::Date::now() - start < 10_000.,
+            "never happened: {what}"
+        );
+        sleep_ms(5).await;
+    }
+}
+
+/// Let every wake-up a card has asked for run, before "nothing happened" is
+/// checked. A browser runs timeouts in the order they are due and frames in
+/// the order they were asked for, so these come after the card's own. Every
+/// delay in this file is shorter than the timeout.
+async fn settle() {
+    sleep_ms(60).await;
+    for _ in 0..2 {
+        let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+            let window = web_sys::window().expect("window");
+            window.request_animation_frame(&resolve).expect("a frame");
+        });
+        JsFuture::from(promise).await.expect("frame promise");
+    }
+}
+
+fn is_open(panel: &web_sys::HtmlElement) -> bool {
+    panel.matches(":popover-open").unwrap()
 }
 
 #[wasm_bindgen_test]
@@ -311,36 +380,33 @@ async fn hovering_opens_it_after_the_open_delay_and_leaving_closes_it_after_the_
             .close_delay(Duration::from_millis(30)),
     );
     let trigger_id = trigger_node_id(&tree);
+    let open = || mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id);
+    stop_time();
 
     let enter = web_sys::MouseEvent::new("mouseenter").expect("MouseEvent::new");
     trigger
         .dispatch_event(&enter)
         .expect("dispatch_event should succeed");
-    assert!(
-        !mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id),
-        "must not open immediately on hover"
-    );
+    assert!(!open(), "must not open immediately on hover");
 
-    sleep_ms(60).await;
-    assert!(
-        mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id),
-        "must open once the open delay has elapsed"
-    );
+    advance(29.);
+    settle().await;
+    assert!(!open(), "must not open before the open delay has elapsed");
+    advance(2.);
+    until("it opens once the open delay has elapsed", open).await;
 
     let leave = web_sys::MouseEvent::new("mouseleave").expect("MouseEvent::new");
     trigger
         .dispatch_event(&leave)
         .expect("dispatch_event should succeed");
-    assert!(
-        mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id),
-        "must not close immediately on leaving"
-    );
+    assert!(open(), "must not close immediately on leaving");
 
-    sleep_ms(60).await;
-    assert!(
-        !mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id),
-        "must close once the close delay has elapsed"
-    );
+    advance(29.);
+    settle().await;
+    assert!(open(), "must not close before the close delay has elapsed");
+    advance(2.);
+    until("it closes once the close delay has elapsed", || !open()).await;
+    retire(&trigger).await;
 }
 
 #[wasm_bindgen_test]
@@ -351,17 +417,17 @@ async fn focusing_the_trigger_opens_it_the_same_way_hovering_does() {
             .open_delay(Duration::from_millis(30)),
     );
     let trigger_id = trigger_node_id(&tree);
+    let open = || mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id);
+    stop_time();
 
     let focusin = web_sys::FocusEvent::new("focusin").expect("FocusEvent::new");
     trigger
         .dispatch_event(&focusin)
         .expect("dispatch_event should succeed");
 
-    sleep_ms(60).await;
-    assert!(mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    advance(31.);
+    until("it opens", open).await;
+    retire(&trigger).await;
 }
 
 #[wasm_bindgen_test]
@@ -372,16 +438,15 @@ async fn escape_closes_it_immediately_and_suppresses_a_reopen_while_still_hoveri
             .open_delay(Duration::from_millis(30)),
     );
     let trigger_id = trigger_node_id(&tree);
+    let open = || mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id);
+    stop_time();
 
     let enter = web_sys::MouseEvent::new("mouseenter").expect("MouseEvent::new");
     trigger
         .dispatch_event(&enter)
         .expect("dispatch_event should succeed");
-    sleep_ms(60).await;
-    assert!(mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    advance(31.);
+    until("it opens", open).await;
 
     let init = web_sys::KeyboardEventInit::new();
     init.set_key("Escape");
@@ -391,19 +456,15 @@ async fn escape_closes_it_immediately_and_suppresses_a_reopen_while_still_hoveri
     trigger
         .dispatch_event(&escape)
         .expect("dispatch_event should succeed");
-    assert!(!mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    assert!(!open());
 
     // Review (#672 — the same bug this fixes on `mikui-graphics`): still
     // hovering, Escape must suppress a reopen rather than merely having
     // restarted the open-delay timer.
-    sleep_ms(60).await;
-    assert!(!mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    advance(40.);
+    settle().await;
+    assert!(!open());
+    retire(&trigger).await;
 }
 
 #[wasm_bindgen_test]
@@ -421,15 +482,14 @@ async fn escape_during_the_opening_delay_cancels_it_and_it_does_not_open_later()
             .open_delay(Duration::from_millis(30)),
     );
     let trigger_id = trigger_node_id(&tree);
+    let open = || mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id);
+    stop_time();
 
     let enter = web_sys::MouseEvent::new("mouseenter").expect("MouseEvent::new");
     trigger
         .dispatch_event(&enter)
         .expect("dispatch_event should succeed");
-    assert!(
-        !mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id),
-        "not open yet — still inside the opening delay"
-    );
+    assert!(!open(), "not open yet — still inside the opening delay");
 
     let init = web_sys::KeyboardEventInit::new();
     init.set_key("Escape");
@@ -442,11 +502,10 @@ async fn escape_during_the_opening_delay_cancels_it_and_it_does_not_open_later()
 
     // Still hovering, same pointer position, well past the original
     // `open_delay` — must stay closed throughout.
-    sleep_ms(60).await;
-    assert!(!mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    advance(40.);
+    settle().await;
+    assert!(!open());
+    retire(&trigger).await;
 }
 
 #[wasm_bindgen_test]
@@ -462,16 +521,15 @@ async fn escape_closes_it_even_while_focus_sits_elsewhere_entirely() {
             .open_delay(Duration::from_millis(30)),
     );
     let trigger_id = trigger_node_id(&tree);
+    let open = || mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id);
+    stop_time();
 
     let enter = web_sys::MouseEvent::new("mouseenter").expect("MouseEvent::new");
     trigger
         .dispatch_event(&enter)
         .expect("dispatch_event should succeed");
-    sleep_ms(60).await;
-    assert!(mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    advance(31.);
+    until("it opens", open).await;
 
     let init = web_sys::KeyboardEventInit::new();
     init.set_key("Escape");
@@ -482,10 +540,8 @@ async fn escape_closes_it_even_while_focus_sits_elsewhere_entirely() {
     body.dispatch_event(&escape)
         .expect("dispatch_event should succeed");
 
-    assert!(!mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    assert!(!open());
+    retire(&trigger).await;
 }
 
 #[wasm_bindgen_test]
@@ -506,7 +562,7 @@ async fn disposal_retires_the_body_portal_and_its_listeners() {
     assert!(!panel.is_connected());
     assert!(!trigger.has_attribute("aria-describedby"));
     trigger.dispatch_event(&enter).unwrap();
-    sleep_ms(40).await;
+    settle().await;
     assert!(!mikui_core::components::is_hover_card_open(
         &tree.borrow(),
         id
@@ -546,17 +602,16 @@ fn portal() -> Option<web_sys::HtmlElement> {
         .and_then(|e| e.dyn_into().ok())
 }
 
-async fn hover(trigger: &web_sys::HtmlButtonElement) {
+fn hover(trigger: &web_sys::HtmlButtonElement) {
     let enter = web_sys::MouseEvent::new("mouseenter").expect("MouseEvent::new");
     trigger.dispatch_event(&enter).expect("dispatch_event");
-    sleep_ms(60).await;
 }
 
 async fn retire(trigger: &web_sys::HtmlButtonElement) {
     let leave = web_sys::MouseEvent::new("mouseleave").expect("MouseEvent::new");
     trigger.dispatch_event(&leave).expect("dispatch_event");
     trigger.remove();
-    sleep_ms(60).await;
+    settle().await;
 }
 
 #[wasm_bindgen_test]
@@ -573,24 +628,25 @@ async fn escape_from_a_focused_menu_item_is_left_to_the_menu_while_a_preview_is_
     );
     let seen = Rc::new(RefCell::new(0));
     let counter = Rc::clone(&seen);
-    let handler = wasm_bindgen::closure::Closure::wrap(Box::new(move |event: web_sys::Event| {
+    let handler = Closure::wrap(Box::new(move |event: web_sys::Event| {
         // Deliberately not prevented: the card must leave the key alone because the target is inside a menu.
         let _ = &event;
         *counter.borrow_mut() += 1;
     }) as Box<dyn FnMut(web_sys::Event)>);
     bar.add_event_listener_with_callback("keydown", handler.as_ref().unchecked_ref())
         .expect("listener");
-    hover(&trigger).await;
+    stop_time();
+    hover(&trigger);
+    settle().await;
     let item = bar.query_selector("#menu-item").unwrap().unwrap();
     item.dispatch_event(&escape_event())
         .expect("dispatch_event");
     assert_eq!(*seen.borrow(), 1, "the menu receives the first Escape");
+    let open = || mikui_core::components::is_hover_card_open(&tree.borrow(), trigger_id);
+    assert!(!open(), "the preview is still pending");
     // The pending preview was not cancelled by it and still opens.
-    sleep_ms(80).await;
-    assert!(mikui_core::components::is_hover_card_open(
-        &tree.borrow(),
-        trigger_id
-    ));
+    advance(41.);
+    until("the pending preview opens", open).await;
     // A second Escape, from outside any menu, now dismisses the card.
     document()
         .body()
@@ -621,7 +677,10 @@ async fn clipping_uses_viewport_space_under_a_transformed_ancestor() {
     ));
     box_.append_child(&clipped)
         .expect("move the trigger into the clip");
-    hover(&clipped).await;
+    stop_time();
+    hover(&clipped);
+    advance(20.);
+    settle().await;
     assert!(
         portal().is_none(),
         "a fully clipped trigger must not open a body portal"
@@ -640,11 +699,12 @@ async fn clipping_uses_viewport_space_under_a_transformed_ancestor() {
     ));
     box_.append_child(&partial)
         .expect("move the trigger into the clip");
-    hover(&partial).await;
-    assert!(
-        portal().is_some(),
-        "a partly visible trigger anchors the portal"
-    );
+    hover(&partial);
+    advance(20.);
+    until("a partly visible trigger anchors the portal", || {
+        portal().is_some()
+    })
+    .await;
     assert!(mikui_core::components::is_hover_card_open(
         &tree.borrow(),
         trigger_node_id(&tree)
@@ -665,7 +725,10 @@ async fn the_portal_carries_the_triggers_computed_direction_including_a_nested_o
     scope
         .append_child(&rtl)
         .expect("move the trigger into the RTL scope");
-    hover(&rtl).await;
+    stop_time();
+    hover(&rtl);
+    advance(20.);
+    until("the portal opens", || portal().is_some()).await;
     assert_eq!(portal().expect("portal").dir(), "rtl");
     retire(&rtl).await;
     scope.remove();
@@ -682,15 +745,9 @@ async fn the_portal_carries_the_triggers_computed_direction_including_a_nested_o
         .unwrap()
         .append_child(&nested)
         .expect("move the trigger into the LTR override");
-    hover(&nested).await;
-    // The opening delay advances on animation frames. A headless browser
-    // can deliver the timer before it schedules the next frame.
-    for _ in 0..20 {
-        if portal().is_some() {
-            break;
-        }
-        sleep_ms(20).await;
-    }
+    hover(&nested);
+    advance(20.);
+    until("the portal opens", || portal().is_some()).await;
     assert_eq!(portal().expect("portal").dir(), "ltr");
     retire(&nested).await;
     scope.remove();
