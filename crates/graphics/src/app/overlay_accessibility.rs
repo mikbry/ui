@@ -218,7 +218,7 @@ pub(super) fn tree_with(
     menubars(app, tree, walk, hits, &mut access);
     context_menus(app, tree, walk, hits, &mut access);
     selects(app, tree, walk, hits, &mut access);
-    comboboxes(app, tree, &mut access);
+    comboboxes(app, tree, walk, hits, &mut access);
     hover_cards(app, tree, walk, hits, &mut access);
     toasts(app, tree, &mut access);
     tooltips(tree, walk, root, &mut access);
@@ -372,14 +372,25 @@ fn painted_nodes(
         {
             continue;
         }
-        let rect = match frame(walk, id) {
-            Ok(frame) => Some(frame),
-            Err(FrameError::UnsupportedRenderer | FrameError::UnsupportedRotation) => {
-                hit_bounds(app, tree, walk, hits, id)
-            }
-            Err(_) => None,
-        };
+        let rect = painted_rect(app, tree, walk, hits, id);
         access.set_bounds(id.into(), rect.map_or_else(unpainted, layout_rect));
+    }
+}
+
+/// What is on screen of a node.
+fn painted_rect(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    id: NodeId,
+) -> Option<Rect> {
+    match frame(walk, id) {
+        Ok(frame) => Some(frame),
+        Err(FrameError::UnsupportedRenderer | FrameError::UnsupportedRotation) => {
+            hit_bounds(app, tree, walk, hits, id)
+        }
+        Err(_) => None,
     }
 }
 
@@ -909,7 +920,13 @@ fn selects(
 
 /// Comboboxes: the editor is the one element that takes focus. Its list and
 /// the rows of it are painted by the host.
-fn comboboxes(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
+fn comboboxes(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+    access: &mut AccessTree,
+) {
     let editors: Vec<_> = access
         .targets()
         .map(|(target, _)| target.owner())
@@ -999,8 +1016,11 @@ fn comboboxes(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
             }
         }
         // With no row to highlight and no editor on screen, the list takes
-        // the focus report.
-        if app.interaction.focused_node == Some(editor) && access.active(control).is_none() {
+        // the focus report. Beside its editor it is no focus stop.
+        if app.interaction.focused_node == Some(editor)
+            && access.active(control).is_none()
+            && painted_rect(app, tree, walk, hits, editor).is_none()
+        {
             access.amend(list, |node| node.focusable = true);
         }
     }

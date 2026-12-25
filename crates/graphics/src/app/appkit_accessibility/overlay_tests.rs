@@ -502,6 +502,93 @@ fn combobox_options_take_focus_and_choose_once() {
     assert_ne!(named(&reopened, "Plum").id, plum, "ids are not reused");
 }
 
+/// An input method owns the text until it commits: a press from outside must
+/// not choose from the results of the old text.
+#[test]
+fn a_combobox_option_is_not_chosen_during_a_composition() {
+    let (count, changed) = counter();
+    let app = app(mikui_core::components::Combobox::new("Fruit")
+        .item("Apple")
+        .item("Plum")
+        .on_select(move |_| changed()));
+    let closed = first(&app);
+    let editor = named(&closed, "Fruit").id;
+    let focused = run(&app, &closed, editor, Focus);
+    let open = combobox_key(&app, &focused, KeyCode::ArrowDown);
+    let node = app.borrow().comboboxes.painted_list().unwrap().0;
+    app.borrow_mut().preedit = Some(crate::app::TextFieldPreedit {
+        node,
+        revision: 0,
+        state: crate::text_edit::TextEditState::new("x"),
+        show_caret: true,
+        visible: true,
+    });
+    for action in [Press, Focus] {
+        let plum = named(&open, "Plum").id;
+        let request = open.published.resolve_action(&app.borrow(), plum, action);
+        assert!(!dispatch_action(&app, request), "{action:?}");
+    }
+    assert_eq!(count.get(), 0);
+    app.borrow_mut().preedit = None;
+    run(&app, &open, named(&open, "Plum").id, Press);
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn a_list_without_a_usable_option_is_no_focus_stop_beside_its_editor() {
+    let app = app(mikui_core::components::Combobox::new("Fruit").item_disabled("Apple"));
+    let closed = first(&app);
+    let editor = named(&closed, "Fruit").id;
+    let focused = run(&app, &closed, editor, Focus);
+    let open = combobox_key(&app, &focused, KeyCode::ArrowDown);
+    assert_eq!(open.focus, Some(editor));
+    let (&list, _) = open
+        .values
+        .iter()
+        .find(|(_, value)| **value == AccessibilityValue::ListBox)
+        .expect("a list");
+    let list = open.nodes.iter().find(|node| node.id == list).unwrap();
+    assert!(!list.focusable);
+    refused(&app, &open, list.id);
+}
+
+/// The row above the highlight is one step away, not a turn through the list.
+#[test]
+fn focusing_the_option_above_takes_one_step() {
+    let app = app((0..200).fold(
+        mikui_core::components::Combobox::new("Fruit"),
+        |combo, index| combo.item(format!("Row {index}")),
+    ));
+    let closed = first(&app);
+    let editor = named(&closed, "Fruit").id;
+    let focused = run(&app, &closed, editor, Focus);
+    let open = combobox_key(&app, &focused, KeyCode::ArrowDown);
+    let revision = || {
+        let app = app.borrow();
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        tree.subtree_revision(tree.root()).unwrap()
+    };
+    let steps = |plan: &Plan, name: &str| {
+        let request = plan
+            .published
+            .resolve_action(&app.borrow(), named(plan, name).id, Focus);
+        let before = revision();
+        assert!(dispatch_action(&app, request));
+        let after = revision();
+        (frame(&app, Some(plan), || {}), after - before)
+    };
+    let (second, down) = steps(&open, "Row 1");
+    let (first, up) = steps(&second, "Row 0");
+    assert!(down > 0);
+    assert_eq!(up, down);
+    assert!(named(&first, "Fruit")
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("Row 0"));
+}
+
 fn first_child(app: &App) -> NodeId {
     let app = app.borrow();
     let core = app.core().unwrap().borrow();
