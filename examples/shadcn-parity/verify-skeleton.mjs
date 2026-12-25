@@ -7,6 +7,8 @@ import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const ids = ['demo', 'avatar', 'card', 'text', 'form', 'table', 'rtl'];
+// Pixels of the plain fill WebGPU paints per row, without the antialiased corners.
+const fills = [9360, 5456, 4656, 4656, 12048, 21360, 9360];
 
 async function measure(path, width, theme, language) {
   let result;
@@ -52,7 +54,6 @@ try {
       });
     }
   }
-  const placeholders = (await measure('viewer-reference/index.html', 840, 'light')).rows.map(boxes => boxes.length);
   // RTL places the circle after its lines; English restores the order.
   for (const path of ['mikui.html', 'viewer-reference/index.html']) {
     for (const [language, mirrored] of [['ar', true], ['he', true], ['en', false]]) {
@@ -64,7 +65,8 @@ try {
     await withPage(`${origin}/webgpu.html?component=skeleton&theme=${theme}`, async cdp => {
       assert.equal(await evaluate(cdp, 'document.documentElement.dataset.smoke'), 'pass', theme);
       // A started page proves no paint. Count the pixels of the muted fill in
-      // each row; the smallest placeholder covers 1,280 before its corners.
+      // each row. The smallest placeholder is more than 3% of any row's fill,
+      // so a single missing one fails.
       await evaluate(cdp, CANVAS_BACKDROP);
       await evaluate(cdp, `(${trackMessagePaint})()`);
       // The attachment is tracked from the next resize on.
@@ -84,7 +86,7 @@ try {
         return found;
       })()`, {awaitPromise: true});
       ids.forEach((id, index) => {
-        assert.ok(painted[id] >= 1200 * placeholders[index], `webgpu ${theme} ${id}: ${painted[id]} painted pixels for ${placeholders[index]} placeholders`);
+        assert.ok(painted[id] >= 0.97 * fills[index], `webgpu ${theme} ${id}: ${painted[id]} of ${fills[index]} pixels painted`);
       });
     });
   }

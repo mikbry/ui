@@ -96,7 +96,7 @@ Never measured by this check:
 
 ## linux-software
 
-- Revision: b14c8da7bbaaadeff968ab2070f3457bfafea86c; merge base with origin/main: b14c8da7bbaaadeff968ab2070f3457bfafea86c
+- Revision: 56c7d37af203579002714548487ab24018886800; merge base with origin/main: 00021c5151c24f8bb4d9d7ab71c8d369ed86e543
 - Browser: Chrome/159.0.8154.58
 - Graphics adapter: google swiftshader (software)
 - Platform: linux; date: 2026-12-24; pane width: 640
@@ -106,7 +106,7 @@ Never measured by this check:
 |---|---|---|---|---|---|---|---|---|---|---|
 | accordion | 14/14 | 1 | 1 | 4/41 | 4.9 % card (dark) | 14/14 | 7 | 7 | 28/43 | 4.7 % rtl (dark) |
 | alert | 12/12 | 6 | 6 | 0/7 | 1.4 % demo (light) | 12/12 | 6 | 6 | 2/9 | 3.5 % rtl (dark) |
-| alert-dialog | 14/14 | 0 | 0 | 11/41 | – | 14/14 | 6 | 6 | 23/43 | 1.7 % rtl (dark) |
+| alert-dialog | 14/14 | 0 | 0 | 5/41 | – | 14/14 | 6 | 6 | 20/43 | 1.7 % rtl (dark) |
 | aspect-ratio | 8/8 | 0 | 0 | 0/3 | – | 8/8 | 1 | 1 | 2/5 | 0.5 % rtl (dark) |
 | attachment | 12/12 | 6 | 6 | 12/20 | 3.1 % image (light) | 12/12 | 6 | 6 | 13/23 | 4.3 % image (light) |
 | avatar | 20/20 | 0 | 0 | 2/7 | – | 20/20 | 6 | 6 | 5/9 | 1.4 % rtl (light) |
@@ -116,52 +116,65 @@ Never measured by this check:
 | button | 30/30 | 1 | 1 | 10/59 | 0.8 % spinner (light) | 30/30 | 8 | 8 | 21/61 | 1.2 % rtl (light) |
 | calendar | 22/22 | 11 | 11 | 20/45 | 5.6 % custom-days (dark) | 22/22 | 11 | 11 | 18/39 | 5.5 % custom-days (dark) |
 | card | 12/12 | 6 | 6 | 3/23 | 6.1 % spacing (dark) | 12/12 | 6 | 6 | 10/25 | 7.6 % edge-to-edge (dark) |
-| carousel | 14/14 | 1 | 1 | 6/29 | 0.3 % orientation (dark) | 14/14 | 2 | 2 | 9/31 | 0.3 % orientation (dark) |
-| chart | 16/16 | 8 | 8 | 2/5 | 38.3 % axis (light) | 16/16 | 8 | 8 | 1/5 | 38.8 % axis (dark) |
-| checkbox | 16/16 | 8 | 8 | 4/11 | 4.6 % description (dark) | 16/16 | 8 | 8 | 10/13 | 5.6 % table (dark) |
-| code-block | 50/50 | 25 | 25 | 43/73 | 7.9 % typeset (dark) | 50/50 | 25 | 25 | 68/75 | 7.5 % typeset (dark) |
+| carousel | 14/14 | 1 | 1 | 6/27 | 0.3 % orientation (dark) | 14/14 | 2 | 2 | 1/5 | 0.3 % orientation (dark) |
+| chart | 16/16 | 8 | 8 | 2/5 | 38.3 % axis (light) | 16/16 | 8 | 8 | 0/5 | 38.8 % axis (dark) |
+| checkbox | 16/16 | 8 | 8 | 4/11 | 4.8 % group (dark) | 16/16 | 8 | 8 | 10/13 | 5.6 % table (dark) |
+| code-block | 50/50 | 25 | 25 | 43/73 | 8.2 % typeset (dark) | 50/50 | 25 | 25 | 68/75 | 7.5 % typeset (dark) |
 | collapsible | 10/10 | 3 | 4 | 10/27 | 1.3 % file-tree (dark) | 10/10 | 4 | 4 | 12/29 | 1.1 % file-tree (dark) |
 | combobox | 24/24 | 11 | 11 | 42/63 | 2.4 % invalid (dark) | 24/24 | 11 | 12 | 42/47 | 3.3 % invalid (dark) |
 | command | 12/12 | 2 | 2 | 6/21 | 2.5 % demo (dark) | 12/12 | 2 | 2 | 8/23 | 2.5 % demo (dark) |
 | context-menu | 22/22 | 11 | 11 | 20/23 | 2.4 % sides (dark) | 22/22 | 11 | 11 | 21/24 | 2.9 % sides (dark) |
 | data-table | 4/4 | 2 | 2 | 4/9 | 5.2 % demo (dark) | 4/4 | 2 | 2 | 6/11 | 4.9 % demo (dark) |
-| date-picker | 16/16 | 8 | 8 | 30/47 | 3.7 % natural-language (dark) | 16/16 | 8 | 8 | 32/49 | 2.5 % natural-language (dark) |
+| date-picker | 16/16 | 8 | 8 | 30/47 | 2.7 % natural-language (dark) | 16/16 | 8 | 8 | 32/49 | 2.5 % natural-language (dark) |
 | dialog | 12/12 | 0 | 0 | 15/35 | – | 12/12 | 5 | 5 | 21/37 | 0.7 % rtl (light) |
 | direction | 2/2 | 1 | 1 | 0/5 | 3.1 % rtl (dark) | 2/2 | 1 | 1 | 4/7 | 4.5 % rtl (dark) |
 | drawer | 14/14 | 0 | 0 | 28/42 | – | 14/14 | 3 | 3 | 28/42 | 0.3 % sides (light) |
-| dropdown-menu | 26/26 | 0 | 0 | 35/75 | – | 26/26 | 2 | 1 | 38/77 | 1.2 % rtl (dark) |
-| empty | 14/14 | 3 | 3 | 11/29 | 1.8 % input-group (dark) | 14/14 | 7 | 7 | 18/31 | 2.3 % input-group (dark) |
-| field | 26/26 | 13 | 13 | 26/36 | 4.1 % group (dark) | 26/26 | 13 | 13 | 25/33 | 3.8 % demo (dark) |
+| dropdown-menu | 26/26 | 0 | 0 | 33/75 | – | 26/26 | 2 | 1 | 38/77 | 1.2 % rtl (dark) |
+| empty | 14/14 | 3 | 3 | 11/29 | 2.0 % input-group (dark) | 14/14 | 7 | 7 | 18/31 | 2.2 % rtl (dark) |
+| field | 26/26 | 13 | 13 | 26/36 | 4.0 % checkbox (dark) | 26/26 | 13 | 13 | 25/33 | 3.8 % demo (dark) |
 | hover-card | 8/8 | 0 | 0 | 8/23 | – | 8/8 | 1 | 1 | 10/24 | 0.9 % rtl (dark) |
-| input | 30/30 | 15 | 15 | 25/33 | 4.2 % invalid (dark) | 30/30 | 15 | 15 | 32/39 | 4.7 % invalid (dark) |
-| input-group | 28/28 | 14 | 14 | 30/41 | 3.6 % block-end (dark) | 28/28 | 14 | 14 | 31/43 | 3.5 % spinner (dark) |
-| input-otp | 20/20 | 7 | 7 | 4/7 | 5.4 % form (dark) | 20/20 | 6 | 6 | 2/7 | 4.2 % form (dark) |
-| item | 22/22 | 1 | 1 | 13/37 | 1.8 % image (dark) | 22/22 | 10 | 10 | 15/31 | 1.6 % rtl (dark) |
-| kbd | 12/12 | 2 | 2 | 5/15 | 1.4 % group (dark) | 12/12 | 5 | 5 | 10/17 | 1.6 % input-group (dark) |
-| label | 6/6 | 1 | 1 | 2/7 | 3.5 % field (dark) | 6/6 | 3 | 3 | 8/12 | 3.8 % field (dark) |
-| marker | 16/16 | 8 | 8 | 6/6 | 0.9 % border (dark) | 16/16 | 1 | 2 | 4/4 | 0.3 % border (dark) |
-| menubar | 12/12 | 6 | 6 | 20/35 | 0.8 % rtl (light) | 12/12 | 3 | 4 | 23/37 | 1.7 % rtl (dark) |
-| message | 12/12 | 2 | 2 | 5/8 | 0.6 % demo (dark) | 12/12 | 6 | 6 | 6/8 | 1.4 % avatar (light) |
-| message-scroller | 22/22 | 11 | 11 | 40/58 | 7.5 % visibility (dark) | 22/22 | 11 | 11 | 43/58 | 7.4 % previous-context (dark) |
+| input | 30/30 | 15 | 15 | 27/33 | 4.2 % invalid (dark) | 30/30 | 15 | 15 | 32/39 | 4.7 % invalid (dark) |
+| input-group | 28/28 | 14 | 14 | 28/41 | 3.6 % block-end (dark) | 28/28 | 14 | 14 | 31/43 | 3.5 % spinner (dark) |
+| input-otp | 20/20 | 4 | 5 | 4/7 | 5.4 % form (dark) | 20/20 | 6 | 6 | 2/7 | 4.2 % form (dark) |
+| item | 22/22 | 1 | 1 | 13/37 | 0.3 % image (dark) | 22/22 | 10 | 10 | 15/31 | 1.6 % rtl (dark) |
+| kbd | 12/12 | 2 | 2 | 5/15 | 1.3 % input-group (dark) | 12/12 | 5 | 5 | 10/17 | 1.6 % input-group (dark) |
+| label | 6/6 | 1 | 1 | 2/7 | 3.7 % field (dark) | 6/6 | 3 | 3 | 8/12 | 3.8 % field (dark) |
+| marker | 16/16 | 0 | 0 | 2/6 | – | 16/16 | 1 | 2 | 4/4 | 0.3 % border (dark) |
+| menubar | 12/12 | 0 | 0 | 20/35 | – | 12/12 | 3 | 4 | 23/37 | 1.7 % rtl (dark) |
+| message | 12/12 | 1 | 1 | 5/8 | 0.4 % attachment (light) | 12/12 | 6 | 6 | 6/8 | 1.4 % avatar (light) |
+| message-scroller | 22/22 | 11 | 11 | 30/58 | 7.4 % visibility (dark) | 22/22 | 11 | 11 | 43/58 | 7.4 % previous-context (dark) |
 | native-select | 10/10 | 0 | 0 | 0/11 | – | 10/10 | 4 | 3 | 4/13 | 1.0 % rtl (dark) |
-| navigation-menu | 4/4 | 2 | 2 | 4/13 | 0.3 % demo (dark) | 4/4 | 2 | 2 | 9/15 | 0.5 % rtl (dark) |
-| pagination | 8/8 | 4 | 4 | 4/18 | 1.1 % icons-only (dark) | 8/8 | 3 | 3 | 11/22 | 1.3 % rtl (dark) |
+| navigation-menu | 4/4 | 0 | 0 | 2/13 | – | 4/4 | 2 | 2 | 9/15 | 0.5 % rtl (dark) |
+| pagination | 8/8 | 0 | 0 | 4/18 | – | 8/8 | 3 | 3 | 11/22 | 1.3 % rtl (dark) |
 | popover | 10/10 | 1 | 1 | 12/29 | 0.5 % alignments (dark) | 10/10 | 5 | 5 | 16/31 | 1.6 % rtl (dark) |
 | progress | 8/8 | 0 | 0 | 3/7 | – | 8/8 | 2 | 2 | 5/9 | 1.5 % rtl (dark) |
 | questionnaire | 28/28 | 13 | 13 | 17/55 | 2.3 % controlled (dark) | 28/28 | 13 | 13 | 23/55 | 2.8 % resume (dark) |
 | radio-group | 14/14 | 0 | 0 | 0/3 | – | 14/14 | 7 | 7 | 6/7 | 3.2 % rtl (dark) |
-| **Total** | 738/738 | 230 | 231 | 586/1250 | 38.3 % chart/axis (light) | 738/738 | 303 | 304 | 782/1291 | 38.8 % chart/axis (dark) |
+| resizable | 8/8 | 4 | 4 | 0/3 | 0.8 % rtl (dark) | 0/8 | 0 | 0 | 0/0 | – |
+| scroll-area | 6/6 | 3 | 3 | 4/7 | 3.3 % horizontal-demo (dark) | 6/6 | 3 | 3 | 2/5 | 2.9 % rtl (dark) |
+| select | 14/14 | 6 | 6 | 4/18 | 3.5 % invalid (dark) | 14/14 | 7 | 6 | 15/28 | 3.5 % align-item (dark) |
+| separator | 10/10 | 0 | 0 | 0/3 | – | 10/10 | 5 | 5 | 4/5 | 6.5 % demo (dark) |
+| sheet | 8/8 | 0 | 0 | 9/23 | – | 0/8 | 0 | 0 | 0/0 | – |
+| sidebar | 2/2 | 0 | 0 | 2/6 | – | 0/2 | 0 | 0 | 0/0 | – |
+| skeleton | 14/14 | 0 | 0 | 0/3 | – | 14/14 | 1 | 1 | 2/5 | 0.6 % rtl (light) |
+| slider | 14/14 | 7 | 7 | 14/17 | 7.9 % multiple (dark) | 14/14 | 7 | 7 | 2/5 | 3.3 % rtl (dark) |
+| switch | 14/14 | 5 | 7 | 12/15 | 7.4 % choice-card (dark) | 14/14 | 7 | 7 | 4/5 | 8.4 % choice-card (dark) |
+| spinner | 16/16 | 3 | 3 | 3/11 | 2.5 % input-group (dark) | 16/16 | 7 | 7 | 5/13 | 3.2 % input-group (dark) |
+| **Total** | 844/844 | 234 | 238 | 610/1354 | 38.3 % chart/axis (light) | 826/844 | 340 | 340 | 804/1331 | 38.8 % chart/axis (dark) |
 
 Not measured in this run:
 
-- DOM states: a native select opens outside the page: 82
-- DOM states: control not found in DOM: 148
-- WebGPU states: control not found in WebGPU: 66
+- DOM states: a native select opens outside the page: 110
+- DOM states: control not found in DOM: 168
+- WebGPU rows: pane reports a gap: 18
+- WebGPU states: canvas not read in time: 27
+- WebGPU states: control not found in WebGPU: 120
 - WebGPU states: focus did not reach the control in WebGPU: 54
+- WebGPU states: pane reports a gap: 38
 
-Not counted, because neither side reacts (for opening: the reference does not): DOM 254, WebGPU 323 states.
+Not counted, because neither side reacts (for opening: the reference does not): DOM 276, WebGPU 338 states.
 
-Measured, but the pane never held still: carousel light reference.
+Measured, but the pane never held still: carousel dark WebGPU, carousel dark reference, carousel light reference.
 
 Never measured by this check:
 
