@@ -325,6 +325,31 @@ impl Drop for Layer {
     }
 }
 
+/// What [`WebDialog::set_scrim`] takes.
+pub use mikui_style::element::Scrim;
+
+/// The properties a modal element sets to override its backdrop.
+const BACKDROP_ALPHA: &str = "--mikui-overlay-backdrop";
+const BACKDROP_FILTER: &str = "--mikui-overlay-filter";
+
+/// A native modal's backdrop is its scrim: a dialog's by default, a floating
+/// panel's for a drawer or where [`WebDialog::set_scrim`] says so.
+fn native_style() -> String {
+    let backdrop = |selector: &str, scrim: Scrim| {
+        format!(
+            "{selector}::backdrop{{background:rgb(0 0 0 / var({BACKDROP_ALPHA},{}));\
+             backdrop-filter:var({BACKDROP_FILTER},blur({}px))}}",
+            scrim.alpha, scrim.blur
+        )
+    };
+    [
+        backdrop(".mikui-dialog", Scrim::MODAL),
+        backdrop(".mikui-drawer", Scrim::FLOATING_PANEL),
+        ".mikui-dialog > [data-dialog-close]:focus-visible,.mikui-drawer [data-drawer-close]:focus-visible{outline:2px solid var(--ring,#2463eb);outline-offset:2px}".into(),
+    ]
+    .concat()
+}
+
 /// One routing scope per document, shared with surrounding overlays. The host
 /// identity callback returns an element's existing host identity when present,
 /// otherwise a fresh generational NodeId disjoint from all other stack IDs.
@@ -343,7 +368,7 @@ impl WebDialogLayer {
             .default_view()
             .ok_or_else(|| JsValue::from_str("Dialog requires a window"))?;
         let style = document.create_element("style")?;
-        style.set_text_content(Some(".mikui-dialog::backdrop,.mikui-drawer::backdrop{background:rgb(0 0 0 / .5)}.mikui-dialog > [data-dialog-close]:focus-visible,.mikui-drawer [data-drawer-close]:focus-visible{outline:2px solid var(--ring,#2463eb);outline-offset:2px}"));
+        style.set_text_content(Some(&native_style()));
         document
             .head()
             .ok_or_else(|| JsValue::from_str("Dialog requires document.head"))?
@@ -1174,6 +1199,13 @@ impl WebDialog {
         )
     }
 
+    /// Dim and blur the page behind this modal as `scrim` says, in place of
+    /// its default. Removing the element's `style` attribute restores it.
+    pub fn set_scrim(&self, scrim: Scrim) -> Result<(), JsValue> {
+        let style = self.element().style();
+        style.set_property(BACKDROP_ALPHA, &scrim.alpha.to_string())?;
+        style.set_property(BACKDROP_FILTER, &format!("blur({}px)", scrim.blur))
+    }
     fn mount(
         layer: &WebDialogLayer,
         title: &str,
