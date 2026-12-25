@@ -1,12 +1,13 @@
+use super::super::overlay_accessibility_tests::contract::clips::step::panels::hosts::each_overlay;
 use super::super::retained_accessibility::tests::{
     avatar_fixture, find, fixture, generation, heading_fixture, SIZE,
 };
 use super::*;
-use mikui_runtime::ButtonVariant;
+use accesskit::{Action, Live, NodeId as Id, Role, Toggled, TreeUpdate};
+use mikui_runtime::{AccessRole, ButtonVariant};
 
 #[test]
 fn avatar_images_and_fallbacks_are_named_without_actions() {
-    use accesskit::{Action, Role};
     let mut owner = avatar_fixture();
     let update = owner
         .turn(
@@ -33,7 +34,6 @@ fn avatar_images_and_fallbacks_are_named_without_actions() {
 
 #[test]
 fn headings_keep_their_level_and_name_without_button_actions() {
-    use accesskit::{Action, Live, Role};
     let (mut owner, title) = heading_fixture();
     let update = owner
         .turn(
@@ -60,7 +60,7 @@ fn headings_keep_their_level_and_name_without_button_actions() {
 
 #[test]
 fn complete_accesskit_updates_map_labels_focus_and_actions() {
-    use accesskit::{Action, Live, NodeId as Id, Role, TreeId};
+    use accesskit::TreeId;
     let (mut owner, source, _) = fixture();
     let tree = owner
         .turn(
@@ -159,48 +159,158 @@ fn complete_accesskit_updates_map_labels_focus_and_actions() {
     );
 }
 
-#[test]
-fn every_overlay_form_maps_to_readable_fallback_roles() {
-    use crate::app::overlay_accessibility_tests::contract::clips::step::panels::hosts::each_overlay;
-    use accesskit::Role;
-    use mikui_runtime::AccessRole;
+fn mapped(owner: &mut Owner, surface: Surface) -> (NativeSnapshot, TreeUpdate, Vec<u64>) {
+    owner
+        .turn(
+            surface,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| {
+                let ids = snapshot
+                    .iter()
+                    .map(|node| providers.ids[&node.id])
+                    .collect();
+                let update = mapping::update(snapshot, walk, surface, None, providers);
+                (snapshot.clone(), update, ids)
+            },
+        )
+        .expect("published")
+}
 
+#[test]
+fn every_overlay_form_maps_to_its_own_roles() {
+    let mut seen = std::collections::HashSet::new();
     each_overlay(|name, mut owner, surface| {
-        owner
-            .turn(
-                surface,
-                || {},
-                |_| {},
-                |_| true,
-                |snapshot, walk, _, providers| {
-                    let update = mapping::update(snapshot, walk, surface, None, providers);
-                    assert_eq!(update.nodes.len(), snapshot.iter().count(), "{name}");
-                    for ((_, node), projected) in update.nodes.iter().zip(snapshot.iter()) {
-                        assert_ne!(node.role(), Role::GenericContainer, "{name}");
-                        let expected = match projected.role {
-                            AccessRole::Menu
-                            | AccessRole::MenuBar
-                            | AccessRole::ListBox
-                            | AccessRole::Dialog
-                            | AccessRole::AlertDialog
-                            | AccessRole::Status
-                            | AccessRole::Alert
-                            | AccessRole::Navigation => Role::Group,
-                            AccessRole::MenuItem
-                            | AccessRole::MenuItemCheckbox(_)
-                            | AccessRole::MenuItemRadio(_)
-                            | AccessRole::ListBoxOption(_)
-                            | AccessRole::Tooltip => Role::Label,
-                            AccessRole::Button | AccessRole::Link | AccessRole::ComboBox => {
-                                Role::Button
-                            }
-                            _ => continue,
-                        };
-                        assert_eq!(node.role(), expected, "{name}");
-                        assert!(node.live().is_none(), "{name}: nothing announces");
-                    }
-                },
-            )
-            .expect("published");
+        let (snapshot, update, _) = mapped(&mut owner, surface);
+        assert_eq!(update.nodes.len(), snapshot.iter().count(), "{name}");
+        for ((_, node), projected) in update.nodes.iter().zip(snapshot.iter()) {
+            assert_ne!(node.role(), Role::GenericContainer, "{name}");
+            let expected = match projected.role {
+                AccessRole::Menu => Role::Menu,
+                AccessRole::MenuBar => Role::MenuBar,
+                AccessRole::MenuItem => Role::MenuItem,
+                AccessRole::MenuItemCheckbox(_) => Role::MenuItemCheckBox,
+                AccessRole::MenuItemRadio(_) => Role::MenuItemRadio,
+                AccessRole::ListBox => Role::ListBox,
+                AccessRole::ListBoxOption(_) => Role::ListBoxOption,
+                AccessRole::ComboBox => Role::ComboBox,
+                AccessRole::Dialog => Role::Dialog,
+                AccessRole::AlertDialog => Role::AlertDialog,
+                AccessRole::Tooltip => Role::Tooltip,
+                AccessRole::Status => Role::Status,
+                AccessRole::Alert => Role::Alert,
+                AccessRole::Navigation => Role::Navigation,
+                AccessRole::Link => Role::Link,
+                AccessRole::Button => Role::Button,
+                _ => continue,
+            };
+            assert_eq!(node.role(), expected, "{name}");
+            seen.insert(format!("{expected:?}"));
+            // The name stays readable where the role changed.
+            if projected.role != AccessRole::StaticText {
+                assert_eq!(node.label(), projected.name.as_deref(), "{name}");
+            }
+            let live = match projected.role {
+                AccessRole::Status => Some(Live::Polite),
+                AccessRole::Alert => Some(Live::Assertive),
+                _ => None,
+            };
+            assert_eq!(node.live(), live, "{name}: {:?}", projected.name);
+            for action in &projected.actions {
+                let action = match action {
+                    NativeAction::Focus => Action::Focus,
+                    NativeAction::Press => Action::Click,
+                };
+                assert!(node.supports_action(action), "{name}");
+            }
+        }
+    });
+    assert!(seen.len() >= 13, "{seen:?}");
+}
+
+#[test]
+fn every_overlay_form_maps_its_states_relations_and_highlight() {
+    let mut counts = [0; 6];
+    each_overlay(|name, mut owner, surface| {
+        let (snapshot, update, ids) = mapped(&mut owner, surface);
+        let id_of = |native| {
+            let at = snapshot.iter().position(|node| node.id == native);
+            Id(ids[at.expect("published")])
+        };
+        for ((_, node), projected) in update.nodes.iter().zip(snapshot.iter()) {
+            let native = projected.id;
+            assert_eq!(node.is_expanded(), snapshot.expanded(native), "{name}");
+            let toggled = match projected.role {
+                AccessRole::MenuItemCheckbox(on) | AccessRole::MenuItemRadio(on) => Some(on),
+                _ => None,
+            };
+            assert_eq!(node.toggled(), toggled.map(Toggled::from), "{name}");
+            let selected = match projected.role {
+                AccessRole::ListBoxOption(chosen) => Some(chosen),
+                _ => None,
+            };
+            assert_eq!(node.is_selected(), selected, "{name}");
+            let controls: Vec<_> = snapshot.controls(native).map(id_of).into_iter().collect();
+            assert_eq!(node.controls(), controls.as_slice(), "{name}");
+            let described: Vec<_> = snapshot
+                .described_by(native)
+                .map(id_of)
+                .into_iter()
+                .collect();
+            assert_eq!(node.described_by(), described.as_slice(), "{name}");
+            let combo = projected.role == AccessRole::ComboBox;
+            assert_eq!(
+                node.value().is_some() && node.role() != Role::Label,
+                combo,
+                "{name}"
+            );
+            assert_eq!(
+                node.is_read_only(),
+                combo || snapshot.range(native).is_some(),
+                "{name}"
+            );
+            // Only an editor keeps the focus while its option is highlighted.
+            let highlighted = snapshot
+                .active(native)
+                .filter(|_| snapshot.value(native).is_some() && snapshot.focus == native);
+            assert_eq!(node.active_descendant(), highlighted.map(id_of), "{name}");
+            // Collapse is offered only where a press closes.
+            if node.supports_action(Action::Collapse) {
+                assert_eq!(node.is_expanded(), Some(true), "{name}");
+            }
+            if node.supports_action(Action::Expand) {
+                assert_eq!(node.is_expanded(), Some(false), "{name}");
+            }
+            for (count, has) in counts.iter_mut().zip([
+                node.is_expanded().is_some(),
+                node.toggled().is_some(),
+                node.is_selected().is_some(),
+                !controls.is_empty(),
+                !described.is_empty(),
+                highlighted.is_some(),
+            ]) {
+                *count += usize::from(has);
+            }
+        }
+    });
+    assert!(counts.iter().all(|&count| count > 0), "{counts:?}");
+}
+
+#[test]
+fn a_select_and_its_list_map_their_choice() {
+    each_overlay(|name, mut owner, surface| {
+        if name != "select" {
+            return;
+        }
+        let (_, update, _) = mapped(&mut owner, surface);
+        let of = |role| {
+            let found = update.nodes.iter().find(|(_, node)| node.role() == role);
+            &found.expect("a node").1
+        };
+        assert_eq!(of(Role::ComboBox).value(), Some("One"));
+        assert!(of(Role::ComboBox).supports_action(Action::Collapse));
+        let list = of(Role::ListBox);
+        assert!(list.is_required() && !list.is_multiselectable());
     });
 }

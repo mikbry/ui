@@ -99,8 +99,8 @@ impl WindowsAccessibility {
     /// the last presented frame, but its actions are fenced. For mutations
     /// through a shared core alias call [Self::invalidate] first.
     pub fn change(&mut self, change: impl FnOnce(&mut WgpuApp)) {
-        // Publishing an empty root on every keystroke would cause UIA to
-        // announce even unchanged live regions when their nodes reappear.
+        // Publishing an empty root on every keystroke would retire every
+        // provider a client holds, and move its focus away and back.
         if !self.adapter.alive() {
             return;
         }

@@ -587,14 +587,14 @@ jobs:
           key: ${{ runner.os }}-cargo-windows-uia-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-windows-uia-
-      - name: Test HWND teardown, structure changes, heading levels, progress and retained UIA providers
+      - name: Test HWND teardown, structure changes, retained UIA providers, patterns, events and overlay mapping
         shell: bash
         run: |
           set -euo pipefail
           # The UIA fixture needs WgpuApp even when Slug and defaults are off.
           cargo check --locked -p mikui-graphics --no-default-features --features windows-accessibility --example windows_uia
           # A missing libtest filter succeeds, and portable owner tests run
-          # even without the feature. Require all seven native cases to pass.
+          # even without the feature. Require all eighteen Windows cases to pass.
           cargo test --locked -p mikui-graphics --features windows-accessibility --lib -- \
             --exact --test-threads=1 --color never \
             app::windows_accessibility::subclass::tests::heading_reports_text_control_type_and_outline_level \
@@ -604,9 +604,20 @@ jobs:
             app::windows_accessibility::subclass::tests::nullable_uia_results_overwrite_uninitialized_output_slots \
             app::windows_accessibility::subclass::tests::resolved_invoke_and_focus_cannot_enter_the_retried_providers_inbox \
             app::windows_accessibility::subclass::tests::retained_progress_exposes_only_the_current_read_only_range \
+            app::windows_accessibility::subclass::tests::expand_collapse_reads_and_runs_the_press_only_on_a_change \
+            app::windows_accessibility::subclass::tests::a_checkbox_row_toggles \
+            app::windows_accessibility::subclass::tests::an_option_is_selected_in_its_list \
+            app::windows_accessibility::subclass::tests::a_select_trigger_has_its_choice_as_a_read_only_value \
+            app::windows_accessibility::subclass::tests::an_open_dialog_says_it_is_one \
+            app::windows_accessibility::subclass::tests::controller_for_and_described_by_name_live_elements \
+            app::windows_accessibility::subclass::tests::the_element_from_a_point_is_the_topmost_painted_one \
+            app::windows_accessibility::subclass::tests::a_menu_tells_that_it_opens_and_closes \
+            app::windows_accessibility::mapping_tests::every_overlay_form_maps_to_its_own_roles \
+            app::windows_accessibility::mapping_tests::every_overlay_form_maps_its_states_relations_and_highlight \
+            app::windows_accessibility::mapping_tests::a_select_and_its_list_map_their_choice \
             | tee windows-uia.log
-          if ! grep -Fq 'test result: ok. 7 passed; 0 failed; 0 ignored;' windows-uia.log; then
-            echo "::error::Expected all seven native Windows UIA regressions to pass."
+          if ! grep -Fq 'test result: ok. 18 passed; 0 failed; 0 ignored;' windows-uia.log; then
+            echo "::error::Expected all eighteen Windows UIA regressions to pass."
             exit 1
           fi
 

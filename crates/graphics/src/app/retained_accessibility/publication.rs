@@ -64,6 +64,9 @@ pub(super) struct Offer {
 pub(super) struct Offers {
     /// The published elements only, each with its painted bounds.
     pub(super) access: AccessTree,
+    /// Where each element of the frame was painted.
+    #[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+    pub(super) order: HashMap<AccessTarget, u32>,
     pub(super) focused: Option<AccessTarget>,
     pub(super) by_target: HashMap<AccessTarget, Offer>,
 }
@@ -342,6 +345,9 @@ pub(super) fn offers(app: &WgpuApp, tree: &AppTree, walk: &WalkSnapshot) -> Offe
             .skip(1)
             .find(|t| published.contains(t))
     });
+    #[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+    // With every element of the frame, those left out below included.
+    let order = super::elements::order(app, walk, &access);
     access.retain_elements(|target, _| published.contains(&target));
     by_target.retain(|target, _| published.contains(target));
     for (target, rect) in bounds {
@@ -362,6 +368,8 @@ pub(super) fn offers(app: &WgpuApp, tree: &AppTree, walk: &WalkSnapshot) -> Offe
     }
     Offers {
         access,
+        #[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+        order,
         focused,
         by_target,
     }

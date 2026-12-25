@@ -19,6 +19,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 
+#[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+pub(in crate::app) mod elements;
 mod publication;
 #[cfg(test)]
 pub(super) mod tests;
@@ -43,6 +45,9 @@ pub(super) struct Providers {
     pub(super) last: u64,
     pub(super) ids: HashMap<NativeNodeId, u64>,
     pub(super) admissions: Arc<Admissions>,
+    /// What the Windows mapping reads of this frame beside its snapshot.
+    #[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+    pub(super) details: elements::Details,
 }
 
 impl Providers {
@@ -85,6 +90,8 @@ impl Providers {
             last,
             ids,
             admissions: Arc::new(admissions),
+            #[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+            details: Default::default(),
         })
     }
 }
@@ -427,6 +434,8 @@ impl Owner {
             }
         }
         let offers = offers(&app, tree, &walk);
+        #[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+        let order = offers.order;
         let snapshot = projection
             .update_targets(&offers.access, "", offers.focused, |target, _| {
                 let offer = offers.by_target.get(&target);
@@ -442,7 +451,12 @@ impl Owner {
             .into_iter()
             .map(|(target, offer)| (target, offer.identity))
             .collect();
-        let providers = Providers::stage(snapshot, &identities, self.published.as_ref())?;
+        #[allow(unused_mut)] // Only the Windows mapping reads more of the frame.
+        let mut providers = Providers::stage(snapshot, &identities, self.published.as_ref())?;
+        #[cfg(any(test, all(target_os = "windows", feature = "windows-accessibility")))]
+        {
+            providers.details = elements::Details::of(tree, snapshot, &order);
+        }
         let update = map(snapshot, &walk, &self.identity, &providers);
         let candidate = Published {
             surface,
