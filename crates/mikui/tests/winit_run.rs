@@ -17,6 +17,15 @@ use std::rc::Rc;
 use mikui::prelude::Text;
 use mikui::{Application, Window};
 
+/// The first program of ADR 0026, which the other renderers refuse.
+mod counter {
+    include!("adr_programs/counter.rs");
+
+    pub fn run() -> Result<(), MikuiError> {
+        main()
+    }
+}
+
 #[test]
 fn a_view_runs_on_winit() {
     std::env::set_var("HEADLESS", "1");
@@ -31,4 +40,6 @@ fn a_view_runs_on_winit() {
         .run()
         .expect("run");
     assert_eq!(runs.get(), 1);
+
+    counter::run().expect("the counter of the ADR runs");
 }

@@ -106,6 +106,27 @@ fn a_window_that_always_redraws_starves_nothing() {
 }
 
 #[test]
+fn a_timer_that_repeats_does_not_hold_the_redraw_back() {
+    const TIMER: TimerToken = TimerToken::new(1);
+    let mut platform = TestPlatform::new();
+    let events = run(&mut platform, |context, count| {
+        if *context.event == PlatformEvent::Started {
+            context.platform.request_redraw(WINDOW);
+        }
+        // Stop after a while, so that the loop ends.
+        if count < 10 {
+            context
+                .platform
+                .set_timer(std::time::Duration::from_millis(1), TIMER);
+        }
+    });
+    assert!(
+        events[1..4].contains(&PlatformEvent::Redraw(WINDOW)),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn a_closed_window_is_not_drawn() {
     let mut platform = TestPlatform::new();
     let events = run(&mut platform, |context, _| {

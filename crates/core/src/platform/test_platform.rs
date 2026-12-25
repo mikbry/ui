@@ -94,6 +94,8 @@ pub struct TestPlatform {
     source: WakeSource,
     /// The last turn of the loop that was not an event delivered a wake.
     after_wake: bool,
+    /// A redraw was served since the last timer: timers go first.
+    after_redraw: bool,
     signal: Arc<Signal>,
     #[cfg(not(target_arch = "wasm32"))]
     block: Option<Duration>,
@@ -132,6 +134,7 @@ impl TestPlatform {
                 waker.changed.notify_all();
             }),
             after_wake: false,
+            after_redraw: false,
             signal,
             #[cfg(not(target_arch = "wasm32"))]
             block: None,
@@ -253,10 +256,21 @@ impl TestPlatform {
         None
     }
 
+    // Redraws and timers take turns, so that neither can starve the other.
+    fn take_redraw(&mut self) -> Option<WindowId> {
+        if self.after_redraw && !self.timers.is_empty() {
+            return None;
+        }
+        let window = self.redraws.pop_front()?;
+        self.after_redraw = true;
+        Some(window)
+    }
+
     fn take_timer(&mut self) -> Option<TimerToken> {
         let next = (0..self.timers.len())
             .min_by_key(|&index| (self.timers[index].due, self.timers[index].order))?;
         let timer = self.timers.remove(next);
+        self.after_redraw = false;
         self.now = timer.due;
         Some(timer.token)
     }
@@ -280,10 +294,10 @@ impl TestPlatform {
             } else if let Some(completion) = self.completions.pop_front() {
                 self.complete(completion);
                 continue;
+            } else if let Some(window) = self.take_redraw() {
+                PlatformEvent::Redraw(window)
             } else if let Some(token) = self.take_timer() {
                 PlatformEvent::Timer(token)
-            } else if let Some(window) = self.redraws.pop_front() {
-                PlatformEvent::Redraw(window)
             } else {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(deadline) = deadline {

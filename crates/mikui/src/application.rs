@@ -12,7 +12,7 @@ use mikui_core::state::{Resource, State, Task};
 /// An application and its windows.
 ///
 /// For now [`run`](Application::run) takes exactly one window. Only the
-/// Graphics renderer on winit runs views, states and tasks.
+/// Graphics renderer on winit runs views, states, resources and tasks.
 ///
 /// ```no_run
 /// use mikui::prelude::*;
@@ -55,8 +55,9 @@ impl Application {
 
     /// A state of the application, freed when it ends.
     ///
-    /// No renderer serves states yet: [`run`](Application::run) returns an
-    /// error for an application that has one.
+    /// Only the Graphics renderer on winit serves states so far: elsewhere
+    /// [`run`](Application::run) returns an error for an application that has
+    /// one.
     #[track_caller]
     pub fn state<T: 'static>(&self, value: T) -> State<T> {
         self.inner.state(value)
@@ -65,7 +66,7 @@ impl Application {
     /// Data that the application loads by itself; see
     /// [`mikui_core::application::Application::resource`].
     ///
-    /// [`run`](Application::run) refuses it, as it does a
+    /// [`run`](Application::run) refuses it where it refuses a
     /// [`state`](Application::state).
     #[track_caller]
     pub fn resource<T, E, F>(&self, load: impl Fn() -> F + 'static) -> Resource<T, E>
@@ -80,8 +81,8 @@ impl Application {
     /// Run `future` while the application runs; see
     /// [`mikui_core::state::Scope::spawn`].
     ///
-    /// [`run`](Application::run) refuses an application with a task, as it
-    /// does a [`state`](Application::state).
+    /// [`run`](Application::run) refuses an application with a task where it
+    /// refuses a [`state`](Application::state).
     pub fn spawn(&self, future: impl Future<Output = ()> + 'static) -> Task {
         self.inner.spawn(future)
     }
@@ -89,7 +90,7 @@ impl Application {
     /// Run `future` under a name; see
     /// [`mikui_core::state::Scope::spawn_named`].
     ///
-    /// [`run`](Application::run) refuses it, as it does a
+    /// [`run`](Application::run) refuses it where it refuses a
     /// [`spawn`](Application::spawn).
     pub fn spawn_named(
         &self,
@@ -118,9 +119,9 @@ impl Application {
     /// # Errors
     ///
     /// The application has no window or more than one, a component type is not
-    /// registered, or the renderer fails. No renderer runs views or serves
-    /// states, resources and tasks yet, so an application that has one of them
-    /// is refused.
+    /// registered, or the renderer fails. Only the Graphics renderer on winit
+    /// runs views and serves states, resources and tasks so far; elsewhere an
+    /// application that has one of them is refused.
     pub fn run(self) -> Result<(), MikuiError> {
         #[cfg(feature = "console")]
         {
@@ -232,8 +233,9 @@ impl<C: Component, F: Fn(Cx) -> C + 'static> IntoWindow<OfView<C>> for F {
 ///
 /// # Errors
 ///
-/// As [`Application::new`] and [`Application::run`]. No renderer runs views
-/// yet, so a view function gives an error.
+/// As [`Application::new`] and [`Application::run`]. Only the Graphics
+/// renderer on winit runs views so far; elsewhere a view function gives an
+/// error.
 ///
 /// ```compile_fail,E0277
 /// mikui::run(5);
