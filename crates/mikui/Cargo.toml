@@ -34,6 +34,10 @@ mikui-graphics = { path = "../graphics", optional = true, default-features = fal
 # The tests of the programs read the retained tree.
 mikui-runtime = { path = "../runtime" }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# One test runs a request beside a tokio runtime; mikui itself needs none.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "time", "sync"] }
+
 [features]
 # `slug` default-on (#311), mirroring `mikui-graphics`'s own default (#285) one
 # layer up: "every consumer that doesn't explicitly opt out inherits Slug
@@ -55,3 +59,7 @@ macos-winit = ["mikui-graphics?/winit"]
 # turn a sub-feature on). wgpu-only — Slug has no web/console lane.
 slug = ["mikui-graphics?/slug"]
 console_error_panic_hook = ["mikui-web/console_error_panic_hook"]
+# Real hidden windows, one child process per case.
+[[test]]
+name = "winit_state"
+harness = false

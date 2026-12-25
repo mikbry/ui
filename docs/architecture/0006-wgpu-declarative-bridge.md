@@ -369,9 +369,12 @@ examples blank-gray until the user resized or interacted (#93 round-N+1).
 
 The contract: **the first successfully-`Drawn` frame is guaranteed to be
 scheduled.** While `first_paint_pending`, a `Skipped` outcome reschedules
-another redraw (capped by `FIRST_PAINT_MAX_SKIP_RETRIES` so a permanently
-occluded surface can't spin). The first `Drawn` clears the flag, after which
-`Skipped` returns to a no-op so a quiescent UI idles rather than busy-redraws.
+another redraw at once, up to `FIRST_PAINT_MAX_SKIP_RETRIES` times, and then at
+paced deadlines: a short delay that doubles up to one second (#1333). The first
+`Drawn` clears the flag. After it a `Skipped` frame is retried, paced the same
+way, only while the resize pump is armed or the window has changed since, so a
+quiescent UI idles rather than busy-redraws. An occluded window waits for
+`Occluded(false)`.
 `NeedsReconfigure` always drives another frame. This logic lives in the
 `WgpuApp::handle_render_outcome_for_redraw` seam, asserted by unit tests; it
 deliberately does **not** adopt a redraw-after-every-input-event
@@ -514,7 +517,9 @@ This matches a proven upstream wgpu+winit reference's accumulation-frame-cap
 mechanism, where the active-redraw window measures **successful presented
 frames, not event-loop ticks**. Under GPU pressure during fast resize,
 some frames skip; if skipped frames burned the budget, the bridge would
-exhaust before the gesture ends and the visible jerk would persist.
+exhaust before the gesture ends and the visible jerk would persist. While frames
+are skipped the pump asks for a redraw only at the paced deadlines above, not on
+every turn of the loop.
 
 The cap is **60**, not a handful of frames. It was tuned during Sprint 6.5
 (#99 → #100) as operator visual verify narrowed the residual symptom: a

@@ -12,6 +12,7 @@
 mod turns;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -25,7 +26,9 @@ use mikui_core::platform::{
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::WindowEvent;
+use winit::event::{
+    DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, Window, WindowId as NativeId};
 
@@ -41,6 +44,60 @@ pub(crate) enum Native {
     Window(NativeId, WindowEvent),
     Resumed,
     Suspended,
+    /// Text of a key press that a test sent.
+    Typed(String),
+}
+
+/// What a user does to the window, for tests: it takes the same way as what
+/// winit reports.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum DebugInput {
+    /// Move the pointer to this point of the content, in logical pixels.
+    Move {
+        x: f32,
+        y: f32,
+    },
+    Press,
+    Release,
+    /// Turn the wheel, towards the end of the content when positive.
+    Wheel {
+        lines: f32,
+    },
+    /// The text of a key press. winit's key events cannot be made outside it,
+    /// so the host takes this where it takes their text.
+    Type(String),
+    /// For a system that does not paint a hidden window.
+    Redraw,
+    Close,
+}
+
+impl DebugInput {
+    /// The window event a system reports for it; text has none.
+    fn into_event(self, scale: f64) -> Result<WindowEvent, String> {
+        let device_id = DeviceId::dummy();
+        let button = |state| WindowEvent::MouseInput {
+            device_id,
+            state,
+            button: MouseButton::Left,
+        };
+        Ok(match self {
+            Self::Move { x, y } => WindowEvent::CursorMoved {
+                device_id,
+                position: LogicalPosition::new(x, y).to_physical(scale),
+            },
+            Self::Press => button(ElementState::Pressed),
+            Self::Release => button(ElementState::Released),
+            Self::Wheel { lines } => WindowEvent::MouseWheel {
+                device_id,
+                delta: MouseScrollDelta::LineDelta(0.0, -lines),
+                phase: TouchPhase::Moved,
+            },
+            Self::Type(text) => return Err(text),
+            Self::Redraw => WindowEvent::RedrawRequested,
+            Self::Close => WindowEvent::CloseRequested,
+        })
+    }
 }
 
 /// What the platform and the Graphics renderer's handler share.
@@ -52,6 +109,8 @@ pub(crate) struct Shared {
     /// The handler cannot return an error: it leaves it here, the loop ends,
     /// and whoever ran the application returns it.
     pub(crate) failure: Option<MikuiError>,
+    /// Input a test has sent and the loop has not delivered.
+    pub(crate) debug_input: VecDeque<DebugInput>,
 }
 
 impl Shared {
@@ -454,6 +513,31 @@ impl Driver<'_> {
         self.state.shared.borrow_mut().native = None;
     }
 
+    /// Deliver the oldest input of a test, to the first window.
+    fn deliver_debug_input(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let next = {
+            let mut shared = self.state.shared.borrow_mut();
+            let window = shared.windows.first();
+            let window = window.map(|(_, window)| (window.id(), window.scale_factor()));
+            window.zip(shared.debug_input.pop_front())
+        };
+        let Some(((id, scale), input)) = next else {
+            return false;
+        };
+        match input.into_event(scale) {
+            Ok(event) => self.window_event(event_loop, id, event),
+            Err(text) => {
+                let ids = self.window_ids();
+                self.deliver_native(
+                    event_loop,
+                    Native::Typed(text),
+                    PlatformEvent::Native(ids[0]),
+                );
+            }
+        }
+        true
+    }
+
     fn window_ids(&self) -> Vec<WindowId> {
         let shared = self.state.shared.borrow();
         shared.windows.iter().map(|(id, _)| *id).collect()
@@ -507,6 +591,9 @@ impl ApplicationHandler for Driver<'_> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         while self.started && !self.done {
+            if self.deliver_debug_input(event_loop) {
+                continue;
+            }
             let source = &self.source;
             let event = match self.state.turns.next(Instant::now(), || source.take()) {
                 Step::Wake => PlatformEvent::Wake,

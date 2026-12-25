@@ -87,6 +87,9 @@ mod resizable;
 pub(crate) mod shell;
 #[cfg(not(target_arch = "wasm32"))]
 mod spinner;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod skipped_frames;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;
 
@@ -347,6 +350,8 @@ pub struct WgpuApp {
     resizable_input: resizable::ResizableInput,
     #[cfg(not(target_arch = "wasm32"))]
     toasts: toast::RetainedToasts,
+    #[cfg(not(target_arch = "wasm32"))]
+    skipped_frames: skipped_frames::SkippedFrames,
     #[cfg(not(target_arch = "wasm32"))]
     surface_suspended: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1010,6 +1015,8 @@ impl WgpuApp {
             resizable_input: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             toasts: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            skipped_frames: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             surface_suspended: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1914,6 +1921,7 @@ impl WgpuApp {
         &mut self,
         snapshot: Option<&mut Option<WalkSnapshot>>,
     ) -> bool {
+        self.skipped_frames.changed();
         // Bind before anything reads the state, prune after every repair that
         // reads a dead id has run.
         self.bind_interaction();
@@ -2798,6 +2806,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn request_redraw(&mut self) {
         self.redraw_requested = true;
+        self.skipped_frames.changed();
     }
 
     /// Push a surface-size update from a host that owns its own
@@ -2997,11 +3006,16 @@ impl WgpuApp {
         present: impl FnOnce(&Self) -> bool,
     ) -> bool {
         let drawn = present(&app.borrow());
-        app.borrow_mut().handle_render_outcome_for_redraw(if drawn {
+        let mut app = app.borrow_mut();
+        let at_once = app.handle_render_outcome_for_redraw(if drawn {
             RenderOutcome::Drawn
         } else {
             RenderOutcome::Skipped
         });
+        // This host takes no retry at once from the answer, so pace it.
+        if at_once && !drawn {
+            app.retry_skipped_frame(std::time::Instant::now());
+        }
         drawn
     }
 
@@ -3019,16 +3033,26 @@ impl WgpuApp {
     /// - `Drawn`: first paint succeeded — clear the flag; also consume one
     ///   frame of the resize pump budget (#99: the pump decays on presented
     ///   frames, not `about_to_wait` ticks). Idle afterwards.
-    /// - `Skipped`: retry while `first_paint_pending` and retries remain;
-    ///   changed Toast coverage gets a separate delayed wake until presented.
+    /// - `Skipped`: retry at once while `first_paint_pending` and retries
+    ///   remain, then at a slowing pace until a frame is drawn
+    ///   ([`skipped_frames`]).
     ///   `Skipped` never touches the resize pump — skipped frames don't burn
     ///   its budget (like a redraw-on-demand pump).
     /// - `NeedsReconfigure`: surface was reconfigured by the caller; drive
     ///   another frame and keep first paint pending.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_render_outcome_for_redraw(&mut self, outcome: RenderOutcome) -> bool {
+        self.record_render_outcome(outcome, std::time::Instant::now())
+    }
+
+    /// [`handle_render_outcome_for_redraw`](Self::handle_render_outcome_for_redraw)
+    /// at a given time.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn record_render_outcome(&mut self, outcome: RenderOutcome, now: std::time::Instant) -> bool {
         match outcome {
             RenderOutcome::Drawn => {
+                // First: what follows may ask for another frame.
+                self.skipped_frames.reset();
                 self.presented_frame_count += 1;
                 self.present_toasts();
                 self.first_paint_pending = false;
@@ -3037,13 +3061,13 @@ impl WgpuApp {
             }
             RenderOutcome::Skipped => {
                 if !self.first_paint_pending {
-                    self.toasts
-                        .skipped(self.cursor_scale_factor(), std::time::Instant::now());
+                    self.toasts.skipped(self.cursor_scale_factor(), now);
                 }
                 if self.first_paint_pending && self.first_paint_skip_retries > 0 {
                     self.first_paint_skip_retries -= 1;
                     true
                 } else {
+                    self.retry_skipped_frame(now);
                     false
                 }
             }
@@ -8636,6 +8660,7 @@ impl WgpuApp {
             WindowEvent::Occluded(occluded) => {
                 self.surface_occluded = occluded;
                 if !occluded {
+                    self.skipped_frames.reset();
                     self.request_redraw();
                 }
             }
@@ -9077,6 +9102,7 @@ impl WgpuApp {
         self.surface_suspended = suspended;
         if suspended {
             self.toasts.suspend();
+            self.skipped_frames.reset();
             self.reset_resizable_input();
             if self
                 .menubars
@@ -9098,8 +9124,11 @@ impl WgpuApp {
         if self.surface_occluded {
             return requested;
         }
-        // A skipped frame never consumes the resize budget. Pace the pump
-        // with the retry deadline until the surface can present again.
+        // A skipped frame never consumes the resize budget. The retries stand
+        // for the pump until the surface can present again.
+        if self.skipped_frames.waiting() {
+            return self.skipped_frames.take_due(now) || requested;
+        }
         match self.toasts.retry_at {
             Some(at) if at <= now => {
                 self.toasts.retry_at = None;
@@ -9119,6 +9148,7 @@ impl WgpuApp {
         let now = std::time::Instant::now();
         let (hover_changed, hover_deadline) = self.update_hover_cards(now);
         let mut due = hover_changed || std::mem::take(&mut self.redraw_requested);
+        due |= !self.surface_occluded && self.skipped_frames.take_due(now);
         // An expired retry is consumed here, as in the winit tick, so a frame
         // that keeps skipping re-arms it with a fresh delay instead of
         // finding the same overdue deadline every turn.
@@ -9129,11 +9159,11 @@ impl WgpuApp {
         let mut deadline = hover_deadline
             .into_iter()
             .chain(self.toasts.deadline())
-            .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
                 self.spinners
                     .deadline()
-                    .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
+                    .filter(|_| !self.surface_occluded && self.retry_deadline().is_none()),
             )
             .min();
         // The caret blinks only while a text field is focused, and the tree
@@ -9191,11 +9221,14 @@ impl WgpuApp {
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         let now = std::time::Instant::now();
         let spinner_changed = !self.surface_occluded
-            && self.toasts.retry_at.is_none()
+            && self.retry_deadline().is_none()
             && self.spinners.tick(&mut self.scene, now);
+        if spinner_changed {
+            self.skipped_frames.changed();
+        }
         if self.take_scheduled_redraw(now)
             || spinner_changed
-            || self.focus_ring_fade_in_progress()
+            || (self.focus_ring_fade_in_progress() && !self.skipped_frames.waiting())
             || blink_restarted_from_clipboard
         {
             self.redraw_window();
@@ -9217,11 +9250,11 @@ impl WgpuApp {
         let next_deadline = hover_card_deadline
             .into_iter()
             .chain(self.toasts.deadline())
-            .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .chain(self.retry_deadline().filter(|_| !self.surface_occluded))
             .chain(
                 self.spinners
                     .deadline()
-                    .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
+                    .filter(|_| !self.surface_occluded && self.retry_deadline().is_none()),
             )
             .min();
         if !focused {
