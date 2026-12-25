@@ -8,7 +8,7 @@ use std::panic::Location;
 use mikui_runtime::reconcile::NodeKey;
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
-use super::{lowering_depth, outside_its_run, within, Cx, PlaceId};
+use super::{drop_frames, lowering_depth, outside_its_run, within, Cx, PlaceId};
 use crate::components::TableRow;
 use crate::state::engine::access;
 
@@ -64,11 +64,12 @@ impl Cx {
                 continue;
             };
             if let Some(run) = engine.run.borrow_mut().as_mut() {
-                run.frames.truncate(at + 1);
+                run.drop_above(at);
                 if let Some(frame) = run.frames.pop() {
                     run.suspended.insert(view, (id, frame));
                 }
             }
+            drop_frames(&engine);
             built.place(cx, key);
             rows.push(built);
         }
@@ -106,6 +107,7 @@ impl Cx {
                 if let Some(run) = engine.run.borrow_mut().as_mut() {
                     run.leave(at, node);
                 }
+                drop_frames(&engine);
             }
             None => {
                 if let Some(section) = section {

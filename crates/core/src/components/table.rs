@@ -120,7 +120,10 @@ impl Table {
     /// Two records of one call with the same key discard the run. A row that
     /// panics is left out and ends alone. Rows of a table that is not put on
     /// screen end with the run, and a table that moves under another parent
-    /// gets new rows.
+    /// gets new rows. Tables beside each other are matched by their order: when
+    /// one goes, the next takes its place on screen, with new rows, but the text
+    /// typed into a row with the same key stays there. Put each table in a
+    /// [`Cx::component`] to keep them apart.
     ///
     /// # Panics
     ///

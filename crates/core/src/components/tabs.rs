@@ -129,6 +129,8 @@ impl Tabs {
     ///
     /// When a view runs again, the chosen tab is found by the key of its
     /// content, or by its label.
+    /// What is inside a panel, such as typed text, moves with its tab only when
+    /// the content has a key, from [`Cx::component`](crate::application::Cx::component).
     pub fn default_selected(mut self, index: usize) -> Self {
         self.selected = index;
         self

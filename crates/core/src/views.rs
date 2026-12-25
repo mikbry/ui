@@ -170,6 +170,8 @@ pub(crate) struct Run {
     reports: Vec<ViewError>,
     /// Refused futures, dropped once the run is over.
     refused: Vec<Pin<Box<dyn Future<Output = ()>>>>,
+    /// Frames that count for nothing, until [`drop_frames`] drops them.
+    dropped: Vec<Frame>,
 }
 
 impl Run {
@@ -263,8 +265,8 @@ impl Run {
     /// The frame at `at` panicked, when `done` frames were finished. It and
     /// what is inside it end, and nothing else does.
     fn panicked(&mut self, at: usize, done: usize, message: String) {
-        self.frames.truncate(at + 1);
-        self.done.truncate(done);
+        self.drop_above(at);
+        self.dropped.extend(self.done.drain(done..));
         let Some(frame) = self.frames.pop() else {
             return;
         };
@@ -278,11 +280,18 @@ impl Run {
         if let Some(top) = self.frames.last_mut() {
             top.next.places.retain(|_, &mut other| other != frame.view);
         }
+        self.dropped.push(frame);
+    }
+
+    /// Leave no frame above the one at `at`.
+    fn drop_above(&mut self, at: usize) {
+        let above = (at + 1).min(self.frames.len());
+        self.dropped.extend(self.frames.drain(above..));
     }
 
     /// Finish the frames from `at` on; only the last one is returned.
     fn finish(&mut self, at: usize) -> Option<Frame> {
-        self.frames.truncate(at + 1);
+        self.drop_above(at);
         let frame = self.frames.pop()?;
         let declared = |data: &ViewData| data.states.len();
         if frame
@@ -341,6 +350,16 @@ fn leaves_children_since(depth: usize) -> bool {
     LOWERING.with(|types| types.borrow().iter().skip(depth).all(|t| safe.contains(t)))
 }
 
+/// Drop the frames that count for nothing. What they hold is the
+/// application's, so no borrow is held; the run goes on meanwhile, so that a
+/// destructor can no more close an owner than the view can.
+fn drop_frames(engine: &Inner) {
+    let mut run = engine.run.borrow_mut();
+    let frames = run.as_mut().map(|run| std::mem::take(&mut run.dropped));
+    drop(run);
+    frames.into_iter().flatten().for_each(discard);
+}
+
 /// Run application code for the top frame. A panic ends that frame and gives
 /// nothing; otherwise this also gives where the frame is, to leave it.
 fn within<R>(engine: &Inner, code: impl FnOnce() -> R) -> Option<(usize, R)> {
@@ -355,6 +374,7 @@ fn within<R>(engine: &Inner, code: impl FnOnce() -> R) -> Option<(usize, R)> {
             if let Some(run) = engine.run.borrow_mut().as_mut() {
                 run.panicked(at, done, message);
             }
+            drop_frames(engine);
             None
         }
     }
@@ -658,6 +678,7 @@ impl LowerToTree for Placed {
                     }
                     run.leave(at, root);
                 }
+                drop_frames(&engine);
                 tree.set_key(root, self.key.clone());
                 Ok(root)
             }

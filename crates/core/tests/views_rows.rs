@@ -680,6 +680,81 @@ fn a_panic_in_a_row_ends_that_row_alone() {
     );
 }
 
+/// Reads a state when it is dropped.
+struct ReadsLate(State<u32>);
+
+impl Drop for ReadsLate {
+    fn drop(&mut self) {
+        let _ = self.0.try_get();
+    }
+}
+
+/// A part whose own part is done when it panics.
+fn half_done(cx: Cx, state: State<u32>, boom: bool) -> View {
+    let late = ReadsLate(state);
+    View::new()
+        .child(cx.component("inner", move |_| {
+            let _ = &late;
+            Text::new("inner")
+        }))
+        .child(Fragile(boom))
+}
+
+#[test]
+#[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
+fn a_panic_ends_its_part_alone_when_what_it_drops_reads_a_state() {
+    // In the main view, in another component, and in a row.
+    for place in 0..3 {
+        let app = Application::new();
+        let boom = app.state(false);
+        let state = app.state(0);
+        let app = app
+            .window(Window::new().view(move |cx| {
+                let boom = boom.get();
+                let part = move |cx: Cx| half_done(cx, state, boom);
+                let view = View::new().child(Text::new("beside"));
+                match place {
+                    0 => view.child(cx.component("part", part)),
+                    1 => view.child(cx.component("outer", move |cx| {
+                        View::new()
+                            .child(Text::new("outer"))
+                            .child(cx.component("part", part))
+                    })),
+                    _ => view.child(Table::new().rows(
+                        cx,
+                        [1],
+                        |&id| id,
+                        |row, _| {
+                            TableRow::new()
+                                .cell(TableCell::text("outer"))
+                                .cell(TableCell::new().child(row.component("part", part)))
+                        },
+                    )),
+                }
+            }))
+            .register::<Fragile>();
+        let steps = vec![
+            step(move |_| boom.set(true)),
+            step(move |cx| {
+                let window = window(cx);
+                let errors = window.take_errors();
+                assert!(
+                    matches!(&errors[..], [ViewError::Panicked { component, message }]
+                        if component.starts_with("component \"part\"") && message.contains("boom")),
+                    "{errors:?}"
+                );
+                let shown: &[_] = if place == 0 {
+                    &["beside"]
+                } else {
+                    &["beside", "outer"]
+                };
+                assert_eq!(texts(window), shown);
+            }),
+        ];
+        drive(app, steps);
+    }
+}
+
 #[test]
 #[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
 fn a_panic_in_the_key_function_is_the_views() {
