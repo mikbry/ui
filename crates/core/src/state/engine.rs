@@ -251,7 +251,7 @@ fn check_current(application: u64) -> Result<(), StateError> {
 }
 
 /// The engine of the application whose code is running.
-pub(super) fn current() -> Option<Rc<Inner>> {
+pub(crate) fn current() -> Option<Rc<Inner>> {
     find(CURRENT.try_with(Cell::get).ok().flatten()?)
 }
 

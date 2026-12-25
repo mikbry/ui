@@ -1,6 +1,10 @@
 //! The README's `rust` blocks are the examples of this crate, compared as whole
 //! files (#1239). The examples themselves are compiled by `cargo test`.
 
+mod markdown;
+
+use markdown::{lf, rust_blocks};
+
 const README: &str = include_str!("../../../README.md");
 const HELLO_ROOT: &str = include_str!("../examples/hello_root.rs");
 
@@ -12,37 +16,6 @@ const SHOWN: [(&str, &str); 2] = [
     ),
     ("examples/hello.rs", include_str!("../examples/hello.rs")),
 ];
-
-fn lf(text: &str) -> String {
-    text.replace("\r\n", "\n")
-}
-
-/// The contents of the `rust` code blocks of `markdown`, with LF line ends.
-fn rust_blocks(markdown: &str) -> Vec<String> {
-    let mut blocks = Vec::new();
-    // The open fence: its contents so far, and whether it is Rust.
-    let mut open: Option<(String, bool)> = None;
-    for line in lf(markdown).lines() {
-        match (&mut open, line.strip_prefix("```")) {
-            (None, Some(info)) => {
-                let language = info.split([',', ' ']).next();
-                open = Some((String::new(), language == Some("rust")));
-            }
-            (Some(_), Some("")) => {
-                if let Some((body, true)) = open.take() {
-                    blocks.push(body);
-                }
-            }
-            (Some((body, _)), _) => {
-                body.push_str(line);
-                body.push('\n');
-            }
-            (None, None) => {}
-        }
-    }
-    assert!(open.is_none(), "unclosed code block");
-    blocks
-}
 
 /// What differs between the `rust` blocks of `markdown` and `examples`.
 fn compare(markdown: &str, examples: &[(&str, &str)]) -> Result<(), String> {

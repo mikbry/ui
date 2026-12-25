@@ -6,6 +6,7 @@ pub use mikui_runtime::TextFieldKind;
 use mikui_runtime::{ActionValue, AppTree, ClassParseError, NodeId, RuntimeCtx, StyleClass};
 
 use super::{Component, LowerToTree, LoweringRegistry, Mikui};
+use crate::views;
 
 /// Cross-platform `TextField` component — a single-line editable text
 /// input, promoted from `mikui-graphics`'s wgpu-local `text_field`/
@@ -17,10 +18,15 @@ use super::{Component, LowerToTree, LoweringRegistry, Mikui};
 /// neither does a write by the program. An input method composition reports
 /// once, when it ends, if it changed the text.
 ///
+/// [`new`](Self::new) gives the start value. With [`value`](Self::value) the
+/// application decides the text instead.
+///
 /// The current value also lives in the tree (`NodeKind::TextField`), so code
 /// holding a `NodeId` and the tree can read it back.
 pub struct TextField {
     value: String,
+    /// The text is the application's.
+    decided: bool,
     placeholder: String,
     class: String,
     disabled: bool,
@@ -40,12 +46,17 @@ const FACTS: Facts = Facts {
     ..Facts::NONE
 };
 
+/// The view gives the text.
+const DECIDED_FACTS: Facts = Facts::NONE;
+
 impl TextField {
+    /// A field that starts with `value` and owns its text afterwards.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: impl Into<String>) -> Self {
         Self {
             origin: crate::origin::Origin::caller(),
             value: value.into(),
+            decided: false,
             placeholder: String::new(),
             class: String::new(),
             disabled: false,
@@ -126,7 +137,27 @@ impl TextField {
         self
     }
 
-    pub fn value(&self) -> &str {
+    /// The text, decided by the application. It takes the place of the start
+    /// value of [`new`](Self::new).
+    ///
+    /// In a view, what the user types stays until the view has run again. The
+    /// run shows what it gives: the typed text when
+    /// [`on_change`](Self::on_change) took it over, and otherwise the text
+    /// from before. The caret and the selection stay where the new text allows
+    /// it. A text that arrives during an input method composition shows when
+    /// the composition ends.
+    ///
+    /// Outside a view there is no run that could put a text back, so what the
+    /// user types stays.
+    pub fn value(mut self, text: impl Into<String>) -> Self {
+        self.value = text.into();
+        self.decided = true;
+        self
+    }
+
+    /// The start value of [`new`](Self::new), or the decided
+    /// [`value`](Self::value).
+    pub fn value_text(&self) -> &str {
         &self.value
     }
 
@@ -184,7 +215,8 @@ impl LowerToTree for TextField {
             invalid,
             id,
         );
-        tree.set_facts(node, &FACTS);
+        let facts = if self.decided { &DECIDED_FACTS } else { &FACTS };
+        tree.set_facts(node, facts);
         if let Some(mikui_runtime::NodeKind::TextField(props)) =
             tree.get_mut(node).map(|node| &mut node.kind)
         {
@@ -201,11 +233,20 @@ impl LowerToTree for TextField {
                 mikui_runtime::view_geometry::ElementAttributes(vec![("aria-label", name)]),
             );
         }
-        if let Some(handler) = self.on_change.take() {
+        let handler = self.on_change.take();
+        // A decided field has an action also without a handler: the view has
+        // to run again to put its text back.
+        if handler.is_some() || self.decided {
+            let view = self.decided.then(views::running_view).flatten();
             let action = tree.actions_mut().register_local(move |ctx| {
                 if let Some(ActionValue::Text(text)) = ctx.take_value() {
-                    handler(text);
-                    ctx.mark_dirty();
+                    if let Some(handler) = &handler {
+                        handler(text);
+                        ctx.mark_dirty();
+                    }
+                    if let Some(view) = view {
+                        views::request_run(view);
+                    }
                 }
             });
             tree.set_text_change_action(node, action);

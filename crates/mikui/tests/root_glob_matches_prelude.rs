@@ -47,3 +47,20 @@ fn graphics_module_exposes_the_slug_font_types() {
     assert_send_or_anything::<mikui::graphics::CompositeTextSystem>();
     assert_send_or_anything::<mikui::graphics::FontId>();
 }
+
+#[test]
+fn root_glob_exposes_state_and_async_names() {
+    fn named<T>() {}
+    named::<(
+        State<u8>,
+        Resource<u8, u8>,
+        ResourceError<u8>,
+        Task,
+        Remote<u8>,
+    )>();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        named::<Stop>();
+        let _not_run = || spawn_blocking(|_| 0u8);
+    }
+}

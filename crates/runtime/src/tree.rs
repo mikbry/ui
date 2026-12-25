@@ -704,9 +704,17 @@ pub struct AppTree {
     building: bool,
     /// Values waiting for a host to fire their handlers, oldest first.
     reports: std::collections::VecDeque<(ActionId, ActionValue)>,
-    /// The value each composing `TextField` had before its composition. Kept
-    /// off the node, so its revision does not move. Never printed.
-    compositions: std::collections::HashMap<NodeId, String>,
+    /// What each composing `TextField` had before its composition, and what
+    /// waits for its end. Kept off the node, so its revision does not move.
+    /// Never printed.
+    compositions: std::collections::HashMap<NodeId, Composition>,
+}
+
+#[derive(Clone)]
+struct Composition {
+    before: String,
+    /// The text of the latest run, where the view decides it.
+    decided: Option<String>,
 }
 
 /// The binding that names a `TextField`'s change handler.
@@ -2339,7 +2347,9 @@ impl AppTree {
         }
         if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
             let value = field.value.clone();
-            self.compositions.insert(id, value);
+            if let Some(composition) = self.compositions.get_mut(&id) {
+                composition.before = value;
+            }
         }
     }
 
@@ -2349,23 +2359,39 @@ impl AppTree {
     pub fn begin_text_composition(&mut self, id: NodeId) {
         if let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) {
             let value = field.value.clone();
-            self.compositions.entry(id).or_insert(value);
+            self.compositions.entry(id).or_insert(Composition {
+                before: value,
+                decided: None,
+            });
         }
     }
 
-    /// Queue one report if the composition changed the value. Does nothing
-    /// when none is open.
+    /// Keep the text that a view gives a composing field until the composition
+    /// ends; `None` when the view does not decide it.
+    pub(crate) fn hold_text(&mut self, id: NodeId, decided: Option<String>) {
+        if let Some(composition) = self.compositions.get_mut(&id) {
+            composition.decided = decided;
+        }
+    }
+
+    /// Queue one report if the composition changed the value. Without a
+    /// change, show the text that a view gave meanwhile. Does nothing when no
+    /// composition is open.
     pub fn end_text_composition(&mut self, id: NodeId) {
-        let Some(before) = self.compositions.remove(&id) else {
+        let Some(Composition { before, decided }) = self.compositions.remove(&id) else {
             return;
         };
-        let (Some(action), Some(NodeKind::TextField(field))) = (
-            self.text_change_action(id),
-            self.get(id).map(|node| &node.kind),
-        ) else {
+        let Some(NodeKind::TextField(field)) = self.get(id).map(|node| &node.kind) else {
             return;
         };
-        if field.value != before {
+        if field.value == before {
+            // With a change, the run after the report decides instead.
+            if let Some(decided) = decided {
+                let (caret, anchor) = (field.caret, field.anchor);
+                // Not `set_text_field_value`, which leaves a read-only field.
+                self.update_text_field(id, &decided, caret, anchor, None);
+            }
+        } else if let Some(action) = self.text_change_action(id) {
             // Not `queue_text_report`: a field disabled meanwhile still
             // reports what was typed.
             let value = ActionValue::Text(field.value.clone());
@@ -2899,7 +2925,7 @@ fn strip_line_breaks(s: &str) -> std::borrow::Cow<'_, str> {
 /// boundary at or before it (#312). Used to sanitize a caret/anchor byte
 /// offset a backend computed against text that may since have changed
 /// shape underneath it.
-fn clamp_to_char_boundary(s: &str, pos: usize) -> usize {
+pub(crate) fn clamp_to_char_boundary(s: &str, pos: usize) -> usize {
     let mut pos = pos.min(s.len());
     while pos > 0 && !s.is_char_boundary(pos) {
         pos -= 1;

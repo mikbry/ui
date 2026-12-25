@@ -1,10 +1,13 @@
 //! [`Application`], [`Window`] and [`run`] on today's renderers, each behind
 //! its existing entry point (ADR 0022).
 
+use std::future::Future;
+
 use mikui_core::application::Application as CoreApplication;
 pub use mikui_core::application::{Cx, Window};
 use mikui_core::components::Component;
 use mikui_core::error::MikuiError;
+use mikui_core::state::{Resource, State, Task};
 
 /// An application and its windows.
 ///
@@ -47,6 +50,52 @@ impl Application {
         }
     }
 
+    /// A state of the application, freed when it ends.
+    ///
+    /// No renderer serves states yet: [`run`](Application::run) returns an
+    /// error for an application that has one.
+    #[track_caller]
+    pub fn state<T: 'static>(&self, value: T) -> State<T> {
+        self.inner.state(value)
+    }
+
+    /// Data that the application loads by itself; see
+    /// [`mikui_core::application::Application::resource`].
+    ///
+    /// [`run`](Application::run) refuses it, as it does a
+    /// [`state`](Application::state).
+    #[track_caller]
+    pub fn resource<T, E, F>(&self, load: impl Fn() -> F + 'static) -> Resource<T, E>
+    where
+        T: 'static,
+        E: 'static,
+        F: Future<Output = Result<T, E>> + 'static,
+    {
+        self.inner.resource(load)
+    }
+
+    /// Run `future` while the application runs; see
+    /// [`mikui_core::state::Scope::spawn`].
+    ///
+    /// [`run`](Application::run) refuses an application with a task, as it
+    /// does a [`state`](Application::state).
+    pub fn spawn(&self, future: impl Future<Output = ()> + 'static) -> Task {
+        self.inner.spawn(future)
+    }
+
+    /// Run `future` under a name; see
+    /// [`mikui_core::state::Scope::spawn_named`].
+    ///
+    /// [`run`](Application::run) refuses it, as it does a
+    /// [`spawn`](Application::spawn).
+    pub fn spawn_named(
+        &self,
+        name: impl Into<String>,
+        future: impl Future<Output = ()> + 'static,
+    ) -> Task {
+        self.inner.spawn_named(name, future)
+    }
+
     /// Declare a window.
     ///
     /// Its title and size are honoured by the Graphics renderer. The Web
@@ -65,7 +114,9 @@ impl Application {
     /// # Errors
     ///
     /// The application has no window or more than one, a component type is not
-    /// registered, or the renderer fails.
+    /// registered, or the renderer fails. No renderer runs views or serves
+    /// states, resources and tasks yet, so an application that has one of them
+    /// is refused.
     pub fn run(self) -> Result<(), MikuiError> {
         #[cfg(feature = "console")]
         {
@@ -122,13 +173,59 @@ impl Application {
     }
 }
 
+/// What [`run`] takes: a component, or a view function. `Marker` only keeps
+/// the two implementations apart.
+#[diagnostic::on_unimplemented(
+    message = "`mikui::run` takes a component or a view function, not `{Self}`",
+    label = "neither a component nor a `fn(Cx) -> impl Component`",
+    note = "a view function takes a `Cx` and returns a component; write the type of a closure's \
+            argument, as in `|cx: Cx|`"
+)]
+pub trait IntoWindow<Marker> {
+    fn into_window(self) -> Window;
+}
+
+/// Marks the [`IntoWindow`] of a component.
+pub struct OfComponent;
+
+/// Marks the [`IntoWindow`] of a view function that returns a `C`.
+pub struct OfView<C>(std::marker::PhantomData<C>);
+
+impl<C: Component + 'static> IntoWindow<OfComponent> for C {
+    fn into_window(self) -> Window {
+        Window::new().child(self)
+    }
+}
+
+impl<C: Component, F: Fn(Cx) -> C + 'static> IntoWindow<OfView<C>> for F {
+    fn into_window(self) -> Window {
+        Window::new().view(self)
+    }
+}
+
 /// Run `view` in one window: the short form of [`Application`].
+///
+/// `view` is a component, or a view function as [`Window::view`] takes it.
+/// Write the type of the argument of a closure: `|cx: Cx|`.
+///
+/// ```no_run
+/// use mikui::prelude::*;
+///
+/// # fn main() -> Result<(), MikuiError> {
+/// mikui::run(Text::new("Hello"))
+/// # }
+/// ```
 ///
 /// # Errors
 ///
-/// As [`Application::new`] and [`Application::run`].
-pub fn run(view: impl Component + 'static) -> Result<(), MikuiError> {
-    Application::new()?.window(Window::new().child(view)).run()
+/// As [`Application::new`] and [`Application::run`]. No renderer runs views
+/// yet, so a view function gives an error.
+///
+/// ```compile_fail,E0277
+/// mikui::run(5);
+/// ```
+pub fn run<Marker>(view: impl IntoWindow<Marker>) -> Result<(), MikuiError> {
+    Application::new()?.window(view.into_window()).run()
 }
 
 #[cfg(all(test, any(feature = "web", feature = "console", feature = "wgpu")))]

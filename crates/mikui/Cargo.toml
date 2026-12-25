@@ -30,6 +30,10 @@ mikui-graphics = { path = "../graphics", optional = true, default-features = fal
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-graphics = { path = "../graphics", optional = true, default-features = false, features = ["appkit-host"] }
 
+[dev-dependencies]
+# The tests of the programs read the retained tree.
+mikui-runtime = { path = "../runtime" }
+
 [features]
 # `slug` default-on (#311), mirroring `mikui-graphics`'s own default (#285) one
 # layer up: "every consumer that doesn't explicitly opt out inherits Slug

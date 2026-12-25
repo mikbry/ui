@@ -89,6 +89,26 @@ import { questionnaireExamples } from "./questionnaire-examples"
 import questionnaireRows from "../viewer-questionnaire-rows.json"
 import { radioGroupExamples } from "./radio-group-examples"
 import radioGroupRows from "../viewer-radio-group-rows.json"
+import { spinnerExamples } from "./spinner-examples"
+import spinnerRows from "../viewer-spinner-rows.json"
+import { switchExamples } from "./switch-examples"
+import switchRows from "../viewer-switch-rows.json"
+import { sliderExamples } from "./slider-examples"
+import sliderRows from "../viewer-slider-rows.json"
+import { skeletonExamples } from "./skeleton-examples"
+import skeletonRows from "../viewer-skeleton-rows.json"
+import { sidebarExamples } from "./sidebar-examples"
+import sidebarRows from "../viewer-sidebar-rows.json"
+import { sheetExamples } from "./sheet-examples"
+import sheetRows from "../viewer-sheet-rows.json"
+import { separatorExamples } from "./separator-examples"
+import separatorRows from "../viewer-separator-rows.json"
+import { selectExamples } from "./select-examples"
+import selectRows from "../viewer-select-rows.json"
+import { scrollAreaExamples } from "./scroll-area-examples"
+import scrollAreaRows from "../viewer-scroll-area-rows.json"
+import { resizableExamples } from "./resizable-examples"
+import resizableRows from "../viewer-resizable-rows.json"
 import { dialogExamples } from "./dialog-examples"
 import dialogRows from "../viewer-dialog-rows.json"
 import { datePickerExamples } from "./date-picker-examples"
@@ -146,7 +166,6 @@ import ButtonSecondary from "./examples/button-secondary"
 import ButtonSize from "./examples/button-size"
 import ButtonLoading from "./examples/button-spinner"
 import ButtonWithIcon from "./examples/button-with-icon"
-import { SelectPreview } from "./examples/select-preview"
 import { TablePreview } from "./examples/table-preview"
 import {
   LanguageProvider,
@@ -292,6 +311,16 @@ const documented = new Map<string, ExampleRowsProps>([
   ["progress", { rows: progressRows, examples: progressExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["questionnaire", { rows: questionnaireRows, examples: questionnaireExamples }],
   ["radio-group", { rows: radioGroupRows, examples: radioGroupExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["resizable", { rows: resizableRows, examples: resizableExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["scroll-area", { rows: scrollAreaRows, examples: scrollAreaExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["select", { rows: selectRows, examples: selectExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["separator", { rows: separatorRows, examples: separatorExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["sheet", { rows: sheetRows, examples: sheetExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["sidebar", { rows: sidebarRows, examples: sidebarExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["skeleton", { rows: skeletonRows, examples: skeletonExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["slider", { rows: sliderRows, examples: sliderExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["switch", { rows: switchRows, examples: switchExamples(child => <RtlExample>{child}</RtlExample>) }],
+  ["spinner", { rows: spinnerRows, examples: spinnerExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["dialog", { rows: dialogRows, examples: dialogExamples(child => <RtlExample>{child}</RtlExample>) }],
   ["date-picker", { rows: datePickerRows, examples: { ...datePickerExamples, rtl: <RtlExample>{datePickerExamples.rtl}</RtlExample> } }],
   ["calendar", { rows: calendarRows, examples: calendarExamples(child => <RtlExample>{child}</RtlExample>) }],
@@ -325,7 +354,6 @@ const documented = new Map<string, ExampleRowsProps>([
 ])
 
 const previews: ReadonlyMap<string, ReactNode> = new Map([
-  ["select", <SelectPreview />],
   ["table", <TablePreview />],
 ])
 
