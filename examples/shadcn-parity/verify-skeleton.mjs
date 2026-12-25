@@ -7,8 +7,10 @@ import {closeServer, evaluate, port, withPage} from './measure-input-text.mjs';
 
 const origin = 'http://127.0.0.1:' + port;
 const ids = ['demo', 'avatar', 'card', 'text', 'form', 'table', 'rtl'];
-// Pixels of the plain fill WebGPU paints per row, without the antialiased corners.
-const fills = [9360, 5456, 4656, 4656, 12048, 21360, 9360];
+// Least pixels of the plain fill per row on WebGPU, without the antialiased corners.
+// Avatars count as circles: they are painted square today (a known gap), and a
+// round one must pass too.
+const fills = [8866, 5113, 4656, 4656, 12048, 21360, 8866];
 
 async function measure(path, width, theme, language) {
   let result;
@@ -65,8 +67,8 @@ try {
     await withPage(`${origin}/webgpu.html?component=skeleton&theme=${theme}`, async cdp => {
       assert.equal(await evaluate(cdp, 'document.documentElement.dataset.smoke'), 'pass', theme);
       // A started page proves no paint. Count the pixels of the muted fill in
-      // each row. The smallest placeholder is more than 3% of any row's fill,
-      // so a single missing one fails.
+      // each row. The smallest placeholder is worth more than what a square
+      // avatar adds plus the 3% of tolerance, so a single missing one fails.
       await evaluate(cdp, CANVAS_BACKDROP);
       await evaluate(cdp, `(${trackMessagePaint})()`);
       // The attachment is tracked from the next resize on.
