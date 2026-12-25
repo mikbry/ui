@@ -1,11 +1,11 @@
 // Manual refresh. Read published example embeds, not snippets in installation
 // instructions or the component definitions in <ComponentSource>. The same
-// pages give the viewer its texts: what each component is for and what each
-// example shows. `--check` compares all three files with the pin and writes
-// nothing. Tests import the extraction without fetching anything.
+// pinned index and pages give the viewer its sidebar and texts: what each component is for and what each
+// example shows. check-reference.mjs compares the files this writes, offline or
+// with the pin. Tests import the extraction without fetching anything.
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { linkUrl, parseText } from './viewer-texts.mjs';
@@ -179,64 +179,74 @@ ${without.map(([id, list]) => `- ${id} (${list.length}): ${list.map(example => '
 `;
 }
 
-// Bounded retries for a slow or busy host; anything else is final.
-async function fetchPage(id, attempts = 4) {
+// One file of the pinned docs directory. A slow or busy host is tried again a
+// few times, until the deadline. The error says whether the host was `unreachable`: a page that it
+// answers is missing is not.
+export async function fetchPinned(name, { fetch = globalThis.fetch, wait = delay, attempts = 4, deadline = Infinity } = {}) {
   for (let attempt = 1; ; attempt++) {
     let failure;
     try {
-      const response = await fetch(`${docs}/${id}.mdx`, { signal: AbortSignal.timeout(30000) });
+      const response = await fetch(`${docs}/${name}`, { signal: AbortSignal.timeout(30000) });
       if (response.ok) return await response.text();
-      failure = Error(`${id} returned ${response.status}`);
-      failure.final = response.status !== 429 && response.status < 500;
+      failure = Error(`${name} returned ${response.status}`);
+      failure.unreachable = response.status !== 404 && response.status !== 410;
     } catch (error) {
-      failure = Error(`${id}: ${error.message}`, { cause: error });
+      failure = Error(`${name}: ${error.cause?.code ?? error.message}`, { cause: error });
+      failure.unreachable = true;
     }
-    if (failure.final || attempt === attempts) throw failure;
-    await delay(1000 * 2 ** (attempt - 1));
+    if (!failure.unreachable || attempt >= attempts || Date.now() >= deadline) throw failure;
+    await wait(1000 * 2 ** (attempt - 1));
   }
 }
 
-// The first page whose stored entry differs, for the message of `--check`.
-function differingPage(stored, generated) {
-  try {
-    const before = JSON.parse(stored), after = JSON.parse(generated);
-    const key = before.components ? 'components' : 'pages';
-    return Object.keys({ ...before[key], ...after[key] }).find(id => JSON.stringify(before[key]?.[id]) !== JSON.stringify(after[key]?.[id]));
-  } catch { /* Not JSON: name the file only. */ }
+// Pages of the pinned index that the viewer leaves out.
+const leftOut = {
+  'button-group': 'shown inside Button',
+  form: 'in the index, but without a page',
+};
+
+// The sidebar file for the pinned index, in alphabetical order.
+export function catalogueFile(index) {
+  const label = id => id.split('-').map(word =>
+    word === 'otp' ? 'OTP' : word[0].toUpperCase() + word.slice(1)).join(' ');
+  const entries = JSON.parse(index).pages.filter(id => !Object.hasOwn(leftOut, id)).map(id => ({ id, label: label(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'en'));
+  return JSON.stringify(entries, null, 2) + '\n';
 }
 
-async function main(check) {
-  const file = name => new URL(name, import.meta.url);
-  const catalogue = JSON.parse(await readFile(file('viewer-catalogue.json')));
-  const pages = {};
-  const components = {};
-  for (let index = 0; index < catalogue.length; index += 5) {
-    const batch = await Promise.all(catalogue.slice(index, index + 5).map(async ({ id }) => [id, extractPage(id, await fetchPage(id))]));
-    for (const [id, { description, examples, dropped }] of batch) {
-      pages[id] = examples.map(example => example.name);
-      components[id] = { description, examples };
-      for (const paragraph of dropped) console.log(`${id}: left out, it only introduces code: ${paragraph}`);
-    }
-  }
+// Calls `read` for each id, five at a time.
+export async function inBatches(ids, read) {
+  const results = [];
+  for (let index = 0; index < ids.length; index += 5) results.push(...await Promise.all(ids.slice(index, index + 5).map(read)));
+  return results;
+}
+
+// The files that hold what the pages say.
+export function textFiles(components) {
   const texts = textsFile(components);
-  const outputs = {
+  const pages = Object.fromEntries(Object.entries(components).map(([id, page]) => [id, page.examples.map(example => example.name)]));
+  return {
     'viewer-examples.json': JSON.stringify({ revision, pages }, null, 2) + '\n',
     'viewer-texts.json': JSON.stringify(texts, null, 2) + '\n',
     'VIEWER-TEXTS.md': textsReport(texts),
+    'viewer-catalogue.json': catalogueFile(JSON.stringify({ pages: Object.keys(components) })),
   };
-  for (const [name, generated] of Object.entries(outputs)) {
-    if (!check) {
-      await writeFile(file(name), generated);
-      continue;
-    }
-    const stored = await readFile(file(name), 'utf8').catch(() => '');
-    if (stored === generated) continue;
-    const page = differingPage(stored, generated);
-    throw Error(`${name} does not match the pin${page ? `, first at ${page}` : ''}. Run generate-viewer-examples.mjs`);
-  }
 }
 
-// Real paths: through a linked directory, `--check` must not pass without running.
+async function main() {
+  const file = name => new URL(name, import.meta.url);
+  const catalogue = JSON.parse(catalogueFile(await fetchPinned('meta.json')));
+  const components = {};
+  const pages = await inBatches(catalogue.map(({ id }) => id), async id => [id, extractPage(id, await fetchPinned(`${id}.mdx`))]);
+  for (const [id, { description, examples, dropped }] of pages) {
+    components[id] = { description, examples };
+    for (const paragraph of dropped) console.log(`${id}: left out, it only introduces code: ${paragraph}`);
+  }
+  for (const [name, content] of Object.entries(textFiles(components))) await writeFile(file(name), content);
+}
+
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  await main(process.argv.includes('--check'));
+  // This command writes, so an argument it does not know must not start it.
+  if (process.argv.length > 2) throw Error('This command only refreshes the files. To compare them, run check-reference.mjs');
+  await main();
 }
