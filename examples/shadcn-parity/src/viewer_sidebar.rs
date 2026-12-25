@@ -103,7 +103,7 @@ fn section(title: &str, icon: &str, links: &[&str], open: bool) -> Collapsible {
             )
             .child(content),
     )
-    .open(open)
+    .default_open(open)
 }
 
 fn platform() -> View {
