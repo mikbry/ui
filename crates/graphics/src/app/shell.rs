@@ -3,7 +3,7 @@
 //! them for one event at a time.
 
 use std::sync::Weak;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mikui_core::application::{Application, EventContext, RunningWindow};
 use mikui_core::error::MikuiError;
@@ -12,10 +12,14 @@ use mikui_core::platform::{
 };
 
 use super::*;
-use crate::winit_platform::{Native, Shared, WinitPlatform};
+use crate::winit_platform::{DebugInput, Native, Shared, WinitPlatform};
 
 /// Ends the sleep when the per-turn tick asks to run again.
 const TICK: TimerToken = TimerToken::new(0);
+/// Lets views go that waited for a redraw that did not come, as for a window
+/// that is minimised or hidden on some systems.
+const VIEWS: TimerToken = TimerToken::new(1);
+const VIEWS_PATIENCE: Duration = Duration::from_millis(250);
 
 /// The window host, built on an empty core.
 struct Shell {
@@ -25,6 +29,8 @@ struct Shell {
     /// A wake changed the tree and nothing was drawn since: what the host knows
     /// of its layout, the hit areas included, is of the tree before.
     outdated: bool,
+    /// A redraw was asked for a view and has not come.
+    asked: bool,
 }
 
 /// Swaps the tree and the state back when dropped, also by a panic.
@@ -57,6 +63,7 @@ impl Shell {
             app,
             lent: None,
             outdated: false,
+            asked: false,
         })
     }
 
@@ -105,9 +112,10 @@ impl Shell {
             }
         }
         let id = match *context.event {
-            PlatformEvent::Started | PlatformEvent::Wake | PlatformEvent::Waiting => {
-                context.shared.window_ids().first().copied()
-            }
+            PlatformEvent::Started
+            | PlatformEvent::Wake
+            | PlatformEvent::Waiting
+            | PlatformEvent::Timer(VIEWS) => context.shared.window_ids().first().copied(),
             PlatformEvent::Native(id)
             | PlatformEvent::Redraw(id)
             | PlatformEvent::Resized { window: id, .. }
@@ -131,6 +139,13 @@ impl Shell {
             | PlatformEvent::Redraw(_)
             | PlatformEvent::Resized { .. }
             | PlatformEvent::Input { .. } => {
+                if matches!(context.event, PlatformEvent::Redraw(_)) {
+                    self.asked = false;
+                    // They have run for this frame, so they wait for the next.
+                    if window.take_views_ran() {
+                        wait_for_redraw(window, context.platform);
+                    }
+                }
                 let native = shared.borrow_mut().native.take();
                 match native {
                     Some(Native::Window(native_id, event)) => {
@@ -162,6 +177,9 @@ impl Shell {
                             app.set_surface_suspended(true);
                         });
                     }
+                    Some(Native::Typed(text)) => {
+                        self.act(window, context.platform, |app| app.debug_type(&text));
+                    }
                     // Nothing native behind it: only hand over what is due.
                     None => self.act(window, context.platform, |_| {}),
                 }
@@ -179,10 +197,26 @@ impl Shell {
             PlatformEvent::Wake => {
                 // A clipboard call may be what woke the loop.
                 self.act(window, context.platform, |_| {});
-                // A view or a task changed the tree, and no input will.
-                if window.tree.is_dirty() {
-                    self.outdated = true;
+                // A view or a task changed the tree, and no input will. A run
+                // that changed nothing counts too, or the next wake runs the
+                // view again within the same frame.
+                let dirty = window.tree.is_dirty();
+                self.outdated |= dirty;
+                let ran = window.take_views_ran();
+                if ran || window.views_waiting() {
+                    if !std::mem::replace(&mut self.asked, true) {
+                        context.platform.request_redraw(id);
+                        wait_for_redraw(window, context.platform);
+                    }
+                } else if dirty {
                     context.platform.request_redraw(id);
+                }
+            }
+            PlatformEvent::Timer(VIEWS) => {
+                self.asked = false;
+                if window.release_views() {
+                    // Fails only once the loop is gone.
+                    let _ = context.platform.wake_handle().wake();
                 }
             }
             PlatformEvent::Waiting => {
@@ -204,6 +238,13 @@ impl Shell {
         if let Some(failure) = failure {
             shared.borrow_mut().failure = Some(failure);
         }
+    }
+}
+
+/// Have `window`'s views wait for its next redraw, but not for ever.
+fn wait_for_redraw(window: &mut RunningWindow, platform: &mut dyn Platform) {
+    if window.wait_for_redraw() {
+        platform.set_timer(VIEWS_PATIENCE, VIEWS);
     }
 }
 
@@ -254,7 +295,76 @@ fn run_on_winit(
     if let Some(host) = host {
         platform.set_platform_host(host);
     }
-    __debug_run_application(application, &mut platform, |_| {})
+    match OBSERVER.with(RefCell::take) {
+        Some(mut observe) => {
+            platform.__debug_hide_windows();
+            let shared = platform.shared();
+            run_shell(application, &mut platform, move |context, app| {
+                observe(
+                    context,
+                    &DebugWindow {
+                        app,
+                        shared: &shared,
+                    },
+                );
+            })
+        }
+        None => run_shell(application, &mut platform, |_, _| {}),
+    }
+}
+
+impl WgpuApp {
+    /// What the text of a key press does to the focused field.
+    fn debug_type(&mut self, text: &str) {
+        let key = winit::keyboard::PhysicalKey::Unidentified(
+            winit::keyboard::NativeKeyCode::Unidentified,
+        );
+        if self.apply_focused_text_field_logical_key(key, None, Some(text)) {
+            self.rebuild_scene_from_tree();
+            self.redraw_window();
+        }
+    }
+}
+
+/// The window of an observed run, for tests.
+#[doc(hidden)]
+pub struct DebugWindow<'a> {
+    app: &'a WgpuApp,
+    shared: &'a RefCell<Shared>,
+}
+
+impl DebugWindow<'_> {
+    /// Where `node` was last laid out: left, top, width and height.
+    pub fn rect(&self, node: NodeId) -> Option<[f32; 4]> {
+        let layout = self.app.layouts.iter().find(|layout| layout.node == node)?;
+        let rect = layout.rect;
+        Some([
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        ])
+    }
+
+    /// Deliver `input` once the loop has finished the event at hand.
+    pub fn send(&self, input: DebugInput) {
+        self.shared.borrow_mut().debug_input.push_back(input);
+    }
+}
+
+type Observer = Box<dyn FnMut(&mut EventContext<'_>, &DebugWindow<'_>)>;
+
+thread_local! {
+    static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
+}
+
+/// Hide the window of the next [`run_application`] on this thread, and let
+/// `observe` see each event after the host has handled it, for tests.
+#[doc(hidden)]
+pub fn __debug_observe_next_run(
+    observe: impl FnMut(&mut EventContext<'_>, &DebugWindow<'_>) + 'static,
+) {
+    OBSERVER.with(|next| *next.borrow_mut() = Some(Box::new(observe)));
 }
 
 /// [`run_application`] on a given platform. `observe` sees each event after
@@ -265,12 +375,20 @@ pub fn __debug_run_application(
     platform: &mut WinitPlatform,
     mut observe: impl FnMut(&mut EventContext<'_>) + 'static,
 ) -> Result<(), MikuiError> {
+    run_shell(application, platform, move |context, _| observe(context))
+}
+
+fn run_shell(
+    application: Application,
+    platform: &mut WinitPlatform,
+    mut observe: impl FnMut(&mut EventContext<'_>, &WgpuApp) + 'static,
+) -> Result<(), MikuiError> {
     let mut shell = Shell::new()?;
     let shared = platform.shared();
     let cell = Rc::clone(&shared);
     let result = application.run_on(platform, move |mut context| {
         shell.handle(&mut context, &cell);
-        observe(&mut context);
+        observe(&mut context, &shell.app);
     });
     let failure = shared.borrow_mut().failure.take();
     match failure {
@@ -325,6 +443,9 @@ fn lay_out_once(
 #[cfg(test)]
 #[path = "shell_platform_tests.rs"]
 mod platform_tests;
+#[cfg(test)]
+#[path = "shell_views_tests.rs"]
+mod views_tests;
 
 #[cfg(test)]
 mod tests {

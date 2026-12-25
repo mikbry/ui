@@ -4,7 +4,8 @@
 //! it. [`Application::run_on`] runs them on a [`Platform`]. It delivers the
 //! platform's events and does not interpret input. It also runs the
 //! application's tasks ([`crate::state`]) and, after each wake, the views whose
-//! states changed ([`Window::view`]).
+//! states changed ([`Window::view`]). A host may have a window's views wait for
+//! its next redraw ([`RunningWindow::wait_for_redraw`]).
 //!
 //! Not part of the prelude.
 
@@ -152,6 +153,17 @@ pub struct RunningWindow {
     scope: Scope,
     pub(crate) view: Option<Key>,
     pub(crate) errors: Vec<ViewError>,
+    pub(crate) wait: Wait,
+}
+
+/// Whether a window's views wait for its next redraw.
+#[derive(Default)]
+pub(crate) struct Wait {
+    pub(crate) on: bool,
+    /// A view is due and was kept.
+    pub(crate) held: bool,
+    /// A view has run since [`RunningWindow::take_views_ran`].
+    pub(crate) ran: bool,
 }
 
 impl RunningWindow {
@@ -167,6 +179,38 @@ impl RunningWindow {
     /// The window's own owner, closed when the window closes.
     pub fn scope(&self) -> Scope {
         self.scope
+    }
+
+    /// Make this window's views wait for its next [`PlatformEvent::Redraw`],
+    /// so that they run once for a frame however often the loop wakes. A view
+    /// that becomes due then stays due, without waking the loop again. At the
+    /// redraw it runs before the handler, and the window waits no more.
+    ///
+    /// States, tasks and resources go on as before, and so do other windows.
+    /// A redraw may never come, so a host that calls this also has to call
+    /// [`release_views`](Self::release_views) after a time of its own.
+    ///
+    /// Returns `false`, and does nothing, for a window without a view.
+    pub fn wait_for_redraw(&mut self) -> bool {
+        self.wait.on = self.view.is_some();
+        self.wait.on
+    }
+
+    /// Whether a view is due and waits for the redraw.
+    pub fn views_waiting(&self) -> bool {
+        self.wait.held
+    }
+
+    /// Stop waiting without a redraw. Returns `true` when a view was waiting:
+    /// wake the loop then, so that it runs.
+    pub fn release_views(&mut self) -> bool {
+        self.wait.on = false;
+        std::mem::take(&mut self.wait.held)
+    }
+
+    /// Whether a view of this window has run again since the last call.
+    pub fn take_views_ran(&mut self) -> bool {
+        std::mem::take(&mut self.wait.ran)
     }
 
     /// What went wrong in this window's views since the last call, oldest
@@ -507,6 +551,7 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
                         scope,
                         view,
                         errors,
+                        wait: Wait::default(),
                     });
                 }
                 Err(error) => {
@@ -535,6 +580,13 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
         if event == PlatformEvent::Wake {
             self.engine.turn();
             views::run_due(self.engine.inner(), &self.shared.registry, &mut self.open);
+        }
+        // What waited for this frame runs before the handler draws it.
+        if let PlatformEvent::Redraw(id) = event {
+            let waiting = self.open.iter_mut().find(|w| w.id == id && w.wait.on);
+            if waiting.is_some_and(RunningWindow::release_views) {
+                views::run_due(self.engine.inner(), &self.shared.registry, &mut self.open);
+            }
         }
 
         let named = match &event {
