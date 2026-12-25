@@ -25,7 +25,7 @@ unsafe fn send0<R>(receiver: Id, selector: &CStr) -> R {
     send(receiver, sel_registerName(selector.as_ptr()))
 }
 
-pub(super) fn discard_marked_text(window: &Window) {
+pub(crate) fn discard_marked_text(window: &Window) {
     let Ok(handle) = window.window_handle() else {
         return;
     };

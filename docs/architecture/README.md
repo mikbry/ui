@@ -156,6 +156,12 @@ and the records below.
   runtime is required. A trial decides how differences are found (proposed,
   awaiting the maintainer).
 
+## Related pages
+
+- [Settings of `Mikui` and their replacements](../application-settings.md)
+  — what `Application` and `Window` offer for each setting of the deprecated
+  `Mikui` types, and what they do not offer yet (ADR 0022).
+
 ## ADR format conventions
 
 Each ADR is one file, one decision, one page.
