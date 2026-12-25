@@ -2,7 +2,7 @@
 
 ## Scope and verification
 
-[PR #1280](https://github.com/mikbry/ui/pull/1280) covers 369 of 491 examples on 46 of 65 pages for [#1279](https://github.com/mikbry/ui/issues/1279). The scope ends at Radio Group. The remaining 19 pages start at Resizable.
+[PR #1280](https://github.com/mikbry/ui/pull/1280) covered 369 of 491 examples on 46 of 65 pages for [#1279](https://github.com/mikbry/ui/issues/1279), ending at Radio Group. [#1289](https://github.com/mikbry/ui/issues/1289) adds 53 examples from Resizable through Switch, for 422 of 491 examples on 56 pages. The remaining 9 pages, 69 examples, start at Table. Registration counts say nothing about the gaps listed for each page.
 
 The sidebar follows the 65 pinned documentation pages. [viewer-examples.json](viewer-examples.json) has 491 example names in documentation order. [viewer.mjs](viewer.mjs) exports the list of pages with individual rows. Run these checks from the repository root.
 
@@ -38,7 +38,7 @@ Carousel, Code Block and Data Table now keep their models in core. Generic brows
 
 ## Current batch
 
-The 46 pages from Accordion through Radio Group have every pinned row registered. That gives 369 registered rows and 122 missing examples across 19 pages. Resizable is next. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.
+The 56 pages from Accordion through Switch have every pinned row registered. That gives 422 registered rows and 69 missing examples across 9 pages. Table is next. Each row has a shared Rust recipe, a pinned React reference and a Code button that opens the real sources. Direction shares the localized Card used upstream. The three previews use the same row heights. Keep the sidebar alphabetical and Button Group inside Button.
 
 - Chrome interaction checks have run on Accordion, Alert Dialog, Attachment, Avatar, Breadcrumb, Bubble, Button, Calendar, Card, Carousel, Chart, Checkbox, Code Block, Collapsible, Combobox, Command, Context Menu, Data Table, Date Picker, Dialog, Direction, Drawer, Dropdown Menu, Empty, Field, Hover Card, Input, Input Group, Input OTP, Item, Kbd, Label, Marker, Menubar, Message, Message Scroller, Native Select, Navigation Menu, Pagination, Popover, Progress, Questionnaire and Radio Group. Static checks in the viewer cover Alert, Badge and Aspect Ratio. Recheck all after changes to shared components.
 - After `8788c78a1`, Drawer adds demo, sides, swipe-handle, nested, non-modal, snap-points and dialog. Chrome exercised all seven rows in all three panes, including delivery choice by pointer and keyboard, focus return, four nested layers, outside interaction, Escape and reopening after resize. The DOM and WebGPU checks also drag between snap points. Top placement has a Core test. The pinned side example opens on the left.
@@ -101,6 +101,114 @@ The tenth review at `80366c0eb` confirmed the earlier high-priority fixes and re
 - All 25 documented pages loaded in all three panes and the browser interaction runner completed. The expanded Drawer test also covers restoring the blue accent through dark and light changes, scrolling the delivery list with touch on a short viewport and dragging from Close without changing the snap position.
 - Core tests cover four edges, overlay visibility, nested focus, choice retention and snapping. Web tests cover late row mounts, eviction, listener disposal and fallback focus. The WebGPU smoke suite and the live Checkbox and Text Field suites passed locally.
 - The standalone computed-style gate still fails locally on 12 scrollbar comparisons. The native scrollbar leaves 307 px for the row against 318 px in the reference. The saved baseline reported the same differences. The existing allowlist covers a 308 px row. Keep the gate and allowance unchanged.
+
+## Issue #1289
+
+[#1289](https://github.com/mikbry/ui/issues/1289) registers the remaining pinned examples from Resizable through Switch. A registration count is not a parity claim. Each page lists its residual gaps.
+
+### Resizable
+
+All four [rows](viewer-resizable-rows.json) are registered. The DOM pane projects each split with the shared `WebResizable`. [Chrome checks](verify-resizable.mjs) cover keyboard and pointer resizing, nested splits, 320 and 840 px, both themes and the three RTL languages.
+
+- **WebGPU is missing.** The browser canvas host has no Resizable mount. That pane reports the gap and shows no split. `WgpuApp::mount_resizable` belongs to the native app host.
+- The DOM separator takes a 24px track against 1px upstream. In the nested preview the 25% pane becomes shorter than its padded content, turns scrollable and gains its own tab stop.
+- `WebResizable` has no grip handle part, so `withHandle` has no counterpart.
+- The DOM pane does not apply the authored `rounded-lg border` utilities. The split has no outer box or corner radius.
+- Upstream difference: the pinned reference mirrors the RTL layout but not its arrow keys or pointer drag. Mik/ui mirrors both.
+- A language change in the RTL row reloads the pane and puts its splits back at 50% and 25%. The reference keeps the sizes the user set.
+
+### Scroll Area
+
+All three [rows](viewer-scroll-area-rows.json) are registered. [Chrome checks](verify-scroll-area.mjs) cover wheel and keyboard scrolling, focus, 320 and 840 px, both themes and RTL.
+
+- WebGPU scrolls a `ScrollArea` on one axis only. The horizontal gallery is clipped and cannot be scrolled there.
+- WebGPU does not apply the authored separator margin or stretch the separator across the list, so tag rows are denser than upstream. The caption has no top padding.
+- The DOM pane does not apply the authored border, radius, text size, weight or muted color utilities. It uses the browser scrollbar instead of the themed thumb, and `ScrollBar` has no Mik/ui part.
+- The 12 Scroll Area differences reported by the standalone computed-style gate stay open. These registrations do not touch that fixture or its gate.
+
+### Select
+
+All seven [rows](viewer-select-rows.json) are registered. [Chrome checks](verify-select.mjs) cover keyboard and pointer input, focus, disabled and invalid states, the long list, the live language change, 320 and 840 px and both themes. The canvas theme is exercised without a pixel assertion.
+
+- The DOM pane uses the browser's native picker. Its popup belongs to the OS and is checked through typeahead only. WebGPU paints its own choice list. Neither is the Base Select popup.
+- `alignItemWithTrigger` has no counterpart, so the Align Item control changes nothing. The DOM pane draws that switch as a checkbox.
+- `Select` has no heading separated by a rule. Where the pinned menu lists the empty entry, it sits outside the first group. Groups, Scrollable and RTL use `Select::placeholder`, so their prompt cannot be chosen. The DOM picker lists it as a disabled option.
+- `Select` ignores the authored `w-full max-w-48` and `max-w-64`. The examples give it `w-48` and `w-64` instead, so it does not shrink in a narrower column.
+- `Field` always has a label. Align Item puts its Select in a Field with an empty one, which gives it the full width and leaves a gap above it that the reference does not have.
+- The placeholder uses the normal text color instead of the muted color.
+- Stable option keys for Select stay deferred until after this batch, as the issue requires. #1243 covers Enter selection in Dropdown and Combobox and was not reproduced for Select.
+
+### Separator
+
+All five [rows](viewer-separator-rows.json) are registered. [Chrome checks](verify-separator.mjs) cover both orientations, the responsive menu column, 320 and 840 px, both themes and RTL.
+
+- WebGPU draws a horizontal separator 100 px wide instead of stretching it across its column. Vertical separators take the whole row height and ignore the authored `h-5`.
+- The DOM pane does not apply the authored text size, weight or leading utilities, so line spacing differs slightly.
+- The RTL description shapes with a different Arabic face in WebGPU and wraps onto a second line.
+
+### Sheet
+
+All four [rows](viewer-sheet-rows.json) are registered. The DOM pane hands each authored panel to the shared `WebSheet`. [Chrome checks](verify-sheet.mjs) cover all seven triggers, each edge, focus containment and return, Escape, backdrop press, the footer button, 320 and 840 px, both themes and RTL.
+
+- **WebGPU is missing.** The browser canvas host has no Sheet mount. That pane reports the gap.
+- `WebSheet` always adds a text `Close` button at the top left. The No Close Button example therefore still has one, and it takes initial focus where upstream focuses the first field.
+- Panels use the `WebSheet` defaults: a 320-unit extent clamped to the viewport, on every edge. Upstream is three quarters of the width up to 384px, and its Side example limits top and bottom panels to half the height. At a 320px viewport a left or right panel covers the whole screen, so no backdrop is left to press.
+- There are no public header, title, description or footer parts. Those elements carry no styling here: no header or footer padding, muted description or full-width footer buttons. The panel adds its own 24px padding, keeps the footer under the content, and has no backdrop blur or slide transition.
+- The DOM pane does not apply `capitalize`, so the side triggers are authored with a capital.
+- Typed values stay while a Sheet is closed. The pinned reference remounts its fields and starts over.
+- #1243 covers dialog focus return and #1244 a fixed popup inside a Sheet. Focus returned to each trigger here, and no pinned Sheet example holds a popup, so neither was reproduced.
+
+### Sidebar
+
+The [one row](viewer-sidebar-rows.json) is registered. The DOM pane hands the authored navigation to the shared `WebSidebar`. [Chrome checks](verify-sidebar.mjs) cover the trigger, the Ctrl+B shortcut, a section by click and Enter, team selection by pointer and keyboard with the live trigger label, the narrow modal with focus return, 320 and 840 px and both themes.
+
+- **WebGPU is missing.** The browser canvas host has no Sidebar mount. That pane reports the gap.
+- There are no public Sidebar header, footer, group, menu button, sub menu or action parts. Items are plain ghost Buttons with no added styling: they are centered, with no muted group labels, sub menu indent or guide line, team plan or user email subtitle, trailing chevrons, footer pinned to the bottom or hover-only actions. Submenu and project destinations are `#` links through `Button::link`, with Button chrome.
+- Collapsing hides the panel. Upstream collapses to an icon rail with tooltips and has a draggable rail. No tooltip is shown here, so #1246 was not reproduced.
+- Choosing a team runs `MenuEntry::on_select`, which renames the trigger with `DomMount::set_button_state`. The navigation is its own mount, so that update still holds after `WebSidebar` moves it. `set_button_state` rejects a Button with start or end icons, so the trigger has no logo and the plan line is missing. `Add team` does nothing, as upstream. Enter selection worked here, so #1243 was not reproduced.
+
+### Skeleton
+
+All seven [rows](viewer-skeleton-rows.json) are registered with the shared `Skeleton`. [Chrome checks](verify-skeleton.mjs) compare every DOM box with the reference at 320 and 840 px in both themes, plus RTL order, and count the painted fill of every WebGPU row in both themes. Skeletons take no input.
+
+- **The DOM pane shows nothing.** The web renderer emits a sized `div` with no fill, corners or pulse. The boxes match the reference; they are just invisible. The examples do not paint them.
+- WebGPU paints a muted rounded box but has no circles or pulse, and ignores the authored percentage, `flex-1`, `w-full` and aspect classes. Those placeholders are 100 by 16 by default.
+- `CardHeader` accepts a title and description only, so the Card example puts its header lines in the content.
+- **The viewer comparison calls these rows matching, and they are not.** The muted fill is closer to the page than its colour threshold, so the empty DOM boxes, the square avatars and the short bars on WebGPU all pass. Do not add them to the lock.
+
+The DOM layout stylesheet now defines the `xs` and `sm` container widths and the video aspect ratio, so earlier rows that author them take effect there. It loads after the component styles, so a utility in it can override a component: `flex-row` did that to the narrow Dialog footer and is not in it.
+
+### Slider
+
+All seven [rows](viewer-slider-rows.json) are registered. Range and Controlled use the shared `RangeSlider`, the rest `Slider`. [Chrome checks](verify-slider.mjs) cover authored values, pointer drag, disabled input and RTL in all three panes at 320 and 840 px in both themes, DOM `Slider` key steps, and DOM and WebGPU `RangeSlider` keys, thumb order and the DOM readout.
+
+- `RangeSlider` always shows its label as a visible title and puts the readout under it. Upstream Range has neither, and Controlled puts the readout beside the label.
+- **No three-thumb Slider.** Multiple Thumbs shows one independent slider per value, with a note.
+- **No vertical orientation.** The Vertical row shows two horizontal tracks.
+- **The browser canvas ignores `Slider` keys.** That key handling is compiled for native windows only. `RangeSlider` keys work there.
+- WebGPU does not mirror the `Slider` track in RTL and paints 200px wide instead of the authored `max-w-xs`. A `Slider` has no accessible name in either pane.
+- A language change in the RTL row reloads the pane and puts the value back at 75. The reference keeps it.
+
+The debug probe now reports a native slider's value and disabled state.
+
+### Switch
+
+All seven [rows](viewer-switch-rows.json) are registered with `Toggle`, named through `Field` where the example has a description. [Chrome checks](verify-switch.mjs) cover initial states, pointer and Space input, disabled input, the RTL side, 320 and 840 px and both themes in all three panes, plus DOM label presses and state across a language change.
+
+- **The DOM pane draws a native checkbox.** It has `role="switch"`, but the web renderer has no switch recipe.
+- `Toggle` has one size, so both Size rows look alike.
+- There is no switch choice card: `Field::checkbox_card` applies to a Checkbox only.
+- An invalid row colors its label and marks the DOM control, but neither pane draws an invalid ring on the switch.
+- WebGPU ignores the authored `max-w-sm`, so field rows span the pane.
+
+### Spinner
+
+All eight [rows](viewer-spinner-rows.json) are registered with the shared `Spinner` and its holders. [Chrome checks](verify-spinner.mjs) cover spinner counts, motion in all three panes, DOM sizes against the reference, disabled buttons and fields, footer focus, RTL order, 320 and 840 px and both themes.
+
+- `Spinner` cannot replace its glyph, so Customization shows the standard one.
+- WebGPU ignores the authored `size-*` classes and `max-w-*` widths. Every Spinner is 16px and the Item and Input Group rows span the pane.
+- `Empty::media` adds no icon tile around the Spinner.
+- A disabled field does not dim its whole Input Group, and the Send button stays enabled, as authored.
 
 ## Adding a page
 

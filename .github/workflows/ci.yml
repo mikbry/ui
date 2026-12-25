@@ -1237,7 +1237,8 @@ jobs:
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     # The full interaction sweep also drives the long transcripts on software WebGPU.
-    timeout-minutes: 80
+    # It takes about an hour on a fast runner and up to an hour and a half on a slow one.
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

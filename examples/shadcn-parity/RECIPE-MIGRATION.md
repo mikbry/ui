@@ -170,3 +170,57 @@ Keep the [seven row IDs](viewer-radio-group-rows.json) and the option values in 
 - Headless selection, disabled choices, wrapping, direction, roving Tab and semantics live in `crates/core/src/headless/radio_group.rs`. Group-level legacy navigation retains Home and End. Focused field navigation follows the pinned keyboard behavior.
 - The future Basic composition can take `RadioGroup::fields`, `RadioFields` and `RadioItem` from `crates/core/src/components/radio_group/fields.rs`. These lower the legend, labels, descriptions, cards and indicators to ordinary elements. The existing `RadioGroup::new` fixture and `RadioCards` callers retain their APIs. Check these callers separately before migrating them.
 - Keep the recipe in `crates/style/src/radio_group.rs` with the shared standalone Label recipe in `crates/style/src/label.rs`. Reuse the generic view input adapters. This increment adds no branded methods or calls.
+
+## Resizable
+
+- Split sizes, limits and keyboard steps stay in `crates/core/src/headless/resizable.rs`. `crates/web/src/resizable.rs` owns the DOM projection and `crates/graphics/src/components/resizable` the native painting.
+- The four [viewer scenes](src/viewer_resizable.rs) describe their splits with plain views and mount `WebResizable` once. A shared composition could replace that step. This increment adds no recipe and no branded method.
+- A browser canvas mount and a handle part are open library work.
+
+## Scroll Area
+
+- The [three scenes](src/viewer_scroll_area.rs) compose the public `ScrollArea`, `Separator`, `Image` and `Text`. They add no recipe and no branded method.
+- A horizontal axis, a scrollbar part and caller spacing on `Separator` in the canvas host are open library work.
+
+## Select
+
+- The [seven scenes](src/viewer_select.rs) use the public `Select` with option values and groups, `Field` for the label and error, and `Toggle` for the authored switch. They add no recipe and no branded method.
+- Positioned popup options, a separator part and caller width handling are open library work.
+
+## Separator
+
+- The [five scenes](src/viewer_separator.rs) use the public `Separator` with plain view and text elements. They add no recipe and no branded method.
+- Cross-axis stretching in the canvas host is open library work.
+
+## Sheet
+
+- Open state, sides, extent and dismissal stay in `crates/core/src/headless/sheet.rs`, with the DOM projection in `crates/web/src/sheet.rs`.
+- The [four scenes](src/viewer_sheet.rs) author plain views and hand them to `WebSheet`. The footer button calls its public `close`. They add no recipe and no branded method.
+- A responsive Sheet recipe with header, title, description and footer parts, a browser canvas mount, an optional corner button and a close part are open library work.
+
+## Sidebar
+
+- Mode and open state stay in `crates/core/src/headless/sidebar.rs`, with the DOM projection in `crates/web/src/sidebar.rs`.
+- The [scene](src/viewer_sidebar.rs) composes Button, Collapsible, Dropdown Menu and Avatar and hands them to `WebSidebar`. It adds no recipe and no branded method.
+- Team selection uses `MenuEntry::on_select` and `DomMount::set_button_state` on a separately mounted navigation.
+- Sidebar parts, an icon rail, retained updates for Buttons with icons and a browser canvas mount are open library work.
+
+## Skeleton
+
+- The [seven scenes](src/viewer_skeleton.rs) use `Skeleton::width`, `height` and `class`. They add no recipe and no branded method.
+- A web renderer recipe, shaped and fluid WebGPU placeholders, and Card header content are open library work.
+
+## Slider
+
+- The [seven scenes](src/viewer_slider.rs) use the shared `Slider` and, for Range and Controlled, `RangeSlider` with its `description` readout. They add no recipe and no branded method.
+- A third thumb, vertical tracks, an untitled range, a `Slider` accessible name, and browser canvas `Slider` keys and RTL are open library work.
+
+## Switch
+
+- The [seven scenes](src/viewer_switch.rs) use `Toggle`, `Toggle::on_change` and `Field`. They add no recipe and no branded method.
+- A web renderer switch recipe, sizes, a choice card and an invalid ring are open library work.
+
+## Spinner
+
+- The [eight scenes](src/viewer_spinner.rs) use `Spinner`, `Button::loading`, `Badge::spinner`, `InputGroup`, `Empty` and `Item`. They add no recipe and no branded method.
+- A replaceable glyph, WebGPU spinner sizes and an Empty media tile for components are open library work.

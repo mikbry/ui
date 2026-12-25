@@ -68,6 +68,7 @@ fn content(id: &str) -> View {
         "progress" => return super::viewer_progress::examples(),
         "questionnaire" => return super::viewer_questionnaire::examples(),
         "radio-group" => return super::viewer_radio_group::examples(),
+        "resizable" => return super::viewer_resizable::examples(),
         "field" => return super::viewer_field::examples(),
         "empty" => return super::viewer_empty::examples(),
         "dropdown-menu" => return super::viewer_dropdown_menu::examples(),
@@ -76,6 +77,15 @@ fn content(id: &str) -> View {
         "context-menu" => return super::viewer_context_menu::examples(),
         "dialog" => return super::viewer_dialog::examples(),
         "date-picker" => return super::viewer_date_picker::examples(),
+        "scroll-area" => return super::viewer_scroll_area::examples(),
+        "select" => return super::viewer_select::examples(),
+        "separator" => return super::viewer_separator::examples(),
+        "sheet" => return super::viewer_sheet::examples(),
+        "sidebar" => return super::viewer_sidebar::examples(),
+        "skeleton" => return super::viewer_skeleton::examples(),
+        "slider" => return super::viewer_slider::examples(),
+        "switch" => return super::viewer_switch::examples(),
+        "spinner" => return super::viewer_spinner::examples(),
         "button" => return super::viewer_button::buttons(),
         _ => {}
     }
@@ -83,19 +93,12 @@ fn content(id: &str) -> View {
     let root = View::new().class("flex flex-col p-6");
     match id {
         // Reuse the standalone fixture rows now exposed by the docs sidebar.
-        "switch" => root.child(super::toggles(false)),
         "tabs" => root.child(super::tabs(false)),
         "toggle" => root.child(recipes::toggles::toggle()),
         "toggle-group" => root.child(recipes::toggles::group()),
-        "select" => root.child(super::selects(false)),
-        "slider" => root.child(super::sliders(false)),
         "textarea" => root.child(super::textareas(false)),
-        "scroll-area" => root.child(super::scroll_area(false)),
-        "separator" => root.child(super::separators(false)),
         "table" => root.child(super::table(false)),
         "typography" => root.child(recipes::typography::preview()),
-        "skeleton" => root.child(super::skeletons(false)),
-        "spinner" => root.child(super::spinners(false)),
         _ => root.child(mikui_core::components::Text::new(
             "No browser preview available.",
         )),
