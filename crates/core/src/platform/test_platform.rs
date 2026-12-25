@@ -4,8 +4,9 @@
 //! completion timing are scripted; time is virtual.
 //!
 //! Each turn of [`Platform::run`] takes one of: a queued event, a pending wake,
-//! a deferred clipboard completion, the earliest timer. After a wake, a waiting
-//! completion or timer goes before the next wake. Without
+//! a deferred clipboard completion, the earliest timer, a requested redraw.
+//! After a wake, a waiting completion, timer or redraw goes before the next
+//! wake. [`PlatformEvent::Waiting`] is not delivered. Without
 //! `block_for_wake` (not on `wasm32`), the loop ends when none is left.
 //! `Break` leaves undelivered events, timers and completions for the next run.
 
@@ -30,6 +31,8 @@ pub struct TestWindow {
     pub cursor: CursorKind,
     /// The last IME caret area and whether the input method is on.
     pub ime_area: Option<(Rect, bool)>,
+    /// How often a redraw was asked for.
+    pub redraw_requests: usize,
 }
 
 /// When clipboard callbacks run.
@@ -75,6 +78,8 @@ pub struct TestPlatform {
     windows: BTreeMap<WindowId, TestWindow>,
     last_window: u64,
     events: VecDeque<PlatformEvent>,
+    /// Windows with a redraw not yet delivered, each once, oldest first.
+    redraws: VecDeque<WindowId>,
     now: Duration,
     timers: Vec<Timer>,
     timer_order: u64,
@@ -89,6 +94,8 @@ pub struct TestPlatform {
     source: WakeSource,
     /// The last turn of the loop that was not an event delivered a wake.
     after_wake: bool,
+    /// A redraw was served since the last timer: timers go first.
+    after_redraw: bool,
     signal: Arc<Signal>,
     #[cfg(not(target_arch = "wasm32"))]
     block: Option<Duration>,
@@ -109,6 +116,7 @@ impl TestPlatform {
             windows: BTreeMap::new(),
             last_window: 0,
             events: VecDeque::new(),
+            redraws: VecDeque::new(),
             now: Duration::ZERO,
             timers: Vec::new(),
             timer_order: 0,
@@ -126,6 +134,7 @@ impl TestPlatform {
                 waker.changed.notify_all();
             }),
             after_wake: false,
+            after_redraw: false,
             signal,
             #[cfg(not(target_arch = "wasm32"))]
             block: None,
@@ -234,6 +243,8 @@ impl TestPlatform {
         while let Some(event) = self.events.pop_front() {
             let window = match &event {
                 PlatformEvent::CloseRequested(window)
+                | PlatformEvent::Redraw(window)
+                | PlatformEvent::Native(window)
                 | PlatformEvent::Resized { window, .. }
                 | PlatformEvent::Input { window, .. } => Some(*window),
                 _ => None,
@@ -245,10 +256,21 @@ impl TestPlatform {
         None
     }
 
+    // Redraws and timers take turns, so that neither can starve the other.
+    fn take_redraw(&mut self) -> Option<WindowId> {
+        if self.after_redraw && !self.timers.is_empty() {
+            return None;
+        }
+        let window = self.redraws.pop_front()?;
+        self.after_redraw = true;
+        Some(window)
+    }
+
     fn take_timer(&mut self) -> Option<TimerToken> {
         let next = (0..self.timers.len())
             .min_by_key(|&index| (self.timers[index].due, self.timers[index].order))?;
         let timer = self.timers.remove(next);
+        self.after_redraw = false;
         self.now = timer.due;
         Some(timer.token)
     }
@@ -272,6 +294,8 @@ impl TestPlatform {
             } else if let Some(completion) = self.completions.pop_front() {
                 self.complete(completion);
                 continue;
+            } else if let Some(window) = self.take_redraw() {
+                PlatformEvent::Redraw(window)
             } else if let Some(token) = self.take_timer() {
                 PlatformEvent::Timer(token)
             } else {
@@ -288,10 +312,10 @@ impl TestPlatform {
         }
     }
 
-    // A wake that asks for another one must not starve completions and timers.
+    // A wake that asks for another one must not starve other work.
     fn yields_to_other_work(&mut self) -> bool {
         std::mem::take(&mut self.after_wake)
-            && !(self.completions.is_empty() && self.timers.is_empty())
+            && !(self.completions.is_empty() && self.timers.is_empty() && self.redraws.is_empty())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -321,6 +345,7 @@ impl Platform for TestPlatform {
                 options: options.clone(),
                 cursor: CursorKind::Default,
                 ime_area: None,
+                redraw_requests: 0,
             },
         );
         Ok(id)
@@ -328,6 +353,7 @@ impl Platform for TestPlatform {
 
     fn close_window(&mut self, id: WindowId) {
         self.windows.remove(&id);
+        self.redraws.retain(|&window| window != id);
     }
 
     fn run(&mut self, mut app: ApplicationState) -> Result<(), PlatformError> {
@@ -387,6 +413,16 @@ impl Platform for TestPlatform {
     fn share(&mut self, request: &ShareRequest) -> Result<(), PlatformError> {
         self.shares.push(request.clone());
         self.share_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    fn request_redraw(&mut self, id: WindowId) {
+        let Some(window) = self.windows.get_mut(&id) else {
+            return;
+        };
+        window.redraw_requests += 1;
+        if !self.redraws.contains(&id) {
+            self.redraws.push_back(id);
+        }
     }
 }
 

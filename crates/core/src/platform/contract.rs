@@ -39,6 +39,11 @@ pub trait Platform {
     /// Open the native share sheet; an error when the platform cannot start
     /// the request, so the caller can offer a fallback.
     fn share(&mut self, request: &ShareRequest) -> Result<(), PlatformError>;
+    /// Ask for one [`PlatformEvent::Redraw`] of a window. Unknown ids are
+    /// ignored. A platform whose windows draw on their own does nothing.
+    fn request_redraw(&mut self, id: WindowId) {
+        let _ = id;
+    }
 }
 
 type Handler = dyn FnMut(&mut dyn Platform, PlatformEvent) -> ControlFlow<()>;
@@ -96,6 +101,13 @@ pub enum PlatformEvent {
     Wake,
     /// A menu item was chosen.
     Menu(MenuItemId),
+    /// The window should draw.
+    Redraw(WindowId),
+    /// Something happened in the window that has no neutral form yet. The
+    /// platform's renderer reads it from the platform's own crate.
+    Native(WindowId),
+    /// What was pending is served and the loop is about to sleep.
+    Waiting,
 }
 
 macro_rules! id_type {
