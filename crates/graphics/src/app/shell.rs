@@ -84,6 +84,8 @@ impl Shell {
             }
             PlatformEvent::Native(id)
             | PlatformEvent::Redraw(id)
+            | PlatformEvent::Resized { window: id, .. }
+            | PlatformEvent::Input { window: id, .. }
             | PlatformEvent::CloseRequested(id) => Some(id),
             _ => None,
         };
@@ -99,7 +101,10 @@ impl Shell {
                     app.shell_resumed(|_| native.ok_or_else(|| "no window".into()), &mut end);
                 });
             }
-            PlatformEvent::Native(_) | PlatformEvent::Redraw(_) => {
+            PlatformEvent::Native(_)
+            | PlatformEvent::Redraw(_)
+            | PlatformEvent::Resized { .. }
+            | PlatformEvent::Input { .. } => {
                 let native = shared.borrow_mut().native.take();
                 match native {
                     Some(Native::Window(native_id, event)) => self.lend(window, |app| {
@@ -181,7 +186,7 @@ pub fn run_application(application: Application) -> Result<(), MikuiError> {
     if std::env::var_os("HEADLESS").is_some() {
         return run_headless(application);
     }
-    let mut platform = WinitPlatform::new()?;
+    let mut platform = WinitPlatform::new();
     __debug_run_application(application, &mut platform, |_| {})
 }
 
@@ -423,6 +428,46 @@ mod tests {
             let window = platform.window(id).expect("open");
             assert_eq!(window.redraw_requests, usize::from(dirty));
         }
+    }
+
+    #[test]
+    fn the_host_takes_the_native_event_behind_every_form() {
+        use mikui_core::input::InputEvent;
+        let window = WindowId::new(1);
+        let forms = [
+            PlatformEvent::Native(window),
+            PlatformEvent::Redraw(window),
+            PlatformEvent::Resized {
+                window,
+                size: mikui_core::geometry::Size::new(10.0, 10.0),
+            },
+            PlatformEvent::Input {
+                window,
+                event: InputEvent::Blur,
+            },
+        ];
+        let count = forms.len();
+        let mut platform = TestPlatform::new();
+        for form in forms {
+            platform.push_event(form);
+        }
+        let taken = Rc::new(Cell::new(0));
+        let seen = Rc::clone(&taken);
+        let mut shell = Shell::new().expect("a host");
+        let cell = RefCell::new(Shared::default());
+        Application::new()
+            .window(Window::new().child(Text::new("hello")))
+            .run_on(&mut platform, move |mut context| {
+                if *context.event == PlatformEvent::Started {
+                    return;
+                }
+                cell.borrow_mut().native = Some(Native::Suspended);
+                shell.handle(&mut context, &cell);
+                assert!(cell.borrow().native.is_none(), "{:?}", context.event);
+                seen.set(seen.get() + 1);
+            })
+            .expect("run");
+        assert_eq!(taken.get(), count);
     }
 
     #[test]

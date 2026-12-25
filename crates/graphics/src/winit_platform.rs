@@ -3,8 +3,8 @@
 //! [`WinitPlatform`] owns the event loop. Each winit callback borrows the
 //! platform's state and the `ActiveEventLoop` for as long as it delivers its
 //! events. A window event with no neutral form is delivered as
-//! [`PlatformEvent::Native`]; the Graphics renderer reads it from the cell the
-//! platform shares with it.
+//! [`PlatformEvent::Native`]. The Graphics renderer reads every window event
+//! from the cell the platform shares with it.
 //!
 //! Clipboard and share report [`PlatformError::Unsupported`], and menus do
 //! nothing.
@@ -13,11 +13,12 @@ mod turns;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use mikui_core::error::MikuiError;
-use mikui_core::geometry::Rect;
+use mikui_core::geometry::{Rect, Size};
+use mikui_core::input::InputEvent;
 use mikui_core::platform::{
     ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, ShareRequest,
     TimerToken, WakeHandle, WakeSource, WindowId, WindowOptions,
@@ -25,7 +26,7 @@ use mikui_core::platform::{
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, Window, WindowId as NativeId};
 
 use self::turns::{Step, Turns};
@@ -128,32 +129,32 @@ fn no_clipboard() -> PlatformError {
 /// The loop runs once. [`Platform::create_window`] works only while it runs,
 /// through the platform the application's handler is given.
 pub struct WinitPlatform {
-    /// `None` once it has run.
-    event_loop: Option<EventLoop<()>>,
-    /// Dropped when `run` returns, which closes every wake handle.
+    /// Set by `run`. winit's proxy is not `Sync` on every system.
+    proxy: Arc<OnceLock<Mutex<EventLoopProxy<()>>>>,
+    /// `None` once it has run. Dropped when `run` returns, which closes every
+    /// wake handle.
     source: Option<WakeSource>,
     state: State,
 }
 
 impl WinitPlatform {
-    /// # Errors
-    ///
-    /// winit cannot create its event loop. A process gets only one, and some
-    /// systems require the main thread.
-    pub fn new() -> Result<Self, PlatformError> {
-        let event_loop = EventLoop::new()
-            .map_err(|error| PlatformError::Failed(format!("event loop init failed: {error}")))?;
-        // winit's proxy is not `Sync` on every system.
-        let proxy = Mutex::new(event_loop.create_proxy());
+    /// Nothing of winit is created yet: a process gets only one event loop, and
+    /// an application whose content is refused must not use it up.
+    pub fn new() -> Self {
+        let proxy = Arc::<OnceLock<Mutex<EventLoopProxy<()>>>>::default();
+        let signalled = Arc::clone(&proxy);
         let source = WakeSource::new(move || {
-            // Fails only once the loop is gone, when nothing is left to wake.
-            let _ = proxy
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .send_event(());
+            // Without a loop the source remembers the wake for its first turn.
+            if let Some(proxy) = signalled.get() {
+                // Fails only once the loop is gone, when nothing is left to wake.
+                let _ = proxy
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .send_event(());
+            }
         });
-        Ok(Self {
-            event_loop: Some(event_loop),
+        Self {
+            proxy,
             state: State {
                 shared: Rc::default(),
                 wake: source.handle(),
@@ -162,7 +163,7 @@ impl WinitPlatform {
                 visible: true,
             },
             source: Some(source),
-        })
+        }
     }
 
     pub(crate) fn shared(&self) -> Rc<RefCell<Shared>> {
@@ -183,6 +184,31 @@ impl WinitPlatform {
     }
 }
 
+impl Default for WinitPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `event` as the core knows it.
+fn neutral(id: WindowId, event: &WindowEvent, scale: f64) -> PlatformEvent {
+    let input = |event| PlatformEvent::Input { window: id, event };
+    match event {
+        WindowEvent::CloseRequested => PlatformEvent::CloseRequested(id),
+        WindowEvent::RedrawRequested => PlatformEvent::Redraw(id),
+        WindowEvent::Resized(size) => {
+            let size = size.to_logical::<f32>(scale);
+            PlatformEvent::Resized {
+                window: id,
+                size: Size::new(size.width, size.height),
+            }
+        }
+        WindowEvent::Focused(true) => input(InputEvent::Focus),
+        WindowEvent::Focused(false) => input(InputEvent::Blur),
+        _ => PlatformEvent::Native(id),
+    }
+}
+
 impl Platform for WinitPlatform {
     fn create_window(&mut self, _: &WindowOptions) -> Result<WindowId, PlatformError> {
         Err(PlatformError::Failed(
@@ -195,9 +221,12 @@ impl Platform for WinitPlatform {
     }
 
     fn run(&mut self, app: ApplicationState) -> Result<(), PlatformError> {
-        let (Some(event_loop), Some(source)) = (self.event_loop.take(), self.source.take()) else {
+        let Some(source) = self.source.take() else {
             return Err(PlatformError::Failed("the loop has already run".into()));
         };
+        let event_loop = EventLoop::new()
+            .map_err(|error| PlatformError::Failed(format!("event loop init failed: {error}")))?;
+        let _ = self.proxy.set(Mutex::new(event_loop.create_proxy()));
         let mut driver = Driver {
             state: &mut self.state,
             app,
@@ -393,23 +422,19 @@ impl ApplicationHandler for Driver<'_> {
         native_id: NativeId,
         event: WindowEvent,
     ) {
-        let id = self
+        let found = self
             .state
             .shared
             .borrow()
             .windows
             .iter()
             .find(|(_, window)| window.id() == native_id)
-            .map(|(id, _)| *id);
+            .map(|(id, window)| (*id, window.scale_factor()));
         // A window that was closed has nothing left to hear.
-        let Some(id) = id else {
+        let Some((id, scale)) = found else {
             return;
         };
-        let neutral = match event {
-            WindowEvent::CloseRequested => PlatformEvent::CloseRequested(id),
-            WindowEvent::RedrawRequested => PlatformEvent::Redraw(id),
-            _ => PlatformEvent::Native(id),
-        };
+        let neutral = neutral(id, &event, scale);
         self.deliver_native(event_loop, Native::Window(native_id, event), neutral);
     }
 
@@ -434,5 +459,41 @@ impl ApplicationHandler for Driver<'_> {
             };
             self.deliver(event_loop, event);
         }
+    }
+}
+
+#[cfg(test)]
+mod neutral_tests {
+    use winit::dpi::{PhysicalPosition, PhysicalSize};
+
+    use super::*;
+
+    #[test]
+    fn window_events_take_the_cores_form_where_it_has_one() {
+        let id = WindowId::new(7);
+        let of = |event| neutral(id, &event, 2.0);
+        assert_eq!(
+            of(WindowEvent::Resized(PhysicalSize::new(640, 400))),
+            PlatformEvent::Resized {
+                window: id,
+                size: Size::new(320.0, 200.0),
+            },
+            "in logical pixels"
+        );
+        for (focused, event) in [(true, InputEvent::Focus), (false, InputEvent::Blur)] {
+            assert_eq!(
+                of(WindowEvent::Focused(focused)),
+                PlatformEvent::Input { window: id, event }
+            );
+        }
+        assert_eq!(
+            of(WindowEvent::CloseRequested),
+            PlatformEvent::CloseRequested(id)
+        );
+        assert_eq!(of(WindowEvent::RedrawRequested), PlatformEvent::Redraw(id));
+        assert_eq!(
+            of(WindowEvent::Moved(PhysicalPosition::new(1, 2))),
+            PlatformEvent::Native(id)
+        );
     }
 }

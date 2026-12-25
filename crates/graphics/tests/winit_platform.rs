@@ -49,6 +49,7 @@ mod cases {
             executor,
         ),
         ("a_flood_of_wakes_delays_nothing", flood),
+        ("refused_content_leaves_the_event_loop_unused", refused),
         #[cfg(target_os = "macos")]
         (
             "the_window_shows_and_hits_the_running_windows_tree",
@@ -107,7 +108,7 @@ mod cases {
     }
 
     fn hidden() -> WinitPlatform {
-        let mut platform = WinitPlatform::new().expect("an event loop");
+        let mut platform = WinitPlatform::new();
         platform.__debug_hide_windows();
         platform
     }
@@ -337,6 +338,27 @@ mod cases {
         }
     }
 
+    struct Unregistered;
+    impl mikui_core::components::Component for Unregistered {}
+
+    /// winit makes one event loop in a process, so a run that fails before it
+    /// opens a window must leave it for the next one.
+    fn refused() {
+        assert!(mikui_graphics::run_application(Application::new()).is_err());
+        let unknown = Application::new().window(Window::new().child(Unregistered));
+        let error = mikui_graphics::run_application(unknown).expect_err("refused");
+        assert!(!error.to_string().contains("event loop"), "{error}");
+        let ran = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&ran);
+        hidden()
+            .run(ApplicationState::new(move |_, _| {
+                seen.set(true);
+                ControlFlow::Break(())
+            }))
+            .expect("the loop is still there");
+        assert!(ran.get());
+    }
+
     /// What has to get through while wakes never stop.
     #[derive(Default)]
     struct Served {
@@ -563,6 +585,11 @@ mod cases {
         /// renderer: a tree replaced between two events is what the window then
         /// lays out and hits, and its input changes the window's own state.
         pub fn tree() {
+            let instance = wgpu::Instance::default();
+            if let Err(error) = pollster::block_on(instance.request_adapter(&Default::default())) {
+                println!("winit_platform: no GPU adapter ({error}); the tree was not checked");
+                return;
+            }
             let (old, new) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
             let application = Application::new().window(
                 Window::new()
