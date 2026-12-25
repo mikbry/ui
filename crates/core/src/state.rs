@@ -4,8 +4,8 @@
 //! component. A [`Scope`] names an owner and creates its states and tasks. A
 //! task runs a future on the interface thread and stops with its owner. Another
 //! thread sends changes through a [`Remote`], and off the web a task awaits work
-//! on a thread with `spawn_blocking`. A [`Resource`] is data that a view loads
-//! by itself. The [`Engine`] underneath knows no type of
+//! on a thread with `spawn_blocking`. A [`Resource`] is data that loads by
+//! itself, for a view or the application. The [`Engine`] underneath knows no type of
 //! the application's values.
 //!
 //! ```

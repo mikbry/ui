@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use super::request_run;
 use crate::application::{Application, EventContext, Window};
-use crate::components::{Text, View};
+use crate::components::{Button, Table, TableCell, TableRow, Text, View};
 use crate::platform::{PlatformEvent, TestPlatform, TimerToken};
+use crate::state::engine::find;
 use crate::state::{Scope, State, Task};
 
 type Count = Rc<Cell<usize>>;
@@ -185,4 +186,70 @@ fn a_closed_or_foreign_handle_reaches_nobody() {
         ],
     );
     assert!(task.borrow().is_some());
+}
+
+/// Where the next owner, state and view would go. A run that leaves one behind
+/// each time moves these up.
+#[test]
+fn a_thousand_runs_of_rows_that_come_and_go_grow_nothing() {
+    const RUNS: u32 = 1_000;
+    let app = Application::new();
+    let at = app.state(0);
+    let app_scope = app.scope();
+    let app = app.window(Window::new().view(move |cx| {
+        let at = at.get();
+        let table = Table::new().rows(
+            cx,
+            // One row goes and one comes each time.
+            at..at + 8,
+            |&id| id,
+            |row, id| {
+                let count = row.state(|| id);
+                let part = row.component("part", move |part| {
+                    let _ = part.state(|| 0);
+                    Button::new("in").on_press(move || count.set(0))
+                });
+                TableRow::new().cell(TableCell::new().child(part))
+            },
+        );
+        // The table moves every other time, so the view is built twice.
+        if at % 2 == 0 {
+            View::new().child(View::new().child(table))
+        } else {
+            View::new().child(table)
+        }
+    }));
+    type Sizes = (u32, u32, usize, usize);
+    let seen: Rc<RefCell<Vec<Sizes>>> = Rc::default();
+    let sizes = Rc::clone(&seen);
+    let steps = (1..=RUNS).map(|run| {
+        let sizes = Rc::clone(&sizes);
+        step(move |cx| {
+            let id = cx.shared.window_ids()[0];
+            let window = cx.windows.get_mut(id).expect("open");
+            assert_eq!(window.take_errors(), []);
+            let owner = app_scope.child();
+            let state = owner.state(());
+            let engine = find(app_scope.application()).expect("open");
+            sizes.borrow_mut().push((
+                owner.key().index,
+                state.key().index,
+                engine.core.borrow().views.len(),
+                window.tree.actions().len(),
+            ));
+            owner.close();
+            at.set(run);
+        })
+    });
+    drive(app, steps.collect());
+    let seen = seen.borrow();
+    for (run, &(owner, state, views, actions)) in seen.iter().enumerate() {
+        // The main view, 8 rows and a component in each.
+        assert!(run == 0 || views == 17, "{views} views at run {run}");
+        // A place is used again. The most at once are the old rows and the
+        // new ones of a table that moved.
+        assert!(owner < 40 && state < 40, "{owner} {state} at run {run}");
+        assert_eq!(actions, seen[20].3, "at run {run}");
+    }
+    assert_eq!(seen.len(), RUNS as usize);
 }

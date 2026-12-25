@@ -1,4 +1,4 @@
-//! Resources: data that a view loads by itself.
+//! Resources: data that loads by itself, for a view or the application.
 //!
 //! A resource is a slot of its view, as a state is, so reads are recorded and
 //! it is freed in the same way. A run only declares it. What it asks for
@@ -279,11 +279,30 @@ where
     Ok((Resource::new(engine.id, slot), declared))
 }
 
-/// A handle of data that a view loads by itself, from
-/// [`Cx::resource`](crate::application::Cx::resource).
+/// A resource of an owner that runs no view: it is committed at once, and its
+/// request waits, as every task does, for the loop.
+pub(crate) fn of_owner<T, E, F>(
+    engine: &Inner,
+    owner: Key,
+    load: impl Fn() -> F + 'static,
+) -> Result<Resource<T, E>, StateError>
+where
+    T: 'static,
+    E: 'static,
+    F: Future<Output = Result<T, E>> + 'static,
+{
+    let (resource, declared) = declare(engine, owner, None, (), move |()| load())?;
+    declared.commit(engine, &[]);
+    Ok(resource)
+}
+
+/// A handle of data that loads by itself, from
+/// [`Cx::resource`](crate::application::Cx::resource) or
+/// [`Application::resource`](crate::application::Application::resource).
 ///
 /// It is `Copy` and stays on the interface thread. A view that reads it runs
-/// again when it changes. It ends with the view or component that declared it;
+/// again when it changes. It ends with the application, view or component that
+/// declared it;
 /// a handle used later panics, except for [`cancel`](Self::cancel) and the
 /// `try_` forms.
 pub struct Resource<T, E> {

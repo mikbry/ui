@@ -8,7 +8,7 @@ use mikui_style::{
 };
 use serde_json::{json, Value};
 
-use super::{Component, LowerToTree, LoweringRegistry};
+use super::{Component, Identities, Identity, LowerToTree, LoweringRegistry};
 use crate::headless::{
     select::{RowWindow, SelectSemantics, Typeahead},
     Select as HeadlessSelect,
@@ -22,12 +22,20 @@ const FACTS: Facts = Facts {
     ..Facts::NONE
 };
 
-fn declare(tree: &mut AppTree, id: NodeId, [selected, highlighted]: [Value; 2]) {
+fn declare(
+    tree: &mut AppTree,
+    id: NodeId,
+    [selected, highlighted]: [Value; 2],
+    options: Identities,
+) {
     tree.set_facts(id, &FACTS);
     tree.declare_own::<Raised>(id);
     tree.declare_own::<Typeahead>(id);
     tree.declare_own::<RowWindow>(id);
+    tree.set_binding(id, options.clone());
     tree.set_before_compare(id, move |live, id, kind| {
+        super::follow_item(live, id, kind, "selected", &options);
+        super::follow_item(live, id, kind, "highlighted", &options);
         super::keep_in_range(live, id, kind, ("selected", &selected), "options");
         super::keep_in_range(live, id, kind, ("highlighted", &highlighted), "options");
     });
@@ -57,6 +65,8 @@ impl SelectOption {
 
 struct OptionMeta {
     value: String,
+    /// `value` is only the position, which says nothing about the option.
+    positional: bool,
     disabled: bool,
     group: Option<String>,
     group_start: bool,
@@ -137,6 +147,9 @@ impl Select {
             None,
             false,
         );
+        if let Some(meta) = self.metadata.last_mut() {
+            meta.positional = true;
+        }
         self
     }
 
@@ -144,6 +157,7 @@ impl Select {
         self.options.push(option.label);
         self.metadata.push(OptionMeta {
             value: option.value,
+            positional: false,
             disabled: option.disabled,
             group: group.map(str::to_owned),
             group_start: start,
@@ -235,6 +249,9 @@ impl Select {
     /// Override the construction-time selection. Validated once, at
     /// lowering time, against the *final* option count — see
     /// `SelectBuilder::build`'s own clamp.
+    ///
+    /// When a view runs again, the chosen option is found by its value, or by
+    /// its label for [`option`](Self::option).
     pub fn selected(mut self, index: usize) -> Self {
         self.selected = Some(index);
         self
@@ -300,6 +317,14 @@ impl LowerToTree for Select {
         let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let metadata = std::mem::take(&mut self.metadata);
+        let identities = Identities(
+            (options.iter().zip(&metadata))
+                .map(|(label, meta)| match meta.positional {
+                    true => Identity::Label(label.clone()),
+                    false => Identity::Value(meta.value.clone()),
+                })
+                .collect(),
+        );
         let enabled = |i: usize| !metadata[i].disabled;
         let first = (0..options.len()).find(|&i| enabled(i));
         let selected = self
@@ -410,7 +435,7 @@ impl LowerToTree for Select {
         };
         props["option_actions"] = json!(actions);
         let given = ["selected", "highlighted"].map(|name| props[name].clone());
-        declare(tree, id, given);
+        declare(tree, id, given, identities);
         Ok(id)
     }
 }

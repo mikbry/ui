@@ -36,6 +36,7 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 
+use mikui_runtime::reconcile::NodeKey;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 
 pub mod accordion;
@@ -243,6 +244,46 @@ pub(crate) fn had_no_choice(live: &AppTree, id: NodeId, kind: &NodeKind, list: &
         _ => false,
     };
     !filled(kind) || !live.get(id).is_some_and(|node| filled(&node.kind))
+}
+
+/// What tells an item of a list apart from the others across runs of a view.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Identity {
+    Key(NodeKey),
+    Value(String),
+    Label(String),
+}
+
+/// The items of a node's list, kept on the node for the next comparison.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Identities(pub(crate) Vec<Identity>);
+
+/// Move an index, which `kind` has from the live node, to where its item is in
+/// the view's list. Of equal items it takes the one with as many equals before
+/// it, or the last of them. The index of an item that is gone stays.
+pub(crate) fn follow_item(
+    live: &AppTree,
+    id: NodeId,
+    kind: &mut NodeKind,
+    index: &str,
+    items: &Identities,
+) {
+    let (Some(old), NodeKind::Custom { props, .. }) = (live.binding::<Identities>(id), kind) else {
+        return;
+    };
+    let Some(at) = props[index].as_u64().map(|at| at as usize) else {
+        return;
+    };
+    let Some(item) = old.0.get(at) else { return };
+    let before = old.0[..at].iter().filter(|&other| other == item).count();
+    let equal = items
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, other)| *other == item);
+    if let Some((found, _)) = equal.take(before + 1).last() {
+        props[index] = serde_json::json!(found);
+    }
 }
 
 /// A comparison keeps an index that the user chose. The view may have

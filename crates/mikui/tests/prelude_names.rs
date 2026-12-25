@@ -26,3 +26,24 @@ mod names {
         let _ = Text::new("a name from mikui");
     }
 }
+
+mod state_names {
+    use mikui::prelude::*;
+
+    #[test]
+    fn state_and_async_names_are_exported() {
+        fn named<T>() {}
+        named::<(
+            State<u8>,
+            Resource<u8, u8>,
+            ResourceError<u8>,
+            Task,
+            Remote<u8>,
+        )>();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            named::<Stop>();
+            let _not_run = || spawn_blocking(|_| 0u8);
+        }
+    }
+}

@@ -12,7 +12,11 @@ use std::time::Duration;
 use common::{buttons, on_press, texts, Token};
 use mikui_core::application::{Application, Cx, EventContext, RunningWindow, ViewError, Window};
 use mikui_core::components::{Button, Component, Text, View};
-use mikui_core::platform::{PlatformEvent, TestPlatform, TimerToken};
+use mikui_core::geometry::Rect;
+use mikui_core::platform::{
+    ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, ShareRequest,
+    TestPlatform, TimerToken, WakeHandle, WindowId, WindowOptions,
+};
 use mikui_core::state::{Resource, ResourceError, State, StateError};
 use mikui_runtime::NodeKind;
 
@@ -651,6 +655,174 @@ fn a_resource_in_the_place_of_a_state_is_an_error() {
         ],
     );
     assert_eq!(server.keys(), [0; 0]);
+}
+
+/// Two windows that show the resource of the application, with a button for
+/// each of its two controls.
+fn shared_page(app: Application, name: Name) -> Application {
+    let view = move |_: Cx| {
+        View::new()
+            .child(Text::new(status(name)))
+            .child(Button::new("Reload").on_press(move || name.reload()))
+            .child(Button::new("Cancel").on_press(move || name.cancel()))
+    };
+    app.window(Window::new().view(view))
+        .window(Window::new().view(view))
+}
+
+/// Every one of the two windows shows `status`.
+fn both(status: &'static str) -> Step {
+    Box::new(move |cx| {
+        let ids = cx.shared.window_ids().to_vec();
+        assert_eq!(ids.len(), 2);
+        for id in ids {
+            let window = cx.windows.get_mut(id).expect("open");
+            assert_eq!(shown(window), [status]);
+        }
+    })
+}
+
+/// A [`TestPlatform`] whose application can be asked to close a window.
+#[derive(Default)]
+struct Closer {
+    platform: TestPlatform,
+    close: Rc<Cell<Option<WindowId>>>,
+}
+
+impl Platform for Closer {
+    fn run(&mut self, mut app: ApplicationState) -> Result<(), PlatformError> {
+        let close = Rc::clone(&self.close);
+        self.platform
+            .run(ApplicationState::new(move |platform, event| {
+                let flow = app.deliver(platform, event);
+                match close.take() {
+                    Some(id) if flow.is_continue() => {
+                        app.deliver(platform, PlatformEvent::CloseRequested(id))
+                    }
+                    _ => flow,
+                }
+            }))
+    }
+
+    // The application is given the platform inside, so only `run` is called.
+    fn create_window(&mut self, _: &WindowOptions) -> Result<WindowId, PlatformError> {
+        unreachable!()
+    }
+    fn close_window(&mut self, _: WindowId) {
+        unreachable!()
+    }
+    fn wake_handle(&self) -> WakeHandle {
+        unreachable!()
+    }
+    fn clipboard_read(&mut self, _: Box<dyn FnOnce(Result<String, PlatformError>)>) {
+        unreachable!()
+    }
+    fn clipboard_write(&mut self, _: &str, _: Box<dyn FnOnce(Result<(), PlatformError>)>) {
+        unreachable!()
+    }
+    fn set_ime_area(&mut self, _: WindowId, _: Rect, _: bool) {
+        unreachable!()
+    }
+    fn set_cursor(&mut self, _: WindowId, _: CursorKind) {
+        unreachable!()
+    }
+    fn set_timer(&mut self, _: Duration, _: TimerToken) {
+        unreachable!()
+    }
+    fn set_menu(&mut self, _: Option<WindowId>, _: &Menu) {
+        unreachable!()
+    }
+    fn share(&mut self, _: &ShareRequest) -> Result<(), PlatformError> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn a_resource_of_the_application_loads_once_the_loop_runs() {
+    let app = Application::new();
+    let server = Server::default();
+    let load = server.clone();
+    let name: Name = app.resource(move || load.clone().load(1));
+    assert!(name.loading());
+    assert_eq!((name.value(), name.error()), (None, None));
+    assert_eq!(server.keys(), [0; 0], "nothing loads before the loop");
+
+    let [a, b] = [(); 2].map(|()| server.clone());
+    drive(
+        shared_page(app, name),
+        vec![
+            both("loading - -"),
+            step(move |_| a.answer(0, Ok("Ada"))),
+            both("idle Ada -"),
+            step(move |window| press(window, "Reload")),
+            both("loading Ada -"),
+            step(move |_| b.answer(1, Err("offline"))),
+            both("idle Ada offline"),
+            step(|window| press(window, "Reload")),
+            step(|window| press(window, "Cancel")),
+            both("idle Ada offline"),
+        ],
+    );
+    assert_eq!(server.keys(), [1, 1, 1]);
+    assert_eq!(server.dropped.get(), 3);
+}
+
+#[test]
+fn a_resource_of_the_application_goes_on_when_a_window_closes() {
+    let app = Application::new();
+    let server = Server::default();
+    let load = server.clone();
+    let name: Name = app.resource(move || load.clone().load(1));
+    let app = shared_page(app, name);
+    let closer = Closer::default();
+    let close = closer.close.clone();
+    let answering = server.clone();
+    let mut platform = closer;
+    let mut turns = 0;
+    app.run_on(&mut platform, move |mut cx| {
+        if !matches!(cx.event, PlatformEvent::Started | PlatformEvent::Timer(_)) {
+            return;
+        }
+        turns += 1;
+        match turns {
+            3 => close.set(Some(cx.shared.window_ids()[0])),
+            6 => {
+                assert_eq!(cx.shared.window_ids().len(), 1);
+                assert_eq!(answering.dropped.get(), 0, "it still loads");
+                answering.answer(0, Ok("Ada"));
+            }
+            9 => {
+                let id = cx.shared.window_ids()[0];
+                let window = cx.windows.get_mut(id).expect("open");
+                assert_eq!(shown(window), ["idle Ada -"]);
+            }
+            _ => {}
+        }
+        if turns < 9 {
+            cx.platform.set_timer(Duration::ZERO, TimerToken::new(1));
+        }
+    })
+    .expect("run");
+    assert_eq!(server.keys(), [1]);
+}
+
+#[test]
+fn a_resource_of_the_application_ends_with_it() {
+    let app = Application::new();
+    let server = Server::default();
+    let load = server.clone();
+    let name: Name = app.resource(move || load.clone().load(1));
+    drive(shared_page(app, name), vec![step(|_| {})]);
+    assert_eq!(server.dropped.get(), 1);
+    assert_eq!(name.try_reload(), Err(StateError::Closed));
+}
+
+#[test]
+fn a_platform_without_a_loop_refuses_a_resource() {
+    let app = Application::new().window(Window::new());
+    let _: Name = app.resource(std::future::pending::<Answer>);
+    let error = app.into_single_window().err().expect("refused").to_string();
+    assert!(error.contains("resources"), "{error}");
 }
 
 /// The async program of ADR 0026, with the window's view in place of

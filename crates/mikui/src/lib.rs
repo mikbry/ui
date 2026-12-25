@@ -103,6 +103,10 @@ pub mod console {
 // component type, the same way `prelude` below shadows it with its explicit
 // `pub use crate::Mikui;`.
 pub use mikui_core::prelude::*;
+// Application state and async work (ADR 0026), in the root and the prelude.
+#[cfg(not(target_arch = "wasm32"))]
+pub use mikui_core::state::{spawn_blocking, Stop};
+pub use mikui_core::state::{Remote, Resource, ResourceError, State, Task};
 
 // One-primary-backend invariant (see ADR 0006 "Cross-binding identity: one
 // primary backend"). The `web`, `console`, and `wgpu` features each select a
@@ -616,4 +620,7 @@ pub mod prelude {
     #[allow(deprecated)] // still exported while deprecated
     pub use crate::Mikui;
     pub use mikui_core::prelude::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use mikui_core::state::{spawn_blocking, Stop};
+    pub use mikui_core::state::{Remote, Resource, ResourceError, State, Task};
 }

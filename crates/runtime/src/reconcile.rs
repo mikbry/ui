@@ -26,7 +26,9 @@ use std::mem::Discriminant;
 
 use crate::actions::ActionId;
 use crate::style::StyleClass;
-use crate::tree::{AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind, Retired};
+use crate::tree::{
+    clamp_to_char_boundary, AppTree, Attachment, ButtonProps, Node, NodeId, NodeKind, Retired,
+};
 
 /// Identifies a node among its siblings across runs.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -1097,6 +1099,7 @@ fn keep_leading_tokens(class: &mut StyleClass, live: &StyleClass, own: &[&str]) 
 
 /// Keep the live text where it is the component's own. A field also keeps it,
 /// with its selection, while it is composing or the view gives the same text.
+/// Another text takes over the selection, as far as it reaches.
 fn keep_text(live: &AppTree, id: NodeId, kind: &mut NodeKind, facts: &Facts) {
     match (kind, live.get(id).map(|node| &node.kind)) {
         (NodeKind::TextField(new), Some(NodeKind::TextField(old))) => {
@@ -1104,6 +1107,12 @@ fn keep_text(live: &AppTree, id: NodeId, kind: &mut NodeKind, facts: &Facts) {
                 new.value.clone_from(&old.value);
                 new.caret = old.caret;
                 new.anchor = old.anchor;
+            } else {
+                new.caret = clamp_to_char_boundary(&new.value, old.caret);
+                new.anchor = old
+                    .anchor
+                    .map(|anchor| clamp_to_char_boundary(&new.value, anchor))
+                    .filter(|&anchor| anchor != new.caret);
             }
         }
         (NodeKind::Text(new), Some(NodeKind::Text(old))) if facts.own_text => {
@@ -1146,6 +1155,10 @@ fn write_values(
         ids,
     );
     if !inserted {
+        if let NodeKind::TextField(new) = &kind {
+            let decided = (!facts.own_text).then(|| new.value.clone());
+            live.hold_text(id, decided);
+        }
         keep_text(live, id, &mut kind, facts);
         if let Some(hook) = &new_slot.before {
             (hook.0)(live, id, &mut kind);
