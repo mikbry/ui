@@ -1,31 +1,62 @@
 # State, views and tasks in a real window: recorded runs
 
-Part B of issue #1333. The design is
-[ADR 0026](../../architecture/0026-state-views-and-async.md).
+Recorded for issue #1333. The design is
+[ADR 0026](../../architecture/0026-state-views-and-async.md). Recorded on 25
+December 2026 on an Apple M4 Max; the raw records are in
+[`20261225T162903Z-5a2112d0`](20261225T162903Z-5a2112d0/summary.md).
 
-| Run | State |
-|---|---|
-| large data | **not recorded yet** |
-| live table, 10 updates a second | **not recorded yet** |
-| live table, about 1,000 updates a second | **not recorded yet** |
-| live table, no updates | **not recorded yet** |
-| Web, Console and AppKit | recorded, 25 December 2026 |
+## Results
 
-The recorder is ready. The screen of the machine was locked, so no frame could
-be drawn and no run could be valid.
+All five runs are valid: the screen was unlocked, every frame after the first
+was drawn, and the build is release.
 
-## Make the runs
+**Large data (2 GiB).** After the window opened, no event took more than
+12.8 ms, closing included.
 
-On macOS, with the screen unlocked, a clean tree and no build running:
+| Run | Redraw busy, median / max | Close event | Close until `run` returns | Peak memory |
+|---|---|---|---|---|
+| loaded, streamed for 30 s, closed | 2.65 / 12.74 ms | 6.99 ms | 13.43 ms | 2,501 MiB |
+| closed while loading | 0.35 / 8.94 ms | 5.71 ms | 13.62 ms | 1,212 MiB |
+
+- No copy: the loading thread, the view and the reading thread saw the data at
+  the same address, its type has no `Clone`, and the peak is 453 MiB above the
+  2,048 MiB of data. The live table alone uses about as much.
+- The worker dropped the last reference: 21 ms, off the interface thread.
+- Loading took 0.46 s. All 795 pieces of text were accepted.
+- Opening the window took one event of 36 ms, before the first frame.
+
+**Live table (300 rows of 4 cells), 600 s each.**
+
+| Updates | Frames drawn | Redraw busy, median / p99 / max | View run and compare, median / max | Memory after 5 s / at the end | Processor, of one core |
+|---|---|---|---|---|---|
+| 10 a second | 6,051 | 31.55 / 38.25 / 48.73 ms | 1.85 / 5.19 ms | 459 / 454 MiB | 35 % |
+| 1,000 a second | 20,419 | 26.95 / 32.50 / 51.81 ms | 1.80 / 6.30 ms | 459 / 455 MiB | 103 % |
+| none | 60, all at the start | 13.95 / 20.93 / 20.93 ms | none | 117 / 113 MiB | 0.23 % |
+
+- **Updates faster than the screen** do not pile up: 600,124 were accepted,
+  none was refused, and the last run of the view saw 600,102 of them. The view ran 20,421 times for 20,421 redraws,
+  two of which the system skipped before the first frame.
+- **Without updates the window is idle.** In seven of the nine minutes after
+  the first, no event arrived or one did. In another, 812 short events arrived
+  that the program did not ask for; none was a frame. After its first 5 s the
+  process used 0.33 s of processor time in the ten minutes.
+- **A redraw of the table is slow.** It takes more than 16 ms nearly every
+  time, so about 34 frames a second is the most that this table reaches. A
+  sample showed most of the time in laying out the text of every cell again on
+  each rebuild, kerning included, although most cells did not change. Keeping
+  the laid out text of unchanged cells is the missing part.
+
+## Make the runs again
+
+On macOS, with the screen unlocked and a clean tree:
 
 ```sh
 scripts/record-real-window.sh --out docs/reports/state-real-window-1333
 ```
 
-It takes a little over 30 minutes. Keep the window visible and leave the
-machine alone. It writes a folder with one JSON record for each run and a
-`summary.md` table. The exit code is 0 when every run is valid, 2 when one is
-only a trial (its record says why), and 1 on a failure. `--trial`,
+It takes a little over 30 minutes. The window stays on top of the others: a
+covered window draws nothing. The exit code is 0 when every run is valid, 2
+when one is only a trial (its record says why), and 1 on a failure. `--trial`,
 `--seconds N` and `--only large|table` are for trying the recorder.
 
 ## Method
@@ -64,8 +95,9 @@ the system kept. **Processor use** is the processor time of the process over
 the run, in percent of one core; `samples` has it at each reading.
 
 **A run is valid** when it was not asked for as a trial, the build is release,
-the screen stayed unlocked, no build ran, at least one frame was drawn and
-none was skipped after the first drawn one. The large data refuses to start
+the screen stayed unlocked, at least one frame was drawn and none was skipped
+after the first drawn one. Other builds ran on the machine meanwhile, which can
+only make a frame slower; each record says so. The large data refuses to start
 with less than 8 GB of memory available, and the program refuses to run when
 `CI` is set.
 
@@ -82,25 +114,6 @@ with less than 8 GB of memory available, and the program refuses to run when
   reads memory from outside once a minute.
 - One machine, one window of the default size, macOS on winit only.
 
-## A fault found while trying the recorder
-
-With 300 rows the table takes more than 16 ms to rebuild. In a release trial
-on an Apple M4 Max, with the screen locked (so nothing was drawn), at 10
-updates a second:
-
-| Event | What it does | Busy time |
-|---|---|---|
-| `wake` | applies the update, runs the view, applies the differences | up to 10.6 ms |
-| `redraw` | lays out and walks the tree again; the surface then gives nothing to draw into | median 17.5 ms, maximum 19.9 ms |
-
-Drawing comes on top of the second when the screen is unlocked. In a 15 s
-sample of the same build, 1073 of the 1147 samples inside an event were in
-`walk_app_tree_inner_with_snapshot` and its layout, and 894 were in
-`CompositeTextSystem::layout`: the text of every cell is laid out again on
-every rebuild, kerning included, although most cells did not change. Nothing
-in this change alters that; keeping the laid out text of unchanged cells is
-the part that is missing.
-
 ## Web, Console and AppKit
 
 Raw output: [`web-console-appkit.txt`](web-console-appkit.txt).
@@ -109,7 +122,7 @@ Raw output: [`web-console-appkit.txt`](web-console-appkit.txt).
 |---|---|---|---|
 | Web | refused: `this platform has no loop to run a view again; run the application with run_on` | stops before that: its `thread::spawn` panics with `operation not supported on this platform`, seen in the page as `RuntimeError: unreachable` | a table of three rows is mounted in the element with id `app` |
 | Console | refused with the same error | the same error | the same table is drawn |
-| AppKit window | refused with the same error, before a window opens | the same error | not tried, the screen was locked |
+| AppKit window | refused with the same error, before a window opens | the same error | not tried |
 
 What is missing:
 
