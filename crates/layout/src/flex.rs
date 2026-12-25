@@ -1287,7 +1287,7 @@ fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id
         return false;
     };
     if is_out_of_flow(tree, id)
-        || node.resolved.at_viewport(viewport_width).hidden
+        || tree.is_node_hidden_at(node, viewport_width)
         || mikui_runtime::view_geometry::FollowChildVisibility::source(tree, id)
             .is_some_and(|child| child.at_viewport(viewport_width).hidden)
         || node.class.conversation()

@@ -3,8 +3,8 @@ use super::{overlay, Button, Component, LowerToTree, LoweringRegistry, ScrollAre
 pub use crate::headless::surface::{Edge, SnapPoint};
 use mikui_runtime::{
     view_geometry::{
-        CornerPinned, ElementAttributes, FillFrom, Frameless, ShrinkToFit, Spacing, SpacingAt,
-        ViewGeometry,
+        CornerPinned, ElementAttributes, FillFrom, Frameless, ShownAt, ShrinkToFit, Spacing,
+        SpacingAt, ViewGeometry,
     },
     AppTree, ClassParseError, NodeId, TextVariant,
 };
@@ -185,12 +185,13 @@ impl Drawer {
         let from = style.geometry.breakpoint;
         let wide = self.wide.unwrap_or(self.edge);
         let side = |edge| matches!(edge, Edge::Left | Edge::Right);
+        let narrow_center = self.edge == Edge::Center;
         let center = wide == Edge::Center;
         // Spacing on an edge below the breakpoint and from it, or of a centered
-        // panel from it.
+        // panel on either side of it.
         let spacing = |narrow: SpacingAt, edge: SpacingAt, centered: SpacingAt| Spacing {
             from,
-            narrow,
+            narrow: if narrow_center { centered } else { narrow },
             wide: if center { centered } else { edge },
         };
         let at = |inline, top, bottom, gap| SpacingAt {
@@ -216,18 +217,9 @@ impl Drawer {
             ),
         );
         tree.set_presentation(panel, style.frame);
-        let edge_name = |edge| match edge {
-            Edge::Top => "top",
-            Edge::Right => "right",
-            Edge::Bottom => "bottom",
-            Edge::Left => "left",
-            Edge::Center => "center",
-        };
         tree.set_presentation(
             panel,
             ElementAttributes(vec![
-                ("data-edge", edge_name(self.edge).into()),
-                ("data-wide-edge", edge_name(wide).into()),
                 (
                     "data-snaps",
                     if self.stops.is_empty() {
@@ -253,14 +245,21 @@ impl Drawer {
                     style.mobile_handle_row
                 },
             )?;
-            tree.set_presentation(
-                row,
-                ElementAttributes(vec![
-                    ("data-overlay-swipe-handle", "".into()),
-                    ("aria-hidden", "true".into()),
-                    ("data-slot", "drawer-handle".into()),
-                ]),
-            );
+            let mut attributes = vec![
+                ("data-overlay-swipe-handle", "".into()),
+                ("aria-hidden", "true".into()),
+                ("data-slot", "drawer-handle".into()),
+            ];
+            if !self.handle {
+                attributes.push(("data-narrow-only", "".into()));
+                let shown = ShownAt {
+                    from,
+                    narrow: true,
+                    wide: false,
+                };
+                tree.set_presentation(row, shown);
+            }
+            tree.set_presentation(row, ElementAttributes(attributes));
             tree.set_presentation(
                 row,
                 ViewGeometry {
@@ -329,12 +328,14 @@ impl Drawer {
                 ElementAttributes(vec![("data-slot", "drawer-description".into())]),
             );
             // A centered panel sets it as a dialog does, without balancing.
-            let balance = if center {
-                mikui_style::element::BalancedText::BELOW_MD
-            } else {
-                mikui_style::element::BalancedText::ALWAYS
-            };
-            tree.set_presentation(description, balance);
+            if !center {
+                tree.set_presentation(description, mikui_style::element::BalancedText::ALWAYS);
+            } else if !narrow_center {
+                let below = mikui_style::element::BalancedText {
+                    below_px: Some(from),
+                };
+                tree.set_presentation(description, below);
+            }
         }
         let body_space = at(pad, pad, pad, pad);
         let body_spacing = spacing(body_space, body_space, at(0., 0., 0., pad));
@@ -376,7 +377,11 @@ impl Drawer {
                 }
                 tree.set_presentation(
                     placeholder,
-                    spacing(shape(narrow_own), shape(wide_own), shape(wide_own)),
+                    Spacing {
+                        from,
+                        narrow: shape(narrow_own),
+                        wide: shape(wide_own),
+                    },
                 );
                 tree.set_presentation(
                     placeholder,
@@ -450,7 +455,7 @@ impl Drawer {
             }
         }
         // Last, so that the content keeps the initial focus.
-        if center {
+        if narrow_center || center {
             let corner = Button::new("")
                 .accessible_name("Close")
                 .size(super::ButtonSize::IconSm)
@@ -459,11 +464,18 @@ impl Drawer {
                     super::ButtonIconPosition::Start,
                     super::icon::glyph::cross_document(),
                 )
-                .class("hidden md:flex")
                 .on_press(|| {});
             let mut corner = corner;
             corner.set_rounded(style.round_controls);
             let id = corner.lower_to_tree(tree, panel, registry)?;
+            if narrow_center != center {
+                let shown = ShownAt {
+                    from,
+                    narrow: narrow_center,
+                    wide: center,
+                };
+                tree.set_presentation(id, shown);
+            }
             // Against the panel's corner, not its padded content.
             let inset = space.close_inset - space.center_padding;
             tree.set_presentation(

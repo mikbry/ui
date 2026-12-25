@@ -4031,7 +4031,7 @@ impl WgpuApp {
                 return;
             };
             // A retirement callback can hide a subtree after layout.
-            if node.resolved.at_viewport(width).hidden {
+            if tree.is_node_hidden_at(node, width) {
                 return;
             }
             // A count change takes effect immediately, even though layout

@@ -3055,6 +3055,9 @@
     padding-top: 6px;
     align-items: center;
   }
+  /* The renderer writes the edge the panel is on as `data-edge`, and
+     `data-past-breakpoint` from the recipe's breakpoint up. A nested Drawer's
+     panel is inside its parent's, so these select children only. */
   [data-slot="drawer-header"] {
     flex: none;
     gap: var(--mikui-narrow-gap, 2px);
@@ -3083,7 +3086,7 @@
       var(--mikui-narrow-bottom, 16px);
   }
   [data-slot="drawer-placeholder"] { flex: 1 1 auto; }
-  dialog:is([data-edge="top"], [data-edge="bottom"])[data-snaps="false"] {
+  dialog:is([data-edge="top"], [data-edge="bottom"], [data-edge="center"])[data-snaps="false"] {
     /* Its own height, less what a short window takes. */
     & > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"] {
       flex: 0 1 auto;
@@ -3093,62 +3096,69 @@
     }
   }
   [data-slot="drawer-close-button"] { display: none !important; }
-  @media (min-width: 768px) {
-    [data-slot="drawer-header"] {
+  dialog[data-slot="drawer-content"][data-past-breakpoint] {
+    & > [data-slot="drawer-handle"][data-narrow-only] { display: none !important; }
+    & > [data-slot="drawer-header"] {
       gap: var(--mikui-wide-gap, 6px);
       padding: var(--mikui-wide-top, 16px) var(--mikui-wide-inline, 16px)
         var(--mikui-wide-bottom, 0);
     }
-    dialog:is([data-wide-edge="left"], [data-wide-edge="right"], [data-wide-edge="center"])
-      > [data-slot="drawer-header"] { text-align: start; }
-    dialog:is([data-wide-edge="top"], [data-wide-edge="bottom"]) > [data-slot="drawer-header"] {
-      text-align: center;
+    & > [data-slot="drawer-body"] {
+      gap: var(--mikui-wide-gap, 16px);
+      padding: var(--mikui-wide-top, 16px) var(--mikui-wide-inline, 16px)
+        var(--mikui-wide-bottom, 16px);
     }
-    dialog[data-slot="drawer-content"]:is([data-wide-edge="left"], [data-wide-edge="right"])
-      > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"][data-shape] {
-      flex: 1 1 auto;
-      height: auto;
-      aspect-ratio: auto;
+    & > [data-slot="drawer-footer"] {
+      gap: var(--mikui-wide-gap, 8px);
+      padding: var(--mikui-wide-top, 0) var(--mikui-wide-inline, 16px)
+        var(--mikui-wide-bottom, 16px);
     }
-    dialog:is([data-wide-edge="top"], [data-wide-edge="bottom"], [data-wide-edge="center"])[data-snaps="false"]
-      > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"] {
-      flex: 0 1 auto;
-      min-height: 0;
-      &[data-shape="block"] { height: 20rem; }
-      &[data-shape="ratio"] { aspect-ratio: var(--mikui-shape); }
+  }
+  dialog[data-slot="drawer-content"][data-edge="center"] {
+    gap: var(--mikui-narrow-gap, 24px);
+    padding: var(--mikui-narrow-top, 24px) var(--mikui-narrow-inline, 24px)
+      var(--mikui-narrow-bottom, 24px);
+    border: 0;
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 5%, transparent),
+      0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
+    & > :is([data-slot="drawer-body"], [data-slot="drawer-footer"]) {
+      padding: var(--mikui-narrow-top, 0) var(--mikui-narrow-inline, 0)
+        var(--mikui-narrow-bottom, 0);
     }
-    dialog[data-slot="drawer-content"][data-wide-edge="center"] {
-      gap: var(--mikui-wide-gap, 24px);
-      padding: var(--mikui-wide-top, 24px) var(--mikui-wide-inline, 24px)
-        var(--mikui-wide-bottom, 24px);
-      border: 0;
-      box-shadow:
-        0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 5%, transparent),
-        0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
-      & > :is([data-slot="drawer-body"], [data-slot="drawer-footer"]) {
-        padding: var(--mikui-wide-top, 0) var(--mikui-wide-inline, 0)
-          var(--mikui-wide-bottom, 0);
-      }
-      /* The recipe's gap and top there make room for a taller title box,
-         which this stylesheet does not have. */
-      & > [data-slot="drawer-header"] {
-        gap: calc(var(--mikui-wide-gap, 2px) - var(--mikui-wide-top, -4px));
-        padding: 0;
-      }
-      & [data-slot="drawer-title"].text-base:not([class*="leading-"]) { line-height: 1rem; }
-      & [data-slot="drawer-description"] { text-wrap: wrap; }
-      & > [data-slot="drawer-close-button"] {
-        display: flex !important;
-        position: absolute;
-        inset-block-start: 16px;
-        inset-inline-end: 16px;
-      }
+    /* The recipe's gap and top there make room for a taller title box,
+       which this stylesheet does not have. */
+    & > [data-slot="drawer-header"] {
+      gap: calc(var(--mikui-narrow-gap, 2px) - var(--mikui-narrow-top, -4px));
+      padding: 0;
     }
-    .dark dialog[data-slot="drawer-content"][data-wide-edge="center"] {
-      box-shadow:
-        0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 10%, transparent),
-        0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
+    & > [data-slot="drawer-header"]
+      > [data-slot="drawer-title"].text-base:not([class*="leading-"]) { line-height: 1rem; }
+    & > [data-slot="drawer-header"] > [data-slot="drawer-description"] { text-wrap: wrap; }
+    & > [data-slot="drawer-close-button"] {
+      display: flex !important;
+      position: absolute;
+      inset-block-start: 16px;
+      inset-inline-end: 16px;
     }
+  }
+  dialog[data-slot="drawer-content"][data-past-breakpoint][data-edge="center"] {
+    gap: var(--mikui-wide-gap, 24px);
+    padding: var(--mikui-wide-top, 24px) var(--mikui-wide-inline, 24px)
+      var(--mikui-wide-bottom, 24px);
+    & > :is([data-slot="drawer-body"], [data-slot="drawer-footer"]) {
+      padding: var(--mikui-wide-top, 0) var(--mikui-wide-inline, 0)
+        var(--mikui-wide-bottom, 0);
+    }
+    & > [data-slot="drawer-header"] {
+      gap: calc(var(--mikui-wide-gap, 2px) - var(--mikui-wide-top, -4px));
+      padding: 0;
+    }
+  }
+  .dark dialog[data-slot="drawer-content"][data-edge="center"] {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 10%, transparent),
+      0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
   }
 }
 

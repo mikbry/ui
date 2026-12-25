@@ -262,4 +262,23 @@ mod tests {
         assert_eq!(app.selectables[app.app.selected_index()].id(), trigger);
         assert!(!app.dismiss_surface());
     }
+
+    /// A terminal is wider than any breakpoint, so only the wide edge's close
+    /// button is a control.
+    #[test]
+    fn a_drawers_close_button_is_a_control_only_where_it_is_shown() {
+        use mikui_core::components::drawer::Edge;
+        for (side, wide, controls) in [
+            (Edge::Center, Edge::Bottom, 0),
+            (Edge::Bottom, Edge::Center, 1),
+        ] {
+            let drawer = Drawer::new(Button::new("Open"), "Title")
+                .side(side)
+                .wide_side(wide);
+            let mut app = Mikui::new().unwrap().child(drawer);
+            app.handle_resize((80, 24));
+            app.handle_enter();
+            assert_eq!(app.selectables.len(), controls, "{side:?} to {wide:?}");
+        }
+    }
 }

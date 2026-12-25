@@ -19,8 +19,7 @@ impl LeafContext {
             ancestor_style: self.ancestor_style.for_node(tree, node),
             // Same visibility probe as the full walker. Each leaf's own
             // visibility is already part of its Node comparison.
-            ancestor_hidden: self.ancestor_hidden
-                || node.resolved.at_viewport(f32::INFINITY).hidden,
+            ancestor_hidden: self.ancestor_hidden || tree.is_node_hidden_at(node, f32::INFINITY),
         }
     }
 }

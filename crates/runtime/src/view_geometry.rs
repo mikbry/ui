@@ -184,6 +184,26 @@ impl Spacing {
     }
 }
 
+/// Show a View only on the named sides of the viewport width `from`. Elsewhere
+/// it takes no space, paint or focus and is not announced. The DOM renderer
+/// does not read this: its stylesheet has to hide such an element itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShownAt {
+    pub from: f32,
+    pub narrow: bool,
+    pub wide: bool,
+}
+
+impl ShownAt {
+    pub fn at(&self, viewport_width: f32) -> bool {
+        if viewport_width >= self.from {
+            self.wide
+        } else {
+            self.narrow
+        }
+    }
+}
+
 /// A child taken out of its parent's column and placed against the top and
 /// inline end of the parent's content box.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

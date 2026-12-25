@@ -110,7 +110,8 @@ pub fn drawer() -> DrawerRecipe {
         root: "flex flex-col items-center",
         panel: "flex flex-col",
         handle_row: "flex flex-col items-center shrink-0",
-        mobile_handle_row: "flex flex-col items-center shrink-0 md:hidden",
+        // `geometry.breakpoint` hides it, not a class.
+        mobile_handle_row: "flex flex-col items-center shrink-0",
         handle: "shrink-0",
         header: "flex flex-col shrink-0",
         title: "text-base font-medium",
