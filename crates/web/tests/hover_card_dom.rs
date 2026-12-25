@@ -651,7 +651,12 @@ async fn escape_from_a_focused_menu_item_is_left_to_the_menu_while_a_preview_is_
     // The pending preview was not cancelled by it and still opens.
     advance(41.);
     until("the pending preview opens", open).await;
-    // A second Escape, from outside any menu, now dismisses the card.
+    // Open or pending, the key belongs to the menu.
+    item.dispatch_event(&escape_event())
+        .expect("dispatch_event");
+    assert_eq!(*seen.borrow(), 2, "the menu receives the second Escape");
+    assert!(open(), "the open preview is left alone");
+    // An Escape from outside any menu now dismisses the card.
     document()
         .body()
         .unwrap()
