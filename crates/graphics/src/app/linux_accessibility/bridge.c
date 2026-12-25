@@ -23,6 +23,7 @@
 #define APPLICATION ATSPI_DBUS_INTERFACE_APPLICATION
 #define COMPONENT ATSPI_DBUS_INTERFACE_COMPONENT
 #define ACTION ATSPI_DBUS_INTERFACE_ACTION
+#define SELECTION ATSPI_DBUS_INTERFACE_SELECTION
 #define EQ(a,b) (strcmp((a), (b)) == 0)
 #define POLL_ITERATIONS 32
 
@@ -55,6 +56,17 @@ static const char xml[] =
     METHOD("GetPosition", IN("u") OUT("i") OUT("i"))
     METHOD("GetSize", OUT("i") OUT("i"))
     METHOD("GrabFocus", OUT("b"))
+    METHOD("Contains", IN("i") IN("i") IN("u") OUT("b"))
+    METHOD("GetAccessibleAtPoint", IN("i") IN("i") IN("u") OUT("(so)"))
+    "</interface><interface name='" SELECTION "'>"
+    PROP("NSelectedChildren","i")
+    METHOD("GetSelectedChild", IN("i") OUT("(so)"))
+    METHOD("SelectChild", IN("i") OUT("b"))
+    METHOD("DeselectSelectedChild", IN("i") OUT("b"))
+    METHOD("IsChildSelected", IN("i") OUT("b"))
+    METHOD("SelectAll", OUT("b"))
+    METHOD("ClearSelection", OUT("b"))
+    METHOD("DeselectChild", IN("i") OUT("b"))
     "</interface><interface name='" ACTION "'>"
     PROP("NActions","i")
     METHOD("GetActions", OUT("a(sss)"))
@@ -67,18 +79,84 @@ static const char xml[] =
     METHOD("GetItems", OUT("a" ITEM))
     "</interface></node>";
 
-// Order matches the Rust Role enum.
-static const guint roles[] = {
-    ATSPI_ROLE_FRAME, ATSPI_ROLE_PANEL, ATSPI_ROLE_LABEL, ATSPI_ROLE_PUSH_BUTTON,
-    ATSPI_ROLE_PROGRESS_BAR
+// Order matches the Rust Role enum. The names are those of libatspi.
+static const struct { guint role; const char *name; } roles[] = {
+    { ATSPI_ROLE_FRAME, "frame" },
+    { ATSPI_ROLE_PANEL, "panel" },
+    { ATSPI_ROLE_LABEL, "label" },
+    { ATSPI_ROLE_PUSH_BUTTON, "push button" },
+    { ATSPI_ROLE_PROGRESS_BAR, "progress bar" },
+    { ATSPI_ROLE_MENU, "menu" },
+    { ATSPI_ROLE_MENU_BAR, "menu bar" },
+    { ATSPI_ROLE_MENU_ITEM, "menu item" },
+    { ATSPI_ROLE_CHECK_MENU_ITEM, "check menu item" },
+    { ATSPI_ROLE_RADIO_MENU_ITEM, "radio menu item" },
+    { ATSPI_ROLE_LIST_BOX, "list box" },
+    { ATSPI_ROLE_LIST_ITEM, "list item" },
+    { ATSPI_ROLE_COMBO_BOX, "combo box" },
+    { ATSPI_ROLE_DIALOG, "dialog" },
+    { ATSPI_ROLE_ALERT, "alert" },
+    { ATSPI_ROLE_TOOL_TIP, "tool tip" },
+    { ATSPI_ROLE_LINK, "link" },
+    { ATSPI_ROLE_LANDMARK, "landmark" },
+    { ATSPI_ROLE_NOTIFICATION, "notification" },
+    { ATSPI_ROLE_STATUS_BAR, "status bar" },
+    { ATSPI_ROLE_HEADING, "heading" },
+    { ATSPI_ROLE_IMAGE, "image" },
 };
+
+// What bridge.rs sets in MikuiAtspiNode.states, in its order.
+enum {
+    IS_DISABLED = 1u << 0, IS_FOCUSABLE = 1u << 1, HAS_PRESS = 1u << 2,
+    IS_FOCUSED = 1u << 3, IS_LIVE = 1u << 4, IS_ACTIVE = 1u << 5,
+};
+
+// The bits of MikuiAtspiNode.flags, in the order of the Rust module `flag`.
+enum {
+    EXPANDABLE = 1u << 0, EXPANDED = 1u << 1, HAS_POPUP = 1u << 2,
+    CHECKABLE = 1u << 3, CHECKED = 1u << 4, SELECTABLE = 1u << 5,
+    SELECTED = 1u << 6, MODAL = 1u << 7, MULTISELECTABLE = 1u << 8,
+    LIST = 1u << 9, SELECTION_CHANGED = 1u << 10,
+};
+
+// The flags that are states, with the detail of their change event.
+static const struct { uint32_t flag; guint state; const char *detail; } states[] = {
+    { EXPANDABLE, ATSPI_STATE_EXPANDABLE, "expandable" },
+    { EXPANDED, ATSPI_STATE_EXPANDED, "expanded" },
+    { HAS_POPUP, ATSPI_STATE_HAS_POPUP, "has-popup" },
+    { CHECKABLE, ATSPI_STATE_CHECKABLE, "checkable" },
+    { CHECKED, ATSPI_STATE_CHECKED, "checked" },
+    { SELECTABLE, ATSPI_STATE_SELECTABLE, "selectable" },
+    { SELECTED, ATSPI_STATE_SELECTED, "selected" },
+    { MODAL, ATSPI_STATE_MODAL, "modal" },
+    { MULTISELECTABLE, ATSPI_STATE_MULTISELECTABLE, "multiselectable" },
+};
+
+// What SelectChild does with a child, decided by the caller.
+enum { CHOOSE_REFUSE, CHOOSE_NOTHING, CHOOSE_PRESS };
+
+// One object of a frame as the caller hands it over. Everything it points to is
+// copied before mikui_atspi_add returns. An ID of 0, the frame's, is no
+// relation.
+typedef struct {
+    uint64_t id, parent, controls, labelled_by;
+    const char *name, *description, *value; // value is NULL where there is none
+    const uint64_t *described_by;
+    uint32_t described_len, role, flags, level, rank, announce, choose, states;
+    int32_t bounds[4];
+} MikuiAtspiNode;
+_Static_assert(sizeof(MikuiAtspiNode) ==
+               4 * sizeof(uint64_t) + 4 * sizeof(void *) + 12 * 4,
+               "MikuiAtspiNode differs from RawNode in bridge.rs");
+
 typedef struct Node {
-    uint64_t id;
-    char *path, *name, *description;
+    uint64_t id, controls, labelled_by, *described_by;
+    char *path, *name, *description, *value;
     struct Node *parent;
     GPtrArray *children;
     int index, bounds[4];
     guint role;
+    uint32_t described_len, flags, level, rank, announce, choose;
     gboolean disabled, focusable, press, focused, live, active;
 } Node;
 
@@ -126,6 +204,8 @@ static void free_node(gpointer data) {
     g_free(node->path);
     g_free(node->name);
     g_free(node->description);
+    g_free(node->value);
+    g_free(node->described_by);
     g_ptr_array_unref(node->children);
     g_free(node);
 }
@@ -148,29 +228,41 @@ static char *path_for(uint64_t id) {
     return g_strdup_printf(BASE "/n%" G_GUINT64_FORMAT, (guint64)id);
 }
 
-void mikui_atspi_add(Bus *bus, uint64_t id, uint64_t parent, const char *name,
-                     const char *description, uint32_t role, const int32_t *bounds,
-                     int disabled, int focusable, int press, int focused, int live, int active) {
-    g_autofree char *parent_path = id ? path_for(parent) : g_strdup(ROOT);
+void mikui_atspi_add(Bus *bus, const MikuiAtspiNode *given) {
+    g_autofree char *parent_path = given->id ? path_for(given->parent) : g_strdup(ROOT);
     Node *ancestor = g_hash_table_lookup(bus->next, parent_path);
-    g_assert(ancestor && role < G_N_ELEMENTS(roles));
+    g_assert(ancestor && given->role < G_N_ELEMENTS(roles));
     Node *node = g_new0(Node, 1);
-    node->path = path_for(id);
-    node->id = id;
-    node->name = g_strdup(name);
-    node->description = g_strdup(description);
-    node->role = roles[role];
+    node->path = path_for(given->id);
+    node->id = given->id;
+    node->name = g_strdup(given->name);
+    node->description = g_strdup(given->description);
+    node->value = g_strdup(given->value);
+    node->role = roles[given->role].role;
     node->parent = ancestor;
     node->children = g_ptr_array_new();
     node->index = ancestor->children->len;
     g_ptr_array_add(ancestor->children, node);
-    memcpy(node->bounds, bounds, sizeof node->bounds);
-    node->disabled = disabled;
-    node->focusable = focusable;
-    node->press = press;
-    node->focused = focused;
-    node->live = live;
-    node->active = active;
+    memcpy(node->bounds, given->bounds, sizeof node->bounds);
+    node->controls = given->controls;
+    node->labelled_by = given->labelled_by;
+    node->described_len = given->described_len;
+    if (node->described_len) {
+        node->described_by = g_new(uint64_t, node->described_len);
+        memcpy(node->described_by, given->described_by,
+               node->described_len * sizeof *node->described_by);
+    }
+    node->flags = given->flags;
+    node->level = given->level;
+    node->rank = given->rank;
+    node->announce = given->announce;
+    node->choose = given->choose;
+    node->disabled = (given->states & IS_DISABLED) != 0;
+    node->focusable = (given->states & IS_FOCUSABLE) != 0;
+    node->press = (given->states & HAS_PRESS) != 0;
+    node->focused = (given->states & IS_FOCUSED) != 0;
+    node->live = (given->states & IS_LIVE) != 0;
+    node->active = (given->states & IS_ACTIVE) != 0;
     g_ptr_array_add(bus->next_order, node);
     g_hash_table_insert(bus->next, node->path, node);
 }
@@ -217,8 +309,13 @@ static Node *frame_of(GPtrArray *order) {
 static GVariant *state(Node *node);
 
 static GVariant *interface_names(Node *node) {
-    const char *names[] = { ACCESSIBLE, node->parent ? COMPONENT : APPLICATION,
-                            node->press ? ACTION : NULL, NULL };
+    const char *names[5];
+    int count = 0;
+    names[count++] = ACCESSIBLE;
+    names[count++] = node->parent ? COMPONENT : APPLICATION;
+    if (node->press) names[count++] = ACTION;
+    if (node->flags & LIST) names[count++] = SELECTION;
+    names[count] = NULL;
     return g_variant_new_strv(names, -1);
 }
 
@@ -255,6 +352,14 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
             event(bus, node, "StateChanged", "enabled", !node->disabled, g_variant_new_int32(0));
             event(bus, node, "StateChanged", "sensitive", !node->disabled, g_variant_new_int32(0));
         }
+        for (guint s = 0; s < G_N_ELEMENTS(states); s++) {
+            gboolean set = (node->flags & states[s].flag) != 0;
+            if (set != ((other->flags & states[s].flag) != 0))
+                event(bus, node, "StateChanged", states[s].detail, set, g_variant_new_int32(0));
+        }
+        if (node->role != other->role)
+            event(bus, node, "PropertyChange", "accessible-role", 0,
+                  g_variant_new_uint32(node->role));
         if (!EQ(node->description, other->description))
             event(bus, node, "PropertyChange", "accessible-description", 0,
                   g_variant_new_string(node->description));
@@ -266,6 +371,19 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
         if (memcmp(node->bounds, other->bounds, sizeof node->bounds) != 0)
             event(bus, node, "BoundsChanged", "", 0, g_variant_new("(iiii)",
                 node->bounds[0], node->bounds[1], node->bounds[2], node->bounds[3]));
+    }
+}
+
+// What a presented frame says beside its states: a changed choice, and a live
+// region that appeared or has a new text. The caller decides which.
+static void notices(Bus *bus, GPtrArray *order) {
+    for (guint i = 0; i < order->len; i++) {
+        Node *node = g_ptr_array_index(order, i);
+        if (node->flags & SELECTION_CHANGED)
+            event(bus, node, "SelectionChanged", "", 0, g_variant_new_int32(0));
+        if (node->announce)
+            event(bus, node, "Announcement", "", node->announce,
+                  g_variant_new_string(node->name));
     }
 }
 
@@ -297,12 +415,22 @@ void mikui_atspi_commit(Bus *bus) {
         // a presentation retry never re-activates a window that kept focus.
         changes(bus, old_order, bus->frame, FALSE);
         changes(bus, bus->order, old, TRUE);
+        notices(bus, bus->order);
         if (frame && frame->active != bus->announced_active)
             set_active(bus, frame->path, frame->active);
         focus_gains(bus, bus->order, old);
         g_ptr_array_unref(old_order);
         g_hash_table_unref(old);
     }
+}
+
+// The index-th selected child of a list, or NULL.
+static Node *selected_child(Node *node, int index) {
+    for (guint i = 0; index >= 0 && i < node->children->len; i++) {
+        Node *child = g_ptr_array_index(node->children, i);
+        if ((child->flags & SELECTED) && !index--) return child;
+    }
+    return NULL;
 }
 
 static GVariant *property(GDBusConnection *connection, const char *sender, const char *path,
@@ -319,6 +447,11 @@ static GVariant *property(GDBusConnection *connection, const char *sender, const
     if (EQ(key, "Parent")) return node->parent ? reference(bus, node->parent) : g_variant_ref(bus->desktop);
     if (EQ(key, "ChildCount")) return g_variant_new_int32(node->children->len);
     if (EQ(key, "NActions")) return g_variant_new_int32(node->press);
+    if (EQ(key, "NSelectedChildren")) {
+        int count = 0;
+        while (selected_child(node, count)) count++;
+        return g_variant_new_int32(count);
+    }
     if (EQ(key, "Id")) return g_variant_new_int32(bus->app_id);
     if (EQ(key, "ToolkitName")) return g_variant_new_string("mikui");
     if (EQ(key, "AtspiVersion")) return g_variant_new_string("2.1");
@@ -345,14 +478,10 @@ static gboolean set_property(GDBusConnection *connection, const char *sender, co
 }
 
 static const char *role_name(guint role) {
-    switch (role) {
-        case ATSPI_ROLE_APPLICATION: return "application";
-        case ATSPI_ROLE_FRAME: return "frame";
-        case ATSPI_ROLE_LABEL: return "label";
-        case ATSPI_ROLE_PUSH_BUTTON: return "push button";
-        case ATSPI_ROLE_PROGRESS_BAR: return "progress bar";
-        default: return "panel";
-    }
+    if (role == ATSPI_ROLE_APPLICATION) return "application";
+    for (guint i = 0; i < G_N_ELEMENTS(roles); i++)
+        if (roles[i].role == role) return roles[i].name;
+    return "panel";
 }
 
 static GVariant *state(Node *node) {
@@ -361,7 +490,11 @@ static GVariant *state(Node *node) {
     if (!node->disabled)
         bits |= (1u << ATSPI_STATE_ENABLED) | (1u << ATSPI_STATE_SENSITIVE);
     if (node->focusable) bits |= 1u << ATSPI_STATE_FOCUSABLE;
-    if (node->focused) bits |= 1u << ATSPI_STATE_FOCUSED;
+    // A highlighted row is focused while its component keeps the keyboard.
+    if (node->focused)
+        bits |= (1u << ATSPI_STATE_FOCUSABLE) | (1u << ATSPI_STATE_FOCUSED);
+    for (guint i = 0; i < G_N_ELEMENTS(states); i++)
+        if (node->flags & states[i].flag) bits |= G_GUINT64_CONSTANT(1) << states[i].state;
     if (node->active) bits |= 1u << ATSPI_STATE_ACTIVE;
     guint32 words[] = { (guint32)bits, (guint32)(bits >> 32) };
     return g_variant_new_fixed_array(G_VARIANT_TYPE_UINT32, words, 2, 4);
@@ -376,15 +509,137 @@ static GVariant *request(Bus *bus, Node *node, int action, gboolean supported) {
     return g_variant_new("(b)", accepted);
 }
 
-static GVariant *call(Bus *bus, Node *node, const char *method, GVariant *params) {
+// The object with this ID in the published frame, or NULL: a relation may name
+// an object that is not there.
+static Node *find(Bus *bus, uint64_t id) {
+    if (!id) return NULL;
+    g_autofree char *path = path_for(id);
+    return g_hash_table_lookup(bus->frame, path);
+}
+
+static gboolean describes(Node *node, uint64_t id) {
+    for (uint32_t i = 0; i < node->described_len; i++)
+        if (node->described_by[i] == id) return TRUE;
+    return FALSE;
+}
+
+static void relation(Bus *bus, GVariantBuilder *set, guint type, GPtrArray *targets) {
+    if (targets->len) {
+        GVariantBuilder objects;
+        g_variant_builder_init(&objects, G_VARIANT_TYPE("a(so)"));
+        for (guint i = 0; i < targets->len; i++)
+            g_variant_builder_add_value(&objects, reference(bus, g_ptr_array_index(targets, i)));
+        g_variant_builder_add(set, "(ua(so))", type, &objects);
+    }
+    g_ptr_array_set_size(targets, 0);
+}
+
+// Both directions of each relation, from the frame as it is at the call.
+static GVariant *relations(Bus *bus, Node *node) {
+    GVariantBuilder set;
+    g_variant_builder_init(&set, G_VARIANT_TYPE("a(ua(so))"));
+    g_autoptr(GPtrArray) targets = g_ptr_array_new();
+    Node *other = find(bus, node->controls);
+    if (other) g_ptr_array_add(targets, other);
+    relation(bus, &set, ATSPI_RELATION_CONTROLLER_FOR, targets);
+    for (guint i = 0; node->id && i < bus->order->len; i++) {
+        other = g_ptr_array_index(bus->order, i);
+        if (other->controls == node->id) g_ptr_array_add(targets, other);
+    }
+    relation(bus, &set, ATSPI_RELATION_CONTROLLED_BY, targets);
+    for (uint32_t i = 0; i < node->described_len; i++) {
+        other = find(bus, node->described_by[i]);
+        if (other) g_ptr_array_add(targets, other);
+    }
+    relation(bus, &set, ATSPI_RELATION_DESCRIBED_BY, targets);
+    for (guint i = 0; node->id && i < bus->order->len; i++) {
+        other = g_ptr_array_index(bus->order, i);
+        if (describes(other, node->id)) g_ptr_array_add(targets, other);
+    }
+    relation(bus, &set, ATSPI_RELATION_DESCRIPTION_FOR, targets);
+    other = find(bus, node->labelled_by);
+    if (other) g_ptr_array_add(targets, other);
+    relation(bus, &set, ATSPI_RELATION_LABELLED_BY, targets);
+    return g_variant_new("(a(ua(so)))", &set);
+}
+
+static GVariant *attributes(Node *node) {
+    GVariantBuilder map;
+    g_variant_builder_init(&map, G_VARIANT_TYPE("a{ss}"));
+    if (node->value) g_variant_builder_add(&map, "{ss}", "valuetext", node->value);
+    if (node->level) {
+        char level[12];
+        g_snprintf(level, sizeof level, "%u", node->level);
+        g_variant_builder_add(&map, "{ss}", "level", level);
+    }
+    // The only landmark here is that of a Navigation Menu.
+    if (node->role == ATSPI_ROLE_LANDMARK)
+        g_variant_builder_add(&map, "{ss}", "xml-roles", "navigation");
+    return g_variant_new("(a{ss})", &map);
+}
+
+// The point of a call in window coordinates. There is no screen origin here.
+static gboolean window_point(Node *node, GVariant *params, gint64 *x, gint64 *y) {
+    gint32 given_x, given_y;
+    guint coords;
+    g_variant_get(params, "(iiu)", &given_x, &given_y, &coords);
+    *x = given_x;
+    *y = given_y;
+    if (coords == ATSPI_COORD_TYPE_PARENT && node->parent) {
+        *x += node->parent->bounds[0];
+        *y += node->parent->bounds[1];
+        return TRUE;
+    }
+    return coords == ATSPI_COORD_TYPE_WINDOW;
+}
+
+static gboolean holds(Node *node, gint64 x, gint64 y) {
+    return x >= node->bounds[0] && x < (gint64)node->bounds[0] + node->bounds[2] &&
+           y >= node->bounds[1] && y < (gint64)node->bounds[1] + node->bounds[3];
+}
+
+// The topmost painted of `node` and what it holds: a popup may lie outside its
+// parent. Of equal rank the later one in preorder is on top.
+static void topmost(Node *node, gint64 x, gint64 y, Node **found) {
+    if (holds(node, x, y) && (!*found || node->rank >= (*found)->rank)) *found = node;
+    for (guint i = 0; i < node->children->len; i++)
+        topmost(g_ptr_array_index(node->children, i), x, y, found);
+}
+
+static Node *child_at(Node *node, int index) {
+    return (guint)index < node->children->len ? g_ptr_array_index(node->children, index) : NULL;
+}
+
+// SelectChild and the other methods of the Selection interface.
+static GVariant *selection(Bus *bus, Node *node, const char *method, GVariant *params) {
+    // Nothing here can take a choice back, or make all of them at once.
+    if (EQ(method, "SelectAll") || EQ(method, "ClearSelection"))
+        return g_variant_new("(b)", FALSE);
+    int index;
+    g_variant_get(params, "(i)", &index);
+    if (EQ(method, "GetSelectedChild"))
+        return g_variant_new("(@(so))", reference(bus, selected_child(node, index)));
+    Node *child = child_at(node, index);
+    if (EQ(method, "IsChildSelected"))
+        return g_variant_new("(b)", child && (child->flags & SELECTED));
+    if (EQ(method, "SelectChild") && child) {
+        if (child->choose == CHOOSE_PRESS) return request(bus, child, 2, child->press);
+        return g_variant_new("(b)", child->choose == CHOOSE_NOTHING);
+    }
+    return g_variant_new("(b)", FALSE);
+}
+
+static GVariant *call(Bus *bus, Node *node, const char *interface, const char *method,
+                      GVariant *params) {
+    if (EQ(interface, SELECTION)) return selection(bus, node, method, params);
     if (EQ(method, "GetRole")) return g_variant_new("(u)", node->role);
     if (EQ(method, "GetRoleName") || EQ(method, "GetLocalizedRoleName"))
         return g_variant_new("(s)", role_name(node->role));
     if (EQ(method, "GetState")) return g_variant_new("(@au)", state(node));
     if (EQ(method, "GetIndexInParent")) return g_variant_new("(i)", node->index);
     if (EQ(method, "GetApplication")) return g_variant_new("((so))", unique(bus), ROOT);
-    if (EQ(method, "GetAttributes")) return g_variant_new("(a{ss})", NULL);
-    if (EQ(method, "GetRelationSet")) return g_variant_new("(a(ua(so)))", NULL);
+    if (EQ(method, "GetAttributes")) return attributes(node);
+    if (EQ(method, "GetRelationSet")) return relations(bus, node);
     if (EQ(method, "GetLocale")) return g_variant_new("(s)", "");
     if (EQ(method, "GetInterfaces")) return g_variant_new("(@as)", interface_names(node));
     if (EQ(method, "GetChildren")) {
@@ -397,8 +652,15 @@ static GVariant *call(Bus *bus, Node *node, const char *method, GVariant *params
     if (EQ(method, "GetChildAtIndex")) {
         int i;
         g_variant_get(params, "(i)", &i);
-        Node *child = (guint)i < node->children->len ? g_ptr_array_index(node->children, i) : NULL;
-        return g_variant_new("(@(so))", reference(bus, child));
+        return g_variant_new("(@(so))", reference(bus, child_at(node, i)));
+    }
+    if (EQ(method, "Contains") || EQ(method, "GetAccessibleAtPoint")) {
+        gint64 x, y;
+        gboolean known = window_point(node, params, &x, &y);
+        if (EQ(method, "Contains")) return g_variant_new("(b)", known && holds(node, x, y));
+        Node *found = NULL;
+        if (known) topmost(node, x, y, &found);
+        return g_variant_new("(@(so))", reference(bus, found));
     }
     if (EQ(method, "GrabFocus")) return request(bus, node, 1, node->focusable);
     if (EQ(method, "GetSize")) return g_variant_new("(ii)", node->bounds[2], node->bounds[3]);
@@ -443,12 +705,14 @@ static void method_call(GDBusConnection *connection, const char *sender, const c
         g_dbus_method_invocation_return_value(invocation, g_variant_new("(a" ITEM ")", &items));
         return;
     }
-    if (!node || (EQ(interface, ACTION) && !node->press)) {
+    if (!node || (EQ(interface, ACTION) && !node->press) ||
+        (EQ(interface, SELECTION) && !(node->flags & LIST))) {
         g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
             G_DBUS_ERROR_UNKNOWN_OBJECT, "Retired object");
         return;
     }
-    g_dbus_method_invocation_return_value(invocation, call(bus, node, method, params));
+    g_dbus_method_invocation_return_value(invocation,
+        call(bus, node, interface, method, params));
 }
 
 static char **enumerate(GDBusConnection *connection, const char *sender, const char *path,
@@ -471,12 +735,16 @@ static GDBusInterfaceInfo **introspect(GDBusConnection *connection, const char *
     g_autofree char *full = g_strconcat(BASE "/", name, NULL);
     Node *node = g_hash_table_lookup(bus->frame, full);
     if (!node) return NULL;
-    GDBusInterfaceInfo **interfaces = g_new0(GDBusInterfaceInfo *, 4);
-    interfaces[0] = g_dbus_interface_info_ref(g_dbus_node_info_lookup_interface(bus->info, ACCESSIBLE));
-    interfaces[1] = g_dbus_interface_info_ref(g_dbus_node_info_lookup_interface(bus->info,
-        node->parent ? COMPONENT : APPLICATION));
-    if (node->press)
-        interfaces[2] = g_dbus_interface_info_ref(g_dbus_node_info_lookup_interface(bus->info, ACTION));
+    // The same interfaces as GetInterfaces and the cache item name.
+    g_autoptr(GVariant) names = g_variant_ref_sink(interface_names(node));
+    GDBusInterfaceInfo **interfaces =
+        g_new0(GDBusInterfaceInfo *, g_variant_n_children(names) + 1);
+    for (gsize i = 0; i < g_variant_n_children(names); i++) {
+        const char *interface;
+        g_variant_get_child(names, i, "&s", &interface);
+        interfaces[i] = g_dbus_interface_info_ref(
+            g_dbus_node_info_lookup_interface(bus->info, interface));
+    }
     return interfaces;
 }
 

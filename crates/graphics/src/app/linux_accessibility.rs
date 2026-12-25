@@ -2,13 +2,11 @@
 //! the private GLib context. GIO workers never see Rust or window pointers.
 
 mod bridge;
-#[cfg(test)]
-mod tests;
 
-use super::retained_accessibility::{Admissions, Owner, Providers, Surface};
-use super::{WalkSnapshot, WgpuApp};
-use mikui_a11y::native::{NativeAction, NativeSnapshot};
-use mikui_runtime::{AccessRole, NodeId};
+use super::atspi_mapping::{nodes, Told};
+use super::retained_accessibility::{elements, Admissions, Owner, Surface};
+use super::WgpuApp;
+use mikui_runtime::NodeId;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 #[cfg(winit_shell)]
@@ -29,95 +27,7 @@ pub struct LinuxAccessibility {
     window: Arc<Window>,
     generation: Option<Arc<Admissions>>,
     live: Option<(Weak<()>, NodeId)>,
-}
-
-struct Node {
-    id: u64,
-    parent: u64,
-    name: String,
-    description: String,
-    role: Role,
-    bounds: [i32; 4],
-    disabled: bool,
-    focusable: bool,
-    press: bool,
-    focused: bool,
-    live: bool,
-    /// Window activation, distinct from keyboard focus inside the window.
-    active: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(u32)]
-enum Role {
-    Frame,
-    Panel,
-    Label,
-    Button,
-    ProgressBar,
-}
-
-fn nodes(
-    snapshot: &NativeSnapshot,
-    walk: &WalkSnapshot,
-    providers: &Providers,
-    surface: Surface,
-    title: &str,
-    active: bool,
-    live: Option<NodeId>,
-) -> Vec<Node> {
-    snapshot
-        .iter()
-        .map(|node| {
-            let role = match node.role {
-                AccessRole::Window => Role::Frame,
-                AccessRole::StaticText | AccessRole::Image | AccessRole::Heading(_) => Role::Label,
-                // Fallbacks until these have their own AT-SPI roles here. The
-                // other overlay elements are panels with their names.
-                AccessRole::MenuItem
-                | AccessRole::MenuItemCheckbox(_)
-                | AccessRole::MenuItemRadio(_)
-                | AccessRole::ListBoxOption(_)
-                | AccessRole::Tooltip => Role::Label,
-                AccessRole::Button
-                | AccessRole::Link
-                | AccessRole::ComboBox
-                | AccessRole::ToggleButton(_)
-                | AccessRole::Radio(_)
-                | AccessRole::Checkbox(_) => Role::Button,
-                AccessRole::ProgressBar => Role::ProgressBar,
-                _ => Role::Panel,
-            };
-            let [left, top, right, bottom] = surface.node_bounds(walk, node);
-            let x = left.floor() as i32;
-            let y = top.floor() as i32;
-            Node {
-                id: providers.ids[&node.id],
-                parent: node.parent.map_or(0, |id| providers.ids[&id]),
-                name: if node.source.is_none() {
-                    title.to_owned()
-                } else {
-                    node.name.clone().unwrap_or_default()
-                },
-                description: node.description.clone().unwrap_or_default(),
-                role,
-                bounds: [
-                    x,
-                    y,
-                    (right.ceil() as i32).saturating_sub(x),
-                    (bottom.ceil() as i32).saturating_sub(y),
-                ],
-                disabled: node.disabled,
-                focusable: node.actions.contains(&NativeAction::Focus),
-                press: node.actions.contains(&NativeAction::Press),
-                focused: active && node.id == snapshot.focus,
-                live: role == Role::Label
-                    && node.source == live
-                    && snapshot.part(node.id).is_none(),
-                active: active && role == Role::Frame,
-            }
-        })
-        .collect()
+    told: Told,
 }
 
 impl LinuxAccessibility {
@@ -135,6 +45,7 @@ impl LinuxAccessibility {
             window: Arc::new(window),
             generation: None,
             live: None,
+            told: Told::default(),
         })
     }
 
@@ -224,7 +135,7 @@ impl LinuxAccessibility {
                     .as_ref()
                     .filter(|(id, _)| id.ptr_eq(tree))
                     .map(|(_, text)| *text);
-                nodes(
+                let frame = nodes(
                     snapshot,
                     walk,
                     providers,
@@ -232,13 +143,16 @@ impl LinuxAccessibility {
                     &self.window.title(),
                     self.window.has_focus(),
                     live,
-                )
+                );
+                (frame, elements::shown(snapshot, &providers.details))
             },
         );
-        let Some(frame) = result else {
+        let Some((mut frame, shown)) = result else {
             self.bus.publish(&[]);
             return false;
         };
+        // Only a presented frame is one the clients are told of.
+        self.told.apply(&mut frame, shown);
         let providers = &self.owner.published.as_ref().unwrap().providers;
         self.bus.publish(&frame);
         self.owner.inbox.lock().unwrap().publish(providers);

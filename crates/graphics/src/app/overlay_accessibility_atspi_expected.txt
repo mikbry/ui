@@ -1,0 +1,269 @@
+== Dialog
+Dialog "Edit profile" modal
+  Heading "Edit profile" level=2
+  Label "Change it"
+  Panel
+    Label "Body copy"
+  Panel
+    Button "Save" [action] focused
+  Button "Close" [action]
+== AlertDialog
+Alert "Delete it?" modal
+  Heading "Delete it?" level=2
+  Label "This is final"
+  Button "Cancel" [action] focused
+  Button "Continue" [action]
+== SizedAlertDialog
+Alert "Delete it?" modal
+  Heading "Delete it?" level=2
+  Label "This is final"
+  Button "Cancel" [action] focused
+  Button "Continue" [action]
+== Drawer
+Dialog "Settings" modal
+  Panel
+    Heading "Settings" level=2
+    Label "Change them"
+  Panel
+    Label "Body copy"
+  Panel
+    Button "Done" [action] focused
+== PlainDrawer
+Label "Text before"
+Panel
+  Button "Open" expandable expanded has-popup [action] controller-for=Dialog:Settings
+  Dialog "Settings"
+    Panel
+      Heading "Settings" level=2
+      Label "Change them"
+    Panel
+      Label "Body copy"
+    Panel
+      Button "Done" [action] focused
+Button "After" [action]
+== Popover
+Label "Text before"
+Panel
+  Button "Info" expandable expanded has-popup [action] controller-for=Dialog:Details
+  Dialog "Details"
+    Panel
+      Heading "Details" level=3
+      Label "Body copy"
+      Button "Apply" [action] focused
+Button "After" [action]
+== AnchoredPopover
+Label "Text before"
+Panel
+  Button "Info" expandable expanded has-popup [action] controller-for=Dialog:Details
+  Dialog "Details"
+    Panel
+      Panel
+        Panel
+          Heading "Details" level=3
+          Label "Describes it"
+        Button "Apply" [action] focused
+Button "After" [action]
+== Preview
+Label "Text before"
+Panel
+  Button "Profile" expandable expanded [action] controller-for=Panel:Person
+  Panel "Person"
+    Panel
+      Panel
+        Heading "Person" level=4
+        Label "Card body"
+        Panel
+          Button "Follow" [action] focused
+Button "After" [action]
+== Navigation
+Label "Text before"
+Landmark "Main"
+  Panel
+    Panel
+      Button "Learn" expandable expanded [action] focused controller-for=Panel:Learn
+      Panel "Learn"
+        Panel
+          Panel
+            Link "Documentation"
+            Link "Examples"
+Button "After" [action]
+== context
+Label "Text before"
+Panel
+  Panel "Target" expandable expanded has-popup focused controller-for=Menu:Target
+    Menu "Target"
+      MenuItem "Copy" [action]
+      MenuItem "Unavailable" disabled
+      MenuItem "Paste" [action]
+Button "After" [action]
+== menubar
+Label "Text before"
+MenuBar "Commands"
+  MenuItem "File" expandable expanded has-popup [action] controller-for=Menu:File
+    Menu "File"
+      MenuItem "Open" [action] focused
+      MenuItem "Unavailable" disabled
+  MenuItem "Edit" expandable has-popup [action]
+Button "After" [action]
+== dropdown
+Label "Text before"
+Panel
+  Button "Menu" expandable expanded has-popup [action] controller-for=Menu:Menu
+  Menu "Menu"
+    MenuItem "Copy" [action] focused
+    CheckMenuItem "Ticked" checkable [action]
+    MenuItem "More" expandable has-popup [action]
+Button "After" [action]
+== panels
+Label "Text before"
+MenuBar "Commands"
+  MenuItem "File" expandable expanded has-popup [action] focused controller-for=Menu:File
+  Menu "File"
+    MenuItem "Copy" [action]
+    CheckMenuItem "Ticked" checkable [action]
+    MenuItem "More" expandable has-popup [action]
+  MenuItem "Edit" expandable has-popup [action]
+Button "After" [action]
+== select
+Label "Text before"
+ComboBox expandable expanded has-popup [action] valuetext="One" controller-for=ListBox:-
+  ListBox [selection]
+    ListItem "One" selectable selected [action] focused
+    ListItem "Two" selectable [action]
+Button "After" [action]
+== combobox
+Label "Text before"
+ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+  ListBox "Fruit" [selection]
+    ListItem "Apple" selectable [action] focused
+    ListItem "Apricot" disabled
+    ListItem "Banana" selectable [action]
+Button "After" [action]
+== toast
+Label "Text before"
+Button "After" [action]
+StatusBar "Saved"
+  Button "Mark read" [action]
+  Button "Minimise" [action]
+  Button "Dismiss" [action]
+== combobox on a scrolled page
+Panel
+  Panel
+    Label "Line 1"
+    Label "Line 2"
+    Label "Line 3"
+    ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+      ListBox "Fruit" [selection]
+        ListItem "Apple" selectable [action] focused
+        ListItem "Apricot" disabled
+        ListItem "Banana" selectable [action]
+  Label "More 0"
+  Label "More 1"
+  Label "More 2"
+  Label "More 3"
+  Label "More 4"
+  Label "More 5"
+  Label "More 6"
+== combobox scaled
+Label "Text before"
+Panel
+  Panel
+    ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+      ListBox "Fruit" [selection]
+        ListItem "Apple" selectable [action] focused
+        ListItem "Apricot" disabled
+        ListItem "Banana" selectable [action]
+Button "After" [action]
+== combobox moved inside the window
+Panel
+  Label "Line 0"
+  Label "Line 1"
+  Label "Line 2"
+  Label "Line 3"
+  Label "Line 4"
+  Label "Line 5"
+  ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+    ListBox "Fruit" [selection]
+      ListItem "Apple" selectable [action] focused
+      ListItem "Apricot" disabled
+      ListItem "Banana" selectable [action]
+== scrolled popup
+Label "Text before"
+ComboBox "Fruit" expandable expanded has-popup valuetext="" controller-for=ListBox:Fruit
+  ListBox "Fruit" [selection]
+    ListItem "Row 15" selectable [action]
+    ListItem "Row 16" selectable [action]
+    ListItem "Row 17" selectable [action]
+    ListItem "Row 18" selectable [action]
+    ListItem "Row 19" selectable [action]
+    ListItem "Row 20" selectable [action] focused
+Button "After" [action]
+== hover card
+Label "Text before"
+Panel
+  Button "Profile" expandable expanded focused controller-for=Panel:-
+    Panel
+      Label "Card body"
+Button "After" [action]
+== submenu
+Label "Text before"
+Panel
+  Button "Menu" expandable expanded has-popup [action] controller-for=Menu:Menu
+  Menu "Menu"
+    MenuItem "Copy" [action]
+    CheckMenuItem "Ticked" checkable [action]
+    MenuItem "More" expandable expanded has-popup [action] controller-for=Menu:More
+    Menu "More"
+      MenuItem "Nested" [action] focused
+Button "After" [action]
+== native select
+Label "Text before"
+ComboBox "Fruit" expandable expanded has-popup [action] valuetext="Apple" controller-for=ListBox:Fruit
+  ListBox "Fruit" [selection]
+    ListItem "Apple" selectable selected [action] focused
+    Label "Stone"
+    ListItem "Plum" selectable [action]
+    Label "Gone"
+    ListItem "Mango" disabled
+Button "After" [action]
+== sidebar closed
+Panel
+  Panel
+    Panel
+      Button "Show sidebar" expandable has-popup [action]
+    Panel
+      Button "After" [action]
+== sidebar open
+Dialog "Navigation" modal
+  Panel
+    Heading "Navigation" level=3
+    Button "Close sidebar" [action] focused
+  Panel
+    Panel
+      Button "Home" [action]
+== mounted navigation closed
+Label "Text before"
+Panel
+  Landmark "Main"
+    Button "Learn" expandable [action]
+Button "After" [action]
+== mounted navigation open
+Label "Text before"
+Panel
+  Landmark "Main"
+    Button "Learn" expandable expanded [action] focused controller-for=Landmark:Main
+    Link "Documentation" [action]
+Button "After" [action]
+== hover card
+Label "Text before"
+Panel
+  Button "Profile" expandable expanded focused controller-for=Panel:-
+    Panel
+      Label "Card body"
+Button "After" [action]
+== tooltip
+Label "Text before"
+Panel
+  Button "Save" [action] focused described-by=ToolTip:Saves it
+  ToolTip "Saves it"
+Button "After" [action]

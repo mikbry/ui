@@ -38,14 +38,16 @@ use crate::walker::{menubar as menubar_panel, trigger_visible, HitTestEntry};
 #[cfg(any(
     test,
     all(target_os = "macos", feature = "appkit-host"),
-    all(target_os = "windows", feature = "windows-accessibility")
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility")
 ))]
 mod paint_order;
 mod panels;
 #[cfg(any(
     test,
     all(target_os = "macos", feature = "appkit-host"),
-    all(target_os = "windows", feature = "windows-accessibility")
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility")
 ))]
 pub(super) use paint_order::paint_order;
 
@@ -268,7 +270,7 @@ pub(super) fn placed_tree(
 
 /// The topmost modal panel: the open Dialog or Alert Dialog, the topmost modal
 /// overlay, or the mobile Sidebar. Of two nested ones, the inner.
-fn modal_root(app: &WgpuApp, tree: &AppTree) -> Option<NodeId> {
+pub(super) fn modal_root(app: &WgpuApp, tree: &AppTree) -> Option<NodeId> {
     // The content beside the open trigger, with or without a painted panel.
     let dialog = mikui_core::components::alert_dialog::open_trigger_ids(tree)
         .first()

@@ -10,6 +10,19 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+// One plain object: a name, a role index and the states of the first bridge.
+static void add_node(Bus *bus, uint64_t id, uint64_t parent, const char *name,
+                     const char *description, uint32_t role, const int32_t *bounds,
+                     int disabled, int focusable, int press, int focused, int live, int active) {
+    MikuiAtspiNode node = { .id = id, .parent = parent, .name = name,
+        .description = description, .role = role,
+        .states = (disabled ? IS_DISABLED : 0) | (focusable ? IS_FOCUSABLE : 0) |
+                  (press ? HAS_PRESS : 0) | (focused ? IS_FOCUSED : 0) |
+                  (live ? IS_LIVE : 0) | (active ? IS_ACTIVE : 0) };
+    memcpy(node.bounds, bounds, sizeof node.bounds);
+    mikui_atspi_add(bus, &node);
+}
+
 static int descriptors(void) {
     g_autoptr(GDir) dir = g_dir_open("/proc/self/fd", 0, NULL);
     g_assert_nonnull(dir);
@@ -249,7 +262,7 @@ static void close_after_withdrawal(void) {
     settle(peer);
     const int32_t bounds[4] = { 0, 0, 10, 10 };
     mikui_atspi_begin(bus);
-    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    add_node(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
     mikui_atspi_commit(bus);
     mikui_atspi_begin(bus);
     mikui_atspi_commit(bus); // Withdrawn: no frame remains in the published tree.
@@ -302,12 +315,12 @@ static void activation_before_focus(void) {
     const int32_t bounds[4] = { 0, 0, 10, 10 };
     // Frame (id 0) with one button (id 1); frame inactive, nothing focused.
     mikui_atspi_begin(bus);
-    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 0);
-    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 0, 0, 0);
+    add_node(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 0);
+    add_node(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 0, 0, 0);
     mikui_atspi_commit(bus);
     mikui_atspi_begin(bus);
-    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
-    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    add_node(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    add_node(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
     mikui_atspi_commit(bus);
     g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
     g_assert_true(wait_seen(&seen, 3));
@@ -324,8 +337,8 @@ static void activation_before_focus(void) {
     while (g_main_context_iteration(NULL, FALSE));
     g_ptr_array_set_size(seen.seen, 0);
     mikui_atspi_begin(bus);
-    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
-    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    add_node(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    add_node(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
     mikui_atspi_commit(bus);
     g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
     g_assert_true(wait_seen(&seen, 3));
@@ -366,8 +379,8 @@ static void first_publication(void) {
     mikui_atspi_begin(bus);
     mikui_atspi_commit(bus); // Root only.
     mikui_atspi_begin(bus);
-    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
-    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    add_node(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    add_node(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
     mikui_atspi_commit(bus);
     g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
     g_assert_true(wait_seen(&seen, 5));
@@ -560,6 +573,405 @@ static void attach_fails(int fault) {
 static void attach_dup_fails(void) { attach_fails(DUP_FAILS); }
 static void attach_thread_fails(void) { attach_fails(THREAD_FAILS); }
 
+// The indexes of the role table that the overlay tests use.
+enum {
+    FRAME, PANEL, LABEL, BUTTON, PROGRESS, MENU, MENU_BAR, MENU_ITEM, CHECK_ITEM,
+    RADIO_ITEM, LIST_BOX, LIST_ITEM, COMBO_BOX, DIALOG, ALERT, TOOL_TIP, LINK,
+    LANDMARK, NOTIFICATION, STATUS_BAR, HEADING,
+};
+
+static void add(Bus *bus, MikuiAtspiNode node) {
+    if (!node.name) node.name = "";
+    if (!node.description) node.description = "";
+    mikui_atspi_add(bus, &node);
+}
+
+#define AT(x, y, w, h) .bounds = { x, y, w, h }
+
+// A bridge on the session bus with its objects registered, as attach does, and
+// no registry: a client on a second connection reads it.
+static Bus *exported(GDBusConnection **peer) {
+    static const GDBusSubtreeVTable subtree = {
+        .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
+    };
+    static const GDBusInterfaceVTable cache = { .method_call = method_call };
+    Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test");
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus));
+    bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
+    g_assert_nonnull(bus->info);
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus);
+    g_main_context_push_thread_default(bus->context);
+    bus->registration = g_dbus_connection_register_subtree(bus->connection, BASE,
+        &subtree, G_DBUS_SUBTREE_FLAGS_DISPATCH_TO_UNENUMERATED_NODES, bus, NULL, NULL);
+    bus->cache_registration = g_dbus_connection_register_object(bus->connection, CACHE,
+        g_dbus_node_info_lookup_interface(bus->info, ATSPI_DBUS_INTERFACE_CACHE),
+        &cache, bus, NULL, NULL);
+    g_main_context_pop_thread_default(bus->context);
+    g_assert_true(bus->registration && bus->cache_registration);
+    bus->desktop = g_variant_ref_sink(g_variant_new("(so)", "", ATSPI_DBUS_PATH_NULL));
+    *peer = connect_bus(g_main_context_default());
+    g_assert_nonnull(*peer);
+    return bus;
+}
+
+static void unexport(Bus *bus, GDBusConnection *peer) {
+    g_clear_pointer(&bus->desktop, g_variant_unref); // nothing to unembed
+    mikui_atspi_close(bus);
+    g_dbus_connection_close_sync(peer, NULL, NULL);
+    g_object_unref(peer);
+}
+
+typedef struct { GVariant *value; GError *error; gboolean done; } Reply;
+
+static void on_reply(GObject *source, GAsyncResult *result, gpointer data) {
+    Reply *reply = data;
+    reply->value = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result,
+                                                 &reply->error);
+    reply->done = TRUE;
+}
+
+// The action the last calls asked for, and its object.
+static int asked;
+static uint64_t asked_of;
+
+// A client's call. The bridge answers on this thread, so both sides are pumped.
+static Reply call_bus(Bus *bus, GDBusConnection *peer, const char *path,
+                      const char *interface, const char *method, GVariant *args) {
+    Reply reply = { 0 };
+    g_dbus_connection_call(peer, unique(bus), path, interface, method, args, NULL,
+        G_DBUS_CALL_FLAGS_NONE, 5000, NULL, on_reply, &reply);
+    while (!reply.done) {
+        uint64_t id;
+        int action = mikui_atspi_poll(bus, TRUE, &id);
+        if (action) {
+            asked = action;
+            asked_of = id;
+        }
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(1000);
+    }
+    return reply;
+}
+
+static GVariant *ask(Bus *bus, GDBusConnection *peer, const char *path,
+                     const char *interface, const char *method, GVariant *args) {
+    Reply reply = call_bus(bus, peer, path, interface, method, args);
+    g_assert_no_error(reply.error);
+    return reply.value;
+}
+
+#define NODE(n) BASE "/n" #n
+
+static guint role_of(Bus *bus, GDBusConnection *peer, const char *path, const char *name) {
+    g_autoptr(GVariant) role = ask(bus, peer, path, ACCESSIBLE, "GetRole", NULL);
+    g_autoptr(GVariant) said = ask(bus, peer, path, ACCESSIBLE, "GetRoleName", NULL);
+    const char *given;
+    guint number;
+    g_variant_get(said, "(&s)", &given);
+    g_assert_cmpstr(given, ==, name);
+    g_variant_get(role, "(u)", &number);
+    return number;
+}
+
+static guint64 states_of(Bus *bus, GDBusConnection *peer, const char *path) {
+    g_autoptr(GVariant) reply = ask(bus, peer, path, ACCESSIBLE, "GetState", NULL);
+    g_autoptr(GVariant) words = g_variant_get_child_value(reply, 0);
+    guint32 low, high;
+    g_variant_get_child(words, 0, "u", &low);
+    g_variant_get_child(words, 1, "u", &high);
+    return (guint64)high << 32 | low;
+}
+
+static gboolean has(guint64 bits, guint state) {
+    return (bits >> state) & 1;
+}
+
+// The relations as "type:path,path;" in the order given.
+static char *relations_of(Bus *bus, GDBusConnection *peer, const char *path) {
+    g_autoptr(GVariant) reply = ask(bus, peer, path, ACCESSIBLE, "GetRelationSet", NULL);
+    g_autoptr(GVariant) set = g_variant_get_child_value(reply, 0);
+    GString *out = g_string_new(NULL);
+    GVariantIter relations;
+    g_variant_iter_init(&relations, set);
+    guint type;
+    GVariantIter *targets;
+    while (g_variant_iter_loop(&relations, "(ua(so))", &type, &targets)) {
+        g_string_append_printf(out, "%u:", type);
+        const char *name, *object;
+        while (g_variant_iter_loop(targets, "(&s&o)", &name, &object))
+            g_string_append_printf(out, "%s,", object);
+        g_string_append_c(out, ';');
+    }
+    return g_string_free(out, FALSE);
+}
+
+static char *attributes_of(Bus *bus, GDBusConnection *peer, const char *path) {
+    g_autoptr(GVariant) reply = ask(bus, peer, path, ACCESSIBLE, "GetAttributes", NULL);
+    g_autoptr(GVariant) map = g_variant_get_child_value(reply, 0);
+    return g_variant_print(map, FALSE);
+}
+
+static char *object_of(GVariant *reply) {
+    const char *name, *object;
+    g_variant_get(reply, "((&s&o))", &name, &object);
+    return g_strdup(object);
+}
+
+static char *at_point(Bus *bus, GDBusConnection *peer, const char *path, int x, int y,
+                      guint coords) {
+    g_autoptr(GVariant) reply = ask(bus, peer, path, COMPONENT, "GetAccessibleAtPoint",
+        g_variant_new("(iiu)", x, y, coords));
+    return object_of(reply);
+}
+
+static gboolean boolean(Bus *bus, GDBusConnection *peer, const char *path,
+                        const char *interface, const char *method, GVariant *args) {
+    g_autoptr(GVariant) reply = ask(bus, peer, path, interface, method, args);
+    gboolean value;
+    g_variant_get(reply, "(b)", &value);
+    return value;
+}
+
+// A menu with a check and a radio row, and a list box painted over part of it,
+// read as a client reads them.
+static void overlay_objects(void) {
+    GDBusConnection *peer;
+    Bus *bus = exported(&peer);
+    const uint64_t described[] = { 8, 99 }; // 99 is in no frame
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = 2, .role = BUTTON, .name = "Menu", AT(0, 100, 50, 20),
+        .flags = EXPANDABLE | EXPANDED | HAS_POPUP, .controls = 1,
+        .described_by = described, .described_len = 2 });
+    add(bus, (MikuiAtspiNode){ .id = 1, .role = MENU, AT(0, 0, 100, 60), .rank = 2 });
+    add(bus, (MikuiAtspiNode){ .id = 3, .parent = 1, .role = CHECK_ITEM, .rank = 2,
+        AT(0, 0, 100, 20), .flags = CHECKABLE | CHECKED });
+    add(bus, (MikuiAtspiNode){ .id = 4, .parent = 1, .role = RADIO_ITEM, .rank = 2,
+        AT(0, 20, 100, 20), .flags = CHECKABLE });
+    add(bus, (MikuiAtspiNode){ .id = 5, .role = LIST_BOX, AT(50, 10, 100, 40), .rank = 5,
+        .flags = LIST });
+    add(bus, (MikuiAtspiNode){ .id = 6, .parent = 5, .role = LIST_ITEM, .rank = 5,
+        AT(50, 10, 100, 20), .flags = SELECTABLE | SELECTED, .states = HAS_PRESS,
+        .choose = CHOOSE_NOTHING });
+    add(bus, (MikuiAtspiNode){ .id = 7, .parent = 5, .role = LIST_ITEM, .rank = 5,
+        AT(50, 30, 100, 20), .flags = SELECTABLE, .states = HAS_PRESS,
+        .choose = CHOOSE_PRESS });
+    add(bus, (MikuiAtspiNode){ .id = 8, .role = TOOL_TIP, .name = "Tip" });
+    add(bus, (MikuiAtspiNode){ .id = 9, .role = COMBO_BOX, .value = "Two\xc3\xa9" });
+    add(bus, (MikuiAtspiNode){ .id = 10, .role = HEADING, .level = 3 });
+    add(bus, (MikuiAtspiNode){ .id = 11, .role = LANDMARK });
+    mikui_atspi_commit(bus);
+
+    g_assert_cmpuint(role_of(bus, peer, NODE(1), "menu"), ==, ATSPI_ROLE_MENU);
+    g_assert_cmpuint(role_of(bus, peer, NODE(3), "check menu item"), ==,
+                     ATSPI_ROLE_CHECK_MENU_ITEM);
+    g_assert_cmpuint(role_of(bus, peer, NODE(4), "radio menu item"), ==,
+                     ATSPI_ROLE_RADIO_MENU_ITEM);
+    g_assert_cmpuint(role_of(bus, peer, NODE(5), "list box"), ==, ATSPI_ROLE_LIST_BOX);
+    g_assert_cmpuint(role_of(bus, peer, NODE(6), "list item"), ==, ATSPI_ROLE_LIST_ITEM);
+
+    guint64 trigger = states_of(bus, peer, NODE(2));
+    g_assert_true(has(trigger, ATSPI_STATE_EXPANDABLE) && has(trigger, ATSPI_STATE_EXPANDED) &&
+                  has(trigger, ATSPI_STATE_HAS_POPUP));
+    guint64 check = states_of(bus, peer, NODE(3)), radio = states_of(bus, peer, NODE(4));
+    g_assert_true(has(check, ATSPI_STATE_CHECKABLE) && has(check, ATSPI_STATE_CHECKED));
+    g_assert_true(has(radio, ATSPI_STATE_CHECKABLE) && !has(radio, ATSPI_STATE_CHECKED));
+    g_assert_false(has(radio, ATSPI_STATE_SELECTABLE));
+    guint64 chosen = states_of(bus, peer, NODE(6)), other = states_of(bus, peer, NODE(7));
+    g_assert_true(has(chosen, ATSPI_STATE_SELECTABLE) && has(chosen, ATSPI_STATE_SELECTED));
+    g_assert_true(has(other, ATSPI_STATE_SELECTABLE) && !has(other, ATSPI_STATE_SELECTED));
+    g_assert_false(has(other, ATSPI_STATE_EXPANDABLE));
+
+    g_autofree char *of_trigger = relations_of(bus, peer, NODE(2));
+    g_autofree char *wanted_trigger = g_strdup_printf("%u:" NODE(1) ",;%u:" NODE(8) ",;",
+        ATSPI_RELATION_CONTROLLER_FOR, ATSPI_RELATION_DESCRIBED_BY);
+    g_assert_cmpstr(of_trigger, ==, wanted_trigger);
+    g_autofree char *of_menu = relations_of(bus, peer, NODE(1));
+    g_autofree char *wanted_menu = g_strdup_printf("%u:" NODE(2) ",;",
+        ATSPI_RELATION_CONTROLLED_BY);
+    g_assert_cmpstr(of_menu, ==, wanted_menu);
+    g_autofree char *of_tip = relations_of(bus, peer, NODE(8));
+    g_autofree char *wanted_tip = g_strdup_printf("%u:" NODE(2) ",;",
+        ATSPI_RELATION_DESCRIPTION_FOR);
+    g_assert_cmpstr(of_tip, ==, wanted_tip);
+
+    g_autofree char *value = attributes_of(bus, peer, NODE(9));
+    g_assert_cmpstr(value, ==, "{'valuetext': 'Two\xc3\xa9'}");
+    g_autofree char *level = attributes_of(bus, peer, NODE(10));
+    g_assert_cmpstr(level, ==, "{'level': '3'}");
+    g_autofree char *landmark = attributes_of(bus, peer, NODE(11));
+    g_assert_cmpstr(landmark, ==, "{'xml-roles': 'navigation'}");
+
+    // The list alone has Selection: by GetInterfaces, introspection and cache.
+    const char *paths[] = { NODE(5), NODE(1) };
+    for (int i = 0; i < 2; i++) {
+        g_autoptr(GVariant) names = ask(bus, peer, paths[i], ACCESSIBLE, "GetInterfaces", NULL);
+        g_autofree char *listed = g_variant_print(names, FALSE);
+        g_assert_cmpint(strstr(listed, SELECTION) != NULL, ==, i == 0);
+        g_autoptr(GVariant) xml_reply = ask(bus, peer, paths[i],
+            "org.freedesktop.DBus.Introspectable", "Introspect", NULL);
+        const char *introspected;
+        g_variant_get(xml_reply, "(&s)", &introspected);
+        g_assert_cmpint(strstr(introspected, SELECTION) != NULL, ==, i == 0);
+    }
+    g_autoptr(GVariant) cached = ask(bus, peer, CACHE, ATSPI_DBUS_INTERFACE_CACHE,
+                                     "GetItems", NULL);
+    g_autofree char *items = g_variant_print(cached, FALSE);
+    char *first = strstr(items, SELECTION);
+    g_assert_nonnull(first);
+    g_assert_null(strstr(first + 1, SELECTION));
+    Reply refused = call_bus(bus, peer, NODE(1), SELECTION, "SelectChild",
+                             g_variant_new("(i)", 0));
+    g_assert_nonnull(refused.error);
+    g_clear_error(&refused.error);
+
+    g_autoptr(GVariant) count = ask(bus, peer, NODE(5), "org.freedesktop.DBus.Properties",
+        "Get", g_variant_new("(ss)", SELECTION, "NSelectedChildren"));
+    g_autoptr(GVariant) boxed = NULL;
+    g_variant_get(count, "(v)", &boxed);
+    g_assert_cmpint(g_variant_get_int32(boxed), ==, 1);
+    g_autoptr(GVariant) selected = ask(bus, peer, NODE(5), SELECTION, "GetSelectedChild",
+                                       g_variant_new("(i)", 0));
+    g_autofree char *selected_path = object_of(selected);
+    g_assert_cmpstr(selected_path, ==, NODE(6));
+    g_autoptr(GVariant) none = ask(bus, peer, NODE(5), SELECTION, "GetSelectedChild",
+                                   g_variant_new("(i)", 1));
+    g_autofree char *none_path = object_of(none);
+    g_assert_cmpstr(none_path, ==, ATSPI_DBUS_PATH_NULL);
+    g_assert_true(boolean(bus, peer, NODE(5), SELECTION, "IsChildSelected",
+                          g_variant_new("(i)", 0)));
+    g_assert_false(boolean(bus, peer, NODE(5), SELECTION, "IsChildSelected",
+                           g_variant_new("(i)", -1)));
+    asked = 0;
+    g_assert_true(boolean(bus, peer, NODE(5), SELECTION, "SelectChild",
+                          g_variant_new("(i)", 0)));
+    g_assert_false(boolean(bus, peer, NODE(5), SELECTION, "SelectChild",
+                           g_variant_new("(i)", 2)));
+    g_assert_false(boolean(bus, peer, NODE(5), SELECTION, "DeselectChild",
+                           g_variant_new("(i)", 0)));
+    g_assert_false(boolean(bus, peer, NODE(5), SELECTION, "DeselectSelectedChild",
+                           g_variant_new("(i)", 0)));
+    g_assert_false(boolean(bus, peer, NODE(5), SELECTION, "SelectAll", NULL));
+    g_assert_false(boolean(bus, peer, NODE(5), SELECTION, "ClearSelection", NULL));
+    g_assert_cmpint(asked, ==, 0);
+    g_assert_true(boolean(bus, peer, NODE(5), SELECTION, "SelectChild",
+                          g_variant_new("(i)", 1)));
+    g_assert_cmpint(asked, ==, 2);
+    g_assert_cmpuint(asked_of, ==, 7);
+
+    // Over the menu's first row the list box is painted on top.
+    g_autofree char *over = at_point(bus, peer, NODE(0), 60, 15, ATSPI_COORD_TYPE_WINDOW);
+    g_assert_cmpstr(over, ==, NODE(6));
+    g_autofree char *beside = at_point(bus, peer, NODE(0), 10, 5, ATSPI_COORD_TYPE_WINDOW);
+    g_assert_cmpstr(beside, ==, NODE(3));
+    g_autofree char *inside = at_point(bus, peer, NODE(3), 10, 5, ATSPI_COORD_TYPE_PARENT);
+    g_assert_cmpstr(inside, ==, NODE(3));
+    g_autofree char *screen = at_point(bus, peer, NODE(0), 60, 15, ATSPI_COORD_TYPE_SCREEN);
+    g_assert_cmpstr(screen, ==, ATSPI_DBUS_PATH_NULL);
+    g_autofree char *outside = at_point(bus, peer, NODE(0), 500, 500, ATSPI_COORD_TYPE_WINDOW);
+    g_assert_cmpstr(outside, ==, ATSPI_DBUS_PATH_NULL);
+    g_assert_true(boolean(bus, peer, NODE(6), COMPONENT, "Contains",
+        g_variant_new("(iiu)", 60, 15, ATSPI_COORD_TYPE_WINDOW)));
+    g_assert_false(boolean(bus, peer, NODE(6), COMPONENT, "Contains",
+        g_variant_new("(iiu)", 60, 15, ATSPI_COORD_TYPE_SCREEN)));
+    unexport(bus, peer);
+}
+
+static void assert_events(Bus *bus, Seen *seen, const char *const *expected, guint count) {
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_assert_true(wait_seen(seen, count));
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen->seen->len, ==, count);
+    for (guint i = 0; i < count; i++)
+        g_assert_cmpstr(g_ptr_array_index(seen->seen, i), ==, expected[i]);
+    g_ptr_array_set_size(seen->seen, 0);
+}
+
+static void frame_with_trigger(Bus *bus, uint32_t flags, uint32_t states) {
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = 1, .role = BUTTON, .flags = flags, .states = states });
+}
+
+// A popup that opens and closes, then what a frame only says: a role, a choice
+// and an alert, which the caller flags on one frame.
+static void overlay_events(void) {
+    GDBusConnection *peer;
+    Bus *bus = exported(&peer);
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint object = g_dbus_connection_signal_subscribe(peer, NULL,
+        ATSPI_DBUS_INTERFACE_EVENT_OBJECT, NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+        on_signal, &seen, NULL);
+    guint cache = g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_CACHE,
+        NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL);
+    settle(peer);
+    const uint32_t closed = EXPANDABLE | HAS_POPUP;
+    mikui_atspi_begin(bus);
+    frame_with_trigger(bus, closed, IS_FOCUSED);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_ptr_array_set_size(seen.seen, 0);
+
+    mikui_atspi_begin(bus);
+    frame_with_trigger(bus, closed | EXPANDED, 0);
+    add(bus, (MikuiAtspiNode){ .id = 2, .role = MENU });
+    add(bus, (MikuiAtspiNode){ .id = 3, .parent = 2, .role = MENU_ITEM, .states = IS_FOCUSED });
+    mikui_atspi_commit(bus);
+    const char *opened[] = {
+        "StateChanged:focused:0:" NODE(1), "StateChanged:expanded:1:" NODE(1),
+        "AddAccessible", "ChildrenChanged::1:" NODE(0),
+        // The item's parent is new too: its cache item says where it hangs.
+        "AddAccessible", "StateChanged:focused:1:" NODE(3),
+    };
+    assert_events(bus, &seen, opened, G_N_ELEMENTS(opened));
+
+    mikui_atspi_begin(bus);
+    frame_with_trigger(bus, closed, IS_FOCUSED);
+    mikui_atspi_commit(bus);
+    const char *shut[] = {
+        "RemoveAccessible", "StateChanged:focused:0:" NODE(3),
+        "RemoveAccessible", "ChildrenChanged::1:" NODE(0),
+        "StateChanged:expanded:0:" NODE(1), "StateChanged:focused:1:" NODE(1),
+    };
+    assert_events(bus, &seen, shut, G_N_ELEMENTS(shut));
+
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = 1, .role = COMBO_BOX, .flags = closed | SELECTION_CHANGED,
+        .states = IS_FOCUSED });
+    add(bus, (MikuiAtspiNode){ .id = 4, .role = NOTIFICATION, .name = "Careful", .announce = 2 });
+    mikui_atspi_commit(bus);
+    const char *alert[] = {
+        "PropertyChange::0:" NODE(1), "AddAccessible", "ChildrenChanged::1:" NODE(0),
+        "SelectionChanged::0:" NODE(1), "Announcement::2:" NODE(4),
+    };
+    assert_events(bus, &seen, alert, G_N_ELEMENTS(alert));
+
+    // The next frame has the same alert and says nothing of it.
+    mikui_atspi_begin(bus);
+    add(bus, (MikuiAtspiNode){ .id = 0, .role = FRAME, AT(0, 0, 200, 200) });
+    add(bus, (MikuiAtspiNode){ .id = 1, .role = COMBO_BOX, .flags = closed,
+        .states = IS_FOCUSED });
+    add(bus, (MikuiAtspiNode){ .id = 4, .role = NOTIFICATION, .name = "Careful" });
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen.seen->len, ==, 0);
+
+    g_dbus_connection_signal_unsubscribe(peer, object);
+    g_dbus_connection_signal_unsubscribe(peer, cache);
+    unexport(bus, peer);
+    g_ptr_array_unref(seen.seen);
+}
+
 // Run in a fresh process with its own descriptor limit, so exhausting the table
 // cannot affect the suite or the host: after the attachment has acquired its
 // teardown owner, every further open fails. Any synchronous GLib call, or any
@@ -599,5 +1011,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/late-close-callback", late_close_callback);
     g_test_add_func("/atspi/full-table-close", full_table_close);
     g_test_add_func("/atspi/full-table-late-close", full_table_late_close);
+    g_test_add_func("/atspi/overlay-objects", overlay_objects);
+    g_test_add_func("/atspi/overlay-events", overlay_events);
     return g_test_run();
 }
