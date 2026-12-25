@@ -2108,6 +2108,8 @@ fn copy_insertion_presentation(source: &AppTree, id: NodeId, target: &mut AppTre
     copy::<CenterInline>(source, id, target, new_id);
     copy::<EdgeOverlay>(source, id, target, new_id);
     copy::<AlignStart>(source, id, target, new_id);
+    copy::<mikui_style::element::Scrim>(source, id, target, new_id);
+    copy::<mikui_style::modal::ModalFrame>(source, id, target, new_id);
     copy::<EqualActions>(source, id, target, new_id);
     copy::<LayeredBox>(source, id, target, new_id);
     copy::<InlineLimit>(source, id, target, new_id);
@@ -2414,6 +2416,23 @@ mod insertion_presentation_tests {
         Underline,
     };
     use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn insertion_keeps_a_dialog_panels_backdrop_and_frame() {
+        use mikui_style::{element::Scrim, modal::ModalFrame};
+        let mut source = AppTree::new();
+        let panel = source.push_view(source.root(), "flex").unwrap();
+        source.set_presentation(panel, Scrim::MODAL);
+        source.set_presentation(panel, mikui_style::modal::DIALOG.frame);
+        let mut target = AppTree::new();
+        let copy = target.push_view(target.root(), "flex").unwrap();
+        copy_insertion_presentation(&source, panel, &mut target, copy);
+        assert_eq!(target.presentation::<Scrim>(copy), Some(&Scrim::MODAL));
+        assert_eq!(
+            target.presentation::<ModalFrame>(copy),
+            Some(&mikui_style::modal::FRAME)
+        );
+    }
 
     #[wasm_bindgen_test]
     fn insertion_matches_initial_render_with_preformatted_text_and_element_styles() {

@@ -38,6 +38,54 @@ pub const PANEL: ModalPanel = ModalPanel {
     wide_from: 640.0,
 };
 
+/// What a modal painter draws: the panel, and the band under its footer.
+/// Core puts it on the panel of every modal that has one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModalFrame {
+    pub panel: ModalPanel,
+    /// The footer's top border.
+    pub footer_border: f32,
+    /// The footer's fill: the muted colour at this opacity.
+    pub footer_fill_alpha: f32,
+}
+
+pub const FRAME: ModalFrame = ModalFrame {
+    panel: PANEL,
+    footer_border: 1.0,
+    footer_fill_alpha: 0.5,
+};
+
+/// Dialog's own spacing, widths and close button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DialogRecipe {
+    pub frame: ModalFrame,
+    /// Between the title and the description.
+    pub title_gap: f32,
+    /// Between the header, the body and the footer.
+    pub gap: f32,
+    pub button_gap: f32,
+    /// The close button's box, and its distance from the top and end sides.
+    pub close_size: f32,
+    pub close_inset: f32,
+    /// Maximum widths from `frame.panel.wide_from`. A narrower viewport has
+    /// no maximum: the panel keeps `frame.panel.padding` on each side of it.
+    pub small_width: f32,
+    pub default_width: f32,
+    pub medium_width: f32,
+}
+
+pub const DIALOG: DialogRecipe = DialogRecipe {
+    frame: FRAME,
+    title_gap: 8.0,
+    gap: 16.0,
+    button_gap: 8.0,
+    close_size: 28.0,
+    close_inset: 8.0,
+    small_width: PANEL.narrow_width,
+    default_width: PANEL.wide_width,
+    medium_width: 448.0,
+};
+
 /// Alert Dialog's own header and footer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AlertDialogRecipe {
@@ -70,8 +118,8 @@ pub const ALERT_DIALOG: AlertDialogRecipe = AlertDialogRecipe {
     media_gap: 14.0,
     media_column_gap: 16.0,
     footer_gap: 16.0,
-    footer_border: 1.0,
-    footer_fill_alpha: 0.5,
+    footer_border: FRAME.footer_border,
+    footer_fill_alpha: FRAME.footer_fill_alpha,
     button_gap: 8.0,
 };
 

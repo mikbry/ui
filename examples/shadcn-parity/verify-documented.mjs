@@ -8,7 +8,8 @@ import {documented} from './viewer.mjs';
 const additional = new Map([
   // Two checks across several components: text, and what the pointer changes.
   ['accordion', ['accordion', 'text-line-height', 'hover-effects']],
-  ['dialog', ['dialog', 'viewer-overlays', 'modal-backdrop']],
+  ['drawer', ['drawer', 'drawer-parity']],
+  ['dialog', ['dialog', 'dialog-parity', 'viewer-overlays', 'modal-backdrop']],
   ['button', ['button-canvas']],
   ['alert-dialog', ['alert-dialog', 'alert-dialog-focus', 'alert-dialog-panel', 'alert-dialog-parity']],
   ['field', ['field', 'field-slider']],

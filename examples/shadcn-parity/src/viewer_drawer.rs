@@ -126,7 +126,7 @@ fn nested() -> Drawer {
                 .description(description)
                 .wide_side(Edge::Right)
                 .mobile_swipe_handle(true)
-                .placeholder();
+                .placeholder_ratio(16, 9);
             if let Some(inner) = child {
                 panel = panel.footer(inner);
             }
@@ -223,7 +223,36 @@ pub(super) fn inspect(canvas: &mikui_web::canvas::CanvasHandle) -> String {
             let r = layer.rect;
             json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "modal": layer.modal})
         }).collect::<Vec<_>>();
-        json!({"controls": controls, "layers": surfaces}).to_string()
+        // The top panel's parts, by their slot.
+        let parts = layers.last().map(|layer| {
+            layouts
+                .iter()
+                .filter(|layout| overlay::contains(tree, layer.panel, layout.node))
+                .filter_map(|layout| {
+                    let attributes = tree.presentation::<ElementAttributes>(layout.node);
+                    let slot = attributes.and_then(|attributes| {
+                        attributes.0.iter().find(|(key, _)| *key == "data-slot")
+                    });
+                    // The handle's bar is the handle row's child.
+                    let parent = tree.get(layout.node)?.parent?;
+                    let bar = tree
+                        .presentation::<ElementAttributes>(parent)
+                        .is_some_and(|a| a.0.iter().any(|(_, value)| value == "drawer-handle"));
+                    let slot = match slot {
+                        Some((_, slot)) => slot.as_str(),
+                        None if bar => "drawer-handle-bar",
+                        None => return None,
+                    };
+                    let r = layout.rect;
+                    let painted: serde_json::Value =
+                        serde_json::from_str(&canvas.debug_painted(layout.node)).ok()?;
+                    Some(json!({"slot": slot, "node": layout.node.index(),
+                        "rect": [r.origin.x, r.origin.y, r.size.width, r.size.height],
+                        "lines": painted["lines"], "radius": painted["radius"]}))
+                })
+                .collect::<Vec<_>>()
+        });
+        json!({"controls": controls, "layers": surfaces, "parts": parts}).to_string()
     })
 }
 

@@ -2127,6 +2127,9 @@ fn walk_children(
                         continue;
                     }
                     conversation::label(&b.label, stats.term_width)
+                } else if b.label.is_empty() {
+                    // An icon-only button shows its accessible name.
+                    tree_access_semantics(tree, node).name.unwrap_or_default()
                 } else {
                     b.label.clone()
                 };

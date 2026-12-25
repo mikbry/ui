@@ -2980,47 +2980,50 @@
 }
 
 @layer components {
+  /* mikui_style::modal::DIALOG; its backdrop is the native modal's. */
   .mikui-dialog.mikui-retained-dialog {
     position: fixed;
+    box-sizing: border-box;
     margin: auto;
-    width: min(32rem, calc(100vw - 2rem));
+    width: calc(100vw - 2rem);
+    max-width: calc(100vw - 2rem);
     max-height: calc(100dvh - 2rem);
     overflow: auto;
     padding: 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg, .625rem);
-    background: var(--background);
-    color: var(--foreground);
-    box-shadow: 0 8px 20px rgb(0 0 0 / 15%);
-    &[data-width="small"] { width: min(24rem, calc(100vw - 2rem)); }
-    &[data-width="medium"] { width: min(28rem, calc(100vw - 2rem)); }
-    &::backdrop { backdrop-filter: blur(2px); background: rgb(0 0 0 / 15%); }
-    & > h2 { margin: 0; font-size: 1rem; line-height: 1.25rem; font-weight: 500; }
-    & > p { margin: .5rem 0 0; color: var(--muted-foreground); font-size: .875rem; }
-    & > .dialog-corner-close {
-      position: absolute;
-      inset-inline-end: .75rem;
-      inset-block-start: .625rem;
-      padding: 0;
-      width: 1.5rem;
-      height: 1.5rem;
-      font-size: 1.125rem;
-      &[hidden] { display: none; }
+    border: 0;
+    border-radius: var(--radius-xl, 14px);
+    background: var(--popover, var(--card, var(--background, oklch(1 0 0))));
+    color: var(--popover-foreground, var(--card-foreground, var(--foreground, oklch(0.145 0 0))));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 10%, transparent);
+    @media (min-width: 640px) {
+      max-width: min(24rem, calc(100vw - 2rem));
+      &[data-width="small"] { max-width: min(20rem, calc(100vw - 2rem)); }
+      &[data-width="medium"] { max-width: min(28rem, calc(100vw - 2rem)); }
     }
+    & > h2 { margin: 0; font-size: 1rem; line-height: 1rem; font-weight: 500; }
+    & > p { color: var(--muted-foreground); font-size: .875rem; line-height: 1.25rem; }
   }
   .mikui-retained-dialog-body {
     & .dialog-body:empty, & .dialog-footer:empty { display: none; }
     & .dialog-body:not(:empty), & .dialog-scroll-region {
       margin-block-start: 1rem;
     }
-    & .dialog-scroll-region { max-height: 50dvh; overflow-y: auto; }
+    /* A scrolling body spans the panel and pads its own content. */
+    & .dialog-scroll-region {
+      margin-inline: -1rem;
+      padding-inline: 1rem;
+      max-height: 50dvh;
+      overflow-y: auto;
+    }
     & .dialog-footer:not(:empty) {
       display: flex;
       flex-direction: column-reverse;
       gap: .5rem;
       margin: 1rem -1rem -1rem;
       padding: 1rem;
-      background: color-mix(in oklab, var(--muted) 55%, transparent);
+      border-end-start-radius: var(--radius-xl, 14px);
+      border-end-end-radius: var(--radius-xl, 14px);
+      background: color-mix(in oklab, var(--muted) 50%, transparent);
       border-block-start: 1px solid var(--border);
       @media (min-width: 640px) {
         flex-direction: row;
@@ -3028,8 +3031,129 @@
         &.dialog-footer-start { justify-content: flex-start; }
       }
     }
+    & .dialog-corner-close {
+      position: absolute;
+      inset-inline-end: .5rem;
+      inset-block-start: .5rem;
+    }
   }
 }
+
+/* mikui_style::drawer: the open panel of a Drawer and its parts. */
+@layer mikui-defaults {
+  dialog[data-slot="drawer-content"] {
+    box-sizing: border-box;
+    flex-direction: column;
+    border: 1px solid var(--popover, var(--card, var(--background, oklch(1 0 0))));
+    box-shadow: 0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
+  }
+  .dark dialog[data-slot="drawer-content"] { border-color: var(--border, oklch(0.922 0 0)); }
+  dialog[data-slot="drawer-content"] > [data-slot="drawer-handle"] {
+    box-sizing: border-box;
+    flex: none;
+    height: 12px;
+    padding-top: 6px;
+    align-items: center;
+  }
+  [data-slot="drawer-header"] {
+    flex: none;
+    gap: var(--mikui-narrow-gap, 2px);
+    padding: var(--mikui-narrow-top, 16px) var(--mikui-narrow-inline, 16px)
+      var(--mikui-narrow-bottom, 0);
+    text-align: start;
+  }
+  dialog:is([data-edge="top"], [data-edge="bottom"]) > [data-slot="drawer-header"] {
+    text-align: center;
+  }
+  /* The recipe's classes give the title and the description their text style. */
+  [data-slot="drawer-description"] { text-wrap: balance; }
+  [data-slot="drawer-body"] {
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: var(--mikui-narrow-gap, 16px);
+    padding: var(--mikui-narrow-top, 16px) var(--mikui-narrow-inline, 16px)
+      var(--mikui-narrow-bottom, 16px);
+  }
+  [data-slot="drawer-footer"] {
+    flex: none;
+    gap: var(--mikui-narrow-gap, 8px);
+    margin-top: auto;
+    padding: var(--mikui-narrow-top, 0) var(--mikui-narrow-inline, 16px)
+      var(--mikui-narrow-bottom, 16px);
+  }
+  [data-slot="drawer-placeholder"] { flex: 1 1 auto; }
+  dialog:is([data-edge="top"], [data-edge="bottom"])[data-snaps="false"] {
+    /* Its own height, less what a short window takes. */
+    & > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"] {
+      flex: 0 1 auto;
+      min-height: 0;
+      &[data-shape="block"] { height: 20rem; }
+      &[data-shape="ratio"] { aspect-ratio: var(--mikui-shape); }
+    }
+  }
+  [data-slot="drawer-close-button"] { display: none !important; }
+  @media (min-width: 768px) {
+    [data-slot="drawer-header"] {
+      gap: var(--mikui-wide-gap, 6px);
+      padding: var(--mikui-wide-top, 16px) var(--mikui-wide-inline, 16px)
+        var(--mikui-wide-bottom, 0);
+    }
+    dialog:is([data-wide-edge="left"], [data-wide-edge="right"], [data-wide-edge="center"])
+      > [data-slot="drawer-header"] { text-align: start; }
+    dialog:is([data-wide-edge="top"], [data-wide-edge="bottom"]) > [data-slot="drawer-header"] {
+      text-align: center;
+    }
+    dialog[data-slot="drawer-content"]:is([data-wide-edge="left"], [data-wide-edge="right"])
+      > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"][data-shape] {
+      flex: 1 1 auto;
+      height: auto;
+      aspect-ratio: auto;
+    }
+    dialog:is([data-wide-edge="top"], [data-wide-edge="bottom"], [data-wide-edge="center"])[data-snaps="false"]
+      > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"] {
+      flex: 0 1 auto;
+      min-height: 0;
+      &[data-shape="block"] { height: 20rem; }
+      &[data-shape="ratio"] { aspect-ratio: var(--mikui-shape); }
+    }
+    dialog[data-slot="drawer-content"][data-wide-edge="center"] {
+      gap: var(--mikui-wide-gap, 24px);
+      padding: var(--mikui-wide-top, 24px) var(--mikui-wide-inline, 24px)
+        var(--mikui-wide-bottom, 24px);
+      border: 0;
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 5%, transparent),
+        0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
+      & > :is([data-slot="drawer-body"], [data-slot="drawer-footer"]) {
+        padding: var(--mikui-wide-top, 0) var(--mikui-wide-inline, 0)
+          var(--mikui-wide-bottom, 0);
+      }
+      /* The recipe's gap and top there make room for a taller title box,
+         which this stylesheet does not have. */
+      & > [data-slot="drawer-header"] {
+        gap: calc(var(--mikui-wide-gap, 2px) - var(--mikui-wide-top, -4px));
+        padding: 0;
+      }
+      & [data-slot="drawer-title"].text-base:not([class*="leading-"]) { line-height: 1rem; }
+      & [data-slot="drawer-description"] { text-wrap: wrap; }
+      & > [data-slot="drawer-close-button"] {
+        display: flex !important;
+        position: absolute;
+        inset-block-start: 16px;
+        inset-inline-end: 16px;
+      }
+    }
+    .dark dialog[data-slot="drawer-content"][data-wide-edge="center"] {
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--foreground, oklch(0.145 0 0)) 10%, transparent),
+        0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
+    }
+  }
+}
+
+/* Outside the layers: a page's reset of paragraph margins keeps this gap. */
+.mikui-dialog.mikui-retained-dialog > p { margin: .5rem 0 0; }
 
 @layer mikui-defaults {
   /* An explicit `leading-*` wins over a size and over a recipe's own line, so

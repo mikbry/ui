@@ -4657,6 +4657,18 @@ mod tests {
     }
 
     #[test]
+    fn an_open_dialog_shows_its_icon_close_button_by_name() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Dialog::new("Open", "Title"));
+        app.build_layout();
+        app.handle_enter();
+        assert!(app.selectables.iter().any(|selectable| matches!(
+            selectable,
+            Selectable::Button(button) if button.label == "Close"
+        )));
+    }
+
+    #[test]
     fn down_then_enter_on_an_open_alert_dialog_fires_action_and_closes() {
         let fired = Rc::new(Cell::new(false));
         let fired_in = Rc::clone(&fired);
