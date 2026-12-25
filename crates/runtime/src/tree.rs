@@ -1606,6 +1606,8 @@ impl AppTree {
         self.node_mut(id)
     }
 
+    /// [`get_mut`](Self::get_mut) for a write that leaves the list of children
+    /// alone, or only adds to its end.
     fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         let slot = self.nodes.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
@@ -2100,7 +2102,8 @@ impl AppTree {
     ) -> Result<NodeId, ClassParseError> {
         let id = self.push_custom(parent, type_name, serde_json::Value::Null, class)?;
         let value = self.with_owned_actions(id, |tree| props(tree.actions_mut()));
-        if let NodeKind::Custom { props, .. } = &mut self.get_mut(id).expect("just inserted").kind {
+        if let NodeKind::Custom { props, .. } = &mut self.node_mut(id).expect("just inserted").kind
+        {
             *props = value;
         }
         Ok(id)
@@ -2122,7 +2125,7 @@ impl AppTree {
     /// if `id` is stale/missing or does not name a `Text` node.
     pub fn set_text(&mut self, id: NodeId, content: &str) -> bool {
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Text(text) = &mut node.kind else {
@@ -2156,7 +2159,7 @@ impl AppTree {
     /// Keeps the node, variant and action. Equal or invalid targets return false.
     pub fn set_button_state(&mut self, id: NodeId, label: &str, disabled: bool) -> bool {
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Button(button) = &mut node.kind else {
@@ -2224,7 +2227,7 @@ impl AppTree {
                     return;
                 };
                 if node.resolved != style {
-                    if let Some(node) = self.get_mut(id) {
+                    if let Some(node) = self.node_mut(id) {
                         node.resolved = style;
                     }
                     self.touch(id);
@@ -2250,7 +2253,7 @@ impl AppTree {
     /// [`StyleClass::parse`]).
     pub fn set_class(&mut self, id: NodeId, class: &str) -> Result<bool, ClassParseError> {
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return Ok(false);
             };
             if node.class.raw() == class {
@@ -2276,7 +2279,7 @@ impl AppTree {
     /// the tree), `false` if `id` is stale/missing or not a `Text` node.
     pub fn set_text_props(&mut self, id: NodeId, content: &str, variant: TextVariant) -> bool {
         let (content_changed, variant_changed) = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Text(text) = &mut node.kind else {
@@ -2316,7 +2319,7 @@ impl AppTree {
     ) -> bool {
         let before = crate::reconcile::named_actions(self, id);
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Button(button) = &mut node.kind else {
@@ -2532,7 +2535,7 @@ impl AppTree {
     /// selection, focus and HTML id. Returns `false` when unchanged, stale or
     /// not a TextField.
     pub fn set_text_field_invalid(&mut self, id: NodeId, invalid: bool) -> bool {
-        let changed = match self.get_mut(id).map(|node| &mut node.kind) {
+        let changed = match self.node_mut(id).map(|node| &mut node.kind) {
             Some(NodeKind::TextField(props)) if props.invalid != invalid => {
                 props.invalid = invalid;
                 true
@@ -2582,7 +2585,7 @@ impl AppTree {
             .filter(|a| *a != caret);
         let mut text_changed = false;
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return (false, false);
             };
             let NodeKind::TextField(field) = &mut node.kind else {
@@ -2642,7 +2645,7 @@ impl AppTree {
         };
         let before = crate::reconcile::named_actions(self, id);
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             let NodeKind::Custom { props: current, .. } = &mut node.kind else {
@@ -2681,7 +2684,7 @@ impl AppTree {
         }
         let rotation = if rotation == 0.0 { 0.0 } else { rotation };
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             if node.transform.rotation.to_bits() == rotation.to_bits() {
@@ -2710,7 +2713,7 @@ impl AppTree {
         }
         let scale = if scale == 0.0 { 0.0 } else { scale };
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             if node.transform.scale.to_bits() == scale.to_bits() {
@@ -2737,7 +2740,7 @@ impl AppTree {
         let opacity = opacity.clamp(0.0, 1.0);
         let opacity = if opacity == 0.0 { 0.0 } else { opacity };
         let changed = {
-            let Some(node) = self.get_mut(id) else {
+            let Some(node) = self.node_mut(id) else {
                 return false;
             };
             if node.transform.opacity.to_bits() == opacity.to_bits() {
@@ -2815,7 +2818,6 @@ impl AppTree {
             self.nodes[id.index as usize].meta = meta;
         }
         // Attach to parent in a second step so the borrow checker is happy.
-        // What was counted under it still holds.
         if let Some(parent_node) = self.node_mut(parent) {
             parent_node.children.push(id);
         }
@@ -2913,6 +2915,23 @@ impl AppTree {
                 }
                 None => gone.extend(self.actions.remove(action)),
             }
+        }
+        // One by one, since a second panic during the first would end the
+        // process. The caller gets the first.
+        let mut first = None;
+        for handler in gone {
+            let dropping = std::panic::AssertUnwindSafe(|| drop(handler));
+            if let Err(panic) = std::panic::catch_unwind(dropping) {
+                if first.is_none() {
+                    first = Some(panic);
+                } else {
+                    // Its destructor may panic too.
+                    std::mem::forget(panic);
+                }
+            }
+        }
+        if let Some(panic) = first {
+            std::panic::resume_unwind(panic);
         }
     }
 
@@ -3095,6 +3114,10 @@ impl std::fmt::Debug for AppTree {
             .finish()
     }
 }
+
+#[cfg(test)]
+#[path = "tree_position_tests.rs"]
+mod position_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3818,74 +3841,6 @@ mod tests {
 
         assert!(!tree.set_text_props(text, "hp: 100", TextVariant::Body));
         assert!(!tree.is_dirty());
-    }
-
-    #[test]
-    fn counting_on_gives_what_counting_from_the_start_gives() {
-        fn check(tree: &AppTree, parent: NodeId, skip: usize) {
-            let children = tree.get(parent).unwrap().children.clone();
-            let free = |id: NodeId| tree.nodes[id.index as usize].key.is_none();
-            // In turn, and then back to an earlier one.
-            for (at, &id) in children
-                .iter()
-                .enumerate()
-                .skip(skip)
-                .chain(children.iter().enumerate().skip(skip).take(2))
-            {
-                let kind = crate::reconcile::kind_of(tree.get(id).unwrap());
-                let expected = children[skip..at]
-                    .iter()
-                    .filter(|&&other| free(other))
-                    .filter(|&&other| crate::reconcile::kind_of(tree.get(other).unwrap()) == kind)
-                    .count();
-                let got = tree.position_among_unkeyed(parent, id, skip);
-                assert_eq!(got, expected, "child {at} after {skip}");
-            }
-        }
-        let mut tree = AppTree::new();
-        let list = tree.push_view(tree.root(), "").unwrap();
-        let mut made = Vec::new();
-        for i in 0..12 {
-            made.push(if i % 3 == 0 {
-                tree.push_text(list, "text", crate::TextVariant::Body, "")
-                    .unwrap()
-            } else {
-                tree.push_view(list, "").unwrap()
-            });
-            check(&tree, list, 0);
-        }
-        check(&tree, list, 3);
-        check(&tree, list, 0);
-        // A key that comes late, and a child that goes.
-        tree.set_key(made[1], crate::reconcile::NodeKey::Number(1));
-        check(&tree, list, 0);
-        tree.remove_node(made[2]);
-        check(&tree, list, 0);
-        tree.remove_node(made[11]);
-        tree.push_view(list, "").unwrap();
-        check(&tree, list, 0);
-    }
-
-    /// A counted child changes places with one that is not counted yet, and the
-    /// last child that was counted stays where it is.
-    #[test]
-    fn counting_on_after_children_changed_places_starts_again() {
-        for through_get_mut in [false, true] {
-            let mut tree = AppTree::new();
-            let list = tree.push_view(tree.root(), "").unwrap();
-            let view = tree.push_view(list, "").unwrap();
-            let body = crate::TextVariant::Body;
-            let texts = ["one", "two"].map(|text| tree.push_text(list, text, body, "").unwrap());
-            let last = tree.push_view(list, "").unwrap();
-            assert_eq!(tree.position_among_unkeyed(list, texts[1], 0), 1);
-            let order = [texts[1], texts[0], view, last];
-            if through_get_mut {
-                tree.get_mut(list).unwrap().children = order.to_vec();
-            } else {
-                assert!(tree.reorder_children(list, &order));
-            }
-            assert_eq!(tree.position_among_unkeyed(list, last, 0), 1);
-        }
     }
 
     #[test]

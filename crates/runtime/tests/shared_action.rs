@@ -234,6 +234,34 @@ fn a_handler_that_panics_when_dropped_leaves_no_removed_child() {
     }
 }
 
+/// Two such handlers in one removal: a second panic while the first unwinds
+/// would end the process.
+#[test]
+#[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
+fn two_handlers_that_panic_when_dropped_give_the_caller_the_first_panic() {
+    struct Loud(&'static str, Rc<RefCell<Vec<&'static str>>>);
+    impl Drop for Loud {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+            std::panic::panic_any(self.0);
+        }
+    }
+    let (mut tree, dropped) = (AppTree::new(), Fired::default());
+    let buttons = ["one", "two", "three"].map(|name| {
+        let loud = Loud(name, Rc::clone(&dropped));
+        let action = tree.actions_mut().register_local(move |_| {
+            let _keep = &loud;
+        });
+        button(&mut tree, name, Some(action))
+    });
+    let removal = std::panic::AssertUnwindSafe(|| tree.remove_nodes(&buttons));
+    let panic = std::panic::catch_unwind(removal).expect_err("a panic");
+    assert_eq!(panic.downcast_ref(), Some(&"one"));
+    assert_eq!(*dropped.borrow(), ["one", "two", "three"]);
+    let root = tree.root();
+    assert!(tree.get(root).expect("the root").children.is_empty());
+}
+
 /// Removing buttons that share an action looks through what still names it
 /// once, not once for each button.
 #[test]
