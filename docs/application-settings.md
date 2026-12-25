@@ -21,7 +21,7 @@ type.
 | Fonts: `from_core_with_text_system` | graphics | None | As above |
 | Bitmap text: `with_bitmap_text` | graphics | None | As above |
 | Platform host: `with_platform_host` | both | None | On winit, `mikui_graphics::run_application_with_host` takes one, for a `mikui_core::Application`. `mikui::Application::run` passes no host, so the clipboard shortcuts do nothing there. The AppKit host installs its own |
-| Theme toggle: `with_theme_toggle` | both | None | No option arms the F6 binding. `SharedState::set_appearance` exists, and the winit window does not read it yet |
+| Theme toggle: `with_theme_toggle` | both | None | No option arms the F6 binding. `SharedState::set_appearance` exists, and the winit window does not read it yet. The window stays light when the system is dark |
 | Theme toggle flag: `theme_toggle_flag` | both | None | A button of an `Application` has no handle that toggles the theme |
 | Embedded title bar: `with_embedded_titlebar` | graphics | None | `WindowOptions` has a title and a size only |
 | Vibrancy: `with_vibrancy` | graphics | None | As above |
