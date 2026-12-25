@@ -237,7 +237,12 @@ impl WgpuApp {
         true
     }
 
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[cfg(any(
+        all(target_os = "macos", feature = "appkit-host"),
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     pub(super) fn is_combobox_editor(&self, node: NodeId) -> bool {
         self.core
             .as_ref()
@@ -246,7 +251,12 @@ impl WgpuApp {
 
     /// Choose an option of the open list, or only move the highlight to it. A
     /// composition owns the editor, as it does for the keyboard and the pointer.
-    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[cfg(any(
+        all(target_os = "macos", feature = "appkit-host"),
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     pub(super) fn choose_combobox_option(
         &mut self,
         editor: NodeId,

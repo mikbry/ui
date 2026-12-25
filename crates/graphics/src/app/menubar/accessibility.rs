@@ -3,9 +3,10 @@
 use super::{menubar, paint, MenubarFocus, WgpuApp};
 use mikui_runtime::{AppTree, LocalAction, NodeId, RuntimeCtx};
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 /// The open popup of the published frame.
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
 pub(in crate::app) struct Projection {
     pub(in crate::app) popup: Option<u64>,
 }
@@ -13,11 +14,12 @@ pub(in crate::app) struct Projection {
 pub(in crate::app) fn resolve(
     app: &WgpuApp,
     tree: &AppTree,
+    focus_routes: &HashSet<NodeId>,
     source: NodeId,
     target: MenubarFocus,
     press: bool,
 ) -> Option<Request> {
-    if !app.focus_order().contains(&source) || paint::props(tree, source).is_none() {
+    if !focus_routes.contains(&source) || paint::props(tree, source).is_none() {
         return None;
     }
     let mut handler = None;

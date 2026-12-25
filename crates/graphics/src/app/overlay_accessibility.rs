@@ -30,7 +30,6 @@ use mikui_runtime::{
 use serde_json::Value;
 
 use super::{WalkSnapshot, WgpuApp};
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 use crate::toast::WgpuToastAction;
 use crate::types::{Point, Rect, Size};
 use crate::walker::frames::FrameError;
@@ -152,7 +151,6 @@ pub(super) fn is_menu_item(role: AccessRole) -> bool {
     )
 }
 
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 /// The element a screen reader should report as focused: the highlighted item
 /// of the focused owner, the trigger of a focused popup, or the node itself.
 pub(super) fn reported_focus(access: &AccessTree, focused: Option<NodeId>) -> Option<AccessTarget> {
@@ -202,22 +200,31 @@ impl<'a> Hits<'a> {
 
 /// Build the tree for `walk`, which must be the app's latest completed frame
 /// of `tree`.
-#[cfg(any(
-    test,
-    all(target_os = "windows", feature = "windows-accessibility"),
-    all(target_os = "linux", feature = "linux-accessibility"),
-))]
+#[cfg(test)]
 pub(super) fn tree(app: &WgpuApp, tree: &AppTree, walk: &WalkSnapshot) -> AccessTree {
     tree_with(app, tree, walk, &Hits::new(app))
 }
 
 /// [`tree`], with the index its caller already built.
+#[cfg(any(test, all(target_os = "macos", feature = "appkit-host")))]
 pub(super) fn tree_with(
     app: &WgpuApp,
     tree: &AppTree,
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
 ) -> AccessTree {
+    placed_tree(app, tree, walk, hits).0
+}
+
+/// [`tree_with`], and the nodes it gave painted bounds. Every part has them;
+/// the other nodes keep their layout boxes.
+pub(super) fn placed_tree(
+    app: &WgpuApp,
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    hits: &Hits<'_>,
+) -> (AccessTree, HashSet<NodeId>) {
+    let mut placed = HashSet::new();
     let root = modal_root(app, tree).unwrap_or_else(|| tree.root());
     let mut access = super::native_accessibility_tree(tree, walk, root);
     // The traversal of a modal starts at its panel, below what may hide it.
@@ -225,18 +232,18 @@ pub(super) fn tree_with(
     if root != tree.root() && (hidden(tree, root) || tree.is_hidden_at_viewport(root, width)) {
         access.retain(|_| false);
     }
-    panels::place_content(app, tree, walk, hits, &mut access);
+    panels::place_content(app, tree, walk, hits, &mut access, &mut placed);
     let mut gone = HashSet::new();
-    declared_popups(app, tree, walk, &mut access, &mut gone);
-    menubars(app, tree, walk, hits, &mut access);
-    context_menus(app, tree, walk, hits, &mut access);
-    selects(app, tree, walk, hits, &mut access);
+    declared_popups(app, tree, walk, &mut access, &mut gone, &mut placed);
+    menubars(app, tree, walk, hits, &mut access, &mut placed);
+    context_menus(app, tree, walk, hits, &mut access, &mut placed);
+    selects(app, tree, walk, hits, &mut access, &mut placed);
     comboboxes(app, tree, walk, hits, &mut access);
-    hover_cards(app, tree, walk, hits, &mut access);
+    hover_cards(app, tree, walk, hits, &mut access, &mut placed);
     toasts(app, tree, &mut access);
     tooltips(tree, walk, root, &mut access);
-    panels::panels(app, tree, walk, hits, &mut access);
-    painted_nodes(app, tree, walk, hits, &mut access);
+    panels::panels(app, tree, walk, hits, &mut access, &mut placed);
+    painted_nodes(app, tree, walk, hits, &mut access, &mut placed);
 
     let order = app.focus_order();
     for &id in &order {
@@ -248,7 +255,7 @@ pub(super) fn tree_with(
             |target, _| !matches!(target, AccessTarget::Node(id) if gone.contains(&id)),
         );
     }
-    access
+    (access, placed)
 }
 
 /// The topmost modal panel: the open Dialog or Alert Dialog, the topmost modal
@@ -364,6 +371,7 @@ fn painted_nodes(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
 ) {
     let nodes: Vec<_> = access
         .targets()
@@ -393,6 +401,7 @@ fn painted_nodes(
         }
         let rect = painted_rect(app, tree, walk, hits, id);
         access.set_bounds(id.into(), rect.map_or_else(unpainted, layout_rect));
+        placed.insert(id);
     }
 }
 
@@ -464,6 +473,7 @@ fn declared_popups(
     walk: &WalkSnapshot,
     access: &mut AccessTree,
     gone: &mut HashSet<NodeId>,
+    placed: &mut HashSet<NodeId>,
 ) {
     let viewport = app.scene().viewport;
     let layers = overlay::layers(
@@ -528,7 +538,10 @@ fn declared_popups(
             }
         });
         match frame(walk, id) {
-            Ok(frame) => access.set_bounds(target, layout_rect(frame)),
+            Ok(frame) => {
+                access.set_bounds(target, layout_rect(frame));
+                placed.insert(id);
+            }
             Err(FrameError::FullyClipped | FrameError::MissingLayout | FrameError::Invisible) => {
                 gone.insert(id);
             }
@@ -594,6 +607,7 @@ fn menubars(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
 ) {
     if walk.frames.menubar_transforms.is_empty() {
         return;
@@ -628,6 +642,7 @@ fn menubars(
             bar,
             shown.map_or_else(unpainted, |(_, frame)| layout_rect(frame)),
         );
+        placed.insert(source);
         let active = (walk.focused_node == Some(source))
             .then(|| {
                 app.menubars
@@ -732,6 +747,7 @@ fn context_menus(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
 ) {
     let triggers: Vec<_> = access
         .targets()
@@ -753,6 +769,7 @@ fn context_menus(
             .next()
             .and_then(|hit| painted(app, walk, hit, hit.rect));
         access.set_bounds(trigger, shown.map_or_else(unpainted, layout_rect));
+        placed.insert(source);
         let popup = app
             .context_popup
             .as_ref()
@@ -812,6 +829,7 @@ fn selects(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
 ) {
     let selects: Vec<_> = access
         .targets()
@@ -852,6 +870,7 @@ fn selects(
             painted(app, walk, hit, rect)
         });
         access.set_bounds(control, shown.map_or_else(unpainted, layout_rect));
+        placed.insert(source);
         let list = if floating { list_hit } else { trigger_hit };
         let Some(hit) = list.filter(|_| props["open"] == true) else {
             continue;
@@ -1057,6 +1076,7 @@ fn hover_cards(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
 ) {
     let triggers: Vec<_> = access
         .targets()
@@ -1078,6 +1098,7 @@ fn hover_cards(
             .next()
             .and_then(|hit| painted(app, walk, hit, hit.rect));
         access.set_bounds(trigger, shown.map_or_else(unpainted, layout_rect));
+        placed.insert(source);
         let card = walk
             .frames
             .hover_cards
@@ -1207,7 +1228,6 @@ fn toasts(app: &WgpuApp, tree: &AppTree, access: &mut AccessTree) {
 }
 
 /// What a press on a toast button does, while the toast is still painted.
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub(super) fn toast_action(app: &WgpuApp, part: PartId) -> Option<WgpuToastAction> {
     let Some(PartKind::Toast(item)) = PartKind::of(part) else {
         return None;

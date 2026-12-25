@@ -552,7 +552,12 @@ impl WgpuApp {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[cfg(any(
+    all(target_os = "macos", feature = "appkit-host"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
 pub(super) mod accessibility;
 
 #[cfg(test)]

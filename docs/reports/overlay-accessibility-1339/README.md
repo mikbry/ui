@@ -1,11 +1,11 @@
 # What a screen reader is given while an overlay is open
 
 Measurement for [#1339](https://github.com/mikbry/ui/issues/1339), before its
-product steps and after the first three.
+product steps and after the first four.
 
 The sections from "Table" to "Not measured" record the state **before** that
 step, measured at `1d3775cc843bcc9e342ed19df107956b1be108d5` plus test-only
-changes. The three "After" sections record what changed.
+changes. The four "After" sections record what changed.
 
 ## Reproduce
 
@@ -433,3 +433,63 @@ Limits of this step:
 tree, so it publishes nothing, and this work does not change it. An application
 tree that wants a panel on a side uses `Drawer::side` with `Edge::Left` or
 `Edge::Right`, which is described as every other Drawer is.
+
+## After the fourth product step
+
+The owner that Windows and Linux share
+(`graphics/src/app/retained_accessibility.rs` and its `publication.rs`) now
+publishes every element of an open overlay from the shared tree, painted parts
+included, and runs focus and press through `graphics/src/app/native_routes.rs`,
+which the AppKit owner uses too. Each listing is compared with the owner's
+snapshot (`overlay_accessibility_host_checks.rs`); states, actions, refusals and
+handlers are asserted in `overlay_accessibility_host_tests.rs`. These are tests
+of the portable owner, run on macOS. No UIA or AT-SPI bus and no screen reader
+was run, and the Linux host was not compiled.
+
+| Overlay and form | Windows and Linux before | Elements, painted bounds | Focus and actions | Own roles, states, relations |
+|---|---|---|---|---|
+| Dropdown Menu and submenu | partly: rows are named labels without a menu role or action | yes | yes | not yet |
+| Context Menu, `item` | no | yes | yes | not yet |
+| Menubar, `menu(MenubarMenu)` | no | yes | yes | not yet |
+| Menubar, `dropdown(MenubarPanel)` | partly | yes | yes | not yet |
+| Select, `Select::native` | no | yes | yes | not yet |
+| Select, `Select::new().option` | no | yes | yes | not yet |
+| Combobox, all three appearances | no | yes | yes | not yet |
+| Popover, `new` | partly: the panel node was dropped | yes | yes | not yet |
+| Popover, `with_trigger` | partly | yes | yes | not yet |
+| Hover Card, `HoverCard::new` | no | yes | yes | not yet |
+| Hover Card, `with_trigger` with `open_on_press` | partly | yes | yes | not yet |
+| Tooltip, `new().trigger` | partly: only the description of its control | yes | yes; nothing to press or focus, as on macOS | not yet |
+| Tooltip, host-controlled `visible` | no | yes | yes; nothing to press or focus, as on macOS | not yet |
+| Dialog | partly | yes | yes | not yet |
+| Alert Dialog, both forms | partly | yes | yes | not yet |
+| Drawer, modal and not | partly | yes | yes | not yet |
+| Mobile Sidebar | partly: the panel node was dropped | yes | yes | not yet |
+| Toast | no | yes | yes; a toast takes no focus | not yet |
+| Navigation Menu, component | partly | yes | yes; no press on its links, as on macOS | not yet |
+| Navigation Menu, mounted | no | yes | yes; no press on its links, as on macOS | not yet |
+
+What holds for them:
+
+- Until the hosts have their own mappings, an element shows under a fallback
+  role. Menu rows, options and tooltips are labels; buttons, links and the
+  combo box are buttons; popups, dialogs, toasts and the rest are groups
+  (Windows) or panels (Linux). Status and Alert do not announce by themselves.
+- Expanded, checked, selected, the value of a combo box and the relations
+  (controls, active, described-by) are in the snapshot or the shared tree and
+  are not mapped yet.
+- An element with nothing painted is published only if it holds the reported
+  focus or something below it is published.
+- As on macOS, the text below a button or link made of a view is left out, and
+  so are the layout boxes inside a menu, the scroll area of a menu among them.
+  Unlike on macOS, a submenu does not hang from the item that opens it: it
+  follows that item inside the parent menu.
+- Focus on a control with no element here is reported on the nearest published
+  element that holds it, which offers no Focus action.
+- A focus request can move a menu bar's Tab stop.
+- Keys: these hosts route Tab, Enter, numpad Enter and Space to the app
+  (`Owner::keyboard`). Arrow keys and Escape are not routed, so they do not
+  move in or close an open menu or list there.
+- Page controls without a mapping stay out, also inside a dialog, drawer or
+  popover: text fields and text areas other than a Combobox editor, checkbox,
+  switch, radio group, slider, chart, table and other custom controls.

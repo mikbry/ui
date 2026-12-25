@@ -269,8 +269,10 @@ impl ActionRegistry {
         }
     }
 
-    /// The actions `node` owns, in the order they were given to it.
-    pub(crate) fn owned(&self, node: NodeId) -> &[ActionId] {
+    /// The actions `node` owns, in the order they were given to it. A host
+    /// that offers a node's press compares these, and their handlers, to tell
+    /// whether the component registered others since.
+    pub fn owned(&self, node: NodeId) -> &[ActionId] {
         self.node_actions.get(&node).map_or(&[], Vec::as_slice)
     }
 

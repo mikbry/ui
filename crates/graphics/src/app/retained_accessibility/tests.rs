@@ -130,6 +130,8 @@ fn same_walk_bounds_actions_and_owner_dispatch() {
     let walk = &published.walk;
     assert_eq!(SIZE.bounds(walk, None), [0., 0., 800., 480.]);
     assert_eq!(SIZE.bounds(walk, Some(source)), [0., 60., 160., 150.]);
+    let projected = initial.get(button).unwrap();
+    assert_eq!(SIZE.node_bounds(walk, projected), [0., 60., 160., 150.]);
     assert!(published
         .resolve(&owner.app.borrow(), SIZE, (disabled, NativeAction::Press))
         .is_none());
@@ -244,9 +246,11 @@ fn clipped_frames_retire_ids_and_never_fall_back_to_layout() {
                 |_| true,
                 |snapshot, walk, _, _| {
                     assert!(walk.layout.get(source).is_some());
-                    snapshot
-                        .get(first)
-                        .map(|_| surface.bounds(walk, Some(source)))
+                    snapshot.get(first).map(|node| {
+                        let bounds = surface.node_bounds(walk, node);
+                        assert_eq!(bounds, surface.bounds(walk, Some(source)));
+                        bounds
+                    })
                 },
             )
             .unwrap()
@@ -280,7 +284,7 @@ fn reject_stale_routes_replacement_and_teardown() {
         .lock()
         .unwrap()
         .enqueue(&generation(&owner), target, NativeAction::Press));
-    let action = owner.published.as_ref().unwrap().buttons[&source].action;
+    let action = owner.published.as_ref().unwrap().action_of(source);
     core.borrow_mut()
         .tree_mut()
         .actions_mut()
@@ -398,7 +402,7 @@ fn presentation_cannot_publish_withdrawn_or_replaced_handlers_at_the_same_revisi
         let button = find(&frame(&mut owner), "Run");
         let old = provider(&owner, button);
         let published = owner.published.as_ref().unwrap();
-        let action = published.buttons[&source].action;
+        let action = published.action_of(source);
         let core = owner.app.borrow().core().unwrap().clone();
         let result = owner.turn(
             SIZE,
@@ -562,6 +566,11 @@ fn progress_is_a_visible_leaf_with_no_admissions_across_presentations() {
     assert!(generation(&owner).is_empty());
     assert_eq!(
         SIZE.bounds(&owner.published.as_ref().unwrap().walk, Some(source)),
+        [0., 0., 320., 16.]
+    );
+    let walk = &owner.published.as_ref().unwrap().walk;
+    assert_eq!(
+        SIZE.node_bounds(walk, initial.get(id).unwrap()),
         [0., 0., 320., 16.]
     );
     let core = owner.app.borrow().core().unwrap().clone();
@@ -1073,4 +1082,33 @@ fn a_menu_item_click_whose_handler_replaces_the_tree_focuses_no_trigger_in_the_n
         Some(replaced),
         "the click must not focus a trigger in the new tree"
     );
+}
+
+/// The mappings place an element from its own bounds, scaled to the surface,
+/// and no element can make that panic.
+#[test]
+fn projected_bounds_follow_the_surface_and_the_zoom() {
+    let (mut owner, _, _) = fixture();
+    let (bounds, window) = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, _| {
+                let button = snapshot.get(find(snapshot, "Run")).unwrap();
+                let mut unbounded = button.clone();
+                unbounded.bounds = None;
+                assert_eq!(SIZE.node_bounds(walk, &unbounded), [0.; 4]);
+                let window = snapshot.get(NativeNodeId::WINDOW).unwrap();
+                (
+                    SIZE.node_bounds(walk, button),
+                    SIZE.node_bounds(walk, window),
+                )
+            },
+        )
+        .unwrap();
+    // UI zoom 1.25 at a scale of 2.
+    assert_eq!(bounds, [0., 60., 160., 150.]);
+    assert_eq!(window, [0., 0., 800., 480.]);
 }

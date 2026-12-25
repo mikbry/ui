@@ -208,8 +208,15 @@ The original follow-up scope below is retained as historical context.
   opens and Navigation Menu, with the name and description their component
   declares or holds, and the relations of their triggers. Roles declared as
   element attributes are read by the walk's own reader, never by
-  `tree_access_semantics`, so DOM and terminal output do not change. The
-  Windows and Linux owners do not publish parts or trigger relations yet.
+  `tree_access_semantics`, so DOM and terminal output do not change.
+  The Windows and Linux owner publishes these elements too, parts included,
+  and runs their focus and press through the routes the AppKit owner uses. It
+  keys them by `AccessTarget`, offers an action only if the request it becomes
+  can be made, and compares the handlers an element would run, which
+  `ActionRegistry::owned` lists for a row whose component keeps the ids.
+  `AccessTree::retain_elements` lets it drop a node and keep what the node
+  paints. Its two host mappings do not yet give these elements their own
+  roles, states or relations.
   Toasts stay outside the modal scope where the pointer reaches them over a
   modal. The web and console hosts do not use this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`
