@@ -1307,3 +1307,168 @@ fn a_row_that_ends_leaves_the_header_checkbox_up_to_date() {
         })],
     );
 }
+
+#[test]
+fn a_row_that_goes_to_another_call_of_its_table_keeps_its_state_and_task() {
+    let app = Application::new();
+    let pinned = app.state(Vec::<u32>::new());
+    let others = app.state(vec![1, 2, 3]);
+    let states: Rc<RefCell<HashMap<u32, State<u32>>>> = Rc::default();
+    let (loads, drops) = (Count::default(), Count::default());
+    let still = Rc::clone(&drops);
+    let (seen, loaded) = (Rc::clone(&states), Rc::clone(&loads));
+    let dropped = Rc::clone(&drops);
+    let app = app.window(Window::new().view(move |cx| {
+        let row = |row: Cx, id: u32| {
+            let state = row.state(|| id * 10);
+            seen.borrow_mut().insert(id, state);
+            let (loaded, dropped) = (Rc::clone(&loaded), Rc::clone(&dropped));
+            // It never ends, so it is dropped only when it is cancelled.
+            let _ = row.resource(move || {
+                bump(&loaded);
+                let token = Token(Rc::clone(&dropped));
+                async move {
+                    let _token = token;
+                    std::future::pending::<Result<(), ()>>().await
+                }
+            });
+            TableRow::new().cell(TableCell::text(format!("{id}: {}", state.get())))
+        };
+        Table::new()
+            .rows(cx, pinned.get(), |&id| id, row)
+            .rows(cx, others.get(), |&id| id, row)
+    }));
+    drive(
+        app,
+        vec![
+            step(|_| {}),
+            step(move |_| {
+                states.borrow()[&2].set(21);
+                pinned.set(vec![2]);
+                others.set(vec![1, 3]);
+            }),
+            step(move |cx| {
+                let window = window(cx);
+                assert_eq!(texts(window), ["2: 21", "1: 10", "3: 30"]);
+                assert!(window.take_errors().is_empty());
+                assert_eq!((loads.get(), drops.get()), (3, 0));
+                // One goes back while another comes.
+                pinned.set(vec![3]);
+                others.set(vec![2, 1]);
+            }),
+            step(move |cx| {
+                let window = window(cx);
+                assert_eq!(texts(window), ["3: 30", "2: 21", "1: 10"]);
+                assert!(window.take_errors().is_empty());
+                assert_eq!(still.get(), 0);
+                pinned.set(vec![2]);
+                others.set(vec![2, 1]);
+            }),
+            step(move |cx| {
+                let window = window(cx);
+                assert!(discarded(&window.take_errors(), "one table have the key 2"));
+                assert_eq!(texts(window), ["3: 30", "2: 21", "1: 10"]);
+            }),
+        ],
+    );
+}
+
+// The calls that made one table make two now, and both have the key.
+#[test]
+fn two_tables_never_share_the_row_of_one() {
+    let app = Application::new();
+    let split = app.state(false);
+    let app = app.window(Window::new().view(move |cx| {
+        let row = |row: Cx, id: u32| {
+            let own = row.state(|| id);
+            TableRow::new().cell(TableCell::text(format!("{id}: {}", own.get())))
+        };
+        let split = split.get();
+        let one = Table::new().rows(cx, split.then_some(7), |&id| id, row);
+        let second = |table: Table| table.rows(cx, [7], |&id| id, row);
+        if split {
+            View::new().child(one).child(second(Table::new()))
+        } else {
+            View::new().child(second(one))
+        }
+    }));
+    drive(
+        app,
+        vec![
+            step(|_| {}),
+            step(move |_| split.set(true)),
+            step(move |cx| {
+                let window = window(cx);
+                let errors = window.take_errors();
+                assert!(errors.is_empty(), "{errors:?}");
+                assert_eq!(texts(window), ["7: 7", "7: 7"]);
+            }),
+        ],
+    );
+}
+
+#[test]
+fn a_part_that_panics_in_a_thrown_away_run_goes_on() {
+    let app = Application::new();
+    let bad = app.state(false);
+    let presses = app.state(0);
+    let states: Rc<RefCell<Vec<State<u32>>>> = Rc::default();
+    let seen = Rc::clone(&states);
+    let app = app.window(Window::new().view(move |cx| {
+        let bad = bad.get();
+        let made = Rc::clone(&seen);
+        let table = Table::new().rows(
+            cx,
+            [1],
+            |&id| id,
+            |row, _| {
+                made.borrow_mut().push(row.state(|| 5));
+                assert!(!bad, "row");
+                let press = Button::new("row").on_press(move || presses.update(|n| *n += 1));
+                TableRow::new().cell(TableCell::new().child(press))
+            },
+        );
+        let made = Rc::clone(&seen);
+        let part = cx.component("part", move |cx| {
+            made.borrow_mut().push(cx.state(|| 6));
+            assert!(!bad, "part");
+            Button::new("part").on_press(move || presses.update(|n| *n += 1))
+        });
+        let view = View::new().child(table).child(part);
+        if bad {
+            view.child(twins(cx))
+        } else {
+            view
+        }
+    }));
+    drive(
+        app,
+        vec![
+            step(|_| {}),
+            step(move |_| bad.set(true)),
+            step(move |cx| {
+                let window = window(cx);
+                let errors = window.take_errors();
+                assert!(panicked(&errors, "row") && panicked(&errors, "part"));
+                assert!(discarded(&errors, "under one parent"), "{errors:?}");
+                press(window, "row");
+                press(window, "part");
+                assert_eq!(presses.get(), 2);
+                let values = states
+                    .borrow()
+                    .iter()
+                    .map(|state| state.try_get())
+                    .collect::<Vec<_>>();
+                assert!(values.iter().all(|value| value.is_ok()), "{values:?}");
+                bad.set(false);
+            }),
+            step(move |cx| {
+                let window = window(cx);
+                assert!(window.take_errors().is_empty());
+                press(window, "row");
+                press(window, "part");
+                assert_eq!(presses.get(), 4);
+            }),
+        ],
+    );
+}

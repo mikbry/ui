@@ -39,10 +39,15 @@ enum PlaceId {
     /// A row of `Table::rows`: the line of the call, which call from that line
     /// it was in the run, and its key. It is built before its table has a place
     /// in the output.
-    Row(&'static Location<'static>, usize, NodeKey),
+    Row(Call, NodeKey),
 }
 
+/// A call of `Table::rows` in a run: its line, and how many calls from that
+/// line came before it.
+type Call = (&'static Location<'static>, usize);
+
 mod rows;
+pub(crate) use rows::TableRows;
 
 /// What a view function is given to declare states, resources and components.
 ///
@@ -68,8 +73,10 @@ impl std::fmt::Debug for Cx {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ViewError {
-    /// Its function or one of its handlers panicked, and it has ended.
-    #[error("{component} panicked and ended: {message}")]
+    /// Its function or one of its handlers panicked, and it has ended. If the
+    /// run it panicked in was discarded, which is reported too, it goes on as
+    /// the run before left it.
+    #[error("{component} panicked: {message}")]
     Panicked { component: String, message: String },
     /// A run was not applied. The screen is as the run before left it.
     #[error("a run of {component} was discarded: {reason}")]
@@ -101,6 +108,8 @@ pub(crate) struct ViewData {
     states: Vec<(Key, TypeId)>,
     pub(crate) reads: BTreeSet<Key>,
     places: HashMap<PlaceId, Key>,
+    /// Which table each call of `Table::rows` was made for.
+    tables: HashMap<Call, usize>,
     label: Rc<str>,
 }
 
@@ -134,6 +143,7 @@ impl Frame {
                 states: Vec::new(),
                 reads: BTreeSet::new(),
                 places: HashMap::new(),
+                tables: HashMap::new(),
                 ..data.clone()
             },
             old: applied.then(|| data.clone()),
@@ -163,8 +173,8 @@ pub(crate) struct Run {
     made_views: Vec<Key>,
     /// Those of a view that is not applied are dropped once the run is over.
     resources: Vec<Declared>,
-    /// Components that panicked and were on screen before.
-    ended: Vec<Key>,
+    /// Owners of rows that came from another call for the same table.
+    taken: HashSet<Key>,
     /// Why the run cannot be applied.
     failure: Option<ViewError>,
     reports: Vec<ViewError>,
@@ -225,7 +235,8 @@ impl Run {
         let kept = top.old.as_ref().and_then(|old| old.places.get(id));
         let kept = kept
             .copied()
-            .filter(|view| engine.has_owner(*view) && !self.forget.contains(view));
+            .filter(|view| engine.has_owner(*view) && !self.forget.contains(view))
+            .filter(|view| !self.taken.contains(view));
         let view = match kept {
             Some(view) => view,
             None => {
@@ -246,6 +257,7 @@ impl Run {
             states: Vec::new(),
             reads: BTreeSet::new(),
             places: HashMap::new(),
+            tables: HashMap::new(),
             label: label.into(),
         };
         let mut frame = Frame::new(view, &data, false, base, start);
@@ -274,9 +286,6 @@ impl Run {
             component: frame.next.label.to_string(),
             message,
         });
-        if frame.old.is_some() {
-            self.ended.push(frame.view);
-        }
         if let Some(top) = self.frames.last_mut() {
             top.next.places.retain(|_, &mut other| other != frame.view);
         }
@@ -718,6 +727,7 @@ pub(crate) fn declare_main(engine: &Inner, window: Scope, build: Build) -> Key {
         states: Vec::new(),
         reads: BTreeSet::new(),
         places: HashMap::new(),
+        tables: HashMap::new(),
         label: "the main view".into(),
     };
     engine.core.borrow_mut().views.insert(view, data);
@@ -872,7 +882,7 @@ fn attempt(
             };
             result = match applied {
                 Ok(()) => Ok(()),
-                // What this build reported and ended counts for nothing.
+                // What this build reported counts for nothing.
                 Err(Unapplied::Moved(moved)) if !again => {
                     abandon(engine, &run);
                     discard(run);
@@ -882,9 +892,6 @@ fn attempt(
                 }
                 Err(unapplied) => {
                     abandon(engine, &run);
-                    for &view in &run.ended {
-                        end(engine, tree, view, &mut retired);
-                    }
                     Err(match unapplied {
                         Unapplied::Discarded(error) => error,
                         Unapplied::Moved(_) => ViewError::Discarded {

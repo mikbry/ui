@@ -49,6 +49,7 @@ pub struct Table {
     retired: mikui_runtime::tree::Retired,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
+    keyed: Option<crate::views::TableRows>,
     footer: Option<TableRow>,
     origin: crate::origin::Origin,
 }
@@ -62,6 +63,7 @@ impl Table {
             retired: Default::default(),
             header: None,
             rows: Vec::new(),
+            keyed: None,
             footer: None,
         }
     }
@@ -117,7 +119,11 @@ impl Table {
     /// before it in the run. Mark a helper that calls this `#[track_caller]`,
     /// so that the line of its caller counts.
     ///
-    /// Two records of one call with the same key discard the run. A row that
+    /// A record that goes from one call to another of the same table keeps its
+    /// row. Call this for an empty list too, so that the table is known by all
+    /// its calls.
+    ///
+    /// Two records of one table with the same key discard the run. A row that
     /// panics is left out and ends alone. Rows of a table that is not put on
     /// screen end with the run, and a table that moves under another parent
     /// gets new rows. Tables beside each other are matched by their order: when
@@ -140,7 +146,7 @@ impl Table {
         I: IntoIterator,
         K: Into<NodeKey>,
     {
-        let rows = cx.rows(records, key, row);
+        let rows = cx.rows(&mut self.keyed, records, key, row);
         self.rows.extend(rows);
         self
     }
