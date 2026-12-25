@@ -373,6 +373,86 @@ fn a_hook_panic_on_a_later_run_of_a_table_row() {
     a_panic_after_a_run_ends_only_its_holder(Holder::Row, When::LaterRun);
 }
 
+/// A view whose hook removes the nodes below it: all of them, or only those
+/// below its first child.
+struct Clearing {
+    whole: bool,
+    content: View,
+}
+
+impl Component for Clearing {}
+
+impl LowerToTree for Clearing {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let id = tree.push_view(parent, "")?;
+        self.content.lower_to_tree(tree, id, registry)?;
+        let whole = self.whole;
+        tree.set_after_run(id, move |tree, id, _| {
+            let content = tree.get(id).expect("live").children[0];
+            let gone = if whole {
+                vec![content]
+            } else {
+                tree.get(content).expect("live").children.clone()
+            };
+            tree.remove_nodes(&gone);
+        });
+        Ok(id)
+    }
+}
+
+/// The hook of a node panics, and the hook of a node above it then removes that
+/// node. The component that held it ends all the same.
+fn a_later_hook_does_not_hide_who_panicked(whole: bool) {
+    let hooks = Hooks::default();
+    hooks.armed.set(true);
+    let given = hooks.clone();
+    let app = Application::new()
+        .register::<Hooked>()
+        .register::<Clearing>();
+    let app = app.window(Window::new().view(move |cx| {
+        let (hooks, after) = (given.clone(), given.clone());
+        let bad = move |cx: Cx| {
+            hooks.local.set(Some(cx.state(|| 0)));
+            let content = View::new().child(hooks.bad());
+            let clearing = Clearing { whole, content };
+            View::new().child(Text::new("bad")).child(clearing)
+        };
+        View::new()
+            .child(cx.component("bad", bad))
+            .child(cx.component("after", move |cx| counter(cx, &after, "after")))
+    }));
+    let local = Rc::clone(&hooks.local);
+    let check = step(move |window| {
+        let errors = window.take_errors();
+        let [ViewError::Panicked { component, message }] = errors.as_slice() else {
+            panic!("errors: {errors:?}");
+        };
+        assert!(message.contains("boom"), "{message}");
+        assert!(component.contains("bad"), "{component}");
+        assert_eq!(texts(&window.tree), ["after 0"]);
+        let local = local.get().expect("the component ran");
+        assert!(local.try_get().is_err(), "its owner stayed open");
+    });
+    drive(app, vec![check]).expect("no panic");
+}
+
+#[test]
+#[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
+fn a_hook_panic_on_a_node_that_a_later_hook_removes() {
+    a_later_hook_does_not_hide_who_panicked(false);
+}
+
+#[test]
+#[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
+fn a_hook_panic_below_a_node_that_a_later_hook_removes() {
+    a_later_hook_does_not_hide_who_panicked(true);
+}
+
 // The other code of a component that a comparison calls.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -751,7 +831,7 @@ impl LowerToTree for Remover {
 
 #[test]
 #[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
-fn a_panic_of_a_node_that_is_gone_again_is_reported_and_ends_nothing() {
+fn a_panic_of_a_node_of_the_main_view_that_is_gone_again_ends_the_main_view() {
     let hooks = Hooks::default();
     hooks.armed.set(true);
     let app = Application::new()
@@ -772,7 +852,7 @@ fn a_panic_of_a_node_that_is_gone_again_is_reported_and_ends_nothing() {
                 matches!(errors.as_slice(), [ViewError::Panicked { .. }]),
                 "errors: {errors:?}"
             );
-            assert_eq!(texts(&window.tree), ["rest"]);
+            assert!(texts(&window.tree).is_empty(), "the main view stayed");
         })],
     )
     .expect("no panic");

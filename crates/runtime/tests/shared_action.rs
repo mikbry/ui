@@ -197,3 +197,77 @@ fn a_comparison_refuses_two_buttons_with_one_action() {
     let mut retired = Retired::default();
     assert!(reconcile(&mut live, root, spare, from, &mut retired).is_err());
 }
+
+/// A handler whose captured value panics when it is dropped must not leave the
+/// removed node in the list of its parent.
+#[test]
+#[cfg_attr(target_arch = "wasm32", ignore = "a panic cannot be caught")]
+fn a_handler_that_panics_when_dropped_leaves_no_removed_child() {
+    struct Loud;
+    impl Drop for Loud {
+        fn drop(&mut self) {
+            panic!("dropped");
+        }
+    }
+    for many in [false, true] {
+        let (mut tree, fired) = (AppTree::new(), Fired::default());
+        let loud = Loud;
+        let action = tree.actions_mut().register_local(move |_| {
+            let _keep = &loud;
+        });
+        let one = button(&mut tree, "one", Some(action));
+        let own = handler(&mut tree, &fired, "own");
+        let two = button(&mut tree, "two", Some(own));
+        let kept = button(&mut tree, "kept", None);
+        let removal = std::panic::AssertUnwindSafe(|| {
+            if many {
+                tree.remove_nodes(&[one, two]);
+            } else {
+                tree.remove_node(one);
+            }
+        });
+        assert!(std::panic::catch_unwind(removal).is_err());
+        let left = if many { vec![kept] } else { vec![two, kept] };
+        let root = tree.root();
+        assert_eq!(tree.get(root).expect("the root").children, left);
+        assert_eq!(tree.actions().contains(own), !many, "the other handler");
+    }
+}
+
+/// Removing buttons that share an action looks through what still names it
+/// once, not once for each button.
+#[test]
+fn removing_many_buttons_reads_a_long_namer_once() {
+    static FACTS: Facts = Facts {
+        action_props: &["items.*.on_pick"],
+        ..Facts::NONE
+    };
+    let time = |count: usize| {
+        let (mut tree, fired) = (AppTree::new(), Fired::default());
+        let shared = handler(&mut tree, &fired, "shared");
+        let root = tree.root();
+        let holder = tree.push_view(root, "").expect("a view");
+        let items = vec![serde_json::json!({ "on_pick": shared }); count];
+        let menu = tree
+            .push_custom(root, "menu", serde_json::json!({ "items": items }), "")
+            .expect("a custom node");
+        tree.set_facts(menu, &FACTS);
+        for _ in 0..count {
+            tree.push_button(holder, "one", ButtonVariant::Primary, "", Some(shared))
+                .expect("a button");
+        }
+        let start = std::time::Instant::now();
+        tree.remove_node(holder);
+        let took = start.elapsed();
+        assert!(tree.actions().contains(shared));
+        took
+    };
+    let mut best = [std::time::Duration::MAX; 2];
+    for _ in 0..3 {
+        for (best, count) in best.iter_mut().zip([500, 2_000]) {
+            *best = (*best).min(time(count));
+        }
+    }
+    let ratio = best[1].as_secs_f64() / best[0].as_secs_f64();
+    assert!(ratio < 8.0, "{best:?}: {ratio:.1} times for 4 times both");
+}

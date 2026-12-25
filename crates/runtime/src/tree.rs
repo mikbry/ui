@@ -1601,6 +1601,12 @@ impl AppTree {
     /// action, which would then not be kept for that button. Use
     /// [`set_button_props`](Self::set_button_props).
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        // The caller may change its list of children.
+        self.counted.get_mut().remove(&id);
+        self.node_mut(id)
+    }
+
+    fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         let slot = self.nodes.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -2809,7 +2815,8 @@ impl AppTree {
             self.nodes[id.index as usize].meta = meta;
         }
         // Attach to parent in a second step so the borrow checker is happy.
-        if let Some(parent_node) = self.get_mut(parent) {
+        // What was counted under it still holds.
+        if let Some(parent_node) = self.node_mut(parent) {
             parent_node.children.push(id);
         }
         self.note_names(id);
@@ -2839,12 +2846,12 @@ impl AppTree {
         let parent = node.parent?;
         let mut actions = Vec::new();
         let removed = self.free_subtree(id, &mut actions);
-        self.settle_actions(actions);
         self.remove_windowed_row(parent, id);
         if let Some(parent_node) = self.get_mut(parent) {
             parent_node.children.retain(|child| *child != id);
         }
         self.touch(parent);
+        self.settle_actions(actions);
         removed
     }
 
@@ -2866,7 +2873,6 @@ impl AppTree {
                 parents.push(parent);
             }
         }
-        self.settle_actions(actions);
         for parent in parents {
             let Some(node) = self.get(parent) else {
                 continue;
@@ -2878,12 +2884,20 @@ impl AppTree {
             }
             self.touch(parent);
         }
+        self.settle_actions(actions);
     }
 
     /// The nodes that owned or pressed `actions` are freed. Give each one that
-    /// a live node still names to such a node, and remove the others.
+    /// a live node still names to such a node, and remove the others. Handlers
+    /// are dropped last, when the tree is whole: dropping one may panic.
     fn settle_actions(&mut self, actions: Vec<ActionId>) {
+        let mut seen = std::collections::HashSet::new();
+        let mut gone = Vec::new();
         for action in actions {
+            // Many of the nodes may have named the same one.
+            if !seen.insert(action) {
+                continue;
+            }
             let mut namers = self.actions.namers(action);
             let heir = namers.find(|&id| {
                 self.get(id).is_some()
@@ -2897,9 +2911,7 @@ impl AppTree {
                         self.actions.set_owner(action, heir);
                     }
                 }
-                None => {
-                    self.actions.remove(action);
-                }
+                None => gone.extend(self.actions.remove(action)),
             }
         }
     }
@@ -3852,6 +3864,28 @@ mod tests {
         tree.remove_node(made[11]);
         tree.push_view(list, "").unwrap();
         check(&tree, list, 0);
+    }
+
+    /// A counted child changes places with one that is not counted yet, and the
+    /// last child that was counted stays where it is.
+    #[test]
+    fn counting_on_after_children_changed_places_starts_again() {
+        for through_get_mut in [false, true] {
+            let mut tree = AppTree::new();
+            let list = tree.push_view(tree.root(), "").unwrap();
+            let view = tree.push_view(list, "").unwrap();
+            let body = crate::TextVariant::Body;
+            let texts = ["one", "two"].map(|text| tree.push_text(list, text, body, "").unwrap());
+            let last = tree.push_view(list, "").unwrap();
+            assert_eq!(tree.position_among_unkeyed(list, texts[1], 0), 1);
+            let order = [texts[1], texts[0], view, last];
+            if through_get_mut {
+                tree.get_mut(list).unwrap().children = order.to_vec();
+            } else {
+                assert!(tree.reorder_children(list, &order));
+            }
+            assert_eq!(tree.position_among_unkeyed(list, last, 0), 1);
+        }
     }
 
     #[test]

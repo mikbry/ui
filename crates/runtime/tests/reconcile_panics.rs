@@ -36,12 +36,14 @@ fn each_hook_is_caught_by_itself_and_listed_children_first() {
     let said: Vec<(NodeId, &str)> = outcome
         .panics
         .iter()
-        .map(|(node, message)| (*node, message.as_str()))
+        .map(|(nodes, message)| (nodes[0], message.as_str()))
         .collect();
     let expected = [
         (outcome.nodes[&inner], "a value that is not text"),
         (outcome.nodes[&outer], "outer"),
     ];
     assert_eq!(said, expected);
+    let above = [outcome.nodes[&inner], outcome.nodes[&outer], live.root()];
+    assert_eq!(outcome.panics[0].0, above);
     assert!(ran.get(), "the other hook did not run");
 }

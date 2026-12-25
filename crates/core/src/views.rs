@@ -1177,10 +1177,10 @@ pub(crate) fn run_due(engine: &Inner, registry: &LoweringRegistry, windows: &mut
     }
 }
 
-/// For each node, the innermost view, component or row of the window of `main`
-/// that holds it: `main` where no other does, and `None` for a node that is
-/// gone.
-fn holders(engine: &Inner, tree: &AppTree, main: Key, nodes: &[NodeId]) -> Vec<Option<Key>> {
+/// For each node, given with the nodes above it and innermost first, the
+/// innermost view, component or row of the window of `main` that holds it:
+/// `main` where no other does.
+fn holders(engine: &Inner, main: Key, nodes: &[Vec<NodeId>]) -> Vec<Key> {
     let views: Vec<_> = engine
         .core
         .borrow()
@@ -1195,11 +1195,9 @@ fn holders(engine: &Inner, tree: &AppTree, main: Key, nodes: &[NodeId]) -> Vec<O
             *deepest = (*deepest).max((depth, view));
         }
     }
-    let holder = |&node: &NodeId| {
-        let above = |node: &&mikui_runtime::Node| node.parent.and_then(|parent| tree.get(parent));
-        let mut chain = std::iter::successors(Some(tree.get(node)?), above);
-        let found = chain.find_map(|node| places.get(&node.id));
-        Some(found.map_or(main, |&(_, view)| view))
+    let holder = |chain: &Vec<NodeId>| {
+        let found = chain.iter().find_map(|node| places.get(node));
+        found.map_or(main, |&(_, view)| view)
     };
     nodes.iter().map(holder).collect()
 }
@@ -1215,7 +1213,7 @@ fn end_panicked(
     engine: &Inner,
     tree: &mut AppTree,
     ran: Key,
-    panics: Vec<(NodeId, String)>,
+    panics: Vec<(Vec<NodeId>, String)>,
     reports: &mut Vec<ViewError>,
     retired: &mut Retired,
 ) {
@@ -1225,22 +1223,19 @@ fn end_panicked(
     let Some((main, _)) = main_of(engine, ran) else {
         return;
     };
-    let nodes: Vec<_> = panics.iter().map(|&(node, _)| node).collect();
-    // All are found before the first one goes, with its nodes.
-    let found = holders(engine, tree, main, &nodes);
+    let (nodes, messages): (Vec<_>, Vec<_>) = panics.into_iter().unzip();
+    let found = holders(engine, main, &nodes);
     let mut seen = HashSet::new();
     let mut ending = Vec::new();
-    for (holder, (_, message)) in found.into_iter().zip(panics) {
-        // A node that a later hook removed has nothing left to hold it: the
-        // panic is reported for the view that ran, and nothing ends.
-        if holder.is_some_and(|view| !seen.insert(view)) {
+    for (holder, message) in found.into_iter().zip(messages) {
+        if !seen.insert(holder) {
             continue;
         }
-        let Some(component) = label_of(engine, holder.unwrap_or(ran)) else {
+        let Some(component) = label_of(engine, holder) else {
             continue;
         };
         reports.push(ViewError::Panicked { component, message });
-        ending.extend(holder);
+        ending.push(holder);
     }
     end(engine, tree, &ending, retired);
 }
@@ -1251,8 +1246,10 @@ pub(crate) fn end_at(engine: &Inner, window: &mut RunningWindow, node: NodeId, m
     let Some(main) = window.view else {
         return;
     };
-    let found = holders(engine, &window.tree, main, &[node]);
-    let view = found.into_iter().flatten().next().unwrap_or(main);
+    let above = |node: &&mikui_runtime::Node| window.tree.get(node.parent?);
+    let chain = std::iter::successors(window.tree.get(node), above);
+    let chain = chain.map(|node| node.id).collect();
+    let view = holders(engine, main, &[chain])[0];
     let Some(label) = label_of(engine, view) else {
         return;
     };

@@ -291,16 +291,22 @@ pub struct Outcome {
     pub changed: bool,
     /// The live node of each spare node that was applied.
     pub nodes: HashMap<NodeId, NodeId>,
-    /// What panicked while the tree was written, as the live node and the
-    /// message, in the order it happened. The tree is whole all the same: a
+    /// What panicked while the tree was written, in the order it happened: the
+    /// live node and the nodes above it, innermost first, and the message. The
+    /// nodes are those of the view, also where a hook has removed them since.
+    /// The tree is whole all the same: a
     /// node whose [`set_before_compare`](AppTree::set_before_compare) hook
     /// panicked has the view's kind, values whose equality panicked count as
     /// different, an attachment whose `remap_ids` panicked is left out, and the
     /// other [`set_after_run`](AppTree::set_after_run) hooks have run.
-    pub panics: Vec<(NodeId, String)>,
+    pub panics: Vec<(Vec<NodeId>, String)>,
 }
 
+/// Each is listed with its live node.
 type Panics = Vec<(NodeId, String)>;
+
+/// Each is listed with its node and the nodes above it.
+type PanicsBelow = Vec<(Vec<NodeId>, String)>;
 
 /// Make the children of `parent` in `live` equal to those of `spare_root`.
 ///
@@ -507,7 +513,11 @@ fn plan_node(
 
 /// Write a validated plan, and return the live node of each spare node and
 /// what panicked on the way.
-fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> (HashMap<NodeId, NodeId>, Panics) {
+fn apply(
+    live: &mut AppTree,
+    spare: &AppTree,
+    plan: Plan,
+) -> (HashMap<NodeId, NodeId>, PanicsBelow) {
     let new_purposes = purposes(spare, plan.pairs.iter().map(|pair| pair.spare));
     let old_purposes = purposes(live, plan.pairs.iter().filter_map(|pair| pair.live));
 
@@ -623,6 +633,12 @@ fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> (HashMap<NodeId, No
     for pair in &plan.pairs {
         live.reorder_children(ids.nodes[&pair.spare], &translate(pair.spare));
     }
+    // Taken now, since a hook may remove nodes.
+    let above: Vec<_> = std::iter::successors(live.get(plan.parent), |node| {
+        node.parent.and_then(|parent| live.get(parent))
+    })
+    .map(|node| node.id)
+    .collect();
     // Last, so that a hook reads the tree as the view left it, and children
     // first, so that it reads what the hooks below it have written.
     for pair in plan.pairs.iter().rev() {
@@ -633,7 +649,31 @@ fn apply(live: &mut AppTree, spare: &AppTree, plan: Plan) -> (HashMap<NodeId, No
             }
         }
     }
+    let panics = with_nodes_above(panics, spare, &ids.nodes, &above);
     (ids.nodes, panics)
+}
+
+/// List each panic with its node and the nodes above it. They are read from the
+/// view, which the hooks cannot change. `above` are those that hold the view.
+fn with_nodes_above(
+    panics: Panics,
+    spare: &AppTree,
+    nodes: &HashMap<NodeId, NodeId>,
+    above: &[NodeId],
+) -> PanicsBelow {
+    if panics.is_empty() {
+        return Vec::new();
+    }
+    let from: HashMap<_, _> = nodes.iter().map(|(&from, &to)| (to, from)).collect();
+    let chain = |id: NodeId| {
+        let of_view = std::iter::successors(from.get(&id).copied(), |&from| {
+            node(spare, from).parent.filter(|up| nodes.contains_key(up))
+        });
+        let of_view = of_view.map(|from| nodes[&from]);
+        of_view.chain(above.iter().copied()).collect()
+    };
+    let listed = panics.into_iter();
+    listed.map(|(id, message)| (chain(id), message)).collect()
 }
 
 fn node(tree: &AppTree, id: NodeId) -> &Node {
