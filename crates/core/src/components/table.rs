@@ -49,7 +49,7 @@ pub struct Table {
     retired: mikui_runtime::tree::Retired,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
-    keyed: Option<crate::views::TableRows>,
+    keyed: Option<Box<crate::views::TableRows>>,
     footer: Option<TableRow>,
     origin: crate::origin::Origin,
 }

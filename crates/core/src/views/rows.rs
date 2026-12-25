@@ -47,7 +47,7 @@ impl Cx {
     #[track_caller]
     pub(crate) fn rows<I, K>(
         self,
-        table: &mut Option<TableRows>,
+        table: &mut Option<Box<TableRows>>,
         records: I,
         mut key: impl FnMut(&I::Item) -> K,
         mut row: impl FnMut(Cx, I::Item) -> TableRow,
@@ -60,11 +60,11 @@ impl Cx {
         let site = Location::caller();
         let table = match table {
             Some(table) if table.view == self.view => table,
-            _ => table.insert(TableRows {
+            _ => table.insert(Box::new(TableRows {
                 view: self.view,
                 table: usize::MAX,
                 keys: HashSet::new(),
-            }),
+            })),
         };
         let call: Call = {
             let mut run = engine.run.borrow_mut();
