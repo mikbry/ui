@@ -12,7 +12,7 @@ use mikui_core::platform::{
 };
 
 use super::*;
-use crate::winit_platform::{DebugInput, Native, Shared, WinitPlatform};
+use crate::winit_platform::{DebugInput, Delivered, Measure, Native, Shared, WinitPlatform};
 
 /// Ends the sleep when the per-turn tick asks to run again.
 const TICK: TimerToken = TimerToken::new(0);
@@ -295,6 +295,9 @@ fn run_on_winit(
     if let Some(host) = host {
         platform.set_platform_host(host);
     }
+    if let Some(measure) = MEASURE.with(RefCell::take) {
+        platform.measure(measure);
+    }
     match OBSERVER.with(RefCell::take) {
         Some(mut observe) => {
             platform.__debug_hide_windows();
@@ -365,6 +368,17 @@ pub fn __debug_observe_next_run(
     observe: impl FnMut(&mut EventContext<'_>, &DebugWindow<'_>) + 'static,
 ) {
     OBSERVER.with(|next| *next.borrow_mut() = Some(Box::new(observe)));
+}
+
+thread_local! {
+    static MEASURE: RefCell<Option<Measure>> = const { RefCell::new(None) };
+}
+
+/// Time each event of the next [`run_application`] on this thread. The window
+/// is shown as usual. The input `measure` returns is delivered next.
+#[doc(hidden)]
+pub fn __debug_measure_next_run(measure: impl FnMut(&Delivered) -> Option<DebugInput> + 'static) {
+    MEASURE.with(|next| *next.borrow_mut() = Some(Box::new(measure)));
 }
 
 /// [`run_application`] on a given platform. `observe` sees each event after

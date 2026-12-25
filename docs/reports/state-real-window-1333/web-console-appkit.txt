@@ -1,0 +1,33 @@
+Raw output of the Web, Console and AppKit checks of 25 December 2026.
+macOS 15.7.3, rustc 1.101.0, debug builds, Google Chrome headless.
+
+A  live table's view (`live_table::table_view` by path) in one window, run
+   with `Application::run`, the returned error logged, no feeding thread
+B  examples/live_table.rs as it is
+C  program without a view: a `Table` of three rows of text
+
+Web (--features web, wasm32-unknown-unknown, wasm-bindgen 0.2.130)
+  A  initialization: this platform has no loop to run a view again; run the application with run_on
+  B  RuntimeError: unreachable
+     (no table row in the page. The panic behind it, printed by a program that
+     only calls `std::thread::spawn` under a panic hook:)
+     failed to spawn thread: Error { kind: Unsupported, message: "operation not supported on this platform" }
+  C  ran; 3 table rows in a page that has an element with id "app"
+     (the browser also reported "ResizeObserver loop completed with
+     undelivered notifications.")
+     In a page without that element:
+     js: JsValue("Element with id 'app' not found")
+
+Console (--features console, pseudo-terminal of 100 x 30)
+  A  initialization: this platform has no loop to run a view again; run the application with run_on
+  B  Error: Initialization("this platform has no loop to run a view again; run the application with run_on")
+  C  ran; drew
+       Item 000 | 100
+       Item 001 | 101
+       Item 002 | 102
+     (the separator on screen is a box-drawing line)
+
+AppKit window (--features wgpu,slug, MIKUI_APPKIT unset)
+  A  initialization: this platform has no loop to run a view again; run the application with run_on
+  B  Error: Initialization("this platform has no loop to run a view again; run the application with run_on")
+  C  not run: it opens a window, and the screen was locked
