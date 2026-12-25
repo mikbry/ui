@@ -103,11 +103,14 @@ pub struct PaginationLinks {
     direction: Option<Direction>,
     inline: bool,
     retired: Retired,
+    origin: crate::origin::Origin,
 }
 
 impl Default for PaginationLinks {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             items: vec![],
             class: String::new(),
             name: "pagination".into(),
@@ -119,6 +122,7 @@ impl Default for PaginationLinks {
 }
 
 impl PaginationLinks {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -176,6 +180,7 @@ impl LowerToTree for PaginationLinks {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = style::pagination();
         let class = StyleClass::from_str(format!("{} {}", recipe.root, self.class));
         let authored = class.parse()?;

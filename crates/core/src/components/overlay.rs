@@ -7,10 +7,11 @@ use crate::{
     overlay::{DismissOn, OverlayEntry, OverlayStack},
 };
 use mikui_runtime::{
-    reconcile::{Ids, RemapIds},
+    reconcile::{Facts, Ids, RemapIds},
     view_geometry::{ElementAttributes, OutOfFlow},
     AppTree, NodeId, NodeKind,
 };
+use mikui_style::element::PanelFrame;
 use mikui_style::element::{PanelRecipe, Scrim};
 /// An edge-aligned popup can open above its trigger while retaining
 /// logical alignment and the ordinary viewport collision policy.
@@ -95,6 +96,12 @@ impl RemapIds for Binding {
     }
 }
 
+/// Whether a bound panel shows is the overlay's state, not the view's.
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
 /// Reinitialize the contents of a retained sheet when it opens again.
 #[derive(Clone, Copy)]
 pub(crate) struct OnOpen(pub fn(&mut AppTree, NodeId));
@@ -108,10 +115,14 @@ pub(crate) fn bind(tree: &mut AppTree, root: NodeId, binding: Binding, recipe: P
     tree.set_presentation(binding.panel, OutOfFlow);
     tree.set_presentation(binding.panel, recipe);
     tree.set_binding(binding.trigger, Control::Open(root));
+    tree.declare_ids::<Control>(binding.trigger);
     for &button in &binding.close {
         tree.set_binding(button, Control::Close(root));
+        tree.declare_ids::<Control>(button);
     }
+    tree.set_facts(binding.panel, &PANEL);
     tree.set_binding(root, binding);
+    tree.declare_ids::<Binding>(root);
 }
 
 pub fn parts(tree: &AppTree, root: NodeId) -> Option<(NodeId, NodeId)> {
@@ -140,6 +151,12 @@ pub fn expanded(tree: &AppTree, trigger: NodeId) -> bool {
 
 #[derive(Clone, Copy, PartialEq)]
 struct TriggerGroup(NodeId);
+
+impl RemapIds for TriggerGroup {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
 
 /// A grouped preview stays open while focus moves between its peers.
 pub fn timed_focus_scope(tree: &AppTree, trigger: NodeId) -> Option<NodeId> {
@@ -180,6 +197,7 @@ pub fn dismiss_on_focus_exit(tree: &mut AppTree, trigger: NodeId) -> bool {
 /// Peers share one popup branch.
 pub(crate) fn bind_trigger_group(tree: &mut AppTree, trigger: NodeId, group: NodeId) {
     tree.set_binding(trigger, TriggerGroup(group));
+    tree.declare_ids::<TriggerGroup>(trigger);
 }
 
 pub fn peer_triggers(tree: &AppTree, first: NodeId, second: NodeId) -> bool {
@@ -314,7 +332,7 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
         if wide_side {
             recipe.side_width.min(viewport.width)
         } else {
-            viewport.width * recipe.narrow_side_fraction
+            (viewport_width * recipe.narrow_side_fraction).min(viewport.width)
         }
     } else if center {
         recipe
@@ -328,6 +346,9 @@ fn layer(tree: &AppTree, root: NodeId, viewport: Bounds) -> Option<Layer> {
     let position = tree.binding::<Position>(root).copied().unwrap_or_default();
     let height = if side {
         viewport.height
+    } else if content_sized(tree, root, edge) {
+        // The most it may take: `layers_measured` lowers it to the content.
+        recipe.height.min(available)
     } else {
         snaps
             .get(position.snap)
@@ -421,7 +442,62 @@ pub fn modal_panel(tree: &AppTree) -> Option<NodeId> {
         .find_map(|entry| parts(tree, entry.node).map(|(_, panel)| panel))
 }
 
+/// The height a renderer last laid a content-sized panel out at.
+#[derive(Clone, Copy, PartialEq)]
+struct ContentExtent(f32);
+
+fn content_sized(tree: &AppTree, root: NodeId, edge: Edge) -> bool {
+    tree.binding::<Binding>(root).is_some_and(|b| {
+        b.snaps.is_empty()
+            && !matches!(edge, Edge::Left | Edge::Right)
+            && tree.presentation::<PanelFrame>(b.panel).is_some()
+    })
+}
+
+/// The edge a panel is on at this viewport width.
+pub fn panel_edge(tree: &AppTree, panel: NodeId, viewport_width: f32) -> Option<Edge> {
+    let b = tree.binding::<Binding>(tree.get(panel)?.parent?)?;
+    let recipe = tree.presentation::<PanelRecipe>(panel)?;
+    Some(if viewport_width >= recipe.breakpoint {
+        b.wide.unwrap_or(b.edge)
+    } else {
+        b.edge
+    })
+}
+
+/// Whether this panel is as high as its content, so that a renderer has to
+/// measure it: see [`layers_measured`] and [`record_extent`].
+pub fn is_content_sized(tree: &AppTree, panel: NodeId, viewport_width: f32) -> bool {
+    panel_edge(tree, panel, viewport_width).is_some_and(|edge| {
+        tree.get(panel)
+            .and_then(|node| node.parent)
+            .is_some_and(|root| content_sized(tree, root, edge))
+    })
+}
+
+/// Keep the content height a renderer laid out, so that input, swipes and
+/// stacking use the panel it shows. Returns whether it changed.
+pub fn record_extent(tree: &mut AppTree, panel: NodeId, height: f32) -> bool {
+    if tree.binding::<ContentExtent>(panel) == Some(&ContentExtent(height)) {
+        return false;
+    }
+    tree.set_binding(panel, ContentExtent(height));
+    true
+}
+
 pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
+    layers_measured(tree, viewport, |panel, _| {
+        tree.binding::<ContentExtent>(panel).map(|extent| extent.0)
+    })
+}
+
+/// [`layers`] with the content heights this caller measures: `measure` takes a
+/// content-sized panel and its width.
+pub fn layers_measured(
+    tree: &AppTree,
+    viewport: Bounds,
+    mut measure: impl FnMut(NodeId, f32) -> Option<f32>,
+) -> Vec<Layer> {
     let Some(stack) = tree.binding::<OverlayStack>(tree.root()) else {
         return Vec::new();
     };
@@ -430,6 +506,21 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
         .filter(|entry| visible(tree, entry.node, viewport))
         .filter_map(|entry| layer(tree, entry.node, viewport))
         .collect();
+    for layer in &mut layers {
+        if !is_content_sized(tree, layer.panel, viewport.width) {
+            continue;
+        }
+        let Some(height) = measure(layer.panel, layer.rect.width) else {
+            continue;
+        };
+        let spare = (layer.rect.height - height).max(0.);
+        layer.rect.height -= spare;
+        match layer.swipe {
+            Some(Edge::Top) => {}
+            Some(_) => layer.rect.y += spare,
+            None => layer.rect.y += spare / 2.,
+        }
+    }
     // Reveal an edge of the parent under each nested surface.
     for index in (1..layers.len()).rev() {
         let front = layers[index];
@@ -438,6 +529,13 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
             continue;
         }
         if let Some(recipe) = tree.presentation::<PanelRecipe>(back.panel) {
+            // A parent as high as its content takes the front panel's height,
+            // or its far end would show past the front one.
+            if matches!(front.swipe, Some(Edge::Top | Edge::Bottom))
+                && is_content_sized(tree, back.panel, viewport.width)
+            {
+                back.rect.height = front.rect.height;
+            }
             let peek = recipe.stack_offset;
             match front.swipe {
                 Some(Edge::Right) => back.rect.x = (front.rect.x - peek).max(viewport.x),
@@ -457,6 +555,23 @@ pub fn layers(tree: &AppTree, viewport: Bounds) -> Vec<Layer> {
 pub(crate) struct Indicators {
     pub collapsed: NodeId,
     pub expanded: NodeId,
+}
+
+impl RemapIds for Indicators {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self {
+            collapsed: ids.node(self.collapsed),
+            expanded: ids.node(self.expanded),
+        }
+    }
+}
+
+/// Bind `pair` to `panel`, whose visibility it then follows.
+pub(crate) fn bind_indicators(tree: &mut AppTree, panel: NodeId, pair: Indicators) {
+    tree.set_facts(pair.collapsed, &PANEL);
+    tree.set_facts(pair.expanded, &PANEL);
+    tree.set_binding(panel, pair);
+    tree.declare_ids::<Indicators>(panel);
 }
 
 fn set_panel_visible(tree: &mut AppTree, panel: NodeId, visible: bool) {

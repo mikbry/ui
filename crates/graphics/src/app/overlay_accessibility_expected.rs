@@ -131,7 +131,7 @@ pub(super) fn listing(name: &str) -> Option<&'static str> {
       StaticText "Body copy" <- Text(Body copy)
     Generic - <- View
       Button "Save" focus=0 actions=[Press] <- Button(Save)
-    Button "Close" focus=1 actions=[Press] <- Button(×)
+    Button "Close" focus=1 actions=[Press] <- Button()
 "#
         }
         "Drawer (modal)" => {

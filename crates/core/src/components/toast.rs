@@ -17,16 +17,31 @@ pub enum ToastPlacement {
 }
 
 /// Mount point for a floating toast stack.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct ToastViewport {
     placement: ToastPlacement,
+    origin: crate::origin::Origin,
+}
+
+impl Default for ToastViewport {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            placement: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl ToastViewport {
     pub const TYPE_NAME: &'static str = "toast_viewport";
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(placement: ToastPlacement) -> Self {
-        Self { placement }
+        Self {
+            origin: crate::origin::Origin::caller(),
+            placement,
+        }
     }
 
     /// Read the placement of a live Toast viewport.
@@ -50,6 +65,7 @@ impl LowerToTree for ToastViewport {
         parent: NodeId,
         _: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let placement = match self.placement {
             ToastPlacement::TopRight => "top-right",
             ToastPlacement::BottomRight => "bottom-right",

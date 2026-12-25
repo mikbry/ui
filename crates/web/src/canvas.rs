@@ -1459,10 +1459,14 @@ impl CanvasApp {
         }
         self.sync_native_files(viewport);
         self.sync_editor_semantics();
-        self.modal_paint = if mikui_core::components::alert_dialog::open_trigger_ids(
-            self.core.tree(),
-        )
-        .is_empty()
+        let drawer_open = self.overlay.top().is_some_and(|layer| {
+            self.core
+                .tree()
+                .presentation::<mikui_style::element::PanelFrame>(layer.panel)
+                .is_some()
+        });
+        self.modal_paint = if !drawer_open
+            && mikui_core::components::alert_dialog::open_trigger_ids(self.core.tree()).is_empty()
         {
             Vec::new()
         } else {
@@ -7216,9 +7220,29 @@ impl CanvasHandle {
                     _ => {}
                 }
             }
-            Some(serde_json::json!({"title":props["title"],"trigger":bounds(id),"panel":bounds(panel),"open":props["open"],"closeButton":props["close_button"],"scroll":scroll,"buttons":buttons,"fields":fields,"triggerFocused":app.interaction.focused_node==Some(id),"rtl":tree.direction(id)==mikui_runtime::Direction::Rtl}))
+            // The panel's own parts, in the order core builds them.
+            let children = tree.get(panel).map_or(&[][..], |node| &node.children);
+            let part = |index: usize| children.get(index).copied();
+            let close = children.get(4).copied();
+            Some(serde_json::json!({"title":props["title"],"trigger":bounds(id),"panel":bounds(panel),"open":props["open"],"closeButton":props["close_button"],"scroll":scroll,"buttons":buttons,"fields":fields,"triggerFocused":app.interaction.focused_node==Some(id),"rtl":tree.direction(id)==mikui_runtime::Direction::Rtl,
+                "parts":{"title":part(0).and_then(bounds),"description":part(1).and_then(bounds),"body":part(2).and_then(bounds),"footer":part(3).and_then(bounds),"close":close.and_then(bounds)},
+                "titleLines":painted_lines(&app, part(0)),"lines":painted_lines(&app, part(1)),
+                "closeFocused":close.is_some() && app.interaction.focused_node==close,
+                "radius":painted_radius(&app, panel),"closeRadius":close.and_then(|id| painted_radius(&app, id))}))
         }).collect();
         serde_json::to_string(&dialogs).unwrap_or_default()
+    }
+
+    /// The lines and corner radius the last frame painted for a node of an
+    /// open Drawer or Alert Dialog, for browser checks.
+    #[doc(hidden)]
+    pub fn debug_painted(&self, id: NodeId) -> String {
+        let app = self.inner.borrow();
+        serde_json::json!({
+            "lines": painted_lines(&app, Some(id)),
+            "radius": painted_radius(&app, id),
+        })
+        .to_string()
     }
 
     /// Test/debug coordinates for live Alert Dialog triggers, panels and controls.
@@ -7257,36 +7281,7 @@ impl CanvasHandle {
                 .map(|(name, _)| name);
                 // What the last frame painted: the lines of each text, and
                 // the footer's top edge.
-                let lines = |id: Option<NodeId>| {
-                    let id = id?;
-                    let NodeKind::Text(node) = &tree.get(id)?.kind else {
-                        return None;
-                    };
-                    let bounds = app.layouts.iter().find(|layout| layout.node == id)?.rect;
-                    let text = app
-                        .modal_paint
-                        .iter()
-                        .find_map(|primitive| match primitive {
-                            Primitive::Text(text)
-                                if text.content == node.content
-                                    && rect_contains(bounds, text.rect.center()) =>
-                            {
-                                Some(text)
-                            }
-                            _ => None,
-                        })?;
-                    let fonts = [
-                        app.slug_font_id,
-                        app.slug_font_id_bold,
-                        app.slug_font_id_medium,
-                    ];
-                    Some(
-                        mikui_graphics::debug_text_lines(text, app.text_system.as_ref(), fonts)
-                            .into_iter()
-                            .map(|(line, left, right)| serde_json::json!([line, left, right]))
-                            .collect::<Vec<_>>(),
-                    )
-                };
+                let lines = |id: Option<NodeId>| painted_lines(&app, id);
                 let children = tree.get(panel).map_or(&[][..], |node| &node.children);
                 let media = children.iter().copied().skip(4).find(|&id| {
                     tree.get(id)
@@ -8722,6 +8717,56 @@ fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFram
         let _ = cell.borrow_mut().take();
     }
     app.borrow_mut().focus_ring_fade_raf_handle = next_handle;
+}
+
+/// The lines the last frame painted for a modal's text node: each with its
+/// words and the left and right edges of its ink.
+fn painted_lines(app: &CanvasApp, id: Option<NodeId>) -> Option<Vec<serde_json::Value>> {
+    let id = id?;
+    let NodeKind::Text(node) = &app.core.tree().get(id)?.kind else {
+        return None;
+    };
+    let bounds = app.layouts.iter().find(|layout| layout.node == id)?.rect;
+    let text = app
+        .modal_paint
+        .iter()
+        .find_map(|primitive| match primitive {
+            Primitive::Text(text)
+                if text.content == node.content && rect_contains(bounds, text.rect.center()) =>
+            {
+                Some(text)
+            }
+            _ => None,
+        })?;
+    let fonts = [
+        app.slug_font_id,
+        app.slug_font_id_bold,
+        app.slug_font_id_medium,
+    ];
+    Some(
+        mikui_graphics::debug_text_lines(text, app.text_system.as_ref(), fonts)
+            .into_iter()
+            .map(|(line, left, right)| serde_json::json!([line, left, right]))
+            .collect(),
+    )
+}
+
+/// The corner radius of what the last frame painted over a modal node's box.
+fn painted_radius(app: &CanvasApp, id: NodeId) -> Option<f32> {
+    let rect = app.layouts.iter().find(|layout| layout.node == id)?.rect;
+    app.modal_paint
+        .iter()
+        .find_map(|primitive| match primitive {
+            Primitive::Quad(quad)
+                if (quad.rect.origin.y - rect.origin.y).abs() < 1.5
+                    && (quad.rect.origin.x - rect.origin.x).abs() < 0.5
+                    && (quad.rect.size.width - rect.size.width).abs() < 0.5
+                    && (quad.rect.size.height - rect.size.height).abs() < 0.5 =>
+            {
+                Some(quad.corner_radii.top_left)
+            }
+            _ => None,
+        })
 }
 
 /// One field of [`debug_dialogs`](CanvasHandle::debug_dialogs).
@@ -13577,7 +13622,7 @@ mod tests {
     fn toggling_the_second_accordion_item_in_single_mode_closes_the_first() {
         let mut core = mikui_core::components::Mikui::new().child(
             mikui_core::components::Accordion::new()
-                .item(mikui_core::components::AccordionItem::new("One").open(true))
+                .item(mikui_core::components::AccordionItem::new("One").default_open(true))
                 .item(mikui_core::components::AccordionItem::new("Two")),
         );
         let triggers = disclosure_trigger_nodes(&core);

@@ -49,11 +49,14 @@ pub struct Table {
     header: Option<TableRow>,
     rows: Vec<TableRow>,
     footer: Option<TableRow>,
+    origin: crate::origin::Origin,
 }
 
 impl Table {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             class: String::new(),
             retired: Default::default(),
             header: None,
@@ -100,6 +103,7 @@ impl Table {
 }
 
 impl Default for Table {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -114,6 +118,7 @@ impl LowerToTree for Table {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
 

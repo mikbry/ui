@@ -1,8 +1,12 @@
 use super::*;
 use mikui_core::components::overlay::{self, Bounds, Layer};
 
-pub(super) fn open(tree: &AppTree, viewport: Rect) -> Vec<Layer> {
-    overlay::layers(tree, bounds(viewport))
+pub(super) fn open(
+    tree: &AppTree,
+    viewport: Rect,
+    measure: impl FnMut(NodeId, f32) -> Option<f32>,
+) -> Vec<Layer> {
+    overlay::layers_measured(tree, bounds(viewport), measure)
 }
 
 fn bounds(rect: Rect) -> Bounds {
@@ -146,6 +150,83 @@ pub(super) fn emit_scrim(
     }));
 }
 
+/// A framed panel's shadows and, on an edge, its bordered fill, or the ring of a
+/// centered panel. Both lie over the dimmed page.
+fn paint_panel_frame(
+    ctx: &mut WgpuRenderCtx<'_>,
+    layer: &Layer,
+    rect: Rect,
+    visible: Rect,
+    frame: mikui_style::element::PanelFrame,
+    (foreground, background, page): (Color, Color, Color),
+    scrim_in_alpha: bool,
+) {
+    use crate::components::shadow::{emit_shadow, painter_falloff};
+    let dimmed = crate::theme::srgb_over(Color::rgba(0.0, 0.0, 0.0, layer.scrim.alpha), page);
+    // A theme is dark by the colour of its panels.
+    let dark = background.r + background.g + background.b < 1.5 * background.a;
+    let radius = layer.radius.max(0.0);
+    // How a translucent colour is mixed over that page.
+    let over_scrim = |color: Color, space: BlendSpace| {
+        if scrim_in_alpha && space == BlendSpace::Linear {
+            color.with_alpha(alpha_over_lowered_alpha(color, page, layer.scrim.alpha))
+        } else {
+            crate::theme::css_neutral_fill(color, dimmed, space)
+        }
+    };
+    ctx.scene.push_clip(visible);
+    for shadow in frame.shadows.into_iter().rev() {
+        let [r, g, b, a] = shadow.color;
+        let (blur_radius, spread) = painter_falloff(shadow.blur, shadow.spread);
+        emit_shadow(
+            ctx.scene,
+            crate::types::Shadow {
+                rect,
+                blur_radius,
+                spread,
+                corner_radii: CornerRadii::all(radius),
+                color: over_scrim(Color::rgba(r, g, b, a), ctx.blend_space),
+                offset_x: shadow.offset_x,
+                offset_y: shadow.offset_y,
+            },
+        );
+    }
+    if layer.swipe.is_some() {
+        ctx.scene.quad(Quad {
+            rect,
+            fill: background,
+            corner_radii: CornerRadii::all(radius),
+            stroke: Some(Stroke {
+                color: if dark {
+                    crate::theme::stroke_for_blend_space(
+                        ctx.theme.tokens.border,
+                        background,
+                        background,
+                        ctx.blend_space,
+                    )
+                } else {
+                    background
+                },
+                width: frame.border,
+            }),
+        });
+    } else {
+        let alpha = if dark {
+            frame.dark_ring_alpha
+        } else {
+            frame.ring_alpha
+        };
+        ctx.scene.quad(Quad {
+            rect: rect.expand(frame.ring_width),
+            fill: over_scrim(foreground.with_alpha(alpha), ctx.blend_space),
+            corner_radii: CornerRadii::all(radius + frame.ring_width),
+            stroke: None,
+        });
+    }
+    ctx.scene.pop_clip();
+}
+
+#[allow(clippy::too_many_arguments)] // Each one is walk state the panels share.
 pub(super) fn paint(
     tree: &AppTree,
     layers: &[Layer],
@@ -154,6 +235,7 @@ pub(super) fn paint(
     layout: &WalkLayout<'_>,
     layouts: &mut Vec<NodeLayout>,
     stats: &mut WalkTraversal<'_>,
+    scrim_in_alpha: bool,
 ) -> Result<(), MikuiError> {
     let visible = viewport.intersect(Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport));
     let backdrop = ctx.current_background;
@@ -179,7 +261,19 @@ pub(super) fn paint(
         }
         emit_scrim(ctx.scene, visible, layer.scrim, backdrop, ctx.blend_space);
         let radii = CornerRadii::all(layer.radius.max(0.0));
-        if let Some(elevation) = tree.presentation::<mikui_style::element::Elevation>(layer.panel) {
+        if let Some(&frame) = tree.presentation::<mikui_style::element::PanelFrame>(layer.panel) {
+            paint_panel_frame(
+                ctx,
+                layer,
+                rect,
+                visible,
+                frame,
+                (foreground, background, backdrop),
+                scrim_in_alpha,
+            );
+        } else if let Some(elevation) =
+            tree.presentation::<mikui_style::element::Elevation>(layer.panel)
+        {
             use crate::components::shadow::{emit_shadow, painter_falloff};
             ctx.scene.push_clip(visible);
             for shadow in elevation.shadows.into_iter().rev() {
@@ -215,12 +309,20 @@ pub(super) fn paint(
             ctx.scene.pop_clip();
         }
         ctx.scene.push_clip(clipped);
-        ctx.scene.quad(Quad {
-            rect,
-            fill: background,
-            corner_radii: radii,
-            stroke: None,
-        });
+        // A framed panel on an edge has a border, which its frame painted with the
+        // fill.
+        let framed = tree
+            .presentation::<mikui_style::element::PanelFrame>(layer.panel)
+            .is_some()
+            && layer.swipe.is_some();
+        if !framed {
+            ctx.scene.quad(Quad {
+                rect,
+                fill: background,
+                corner_radii: radii,
+                stroke: None,
+            });
+        }
         ctx.scene.push_clip_rounded(rect, radii);
 
         if overlay::anchored(tree, layer.panel) {
@@ -519,7 +621,7 @@ mod tests {
                 23.0
             );
         }
-        let placed_layers = open(tree, visible);
+        let placed_layers = overlay::layers(tree, bounds(visible));
         for layer in placed_layers {
             let mut placed = layer;
             overlay::place(

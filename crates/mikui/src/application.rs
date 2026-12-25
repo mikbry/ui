@@ -2,7 +2,7 @@
 //! its existing entry point (ADR 0022).
 
 use mikui_core::application::Application as CoreApplication;
-pub use mikui_core::application::Window;
+pub use mikui_core::application::{Cx, Window};
 use mikui_core::components::Component;
 use mikui_core::error::MikuiError;
 

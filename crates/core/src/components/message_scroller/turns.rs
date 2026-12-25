@@ -196,6 +196,7 @@ impl Mount<'_> {
         parts.clear_scroll(tree);
         parts.project(tree, &mut input);
         tree.set_binding(root, input);
+        tree.declare_ids::<ViewInput>(root);
         tree.set_binding(root, parts);
         Ok(())
     }

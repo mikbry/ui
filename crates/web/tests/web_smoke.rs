@@ -100,7 +100,7 @@ fn checkbox_lowers_into_runtime_as_a_custom_checkbox_node() {
     // checkbox::activate` helper every backend's activation path calls,
     // are both host-runnable.
     let core = mikui_core::components::Mikui::new()
-        .child(Checkbox::new().checked(true).indeterminate(false));
+        .child(Checkbox::new().default_checked(true).indeterminate(false));
 
     let mut checkboxes = 0;
     for node in core.tree().nodes() {
@@ -260,7 +260,7 @@ fn tabs_lowers_into_runtime_as_a_wrapper_with_a_tabs_bar_and_one_panel_per_tab()
         Tabs::new()
             .tab("Account", Text::new("Account panel"))
             .tab("Password", Text::new("Password panel"))
-            .selected(1),
+            .default_selected(1),
     );
 
     let root = core.tree().get(core.tree().root()).unwrap();

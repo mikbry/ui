@@ -158,6 +158,7 @@ pub(super) fn lower(
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(owner);
         DelayedTick::request_passive(tree, owner, delay);
     }
     tree.set_binding(owner, parts);

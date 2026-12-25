@@ -22,11 +22,14 @@ pub struct RangeSlider {
     step: f32,
     disabled: bool,
     description: Option<Description>,
+    origin: crate::origin::Origin,
 }
 
 impl RangeSlider {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>, values: [f32; 2]) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.into(),
             values,
             min: 0.,
@@ -67,6 +70,17 @@ struct Parts {
     label: String,
     output: Option<NodeId>,
 }
+impl mikui_runtime::reconcile::RemapIds for Parts {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        Self {
+            bars: self.bars.map(|id| ids.node(id)),
+            handles: self.handles.map(|id| ids.node(id)),
+            output: self.output.map(|id| ids.node(id)),
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Format(Description);
 impl PartialEq for Format {
@@ -82,6 +96,7 @@ impl LowerToTree for RangeSlider {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let root = tree.push_view(parent, style::GROUP)?;
         let disabled = self.disabled || tree.inherits_disabled(root);
         let model = Model::new(self.min, self.max, self.step, self.values);
@@ -145,6 +160,7 @@ impl LowerToTree for RangeSlider {
             .chain(output)
             .collect();
         tree.set_binding(root, parts);
+        tree.declare_ids::<Parts>(root);
         tree.set_binding(
             root,
             ViewInput {
@@ -161,6 +177,7 @@ impl LowerToTree for RangeSlider {
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         Ok(root)
     }
 }
@@ -252,6 +269,7 @@ fn input(tree: &mut AppTree, root: NodeId, event: ViewEvent<'_>, _: f32) -> bool
     binding.focus = Some(parts.handles[parts.model.active()]);
     project(tree, &parts);
     tree.set_binding(root, parts);
+    tree.declare_ids::<Parts>(root);
     tree.set_binding(root, binding);
     true
 }

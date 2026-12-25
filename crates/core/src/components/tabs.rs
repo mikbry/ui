@@ -1,10 +1,44 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::json;
 
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Tabs as HeadlessTabs;
+
+/// `selected` is a start value, which the component then owns.
+const BAR: Facts = Facts {
+    own_props: &["selected"],
+    ..DECIDED_BAR
+};
+
+/// The view gives the selection.
+const DECIDED_BAR: Facts = Facts {
+    action_props: &["tab_actions.*"],
+    ..Facts::NONE
+};
+
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
+/// The panels follow the tab the bar keeps.
+fn declare(tree: &mut AppTree, bar: NodeId, decided: bool, selected: serde_json::Value) {
+    tree.set_facts(bar, if decided { &DECIDED_BAR } else { &BAR });
+    tree.set_before_compare(bar, move |live, id, kind| {
+        super::keep_in_range(live, id, kind, ("selected", &selected), "labels");
+    });
+    tree.set_after_run(bar, |tree, bar, _| {
+        let Some(node) = tree.get(bar) else { return };
+        let (Some(wrapper), NodeKind::Custom { props, .. }) = (node.parent, &node.kind) else {
+            return;
+        };
+        let selected = props["selected"].as_u64().unwrap_or(0) as usize;
+        update_panel_visibility(tree, wrapper, selected);
+    });
+}
 
 /// Cross-platform `Tabs` component (#581) — a small, fixed set of
 /// mutually-exclusive panels, exactly one visible at a time, switched by a
@@ -44,17 +78,23 @@ use crate::headless::Tabs as HeadlessTabs;
 pub struct Tabs {
     tabs: Vec<(String, Box<dyn Component>)>,
     selected: usize,
+    /// `selected` is the application's.
+    decided: bool,
     disabled: bool,
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Tabs {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             tabs: Vec::new(),
             selected: 0,
+            decided: false,
             disabled: false,
             class: String::new(),
             retired: Default::default(),
@@ -70,12 +110,23 @@ impl Tabs {
         self
     }
 
-    /// Override the initial selection. Validated at lowering time against
+    /// The tab selected at the start. The component owns the selection
+    /// afterwards. Validated at lowering time against
     /// the *final* tab count (can be called before or after `.tab(...)`
     /// calls); an out-of-range index clamps to the last tab, matching
     /// [`crate::headless::TabsBuilder::build`]'s own behavior.
+    pub fn default_selected(mut self, index: usize) -> Self {
+        self.selected = index;
+        self
+    }
+
+    /// The selected tab, decided by the application. A choice reports the
+    /// wanted index to [`on_change`](Self::on_change) and changes nothing. An
+    /// index out of range is clamped as in
+    /// [`default_selected`](Self::default_selected).
     pub fn selected(mut self, index: usize) -> Self {
         self.selected = index;
+        self.decided = true;
         self
     }
 
@@ -91,7 +142,8 @@ impl Tabs {
 
     /// Fires with the newly selected index every time
     /// [`select`]/[`select_next`]/[`select_previous`] actually changes the
-    /// selection — same no-op-unless-changed, no-op-when-disabled contract
+    /// selection, or asks for another one when the application decides
+    /// [`selected`](Self::selected) — same no-op-unless-changed, no-op-when-disabled contract
     /// [`super::RadioGroup::on_change`] already has.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
@@ -103,6 +155,7 @@ impl Tabs {
 }
 
 impl Default for Tabs {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::new()
     }
@@ -117,6 +170,7 @@ impl LowerToTree for Tabs {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let tree = &mut *self.retired.scope(tree);
         let tabs = &mut self.tabs;
         let class = std::mem::take(&mut self.class);
@@ -144,12 +198,15 @@ impl LowerToTree for Tabs {
             .collect();
 
         let labels: Vec<&str> = tabs.iter().map(|(label, _)| label.as_str()).collect();
-        let props = json!({
+        let mut props = json!({
             "labels": labels,
             "selected": selected,
             "disabled": disabled,
             "tab_actions": tab_actions,
         });
+        if self.decided {
+            props["decided"] = json!(true);
+        }
         // `""`, not a hardcoded `"tabs-list"` — the bar's own node carries
         // no caller-facing class hook (`Tabs::class` targets `wrapper`
         // above, matching `RadioGroup`/`SegmentedSelect`'s own pattern of
@@ -160,6 +217,7 @@ impl LowerToTree for Tabs {
         // ever duplicate it.
         let bar = tree.push_custom(wrapper, "tabs", props, "")?;
         tree.own_actions(bar, tab_actions.into_iter().flatten());
+        declare(tree, bar, self.decided, json!(selected));
 
         for (index, (_, content)) in tabs.iter_mut().enumerate() {
             // Bare `""`/`"hidden"` — not a `""` marker class —
@@ -171,6 +229,11 @@ impl LowerToTree for Tabs {
             // lower *and* every later `select`/`select_next` write-back.
             let panel_class = if index == selected { "" } else { "hidden" };
             let panel = tree.push_view(wrapper, panel_class)?;
+            tree.set_facts(panel, &PANEL);
+            // Before the content, whose states are found by the path to it.
+            if let Some(key) = crate::views::place_key(content.as_ref()) {
+                tree.set_key(panel, key);
+            }
             registry.lower(content.as_mut(), tree, panel)?;
         }
         tree.retire(std::mem::take(tabs));
@@ -190,6 +253,9 @@ impl LowerToTree for Tabs {
 /// [`super::radio_group::activate_with`]'s own contract, plus this one
 /// extra side effect — see [`super::Tabs`]'s own doc for why every write
 /// path into a `Tabs`' selection must come through here.
+///
+/// A decided bar and its panels are left as they are; the action is the one
+/// of the wanted tab.
 ///
 /// Returns `None` if `id` isn't a `"tabs"` node, the node is disabled, or
 /// it has zero tabs.
@@ -232,6 +298,11 @@ fn activate_with(
         .build();
     mutate(&mut headless);
     let new_selected = headless.selected();
+
+    if props["decided"] == true {
+        let wanted = Some(new_selected).filter(|&wanted| wanted != selected);
+        return tab_actions.get(wanted?).copied().flatten();
+    }
 
     // Clone the whole props bag and overwrite only `selected` — not
     // rebuilt from a fixed key list — mirroring `radio_group::
@@ -324,7 +395,7 @@ mod tests {
             Tabs::new()
                 .tab("Account", Text::new("account content"))
                 .tab("Password", Text::new("password content"))
-                .selected(1),
+                .default_selected(1),
         );
         let root = app.tree().get(app.tree().root()).unwrap();
         let wrapper = root.children[0];
@@ -464,7 +535,7 @@ mod tests {
             Tabs::new()
                 .tab("A", View::new())
                 .tab("B", View::new())
-                .selected(99),
+                .default_selected(99),
         );
         let root = app.tree().get(app.tree().root()).unwrap();
         let wrapper = root.children[0];
@@ -480,7 +551,7 @@ mod tests {
                 .tab("A", View::new())
                 .tab("B", View::new())
                 .tab("C", View::new())
-                .selected(1),
+                .default_selected(1),
         );
         let root = app.tree().get(app.tree().root()).unwrap();
         let wrapper = root.children[0];

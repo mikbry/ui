@@ -307,11 +307,13 @@ fn preview_dialog(
             id
         },
     )?;
-    WebDialog::new(
+    let dialog = WebDialog::new(
         &layer,
         PREVIEW_TITLE,
         Some(PREVIEW_DESCRIPTION),
         document.create_element("div")?,
         opener,
-    )
+    )?;
+    dialog.set_scrim(mikui_web::dialog::Scrim::FLOATING_PANEL)?;
+    Ok(dialog)
 }
