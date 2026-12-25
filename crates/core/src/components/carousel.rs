@@ -20,11 +20,14 @@ pub struct Carousel {
     previous: Button,
     next: Button,
     slides: Vec<Box<dyn Component>>,
+    origin: crate::origin::Origin,
 }
 
 impl Carousel {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(previous: Button, next: Button) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: "Carousel".into(),
             orientation: CarouselOrientation::Horizontal,
             visible: [1, 1],
@@ -101,6 +104,7 @@ impl LowerToTree for Carousel {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let vertical = self.orientation == CarouselOrientation::Vertical;
         let root = tree.push_view(parent, self.recipe.root)?;
         let controls = tree.push_view(root, self.recipe.controls(vertical))?;
@@ -109,6 +113,10 @@ impl LowerToTree for Carousel {
         let count = self.slides.len();
         for (index, child) in self.slides.iter_mut().enumerate() {
             let item = tree.push_view(track, self.recipe.slide)?;
+            // Before the child, whose states are found by the path to it.
+            if let Some(key) = crate::views::place_key(child.as_ref()) {
+                tree.set_key(item, key);
+            }
             registry.lower(child.as_mut(), tree, item)?;
             if vertical {
                 tree.set_presentation(
@@ -187,6 +195,7 @@ impl LowerToTree for Carousel {
                 visible: self.visible,
             },
         );
+        tree.declare_ids::<Binding>(root);
         let outputs = [root, previous, next]
             .into_iter()
             .chain(caption)
@@ -212,6 +221,7 @@ impl LowerToTree for Carousel {
                 handle: input,
             },
         );
+        tree.declare_ids::<crate::components::view_input::ViewInput>(root);
         navigate(tree, root, Navigation::Resize, 0.0);
         Ok(root)
     }
@@ -225,6 +235,22 @@ pub struct Parts {
     pub track: NodeId,
     pub next: NodeId,
     pub caption: Option<NodeId>,
+}
+
+impl mikui_runtime::reconcile::RemapIds for Binding {
+    fn remap_ids(&self, ids: &mikui_runtime::reconcile::Ids) -> Self {
+        let p = self.parts;
+        Self {
+            parts: Parts {
+                previous: ids.node(p.previous),
+                controls: ids.node(p.controls),
+                track: ids.node(p.track),
+                next: ids.node(p.next),
+                caption: p.caption.map(|id| ids.node(id)),
+            },
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

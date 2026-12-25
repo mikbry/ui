@@ -28,6 +28,7 @@ pub struct Drawer {
     ratio: Option<f32>,
     /// In another drawer's footer, where its trigger takes the width.
     in_footer: bool,
+    origin: crate::origin::Origin,
 }
 
 fn actionable(button: Button) -> Button {
@@ -39,8 +40,10 @@ fn actionable(button: Button) -> Button {
 }
 
 impl Drawer {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(trigger: Button, title: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             trigger: actionable(trigger),
             recipe: drawer(),
             title: title.into(),
@@ -130,6 +133,7 @@ impl LowerToTree for Drawer {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let style = self.recipe;
         // In a footer the trigger is as wide as the buttons beside it.
         let class: Vec<_> = style

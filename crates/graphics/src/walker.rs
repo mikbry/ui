@@ -17916,7 +17916,7 @@ mod tests {
                         AccordionItem::new(
                             "A deliberately long question that has to wrap on a narrow screen",
                         )
-                        .open(true)
+                        .default_open(true)
                         .child(Text::new("Panel text").class("w-full text-sm")),
                     )
                     .item(AccordionItem::new("Disabled").disabled(true))

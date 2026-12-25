@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use mikui_runtime::reconcile::Facts;
 use mikui_runtime::{ActionId, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
@@ -17,6 +18,11 @@ enum Entry {
 
 pub const TYPE_NAME: &str = "menubar";
 
+const FACTS: Facts = Facts {
+    action_props: &["actions.*.*"],
+    ..Facts::NONE
+};
+
 /// Horizontal command bar. Use [`Self::dropdown`] for menus composed from
 /// shared elements, including nested menus, checkbox and radio items.
 pub struct Menubar {
@@ -26,11 +32,14 @@ pub struct Menubar {
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(MenubarSelection)>>,
+    origin: crate::origin::Origin,
 }
 
 impl Menubar {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             label: label.into(),
             menus: Vec::new(),
             disabled: false,
@@ -76,6 +85,7 @@ impl LowerToTree for Menubar {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let entries = std::mem::take(&mut self.menus);
         if entries.iter().any(|entry| matches!(entry, Entry::Panel(_))) {
             return self.lower_shared(tree, parent, registry, entries);
@@ -137,6 +147,7 @@ impl LowerToTree for Menubar {
             props["actions"] = json!(actions);
             tree.set_custom_props(id, &props);
             tree.own_actions(id, actions.into_iter().flatten().flatten());
+            tree.set_facts(id, &FACTS);
         }
         Ok(id)
     }

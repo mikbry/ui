@@ -26,7 +26,7 @@ type Log = Rc<RefCell<Vec<(usize, bool)>>>;
 
 fn view(input: Input, log: &Log) -> Checkbox {
     let mut checkbox = Checkbox::new()
-        .checked(input.checked)
+        .default_checked(input.checked)
         .indeterminate(input.indeterminate)
         .disabled(input.disabled)
         .invalid(input.invalid)

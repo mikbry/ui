@@ -60,7 +60,7 @@ fn options(copy: &Copy, suffix: &str) -> FieldGroup {
             field(
                 copy.terms,
                 Checkbox::new()
-                    .checked(true)
+                    .default_checked(true)
                     .id(format!("terms-checkbox-2{suffix}")),
             )
             .description(copy.terms_help),
@@ -107,7 +107,9 @@ fn description() -> FieldGroup {
     FieldGroup::new().class("w-72").child(
         field(
             ENGLISH.terms,
-            Checkbox::new().id("terms-checkbox-desc").checked(true),
+            Checkbox::new()
+                .id("terms-checkbox-desc")
+                .default_checked(true),
         )
         .description("By clicking this checkbox, you agree to the terms and conditions."),
     )
@@ -152,7 +154,8 @@ fn group() -> View {
         FieldGroup::new().class("gap-3"),
         |group, (id, name, checked)| {
             group.child(
-                field(name, Checkbox::new().id(id).checked(checked)).label_class("font-normal"),
+                field(name, Checkbox::new().id(id).default_checked(checked))
+                    .label_class("font-normal"),
             )
         },
     );
@@ -198,7 +201,7 @@ fn table() -> View {
                                     .nova()
                                     .id(format!("row-{}-checkbox", index + 1))
                                     .accessible_name(format!("Select {name}"))
-                                    .checked(index == 0)
+                                    .default_checked(index == 0)
                                     .select_table_row(),
                             ),
                         )

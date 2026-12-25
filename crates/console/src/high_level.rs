@@ -4809,7 +4809,7 @@ mod tests {
             mikui_core::components::Accordion::new()
                 .item(
                     mikui_core::components::AccordionItem::new("One")
-                        .open(true)
+                        .default_open(true)
                         .child(mikui_core::components::Text::new("1")),
                 )
                 .item(
@@ -5344,7 +5344,7 @@ mod tests {
         let app = Mikui::new().expect("init mikui-console");
         let mut app = app.child(
             mikui_core::components::Checkbox::new()
-                .checked(false)
+                .default_checked(false)
                 .on_change(move |checked| *seen_in.borrow_mut() = Some(checked)),
         );
         app.build_layout();
@@ -5373,7 +5373,7 @@ mod tests {
         let app = Mikui::new().expect("init mikui-console");
         let mut app = app.child(
             mikui_core::components::Checkbox::new()
-                .checked(false)
+                .default_checked(false)
                 .disabled(true),
         );
         app.build_layout();
@@ -5389,7 +5389,7 @@ mod tests {
     #[test]
     fn a_checkbox_with_no_on_change_still_rebuilds_selectables_on_activation() {
         let app = Mikui::new().expect("init mikui-console");
-        let mut app = app.child(mikui_core::components::Checkbox::new().checked(false));
+        let mut app = app.child(mikui_core::components::Checkbox::new().default_checked(false));
         app.build_layout();
 
         app.activate_selected();

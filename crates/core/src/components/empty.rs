@@ -40,16 +40,20 @@ pub struct Empty {
     muted: bool,
     class: String,
     retired: mikui_runtime::tree::Retired,
+    origin: crate::origin::Origin,
 }
 
 impl Empty {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(title: impl Into<String>) -> Self {
         Self::with_recipe(title, empty())
     }
 
     /// Build the same named parts using the enclosing composition's recipe.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_recipe(title: impl Into<String>, recipe: mikui_style::empty::EmptyRecipe) -> Self {
         Self {
+            origin: crate::origin::Origin::caller(),
             recipe,
             title: title.into(),
             description: None,
@@ -163,6 +167,7 @@ impl LowerToTree for Empty {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         let recipe = self.recipe;
         let title = std::mem::take(&mut self.title);
         let description = self.description.take();

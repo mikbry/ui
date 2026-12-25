@@ -472,8 +472,8 @@ fn one_run_is_enough_for_a_header_over_an_accordion_that_closes_an_item() {
     let view = |multiple| {
         let item = |key: &'static str, checked| {
             AccordionItem::new(key)
-                .open(true)
-                .child(Checkbox::new().select_table_row().checked(checked))
+                .default_open(true)
+                .child(Checkbox::new().select_table_row().default_checked(checked))
         };
         let accordion = Accordion::new()
             .multiple(multiple)

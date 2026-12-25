@@ -15,13 +15,25 @@ use crate::layout::Direction;
 ///         .child(View::new().direction(Direction::Ltr).child(Text::new("INV-42"))),
 /// );
 /// ```
-#[derive(Default)]
 pub struct DirectionProvider {
     view: View,
     has_direction: bool,
+    origin: crate::origin::Origin,
+}
+
+impl Default for DirectionProvider {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn default() -> Self {
+        Self {
+            view: Default::default(),
+            has_direction: Default::default(),
+            origin: crate::origin::Origin::caller(),
+        }
+    }
 }
 
 impl DirectionProvider {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -59,6 +71,7 @@ impl LowerToTree for DirectionProvider {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let _origin = self.origin.enter();
         // The View owns retired child callbacks until the builder drops,
         // which may be after the caller releases a retained tree borrow.
         self.view.lower_to_tree(tree, parent, registry)

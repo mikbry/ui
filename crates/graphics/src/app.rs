@@ -21336,7 +21336,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     fn clicking_an_open_collapsible_trigger_closes_it_and_hides_its_content_again() {
         let core = mikui_core::components::Mikui::new()
-            .child(mikui_core::components::Collapsible::new("Section").open(true));
+            .child(mikui_core::components::Collapsible::new("Section").default_open(true));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
@@ -21424,7 +21424,7 @@ mod tests {
     fn clicking_an_accordion_item_in_single_mode_closes_the_previously_open_sibling() {
         let core = mikui_core::components::Mikui::new().child(
             mikui_core::components::Accordion::new()
-                .item(mikui_core::components::AccordionItem::new("One").open(true))
+                .item(mikui_core::components::AccordionItem::new("One").default_open(true))
                 .item(mikui_core::components::AccordionItem::new("Two")),
         );
         let registry = WgpuRendererRegistry::with_defaults();

@@ -4061,7 +4061,7 @@ mod tests {
                         .description("Check the domain name")
                         .errors(["Required"]),
                 )
-                .child(Field::new("Locked", Checkbox::new().checked(true)).disabled(true))
+                .child(Field::new("Locked", Checkbox::new().default_checked(true)).disabled(true))
                 .child(Field::new("Digest", Checkbox::new())),
         ));
         for width in [12, 72] {
@@ -5100,7 +5100,7 @@ mod tests {
         // never has a precomputed action to fire.
         use mikui_core::components::Checkbox;
 
-        let app = Mikui::new().child(Checkbox::new().checked(true).indeterminate(false));
+        let app = Mikui::new().child(Checkbox::new().default_checked(true).indeterminate(false));
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
@@ -5265,7 +5265,7 @@ mod tests {
             Tabs::new()
                 .tab("Account", View::new().child(Text::new("account content")))
                 .tab("Password", View::new().child(Text::new("password content")))
-                .selected(1),
+                .default_selected(1),
         );
 
         let mut layout = Vec::new();
@@ -7412,8 +7412,11 @@ mod tests {
         use mikui_core::components::Checkbox;
 
         let app = Mikui::new()
-            .child(Checkbox::new().checked(true))
-            .child(mikui_core::components::ScrollArea::new().child(Checkbox::new().checked(false)));
+            .child(Checkbox::new().default_checked(true))
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Checkbox::new().default_checked(false)),
+            );
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
@@ -7649,7 +7652,7 @@ mod tests {
                         Tabs::new()
                             .tab("General", View::new().child(Text::new("general")))
                             .tab("Advanced", View::new().child(Text::new("advanced")))
-                            .selected(1),
+                            .default_selected(1),
                     )
                     .child(
                         Select::new()

@@ -7,7 +7,7 @@ use crate::{
     overlay::{DismissOn, OverlayEntry, OverlayStack},
 };
 use mikui_runtime::{
-    reconcile::{Ids, RemapIds},
+    reconcile::{Facts, Ids, RemapIds},
     view_geometry::{ElementAttributes, OutOfFlow},
     AppTree, NodeId, NodeKind,
 };
@@ -96,6 +96,12 @@ impl RemapIds for Binding {
     }
 }
 
+/// Whether a bound panel shows is the overlay's state, not the view's.
+const PANEL: Facts = Facts {
+    own_classes: &["hidden"],
+    ..Facts::NONE
+};
+
 /// Reinitialize the contents of a retained sheet when it opens again.
 #[derive(Clone, Copy)]
 pub(crate) struct OnOpen(pub fn(&mut AppTree, NodeId));
@@ -109,10 +115,14 @@ pub(crate) fn bind(tree: &mut AppTree, root: NodeId, binding: Binding, recipe: P
     tree.set_presentation(binding.panel, OutOfFlow);
     tree.set_presentation(binding.panel, recipe);
     tree.set_binding(binding.trigger, Control::Open(root));
+    tree.declare_ids::<Control>(binding.trigger);
     for &button in &binding.close {
         tree.set_binding(button, Control::Close(root));
+        tree.declare_ids::<Control>(button);
     }
+    tree.set_facts(binding.panel, &PANEL);
     tree.set_binding(root, binding);
+    tree.declare_ids::<Binding>(root);
 }
 
 pub fn parts(tree: &AppTree, root: NodeId) -> Option<(NodeId, NodeId)> {
@@ -141,6 +151,12 @@ pub fn expanded(tree: &AppTree, trigger: NodeId) -> bool {
 
 #[derive(Clone, Copy, PartialEq)]
 struct TriggerGroup(NodeId);
+
+impl RemapIds for TriggerGroup {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self(ids.node(self.0))
+    }
+}
 
 /// A grouped preview stays open while focus moves between its peers.
 pub fn timed_focus_scope(tree: &AppTree, trigger: NodeId) -> Option<NodeId> {
@@ -181,6 +197,7 @@ pub fn dismiss_on_focus_exit(tree: &mut AppTree, trigger: NodeId) -> bool {
 /// Peers share one popup branch.
 pub(crate) fn bind_trigger_group(tree: &mut AppTree, trigger: NodeId, group: NodeId) {
     tree.set_binding(trigger, TriggerGroup(group));
+    tree.declare_ids::<TriggerGroup>(trigger);
 }
 
 pub fn peer_triggers(tree: &AppTree, first: NodeId, second: NodeId) -> bool {
@@ -538,6 +555,23 @@ pub fn layers_measured(
 pub(crate) struct Indicators {
     pub collapsed: NodeId,
     pub expanded: NodeId,
+}
+
+impl RemapIds for Indicators {
+    fn remap_ids(&self, ids: &Ids) -> Self {
+        Self {
+            collapsed: ids.node(self.collapsed),
+            expanded: ids.node(self.expanded),
+        }
+    }
+}
+
+/// Bind `pair` to `panel`, whose visibility it then follows.
+pub(crate) fn bind_indicators(tree: &mut AppTree, panel: NodeId, pair: Indicators) {
+    tree.set_facts(pair.collapsed, &PANEL);
+    tree.set_facts(pair.expanded, &PANEL);
+    tree.set_binding(panel, pair);
+    tree.declare_ids::<Indicators>(panel);
 }
 
 fn set_panel_visible(tree: &mut AppTree, panel: NodeId, visible: bool) {

@@ -38,7 +38,7 @@ fn base(input: &Input) -> Accordion {
     for &(key, open) in &input.items {
         accordion = accordion.item(
             AccordionItem::new(format!("{}{key}", input.title))
-                .open(open)
+                .default_open(open)
                 .child(Text::new(format!("content of {key}"))),
         );
     }
@@ -276,7 +276,7 @@ fn a_text_field_in_a_moved_item_keeps_its_text_focus_and_composition() {
         keys.iter().fold(group, |accordion, &key| {
             let log = log.clone();
             let field = TextField::new(key).on_change(move |text| log.borrow_mut().push(text));
-            accordion.item(AccordionItem::new(key).open(true).child(field))
+            accordion.item(AccordionItem::new(key).default_open(true).child(field))
         })
     };
     let screen = Screen::default();

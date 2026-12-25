@@ -36,7 +36,7 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 
-use mikui_runtime::{AppTree, ClassParseError, NodeId};
+use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 
 pub mod accordion;
 pub mod alert;
@@ -233,6 +233,48 @@ pub trait Component: Any {
     }
 }
 
+/// Whether `list` is empty, or was before this run. Nothing was chosen from
+/// it then, so what the view gives counts.
+pub(crate) fn had_no_choice(live: &AppTree, id: NodeId, kind: &NodeKind, list: &str) -> bool {
+    let filled = |kind: &NodeKind| match kind {
+        NodeKind::Custom { props, .. } => {
+            props[list].as_array().is_some_and(|list| !list.is_empty())
+        }
+        _ => false,
+    };
+    !filled(kind) || !live.get(id).is_some_and(|node| filled(&node.kind))
+}
+
+/// A comparison keeps an index that the user chose. The view may have
+/// shortened the list it points into: then `kind` gets the last item. Without
+/// a choice, or when that item is disabled, it gets `given`, the index of the
+/// view.
+pub(crate) fn keep_in_range(
+    live: &AppTree,
+    id: NodeId,
+    kind: &mut NodeKind,
+    (index, given): (&str, &serde_json::Value),
+    list: &str,
+) {
+    let no_choice = had_no_choice(live, id, kind, list);
+    let NodeKind::Custom { props, .. } = kind else {
+        return;
+    };
+    let count = props[list].as_array().map_or(0, Vec::len);
+    if no_choice {
+        props[index] = given.clone();
+    } else if props[index].as_u64().is_some_and(|at| at >= count as u64) {
+        let last = count - 1;
+        let disabled =
+            props["option_meta"][last]["disabled"] == true || props["item_disabled"][last] == true;
+        props[index] = if disabled {
+            given.clone()
+        } else {
+            serde_json::json!(last)
+        };
+    }
+}
+
 /// Lowering trait — converts a builder value into one or more nodes in an
 /// [`AppTree`] and returns the id of the inserted root for that builder.
 ///
@@ -284,7 +326,7 @@ type LowerFn = std::rc::Rc<
 /// same shape works for every binding.
 #[derive(Clone)]
 pub struct LoweringRegistry {
-    handlers: HashMap<TypeId, LowerFn>,
+    handlers: HashMap<TypeId, (&'static str, LowerFn)>,
 }
 
 impl LoweringRegistry {
@@ -300,6 +342,7 @@ impl LoweringRegistry {
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
         reg.register::<View>();
+        reg.register::<crate::views::Placed>();
         reg.register::<Attachment>();
         reg.register::<AttachmentGroup>();
         reg.register::<Bubble>();
@@ -390,9 +433,11 @@ impl LoweringRegistry {
 
     /// Register `T` so the registry can lower it. Re-registering overwrites.
     pub fn register<T: LowerToTree + 'static>(&mut self) -> &mut Self {
-        self.handlers.insert(
-            TypeId::of::<T>(),
-            std::rc::Rc::new(|comp, tree, parent, registry| {
+        let lower: LowerFn = std::rc::Rc::new(
+            |comp: &mut dyn Component,
+             tree: &mut AppTree,
+             parent: NodeId,
+             registry: &LoweringRegistry| {
                 // Same downcast pattern `mikui-web`'s `WebRendererRegistry`
                 // uses: cast `&mut dyn Component` to `&mut dyn Any` (works
                 // because `Component: Any`) and then downcast to the
@@ -401,10 +446,27 @@ impl LoweringRegistry {
                 let typed = any
                     .downcast_mut::<T>()
                     .expect("LoweringRegistry: TypeId matched but downcast failed");
+                // An application's own component keeps no line, and takes
+                // none from a composite around it.
+                #[cfg(debug_assertions)]
+                let _foreign = {
+                    let library = ["mikui_core::", "mikui_graphics::", "mikui_console::"];
+                    let name = std::any::type_name::<T>();
+                    (!library.iter().any(|own| name.starts_with(own)))
+                        .then(|| mikui_runtime::source::enter(None))
+                };
                 typed.lower_to_tree(tree, parent, registry)
-            }),
+            },
         );
+        let name = std::any::type_name::<T>();
+        self.handlers.insert(TypeId::of::<T>(), (name, lower));
         self
+    }
+
+    /// The type names of the registered components, for coverage tests.
+    #[doc(hidden)]
+    pub fn registered(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.handlers.values().map(|&(name, _)| name)
     }
 
     pub fn has_lowering_for<T: 'static>(&self) -> bool {
@@ -479,8 +541,9 @@ impl LoweringRegistry {
     ) -> Result<NodeId, ClassParseError> {
         let any_ref: &dyn Any = component;
         let type_id = any_ref.type_id();
-        if let Some(handler) = self.handlers.get(&type_id) {
-            handler(component, tree, parent, self)
+        let _lowering = crate::views::lowering(type_id);
+        if let Some((_, handler)) = self.handlers.get(&type_id) {
+            handler(component, &mut tree.building(), parent, self)
         } else {
             Err(ClassParseError::UnknownToken(format!(
                 "<unregistered component type {type_id:?}>"
