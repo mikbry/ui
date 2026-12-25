@@ -33,7 +33,7 @@ the second recording did.
   in the second (22.92 and 16.21 ms). Builds ran on the machine during both.
 - **What the slow redraws were.** A temporary probe, not in the repository, read
   the thread's processor time around each of 2,663 redraws in five more runs.
-  No redraw used more than 12.6 ms of it. Nine were busy for more than 16 ms,
+  No redraw used more than 12.6 ms of it. Eight were busy for more than 16 ms,
   up to 47.5 ms, all in one run, and used at most 5.4 ms. So the thread was
   waiting, most likely for a processor. The probe cannot exclude a wait inside
   the graphics system. A recording on a quiet machine is missing.
@@ -103,10 +103,11 @@ only: [`live_table.rs`](../../../crates/mikui/examples/live_table.rs) and
 
 **Frame time** is the time the interface thread is busy with one delivered
 event, from the delivery to its return, view runs included. The time blocked
-until the system gives a drawable is taken out and recorded apart. Both are
-kept by kind of event, and since the second recording so is their sum. The limit
-of 16 ms is on the busy time of every event, and on the time from `CloseRequested` until `run` returns. Events over the limit are listed
-(the first 200) and counted, those before the first drawn frame apart.
+until the system gives a drawable is taken out and recorded apart. Both are kept
+by kind of event, and since the second recording so is their sum. The limit of
+16 ms is on the busy time of every event, and on the time from `CloseRequested`
+until `run` returns. Events over the limit are listed (the first 200) and
+counted, those before the first drawn frame apart.
 
 **The last reference** to the large data is the worker's. The application does
 this: after its stream ends, the worker waits until it holds the only `Arc`,
@@ -114,20 +115,19 @@ then drops it. The states are freed with the window, so the drop is never on
 the interface thread. The record says on which thread it happened, how long it
 took, and the address of the data wherever it was seen.
 
-**Memory** is the physical footprint of the process, as in the
-[performance baseline](../../../examples/performance-baseline/README.md): at
-start, after 5 s and then every minute, before the close (not in
-`large-close-loading`), and the peak that
-the system kept. **Processor use** is the processor time of the process over
-the run, in percent of one core; `samples` has it at each reading.
+**Memory** is the physical footprint of the process, as in the [performance
+baseline](../../../examples/performance-baseline/README.md): at start, after 5 s
+and then every minute, before the close (not in `large-close-loading`), and the
+peak that the system kept. **Processor use** is the processor time of the
+process over the run, in percent of one core; `samples` has it at each reading.
 
 **A run is valid** when it was not asked for as a trial, the build is release,
 the screen stayed unlocked, at least one frame was drawn and none was skipped
 after the first drawn one. Other builds ran on the machine meanwhile, which can
 only make a frame slower; each record says so. A run whose window is closed
-early, or whose data is loaded before the early close, is refused. The large data refuses to start
-with less than 8 GB of memory available, and the program refuses to run when
-`CI` is set.
+early, or whose data is loaded before the early close, is refused. The large
+data refuses to start with less than 8 GB of memory available, and the program
+refuses to run when `CI` is set.
 
 ## Limits
 
