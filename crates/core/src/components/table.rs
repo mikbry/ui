@@ -4,6 +4,7 @@ use mikui_runtime::{
 };
 
 use super::{Component, LowerToTree, LoweringRegistry, Text};
+use crate::views::Cx;
 
 /// Cross-platform `Table` component (#274) — shadcn's `Table`/`Data Table`,
 /// promoted into the shared contract following ADR 0015's `Card`/
@@ -82,6 +83,62 @@ impl Table {
     /// Append one body row (shadcn's `<TableBody>`'s `<TableRow>`s).
     pub fn row(mut self, row: TableRow) -> Self {
         self.rows.push(row);
+        self
+    }
+
+    /// Append one body row for each record, after those of [`row`](Self::row).
+    ///
+    /// `key` tells the records apart. `row` builds the row of one record with
+    /// that row's own [`Cx`], so [`Cx::state`], [`Cx::resource`],
+    /// [`Cx::component`] and [`Cx::spawn`] belong to the row: they move with
+    /// its key and end when it goes. Both run at once, so the records need not
+    /// be cloned or kept. A key given here wins over [`TableRow::key`].
+    ///
+    /// ```
+    /// use mikui_core::application::Cx;
+    /// use mikui_core::prelude::*;
+    /// use mikui_core::state::State;
+    ///
+    /// struct Quote {
+    ///     id: u64,
+    ///     symbol: String,
+    /// }
+    ///
+    /// fn quotes_table(cx: Cx, quotes: State<Vec<Quote>>) -> impl Component {
+    ///     quotes.read(|quotes| {
+    ///         Table::new().rows(cx, quotes, |quote| quote.id, |_row, quote| {
+    ///             TableRow::new().cell(TableCell::text(quote.symbol.clone()))
+    ///         })
+    ///     })
+    /// }
+    /// ```
+    ///
+    /// A call is known by its line and by how many calls from that line came
+    /// before it in the run. Mark a helper that calls this `#[track_caller]`,
+    /// so that the line of its caller counts.
+    ///
+    /// Two records of one call with the same key discard the run. A row that
+    /// panics is left out and ends alone. Rows of a table that is not put on
+    /// screen end with the run, and a table that moves under another parent
+    /// gets new rows.
+    ///
+    /// # Panics
+    ///
+    /// Outside a run of `cx`.
+    #[track_caller]
+    pub fn rows<I, K>(
+        mut self,
+        cx: Cx,
+        records: I,
+        key: impl FnMut(&I::Item) -> K,
+        row: impl FnMut(Cx, I::Item) -> TableRow,
+    ) -> Self
+    where
+        I: IntoIterator,
+        K: Into<NodeKey>,
+    {
+        let rows = cx.rows(records, key, row);
+        self.rows.extend(rows);
         self
     }
 
@@ -172,17 +229,38 @@ fn lower_section(
         // real `<tr>`'s native `display: table-row` into a flex container.
         let row_style = StyleClass::from_str(row_class);
         let _ = row_style.parse()?;
+        let mark = tree.built_mark(section_id);
         let row_id = tree.push_table_row_unchecked(section_id, row_style);
         if let Some(key) = row.key.take() {
             tree.set_key(row_id, key);
         }
-        for cell in &mut row.cells {
-            let cell_class = std::mem::take(&mut cell.class);
-            let cell_style = StyleClass::from_str(cell_class);
-            let _ = cell_style.parse()?;
-            let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
-            registry.lower_children(&mut cell.children, tree, cell_id)?;
+        match row.place {
+            None => lower_cells(tree, row_id, registry, &mut row.cells)?,
+            Some(cx) => {
+                cx.lower_row(tree, row_id, mark, |tree| {
+                    lower_cells(tree, row_id, registry, &mut row.cells)
+                })?;
+                // Those of a row that panicked: their destructors are the
+                // application's, so they wait for the run to end.
+                tree.retire(std::mem::take(&mut row.cells));
+            }
         }
+    }
+    Ok(())
+}
+
+fn lower_cells(
+    tree: &mut AppTree,
+    row_id: NodeId,
+    registry: &LoweringRegistry,
+    cells: &mut [TableCell],
+) -> Result<(), ClassParseError> {
+    for cell in cells {
+        let cell_class = std::mem::take(&mut cell.class);
+        let cell_style = StyleClass::from_str(cell_class);
+        let _ = cell_style.parse()?;
+        let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
+        registry.lower_children(&mut cell.children, tree, cell_id)?;
     }
     Ok(())
 }
@@ -195,6 +273,8 @@ fn lower_section(
 /// node any `View`/`Card` could `.child()` directly.
 pub struct TableRow {
     key: Option<NodeKey>,
+    /// The `Cx` of a row of [`Table::rows`].
+    place: Option<Cx>,
     class: String,
     cells: Vec<TableCell>,
 }
@@ -203,6 +283,7 @@ impl TableRow {
     pub fn new() -> Self {
         Self {
             key: None,
+            place: None,
             class: String::new(),
             cells: Vec::new(),
         }
@@ -218,6 +299,12 @@ impl TableRow {
     pub fn key(mut self, key: impl Into<NodeKey>) -> Self {
         self.key = Some(key.into());
         self
+    }
+
+    /// Make this the row of `cx`, which `key` names.
+    pub(crate) fn place(&mut self, cx: Cx, key: NodeKey) {
+        self.place = Some(cx);
+        self.key = Some(key);
     }
 
     pub fn cell(mut self, cell: TableCell) -> Self {

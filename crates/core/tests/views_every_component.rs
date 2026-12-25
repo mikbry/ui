@@ -2494,7 +2494,7 @@ fn a_part_with_its_own_place_works_in_every_container() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.concat());
-    assert_eq!(alone, ["View", "ScrollArea"]);
+    assert_eq!(alone, ["View", "ScrollArea", "DirectionProvider"]);
 }
 
 /// A row's key and what builds it.
