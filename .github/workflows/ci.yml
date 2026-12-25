@@ -497,8 +497,11 @@ jobs:
           # The explicit `slug` forward (#311, `slug = ["mikui-graphics?/slug"]`,
           # a *weak* dependency feature) — what `native-showcase`'s own
           # default now exercises through the declarative bridge.
+          # `macos-winit` builds the winit window on macOS, so `winit_state`
+          # runs there; it changes nothing on other systems. The leg above
+          # keeps the AppKit-only build.
           - name: mikui-bridge-wgpu-slug
-            args: -p mikui --no-default-features --features "wgpu,slug"
+            args: -p mikui --no-default-features --features "wgpu,slug,macos-winit"
           - name: mikui-bridge-no-default
             args: -p mikui --no-default-features
     steps:
@@ -539,6 +542,11 @@ jobs:
             libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0
           MIKUI_REQUIRE_DISPLAY=1 timeout 600 xvfb-run -a \
             cargo test --locked -p mikui-graphics --all-features --test winit_platform
+          # State, views and tasks in real windows. They draw, so they need a
+          # Vulkan driver; the software one serves a runner without a GPU.
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          MIKUI_REQUIRE_DISPLAY=1 timeout 900 xvfb-run -a \
+            cargo test --locked -p mikui --no-default-features --features wgpu,slug --test winit_state
       - name: Run retained accessibility tests without a display
         if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
         run: |
