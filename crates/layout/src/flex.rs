@@ -376,7 +376,24 @@ impl LayoutResult {
             tree.direction(id) == mikui_runtime::Direction::Rtl,
             self,
         );
+        self.center_spaced_text(tree, viewport_width, id);
         Ok(())
+    }
+
+    /// Apply [`geometry::SpacingAt::center_text`] below `root`.
+    fn center_spaced_text(&mut self, tree: &AppTree, viewport_width: f32, root: NodeId) {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop().and_then(|id| tree.get(id)) {
+            pending.extend(&node.children);
+            if tree
+                .presentation::<geometry::Spacing>(node.id)
+                .is_some_and(|spacing| spacing.at(viewport_width).center_text)
+            {
+                for &child in &node.children {
+                    self.text_aligns.insert(child, HeaderAlign::Center);
+                }
+            }
+        }
     }
 
     /// Measure a single-child overlay outside page flow. Record the panel's
@@ -550,11 +567,15 @@ impl LayoutResult {
         let [title, description, body, footer, tail @ ..] = node.children.as_slice() else {
             return None;
         };
-        let inset = 16.0;
-        let width_limit = tree
-            .presentation::<geometry::InlineLimit>(panel)
-            .map_or(512., |limit| limit.0 as f32);
-        let width = (visible.size.width - 2.0 * inset).max(0.0).min(width_limit);
+        let recipe = mikui_style::modal::DIALOG;
+        let inset = recipe.frame.panel.padding;
+        let mut width = (visible.size.width - 2.0 * inset).max(0.0);
+        if viewport_width >= recipe.frame.panel.wide_from {
+            width = width.min(
+                tree.presentation::<geometry::InlineLimit>(panel)
+                    .map_or(recipe.default_width, |limit| limit.0 as f32),
+            );
+        }
         let inner = (width - 2.0 * inset).max(0.0);
         let max_height = (visible.size.height - 2.0 * inset).max(0.0);
         if inner <= 0.0 || max_height <= 0.0 {
@@ -562,17 +583,15 @@ impl LayoutResult {
         }
         let forced_width =
             |id, width| layout_subtree_forced_width(tree, measure, viewport_width, id, width, None);
+        // All positions are left-to-right; `flatten` mirrors them.
         let mut y = inset;
         let mut children = Vec::new();
-        let heading = forced_width(
-            *title,
-            (inner - if tail.is_empty() { 0.0 } else { 24.0 }).max(0.0),
-        );
+        let heading = forced_width(*title, inner);
         let heading_height = heading.size.height;
         children.push((*title, Point::new(inset, y), heading));
         y += heading_height;
         if !tree.get(*description)?.resolved.hidden {
-            y += 6.0;
+            y += recipe.title_gap;
             let description_layout = forced_width(*description, inner);
             let height = description_layout.size.height;
             children.push((*description, Point::new(inset, y), description_layout));
@@ -580,25 +599,27 @@ impl LayoutResult {
         }
         let footer_node = tree.get(*footer)?;
         let mut footer_children = Vec::new();
-        let wide = viewport_width >= 640.0;
-        let gap = 8.0;
+        let gap = recipe.button_gap;
         for &button in &footer_node.children {
             let computed = forced_width(button, inner);
-            footer_children.push((button, Point::new(0.0, 0.0), computed));
+            footer_children.push((button, Point::new(inset, 0.0), computed));
         }
-        let footer_height = if wide {
+        // The footer spans the panel: its border, then its padding around
+        // the buttons.
+        let buttons_top = recipe.frame.footer_border + inset;
+        let buttons_height = if viewport_width >= recipe.frame.panel.wide_from {
             let total = footer_children
                 .iter()
                 .map(|(_, _, child)| child.size.width)
                 .sum::<f32>()
                 + gap * footer_children.len().saturating_sub(1) as f32;
             let mut x = if tree.presentation::<geometry::AlignStart>(*footer).is_some() {
-                0.0
+                inset
             } else {
-                (inner - total).max(0.0)
+                (width - inset - total).max(inset)
             };
             for (_, position, child) in &mut footer_children {
-                position.x = x;
+                *position = Point::new(x, buttons_top);
                 x += child.size.width + gap;
             }
             footer_children
@@ -608,41 +629,63 @@ impl LayoutResult {
         } else {
             let mut height = 0.0;
             for (_, position, child) in footer_children.iter_mut().rev() {
-                position.y = height;
+                position.y = buttons_top + height;
                 child.size.width = inner;
                 height += child.size.height + gap;
             }
             (height - gap).max(0.0)
         };
+        let footer_height = if footer_children.is_empty() {
+            0.0
+        } else {
+            buttons_top + buttons_height + inset
+        };
         if !tree.get(*body)?.children.is_empty() {
-            y += 16.0;
-            let body_layout = if matches!(tree.get(*body)?.kind, NodeKind::ScrollArea(_)) {
-                let remaining = (max_height - y - footer_height - 48.0).max(0.0);
-                let height = remaining.min(visible.size.height * 0.5);
-                layout_subtree_forced_height(tree, measure, viewport_width, *body, inner, height)
+            y += recipe.gap;
+            // A scrolling body spans the panel and pads its own content.
+            let scrolls = matches!(tree.get(*body)?.kind, NodeKind::ScrollArea(_));
+            let body_layout = if scrolls {
+                let below = if footer_children.is_empty() {
+                    inset
+                } else {
+                    recipe.gap + footer_height
+                };
+                let height = (max_height - y - below)
+                    .max(0.0)
+                    .min(visible.size.height * 0.5)
+                    .min(forced_width(*body, width).size.height);
+                layout_subtree_forced_height(tree, measure, viewport_width, *body, width, height)
             } else {
                 forced_width(*body, inner)
             };
             let height = body_layout.size.height;
-            children.push((*body, Point::new(inset, y), body_layout));
+            let x = if scrolls { 0.0 } else { inset };
+            children.push((*body, Point::new(x, y), body_layout));
             y += height;
         }
         let footer_top = if footer_children.is_empty() {
+            y += inset;
             None
         } else {
-            let top = y + 16.0;
-            let mut computed = ComputedNode::leaf(Size::new(inner, footer_height));
+            let top = y + recipe.gap;
+            let mut computed = ComputedNode::leaf(Size::new(width, footer_height));
             computed.children = footer_children;
-            let buttons_y = top + inset + 1.0;
-            children.push((*footer, Point::new(inset, buttons_y), computed));
-            y = buttons_y + footer_height;
+            children.push((*footer, Point::new(0.0, top), computed));
+            y = top + footer_height;
             Some(top)
         };
         if let Some(&close) = tail.first() {
-            let computed = forced_width(close, 24.0);
-            children.push((close, Point::new(width - 36.0, 10.0), computed));
+            let computed = forced_width(close, recipe.close_size);
+            children.push((
+                close,
+                Point::new(
+                    width - recipe.close_inset - recipe.close_size,
+                    recipe.close_inset,
+                ),
+                computed,
+            ));
         }
-        let height = (y + inset).min(max_height);
+        let height = y.min(max_height);
         let origin = Point::new(
             visible.origin.x + (visible.size.width - width) * 0.5,
             visible.origin.y + (visible.size.height - height) * 0.5,
@@ -650,6 +693,9 @@ impl LayoutResult {
         let mut computed = ComputedNode::leaf(Size::new(width, height));
         computed.children = children;
         let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        let align = mikui_style::modal::HeaderAlign::Start;
+        self.text_aligns.insert(*title, align);
+        self.text_aligns.insert(*description, align);
         flatten(tree, panel, &computed, origin, rtl, self);
         Some((
             Rect::new(origin, computed.size),
@@ -1124,7 +1170,10 @@ fn intrinsic_horizontal_padding_px(
     let insets = custom_insets.unwrap_or_default();
     let extra = tree
         .presentation::<mikui_runtime::view_geometry::ContentInsets>(node.id)
-        .map_or(0., |insets| insets.inline);
+        .map_or(0., |insets| insets.inline)
+        + tree
+            .presentation::<geometry::Spacing>(node.id)
+            .map_or(0., |spacing| spacing.narrow.inline);
     (start + border + insets.left + extra) + (end + border + insets.right + extra)
 }
 
@@ -2267,6 +2316,15 @@ fn layout_container(
         insets.top += extra.top;
         insets.bottom += extra.bottom;
     }
+    let spacing = tree
+        .presentation::<geometry::Spacing>(node.id)
+        .map(|spacing| *spacing.at(viewport_width));
+    if let Some(extra) = spacing {
+        insets.left += extra.inline;
+        insets.right += extra.inline;
+        insets.top += extra.top;
+        insets.bottom += extra.bottom;
+    }
     let (start, end) = tree
         .presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
         .map_or((pad_x, pad_x), |edges| {
@@ -2305,6 +2363,14 @@ fn layout_container(
         NodeKind::View(props) => props.aspect_ratio.map(|r| r.height_for_width(box_width)),
         _ => None,
     };
+    if let Some(at) = spacing {
+        let height = at.ratio.map(|ratio| box_width / ratio).or(at.height);
+        if let Some(height) = height {
+            // A column that already decided the height wins, as below.
+            let height = avail_height.filter(|_| force_height).unwrap_or(height);
+            return ComputedNode::leaf(Size::new(box_width, height));
+        }
+    }
     if let Some(height) = ratio_height {
         let children = visible_children(tree, measure, viewport_width, node)
             .into_iter()
@@ -3295,7 +3361,10 @@ fn plan_children(
             ChildPlan {
                 id,
                 is_view: is_container(child, measure),
-                shrink_to_zero: (attachment_content || is_scroll_area(tree, id)) && !style.shrink_0,
+                shrink_to_zero: (attachment_content
+                    || is_scroll_area(tree, id)
+                    || tree.presentation::<geometry::ShrinkToFit>(id).is_some())
+                    && !style.shrink_0,
                 shrink_0: style.shrink_0
                     || attachment_item
                     || matches!(
@@ -3306,6 +3375,11 @@ fn plan_children(
                     let geometry = view_geometry::for_node(tree, id);
                     if geometry.fill {
                         geometry.grow.unwrap_or(1)
+                    } else if tree
+                        .presentation::<geometry::FillFrom>(id)
+                        .is_some_and(|fill| viewport_width >= fill.0)
+                    {
+                        1
                     } else {
                         u16::from(style.flex_grow)
                     }
@@ -3466,14 +3540,23 @@ fn layout_column_children(
     overlay: Option<NodeId>,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
-    let gap = view_geometry::for_node(tree, node.id)
-        .gap
-        .map_or_else(|| column_gap_px(style), |px| px as f32);
+    let gap = tree
+        .presentation::<geometry::Spacing>(node.id)
+        .map(|spacing| spacing.at(viewport_width).gap)
+        .unwrap_or_else(|| {
+            view_geometry::for_node(tree, node.id)
+                .gap
+                .map_or_else(|| column_gap_px(style), |px| px as f32)
+        });
     let align_mode = align(style);
     let mut plans = plan_children(tree, measure, viewport_width, node);
     if let Some(overlay) = overlay {
         plans.retain(|plan| plan.id != overlay);
     }
+    plans.retain(|plan| {
+        tree.presentation::<geometry::CornerPinned>(plan.id)
+            .is_none()
+    });
 
     if plans.is_empty() {
         return (Vec::new(), Size::new(inner_width, 0.0));
@@ -3719,6 +3802,16 @@ fn layout_column_children(
                 badge_pos.y = 0.0;
             }
         }
+    }
+    for child in visible_children(tree, measure, viewport_width, node) {
+        let Some(&pinned) = tree.presentation::<geometry::CornerPinned>(child) else {
+            continue;
+        };
+        let width = natural_width(tree, measure, viewport_width, child);
+        let computed =
+            layout_subtree_forced_width(tree, measure, viewport_width, child, width, None);
+        let x = inner_width - pinned.end - computed.size.width;
+        out.push((child, Point::new(x, pinned.top), computed));
     }
     (out, Size::new(inner_width, cursor_y))
 }
