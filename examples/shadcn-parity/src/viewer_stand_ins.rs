@@ -86,6 +86,19 @@ fn reference_has_a_browser_select(page: &str, example: &str) -> bool {
     })
 }
 
+/// The renderers that show a page's examples. The WebGPU pane of a page without
+/// a canvas host shows a message, so nothing stands in for anything there.
+fn renderers_of(page: &str) -> &'static [&'static str] {
+    let pane = include_str!("../viewer-pane.mjs");
+    let start = pane.find("const noCanvasHost = new Map([").unwrap();
+    let list = &pane[start..start + pane[start..].find("]);").unwrap()];
+    if list.contains(&format!("['{page}',")) {
+        DOM
+    } else {
+        BOTH
+    }
+}
+
 /// The substitutes that show in the mounted tree, on any page. Both renderers
 /// draw this one tree.
 fn mounted() -> BTreeSet<Entry> {
@@ -93,6 +106,7 @@ fn mounted() -> BTreeSet<Entry> {
     for page in pages() {
         let app = Mikui::new().child(super::viewer::content(&page));
         let tree = app.tree();
+        let renderers = renderers_of(&page);
         for example in examples_of(&page) {
             // The Button page has rows of its own.
             let classes = [
@@ -112,22 +126,22 @@ fn mounted() -> BTreeSet<Entry> {
                     match props["id"].as_str().unwrap_or_default() {
                         // The reference's picker is its own Select, on every page.
                         "language-selector" | "button-language-selector" => {
-                            add(&mut found, &key, "Select, as language picker", BOTH);
+                            add(&mut found, &key, "Select, as language picker", renderers);
                         }
                         _ if native => {}
                         _ => {
-                            add(&mut found, &key, "Select", BOTH);
+                            add(&mut found, &key, "Select", renderers);
                         }
                     }
                 }
                 "toggle" => {
-                    add(&mut found, &key, "Switch", BOTH);
+                    add(&mut found, &key, "Switch", renderers);
                 }
                 "slider" => sliders += 1,
                 _ => {}
             });
             if sliders > 1 {
-                add(&mut found, &key, "Slider", BOTH);
+                add(&mut found, &key, "Slider", renderers);
             }
         }
     }
@@ -181,6 +195,8 @@ const WRITTEN: &[Written] = &[
     ),
     ("input-otp/pattern input-otp/form input-otp/rtl", "Field", BOTH, "viewer_input_otp", "fn otp_label(id: &str, name: &str) -> Label"),
     ("message-scroller/demo message-scroller/anchoring message-scroller/group-chat message-scroller/previous-context message-scroller/streaming message-scroller/opening-position message-scroller/load-history message-scroller/animation message-scroller/commands message-scroller/visibility message-scroller/scrollable", "Card", BOTH, "message_scroller", "tree.push_view(parent, recipe::HEADER)"),
+    ("questionnaire/card questionnaire/validation", "Card", BOTH, "questionnaire/parts", "tree.set_presentation(form, style::CARD_SURFACE)"),
+    ("skeleton/card", "Card header", BOTH, "viewer_skeleton", r#".class("flex flex-col gap-1")"#),
     ("chart/demo", "Card", BOTH, "viewer_chart", "summary: Some("),
 ];
 

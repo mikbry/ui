@@ -287,6 +287,7 @@
       {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
     ],
     "questionnaire/validation": [
+      {"part": "Card", "shown": "a card frame drawn by Questionnaire itself", "missing": "a Questionnaire that can be placed in a Card", "renderers": ["dom", "webgpu"]},
       {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
     ],
     "questionnaire/controlled": [
@@ -308,6 +309,7 @@
       {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
     ],
     "questionnaire/card": [
+      {"part": "Card", "shown": "a card frame drawn by Questionnaire itself", "missing": "a Questionnaire that can be placed in a Card", "renderers": ["dom", "webgpu"]},
       {"part": "Toast", "shown": "a Toast of the DOM renderer over the canvas", "missing": "a Toast drawn on the canvas", "renderers": ["webgpu"]}
     ],
     "questionnaire/dialog": [
@@ -318,7 +320,7 @@
       {"part": "Select, as language picker", "shown": "Native Select", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
     ],
     "resizable/rtl": [
-      {"part": "Select, as language picker", "shown": "Native Select", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+      {"part": "Select, as language picker", "shown": "Native Select", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom"]}
     ],
     "scroll-area/rtl": [
       {"part": "Select, as language picker", "shown": "Native Select", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
@@ -360,10 +362,13 @@
     ],
     "sheet/rtl": [
       {"part": "Sheet header and footer", "shown": "plain Views and Texts inside the Sheet", "missing": "the header, title, description and footer parts of Sheet", "renderers": ["dom"]},
-      {"part": "Select, as language picker", "shown": "Native Select", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
+      {"part": "Select, as language picker", "shown": "Native Select", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom"]}
     ],
     "sidebar/demo": [
       {"part": "Sidebar parts", "shown": "ghost Buttons, Texts and Collapsibles inside the Sidebar", "missing": "the header, footer, group, menu, sub menu, action, rail, inset and trigger parts of Sidebar", "renderers": ["dom"]}
+    ],
+    "skeleton/card": [
+      {"part": "Card header", "shown": "a plain View inside the Card content", "missing": "a Card header that takes any child. CardHeader takes a title and a description only", "renderers": ["dom", "webgpu"]}
     ],
     "skeleton/rtl": [
       {"part": "Select, as language picker", "shown": "Native Select", "missing": "a Select with its own option list. Every Select with option values, groups or a placeholder is a Native Select today", "renderers": ["dom", "webgpu"]}
