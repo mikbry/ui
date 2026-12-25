@@ -120,9 +120,29 @@ mod viewer_questionnaire;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_radio_group;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_resizable;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rows;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_rtl;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_scroll_area;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_select;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_separator;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_sheet;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_sidebar;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_skeleton;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_slider;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_spinner;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod viewer_switch;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod viewer_toast;
 
@@ -1410,6 +1430,12 @@ mod web {
                 super::viewer_avatar::mount_menu()?;
             } else if id == "data-table" {
                 super::viewer_data_table::mount_menus()?;
+            } else if id == "resizable" {
+                super::viewer_resizable::mount_splits()?;
+            } else if id == "sheet" {
+                super::viewer_sheet::mount_sheets()?;
+            } else if id == "sidebar" {
+                super::viewer_sidebar::mount_sidebar()?;
             } else if id == "breadcrumb" {
                 super::viewer_breadcrumb::mount_menus()?;
             }
@@ -1782,6 +1808,7 @@ mod canvas_demo {
                         NodeKind::Custom{type_name,props} =>(type_name.as_str(),json!({
                             "id":props["id"],"disabled":props["disabled"],"checked":props["checked"],
                             "selected":props["selected"],"placeholder":props["placeholder"],"open":props["open"],"label":props["label"],
+                            "value":props["value"],
                         })),
                         NodeKind::View(_) | NodeKind::Text(_)=>{
                             let attributes=&tree.presentation::<ElementAttributes>(node.id)?.0;
@@ -1836,7 +1863,7 @@ mod canvas_demo {
                         data["direction"]=json!(if tree.direction(node.id)==mikui_runtime::Direction::Rtl {"rtl"}else{"ltr"});
                         data["focused"]=json!(focused==Some([r.origin.x+r.size.width/2.,r.origin.y+r.size.height/2.]));
                     }
-                    if kind=="slider" {data["disabled"]=json!(data["disabledState"]=="true");}
+                    if kind=="slider" && !data["disabledState"].is_null() {data["disabled"]=json!(data["disabledState"]=="true");}
                     let mut parent=node.parent;
                     while let Some(ancestor)=parent.and_then(|id|tree.get(id)){
                         if let Some(example)=ancestor.class.raw().split_whitespace().find_map(|s|s.strip_prefix("sample-id-")){
@@ -2372,6 +2399,15 @@ mod canvas_demo {
                     | "progress"
                     | "questionnaire"
                     | "radio-group"
+                    | "scroll-area"
+                    | "select"
+                    | "separator"
+                    | "sheet"
+                    | "sidebar"
+                    | "skeleton"
+                    | "slider"
+                    | "spinner"
+                    | "switch"
                     | "data-table"
                     | "command"
                     | "combobox"

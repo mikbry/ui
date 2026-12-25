@@ -1,0 +1,10 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 112},
+  {"id": "custom", "label": "Customization", "frame": "center", "height": 80},
+  {"id": "size", "label": "Size", "frame": "center", "height": 80},
+  {"id": "button", "label": "Button", "frame": "center", "height": 160},
+  {"id": "badge", "label": "Badge", "frame": "center", "height": 80},
+  {"id": "input-group", "label": "Input Group", "frame": "center", "height": 240},
+  {"id": "empty", "label": "Empty", "frame": "center", "height": 320},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 160}
+]

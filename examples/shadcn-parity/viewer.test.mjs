@@ -726,6 +726,209 @@ test('Kbd and Label display the compiled compositions and their actual reference
   assert.match(sources[examples['label/field'].rust['Checkout form']].code, /FieldGroup/);
 });
 
+test('Resizable shows the shared model, DOM host and missing canvas host', () => {
+  const rows = readJson('./viewer-resizable-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'vertical', 'handle', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['resizable/' + id];
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/resizable.rs');
+    assert.equal(sources[rust['DOM host']].path, 'crates/web/src/resizable.rs');
+    assert.match(sources[rust['DOM mount']].code, /WebResizable::new/);
+    assert.match(sources[rust['Split configuration']].code, /fn split_config/);
+    assert.match(sources[rust['Authored class value']].code, /fn authored/);
+    assert.match(sources[rust['Missing WebGPU host']].code, /no Resizable mount/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/resizable-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/resizable-rtl.tsx' : '/ui/resizable.tsx'));
+  }
+});
+
+test('Scroll Area shows the public parts and pinned examples', () => {
+  const rows = readJson('./viewer-scroll-area-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'horizontal-demo', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['scroll-area/' + id];
+    assert.equal(sources[rust['Scroll Area API']].path, 'crates/core/src/components/scroll_area.rs');
+    assert.match(sources[rust['DOM renderer']].code, /overflow-y: auto/);
+    assert.match(sources[rust['WebGPU renderer']].code, /fn render_scroll_area/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/scroll-area-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/scroll-area-rtl.tsx' : '/ui/scroll-area.tsx'));
+  }
+});
+
+test('Select shows the public API, headless selection and pinned examples', () => {
+  const rows = readJson('./viewer-select-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'align-item', 'groups', 'scrollable', 'disabled', 'invalid', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['select/' + id];
+    assert.equal(sources[rust['Select API and parts']].path, 'crates/core/src/components/select.rs');
+    assert.equal(sources[rust['Headless selection']].path, 'crates/core/src/headless/select.rs');
+    // The canvas paints its own popup, which the DOM's native picker does not explain.
+    assert.equal(sources[rust['WebGPU select']].path, 'crates/graphics/src/components/select.rs');
+    assert.match(sources[rust['WebGPU placement']].code, /impl WgpuRenderable for SelectRenderer/);
+    assert.match(sources[rust['WebGPU pointer']].code, /fn select_target/);
+    assert.match(sources[rust['Option scrolling']].code, /struct ChoiceScroll/);
+    assert.match(sources[rust['Touch selection']].code, /fn begin_overlay_gesture/);
+    assert.match(sources[rust['WebGPU keyboard']].code, /fn apply_focused_custom_control_key/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/select-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/select.tsx'));
+  }
+  assert.match(sources[examples['select/demo'].rust.options].code, /SelectOption::new/);
+});
+
+test('Separator shows the public element and pinned examples', () => {
+  const rows = readJson('./viewer-separator-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'vertical', 'menu', 'list', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['separator/' + id];
+    assert.equal(sources[rust['Separator API']].path, 'crates/core/src/components/separator.rs');
+    assert.match(sources[rust['DOM renderer']].code, /fn render_separator/);
+    assert.match(sources[rust['WebGPU renderer']].code, /impl WgpuRenderable for SeparatorRenderer[\s\S]*ctx\.scene\.quad/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/separator-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/separator.tsx'));
+  }
+});
+
+test('Sheet shows the shared model, DOM host and missing canvas host', () => {
+  const rows = readJson('./viewer-sheet-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'side', 'no-close-button', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['sheet/' + id];
+    assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/sheet.rs');
+    assert.match(sources[rust['DOM mount']].code, /WebSheet::new/);
+    assert.match(sources[rust['Panel configuration']].code, /fn panel_config/);
+    // Panels use production sizing and authored layout only.
+    assert.doesNotMatch(sources[rust['DOM mount']].code, /extent|inner_width|inner_height/);
+    assert.match(sources[rust['Missing WebGPU host']].code, /no Sheet mount/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/sheet-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/sheet-rtl.tsx' : '/ui/sheet.tsx'));
+  }
+});
+
+test('Sidebar shows the shared model, DOM host, icons and missing canvas host', () => {
+  assert.deepEqual(readJson('./viewer-sidebar-rows.json').map(({id}) => id), ['demo']);
+  const {sources, examples} = collectSources();
+  const {rust, ref} = examples['sidebar/demo'];
+  assert.equal(sources[rust['Headless behavior']].path, 'crates/core/src/headless/sidebar.rs');
+  assert.match(sources[rust['DOM mount']].code, /WebSidebar::new/);
+  assert.match(sources[rust.Icons].code, /PANEL_LEFT/);
+  assert.match(sources[rust['Team selection']].code, /set_button_state/);
+  assert.match(sources[rust['Menu callback']].code, /on_select/);
+  assert.match(sources[rust.Navigation].code, /team_switcher/);
+  // No recipe styling is authored into the scene.
+  assert.doesNotMatch(sources[rust.Navigation].code, /text-muted|pl-5/);
+  assert.match(sources[rust['Missing WebGPU host']].code, /no Sidebar mount/);
+  assert.ok(sources[ref.Example].path.endsWith('/examples/sidebar-demo.tsx'));
+  assert.ok(sources[ref.Component].path.endsWith('/ui/sidebar.tsx'));
+});
+
+test('Skeleton shows the shared component and both hosts', () => {
+  const rows = readJson('./viewer-skeleton-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'avatar', 'card', 'text', 'form', 'table', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['skeleton/' + id];
+    assert.equal(sources[rust.Component].path, 'crates/core/src/components/skeleton.rs');
+    assert.match(sources[rust['DOM host']].code, /fn render_skeleton/);
+    assert.match(sources[rust['WebGPU host']].code, /fn skeleton/);
+    assert.match(sources[rust['WebGPU renderer']].code, /impl WgpuRenderable for SkeletonRenderer/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/skeleton-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/skeleton.tsx'));
+  }
+});
+
+test('Slider shows the shared model and hosts', () => {
+  const rows = readJson('./viewer-slider-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'range', 'multiple', 'vertical', 'controlled', 'disabled', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['slider/' + id];
+    const range = id === 'range' || id === 'controlled';
+    // The primary sections follow the component that the row mounts.
+    assert.equal(sources[rust.Component].path, `crates/core/src/components/slider${range ? '/range' : ''}.rs`);
+    assert.equal(sources[rust['Headless behavior']].path, `crates/core/src/headless/${range ? 'range_' : ''}slider.rs`);
+    assert.match(sources[rust.Component].code, range ? /pub struct RangeSlider\b/ : /pub struct Slider\b/);
+    assert.match(sources[rust['Headless behavior']].code, range ? /struct RangeSlider\b/ : /struct Slider\b/);
+    if (id === 'range' || id === 'controlled') {
+      assert.match(sources[rust.Component].code, /impl LowerToTree for RangeSlider/);
+      assert.equal(rust['DOM host'], undefined);
+      assert.match(sources[rust['DOM input']].code, /fn wire\(/);
+      assert.match(sources[rust['DOM drag']].code, /fn wire_drag/);
+      assert.match(sources[rust['WebGPU input']].code, /fn dispatch_view_control/);
+    } else assert.match(sources[rust['DOM host']].code, /fn render_slider/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/slider-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith('/ui/slider.tsx'));
+  }
+});
+
+test('Switch shows the shared Toggle, Field labelling and both hosts', () => {
+  const rows = readJson('./viewer-switch-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'description', 'choice-card', 'disabled', 'invalid', 'sizes', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['switch/' + id];
+    assert.equal(sources[rust.Component].path, 'crates/core/src/components/toggle.rs');
+    assert.match(sources[rust['DOM host']].code, /fn render_toggle/);
+    assert.match(sources[rust['Field labelling']].code, /pub fn invalid/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/switch-' + id + '.tsx'));
+    assert.ok(sources[ref.Component].path.endsWith(id === 'rtl' ? '/ui/switch-rtl.tsx' : '/ui/switch.tsx'));
+  }
+});
+
+test('Spinner shows the shared component and both hosts', () => {
+  const rows = readJson('./viewer-spinner-rows.json');
+  assert.deepEqual(rows.map(({id}) => id), ['demo', 'custom', 'size', 'button', 'badge', 'input-group', 'empty', 'rtl']);
+  const {sources, examples} = collectSources();
+  for (const {id} of rows) {
+    const {rust, ref} = examples['spinner/' + id];
+    const adorned = id === 'button' || id === 'badge';
+    assert.equal(sources[rust.Component].path, `crates/core/src/components/${adorned ? id : 'spinner'}.rs`);
+    assert.match(sources[rust['DOM host']].code, adorned ? /^fn add_button_adornment\(/ : /^fn render_spinner\(/);
+    assert.match(sources[rust['DOM host']].code, /spinner_element\(/);
+    assert.match(sources[rust['DOM spinner']].code, /^fn spinner_element\([\s\S]*"mikui-spinner /);
+    if (id === 'badge') assert.match(sources[rust['DOM Badge']].code, /^fn render_badge\([\s\S]*add_button_adornment\(/);
+    const renderer = sources[rust['WebGPU renderer']];
+    if (id === 'button') {
+      assert.match(sources[rust.Component].code, /pub struct Button\b[\s\S]*pub fn loading\(/);
+      assert.equal(renderer.path, 'crates/graphics/src/walker.rs');
+      assert.match(renderer.code, /^fn render_button\([\s\S]*spinner::paint\(ctx, icon_rect/);
+    } else if (id === 'badge') {
+      assert.match(sources[rust.Component].code, /pub struct Badge\b[\s\S]*pub fn spinner\(/);
+      assert.equal(renderer.path, 'crates/graphics/src/bridge.rs');
+      assert.match(renderer.code, /impl WgpuRenderable for BadgeRenderer[\s\S]*badge_nova as badge/);
+      assert.match(sources[rust['WebGPU Badge paint']].code, /^pub\(crate\) fn paint\([\s\S]*spinner::paint\(ctx, bounds/);
+    } else {
+      assert.match(sources[rust.Component].code, /pub struct Spinner\b/);
+      assert.match(renderer.code, /impl WgpuRenderable for SpinnerRenderer[\s\S]*fn arc\(/);
+    }
+    if (adorned) {
+      assert.match(sources[rust['WebGPU spinner paint']].code, /^pub\(crate\) fn paint\([\s\S]*fn arc\(/);
+      assert.doesNotMatch(renderer.code, /struct SpinnerRenderer/);
+    }
+    assert.match(sources[rust['WebGPU animation']].code, /setTime\(/);
+    assert.match(sources[rust['WebGPU clock']].code, /fn set_animation_time/);
+    assert.ok(sources[ref.Example].path.endsWith('/examples/spinner-' + id + '.tsx'));
+    // Customization defines its own glyph instead of the registry component.
+    if (id === 'custom') assert.match(sources[ref.Component].code, /function Spinner[\s\S]*LoaderIcon/);
+    else assert.ok(sources[ref.Component].path.endsWith('/ui/spinner.tsx'));
+  }
+});
+
+test('RTL rows show the localization helper they call', () => {
+  const {sources, examples} = collectSources();
+  const called = {select: 'localized_with_query', switch: 'localized_with_query',
+    'radio-group': 'localized_with_query', sheet: 'localized', spinner: 'localized'};
+  for (const [page, helper] of Object.entries(called)) {
+    const {rust} = examples[page + '/rtl'];
+    assert.match(sources[rust.Example].code, new RegExp('\\b' + helper + '\\('), page);
+    assert.match(sources[rust['Language direction']].code, new RegExp('^pub\\(super\\) fn ' + helper + '<'), page);
+  }
+});
+
 const preview = name => `<ComponentPreview styleName="base-nova" name="${name}" />`;
 const upstream = (body, description = 'Displays a thing.') => `---\ntitle: Thing\ndescription: ${description}\n---\n\n${body}\n`;
 const textsOf = body => extractPage('thing', upstream(body)).examples.map(({ text }) => text);

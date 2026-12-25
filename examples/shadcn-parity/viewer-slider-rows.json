@@ -1,0 +1,9 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 80},
+  {"id": "range", "label": "Range", "frame": "center", "height": 160},
+  {"id": "multiple", "label": "Multiple Thumbs", "frame": "center", "height": 192},
+  {"id": "vertical", "label": "Vertical", "frame": "center", "height": 208},
+  {"id": "controlled", "label": "Controlled", "frame": "center", "height": 184},
+  {"id": "disabled", "label": "Disabled", "frame": "center", "height": 80},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 128}
+]

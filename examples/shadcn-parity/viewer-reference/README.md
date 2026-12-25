@@ -426,3 +426,80 @@ The examples use the original Field, Fieldset and Label compositions,
 including the checked, disabled and invalid states. Both directions use
 the same radio recipe with its centered indicator. The language selector
 passes the selected direction to Base UI for keyboard navigation.
+
+## Resizable
+
+The four Resizable rows use the Base registry wrapper from the pinned
+revision with the Nova handle classes expanded from its `style-nova.css`,
+and the examples from that revision. `react-resizable-panels` is pinned to
+4.5.8, the version in the upstream lockfile. The viewer resolves imports
+locally and removes the RTL registry path. [Resizable docs](https://ui.shadcn.com/docs/components/base/resizable)
+
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
+
+## Scroll Area
+
+The three rows use the Base registry wrapper with the Nova scrollbar classes
+expanded, and the pinned examples. The horizontal gallery uses `img` in
+place of `next/image`, with [local copies](../images/scroll-area/README.md)
+of its photographs. [Scroll Area docs](https://ui.shadcn.com/docs/components/base/scroll-area)
+
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
+
+## Select
+
+The seven rows use the Base Nova Select recipe with the pinned examples.
+Imports resolve locally, including the RTL registry path. These rows replace
+the earlier single Select preview. [Select docs](https://ui.shadcn.com/docs/components/base/select)
+
+## Separator
+
+The five rows use the Base Nova Separator recipe with the pinned examples.
+[Separator docs](https://ui.shadcn.com/docs/components/base/separator)
+
+## Sheet
+
+The four rows use the Base registry wrapper with the Nova classes expanded
+and the pinned examples. The close icon placeholder resolves to Lucide.
+[Sheet docs](https://ui.shadcn.com/docs/components/base/sheet)
+
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
+
+## Sidebar
+
+The row uses the Base registry wrapper with the Nova classes expanded and the
+pinned block. The trigger icon placeholder resolves to Lucide, the avatar uses
+the local copy, and the existing mobile hook keeps the upstream breakpoint.
+`reference.css` adds the neutral Sidebar tokens from the pinned
+`apps/v4/registry/themes.ts` and their theme mapping from `app/globals.css`.
+[Sidebar docs](https://ui.shadcn.com/docs/components/base/sidebar)
+
+## Skeleton
+
+The seven rows use the Base registry wrapper with the Nova classes expanded and
+the pinned examples.
+[Skeleton docs](https://ui.shadcn.com/docs/components/base/skeleton)
+
+## Slider
+
+The seven rows use the Base registry wrapper with the Nova classes expanded and
+the pinned examples.
+[Slider docs](https://ui.shadcn.com/docs/components/base/slider)
+
+## Switch
+
+The seven rows use the Base registry wrapper with the Nova classes expanded and
+the pinned examples.
+[Switch docs](https://ui.shadcn.com/docs/components/base/switch)
+
+The RTL row imports the `-rtl` wrapper, the same file with the class rules of
+the pinned `packages/registry/src/transformers/transform-rtl.ts` applied.
+
+## Spinner
+
+The eight rows use the Base registry wrappers with the Nova classes expanded and
+the pinned examples. The Customization example defines its own glyph.
+[Spinner docs](https://ui.shadcn.com/docs/components/base/spinner)

@@ -148,7 +148,7 @@ export function collectSources() {
       const alias = { 'hover-card/basic': 'demo', 'chart/basic': 'example', 'chart/grid': 'example-grid', 'chart/axis': 'example-axis', 'chart/tooltip': 'example-tooltip', 'chart/legend': 'example-legend', 'chart/tooltip-anatomy': 'tooltip', 'bubble/group': 'group-demo', 'avatar/badge-with-icon': 'badge-icon', 'avatar/sizes': 'size', 'alert/custom-colors': 'colors', 'alert-dialog/small-with-media': 'small-media' };
       const ref = {
         Example: tsx('examples/' + component + '-' + (alias[key] ?? id)),
-        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group'].includes(component) ? '-rtl' : '')),
+        Component: component === 'date-picker' ? tsx('ui/calendar') : component === 'data-table' ? tsx('ui/table') : tsx(((['bubble', 'attachment', 'drawer', 'marker', 'message', 'message-scroller'].includes(component) || (component === 'code-block' && id !== 'rtl')) ? 'ui/rhea/' : 'ui/') + component + (id === 'rtl' && !['aspect-ratio', 'avatar', 'breadcrumb', 'calendar', 'card', 'carousel', 'date-picker', 'drawer', 'context-menu', 'data-table', 'collapsible', 'checkbox', 'empty', 'hover-card', 'input', 'input-group', 'input-otp', 'item', 'kbd', 'label', 'menubar', 'native-select', 'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'spinner', 'slider', 'skeleton', 'sidebar', 'separator', 'select'].includes(component) ? '-rtl' : '')),
       };
       if (component === 'alert' || component === 'alert-dialog') {
         if (component === 'alert-dialog') {
@@ -712,6 +712,133 @@ export function collectSources() {
           ref.Dialog = tsx('ui/dialog');
         }
       }
+      if (component === 'resizable') {
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/resizable.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM host'] = excerpt('crates/web/src/resizable.rs');
+        rust['DOM mount'] = fn(module, 'mount_splits');
+        rust['Split configuration'] = fn(module, 'split_config');
+        rust['Authored class value'] = fn(module, 'authored');
+        rust['Missing WebGPU host'] = excerpt(fixture + 'viewer-pane.mjs', /^const noCanvasHost/, /^]\);/);
+        ref['Reference frame'] = tsx('resizable-examples');
+        ref['Reference provenance'] = excerpt(reference + 'README.md', /^## Resizable$/);
+      }
+      if (component === 'scroll-area') {
+        rust['Scroll Area API'] = excerpt('crates/core/src/components/scroll_area.rs');
+        rust['Separator API'] = excerpt('crates/core/src/components/separator.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM renderer'] = excerpt('crates/web/src/render.rs', /^        NodeKind::ScrollArea\(_\) => \{/, /^        }$/);
+        rust['DOM styles'] = excerpt('crates/web/styles.css');
+        rust['WebGPU renderer'] = fn('crates/graphics/src/walker.rs', 'render_scroll_area');
+        if (id !== 'horizontal-demo') ref.Separator = tsx('ui/separator');
+      }
+      if (component === 'select') {
+        rust['Select API and parts'] = excerpt('crates/core/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Headless selection'] = excerpt('crates/core/src/headless/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Select recipe'] = excerpt('crates/style/src/native_select.rs');
+        rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_select');
+        rust['WebGPU select'] = excerpt('crates/graphics/src/components/select.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['WebGPU placement'] = excerpt('crates/graphics/src/bridge.rs', /^    impl WgpuRenderable for SelectRenderer /, /^    }$/);
+        rust['WebGPU pointer'] = fn('crates/graphics/src/pointer.rs', 'select_target');
+        rust['Option scrolling'] = excerpt('crates/graphics/src/pointer.rs', /^pub struct ChoiceScroll /, /^fn select_target/, -2);
+        rust['Touch selection'] = excerpt('crates/web/src/canvas/overlay.rs', /^    pub\(super\) fn begin_overlay_gesture/, /^    pub\(super\) fn escape_overlay/, -2);
+        rust['WebGPU keyboard'] = fn('crates/web/src/canvas.rs', 'apply_focused_custom_control_key');
+        ref['Reference frame'] = tsx('select-examples');
+        if (id === 'align-item') Object.assign(ref, { Field: tsx('ui/field'), Switch: tsx('ui/switch'), Label: tsx('ui/label') });
+        if (id === 'invalid') ref.Field = tsx('ui/field');
+      }
+      if (component === 'separator') {
+        rust['Separator API'] = excerpt('crates/core/src/components/separator.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM renderer'] = fn('crates/web/src/render.rs', 'render_separator');
+        rust['DOM styles'] = excerpt('crates/web/styles.css');
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/bridge.rs', /^    pub struct SeparatorRenderer;/, /^    }$/);
+      }
+      if (component === 'sheet') {
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/sheet.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM host'] = excerpt('crates/web/src/sheet.rs');
+        rust['DOM mount'] = fn(module, 'mount_sheets');
+        rust['Panel configuration'] = fn(module, 'panel_config');
+        rust['Missing WebGPU host'] = excerpt(fixture + 'viewer-pane.mjs', /^const noCanvasHost/, /^]\);/);
+        ref['Reference frame'] = tsx('sheet-examples');
+        ref.Button = tsx(id === 'rtl' ? 'ui/button-rtl' : 'ui/button');
+        if (id === 'demo') Object.assign(ref, { Input: tsx('ui/input'), Label: tsx('ui/label') });
+        if (id === 'rtl') Object.assign(ref, { Input: tsx('ui/input'), Field: tsx('ui/field-rtl') });
+      }
+      if (component === 'sidebar') {
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/sidebar.rs', /^use |^\/\/\/ Physical/, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM host'] = excerpt('crates/web/src/sidebar.rs');
+        rust['DOM mount'] = fn(module, 'mount_sidebar');
+        rust['Team selection'] = fn(module, 'select_team');
+        rust['Retained Button update'] = excerpt('crates/web/src/live_update.rs', /pub fn set_button_state\(/, /^    }/);
+        rust.Navigation = fn(module, 'navigation');
+        rust['Menu callback'] = excerpt('crates/core/src/components/dropdown_menu.rs', /pub fn on_select\(/, /^    }/);
+        rust.Icons = excerpt(fixture + 'src/viewer_sidebar_icons.rs');
+        rust['Missing WebGPU host'] = excerpt(fixture + 'viewer-pane.mjs', /^const noCanvasHost/, /^]\);/);
+        ref['Reference frame'] = tsx('sidebar-examples');
+        Object.assign(ref, { Avatar: tsx('ui/avatar'), Collapsible: tsx('ui/collapsible'),
+          'Dropdown Menu': tsx('ui/dropdown-menu'), Sheet: tsx('ui/sheet'), Tooltip: tsx('ui/tooltip'),
+          'Mobile hook': excerpt(fixture + 'viewer-reference/use-mobile.ts') });
+      }
+      if (component === 'skeleton') {
+        rust.Component = excerpt('crates/core/src/components/skeleton.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_skeleton\(/, /^}/);
+        rust['WebGPU host'] = excerpt('crates/graphics/src/components/skeleton.rs', /^pub fn skeleton/, /^}/);
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/bridge.rs', /^    pub struct SkeletonRenderer;/, /^    }$/);
+        ref['Reference frame'] = tsx('skeleton-examples');
+        if (id === 'card') ref.Card = tsx('ui/card');
+      }
+      if (component === 'slider') {
+        rust.Component = excerpt('crates/core/src/components/slider.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/slider.rs', /^use |^\/\/\//, /^#\[cfg\(test\)\]/, -2);
+        rust['Recipe classes'] = excerpt('crates/style/src/slider.rs');
+        if (id === 'range' || id === 'controlled') {
+          rust.Component = excerpt('crates/core/src/components/slider/range.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['Headless behavior'] = excerpt('crates/core/src/headless/range_slider.rs', /^use |^\/\/\/|^#\[derive/, /^#\[cfg\(test\)\]/, -2);
+          // A RangeSlider lowers to ordinary views; the shared view input drives them.
+          rust['DOM input'] = excerpt('crates/web/src/render/view_input.rs', /^pub\(super\) fn wire\(/, /^}$/);
+          rust['DOM drag'] = fn('crates/web/src/render/view_input.rs', 'wire_drag');
+          rust['WebGPU input'] = excerpt('crates/web/src/canvas/view_input.rs', /^    pub\(super\) fn dispatch_view_control/, /^    }$/);
+        } else {
+          rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_slider\(/, /^}/);
+        }
+        if (id === 'controlled') rust['Readout format'] = fn(module, 'readout');
+        ref['Reference frame'] = tsx('slider-examples');
+        if (id === 'controlled') ref.Label = tsx('ui/label');
+      }
+      if (component === 'switch') {
+        rust.Component = excerpt('crates/core/src/components/toggle.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        rust['Headless behavior'] = excerpt('crates/core/src/headless/toggle.rs', /^use |^\/\/\/|^#\[derive/, /^#\[cfg\(test\)\]/, -2);
+        rust['DOM host'] = excerpt('crates/web/src/render.rs', /^fn render_toggle\(/, /^}/);
+        rust['Field labelling'] = excerpt('crates/core/src/components/field.rs', /^impl Field \{/, /^}/);
+        ref['Reference frame'] = tsx('switch-examples');
+        if (id === 'demo') ref.Label = tsx('ui/label');
+        if (['description', 'choice-card', 'disabled', 'invalid', 'sizes', 'rtl'].includes(id)) ref.Field = tsx(id === 'rtl' ? 'ui/field-rtl' : 'ui/field');
+        if (id === 'rtl') Object.assign(rust, { 'State across languages': fn(module, 'query_with_state') });
+      }
+      if (component === 'spinner') {
+        rust.Component = excerpt('crates/core/src/components/spinner.rs', /^use /, /^#\[cfg\(test\)\]/, -2);
+        // A loading Button or a Badge builds its spinner as an adornment.
+        const adorned = id === 'button' || id === 'badge';
+        rust['DOM host'] = fn('crates/web/src/render.rs', adorned ? 'add_button_adornment' : 'render_spinner');
+        rust['DOM spinner'] = fn('crates/web/src/render.rs', 'spinner_element');
+        if (id === 'badge') rust['DOM Badge'] = fn('crates/web/src/render.rs', 'render_badge');
+        rust['WebGPU renderer'] = excerpt('crates/graphics/src/components/spinner.rs', /^pub\(crate\) struct SpinnerRenderer;/);
+        rust['WebGPU animation'] = excerpt(fixture + 'viewer-pane.mjs', /^export async function animateSpinners/, /^}/);
+        rust['WebGPU clock'] = excerpt('crates/web/src/canvas.rs', /pub fn set_animation_time\(/, /^    }/);
+        // Buttons and Badges mount no Spinner: their own renderers call the shared painter.
+        if (adorned) {
+          rust.Component = excerpt(`crates/core/src/components/${id}.rs`, /^use /, /^#\[cfg\(test\)\]/, -2);
+          rust['WebGPU spinner paint'] = excerpt('crates/graphics/src/components/spinner.rs', /^pub\(crate\) fn paint\(/);
+        }
+        if (id === 'button') rust['WebGPU renderer'] = fn('crates/graphics/src/walker.rs', 'render_button');
+        if (id === 'badge') {
+          rust['WebGPU renderer'] = excerpt('crates/graphics/src/bridge.rs', /^    pub struct BadgeRenderer;/, /^    }$/);
+          rust['WebGPU Badge paint'] = excerpt('crates/graphics/src/components/badge_nova.rs', /^pub\(crate\) fn paint\(/, /^}/);
+        }
+        ref['Reference frame'] = tsx('spinner-examples');
+        if (id === 'custom') ref.Component = excerpt(reference + 'examples/spinner-custom.tsx', /^function Spinner/, /^}/);
+        const holders = {demo: ['item'], rtl: ['item'], button: ['button'], badge: ['badge'],
+          'input-group': ['input-group'], empty: ['empty', 'button']}[id] ?? [];
+        for (const name of holders) ref[name] = tsx('ui/' + name);
+      }
       if (component === 'radio-group') {
         rust['Radio Group parts'] = excerpt('crates/core/src/components/radio_group/fields.rs');
         rust['Headless behavior'] = excerpt('crates/core/src/headless/radio_group.rs');
@@ -1183,7 +1310,8 @@ export function collectSources() {
       }
       if (id === 'rtl') {
         rust['Language selector'] = fn(rtl, 'selector');
-        rust['Language direction'] = fn(rtl, component === 'radio-group' ? 'localized_with_query' : 'localized');
+        const queried = /\blocalized_with_query\(/.test(sources[rust.Example].code);
+        rust['Language direction'] = fn(rtl, queried ? 'localized_with_query' : 'localized');
         rust['WebGPU fonts'] = fn(rtl, 'configure_bidi_labels');
         ref['Language selector'] = tsx('language-selector');
       }

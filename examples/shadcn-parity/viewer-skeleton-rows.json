@@ -1,0 +1,9 @@
+[
+  {"id": "demo", "label": "Preview", "frame": "center", "height": 112},
+  {"id": "avatar", "label": "Avatar", "frame": "center", "height": 108},
+  {"id": "card", "label": "Card", "frame": "center", "height": 312},
+  {"id": "text", "label": "Text", "frame": "center", "height": 128},
+  {"id": "form", "label": "Form", "frame": "center", "height": 240},
+  {"id": "table", "label": "Table", "frame": "center", "height": 176},
+  {"id": "rtl", "label": "RTL", "frame": "center", "height": 152}
+]
