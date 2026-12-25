@@ -9,7 +9,9 @@ use super::{
     nullable, one_of_several, patterns, progress_range, related_ids, string, text_value,
     toggle_state, Context, Provider, RELATIONS,
 };
-use crate::app::retained_accessibility::elements::{Announce, Control, Heard, Notice, Shown};
+use crate::app::retained_accessibility::elements::{
+    Announce, Choices, Control, Heard, Notice, Shown,
+};
 use accesskit::{Action, Live, Role};
 use accesskit_consumer::{Node, NodeId, TreeChangeHandler, TreeState};
 use std::collections::HashMap;
@@ -106,7 +108,12 @@ impl<'a> Changes<'a> {
     }
 
     /// `heard` is given for the tree of a presented frame.
-    pub(super) fn finish(mut self, tree: &TreeState, heard: Option<&mut Heard<NodeId>>) -> Events {
+    pub(super) fn finish(
+        mut self,
+        tree: &TreeState,
+        choices: &Choices<u64>,
+        heard: Option<&mut Heard<NodeId>>,
+    ) -> Events {
         for (id, property) in std::mem::take(&mut self.relations) {
             let Some(node) = tree.node_by_id(id) else {
                 continue;
@@ -126,11 +133,14 @@ impl<'a> Changes<'a> {
             }
         }
         if let Some(heard) = heard {
-            let now = shown(tree);
+            let now = shown(tree, choices);
             let providers = &self.providers;
             let notices = heard.update(now, |id| providers.contains_key(&id), tree.root_id());
             for notice in notices {
                 let (id, event) = match notice {
+                    // No SelectionItem event is valid on a combo box, which
+                    // is no selection item. Its Value change is raised above.
+                    Notice::Chose(_) => continue,
                     Notice::MenuOpened(id) => (id, UIA_MenuOpenedEventId),
                     Notice::MenuClosed(id) => (id, UIA_MenuClosedEventId),
                     Notice::ToolTipOpened(id) => (id, UIA_ToolTipOpenedEventId),
@@ -248,13 +258,16 @@ impl<'a> Changes<'a> {
 }
 
 /// What events compare of each element, in reading order.
-fn shown(tree: &TreeState) -> Vec<Shown<NodeId>> {
+fn shown(tree: &TreeState, choices: &Choices<u64>) -> Vec<Shown<NodeId>> {
     let mut shown = Vec::new();
+    // A control comes before its rows.
+    let mut ids = HashMap::new();
     let mut pending = vec![(tree.root(), Vec::new())];
     while let Some((node, above)) = pending.pop() {
         let control = match node.role() {
             Role::Menu => Control::Menu,
             Role::Tooltip => Control::ToolTip,
+            Role::MenuItemRadio => Control::RadioItem,
             _ => Control::Other,
         };
         let announce = match live_setting(&node) {
@@ -269,14 +282,24 @@ fn shown(tree: &TreeState) -> Vec<Shown<NodeId>> {
         for child in node.children().rev() {
             pending.push((child, below.clone()));
         }
-        if control != Control::Other || announce != Announce::Off || selected.is_some() {
+        let at = node.locate().0 .0;
+        ids.insert(at, node.id());
+        let held = choices.control(at);
+        let row = choices.row(at);
+        if control != Control::Other
+            || announce != Announce::Off
+            || selected.is_some()
+            || held.is_some()
+        {
             shown.push(Shown {
                 id: node.id(),
                 control,
                 name: name(&node).map(str::to_owned),
                 announce,
                 selected: selected == Some(true),
-                multiple: one_of_several(&node),
+                multiple: held.is_some_and(|(multiple, _)| multiple) || one_of_several(&node),
+                choice: held.map(|(_, chosen)| chosen.to_vec()),
+                of: row.and_then(|(control, key)| Some((*ids.get(control)?, key.clone()))),
                 above,
             });
         }

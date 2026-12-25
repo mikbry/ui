@@ -9,7 +9,9 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use super::{mapping, Admissions, Providers};
-use crate::app::retained_accessibility::elements::{self, Choice, Heard, Refusal, Request};
+use crate::app::retained_accessibility::elements::{
+    self, Choice, Choices, Heard, Refusal, Request,
+};
 use accesskit::{Action, ActionRequest, Live, Point, Role, Toggled, TreeId, TreeUpdate};
 use accesskit_consumer::{Node, NodeId, Tree};
 use std::collections::HashMap;
@@ -52,6 +54,8 @@ struct WindowTree {
     providers: HashMap<NodeId, ComObject<Provider>>,
     /// Paint ranks of the published frame, by AccessKit ID.
     paint: HashMap<u64, u32>,
+    /// What each Select and Combobox of that frame has chosen, by AccessKit ID.
+    choices: Choices<u64>,
     /// What events were raised for, of the last presented frame.
     heard: Heard<NodeId>,
 }
@@ -71,6 +75,7 @@ impl Context {
                     generation: None,
                     providers: HashMap::from([(root, Provider::new(context.clone(), root))]),
                     paint: HashMap::new(),
+                    choices: Choices::default(),
                     heard: Heard::default(),
                 })),
                 actions: Box::new(actions),
@@ -100,8 +105,12 @@ impl Context {
         update: TreeUpdate,
         providers: Option<&Providers>,
     ) -> Events {
-        self.change(providers.is_some(), |tree, changes, generation, paint| {
+        self.change(providers.is_some(), |tree, changes, generation, frame| {
+            let (paint, choices) = frame;
             *generation = providers.map(|p| p.admissions.clone());
+            *choices = providers.map_or_else(Choices::default, |p| {
+                p.details.choices.under(|id| p.ids.get(&id).copied())
+            });
             *paint = providers.map_or_else(HashMap::new, |p| {
                 let painted = p.details.paint.iter();
                 painted
@@ -126,7 +135,7 @@ impl Context {
             &mut Tree,
             &mut Changes,
             &mut Option<Arc<Admissions>>,
-            &mut HashMap<u64, u32>,
+            (&mut HashMap<u64, u32>, &mut Choices<u64>),
         ),
     ) -> Events {
         let mut guard = self.live.write().unwrap_or_else(|e| e.into_inner());
@@ -138,9 +147,10 @@ impl Context {
             &mut live.tree,
             &mut changes,
             &mut live.generation,
-            &mut live.paint,
+            (&mut live.paint, &mut live.choices),
         );
-        changes.finish(live.tree.state(), presented.then_some(&mut live.heard))
+        let heard = presented.then_some(&mut live.heard);
+        changes.finish(live.tree.state(), &live.choices, heard)
     }
 }
 
@@ -259,12 +269,15 @@ impl Provider {
 
     /// Run a request of a pattern, as `decide` says for the live element.
     /// `None` when the element no longer has the pattern.
-    fn perform(&self, decide: impl FnOnce(&Node) -> Option<Request>) -> Result<()> {
-        let press = self.resolve(|live, node| match decide(&node).ok_or_else(unavailable)? {
-            Request::Nothing => Ok(None),
-            Request::Press => self.request(live, Action::Click).map(Some),
-            Request::Refuse(refusal) => Err(refused(refusal)),
-        })?;
+    fn perform(&self, decide: impl FnOnce(&WindowTree, &Node) -> Option<Request>) -> Result<()> {
+        let press =
+            self.resolve(
+                |live, node| match decide(live, &node).ok_or_else(unavailable)? {
+                    Request::Nothing => Ok(None),
+                    Request::Press => self.request(live, Action::Click).map(Some),
+                    Request::Refuse(refusal) => Err(refused(refusal)),
+                },
+            )?;
         press.map_or(Ok(()), |request| self.send(request))
     }
 
@@ -309,11 +322,17 @@ fn one_of_several(node: &Node<'_>) -> bool {
         .is_some_and(|parent| parent.data().is_multiselectable())
 }
 
-fn choice(node: &Node<'_>) -> Option<Choice> {
+fn choice(choices: &Choices<u64>, node: &Node<'_>) -> Option<Choice> {
     let selected = chosen(node)?;
-    let others = node.parent().is_some_and(|parent| {
-        parent.children().any(|other| {
-            other.id() != node.id() && other.role() == node.role() && chosen(&other) == Some(true)
+    // An option of a list: what its control holds, published or not. A radio
+    // row has no known group, so the rows beside it answer.
+    let others = choices.others(node.locate().0 .0).unwrap_or_else(|| {
+        node.parent().is_some_and(|parent| {
+            parent.children().any(|other| {
+                other.id() != node.id()
+                    && other.role() == node.role()
+                    && chosen(&other) == Some(true)
+            })
         })
     });
     Some(Choice {
@@ -830,11 +849,11 @@ impl IRangeValueProvider_Impl for Provider_Impl {
 
 impl IExpandCollapseProvider_Impl for Provider_Impl {
     fn Expand(&self) -> Result<()> {
-        self.perform(|node| expand(node, true))
+        self.perform(|_, node| expand(node, true))
     }
 
     fn Collapse(&self) -> Result<()> {
-        self.perform(|node| expand(node, false))
+        self.perform(|_, node| expand(node, false))
     }
 
     fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
@@ -844,7 +863,7 @@ impl IExpandCollapseProvider_Impl for Provider_Impl {
 
 impl IToggleProvider_Impl for Provider_Impl {
     fn Toggle(&self) -> Result<()> {
-        self.perform(|node| {
+        self.perform(|_, node| {
             toggle_state(node)?;
             let press = node.data().supports_action(Action::Click);
             Some(elements::toggle(node.is_disabled(), press))
@@ -858,15 +877,15 @@ impl IToggleProvider_Impl for Provider_Impl {
 
 impl ISelectionItemProvider_Impl for Provider_Impl {
     fn Select(&self) -> Result<()> {
-        self.perform(|node| choice(node).map(elements::select_only))
+        self.perform(|live, node| choice(&live.choices, node).map(elements::select_only))
     }
 
     fn AddToSelection(&self) -> Result<()> {
-        self.perform(|node| choice(node).map(elements::add_to_selection))
+        self.perform(|live, node| choice(&live.choices, node).map(elements::add_to_selection))
     }
 
     fn RemoveFromSelection(&self) -> Result<()> {
-        self.perform(|node| choice(node).map(elements::remove_from_selection))
+        self.perform(|live, node| choice(&live.choices, node).map(elements::remove_from_selection))
     }
 
     fn IsSelected(&self) -> Result<BOOL> {

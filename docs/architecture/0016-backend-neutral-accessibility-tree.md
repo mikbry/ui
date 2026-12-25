@@ -218,8 +218,11 @@ The original follow-up scope below is retained as historical context.
   paints. What an element says on Windows, and what a request on one of its
   UIA patterns does, is decided from the `NativeSnapshot` in one portable
   module (`retained_accessibility/elements.rs`); the AccessKit mapping
-  translates it and the provider only serves it. The Linux mapping does not
-  yet give these elements their own roles, states or relations.
+  translates it and the provider only serves it. The Linux host takes the
+  same decisions; `linux_accessibility/mapping.rs` translates them to AT-SPI and
+  the C bridge serves the objects, relations, the Selection interface of a list
+  and the events. Committed choices, not the published rows, say whether another
+  option is chosen and whether a new choice was made.
   Toasts stay outside the modal scope where the pointer reaches them over a
   modal. The web and console hosts do not use this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`

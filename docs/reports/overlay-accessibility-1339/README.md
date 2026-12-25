@@ -530,10 +530,16 @@ What holds for them:
 - A pattern is offered only where the element has its state, and each of its
   methods checks the live element again. Invoke stays wherever there is a press.
 - Expand and Collapse run the press only where that changes the state. Collapse
-  refuses a submenu row and the trigger of a Drawer that is not modal, whose
-  press does not close.
+  refuses a submenu row, the trigger of a Drawer that is not modal and the
+  trigger of a mounted Navigation Menu panel that only a hover opened, whose press does
+  not close.
 - Selected means chosen, never highlighted. Select, AddToSelection and
-  RemoveFromSelection refuse what the control cannot do.
+  RemoveFromSelection refuse what the control cannot do. Whether another option
+  is chosen, and whether one must stay chosen, come from the component's
+  committed choice, so an option with no element counts.
+- A new choice raises a SelectionItem event on its row. When choosing closes
+  the list, no row is left and no SelectionItem event is valid on a combo box,
+  so only its Value change is raised. Opening or scrolling a list raises none.
 - A Combobox with the `multiple` appearance says it can hold several choices;
   Select is refused while another option is chosen.
 - A radio row has no selection container: which rows of a menu form one group
@@ -553,4 +559,71 @@ Limits of this step:
   and not every value of the pattern is known.
 - A chosen option that its list has scrolled out of view has no element, so
   GetSelection does not return it.
-- Linux maps none of this yet.
+- Linux mapped none of this at this step.
+
+## After the sixth product step
+
+Linux now gives the same elements their AT-SPI roles, states, relations,
+selection and events. The decisions are those of Windows, taken once in
+`retained_accessibility/elements.rs`; `linux_accessibility/mapping.rs`
+translates them to AT-SPI and `linux_accessibility/bridge.c` serves them.
+`overlay_accessibility_atspi_tests.rs` compares each element of the listed
+forms, open, with `overlay_accessibility_atspi_expected.txt`, on every
+platform. The D-Bus objects and signals are tested by
+`linux_accessibility/bridge_tests.c`, which needs a D-Bus daemon and runs in CI.
+No screen reader was run.
+
+| Overlay and form | Linux before | Linux after |
+|---|---|---|
+| Dropdown Menu and submenu | fallback roles | menu and menu item; a checkbox row is a check menu item and a radio row a radio menu item, checkable and checked; trigger and submenu row are expandable, have a popup and are controller for their menu |
+| Context Menu, `item` | fallback roles | menu and menu item; the target says it is open and controls the menu; it has no press |
+| Menubar, `menu(MenubarMenu)` | fallback roles | menu bar, menu and menu item; a trigger is expandable and controller for its menu |
+| Menubar, `dropdown(MenubarPanel)` | fallback roles | as Menubar, with rows as in Dropdown Menu |
+| Select, `Select::native` | fallback roles | combo box, expandable, with `valuetext`, controller for its list box; list items are selectable and selected; the list box has Selection |
+| Select, `Select::new().option` | fallback roles | the same; it still has no name |
+| Combobox, all three appearances | fallback roles | combo box, expandable, with `valuetext`; list box and list items; focus is reported on the highlighted option, which is not selected by that |
+| Popover, `new` and `with_trigger` | fallback roles | dialog; the trigger is expandable and controller for it |
+| Hover Card, `HoverCard::new` | fallback roles | panel; the trigger says it is open and controls it |
+| Hover Card, `with_trigger` with `open_on_press` | fallback roles | panel; the trigger is expandable and controller for it |
+| Tooltip, `new().trigger` and host-controlled `visible` | fallback roles | tool tip; with a control, described by |
+| Dialog | fallback roles | dialog, modal |
+| Alert Dialog, both forms | fallback roles | alert, modal, as Core-AAM says |
+| Drawer, modal and not | fallback roles | dialog, modal only when the page behind is left out |
+| Mobile Sidebar | fallback roles | dialog, modal; its trigger is expandable |
+| Toast | fallback roles | status bar (polite) or notification (assertive), with one announcement when it appears and when its text changes |
+| Navigation Menu, both forms | fallback roles | landmark with `xml-roles` `navigation`, links; a trigger is expandable and controller for what it opened |
+
+What holds for them:
+
+- Headings have the heading role and a `level` attribute, and images the image
+  role, inside overlays and on the page. Other page controls are as before.
+- A trigger has a popup when what it expands is a menu, a list or a dialog. The
+  triggers of a preview and of navigation links are expandable without that.
+- `GetRelationSet` gives controller for and controlled by, described by and
+  description for, and labelled by where the tree has it. A relation to an
+  element that the frame does not publish is left out.
+- A list box has the Selection interface. SelectChild runs the press of an
+  unselected row. The deselecting methods and SelectAll return false. A menu has
+  no Selection interface, as which radio rows form a group is not known.
+- Changes of a state, of a role and of a choice are signalled for elements that
+  stay. Nothing is announced for the first presented frame of a window, and a
+  frame that failed and is tried again announces nothing twice.
+- `GetAccessibleAtPoint` and `Contains` answer for window and parent
+  coordinates, from the paint order of the published frame. Nothing below an
+  open modal is published, so nothing there is returned.
+
+Limits of this step:
+
+- The Text interface is not served: the caret is not in the snapshot. The text
+  of a Combobox and the choice of a Select are the `valuetext` attribute only.
+- The Value interface is not served.
+- There is no reliable screen origin, so a point in screen coordinates finds no
+  element.
+- Keys and text are routed as before: arrow keys, Escape and typing do not
+  reach a menu, list or Combobox on these hosts.
+- A chosen option that its list has scrolled or filtered out of view has no
+  element. NSelectedChildren and GetSelectedChild count the published rows only.
+- A component Navigation Menu or a Hover Card opens on hover only where a host
+  drives its timer, which this renderer does not. Whether such a panel is pinned
+  cannot be read outside the core, so a host that drives the timer itself would
+  see Collapse offered on a trigger whose press pins the panel.

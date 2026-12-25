@@ -50,8 +50,11 @@ running indefinitely. A new attachment has a different bus identity.
 
 The [shared owner](../../../crates/wgpu/src/app/retained_accessibility.rs)
 uses the same walk and presentation gate as UI Automation. A presented
-window maps to a frame, groups to panels, text to labels and buttons to push
-buttons. Progress maps to a non-actionable progress bar with Core's status
+window maps to a frame, groups to panels, text to labels, headings to headings
+with their level, images to images and buttons to push buttons. The elements of
+an open overlay have their own roles, states, relations and events (#1339),
+listed in the
+[overlay report](../overlay-accessibility-1339/README.md#after-the-sixth-product-step). Progress maps to a non-actionable progress bar with Core's status
 text as its description. The bridge does not export the AT-SPI Value interface.
 A failed presentation withdraws the frame and preserves the last
 successful ID allocation for retries. Successful omission, a replaced
@@ -59,7 +62,8 @@ tree or a changed action binding retires the old paths. The bridge copies
 data synchronously and resolves queries against the current frame. No Rust
 pointer or handler crosses into a GIO worker.
 
-Only routed buttons accept `Component.GrabFocus` or `Action.DoAction(0)`.
+Only elements with a route accept `Component.GrabFocus` or `Action.DoAction(0)`,
+and `Selection.SelectChild` uses the same press route.
 Success means the request was accepted into the single pending slot.
 The owner checks the publication generation, geometry, tree identity,
 revision and live route before executing it. Focus state also requires

@@ -17,9 +17,9 @@ fn avatar_alternatives_are_passive_labels() {
             },
         )
         .unwrap();
-    for name in ["CN", "JD"] {
+    for (name, role) in [("CN", Role::Image), ("JD", Role::Label)] {
         let leaf = frame.iter().find(|node| node.name == name).unwrap();
-        assert_eq!(leaf.role, Role::Label);
+        assert_eq!(leaf.role, role);
         assert!(!leaf.live && !leaf.focusable && !leaf.focused && !leaf.press);
     }
 }
@@ -39,7 +39,7 @@ fn headings_remain_readable_live_text_without_button_actions() {
         )
         .unwrap();
     let heading = frame.iter().find(|node| node.name == "Été").unwrap();
-    assert_eq!(heading.role, Role::Label);
+    assert_eq!((heading.role, heading.level), (Role::Heading, 4));
     assert!(heading.live && !heading.press && !heading.focusable);
 }
 
