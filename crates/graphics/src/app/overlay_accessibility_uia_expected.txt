@@ -1,0 +1,269 @@
+== Dialog
+Dialog "Edit profile"
+  Heading(2) "Edit profile"
+  Text "Change it"
+  Group
+    Text "Body copy"
+  Group
+    Button "Save" invoke
+  Button "Close" invoke
+== AlertDialog
+AlertDialog "Delete it?"
+  Heading(2) "Delete it?"
+  Text "This is final"
+  Button "Cancel" invoke
+  Button "Continue" invoke
+== SizedAlertDialog
+AlertDialog "Delete it?"
+  Heading(2) "Delete it?"
+  Text "This is final"
+  Button "Cancel" invoke
+  Button "Continue" invoke
+== Drawer
+Dialog "Settings"
+  Group
+    Heading(2) "Settings"
+    Text "Change them"
+  Group
+    Text "Body copy"
+  Group
+    Button "Done" invoke
+== PlainDrawer
+Text "Text before"
+Group
+  Button "Open" invoke expanded stays-open controls=Dialog:Settings
+  Dialog "Settings"
+    Group
+      Heading(2) "Settings"
+      Text "Change them"
+    Group
+      Text "Body copy"
+    Group
+      Button "Done" invoke
+Button "After" invoke
+== Popover
+Text "Text before"
+Group
+  Button "Info" invoke expanded controls=Dialog:Details
+  Dialog "Details"
+    Group
+      Heading(3) "Details"
+      Text "Body copy"
+      Button "Apply" invoke
+Button "After" invoke
+== AnchoredPopover
+Text "Text before"
+Group
+  Button "Info" invoke expanded controls=Dialog:Details
+  Dialog "Details"
+    Group
+      Group
+        Group
+          Heading(3) "Details"
+          Text "Describes it"
+        Button "Apply" invoke
+Button "After" invoke
+== Preview
+Text "Text before"
+Group
+  Button "Profile" invoke expanded controls=Group:Person
+  Group "Person"
+    Group
+      Group
+        Heading(4) "Person"
+        Text "Card body"
+        Group
+          Button "Follow" invoke
+Button "After" invoke
+== Navigation
+Text "Text before"
+Navigation "Main"
+  Group
+    Group
+      Button "Learn" invoke expanded controls=Group:Learn
+      Group "Learn"
+        Group
+          Group
+            Hyperlink "Documentation"
+            Hyperlink "Examples"
+Button "After" invoke
+== context
+Text "Text before"
+Group
+  Group "Target" expanded controls=Menu:Target
+    Menu "Target"
+      MenuItem "Copy" invoke
+      MenuItem "Unavailable" disabled
+      MenuItem "Paste" invoke
+Button "After" invoke
+== menubar
+Text "Text before"
+MenuBar "Commands"
+  MenuItem "File" invoke expanded controls=Menu:File
+    Menu "File"
+      MenuItem "Open" invoke
+      MenuItem "Unavailable" disabled
+  MenuItem "Edit" invoke collapsed
+Button "After" invoke
+== dropdown
+Text "Text before"
+Group
+  Button "Menu" invoke expanded controls=Menu:Menu
+  Menu "Menu"
+    MenuItem "Copy" invoke
+    CheckBoxItem "Ticked" invoke off
+    MenuItem "More" invoke collapsed stays-open
+Button "After" invoke
+== panels
+Text "Text before"
+MenuBar "Commands"
+  MenuItem "File" invoke expanded controls=Menu:File
+  Menu "File"
+    MenuItem "Copy" invoke
+    CheckBoxItem "Ticked" invoke off
+    MenuItem "More" invoke collapsed stays-open
+  MenuItem "Edit" invoke collapsed
+Button "After" invoke
+== select
+Text "Text before"
+ComboBox invoke expanded value="One" controls=List:-
+  List one required
+    ListItem "One" invoke selected
+    ListItem "Two" invoke unselected
+Button "After" invoke
+== combobox
+Text "Text before"
+ComboBox "Fruit" expanded value="" controls=List:Fruit active=ListItem:Apple
+  List "Fruit" one
+    ListItem "Apple" invoke unselected
+    ListItem "Apricot" disabled unselected
+    ListItem "Banana" invoke unselected
+Button "After" invoke
+== toast
+Text "Text before"
+Button "After" invoke
+Status "Saved" Polite
+  Button "Mark read" invoke
+  Button "Minimise" invoke
+  Button "Dismiss" invoke
+== combobox on a scrolled page
+Group
+  Group
+    Text "Line 1"
+    Text "Line 2"
+    Text "Line 3"
+    ComboBox "Fruit" expanded value="" controls=List:Fruit active=ListItem:Apple
+      List "Fruit" one
+        ListItem "Apple" invoke unselected
+        ListItem "Apricot" disabled unselected
+        ListItem "Banana" invoke unselected
+  Text "More 0"
+  Text "More 1"
+  Text "More 2"
+  Text "More 3"
+  Text "More 4"
+  Text "More 5"
+  Text "More 6"
+== combobox scaled
+Text "Text before"
+Group
+  Group
+    ComboBox "Fruit" expanded value="" controls=List:Fruit active=ListItem:Apple
+      List "Fruit" one
+        ListItem "Apple" invoke unselected
+        ListItem "Apricot" disabled unselected
+        ListItem "Banana" invoke unselected
+Button "After" invoke
+== combobox moved inside the window
+Group
+  Text "Line 0"
+  Text "Line 1"
+  Text "Line 2"
+  Text "Line 3"
+  Text "Line 4"
+  Text "Line 5"
+  ComboBox "Fruit" expanded value="" controls=List:Fruit active=ListItem:Apple
+    List "Fruit" one
+      ListItem "Apple" invoke unselected
+      ListItem "Apricot" disabled unselected
+      ListItem "Banana" invoke unselected
+== scrolled popup
+Text "Text before"
+ComboBox "Fruit" expanded value="" controls=List:Fruit active=ListItem:Row 20
+  List "Fruit" one
+    ListItem "Row 15" invoke unselected
+    ListItem "Row 16" invoke unselected
+    ListItem "Row 17" invoke unselected
+    ListItem "Row 18" invoke unselected
+    ListItem "Row 19" invoke unselected
+    ListItem "Row 20" invoke unselected
+Button "After" invoke
+== hover card
+Text "Text before"
+Group
+  Button "Profile" expanded controls=Group:-
+    Group
+      Text "Card body"
+Button "After" invoke
+== submenu
+Text "Text before"
+Group
+  Button "Menu" invoke expanded controls=Menu:Menu
+  Menu "Menu"
+    MenuItem "Copy" invoke
+    CheckBoxItem "Ticked" invoke off
+    MenuItem "More" invoke expanded stays-open controls=Menu:More
+    Menu "More"
+      MenuItem "Nested" invoke
+Button "After" invoke
+== native select
+Text "Text before"
+ComboBox "Fruit" invoke expanded value="Apple" controls=List:Fruit
+  List "Fruit" one required
+    ListItem "Apple" invoke selected
+    Text "Stone"
+    ListItem "Plum" invoke unselected
+    Text "Gone"
+    ListItem "Mango" disabled unselected
+Button "After" invoke
+== sidebar closed
+Group
+  Group
+    Group
+      Button "Show sidebar" invoke collapsed
+    Group
+      Button "After" invoke
+== sidebar open
+Dialog "Navigation"
+  Group
+    Heading(3) "Navigation"
+    Button "Close sidebar" invoke
+  Group
+    Group
+      Button "Home" invoke
+== mounted navigation closed
+Text "Text before"
+Group
+  Navigation "Main"
+    Button "Learn" invoke collapsed
+Button "After" invoke
+== mounted navigation open
+Text "Text before"
+Group
+  Navigation "Main"
+    Button "Learn" invoke expanded controls=Navigation:Main
+    Hyperlink "Documentation" invoke
+Button "After" invoke
+== hover card
+Text "Text before"
+Group
+  Button "Profile" expanded controls=Group:-
+    Group
+      Text "Card body"
+Button "After" invoke
+== tooltip
+Text "Text before"
+Group
+  Button "Save" invoke described_by=ToolTip:Saves it
+  ToolTip "Saves it"
+Button "After" invoke

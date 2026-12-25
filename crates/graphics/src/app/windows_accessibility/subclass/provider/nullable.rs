@@ -81,3 +81,10 @@ nullable_interface!(
     ElementProviderFromPoint(x: f64, y: f64),
     GetFocus(),
 );
+nullable_interface!(
+    SelectionItem,
+    ISelectionItemProvider,
+    ISelectionItemProvider_Vtbl,
+    ISelectionItemProvider_Impl,
+    SelectionContainer(),
+);

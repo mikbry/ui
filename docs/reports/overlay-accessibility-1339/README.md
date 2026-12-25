@@ -1,11 +1,11 @@
 # What a screen reader is given while an overlay is open
 
 Measurement for [#1339](https://github.com/mikbry/ui/issues/1339), before its
-product steps and after the first four.
+product steps and after the first five.
 
 The sections from "Table" to "Not measured" record the state **before** that
 step, measured at `1d3775cc843bcc9e342ed19df107956b1be108d5` plus test-only
-changes. The four "After" sections record what changed.
+changes. The five "After" sections record what changed.
 
 ## Reproduce
 
@@ -493,3 +493,64 @@ What holds for them:
 - Page controls without a mapping stay out, also inside a dialog, drawer or
   popover: text fields and text areas other than a Combobox editor, checkbox,
   switch, radio group, slider, chart, table and other custom controls.
+
+## After the fifth product step
+
+Windows now gives the elements of the fourth step their own UIA control types,
+patterns, properties, relations and events. What each element says and what a
+request on a pattern does is decided in
+`graphics/src/app/retained_accessibility/elements.rs` and tested on every
+platform: `overlay_accessibility_uia_tests.rs` compares each element of the
+listed forms, open, with `overlay_accessibility_uia_expected.txt`. The AccessKit
+nodes (`windows_accessibility/mapping_tests.rs`) and the COM providers
+(`windows_accessibility/subclass/tests.rs`) are tested on Windows only, in the CI
+job `windows-uia`. No screen reader was run. Linux and macOS are as before.
+
+| Overlay and form | Windows before | Windows after |
+|---|---|---|
+| Dropdown Menu and submenu | fallback roles | Menu and MenuItem; a checkbox row is a CheckBox with Toggle, a radio row a RadioButton with SelectionItem; trigger and submenu row have ExpandCollapse and ControllerFor; MenuOpened and MenuClosed |
+| Context Menu, `item` | fallback roles | Menu and MenuItem; the target says it is open and controls the menu; Expand and Collapse on it are not supported, as it has no press |
+| Menubar, `menu(MenubarMenu)` | fallback roles | MenuBar, Menu and MenuItem; a trigger has ExpandCollapse and ControllerFor |
+| Menubar, `dropdown(MenubarPanel)` | fallback roles | as Menubar, with rows as in Dropdown Menu |
+| Select, `Select::native` | fallback roles | ComboBox with ExpandCollapse, a read-only Value and ControllerFor; List with Selection, ListItem with SelectionItem |
+| Select, `Select::new().option` | fallback roles | the same; it still has no name |
+| Combobox, all three appearances | fallback roles | ComboBox with ExpandCollapse state and a read-only Value; List and ListItem; focus is reported on the highlighted option (active descendant); Expand and Collapse are not supported, as the editor has no press |
+| Popover, `new` and `with_trigger` | fallback roles | a dialog: Window control type and IsDialog; the trigger has ExpandCollapse and ControllerFor |
+| Hover Card, `HoverCard::new` | fallback roles | Group; the trigger says it is open and controls it; Expand and Collapse are not supported |
+| Hover Card, `with_trigger` with `open_on_press` | fallback roles | Group; the trigger has ExpandCollapse and ControllerFor |
+| Tooltip, `new().trigger` and host-controlled `visible` | fallback roles | ToolTip; ToolTipOpened and ToolTipClosed; with a control, DescribedBy |
+| Dialog and Alert Dialog, all forms | fallback roles | Window control type and IsDialog |
+| Drawer, modal and not | fallback roles | the same; the trigger of a Drawer that is not modal refuses Collapse |
+| Mobile Sidebar | fallback roles | the same; its trigger has ExpandCollapse |
+| Toast | fallback roles | Status (StatusBar control type, polite) or Alert (assertive), announced when it appears and when its text changes |
+| Navigation Menu, both forms | fallback roles | Group with the Navigation landmark; Hyperlink links; a trigger has ExpandCollapse and ControllerFor |
+
+What holds for them:
+
+- A pattern is offered only where the element has its state, and each of its
+  methods checks the live element again. Invoke stays wherever there is a press.
+- Expand and Collapse run the press only where that changes the state. Collapse
+  refuses a submenu row and the trigger of a Drawer that is not modal, whose
+  press does not close.
+- Selected means chosen, never highlighted. Select, AddToSelection and
+  RemoveFromSelection refuse what the control cannot do.
+- A Combobox with the `multiple` appearance says it can hold several choices;
+  Select is refused while another option is chosen.
+- A radio row has no selection container: which rows of a menu form one group
+  is not known outside the component, so a menu has no Selection pattern.
+- IsSelectionRequired is true of a list that holds one choice and has one.
+- A closed menu or tooltip has no element left to raise from, so MenuClosed and
+  ToolTipClosed are raised on the nearest element that held it, or the window.
+- Inspection by position returns the topmost painted element, from the paint
+  order of the published frame.
+- A heading has its level from 1 to 9.
+
+Limits of this step:
+
+- Value is read-only: these hosts route no key or text input that changes a
+  Combobox editor. This is a gap of the host, not of the component.
+- There is no Window pattern: the shared tree has no route that closes a dialog
+  and not every value of the pattern is known.
+- A chosen option that its list has scrolled out of view has no element, so
+  GetSelection does not return it.
+- Linux maps none of this yet.

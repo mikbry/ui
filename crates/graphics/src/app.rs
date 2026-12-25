@@ -5240,12 +5240,19 @@ impl WgpuApp {
                 .get(&scroll_id)
                 .copied()
                 .unwrap_or(0.0);
-            let desired = if target_top < viewport_top {
-                current - (viewport_top - target_top)
-            } else if target_bottom > viewport_bottom {
-                current + (target_bottom - viewport_bottom)
-            } else {
+            // As CSS `nearest`: nothing moves for a target that is inside the
+            // viewport or covers all of it. Otherwise the smallest move brings
+            // it inside, or, for a taller one, makes it cover the viewport.
+            let above = target_top < viewport_top;
+            let below = target_bottom > viewport_bottom;
+            if above == below {
                 continue;
+            }
+            let taller = target_rect.size.height > viewport.size.height;
+            let desired = if above != taller {
+                current + (target_top - viewport_top)
+            } else {
+                current + (target_bottom - viewport_bottom)
             };
             let content_len = self
                 .scroll_content_lens

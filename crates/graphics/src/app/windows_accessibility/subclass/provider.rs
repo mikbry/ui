@@ -1,16 +1,24 @@
 //! UIA for the roles emitted by mapping. Every COM entry resolves its own
 //! provider under the same lock that retires the window, including requests
 //! for the fragment root itself. A successful Weak upgrade alone proves nothing.
+//!
+//! A pattern is offered only where the element has its state, and each of its
+//! methods checks that again: a client can keep a pattern, or ask any element
+//! for its interface. What a request does is decided in
+//! [`elements`](crate::app::retained_accessibility::elements).
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use super::{mapping, Admissions, Providers};
-use accesskit::{Action, ActionRequest, Live, Point, Role, TreeUpdate};
-use accesskit_consumer::{FilterResult, Node, NodeId, Tree};
+use crate::app::retained_accessibility::elements::{self, Choice, Heard, Refusal, Request};
+use accesskit::{Action, ActionRequest, Live, Point, Role, Toggled, TreeId, TreeUpdate};
+use accesskit_consumer::{Node, NodeId, Tree};
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 use std::ptr;
 use std::sync::{Arc, RwLock, Weak};
 use windows::core::{
-    implement, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, HRESULT,
+    implement, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, BOOL, BSTR, HRESULT,
+    PCWSTR,
 };
 use windows::Win32::{
     Foundation::{E_OUTOFMEMORY, HWND, POINT},
@@ -18,7 +26,9 @@ use windows::Win32::{
     System::{
         Com::SAFEARRAY,
         Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement},
-        Variant::{VARIANT, VT_I4},
+        Variant::{
+            VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_I4, VT_UNKNOWN,
+        },
     },
     UI::Accessibility::*,
 };
@@ -40,6 +50,10 @@ struct WindowTree {
     tree: Tree,
     generation: Option<Arc<Admissions>>,
     providers: HashMap<NodeId, ComObject<Provider>>,
+    /// Paint ranks of the published frame, by AccessKit ID.
+    paint: HashMap<u64, u32>,
+    /// What events were raised for, of the last presented frame.
+    heard: Heard<NodeId>,
 }
 
 impl Context {
@@ -56,6 +70,8 @@ impl Context {
                     tree,
                     generation: None,
                     providers: HashMap::from([(root, Provider::new(context.clone(), root))]),
+                    paint: HashMap::new(),
+                    heard: Heard::default(),
                 })),
                 actions: Box::new(actions),
             }
@@ -84,29 +100,47 @@ impl Context {
         update: TreeUpdate,
         providers: Option<&Providers>,
     ) -> Events {
-        self.change(|tree, changes, generation| {
+        self.change(providers.is_some(), |tree, changes, generation, paint| {
             *generation = providers.map(|p| p.admissions.clone());
+            *paint = providers.map_or_else(HashMap::new, |p| {
+                let painted = p.details.paint.iter();
+                painted
+                    .filter_map(|(id, &rank)| Some((*p.ids.get(id)?, rank)))
+                    .collect()
+            });
             tree.update_and_process_changes(update, changes);
         })
     }
 
     pub(super) fn focus(self: &Arc<Self>, focused: bool) -> Events {
-        self.change(|tree, changes, _| {
+        self.change(false, |tree, changes, _, _| {
             tree.update_host_focus_state_and_process_changes(focused, changes)
         })
     }
 
+    /// `presented` says the tree after `apply` is that of a presented frame.
     fn change(
         self: &Arc<Self>,
-        apply: impl FnOnce(&mut Tree, &mut Changes, &mut Option<Arc<Admissions>>),
+        presented: bool,
+        apply: impl FnOnce(
+            &mut Tree,
+            &mut Changes,
+            &mut Option<Arc<Admissions>>,
+            &mut HashMap<u64, u32>,
+        ),
     ) -> Events {
         let mut guard = self.live.write().unwrap_or_else(|e| e.into_inner());
         let Some(live) = guard.as_mut() else {
             return Events::default();
         };
         let mut changes = Changes::new(Arc::downgrade(self), &mut live.providers);
-        apply(&mut live.tree, &mut changes, &mut live.generation);
-        changes.finish()
+        apply(
+            &mut live.tree,
+            &mut changes,
+            &mut live.generation,
+            &mut live.paint,
+        );
+        changes.finish(live.tree.state(), presented.then_some(&mut live.heard))
     }
 }
 
@@ -144,8 +178,13 @@ fn unavailable() -> Error {
     nullable::Simple,
     nullable::Fragment,
     nullable::FragmentRoot,
+    nullable::SelectionItem,
     IInvokeProvider,
-    IRangeValueProvider
+    IRangeValueProvider,
+    IExpandCollapseProvider,
+    IToggleProvider,
+    ISelectionProvider,
+    IValueProvider
 )]
 struct Provider {
     context: Weak<Context>,
@@ -179,32 +218,288 @@ impl Provider {
             if node.is_disabled() || !node.data().supports_action(action) {
                 return Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into());
             }
-            let (target_node, target_tree) = live
-                .tree
-                .state()
-                .locate_node(self.id)
-                .ok_or_else(unavailable)?;
-            let generation = live.generation.clone().ok_or_else(unavailable)?;
-            Ok((
-                generation,
-                ActionRequest {
-                    action,
-                    target_node,
-                    target_tree,
-                    data: None,
-                },
-            ))
+            self.request(live, action)
         })
     }
 
+    fn request(
+        &self,
+        live: &WindowTree,
+        action: Action,
+    ) -> Result<(Arc<Admissions>, ActionRequest)> {
+        let (target_node, target_tree) = live
+            .tree
+            .state()
+            .locate_node(self.id)
+            .ok_or_else(unavailable)?;
+        let generation = live.generation.clone().ok_or_else(unavailable)?;
+        Ok((
+            generation,
+            ActionRequest {
+                action,
+                target_node,
+                target_tree,
+                data: None,
+            },
+        ))
+    }
+
     fn action(&self, action: Action) -> Result<()> {
-        let (generation, request) = self.resolve_action(action)?;
+        let request = self.resolve_action(action)?;
+        self.send(request)
+    }
+
+    fn send(&self, (generation, request): (Arc<Admissions>, ActionRequest)) -> Result<()> {
         // Release the tree read lock before taking the inbox lock. Admission
         // and the asynchronous wake are serialized with invalidation and close.
         let context = self.context.upgrade().ok_or_else(unavailable)?;
         (context.actions)(&generation, request);
         Ok(())
     }
+
+    /// Run a request of a pattern, as `decide` says for the live element.
+    /// `None` when the element no longer has the pattern.
+    fn perform(&self, decide: impl FnOnce(&Node) -> Option<Request>) -> Result<()> {
+        let press = self.resolve(|live, node| match decide(&node).ok_or_else(unavailable)? {
+            Request::Nothing => Ok(None),
+            Request::Press => self.request(live, Action::Click).map(Some),
+            Request::Refuse(refusal) => Err(refused(refusal)),
+        })?;
+        press.map_or(Ok(()), |request| self.send(request))
+    }
+
+    /// A property of a pattern, while the element has it.
+    fn read<T>(&self, of: impl FnOnce(&Node) -> Option<T>) -> Result<T> {
+        self.resolve(|_, node| of(&node).ok_or_else(unavailable))
+    }
+}
+
+fn refused(refusal: Refusal) -> Error {
+    let code = match refusal {
+        Refusal::NotEnabled => UIA_E_ELEMENTNOTENABLED,
+        Refusal::NotSupported => UIA_E_NOTSUPPORTED,
+        Refusal::Invalid => UIA_E_INVALIDOPERATION,
+    };
+    HRESULT(code as i32).into()
+}
+
+fn toggle_state(node: &Node<'_>) -> Option<ToggleState> {
+    if node.role() != Role::MenuItemCheckBox {
+        return None;
+    }
+    node.data().toggled().map(|on| match on {
+        Toggled::False => ToggleState_Off,
+        Toggled::True => ToggleState_On,
+        Toggled::Mixed => ToggleState_Indeterminate,
+    })
+}
+
+/// Whether an option or a radio row is chosen, not merely highlighted.
+fn chosen(node: &Node<'_>) -> Option<bool> {
+    match node.role() {
+        Role::ListBoxOption => node.data().is_selected(),
+        Role::MenuItemRadio => node.data().toggled().map(|on| on == Toggled::True),
+        _ => None,
+    }
+}
+
+/// Whether it is one of a list that can hold several choices.
+fn one_of_several(node: &Node<'_>) -> bool {
+    node.parent()
+        .is_some_and(|parent| parent.data().is_multiselectable())
+}
+
+fn choice(node: &Node<'_>) -> Option<Choice> {
+    let selected = chosen(node)?;
+    let others = node.parent().is_some_and(|parent| {
+        parent.children().any(|other| {
+            other.id() != node.id() && other.role() == node.role() && chosen(&other) == Some(true)
+        })
+    });
+    Some(Choice {
+        disabled: node.is_disabled(),
+        press: node.data().supports_action(Action::Click),
+        selected,
+        multiple: one_of_several(node),
+        others,
+    })
+}
+
+fn expanded_state(node: &Node<'_>) -> Option<ExpandCollapseState> {
+    node.data().is_expanded().map(|open| {
+        if open {
+            ExpandCollapseState_Expanded
+        } else {
+            ExpandCollapseState_Collapsed
+        }
+    })
+}
+
+fn expand(node: &Node<'_>, want: bool) -> Option<Request> {
+    let data = node.data();
+    let open = data.is_expanded()?;
+    let press = data.supports_action(Action::Click);
+    let stays_open = open && !data.supports_action(Action::Collapse);
+    Some(elements::expand(
+        node.is_disabled(),
+        press,
+        open,
+        stays_open,
+        want,
+    ))
+}
+
+/// The text of a Combobox editor or the choice of a Select.
+fn text_value<'a>(node: &Node<'a>) -> Option<&'a str> {
+    if node.role() != Role::ComboBox {
+        return None;
+    }
+    node.data().value()
+}
+
+fn is_list(node: &Node<'_>) -> bool {
+    node.role() == Role::ListBox
+}
+
+fn is_dialog(node: &Node<'_>) -> bool {
+    matches!(node.role(), Role::Dialog | Role::AlertDialog)
+}
+
+/// Each pattern the element has, with the property that says so.
+fn patterns(node: &Node<'_>) -> [(UIA_PATTERN_ID, UIA_PROPERTY_ID, bool); 7] {
+    [
+        (
+            UIA_InvokePatternId,
+            UIA_IsInvokePatternAvailablePropertyId,
+            node.data().supports_action(Action::Click),
+        ),
+        (
+            UIA_RangeValuePatternId,
+            UIA_IsRangeValuePatternAvailablePropertyId,
+            progress_range(node).is_some(),
+        ),
+        (
+            UIA_ExpandCollapsePatternId,
+            UIA_IsExpandCollapsePatternAvailablePropertyId,
+            node.data().is_expanded().is_some(),
+        ),
+        (
+            UIA_TogglePatternId,
+            UIA_IsTogglePatternAvailablePropertyId,
+            toggle_state(node).is_some(),
+        ),
+        (
+            UIA_SelectionItemPatternId,
+            UIA_IsSelectionItemPatternAvailablePropertyId,
+            chosen(node).is_some(),
+        ),
+        (
+            UIA_SelectionPatternId,
+            UIA_IsSelectionPatternAvailablePropertyId,
+            is_list(node),
+        ),
+        (
+            UIA_ValuePatternId,
+            UIA_IsValuePatternAvailablePropertyId,
+            text_value(node).is_some(),
+        ),
+    ]
+}
+
+fn control_type(role: Role) -> UIA_CONTROLTYPE_ID {
+    match role {
+        Role::Window | Role::Dialog | Role::AlertDialog => UIA_WindowControlTypeId,
+        Role::Button => UIA_ButtonControlTypeId,
+        Role::Link => UIA_HyperlinkControlTypeId,
+        Role::Image => UIA_ImageControlTypeId,
+        Role::ProgressIndicator => UIA_ProgressBarControlTypeId,
+        Role::Label | Role::Heading | Role::Alert => UIA_TextControlTypeId,
+        Role::Status => UIA_StatusBarControlTypeId,
+        Role::Menu => UIA_MenuControlTypeId,
+        Role::MenuBar => UIA_MenuBarControlTypeId,
+        Role::MenuItem => UIA_MenuItemControlTypeId,
+        Role::MenuItemCheckBox => UIA_CheckBoxControlTypeId,
+        Role::MenuItemRadio => UIA_RadioButtonControlTypeId,
+        Role::ListBox => UIA_ListControlTypeId,
+        Role::ListBoxOption => UIA_ListItemControlTypeId,
+        Role::ComboBox => UIA_ComboBoxControlTypeId,
+        Role::Tooltip => UIA_ToolTipControlTypeId,
+        _ => UIA_GroupControlTypeId,
+    }
+}
+
+const RELATIONS: [UIA_PROPERTY_ID; 3] = [
+    UIA_ControllerForPropertyId,
+    UIA_DescribedByPropertyId,
+    UIA_LabeledByPropertyId,
+];
+
+fn related_ids<'a>(node: &Node<'a>, property: UIA_PROPERTY_ID) -> &'a [accesskit::NodeId] {
+    match property {
+        UIA_ControllerForPropertyId => node.data().controls(),
+        UIA_DescribedByPropertyId => node.data().described_by(),
+        _ => node.data().labelled_by(),
+    }
+}
+
+/// An array of interfaces, which adds its own reference to each.
+fn unknowns(items: &[IUnknown]) -> Result<*mut SAFEARRAY> {
+    // SAFETY: one VT_UNKNOWN slot per item, written in bounds. For this type
+    // the interface pointer itself is passed, not its address.
+    unsafe {
+        let array = SafeArrayCreateVector(VT_UNKNOWN, 0, items.len() as u32);
+        if array.is_null() {
+            return Err(E_OUTOFMEMORY.into());
+        }
+        for (i, item) in items.iter().enumerate() {
+            if let Err(error) = SafeArrayPutElement(array, &(i as i32), item.as_raw()) {
+                let _ = SafeArrayDestroy(array);
+                return Err(error);
+            }
+        }
+        Ok(array)
+    }
+}
+
+impl WindowTree {
+    fn unknown(&self, id: NodeId) -> Option<IUnknown> {
+        let provider = self.providers.get(&id)?;
+        provider.to_interface::<nullable::Simple>().0.cast().ok()
+    }
+
+    /// A relation as UIA takes it, naming live providers only.
+    fn relation(&self, node: &Node, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        let state = self.tree.state();
+        let related: Vec<_> = related_ids(node, property)
+            .iter()
+            .filter_map(|&id| state.node_by_tree_local_id(id, TreeId::ROOT))
+            .filter_map(|other| self.unknown(other.id()))
+            .collect();
+        relation_value(property, &related)
+    }
+}
+
+/// LabeledBy is one element, the other relations are arrays.
+fn relation_value(property: UIA_PROPERTY_ID, related: &[IUnknown]) -> Result<VARIANT> {
+    let Some(first) = related.first() else {
+        return Ok(VARIANT::default());
+    };
+    if property == UIA_LabeledByPropertyId {
+        return Ok(first.clone().into());
+    }
+    let parray = unknowns(related)?;
+    // The variant owns the array and clears it when dropped.
+    Ok(VARIANT {
+        Anonymous: VARIANT_0 {
+            Anonymous: ManuallyDrop::new(VARIANT_0_0 {
+                vt: VARENUM(VT_ARRAY.0 | VT_UNKNOWN.0),
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: VARIANT_0_0_0 { parray },
+            }),
+        },
+    })
 }
 
 struct ProgressRange {
@@ -233,6 +528,10 @@ fn name<'a>(node: &Node<'a>) -> Option<&'a str> {
     }
 }
 
+fn live_setting(node: &Node<'_>) -> Live {
+    node.data().live().unwrap_or(Live::Off)
+}
+
 fn string(value: Option<&str>) -> VARIANT {
     value.map(VARIANT::from).unwrap_or_default()
 }
@@ -243,6 +542,11 @@ fn heading_level(node: &Node<'_>) -> UIA_HEADINGLEVEL_ID {
         Some(2) => HeadingLevel2,
         Some(3) => HeadingLevel3,
         Some(4) => HeadingLevel4,
+        Some(5) => HeadingLevel5,
+        Some(6) => HeadingLevel6,
+        Some(7) => HeadingLevel7,
+        Some(8) => HeadingLevel8,
+        Some(9) => HeadingLevel9,
         _ => HeadingLevel_None,
     }
 }
@@ -254,37 +558,65 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
 
     fn GetPatternProvider(&self, pattern: UIA_PATTERN_ID) -> Result<IUnknown> {
         self.resolve(|_, node| {
-            if pattern == UIA_InvokePatternId && node.data().supports_action(Action::Click) {
-                self.to_interface::<IInvokeProvider>().cast()
-            } else if pattern == UIA_RangeValuePatternId && progress_range(&node).is_some() {
-                self.to_interface::<IRangeValueProvider>().cast()
-            } else {
-                Err(Error::empty())
+            if !patterns(&node)
+                .iter()
+                .any(|&(id, _, has)| has && id == pattern)
+            {
+                return Err(Error::empty());
+            }
+            match pattern {
+                UIA_InvokePatternId => self.to_interface::<IInvokeProvider>().cast(),
+                UIA_RangeValuePatternId => self.to_interface::<IRangeValueProvider>().cast(),
+                UIA_ExpandCollapsePatternId => {
+                    self.to_interface::<IExpandCollapseProvider>().cast()
+                }
+                UIA_TogglePatternId => self.to_interface::<IToggleProvider>().cast(),
+                UIA_SelectionItemPatternId => {
+                    self.to_interface::<nullable::SelectionItem>().0.cast()
+                }
+                UIA_SelectionPatternId => self.to_interface::<ISelectionProvider>().cast(),
+                UIA_ValuePatternId => self.to_interface::<IValueProvider>().cast(),
+                _ => Err(Error::empty()),
             }
         })
     }
 
     fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
         self.resolve(|live, node| {
+            if let Some(&(.., has)) = patterns(&node).iter().find(|&&(_, id, _)| id == property) {
+                return Ok(has.into());
+            }
+            if RELATIONS.contains(&property) {
+                return live.relation(&node, property);
+            }
             Ok(match property {
-                UIA_ControlTypePropertyId => match node.role() {
-                    Role::Window => UIA_WindowControlTypeId,
-                    Role::Button => UIA_ButtonControlTypeId,
-                    Role::Image => UIA_ImageControlTypeId,
-                    Role::ProgressIndicator => UIA_ProgressBarControlTypeId,
-                    Role::Label | Role::Heading => UIA_TextControlTypeId,
-                    _ => UIA_GroupControlTypeId,
+                UIA_ControlTypePropertyId => control_type(node.role()).0.into(),
+                UIA_IsDialogPropertyId => is_dialog(&node).into(),
+                UIA_LandmarkTypePropertyId if node.role() == Role::Navigation => {
+                    UIA_NavigationLandmarkTypeId.0.into()
                 }
-                .0
-                .into(),
+                UIA_ExpandCollapseExpandCollapseStatePropertyId => expanded_state(&node)
+                    .map(|state| state.0.into())
+                    .unwrap_or_default(),
+                UIA_ToggleToggleStatePropertyId => toggle_state(&node)
+                    .map(|state| state.0.into())
+                    .unwrap_or_default(),
+                UIA_SelectionItemIsSelectedPropertyId => {
+                    chosen(&node).map(VARIANT::from).unwrap_or_default()
+                }
+                UIA_SelectionCanSelectMultiplePropertyId if is_list(&node) => {
+                    node.data().is_multiselectable().into()
+                }
+                UIA_SelectionIsSelectionRequiredPropertyId if is_list(&node) => {
+                    node.data().is_required().into()
+                }
+                UIA_ValueValuePropertyId => string(text_value(&node)),
+                UIA_ValueIsReadOnlyPropertyId if text_value(&node).is_some() => true.into(),
                 UIA_HeadingLevelPropertyId if node.role() == Role::Heading => {
                     heading_level(&node).0.into()
                 }
                 // Leave the window name to the HWND host provider.
                 UIA_NamePropertyId => string(name(&node)),
-                UIA_IsRangeValuePatternAvailablePropertyId => {
-                    progress_range(&node).is_some().into()
-                }
                 UIA_RangeValueValuePropertyId => progress_range(&node)
                     .map(|r| r.value.into())
                     .unwrap_or_default(),
@@ -304,7 +636,9 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                     node.data().supports_action(Action::Focus).into()
                 }
                 UIA_HasKeyboardFocusPropertyId => node.is_focused().into(),
-                UIA_LiveSettingPropertyId => match node.live() {
+                // Its own, not that of what holds it: the buttons of a toast
+                // are not announced.
+                UIA_LiveSettingPropertyId => match live_setting(&node) {
                     Live::Off => Off,
                     Live::Polite => Polite,
                     Live::Assertive => Assertive,
@@ -417,7 +751,22 @@ impl IRawElementProviderFragmentRoot_Impl for Provider_Impl {
             }
             let origin = live.origin()?;
             let point = Point::new(x - origin.x, y - origin.y);
-            live.fragment(node.node_at_point(point, &|_| FilterResult::Include))
+            let mut elements = Vec::new();
+            let mut pending: Vec<_> = node.children().rev().collect();
+            while let Some(element) = pending.pop() {
+                pending.extend(element.children().rev());
+                if let Some(rect) = element.bounding_box() {
+                    let rank = live.paint.get(&element.locate().0 .0);
+                    let edges = [rect.x0, rect.y0, rect.x1, rect.y1];
+                    elements.push((element, edges, rank.copied().unwrap_or(0)));
+                }
+            }
+            // Outside every element the window itself is there, inside it.
+            let found = elements::topmost(elements, point.x, point.y).or_else(|| {
+                let rect = node.bounding_box()?;
+                rect.contains(point).then_some(node)
+            });
+            live.fragment(found)
         })
     }
 
@@ -463,7 +812,7 @@ impl IRangeValueProvider_Impl for Provider_Impl {
         Ok(self.range()?.max)
     }
 
-    fn IsReadOnly(&self) -> Result<windows::core::BOOL> {
+    fn IsReadOnly(&self) -> Result<BOOL> {
         self.range()?;
         Ok(true.into())
     }
@@ -476,5 +825,103 @@ impl IRangeValueProvider_Impl for Provider_Impl {
     fn SmallChange(&self) -> Result<f64> {
         self.range()?;
         Ok(f64::NAN)
+    }
+}
+
+impl IExpandCollapseProvider_Impl for Provider_Impl {
+    fn Expand(&self) -> Result<()> {
+        self.perform(|node| expand(node, true))
+    }
+
+    fn Collapse(&self) -> Result<()> {
+        self.perform(|node| expand(node, false))
+    }
+
+    fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
+        self.read(expanded_state)
+    }
+}
+
+impl IToggleProvider_Impl for Provider_Impl {
+    fn Toggle(&self) -> Result<()> {
+        self.perform(|node| {
+            toggle_state(node)?;
+            let press = node.data().supports_action(Action::Click);
+            Some(elements::toggle(node.is_disabled(), press))
+        })
+    }
+
+    fn ToggleState(&self) -> Result<ToggleState> {
+        self.read(toggle_state)
+    }
+}
+
+impl ISelectionItemProvider_Impl for Provider_Impl {
+    fn Select(&self) -> Result<()> {
+        self.perform(|node| choice(node).map(elements::select_only))
+    }
+
+    fn AddToSelection(&self) -> Result<()> {
+        self.perform(|node| choice(node).map(elements::add_to_selection))
+    }
+
+    fn RemoveFromSelection(&self) -> Result<()> {
+        self.perform(|node| choice(node).map(elements::remove_from_selection))
+    }
+
+    fn IsSelected(&self) -> Result<BOOL> {
+        self.read(chosen).map(BOOL::from)
+    }
+
+    /// The list of an option. A radio row has none: a menu can hold several
+    /// groups, which are not known here.
+    fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
+        self.resolve(|live, node| {
+            chosen(&node).ok_or_else(unavailable)?;
+            let list = node.parent().filter(is_list).ok_or_else(Error::empty)?;
+            let provider = live.providers.get(&list.id()).ok_or_else(unavailable)?;
+            Ok(provider.to_interface::<nullable::Simple>().0)
+        })
+    }
+}
+
+impl ISelectionProvider_Impl for Provider_Impl {
+    /// The chosen options that are published: one scrolled out of the list
+    /// has no element.
+    fn GetSelection(&self) -> Result<*mut SAFEARRAY> {
+        self.resolve(|live, node| {
+            if !is_list(&node) {
+                return Err(unavailable());
+            }
+            let selected: Vec<_> = node
+                .children()
+                .filter(|option| chosen(option) == Some(true))
+                .filter_map(|option| live.unknown(option.id()))
+                .collect();
+            unknowns(&selected)
+        })
+    }
+
+    fn CanSelectMultiple(&self) -> Result<BOOL> {
+        self.read(|node| is_list(node).then(|| node.data().is_multiselectable().into()))
+    }
+
+    fn IsSelectionRequired(&self) -> Result<BOOL> {
+        self.read(|node| is_list(node).then(|| node.data().is_required().into()))
+    }
+}
+
+impl IValueProvider_Impl for Provider_Impl {
+    fn SetValue(&self, _: &PCWSTR) -> Result<()> {
+        self.read(|node| text_value(node).map(|_| ()))?;
+        Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into())
+    }
+
+    fn Value(&self) -> Result<BSTR> {
+        self.read(|node| text_value(node).map(BSTR::from))
+    }
+
+    fn IsReadOnly(&self) -> Result<BOOL> {
+        self.read(|node| text_value(node).map(|_| true.into()))
     }
 }
