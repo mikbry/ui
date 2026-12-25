@@ -34,9 +34,14 @@ records the example names also writes them to
 hand-written entry for a new example.
 
 ```sh
-node examples/shadcn-parity/generate-viewer-examples.mjs          # refresh
-node examples/shadcn-parity/generate-viewer-examples.mjs --check  # compare
+node examples/shadcn-parity/generate-viewer-examples.mjs    # refresh from the pin
+node examples/shadcn-parity/check-reference.mjs             # check the stored files, offline
+node examples/shadcn-parity/check-reference.mjs --upstream  # compare with the pinned pages
 ```
+
+The offline check also compares the vendored examples, recipes, images and
+styles with [their digests](viewer-reference/digests.json). After an intended
+change there, run `check-reference.mjs --record` and commit the list.
 
 After a rebuild, reload the page as usual. `build.sh` ends by giving the
 build a new address (`dist/b/<stamp>`, a link to this directory), and the
@@ -76,7 +81,13 @@ for native links, dropdowns and separators. Other entries still have
 a single preview or a gap. The attachment preview uses the browser's
 accessible dialog host for the canvas trigger.
 
-CI compares the inventory and the texts with the pinned source. A page needs the shared row descriptor,
+CI checks the stored inventory, texts and catalogue against each other and
+their digests, with the upstream hosts blocked. A separate workflow,
+`parity-reference`, compares them with the pinned pages every week and on a
+pull request that changes them. It reports a page it cannot read as not
+reachable, not as different. The vendored examples and recipes carry the
+changes listed in [their README](viewer-reference/README.md), so only their
+digests are checked. A page needs the shared row descriptor,
 a real Rust function per example, and the matching vendored reference.
 `viewer.test.mjs` checks the reference names and their order. A source
 match establishes example coverage only. Browser tests separately check

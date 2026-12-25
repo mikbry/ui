@@ -1,10 +1,19 @@
-// Manual refresh only. Builds and tests use the checked-in snapshot offline.
+// Manual refresh from the live index. Builds and CI use the checked-in snapshot
+// offline: check-reference.mjs compares it with the other stored files.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const docs = 'https://ui.shadcn.com/docs/components';
 const output = new URL('./viewer-catalogue.json', import.meta.url);
+
+// The file for these pages, in sidebar order.
+export function catalogueFile(ids) {
+  const label = id => id.split('-').map(word =>
+    word === 'otp' ? 'OTP' : word[0].toUpperCase() + word.slice(1)).join(' ');
+  return Array.from(ids, id => ({ id, label: label(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'en'));
+}
 
 export function readCatalogue(html) {
   // The sidebar and the page body link to the same Base UI entries.
@@ -14,10 +23,7 @@ export function readCatalogue(html) {
     throw new Error('Cannot read the Base UI index. Check the upstream page structure.');
   }
   ids.delete('button-group'); // A section within Button in the comparison.
-  const label = id => id.split('-').map(word =>
-    word === 'otp' ? 'OTP' : word[0].toUpperCase() + word.slice(1)).join(' ');
-  return Array.from(ids, id => ({ id, label: label(id) }))
-    .sort((a, b) => a.label.localeCompare(b.label, 'en'));
+  return catalogueFile(ids);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
