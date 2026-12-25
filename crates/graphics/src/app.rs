@@ -79,6 +79,8 @@ use crate::{
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 
+#[cfg(winit_shell)]
+mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(winit_shell)]
@@ -184,7 +186,7 @@ mod select_all_tests;
 
 #[cfg(all(winit_shell, target_os = "macos"))]
 #[path = "macos_ime.rs"]
-mod macos_ime;
+pub(crate) mod macos_ime;
 
 // All native hosts publish the same live component state. A retained props
 // update can leave the lowering-time role and status missing or out of date.
@@ -476,6 +478,10 @@ pub struct WgpuApp {
     /// (`cfg(not(wasm32))`) keyboard-handling methods below actually read
     /// it.
     platform_host: Option<Rc<dyn mikui_core::platform::PlatformHost>>,
+    /// Set when a platform runs the window: what the code asks of the window
+    /// is recorded there instead. See [`effects`].
+    #[cfg(winit_shell)]
+    outbox: Option<Rc<effects::Outbox>>,
     /// Opt-in F6 light/dark theme-toggle keybinding (#552) — `false` by
     /// default, matching `platform_host`/[`WgpuApp::set_theme`]'s own
     /// "the host decides, the library ships no default binding" shape.
@@ -1058,6 +1064,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             preedit: None,
             platform_host: None,
+            #[cfg(winit_shell)]
+            outbox: None,
             theme_toggle_enabled: false,
             theme_toggle_requested: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -3797,6 +3805,70 @@ impl WgpuApp {
         true
     }
 
+    /// Ask the window for one more frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn redraw_window(&self) {
+        #[cfg(winit_shell)]
+        if let Some(outbox) = &self.outbox {
+            outbox.push(effects::Effect::Redraw);
+            return;
+        }
+        if let Some(state) = self.state.as_ref() {
+            state.window.request_redraw();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_window_cursor(&self, cursor: PointerCursor) {
+        #[cfg(winit_shell)]
+        if let Some(outbox) = &self.outbox {
+            outbox.push(effects::Effect::Cursor(match cursor {
+                PointerCursor::Default => mikui_core::platform::CursorKind::Default,
+                PointerCursor::Pointer => mikui_core::platform::CursorKind::Pointer,
+                PointerCursor::Text => mikui_core::platform::CursorKind::Text,
+            }));
+            return;
+        }
+        if let Some(state) = self.state.as_ref() {
+            state.window.set_cursor(winit_cursor_icon(cursor));
+        }
+    }
+
+    /// Switch the input method. Off also drops the marked text on macOS.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_window_ime(&self, on: bool) {
+        #[cfg(winit_shell)]
+        if let Some(outbox) = &self.outbox {
+            outbox.push(effects::Effect::Ime(on));
+            return;
+        }
+        if let Some(state) = self.state.as_ref() {
+            state.window.set_ime_allowed(on);
+            #[cfg(all(winit_shell, target_os = "macos"))]
+            if !on {
+                macos_ime::discard_marked_text(&state.window);
+            }
+        }
+    }
+
+    /// The platform's clipboard when one runs the window, else the host's.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clipboard_host(&self) -> Option<Rc<dyn mikui_core::platform::PlatformHost>> {
+        #[cfg(winit_shell)]
+        if let Some(outbox) = &self.outbox {
+            return Some(Rc::clone(outbox) as Rc<dyn mikui_core::platform::PlatformHost>);
+        }
+        self.platform_host.clone()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clipboard_may_be_late(&self) -> bool {
+        #[cfg(winit_shell)]
+        return self.outbox.is_some();
+        #[cfg(not(winit_shell))]
+        false
+    }
+
     /// Recompute [`WgpuApp::current_cursor`] from
     /// [`crate::pointer::PointerState::cursor_icon`] at the live cursor
     /// position and push it to the window if it changed (#445). Unlike
@@ -3821,9 +3893,7 @@ impl WgpuApp {
             return;
         }
         self.current_cursor = desired;
-        if let Some(state) = self.state.as_ref() {
-            state.window.set_cursor(winit_cursor_icon(desired));
-        }
+        self.set_window_cursor(desired);
     }
 
     /// Keyboard Tab order for the current frame (#388, extended by #390,
@@ -7081,15 +7151,11 @@ impl WgpuApp {
             }
             return;
         };
-        if let Some(state) = &self.state {
-            if self.ime_target.is_some() {
-                state.window.set_ime_allowed(false);
-                #[cfg(all(winit_shell, target_os = "macos"))]
-                macos_ime::discard_marked_text(&state.window);
-            }
-            if target.is_some() {
-                state.window.set_ime_allowed(true);
-            }
+        if self.ime_target.is_some() {
+            self.set_window_ime(false);
+        }
+        if target.is_some() {
+            self.set_window_ime(true);
         }
         self.ime_target = target;
         self.update_ime_cursor_area();
@@ -7102,11 +7168,28 @@ impl WgpuApp {
         }
         // AppKit can ask for the candidate position during the first key
         // event, before winit delivers the enabled notification.
-        let Some((state, target)) = self.state.as_ref().zip(self.ime_target) else {
+        let Some(target) = self.ime_target else {
             return;
         };
         if let Some(layout) = self.layouts.iter().find(|layout| layout.node == target) {
             let rect = layout.rect;
+            #[cfg(winit_shell)]
+            if let Some(outbox) = &self.outbox {
+                // The platform takes the window's logical pixels, which the
+                // UI scale is part of.
+                let scale = self.ui_scale;
+                outbox.push(effects::Effect::CaretArea(mikui_core::geometry::Rect::new(
+                    mikui_core::geometry::Point::new(rect.origin.x * scale, rect.origin.y * scale),
+                    mikui_core::geometry::Size::new(
+                        rect.size.width * scale,
+                        rect.size.height * scale,
+                    ),
+                )));
+                return;
+            }
+            let Some(state) = self.state.as_ref() else {
+                return;
+            };
             let scale = self.cursor_scale_factor();
             state.window.set_ime_cursor_area(
                 crate::platform::PhysicalPosition::new(
@@ -7727,7 +7810,7 @@ impl WgpuApp {
             return None;
         };
         let core = self.core.as_ref()?;
-        let platform_host = self.platform_host.clone()?;
+        let platform_host = self.clipboard_host()?;
 
         // #582: Ctrl/Cmd+V against a focused `"input_otp"` node, checked
         // before the `TextField`-only early return just below — an OTP
@@ -7761,10 +7844,15 @@ impl WgpuApp {
                 let core = Rc::clone(core);
                 let dirty = Rc::new(Cell::new(false));
                 let dirty_flag = Rc::clone(&dirty);
+                // A platform's read can end after the value has changed.
+                let may_be_late = self.clipboard_may_be_late();
                 platform_host.paste_from_clipboard(Box::new(move |result| {
                     let Ok(pasted) = result else {
                         return;
                     };
+                    if may_be_late && otp_value(&core, id).as_deref() != Some(&*current_value) {
+                        return;
+                    }
                     let combined = format!("{current_value}{pasted}");
                     let outcome = mikui_core::components::input_otp::replace_value(
                         core.borrow_mut().tree_mut(),
@@ -7874,6 +7962,20 @@ impl WgpuApp {
         } else {
             None
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn otp_value(core: &Rc<RefCell<mikui_core::components::Mikui>>, id: NodeId) -> Option<String> {
+    match &core.borrow().tree().get(id)?.kind {
+        NodeKind::Custom { props, .. } => Some(
+            props
+                .get("value")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        ),
+        _ => None,
     }
 }
 
@@ -8490,9 +8592,7 @@ impl WgpuApp {
                     // until the next `Resized` event happens to arrive.
                     self.resync_viewport_for_ui_scale_change();
                 }
-                if let Some(state) = self.state.as_ref() {
-                    state.window.request_redraw();
-                }
+                self.redraw_window();
             }
             Err(error) => {
                 *end = Some(ShellEnd::Start(format!(
@@ -8509,15 +8609,19 @@ impl WgpuApp {
         event: WindowEvent,
         end: &mut Option<ShellEnd>,
     ) {
-        let window_matches = self
+        if self
             .state
             .as_ref()
-            .is_some_and(|state| state.window.id() == window_id);
-        if window_matches {
-            self.bind_interaction();
+            .is_some_and(|state| state.window.id() == window_id)
+        {
+            self.own_window_event(event, end);
         }
-        if !window_matches
-            || self.route_toast(&event)
+    }
+
+    /// An event of this host's own window.
+    fn own_window_event(&mut self, event: WindowEvent, end: &mut Option<ShellEnd>) {
+        self.bind_interaction();
+        if self.route_toast(&event)
             || self.route_resizable(&event)
             || self.route_menubar_event(&event)
         {
@@ -8545,9 +8649,7 @@ impl WgpuApp {
             WindowEvent::ThemeChanged(theme) => {
                 if self.theme_mode == ThemeMode::System {
                     self.apply_theme_preset(theme == Theme::Dark);
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
             }
             WindowEvent::Resized(size) => {
@@ -8599,9 +8701,7 @@ impl WgpuApp {
                         || self.update_scroll_thumb_drag(cursor)
                     {
                         self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
+                        self.redraw_window();
                     }
                     // #580/#598: continue an in-progress `Slider` drag on
                     // every move, same "redraw regardless of the
@@ -8609,9 +8709,7 @@ impl WgpuApp {
                     // drag just above.
                     if self.update_slider_drag(cursor) {
                         self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
+                        self.redraw_window();
                     }
                     // #446: extend an in-progress `TextField` drag-selection
                     // on every move, same "redraw regardless of the
@@ -8619,9 +8717,7 @@ impl WgpuApp {
                     // drag just above.
                     if self.extend_text_field_drag_selection(cursor.x) {
                         self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
+                        self.redraw_window();
                     }
                 }
                 // M2 (#101): during the active-resize window, cursor motion
@@ -8639,9 +8735,7 @@ impl WgpuApp {
                 // stays quiescent. The active-resize-window timeout keeps even
                 // macOS quiescent once the gesture stops.
                 if self.cursor_moved_should_request_redraw() {
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
                 // #294: a `hover:`-styled `Button` entered or left — see
                 // `update_hovered_node`'s own doc for why this is cheap on
@@ -8656,9 +8750,7 @@ impl WgpuApp {
                     | self.update_chart_hover()
                 {
                     self.rebuild_scene_from_tree();
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
                 // #445: an I-beam (or pointer/default) cursor over whatever
                 // this move landed on — no rebuild/redraw needed, see
@@ -8668,9 +8760,7 @@ impl WgpuApp {
             WindowEvent::CursorLeft { .. } => {
                 if self.handle_cursor_left() {
                     self.rebuild_scene_from_tree();
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
             }
             WindowEvent::Focused(true) => {
@@ -8691,25 +8781,19 @@ impl WgpuApp {
                 // visibly pressed indefinitely.
                 if self.cancel_window_input() || had_preedit {
                     self.rebuild_scene_from_tree();
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if self.apply_wheel_to_scroll_area(delta) {
                     self.rebuild_scene_from_tree();
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
             }
             WindowEvent::Ime(event) => {
                 if self.apply_text_field_ime(event) {
                     self.rebuild_scene_from_tree();
-                    if let Some(state) = &self.state {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
                 self.update_ime_cursor_area();
             }
@@ -8737,9 +8821,7 @@ impl WgpuApp {
                     && self.apply_sidebar_shortcut(&event.logical_key, event.repeat, is_synthetic)
                 {
                     self.rebuild_scene_from_tree();
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                     return;
                 }
                 if !is_synthetic
@@ -8750,9 +8832,7 @@ impl WgpuApp {
                         event.repeat,
                     )
                 {
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                     return;
                 }
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Tab))
@@ -8769,9 +8849,7 @@ impl WgpuApp {
                     // already uses for the embedding-host contract.
                     if self.apply_tab_press(self.shift_held) {
                         self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
+                        self.redraw_window();
                     }
                     return;
                 }
@@ -8791,9 +8869,7 @@ impl WgpuApp {
                     // held key from strobing the theme back and forth on
                     // every OS auto-repeat tick — a press-only toggle.
                     self.toggle_theme();
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                     return;
                 }
                 if let Some(changed) = self.route_activation_key(
@@ -8804,9 +8880,7 @@ impl WgpuApp {
                 ) {
                     if changed {
                         self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
+                        self.redraw_window();
                     }
                     return;
                 }
@@ -8818,9 +8892,7 @@ impl WgpuApp {
                     if let Some(mutated) = self.try_clipboard_shortcut(&event.logical_key) {
                         if mutated {
                             self.rebuild_scene_from_tree();
-                            if let Some(state) = self.state.as_ref() {
-                                state.window.request_redraw();
-                            }
+                            self.redraw_window();
                         }
                         return;
                     }
@@ -8879,9 +8951,7 @@ impl WgpuApp {
                         || self.apply_key_to_scroll_area(event.physical_key);
                     if changed {
                         self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
+                        self.redraw_window();
                     }
                 }
             }
@@ -8903,9 +8973,7 @@ impl WgpuApp {
                         }
                         if self.handle_secondary_press(cursor) || closed {
                             self.rebuild_scene_from_tree();
-                            if let Some(state) = self.state.as_ref() {
-                                state.window.request_redraw();
-                            }
+                            self.redraw_window();
                         }
                     }
                     return;
@@ -8917,17 +8985,13 @@ impl WgpuApp {
                     ElementState::Pressed => {
                         if self.handle_mouse_press(cursor, std::time::Instant::now()) {
                             self.rebuild_scene_from_tree();
-                            if let Some(state) = self.state.as_ref() {
-                                state.window.request_redraw();
-                            }
+                            self.redraw_window();
                         }
                     }
                     ElementState::Released => {
                         if self.handle_mouse_release(cursor) {
                             self.rebuild_scene_from_tree();
-                            if let Some(state) = self.state.as_ref() {
-                                state.window.request_redraw();
-                            }
+                            self.redraw_window();
                         }
                     }
                 }
@@ -8995,9 +9059,7 @@ impl WgpuApp {
                 // Schedule another redraw when the outcome warrants it — a
                 // reconfigure, or a first-paint `Skipped` retry (#93).
                 if self.handle_render_outcome_for_redraw(outcome) {
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
-                    }
+                    self.redraw_window();
                 }
             }
             _ => {}
@@ -9136,9 +9198,7 @@ impl WgpuApp {
             || self.focus_ring_fade_in_progress()
             || blink_restarted_from_clipboard
         {
-            if let Some(state) = self.state.as_ref() {
-                state.window.request_redraw();
-            }
+            self.redraw_window();
         }
         // #582: ticked unconditionally, before the caret-blink early
         // return just below — a `HoverCard`'s own open/close delay has
@@ -9147,9 +9207,7 @@ impl WgpuApp {
         let (hover_card_changed, hover_card_deadline) = self.update_hover_cards(now);
         if self.refresh_toasts(now) || hover_card_changed {
             self.rebuild_scene_from_tree();
-            if let Some(state) = self.state.as_ref() {
-                state.window.request_redraw();
-            }
+            self.redraw_window();
         }
 
         let focused = self
@@ -9176,9 +9234,7 @@ impl WgpuApp {
         if self.caret_blink_last_visible != Some(now_visible) {
             self.caret_blink_last_visible = Some(now_visible);
             self.caret_blink_redraw_pending = true;
-            if let Some(state) = self.state.as_ref() {
-                state.window.request_redraw();
-            }
+            self.redraw_window();
         }
         let caret_deadline = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
         Some(next_deadline.map_or(caret_deadline, |deadline| caret_deadline.min(deadline)))

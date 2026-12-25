@@ -30,9 +30,10 @@ mod cases {
     use std::time::{Duration, Instant};
 
     use mikui_core::application::{Application, Window};
+    use mikui_core::error::MikuiError;
     use mikui_core::platform::{
-        ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, ShareRequest,
-        TimerToken, WakeHandle, WindowId, WindowOptions,
+        ApplicationState, CursorKind, Menu, Platform, PlatformError, PlatformEvent, PlatformHost,
+        ShareRequest, TimerToken, WakeHandle, WindowId, WindowOptions,
     };
     use mikui_graphics::winit_platform::WinitPlatform;
 
@@ -50,6 +51,10 @@ mod cases {
         ),
         ("a_flood_of_wakes_delays_nothing", flood),
         ("refused_content_leaves_the_event_loop_unused", refused),
+        (
+            "the_clipboard_is_the_host_the_platform_was_given",
+            clipboard,
+        ),
         #[cfg(target_os = "macos")]
         (
             "the_window_shows_and_hits_the_running_windows_tree",
@@ -111,6 +116,39 @@ mod cases {
         let mut platform = WinitPlatform::new();
         platform.__debug_hide_windows();
         platform
+    }
+
+    /// Keeps what was copied.
+    #[derive(Default)]
+    struct Kept(RefCell<String>);
+
+    impl PlatformHost for Kept {
+        fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
+            *self.0.borrow_mut() = text.into();
+            Ok(())
+        }
+        fn share(&self, _: ShareRequest) -> Result<(), MikuiError> {
+            Ok(())
+        }
+        fn paste_from_clipboard(&self, done: Box<dyn FnOnce(Result<String, MikuiError>)>) {
+            done(Ok(self.0.borrow().clone()));
+        }
+    }
+
+    fn clipboard() {
+        let mut platform = hidden();
+        let refused = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&refused);
+        platform.clipboard_write("nowhere", Box::new(move |result| seen.set(result.is_err())));
+        assert!(refused.get(), "no host, no clipboard");
+        let host = Rc::new(Kept::default());
+        platform.set_platform_host(Rc::clone(&host) as Rc<dyn PlatformHost>);
+        platform.clipboard_write("text", Box::new(|result| assert_eq!(result, Ok(()))));
+        assert_eq!(*host.0.borrow(), "text");
+        let read = Rc::new(RefCell::new(None));
+        let kept = Rc::clone(&read);
+        platform.clipboard_read(Box::new(move |result| *kept.borrow_mut() = Some(result)));
+        assert_eq!(read.take(), Some(Ok("text".to_string())));
     }
 
     const PAUSE: Duration = Duration::from_millis(300);

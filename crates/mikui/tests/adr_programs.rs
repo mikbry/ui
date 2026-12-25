@@ -217,6 +217,14 @@ mod counter {
         ))]
         #[test]
         fn a_window_without_the_loop_does_not_run_a_view_yet() {
+            // On macOS these two choose another path than the AppKit window.
+            if ["HEADLESS", "MIKUI_APPKIT"]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some())
+            {
+                eprintln!("not checked: the environment chooses the window");
+                return;
+            }
             let error = super::main().expect_err("no loop").to_string();
             assert!(error.contains("no loop to run a view again"), "{error}");
         }
