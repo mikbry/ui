@@ -46,8 +46,9 @@
 //! node, is not seen by the walk. A host that knows the painted frame adds it
 //! to the [`AccessTree`]: rows without a [`NodeId`] as parts addressed by
 //! [`PartId`], with their bounds, and the relations between a trigger, its
-//! popup, the highlighted row and a description. `mikui-graphics` does this
-//! for menus, Select and tooltips. See
+//! popup, the highlighted row and a description, and the value of a control.
+//! `mikui-graphics` does this for menus, Select, Combobox, tooltips, hover
+//! cards and toasts. See
 //! `docs/architecture/0016-backend-neutral-accessibility-tree.md`.
 
 use std::collections::{HashMap, HashSet};
@@ -113,6 +114,7 @@ struct Relations {
     expanded: HashMap<AccessTarget, bool>,
     active: HashMap<AccessTarget, AccessTarget>,
     described_by: HashMap<AccessTarget, AccessTarget>,
+    values: HashMap<AccessTarget, String>,
 }
 
 /// One node in the accessibility tree: [`mikui_runtime::semantics`]'s
@@ -389,6 +391,17 @@ impl AccessTree {
         self.relations.described_by.get(&control).copied()
     }
 
+    /// The text an editable element currently holds, where its owner says so.
+    pub fn value(&self, target: AccessTarget) -> Option<&str> {
+        self.relations.values.get(&target).map(String::as_str)
+    }
+
+    pub fn set_value(&mut self, target: AccessTarget, value: impl Into<String>) {
+        if self.node(target).is_some() {
+            self.relations.values.insert(target, value.into());
+        }
+    }
+
     /// Relate a trigger to its open popup. Both must be present.
     pub fn set_controls(&mut self, trigger: AccessTarget, popup: AccessTarget) {
         if self.node(trigger).is_some() && self.node(popup).is_some() {
@@ -507,6 +520,7 @@ impl AccessTree {
         let present: std::collections::HashSet<_> = self.order.iter().copied().collect();
         let relations = &mut self.relations;
         relations.expanded.retain(|id, _| present.contains(id));
+        relations.values.retain(|id, _| present.contains(id));
         for links in [
             &mut relations.controls,
             &mut relations.active,
@@ -975,6 +989,7 @@ fn resolve_aria_attributes(
         AccessRole::Tooltip => Some("tooltip"),
         AccessRole::Dialog => Some("dialog"),
         AccessRole::AlertDialog => Some("alertdialog"),
+        AccessRole::Alert => Some("alert"),
         AccessRole::Table => Some("table"),
         AccessRole::RowGroup => Some("rowgroup"),
         AccessRole::Row => Some("row"),

@@ -37,8 +37,8 @@ fn display(state: &Snapshot) -> &str {
     state.display()
 }
 
-// The owned AppKit adapter supports focus and expanded state on this
-// single editor. Expose result feedback without adding phantom row actions.
+// The AppKit focus stays on this single editor while it is on screen, so the
+// result feedback and the highlighted row are also read out as its help.
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub(super) fn accessibility_help(state: &Snapshot, value: &str) -> String {
     let model = &state.model;
@@ -99,6 +99,17 @@ pub(super) struct Comboboxes {
     reveal: bool,
     // A cancelled or inert popup press still owns its matching release.
     pub(super) press: Option<Press>,
+}
+
+/// The list on screen: its editor, its rectangle, and each painted row.
+pub(super) type PaintedList<'a> = (NodeId, crate::Rect, &'a [(Option<usize>, crate::Rect)]);
+
+impl Comboboxes {
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub(super) fn painted_list(&self) -> Option<PaintedList<'_>> {
+        let popup = self.popup.as_ref()?;
+        Some((popup.editor, popup.rect, &popup.painted))
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +229,38 @@ impl WgpuApp {
             self.fire_action_id(action);
         }
         true
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(super) fn is_combobox_editor(&self, node: NodeId) -> bool {
+        self.core
+            .as_ref()
+            .is_some_and(|core| owner(core.borrow().tree(), node).is_some())
+    }
+
+    /// Choose an option of the open list, or only move the highlight to it. A
+    /// composition owns the editor, as it does for the keyboard and the pointer.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(super) fn choose_combobox_option(
+        &mut self,
+        editor: NodeId,
+        index: usize,
+        press: bool,
+    ) -> bool {
+        if self.preedit.is_some() {
+            return false;
+        }
+        if press {
+            return self.interact_combobox(editor, Interaction::Choose(index));
+        }
+        let usable = self.core.as_ref().is_some_and(|core| {
+            owner(core.borrow().tree(), editor).is_some_and(|(_, state)| {
+                state.model.is_open()
+                    && state.model.is_item_visible(index)
+                    && !state.model.is_item_disabled(index)
+            })
+        });
+        usable && self.interact_combobox(editor, Interaction::Highlight(index))
     }
 
     pub(super) fn combobox_key(&mut self, key: PhysicalKey, repeat: bool, synthetic: bool) -> bool {

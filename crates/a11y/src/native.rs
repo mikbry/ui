@@ -92,6 +92,7 @@ pub struct NativeSnapshot {
     parts: HashMap<NativeNodeId, PartId>,
     controls: HashMap<NativeNodeId, NativeNodeId>,
     expanded: HashMap<NativeNodeId, bool>,
+    values: HashMap<NativeNodeId, String>,
     active: HashMap<NativeNodeId, NativeNodeId>,
     described_by: HashMap<NativeNodeId, NativeNodeId>,
     /// Actual current keyboard focus supplied by the host, or the window root.
@@ -123,6 +124,11 @@ impl NativeSnapshot {
     /// Whether a popup trigger is open.
     pub fn expanded(&self, id: NativeNodeId) -> Option<bool> {
         self.expanded.get(&id).copied()
+    }
+
+    /// The text an editable element holds, where its owner says so.
+    pub fn value(&self, id: NativeNodeId) -> Option<&str> {
+        self.values.get(&id).map(String::as_str)
     }
 
     /// The highlighted item of a popup or of its trigger.
@@ -332,6 +338,12 @@ impl NativeProjection {
             ranges,
             parts,
             controls: links(&source.relations.controls),
+            values: source
+                .relations
+                .values
+                .iter()
+                .map(|(id, value)| (self.ids[id], value.clone()))
+                .collect(),
             expanded: source
                 .relations
                 .expanded

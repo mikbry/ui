@@ -72,6 +72,11 @@ impl PaintMarks {
         self.marks.len()
     }
 
+    #[cfg(all(test, native_shell))]
+    pub(super) fn kept(&self) -> bool {
+        self.kept
+    }
+
     /// A subtree cached without marks cannot stand in a walk that keeps them.
     pub(super) fn serve(&self, walk: &Self) -> bool {
         self.kept || !walk.kept
@@ -160,6 +165,8 @@ pub struct FrameSnapshot {
     overlays: OverlayFrames,
     /// Tooltips painted outside the layout, by their tooltip node.
     pub(crate) tooltips: Vec<(NodeId, Rect)>,
+    /// Hover Card previews, painted after the layout.
+    pub(crate) hover_cards: Vec<super::hover_card::PaintedCard>,
 }
 impl FrameSnapshot {
     pub fn viewport(&self) -> Size {
@@ -279,6 +286,7 @@ impl FrameSnapshot {
             overlays,
             nodes: HashMap::new(),
             tooltips: Vec::new(),
+            hover_cards: Vec::new(),
         };
         let clip = Rect::new(Point::new(0.0, 0.0), viewport);
         out.visit(

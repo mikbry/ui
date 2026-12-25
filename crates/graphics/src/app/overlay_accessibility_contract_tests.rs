@@ -1087,3 +1087,42 @@ fn hosts_that_cannot_move_a_menubar_stop_do_not_offer_it() {
 
 #[path = "overlay_accessibility_clip_tests.rs"]
 mod clips;
+
+fn walked(app: &App) -> u32 {
+    read(app);
+    crate::walker::LAST_WALK.get().walked
+}
+
+/// A rebuild that captures no snapshot, between two owner frames, leaves a
+/// cache the second one can use.
+#[test]
+fn an_owner_frame_after_a_plain_rebuild_reuses_what_it_painted() {
+    for flush in [false, true] {
+        let mut area = ScrollArea::new().class("h-32");
+        for index in 0..12 {
+            area = area.child(View::new().child(Text::new(format!("Line {index}"))));
+        }
+        let app = shared_app(Mikui::new().child(area), WIDE);
+        read(&app);
+        let id = app.borrow().scroll_area_ids()[0];
+        if flush {
+            // A setter that empties the cache.
+            let system = app.borrow().text_system.clone();
+            app.borrow_mut().set_text_system(system);
+        }
+        assert!(app.borrow_mut().scroll_area_by(id, 20.));
+        let after_scroll = walked(&app);
+        let unchanged = walked(&app);
+        assert_eq!(after_scroll, unchanged, "flush {flush}");
+    }
+}
+
+/// An app that never publishes a snapshot keeps no marks.
+#[test]
+fn a_plain_app_keeps_no_paint_marks() {
+    let area = ScrollArea::new()
+        .class("h-32")
+        .child(View::new().child(Text::new("Line")));
+    let app = app_of(Mikui::new().child(area), WIDE);
+    assert_eq!(app.walk_cache.kept_marks(), (true, false));
+}
