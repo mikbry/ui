@@ -256,7 +256,8 @@ pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemant
 }
 
 /// Apply the accessibility attributes a component declares on its element:
-/// menu and tooltip roles with their name, disabled and checked state.
+/// menu, tooltip and dialog roles with their name, disabled and checked state,
+/// and the level of a text declared as a heading.
 /// Returns `None` for an element whose subtree is left out (`aria-hidden`).
 ///
 /// For an accessibility tree only. The DOM and terminal renderers read the
@@ -287,6 +288,13 @@ pub fn declared_access_semantics(
         Some("menuitemcheckbox") => AccessRole::MenuItemCheckbox(is("aria-checked")),
         Some("menuitemradio") => AccessRole::MenuItemRadio(is("aria-checked")),
         Some("tooltip") => AccessRole::Tooltip,
+        Some("dialog") => AccessRole::Dialog,
+        Some("alertdialog") => AccessRole::AlertDialog,
+        Some("heading") if matches!(node.kind, NodeKind::Text(_)) => AccessRole::Heading(
+            attribute("aria-level")
+                .and_then(|level| level.parse().ok())
+                .unwrap_or(2),
+        ),
         // Only on a component's own element: a text or view declared as an
         // alert keeps the role hosts already publish for it.
         Some("alert") if matches!(node.kind, NodeKind::Custom { .. }) => AccessRole::Alert,

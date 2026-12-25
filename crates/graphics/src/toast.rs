@@ -8,6 +8,7 @@
 //! expired so the remaining hit regions match their new positions. Use
 //! [`WgpuToastStack::next_deadline`] to wake an otherwise idle event loop.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
@@ -29,6 +30,8 @@ pub struct WgpuToastStack {
     life: Arc<()>,
     stack: ToastStack,
     deadlines: Vec<(ToastId, Instant)>,
+    // Each live toast's accessibility key.
+    keys: Vec<(ToastId, u32)>,
     placement: ToastPlacement,
     layout: PanelLayout<ToastTarget>,
 }
@@ -43,12 +46,20 @@ impl WgpuToastStack {
             life: Arc::new(()),
             stack: ToastStack::new(),
             deadlines: Vec::new(),
+            keys: Vec::new(),
             layout: PanelLayout::default(),
         })
     }
 
     pub(crate) fn mounted(&self, tree: &AppTree) -> bool {
         self.tree.ptr_eq(&tree.identity()) && ToastViewport::placement(tree, self.mount).is_some()
+    }
+
+    /// Names one toast among all, for as long as it lives.
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub(crate) fn key(&self, toast: ToastId) -> Option<u32> {
+        let found = self.keys.iter().find(|&&(id, _)| id == toast);
+        found.map(|&(_, key)| key)
     }
 
     pub fn stack(&self) -> &ToastStack {
@@ -66,6 +77,14 @@ impl WgpuToastStack {
             self.apply(ToastTarget::Dismiss(self.stack.active()[0].id));
         }
         let id = self.stack.push(variant, message);
+        // No two toasts share one, and it is not reused: an id restarts with
+        // each stack, and a hash of it can repeat.
+        static NEXT_KEY: AtomicU32 = AtomicU32::new(0);
+        let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
+        let active = self.stack.active();
+        self.keys
+            .retain(|&(kept, _)| active.iter().any(|toast| toast.id == kept));
+        self.keys.push((id, key));
         if let Some(deadline) = deadline {
             self.deadlines.push((id, deadline));
         }

@@ -23,6 +23,9 @@ fn frame(app: &App, previous: Option<&Plan>, change: impl FnOnce()) -> Plan {
     let (_, walk) = WgpuApp::update_owner_frame(app, || {}, change);
     let plan = plan(&app.borrow(), previous.map(|p| &p.published), walk.unwrap()).unwrap();
     assert!(accessibility_tree_is_publishable(&plan.nodes, &plan.values));
+    for node in &plan.nodes {
+        assert!(plan.paint.contains_key(&node.id), "no paint rank: {node:?}");
+    }
     plan
 }
 
@@ -45,7 +48,11 @@ fn named<'a>(plan: &'a Plan, name: &str) -> &'a AccessibilityNode {
 
 fn run(app: &App, previous: &Plan, id: u64, action: AccessibilityAction) -> Plan {
     let request = previous.published.resolve_action(&app.borrow(), id, action);
-    assert!(request.is_some(), "the request resolves");
+    assert!(
+        request.is_some(),
+        "the request resolves: {action:?} on {:?}",
+        previous.nodes.iter().find(|node| node.id == id)
+    );
     frame(app, Some(previous), || {
         assert!(dispatch_action(app, request));
     })
@@ -515,21 +522,38 @@ fn a_combobox_option_is_not_chosen_during_a_composition() {
     let editor = named(&closed, "Fruit").id;
     let focused = run(&app, &closed, editor, Focus);
     let open = combobox_key(&app, &focused, KeyCode::ArrowDown);
-    let node = app.borrow().comboboxes.painted_list().unwrap().0;
-    app.borrow_mut().preedit = Some(crate::app::TextFieldPreedit {
-        node,
-        revision: 0,
-        state: crate::text_edit::TextEditState::new("x"),
-        show_caret: true,
-        visible: true,
-    });
+    let compose = |text: &str| {
+        let mut app = app.borrow_mut();
+        app.ime_target = app.interaction.focused_node;
+        app.apply_text_field_ime(crate::platform::Ime::Enabled);
+        assert!(app.apply_text_field_ime(crate::platform::Ime::Preedit(text.into(), None)));
+    };
+    let resolve = |action| {
+        let plum = named(&open, "Plum").id;
+        let request = open.published.resolve_action(&app.borrow(), plum, action);
+        assert!(request.is_some(), "{action:?}");
+        request
+    };
+    // Resolved before the composition starts, dispatched during it.
+    let saved = [(Press, resolve(Press)), (Focus, resolve(Focus))];
+    compose("x");
+    for (action, request) in saved {
+        assert!(!dispatch_action(&app, request), "{action:?}");
+    }
+    assert_eq!(count.get(), 0);
+    let composing = frame(&app, Some(&open), || {});
+    let plum = named(&composing, "Plum");
+    assert!(!plum.focusable && !plum.pressable, "{plum:?}");
     for action in [Press, Focus] {
         let plum = named(&open, "Plum").id;
         let request = open.published.resolve_action(&app.borrow(), plum, action);
         assert!(!dispatch_action(&app, request), "{action:?}");
     }
     assert_eq!(count.get(), 0);
-    app.borrow_mut().preedit = None;
+    assert!(app
+        .borrow_mut()
+        .apply_text_field_ime(crate::platform::Ime::Disabled));
+    let open = frame(&app, Some(&composing), || {});
     run(&app, &open, named(&open, "Plum").id, Press);
     assert_eq!(count.get(), 1);
 }
@@ -753,4 +777,564 @@ fn drawer_actions_resolve_in_the_frame_that_changes_its_height() {
     }
     run(&app, &resized, done, Press);
     assert_eq!(count.get(), 1);
+}
+
+// ---------------------------------------------------------------- panels
+
+use mikui_core::components::{AlertDialog, Dialog, HoverCard, Popover, View};
+
+/// The forms of panel made of nodes, with the panel's role and name.
+const PANELS: [(&str, &str); 9] = [
+    ("dialog", "Edit profile"),
+    ("alert", "Delete it?"),
+    ("sized alert", "Delete it?"),
+    ("drawer", "Settings"),
+    ("plain drawer", "Settings"),
+    ("popover", "Details"),
+    ("anchored popover", "Details"),
+    ("preview", "Person"),
+    ("navigation", "Learn"),
+];
+
+/// The trigger of each form, whose panel holds `button` run by `pressed`.
+fn panel_app(
+    form: &str,
+    disabled: bool,
+    pressed: impl Fn() + Clone + 'static,
+) -> (App, &'static str) {
+    let button = || {
+        Button::new("Act")
+            .on_press(pressed.clone())
+            .disabled(disabled)
+    };
+    match form {
+        "dialog" => (
+            app(Dialog::new("Edit", "Edit profile")
+                .description("Change it")
+                .footer_button(button())),
+            "Edit",
+        ),
+        "alert" | "sized alert" => {
+            let mut alert = AlertDialog::new("Delete")
+                .title("Delete it?")
+                .description("This is final")
+                .on_cancel(pressed.clone());
+            if form == "sized alert" {
+                alert = alert.size(mikui_core::components::AlertDialogSize::Default);
+            }
+            (app(alert), "Delete")
+        }
+        "drawer" | "plain drawer" => (
+            app(Drawer::new(Button::new("Open"), "Settings")
+                .modal(form == "drawer")
+                .child(button())),
+            "Open",
+        ),
+        "popover" => (app(Popover::new("Info", "Details").child(button())), "Info"),
+        "anchored popover" => (
+            app(Popover::with_trigger(Button::new("Info"))
+                .title("Details")
+                .child(button())),
+            "Info",
+        ),
+        "preview" => (
+            app(HoverCard::with_trigger(Button::new("Profile"))
+                .heading("Person")
+                .content("Card body")
+                .child(button())
+                .open_delay(std::time::Duration::ZERO)
+                .open_on_press(true)),
+            "Profile",
+        ),
+        "navigation" => (
+            app(mikui_core::components::NavigationMenu::new("Main").group(
+                mikui_core::components::NavigationMenuGroup::new("Learn").links([
+                    mikui_core::components::NavigationMenuLink::new("Documentation", "/docs")
+                        .current(true),
+                    mikui_core::components::NavigationMenuLink::new("Examples", "/examples"),
+                ]),
+            )),
+            "Learn",
+        ),
+        other => unreachable!("{other}"),
+    }
+}
+
+fn panel_value(form: &str) -> Option<AccessibilityValue> {
+    match form {
+        "preview" | "navigation" => None,
+        "alert" | "sized alert" => Some(AccessibilityValue::AlertDialog),
+        _ => Some(AccessibilityValue::Dialog),
+    }
+}
+
+/// The published panel of `form`.
+fn panel_node<'a>(plan: &'a Plan, form: &str, name: &str) -> Option<&'a AccessibilityNode> {
+    plan.nodes.iter().find(|node| {
+        node.name.as_deref() == Some(name)
+            && node.role == AccessibilityRole::Group
+            && plan.values.get(&node.id) == panel_value(form).as_ref()
+    })
+}
+
+#[test]
+fn panels_are_published_pressed_once_and_refused_when_gone() {
+    for (form, name) in PANELS {
+        let (count, pressed) = counter();
+        let (app, trigger) = panel_app(form, false, pressed);
+        let closed = first(&app);
+        assert!(panel_node(&closed, form, name).is_none(), "{form}");
+        let trigger_id = named(&closed, trigger).id;
+        assert_eq!(
+            named(&closed, trigger).role,
+            AccessibilityRole::Disclosure { expanded: false },
+            "{form}"
+        );
+        let open = run(&app, &closed, trigger_id, Press);
+        let panel = panel_node(&open, form, name)
+            .unwrap_or_else(|| panic!("{form}: {:?} {:?}", open.nodes, open.values));
+        assert!(!panel.pressable, "{form}");
+        match form {
+            "navigation" => {
+                assert_eq!(
+                    named(&open, "Documentation").role,
+                    AccessibilityRole::Link { current: true }
+                );
+                assert_eq!(
+                    named(&open, "Examples").role,
+                    AccessibilityRole::Link { current: false }
+                );
+            }
+            "alert" | "sized alert" => {
+                assert_eq!(panel.help.as_deref(), Some("This is final"));
+                let cancel = named(&open, "Cancel").id;
+                let after = run(&app, &open, cancel, Press);
+                assert_eq!(count.get(), 1, "{form}");
+                assert!(panel_node(&after, form, name).is_none(), "{form}");
+                refused(&app, &after, cancel);
+                assert!(open
+                    .published
+                    .resolve_action(&app.borrow(), cancel, Press)
+                    .is_none());
+            }
+            _ => {
+                let act = named(&open, "Act").id;
+                run(&app, &open, act, Press);
+                assert_eq!(count.get(), 1, "{form}");
+            }
+        }
+    }
+}
+
+/// Every element of the state `make` builds: what it offers is accepted by
+/// dispatch, and what it does not offer is refused. Each action gets its own
+/// copy of the state.
+fn assert_offers(state: &str, make: &dyn Fn() -> (App, Plan)) {
+    let (_, plan) = make();
+    assert!(!plan.nodes.is_empty(), "{state}");
+    for index in 0..plan.nodes.len() {
+        for action in [Focus, Press] {
+            let (app, plan) = make();
+            let node = &plan.nodes[index];
+            let offered = match action {
+                Press => node.pressable,
+                _ => node.focusable,
+            };
+            let request = plan
+                .published
+                .resolve_action(&app.borrow(), node.id, action);
+            let accepted = request.is_some() && dispatch_action(&app, request);
+            assert_eq!(accepted, offered, "{state}: {action:?} on {node:?}");
+        }
+    }
+}
+
+fn opened(form: &str, disabled: bool) -> (App, Plan) {
+    let (app, trigger) = panel_app(form, disabled, || {});
+    let closed = first(&app);
+    let open = run(&app, &closed, named(&closed, trigger).id, Press);
+    (app, open)
+}
+
+/// The same panels with more content, before and after the frame that paints
+/// it.
+fn grow(app: &App) {
+    let app = app.borrow();
+    let core = app.core().unwrap().clone();
+    let mut core = core.borrow_mut();
+    let tree = core.tree_mut();
+    let mut pending = vec![tree.root()];
+    while let Some(id) = pending.pop() {
+        let node = tree.get(id).unwrap();
+        if matches!(&node.kind, NodeKind::Button(button) if button.label == "Act" || button.label == "Cancel")
+        {
+            let parent = node.parent.unwrap();
+            tree.push_text(parent, "More", mikui_runtime::TextVariant::Body, "")
+                .unwrap();
+            return;
+        }
+        pending.extend(node.children.iter().copied());
+    }
+}
+
+#[test]
+fn panels_offer_only_what_dispatch_accepts() {
+    for (form, name) in PANELS {
+        for disabled in [false, true] {
+            let state = format!("{form} closed, disabled {disabled}");
+            assert_offers(&state, &|| {
+                let (app, _) = panel_app(form, disabled, || {});
+                let plan = first(&app);
+                (app, plan)
+            });
+            let state = format!("{form} open, disabled {disabled}");
+            assert_offers(&state, &|| opened(form, disabled));
+        }
+        if form == "navigation" {
+            continue;
+        }
+        // Content that grew, in the frame that paints it.
+        assert_offers(&format!("{form} grown"), &|| {
+            let (app, open) = opened(form, false);
+            let grown = frame(&app, Some(&open), || grow(&app));
+            (app, grown)
+        });
+        // Before that frame the published elements are stale: all refused.
+        let (app, open) = opened(form, false);
+        grow(&app);
+        for node in &open.nodes {
+            refused(&app, &open, node.id);
+        }
+        // Closing: nothing of the panel is accepted once Escape has run.
+        let (app, open) = opened(form, false);
+        let panel = panel_node(&open, form, name).unwrap().id;
+        let inside: Vec<_> = open
+            .nodes
+            .iter()
+            .filter(|node| {
+                std::iter::successors(node.parent, |id| {
+                    open.nodes.iter().find(|n| n.id == *id)?.parent
+                })
+                .any(|id| id == panel)
+            })
+            .map(|node| node.id)
+            .collect();
+        assert!(!inside.is_empty(), "{form}");
+        let after = frame(&app, Some(&open), || {
+            let mut app = app.borrow_mut();
+            let key = PhysicalKey::Code(KeyCode::Escape);
+            if app.route_overlay_key(key, true, false, false).is_some() {
+                app.route_overlay_key(key, false, false, false);
+            } else if !app.route_anchored_key(key, None, false) {
+                app.apply_custom_control_key_down(key, false);
+            }
+        });
+        assert!(panel_node(&after, form, name).is_none(), "{form}: closed");
+        for id in inside {
+            refused(&app, &after, id);
+            for action in [Focus, Press] {
+                let request = open.published.resolve_action(&app.borrow(), id, action);
+                assert!(!dispatch_action(&app, request), "{form} {action:?}");
+            }
+        }
+    }
+}
+
+/// The page behind an open modal has no element, and the requests made for it
+/// before are refused.
+#[test]
+fn what_is_behind_an_open_modal_is_refused() {
+    for form in ["dialog", "alert", "drawer"] {
+        let (app, open) = opened(form, false);
+        let (closed_app, trigger) = panel_app(form, false, || {});
+        let closed = first(&closed_app);
+        let behind = named(&closed, trigger).id;
+        assert!(find(&open, trigger).is_none(), "{form}");
+        refused(&app, &open, behind);
+        assert_offers(&format!("behind {form}"), &|| opened(form, false));
+    }
+}
+
+/// A toast, or a panel, is painted after the page it covers: it takes the
+/// higher rank that inspection reads.
+#[test]
+fn a_panel_is_ranked_above_what_it_covers() {
+    let app = app(View::new()
+        .child(Button::new("Under").on_press(|| {}))
+        .child(Popover::new("Info", "Details").child(Button::new("Act"))));
+    let closed = first(&app);
+    let open = run(&app, &closed, named(&closed, "Info").id, Press);
+    let rank = |name: &str| open.paint[&named(&open, name).id];
+    assert!(rank("Act") > rank("Under"), "{:?}", open.paint);
+}
+
+#[test]
+fn disabled_triggers_and_composing_editors_offer_only_what_dispatch_accepts() {
+    type Make = fn() -> App;
+    let closed: [(&str, Make); 3] = [
+        ("disabled alert", || {
+            app(AlertDialog::new("Delete")
+                .title("Delete it?")
+                .disabled(true))
+        }),
+        ("disabled preview", || {
+            app(HoverCard::with_trigger(Button::new("Profile"))
+                .content("Card body")
+                .open_on_press(true)
+                .disabled(true))
+        }),
+        ("disabled drawer button", || {
+            app(Drawer::new(Button::new("Open").disabled(true), "Settings"))
+        }),
+    ];
+    for (state, make) in closed {
+        assert_offers(state, &|| {
+            let app = make();
+            let plan = first(&app);
+            (app, plan)
+        });
+    }
+    // Marked text in a Combobox of a panel.
+    assert_offers("composing in a drawer", &|| {
+        let app = app(Drawer::new(Button::new("Open"), "Settings")
+            .modal(false)
+            .child(
+                mikui_core::components::Combobox::new("Fruit")
+                    .item("Apple")
+                    .item("Plum"),
+            ));
+        let closed = first(&app);
+        let open = run(&app, &closed, named(&closed, "Open").id, Press);
+        let focused = run(&app, &open, named(&open, "Fruit").id, Focus);
+        let listed = combobox_key(&app, &focused, KeyCode::ArrowDown);
+        {
+            let mut app = app.borrow_mut();
+            app.ime_target = app.interaction.focused_node;
+            app.apply_text_field_ime(crate::platform::Ime::Enabled);
+            let preedit = crate::platform::Ime::Preedit("x".into(), None);
+            assert!(app.apply_text_field_ime(preedit));
+        }
+        let composing = frame(&app, Some(&listed), || {});
+        (app, composing)
+    });
+    // The mobile Sidebar, closed and open.
+    let sidebar = || {
+        let core = mikui_core::components::View::new().child(Button::new("Home").on_press(|| {}));
+        let app = crate::Mikui::new()
+            .unwrap()
+            .with_sidebar(crate::sidebar::WgpuSidebar::new(
+                "Navigation",
+                core,
+                Button::new("After").on_press(|| {}),
+            ))
+            .into_app();
+        let app = Rc::new(RefCell::new(app));
+        let plan = frame(&app, None, || {
+            app.borrow_mut().set_surface_size(400, 600, 1.0)
+        });
+        (app, plan)
+    };
+    assert_offers("sidebar closed", &sidebar);
+    assert_offers("sidebar open", &|| {
+        let (app, closed) = sidebar();
+        let trigger = app.borrow().sidebar.as_ref().unwrap().trigger;
+        let open = frame(&app, Some(&closed), || {
+            let mut app = app.borrow_mut();
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == trigger);
+            let point = hit.expect("the trigger").rect.center();
+            app.handle_mouse_press(point, std::time::Instant::now());
+            app.handle_mouse_release(point);
+        });
+        assert!(open
+            .nodes
+            .iter()
+            .any(|node| { open.values.get(&node.id) == Some(&AccessibilityValue::Dialog) }));
+        (app, open)
+    });
+}
+
+#[test]
+fn a_mounted_menu_and_a_centered_drawer_offer_only_what_dispatch_accepts() {
+    let drawer = || {
+        let drawer = Drawer::new(Button::new("Open"), "Settings")
+            .wide_side(mikui_core::headless::surface::Edge::Center);
+        let app = app(drawer);
+        let closed = frame(&app, None, || {
+            app.borrow_mut().set_surface_size(800, 600, 1.0)
+        });
+        let open = run(&app, &closed, named(&closed, "Open").id, Press);
+        assert!(find(&open, "Close").is_some());
+        (app, open)
+    };
+    assert_offers("centered drawer", &drawer);
+    let mounted = || {
+        use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu as Model};
+        let app = app(View::new());
+        let slot = {
+            let app = app.borrow();
+            let core = app.core().unwrap().borrow();
+            core.tree().get(core.tree().root()).unwrap().children[0]
+        };
+        app.borrow_mut()
+            .mount_navigation_menu(
+                slot,
+                "Main",
+                "",
+                crate::components::WgpuNavigationMenu::new(
+                    Model::new(vec![NavigationItem::Group {
+                        label: "Learn".into(),
+                        links: vec![NavigationLink::new("Documentation", "/docs")],
+                    }]),
+                    false,
+                ),
+                |_, _, _| {},
+            )
+            .unwrap();
+        let plan = first(&app);
+        (app, plan)
+    };
+    assert_offers("mounted navigation closed", &mounted);
+    assert_offers("mounted navigation open", &|| {
+        let (app, closed) = mounted();
+        let open = run(&app, &closed, named(&closed, "Learn").id, Press);
+        (app, open)
+    });
+}
+
+/// What is painted over a menu row or the page takes a higher rank.
+#[test]
+fn a_toast_and_a_hover_card_rank_above_what_they_cover() {
+    let entries = (0..30).map(|index| MenuEntry::new(format!("Row {index}")));
+    let app = app(View::new()
+        .child(DropdownMenu::new(Button::new("Menu")).entries(entries.collect::<Vec<_>>()))
+        .child(ToastViewport::default()));
+    let closed = frame(&app, None, || {
+        app.borrow_mut().set_surface_size(360, 400, 1.0)
+    });
+    let open = run(&app, &closed, named(&closed, "Menu").id, Press);
+    let shown = frame(&app, Some(&open), || {
+        let mount = nodes(&app.borrow(), ToastViewport::TYPE_NAME);
+        let mut app = app.borrow_mut();
+        app.push_toast(mount, ToastVariant::Success, "Saved", None)
+            .unwrap();
+        app.update_frame();
+        app.handle_render_outcome_for_redraw(crate::render::RenderOutcome::Drawn);
+    });
+    assert_above(&shown, "Saved", "Row ");
+
+    let app = self::app(
+        View::new()
+            .child(HoverCard::new("Profile").content("Card body"))
+            .child(Button::new("Under").on_press(|| {})),
+    );
+    let closed = first(&app);
+    let shown = frame(&app, Some(&closed), || {
+        let id = nodes(&app.borrow(), "hover_card_trigger");
+        let mut app = app.borrow_mut();
+        let hit = app.hit_test_entries().iter().find(|hit| hit.node == id);
+        let point = hit.expect("the trigger").rect.center();
+        app.pointer
+            .update_cursor_raw(f64::from(point.x), f64::from(point.y));
+        let previous = app.interaction.hovered_node;
+        app.update_hovered_node();
+        app.route_anchored_hover(previous);
+        let now = std::time::Instant::now();
+        for seconds in [0, 2, 4] {
+            app.update_hover_cards(now + std::time::Duration::from_secs(seconds));
+            app.rebuild_scene_from_tree();
+        }
+    });
+    assert_above(&shown, "Card body", "Under");
+}
+
+fn nodes(app: &WgpuApp, type_name: &str) -> NodeId {
+    let core = app.core().unwrap().borrow();
+    let mut pending = vec![core.tree().root()];
+    while let Some(id) = pending.pop() {
+        let node = core.tree().get(id).unwrap();
+        if matches!(&node.kind, NodeKind::Custom { type_name: found, .. } if found == type_name) {
+            return id;
+        }
+        pending.extend(node.children.iter().copied());
+    }
+    panic!("no {type_name}")
+}
+
+/// Every element named `over` outranks each one starting with `under` that it
+/// covers, and covers at least one.
+fn assert_above(plan: &Plan, over: &str, under: &str) {
+    let top = plan
+        .nodes
+        .iter()
+        .find(|node| node.name.as_deref() == Some(over))
+        .unwrap_or_else(|| panic!("missing {over} in {:?}", plan.nodes));
+    let [x, y, width, height] = top.bounds;
+    let covered: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter(|node| node.name.as_deref().is_some_and(|n| n.starts_with(under)))
+        .filter(|node| {
+            let [a, b, w, h] = node.bounds;
+            a < x + width && x < a + w && b < y + height && y < b + h
+        })
+        .collect();
+    assert!(
+        !covered.is_empty(),
+        "{over} covers no {under}: {:?}",
+        plan.nodes
+    );
+    for node in covered {
+        assert!(
+            plan.paint[&top.id] > plan.paint[&node.id],
+            "{over} {node:?} {:?}",
+            plan.paint
+        );
+    }
+}
+
+fn escape(app: &App) {
+    let mut app = app.borrow_mut();
+    let key = PhysicalKey::Code(KeyCode::Escape);
+    if app.route_overlay_key(key, true, false, false).is_some() {
+        app.route_overlay_key(key, false, false, false);
+    } else if !app.route_anchored_key(key, None, false) {
+        app.apply_custom_control_key_down(key, false);
+    }
+}
+
+/// The ids below the panel, and the panel's own.
+fn panel_ids(plan: &Plan, form: &str, name: &str) -> Vec<u64> {
+    let panel = panel_node(plan, form, name)
+        .unwrap_or_else(|| panic!("{form}: {:?}", plan.nodes))
+        .id;
+    plan.nodes
+        .iter()
+        .filter(|node| {
+            node.id == panel
+                || std::iter::successors(node.parent, |id| {
+                    plan.nodes.iter().find(|n| n.id == *id)?.parent
+                })
+                .any(|id| id == panel)
+        })
+        .map(|node| node.id)
+        .collect()
+}
+
+#[test]
+fn a_reopened_panel_has_new_ids() {
+    for (form, name) in PANELS {
+        let (app, trigger) = panel_app(form, false, || {});
+        let closed = first(&app);
+        let open = run(&app, &closed, named(&closed, trigger).id, Press);
+        let before = panel_ids(&open, form, name);
+        let after = frame(&app, Some(&open), || escape(&app));
+        assert!(panel_node(&after, form, name).is_none(), "{form}: closed");
+        let again = run(&app, &after, named(&after, trigger).id, Press);
+        for id in panel_ids(&again, form, name) {
+            assert!(!before.contains(&id), "{form}: id {id} was reused");
+        }
+    }
 }

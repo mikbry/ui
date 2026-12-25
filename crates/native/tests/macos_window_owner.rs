@@ -790,6 +790,34 @@ mod appkit {
         assert!(query::<Id>(heading, c"accessibilityLabel").is_null());
         assert!(query::<Id>(heading, c"accessibilityValue").is_null());
 
+        // A dialog and an alert dialog are groups that say which they are.
+        for (value, subrole) in [
+            (AccessibilityValue::Dialog, c"AXDialog"),
+            (AccessibilityValue::AlertDialog, c"AXApplicationAlertDialog"),
+        ] {
+            let panel = AccessibilityNode {
+                help: Some("This is final".into()),
+                ..node(1, None, AccessibilityRole::Group, "Delete it?", false)
+            };
+            assert!(attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![panel],
+                None,
+                [(1, value)].into(),
+            ));
+            let group: Id = query(query(view, c"accessibilityChildren"), c"firstObject");
+            for (key, want) in [
+                (c"accessibilityRole", c"AXGroup"),
+                (c"accessibilitySubrole", subrole),
+                (c"accessibilityLabel", c"Delete it?"),
+                (c"accessibilityHelp", c"This is final"),
+            ] {
+                let found: Id = query(group, key);
+                assert_eq!(CStr::from_ptr(query(found, c"UTF8String")), want);
+            }
+            attachment.invalidate();
+        }
+
         // A password exposes secure semantics and bullets, also when it is
         // edited, cleared and typed again, and a change notification reads the
         // same bullets. The same element drops both when the editor becomes an
@@ -1132,6 +1160,20 @@ mod appkit {
             query::<Bool>(child(list, 0), c"isAccessibilitySelected"),
             Bool::from(true)
         );
+        // A combo box that no longer holds its text keeps no old value.
+        attachment.invalidate();
+        let editor = AccessibilityNode {
+            pressable: false,
+            ..node(60, None, disclosure, "Dessert", true)
+        };
+        assert!(attachment.publish_with_values(
+            attachment.generation().unwrap(),
+            vec![editor],
+            None,
+            [(60, AccessibilityValue::Combobox)].into(),
+        ));
+        assert!(query::<Id>(child(view, 0), c"accessibilityValue").is_null());
+
         // A menu item that opens a submenu holds it.
         attachment.invalidate();
         let at = |bounds, node: AccessibilityNode| AccessibilityNode { bounds, ..node };
@@ -1179,6 +1221,7 @@ mod appkit {
         for node in over_rows.iter_mut().filter(|n| n.id == 60 || n.id == 61) {
             node.bounds = [10.0, 10.0, 80.0, 20.0];
         }
+        let painted = (nodes.clone(), over_rows.clone(), values.clone());
         assert!(attachment.publish_with_values(
             attachment.generation().unwrap(),
             nodes,
@@ -1235,6 +1278,55 @@ mod appkit {
             ));
             let nested = child(child(child(child(view, 0), 1), 0), 0);
             assert_eq!(at_center(child(child(view, 0), 0)), nested);
+            // Where the publisher says what was painted last, that wins, not
+            // the role: a status over a menu row.
+            attachment.invalidate();
+            let nodes = vec![
+                node(20, None, group, "Menu", false),
+                item(21, 20, button, "Copy"),
+                node(70, None, group, "Saved", false),
+            ];
+            let nodes = nodes
+                .into_iter()
+                .map(|node| at([10.0, 10.0, 80.0, 20.0], node))
+                .collect();
+            assert!(attachment.publish_in_paint_order(
+                attachment.generation().unwrap(),
+                nodes,
+                None,
+                [
+                    (20, AccessibilityValue::Menu),
+                    (21, menu_item()),
+                    (70, AccessibilityValue::Dialog),
+                ]
+                .into(),
+                [(20, 1), (21, 2), (70, 3)].into(),
+            ));
+            let above = child(view, 1);
+            assert_eq!(property(above, c"accessibilitySubrole"), c"AXDialog");
+            assert_eq!(at_center(child(child(view, 0), 0)), above);
+            // With paint ranks, as an application publishes: a submenu is
+            // still found outside its opener, and over its parent's rows.
+            let (outside, over, values) = painted;
+            let ranks = [(70, 0), (20, 1), (21, 2), (22, 3), (60, 4), (61, 5)];
+            for (nodes, covering) in [(outside, false), (over, true)] {
+                attachment.invalidate();
+                assert!(attachment.publish_in_paint_order(
+                    attachment.generation().unwrap(),
+                    nodes,
+                    None,
+                    values.clone().into(),
+                    ranks.into(),
+                ));
+                let menu = child(view, 0);
+                let nested = child(child(child(menu, 1), 0), 0);
+                if covering {
+                    assert_eq!(at_center(child(menu, 0)), nested);
+                } else {
+                    assert_eq!(at_center(nested), nested, "a ranked submenu row");
+                    assert_eq!(at_center(child(menu, 0)), child(menu, 0));
+                }
+            }
         }
 
         window.close();

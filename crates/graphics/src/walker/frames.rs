@@ -161,6 +161,8 @@ pub struct FrameSnapshot {
     clips: HashMap<NodeId, PaintClip>,
     /// The same around each list lifted out of its card, where it was painted.
     floating_clips: HashMap<NodeId, PaintClip>,
+    /// Where in the scene each node, and each lifted list, starts to paint.
+    painted_at: HashMap<(NodeId, bool), usize>,
     spinner_geometry: bool,
     overlays: OverlayFrames,
     /// Tooltips painted outside the layout, by their tooltip node.
@@ -192,6 +194,15 @@ impl FrameSnapshot {
             .or_else(|| self.clips.get(&node))
     }
 
+    #[allow(dead_code)] // Read where an accessibility host is compiled.
+    pub(crate) fn painted_at(&self, node: NodeId, floating: bool) -> Option<usize> {
+        let lifted = floating.then(|| self.painted_at.get(&(node, true)));
+        let found = lifted
+            .flatten()
+            .or_else(|| self.painted_at.get(&(node, false)));
+        found.copied()
+    }
+
     /// Read from the finished scene the clip in force at each mark: every open
     /// clip as it stood when pushed, a rotated one as its bounding box.
     pub(super) fn record_clips(&mut self, scene: &Scene, marks: &PaintMarks) {
@@ -212,6 +223,7 @@ impl FrameSnapshot {
                 .unwrap_or(ActiveTransform::IDENTITY);
             let clip = clips.last().unwrap_or(&outermost).clone();
             while let Some(mark) = marks.next_if(|mark| mark.at == at) {
+                self.painted_at.insert((mark.node, mark.floating), at);
                 if mark.floating {
                     self.floating_clips.insert(mark.node, clip.clone());
                 } else {
@@ -282,6 +294,7 @@ impl FrameSnapshot {
             menubar_transforms: HashMap::new(),
             clips: HashMap::new(),
             floating_clips: HashMap::new(),
+            painted_at: HashMap::new(),
             spinner_geometry: registry.spinner_geometry,
             overlays,
             nodes: HashMap::new(),

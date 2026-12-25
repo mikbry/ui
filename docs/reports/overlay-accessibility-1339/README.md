@@ -1,11 +1,11 @@
 # What a screen reader is given while an overlay is open
 
 Measurement for [#1339](https://github.com/mikbry/ui/issues/1339), before its
-product steps and after the first two.
+product steps and after the first three.
 
 The sections from "Table" to "Not measured" record the state **before** that
 step, measured at `1d3775cc843bcc9e342ed19df107956b1be108d5` plus test-only
-changes. The two "After" sections record what changed.
+changes. The three "After" sections record what changed.
 
 ## Reproduce
 
@@ -368,3 +368,68 @@ Limits of this step:
 - Windows and Linux publish none of the parts, and have no roles for them yet.
 - Not covered: the roles of Dialog, Alert Dialog, Drawer, Popover and Sidebar,
   Navigation Menu, and `HoverCard::with_trigger`.
+
+## After the third product step
+
+The panels made of nodes are now described: Dialog, both Alert Dialog forms,
+Drawer, mobile Sidebar, both Popover forms, `HoverCard::with_trigger` with
+`open_on_press` and both Navigation Menu forms. The listings are asserted in
+`overlay_accessibility_expected.rs`; geometry, focus, clipping, hidden owners
+and leaving in `overlay_accessibility_panel_tests.rs`; presses and refusals in
+`appkit_accessibility/overlay_tests.rs`. The real-window test
+`crates/native/tests/macos_window_owner.rs` reads back the dialog and alert
+dialog groups. No screen reader was run. The canvas and Console columns are as
+before.
+
+| Overlay and form | macOS before | macOS after | Windows and Linux before | Windows and Linux after |
+|---|---|---|---|---|
+| Dialog | partly | yes | partly | partly: the shared tree has the role, name and description; relations are not mapped |
+| Alert Dialog, both forms | partly | yes | partly | partly: the same |
+| Drawer, modal and not | partly | yes | partly | partly: the same |
+| Mobile Sidebar | partly | yes | partly | partly: the panel node is still dropped |
+| Popover, `new` | partly | yes | partly | partly: the panel node is still dropped |
+| Popover, `with_trigger` | partly | yes | partly | partly: as Dialog |
+| Hover Card, `with_trigger` with `open_on_press` | partly | yes: a named group, not a dialog | partly | partly |
+| Navigation Menu, component | partly | yes; its links have no press | partly | partly: unchanged roles for links |
+| Navigation Menu, mounted | partly | yes; there is no panel node, so a trigger controls the menu | no | no |
+
+What holds for them:
+
+- A panel is named by its visible title and described by its visible
+  description. A panel without a title has no name, except that a
+  `Popover::with_trigger` without a title and a preview without a heading keep
+  the label their component declares. Dialog and Alert Dialog declare no
+  attributes, so the graphics host reads their role and texts from their state.
+  The title stays a heading child, also in the Alert Dialog with no size, which
+  draws it as plain text.
+- A trigger says whether it is open and, while open, controls its panel. A
+  trigger behind an open modal is out of scope, as the page is.
+- A preview trigger whose button has no handler is pressable and, as before, is
+  not a keyboard focus stop.
+- Behind a modal the page is left out. Behind a Popover, a preview, a Navigation
+  Menu or a Drawer that is not modal it stays.
+- A panel whose trigger has left the screen stays published, and focus is still
+  reported. `Popover::new` paints nothing once its trigger is off screen, so it
+  publishes nothing then.
+- A request made between a change of content and the next frame is refused as
+  stale, and works from the next frame.
+- A Dialog under an owner that is `hidden` is still painted by this renderer;
+  the tree publishes nothing of it.
+- A click on a Navigation Menu link does nothing on this renderer, so no press
+  is offered.
+- Inspection by position now returns the topmost painted element: the host
+  passes the paint order with the nodes.
+
+Limits of this step:
+
+- Windows and Linux map neither the new relations nor painted rows yet.
+- AppKit has no notification of a dialog appearing beyond the layout change the
+  native window class already posts.
+- A form that no input opens on this renderer is as before.
+
+### Sheet
+
+`WgpuSheet` paints into a `Scene` that a host drives. It has no node in the app
+tree, so it publishes nothing, and this work does not change it. An application
+tree that wants a panel on a side uses `Drawer::side` with `Edge::Left` or
+`Edge::Right`, which is described as every other Drawer is.

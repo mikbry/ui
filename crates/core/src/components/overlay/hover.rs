@@ -68,6 +68,12 @@ pub fn hover_anchor(tree: &AppTree, trigger: NodeId) -> bool {
     parts(tree, trigger).is_some()
 }
 
+/// Whether a press on this trigger opens and closes its preview.
+pub fn opens_on_press(tree: &AppTree, trigger: NodeId) -> bool {
+    tree.binding::<Timing>(trigger)
+        .is_some_and(|timing| timing.open_on_press)
+}
+
 /// Whether keyboard focus alone can start a preview.
 pub fn preview_on_focus(tree: &AppTree, trigger: NodeId) -> bool {
     tree.binding::<Timing>(trigger)

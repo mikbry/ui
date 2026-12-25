@@ -1164,6 +1164,32 @@ fn drawer_not_modal() {
     press_button("Drawer (not modal)", drawer(false), "Open");
 }
 
+/// From 768 px the surface is a centered dialog with a close button.
+fn responsive_drawer() -> Drawer {
+    drawer(true).wide_side(mikui_core::headless::surface::Edge::Center)
+}
+
+#[test]
+fn drawer_centered_when_wide() {
+    press_button("Drawer (centered from 768px)", responsive_drawer(), "Open");
+}
+
+#[test]
+fn drawer_at_the_bottom_when_narrow() {
+    let mut app = app_of(page(responsive_drawer()), NARROW);
+    let closed = texts(&app);
+    let trigger = button(&app, "Open");
+    let panel = panel_of(&app, trigger);
+    click(&mut app, trigger);
+    record_panel(
+        "Drawer (the same, below 768px)",
+        app,
+        closed,
+        trigger,
+        panel,
+    );
+}
+
 #[test]
 fn toast() {
     let mut app = app_with(ToastViewport::default());
