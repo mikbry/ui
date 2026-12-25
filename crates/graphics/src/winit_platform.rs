@@ -30,9 +30,10 @@ use winit::event::{
     DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{CursorIcon, Window, WindowId as NativeId};
+use winit::window::{CursorIcon, Window, WindowId as NativeId, WindowLevel};
 
 use self::turns::{Step, Turns};
+use crate::frame_probe::{self, FrameOutcome};
 
 /// The title and content size of a window whose options give none.
 const TITLE: &str = "mikui";
@@ -46,6 +47,39 @@ pub(crate) enum Native {
     Suspended,
     /// Text of a key press that a test sent.
     Typed(String),
+}
+
+/// One event the loop delivered and how long the interface thread was busy
+/// with it, for a run that records frame times.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Delivered {
+    pub kind: &'static str,
+    pub started: Instant,
+    /// From the delivery to its return, view runs included.
+    pub total: Duration,
+    /// The part of `total` spent blocked until the system gave a drawable.
+    pub drawable_wait: Duration,
+    /// `None` when no frame was asked of the surface.
+    pub frame: Option<FrameOutcome>,
+}
+
+/// Sees each delivered event; the input it returns is delivered next.
+pub(crate) type Measure = Box<dyn FnMut(&Delivered) -> Option<DebugInput>>;
+
+fn kind(event: &PlatformEvent) -> &'static str {
+    match event {
+        PlatformEvent::Started => "started",
+        PlatformEvent::Wake => "wake",
+        PlatformEvent::Waiting => "waiting",
+        PlatformEvent::Timer(_) => "timer",
+        PlatformEvent::Redraw(_) => "redraw",
+        PlatformEvent::Resized { .. } => "resized",
+        PlatformEvent::Input { .. } => "input",
+        PlatformEvent::CloseRequested(_) => "close",
+        PlatformEvent::Native(_) => "native",
+        _ => "other",
+    }
 }
 
 /// What a user does to the window, for tests: it takes the same way as what
@@ -130,6 +164,8 @@ struct State {
     last_window: u64,
     visible: bool,
     host: Option<Rc<dyn PlatformHost>>,
+    /// Set only for a recorded run.
+    measure: Option<Measure>,
     /// Windows whose input method is on.
     ime_on: Vec<WindowId>,
 }
@@ -275,6 +311,7 @@ impl WinitPlatform {
                 last_window: 0,
                 visible: true,
                 host: None,
+                measure: None,
                 ime_on: Vec::new(),
             },
             source: Some(source),
@@ -288,6 +325,11 @@ impl WinitPlatform {
     /// Use `host`'s clipboard as the platform's.
     pub fn set_platform_host(&mut self, host: Rc<dyn PlatformHost>) {
         self.state.host = Some(host);
+    }
+
+    /// Time every delivered event and tell `measure`.
+    pub(crate) fn measure(&mut self, measure: Measure) {
+        self.state.measure = Some(measure);
     }
 
     /// Create windows that are never shown, for tests.
@@ -419,7 +461,13 @@ impl Platform for Running<'_> {
         let attributes = Window::default_attributes()
             .with_title(title)
             .with_inner_size(LogicalSize::new(f64::from(size.0), f64::from(size.1)))
-            .with_visible(self.state.visible);
+            .with_visible(self.state.visible)
+            // A covered window draws nothing, so a recorded one stays on top.
+            .with_window_level(if self.state.measure.is_some() {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
         let window = self
             .event_loop
             .create_window(attributes)
@@ -491,14 +539,40 @@ impl Driver<'_> {
         if self.done {
             return;
         }
+        let timed = self.state.measure.is_some().then(|| {
+            frame_probe::start();
+            (kind(&event), Instant::now())
+        });
         let mut platform = Running {
             state: &mut *self.state,
             event_loop,
         };
         let flow = self.app.deliver(&mut platform, event);
+        if let Some((kind, started)) = timed {
+            self.report(kind, started);
+        }
         if flow.is_break() || self.state.shared.borrow().failure.is_some() {
             self.done = true;
             event_loop.exit();
+        }
+    }
+
+    /// Tell the recorder about the event that just returned.
+    fn report(&mut self, kind: &'static str, started: Instant) {
+        let total = started.elapsed();
+        let probe = frame_probe::finish();
+        let Some(measure) = self.state.measure.as_mut() else {
+            return;
+        };
+        let input = measure(&Delivered {
+            kind,
+            started,
+            total,
+            drawable_wait: probe.drawable_wait,
+            frame: probe.frame,
+        });
+        if let Some(input) = input {
+            self.state.shared.borrow_mut().debug_input.push_back(input);
         }
     }
 
