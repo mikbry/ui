@@ -50,6 +50,7 @@ mod cases {
             executor,
         ),
         ("a_flood_of_wakes_delays_nothing", flood),
+        ("a_starving_loop_fails_the_flood_check", starving),
         ("refused_content_leaves_the_event_loop_unused", refused),
         (
             "the_clipboard_is_the_host_the_platform_was_given",
@@ -397,14 +398,101 @@ mod cases {
         assert!(ran.get());
     }
 
-    /// What has to get through while wakes never stop.
+    /// Wakes to see before anything is asked for, so that the flood is running.
+    const ASK_AFTER: usize = 100;
+    /// A timer due at once is served in the turn after the one that set it,
+    /// which begins with one more wake.
+    const TIMER_WAKES: usize = 1;
+    /// Redraws, input and a close request go through the system's queue, whose
+    /// timing the loop does not control, so the bound is generous.
+    const SYSTEM_WAKES: usize = 100_000;
+
+    #[derive(Clone, Copy)]
+    enum Seen {
+        Wake,
+        Waiting,
+        Timer,
+        Redraw,
+        Input,
+        Closed,
+    }
+
+    /// What has to get through while wakes never stop. It counts events and
+    /// never reads a clock, so the machine's speed changes nothing.
     #[derive(Default)]
-    struct Served {
+    struct Flood {
+        /// Whether a redraw, and input with a close request, must come too.
+        draws: bool,
+        clicks: bool,
         wakes: usize,
+        /// The turn under way has had its wake.
+        woken: bool,
         timer: bool,
         redraw: bool,
         input: bool,
+        /// The wakes seen when the window could be asked to close.
+        close_at: Option<usize>,
         closed: bool,
+    }
+
+    impl Flood {
+        fn new(draws: bool, clicks: bool) -> Self {
+            Self {
+                draws,
+                clicks,
+                ..Self::default()
+            }
+        }
+
+        fn see(&mut self, seen: Seen) -> Result<(), String> {
+            let asked = self.wakes >= ASK_AFTER;
+            match seen {
+                Seen::Wake => {
+                    self.wakes += 1;
+                    self.woken = true;
+                }
+                Seen::Waiting => {
+                    if self.wakes > 0 && !std::mem::take(&mut self.woken) {
+                        return Err("the flood stopped: a turn had no wake".into());
+                    }
+                }
+                Seen::Timer => self.timer = true,
+                // A new window draws by itself before it is asked to.
+                Seen::Redraw => self.redraw |= asked,
+                Seen::Input => self.input |= asked,
+                Seen::Closed => self.closed = true,
+            }
+            let drawn = self.redraw || !self.draws;
+            if self.clicks && self.input && drawn && self.close_at.is_none() {
+                self.close_at = Some(self.wakes);
+            }
+            let after = self.wakes.saturating_sub(ASK_AFTER);
+            if !self.timer && after > TIMER_WAKES {
+                return Err(format!(
+                    "the timer was not served within {TIMER_WAKES} wake"
+                ));
+            }
+            if after > SYSTEM_WAKES {
+                if !drawn {
+                    return Err(format!("no redraw within {SYSTEM_WAKES} wakes"));
+                }
+                if self.clicks && !self.input {
+                    return Err(format!("no input within {SYSTEM_WAKES} wakes"));
+                }
+            }
+            match self.close_at {
+                Some(at) if !self.closed && self.wakes - at > SYSTEM_WAKES => Err(format!(
+                    "the close request was not served within {SYSTEM_WAKES} wakes"
+                )),
+                _ => Ok(()),
+            }
+        }
+
+        fn done(&self) -> bool {
+            self.timer
+                && (self.redraw || !self.draws)
+                && (!self.clicks || (self.input && self.closed))
+        }
     }
 
     fn flood() {
@@ -423,16 +511,14 @@ mod cases {
                 thread::yield_now();
             }
         });
-        /// Far below the case's deadline: served late is not served.
-        const SOON: Duration = Duration::from_secs(10);
-        let served = Rc::new(RefCell::new(Served::default()));
-        let got = Rc::clone(&served);
+        let check = Rc::new(RefCell::new(Flood::new(DRAWS, cfg!(target_os = "macos"))));
+        let failure = Rc::new(RefCell::new(None));
+        let (checked, failed) = (Rc::clone(&check), Rc::clone(&failure));
         let window = Rc::new(Cell::new(None));
-        let started = Instant::now();
         platform
             .run(ApplicationState::new(move |platform, event| {
-                let mut got = got.borrow_mut();
-                match event {
+                let mut check = checked.borrow_mut();
+                let seen = match event {
                     PlatformEvent::Started => {
                         window.set(Some(
                             platform
@@ -441,52 +527,96 @@ mod cases {
                         ));
                         #[cfg(target_os = "macos")]
                         mac::order_in();
-                        platform.set_timer(PAUSE, START);
+                        None
                     }
                     PlatformEvent::Wake => {
-                        got.wakes += 1;
                         platform.wake_handle().wake().expect("the loop is open");
+                        Some(Seen::Wake)
                     }
-                    PlatformEvent::Timer(START) => {
-                        got.timer = true;
-                        platform.request_redraw(window.get().expect("a window"));
-                        #[cfg(target_os = "macos")]
-                        mac::click(20.0, 20.0);
-                    }
-                    PlatformEvent::Redraw(_) if got.timer => got.redraw = true,
+                    PlatformEvent::Waiting => Some(Seen::Waiting),
+                    PlatformEvent::Timer(START) => Some(Seen::Timer),
+                    PlatformEvent::Redraw(_) => Some(Seen::Redraw),
                     PlatformEvent::Native(_) => {
-                        got.input |= native().contains("MouseInput");
+                        native().contains("MouseInput").then_some(Seen::Input)
                     }
-                    PlatformEvent::CloseRequested(_) => {
-                        got.closed = true;
-                        return ControlFlow::Break(());
-                    }
-                    _ => {}
+                    PlatformEvent::CloseRequested(_) => Some(Seen::Closed),
+                    _ => None,
+                };
+                let Some(seen) = seen else {
+                    return ControlFlow::Continue(());
+                };
+                if let Err(error) = check.see(seen) {
+                    *failed.borrow_mut() = Some(error);
+                    return ControlFlow::Break(());
                 }
-                let drawn = got.redraw || (!DRAWS && got.timer);
+                if matches!(seen, Seen::Wake) && check.wakes == ASK_AFTER {
+                    platform.set_timer(Duration::ZERO, START);
+                    platform.request_redraw(window.get().expect("a window"));
+                    #[cfg(target_os = "macos")]
+                    mac::click(20.0, 20.0);
+                }
                 #[cfg(target_os = "macos")]
-                // Once the input is in, ask the window to close.
-                if got.input && drawn {
+                if check.close_at.is_some() {
                     mac::close_once();
                 }
-                #[cfg(not(target_os = "macos"))]
-                if drawn {
+                if check.done() {
                     return ControlFlow::Break(());
                 }
                 ControlFlow::Continue(())
             }))
             .expect("run");
-        let took = started.elapsed();
-        assert!(took < SOON, "the flood held things back for {took:?}");
         stop.store(true, Ordering::SeqCst);
         flooding.join().expect("stopped");
-        let served = served.borrow();
-        assert!(served.wakes > 10, "no flood: {} wakes", served.wakes);
-        assert!(served.timer);
-        assert!(served.redraw || !DRAWS);
-        if cfg!(target_os = "macos") {
-            assert!(served.input && served.closed);
+        if let Some(error) = failure.take() {
+            panic!("{error}");
         }
+        assert!(check.borrow().done(), "the loop ended early");
+    }
+
+    /// The flood check itself, on the events of loops that starve: no window.
+    fn starving() {
+        use Seen::{Closed, Input, Redraw, Timer, Waiting, Wake};
+
+        /// `first`, then turns of one wake each until well past every bound.
+        fn run(first: &[Seen]) -> Result<(), String> {
+            let mut check = Flood::new(true, true);
+            let turns = [Wake, Waiting]
+                .into_iter()
+                .cycle()
+                .take(2 * (ASK_AFTER + SYSTEM_WAKES + 10));
+            for seen in first.iter().copied().chain(turns) {
+                check.see(seen)?;
+                if check.done() {
+                    return Ok(());
+                }
+            }
+            Err("never refused".into())
+        }
+        /// The turns up to the one that asks, then the one that serves the
+        /// timer, then `served`.
+        fn asked(served: &[Seen]) -> Vec<Seen> {
+            let mut events = [Wake, Waiting].repeat(ASK_AFTER);
+            events.extend([Wake, Timer, Waiting]);
+            events.extend(served);
+            events
+        }
+        let refused = |events: &[Seen], with: &str| {
+            let error = run(events).expect_err(with);
+            assert!(error.starts_with(with), "{error}, not {with}");
+        };
+
+        assert_eq!(run(&asked(&[Redraw, Input, Closed])), Ok(()));
+        // What Linux and Windows wait for.
+        for (draws, events) in [(true, asked(&[Redraw])), (false, asked(&[]))] {
+            let mut check = Flood::new(draws, false);
+            assert!(events.into_iter().all(|seen| check.see(seen).is_ok()) && check.done());
+        }
+        refused(&[], "the timer was not served");
+        refused(&asked(&[]), "no redraw");
+        refused(&asked(&[Input]), "no redraw");
+        refused(&asked(&[Redraw]), "no input");
+        refused(&asked(&[Redraw, Input]), "the close request");
+        refused(&[Wake, Waiting, Waiting], "the flood stopped");
     }
 
     #[cfg(target_os = "macos")]
