@@ -1,6 +1,95 @@
+//! The AccessKit tree of one frame, translated from what
+//! [`elements`](super::super::retained_accessibility::elements) decided.
+use super::super::retained_accessibility::elements::{element, Announce, Control, Element};
 use super::{NativeAction, NativeNodeId, NativeSnapshot, Providers, Surface, WalkSnapshot};
-use accesskit::{Action, Live, Node, NodeId, Rect, Role, Tree, TreeId, TreeUpdate};
-use mikui_runtime::{AccessRole, NodeId as SourceId};
+use accesskit::{Action, Live, Node, NodeId, Rect, Role, Toggled, Tree, TreeId, TreeUpdate};
+use mikui_runtime::NodeId as SourceId;
+
+fn role_of(control: Control) -> Role {
+    match control {
+        Control::Window => Role::Window,
+        Control::Text => Role::Label,
+        Control::Heading(_) => Role::Heading,
+        Control::Image => Role::Image,
+        Control::Button => Role::Button,
+        Control::Hyperlink => Role::Link,
+        Control::ProgressBar => Role::ProgressIndicator,
+        Control::Group => Role::Group,
+        Control::Menu => Role::Menu,
+        Control::MenuBar => Role::MenuBar,
+        Control::MenuItem => Role::MenuItem,
+        Control::CheckBoxItem => Role::MenuItemCheckBox,
+        Control::RadioItem => Role::MenuItemRadio,
+        Control::List => Role::ListBox,
+        Control::ListItem => Role::ListBoxOption,
+        Control::ComboBox => Role::ComboBox,
+        Control::Dialog => Role::Dialog,
+        Control::AlertDialog => Role::AlertDialog,
+        Control::ToolTip => Role::Tooltip,
+        Control::Alert => Role::Alert,
+        Control::Status => Role::Status,
+        Control::Navigation => Role::Navigation,
+        Control::Other => Role::GenericContainer,
+    }
+}
+
+/// The patterns, states and relations of an element. Every ID named here is
+/// one of this frame: the consumer requires it.
+fn describe(node: &mut Node, element: &Element, providers: &Providers) {
+    let id = |id: NativeNodeId| NodeId(providers.ids[&id]);
+    if let Some(open) = element.expanded {
+        node.set_expanded(open);
+    }
+    // Which of the two a press does. Both change nothing but what `Click`
+    // runs; they tell the provider where a press cannot close.
+    match element.expanded {
+        Some(false) if element.press => node.add_action(Action::Expand),
+        Some(true) if element.press && !element.stays_open => node.add_action(Action::Collapse),
+        _ => {}
+    }
+    if let Some(on) = element.toggled.or(match element.control {
+        Control::RadioItem => element.selected,
+        _ => None,
+    }) {
+        node.set_toggled(Toggled::from(on));
+    }
+    if element.control == Control::ListItem {
+        if let Some(chosen) = element.selected {
+            node.set_selected(chosen);
+        }
+    }
+    if let Some(list) = element.selection {
+        if list.multiple {
+            node.set_multiselectable();
+        }
+        if list.required {
+            node.set_required();
+        }
+    }
+    if let Some(value) = &element.value {
+        node.set_value(value.as_str());
+        node.set_read_only();
+    }
+    if let Some(popup) = element.controls {
+        node.set_controls(vec![id(popup)]);
+    }
+    if !element.described_by.is_empty() {
+        node.set_described_by(
+            element
+                .described_by
+                .iter()
+                .copied()
+                .map(id)
+                .collect::<Vec<_>>(),
+        );
+    }
+    if let Some(label) = element.labelled_by {
+        node.set_labelled_by(vec![id(label)]);
+    }
+    if let Some(option) = element.active {
+        node.set_active_descendant(id(option));
+    }
+}
 
 pub(super) fn update(
     snapshot: &NativeSnapshot,
@@ -11,40 +100,17 @@ pub(super) fn update(
 ) -> TreeUpdate {
     let mut nodes = Vec::new();
     for projected in snapshot.iter() {
-        let role = match projected.role {
-            AccessRole::Window => Role::Window,
-            AccessRole::StaticText => Role::Label,
-            AccessRole::Heading(_) => Role::Heading,
-            AccessRole::Image => Role::Image,
-            // Fallbacks until these have their own roles here. Keep their
-            // names readable: a generic container is skipped.
-            AccessRole::Button
-            | AccessRole::Link
-            | AccessRole::ComboBox
-            | AccessRole::ToggleButton(_)
-            | AccessRole::Radio(_)
-            | AccessRole::Checkbox(_) => Role::Button,
-            AccessRole::ProgressBar => Role::ProgressIndicator,
-            AccessRole::Generic | AccessRole::ScrollView | AccessRole::Group => Role::Group,
-            // None of these announces by itself as a group.
-            AccessRole::Menu
-            | AccessRole::MenuBar
-            | AccessRole::ListBox
-            | AccessRole::Dialog
-            | AccessRole::AlertDialog
-            | AccessRole::Status
-            | AccessRole::Alert
-            | AccessRole::Navigation => Role::Group,
-            AccessRole::MenuItem
-            | AccessRole::MenuItemCheckbox(_)
-            | AccessRole::MenuItemRadio(_)
-            | AccessRole::ListBoxOption(_)
-            | AccessRole::Tooltip => Role::Label,
-            _ => Role::GenericContainer,
-        };
+        let element = element(snapshot, &providers.details, projected);
+        let role = role_of(element.control);
         let mut node = Node::new(role);
-        if let AccessRole::Heading(level) = projected.role {
+        if let Control::Heading(level) = element.control {
             node.set_level(usize::from(level));
+        }
+        describe(&mut node, &element, providers);
+        match element.announce {
+            Announce::Off => {}
+            Announce::Polite => node.set_live(Live::Polite),
+            Announce::Assertive => node.set_live(Live::Assertive),
         }
         // UIA takes the window title from the HWND. AccessKit labels
         // expose their value as the accessible name.

@@ -1,12 +1,21 @@
 //! Collect changes under the tree write lock. UIA delivery may synchronously
 //! reenter WM_GETOBJECT, so raise only after both tree and routes are public.
-use super::{heading_level, name, nullable, progress_range, string, Context, Provider};
-use accesskit::{Action, Live};
-use accesskit_consumer::{Node, NodeId, TreeChangeHandler};
+//!
+//! Properties are compared element by element. A menu or tooltip that opens or
+//! closes, a live region and a new choice are told by comparing presented
+//! frames, so that the empty tree of a resize or a failed frame tells nothing.
+use super::{
+    chosen, control_type, expanded_state, heading_level, is_dialog, is_list, live_setting, name,
+    nullable, one_of_several, patterns, progress_range, related_ids, string, text_value,
+    toggle_state, Context, Provider, RELATIONS,
+};
+use crate::app::retained_accessibility::elements::{Announce, Control, Heard, Notice, Shown};
+use accesskit::{Action, Live, Role};
+use accesskit_consumer::{Node, NodeId, TreeChangeHandler, TreeState};
 use std::collections::HashMap;
 use std::ptr;
 use std::sync::Weak;
-use windows::core::ComObject;
+use windows::core::{ComObject, IUnknown, Interface};
 use windows::Win32::{System::Variant::VARIANT, UI::Accessibility::*};
 
 enum Event {
@@ -24,6 +33,17 @@ impl Events {
         self.0
             .iter()
             .filter_map(|(provider, event)| matches!(event, Event::Children).then_some(provider))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn automation(&self) -> Vec<(&IRawElementProviderSimple, UIA_EVENT_ID)> {
+        self.0
+            .iter()
+            .filter_map(|(provider, event)| match event {
+                Event::Automation(id) => Some((provider, *id)),
+                _ => None,
+            })
             .collect()
     }
 
@@ -68,6 +88,8 @@ pub(super) struct Changes<'a> {
     context: Weak<Context>,
     providers: &'a mut HashMap<NodeId, ComObject<Provider>>,
     events: Events,
+    /// Relations that changed, read once every provider of the frame exists.
+    relations: Vec<(NodeId, UIA_PROPERTY_ID)>,
 }
 
 impl<'a> Changes<'a> {
@@ -79,29 +101,193 @@ impl<'a> Changes<'a> {
             context,
             providers,
             events: Events::default(),
+            relations: Vec::new(),
         }
     }
 
-    pub(super) fn finish(self) -> Events {
+    /// `heard` is given for the tree of a presented frame.
+    pub(super) fn finish(mut self, tree: &TreeState, heard: Option<&mut Heard<NodeId>>) -> Events {
+        for (id, property) in std::mem::take(&mut self.relations) {
+            let Some(node) = tree.node_by_id(id) else {
+                continue;
+            };
+            let related: Vec<_> = related_ids(&node, property)
+                .iter()
+                .filter_map(|&id| tree.node_by_tree_local_id(id, accesskit::TreeId::ROOT))
+                .filter_map(|other| self.providers.get(&other.id()))
+                .filter_map(|provider| {
+                    let simple = provider.to_interface::<nullable::Simple>().0;
+                    simple.cast::<IUnknown>().ok()
+                })
+                .collect();
+            // As AccessKit does, the old value is not told.
+            if let Ok(value) = super::relation_value(property, &related) {
+                self.push_id(id, Event::Property(property, VARIANT::default(), value));
+            }
+        }
+        if let Some(heard) = heard {
+            let now = shown(tree);
+            let providers = &self.providers;
+            let notices = heard.update(now, |id| providers.contains_key(&id), tree.root_id());
+            for notice in notices {
+                let (id, event) = match notice {
+                    Notice::MenuOpened(id) => (id, UIA_MenuOpenedEventId),
+                    Notice::MenuClosed(id) => (id, UIA_MenuClosedEventId),
+                    Notice::ToolTipOpened(id) => (id, UIA_ToolTipOpenedEventId),
+                    Notice::ToolTipClosed(id) => (id, UIA_ToolTipClosedEventId),
+                    Notice::Announced(id) => (id, UIA_LiveRegionChangedEventId),
+                    Notice::Selected(id) => (id, UIA_SelectionItem_ElementSelectedEventId),
+                    Notice::Added(id) => (id, UIA_SelectionItem_ElementAddedToSelectionEventId),
+                    Notice::Removed(id) => {
+                        (id, UIA_SelectionItem_ElementRemovedFromSelectionEventId)
+                    }
+                };
+                self.push_id(id, Event::Automation(event));
+            }
+        }
         self.events
     }
 
     fn push(&mut self, node: &Node, event: Event) {
-        if let Some(provider) = self.providers.get(&node.id()) {
+        self.push_id(node.id(), event);
+    }
+
+    fn push_id(&mut self, id: NodeId, event: Event) {
+        if let Some(provider) = self.providers.get(&id) {
             self.events
                 .0
                 .push((provider.to_interface::<nullable::Simple>().0, event));
         }
     }
+
+    /// A property of a pattern that both sides have and that differs.
+    fn changed<T: PartialEq + Into<VARIANT>>(
+        &mut self,
+        node: &Node,
+        property: UIA_PROPERTY_ID,
+        before: Option<T>,
+        after: Option<T>,
+    ) {
+        if let (Some(before), Some(after)) = (before, after) {
+            if before != after {
+                self.push(node, Event::Property(property, before.into(), after.into()));
+            }
+        }
+    }
+
+    /// The properties of patterns both sides have, and of those that came or
+    /// went.
+    fn pattern_changes(&mut self, old: &Node, new: &Node) {
+        for ((_, id, before), (.., after)) in patterns(old).into_iter().zip(patterns(new)) {
+            if before != after {
+                self.push(new, Event::Property(id, before.into(), after.into()));
+            }
+        }
+        self.changed(
+            new,
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            expanded_state(old).map(|state| state.0),
+            expanded_state(new).map(|state| state.0),
+        );
+        self.changed(
+            new,
+            UIA_ToggleToggleStatePropertyId,
+            toggle_state(old).map(|state| state.0),
+            toggle_state(new).map(|state| state.0),
+        );
+        self.changed(
+            new,
+            UIA_SelectionItemIsSelectedPropertyId,
+            chosen(old),
+            chosen(new),
+        );
+        let multiple = |node: &Node| is_list(node).then(|| node.data().is_multiselectable());
+        let required = |node: &Node| is_list(node).then(|| node.data().is_required());
+        self.changed(
+            new,
+            UIA_SelectionCanSelectMultiplePropertyId,
+            multiple(old),
+            multiple(new),
+        );
+        self.changed(
+            new,
+            UIA_SelectionIsSelectionRequiredPropertyId,
+            required(old),
+            required(new),
+        );
+        self.changed(
+            new,
+            UIA_ValueValuePropertyId,
+            text_value(old),
+            text_value(new),
+        );
+        if old.role() != new.role() {
+            let types = [old, new].map(|node| control_type(node.role()).0.into());
+            let [before, after] = types;
+            self.push(
+                new,
+                Event::Property(UIA_ControlTypePropertyId, before, after),
+            );
+        }
+        if is_dialog(old) != is_dialog(new) {
+            self.push(
+                new,
+                Event::Property(
+                    UIA_IsDialogPropertyId,
+                    is_dialog(old).into(),
+                    is_dialog(new).into(),
+                ),
+            );
+        }
+        for property in RELATIONS {
+            if related_ids(old, property) != related_ids(new, property) {
+                self.relations.push((new.id(), property));
+            }
+        }
+    }
+}
+
+/// What events compare of each element, in reading order.
+fn shown(tree: &TreeState) -> Vec<Shown<NodeId>> {
+    let mut shown = Vec::new();
+    let mut pending = vec![(tree.root(), Vec::new())];
+    while let Some((node, above)) = pending.pop() {
+        let control = match node.role() {
+            Role::Menu => Control::Menu,
+            Role::Tooltip => Control::ToolTip,
+            _ => Control::Other,
+        };
+        let announce = match live_setting(&node) {
+            Live::Off => Announce::Off,
+            Live::Polite => Announce::Polite,
+            Live::Assertive => Announce::Assertive,
+        };
+        let selected = chosen(&node);
+        let below: Vec<_> = std::iter::once(node.id())
+            .chain(above.iter().copied())
+            .collect();
+        for child in node.children().rev() {
+            pending.push((child, below.clone()));
+        }
+        if control != Control::Other || announce != Announce::Off || selected.is_some() {
+            shown.push(Shown {
+                id: node.id(),
+                control,
+                name: name(&node).map(str::to_owned),
+                announce,
+                selected: selected == Some(true),
+                multiple: one_of_several(&node),
+                above,
+            });
+        }
+    }
+    shown
 }
 
 impl TreeChangeHandler for Changes<'_> {
     fn node_added(&mut self, node: &Node) {
         self.providers
             .insert(node.id(), Provider::new(self.context.clone(), node.id()));
-        if node.live() != Live::Off && name(node).is_some() {
-            self.push(node, Event::Automation(UIA_LiveRegionChangedEventId));
-        }
     }
 
     fn node_removed(&mut self, node: &Node) {
@@ -130,12 +316,6 @@ impl TreeChangeHandler for Changes<'_> {
                 Event::Property(UIA_NamePropertyId, string(name(old)), string(name(new))),
             );
         }
-        if new.live() != Live::Off
-            && name(new).is_some()
-            && (new.live() != old.live() || name(new) != name(old))
-        {
-            self.push(new, Event::Automation(UIA_LiveRegionChangedEventId));
-        }
         if old.data().description() != new.data().description() {
             self.push(
                 new,
@@ -146,6 +326,7 @@ impl TreeChangeHandler for Changes<'_> {
                 ),
             );
         }
+        self.pattern_changes(old, new);
         // An unknown amount withdraws RangeValue. Never report a fabricated
         // old/new number across that boundary, even when the last value was zero.
         let before = progress_range(old);
@@ -161,11 +342,6 @@ impl TreeChangeHandler for Changes<'_> {
             }
         }
         for (id, before, after) in [
-            (
-                UIA_IsRangeValuePatternAvailablePropertyId,
-                before.is_some(),
-                after.is_some(),
-            ),
             (
                 UIA_IsEnabledPropertyId,
                 !old.is_disabled(),

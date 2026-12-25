@@ -215,8 +215,11 @@ The original follow-up scope below is retained as historical context.
   can be made, and compares the handlers an element would run, which
   `ActionRegistry::owned` lists for a row whose component keeps the ids.
   `AccessTree::retain_elements` lets it drop a node and keep what the node
-  paints. Its two host mappings do not yet give these elements their own
-  roles, states or relations.
+  paints. What an element says on Windows, and what a request on one of its
+  UIA patterns does, is decided from the `NativeSnapshot` in one portable
+  module (`retained_accessibility/elements.rs`); the AccessKit mapping
+  translates it and the provider only serves it. The Linux mapping does not
+  yet give these elements their own roles, states or relations.
   Toasts stay outside the modal scope where the pointer reaches them over a
   modal. The web and console hosts do not use this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`

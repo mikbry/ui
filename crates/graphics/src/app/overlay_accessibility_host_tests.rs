@@ -1503,7 +1503,6 @@ fn text_a_control_does_not_say_stays_readable() {
 }
 
 /// Each form, open, in a fresh owner: for the mapping tests of one host.
-#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 pub(in crate::app) fn each_overlay(mut run: impl FnMut(&str, Owner, Surface)) {
     for form in FORMS {
         let app = at_rest(form, WIDE);
@@ -1516,3 +1515,6 @@ pub(in crate::app) fn each_overlay(mut run: impl FnMut(&str, Owner, Surface)) {
         run(name, owner, surface);
     }
 }
+
+#[path = "overlay_accessibility_uia_tests.rs"]
+mod uia;

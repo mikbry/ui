@@ -115,6 +115,24 @@ write to initialize the slot before forwarding to the generated method.
 This avoids reading uninitialized storage or constructing a null Rust
 interface. The generated code still transfers owned interfaces on success
 and propagates failures such as `UIA_E_ELEMENTNOTAVAILABLE`.
+A sixth entry, the selection container of a selection item, is wrapped the
+same way. It is null for a radio row, which the checkbox test checks.
+
+## Open overlays (#1339)
+
+The elements of an open overlay have their own control types, patterns,
+relations and events. They are decided on every platform in
+[elements](../../../crates/graphics/src/app/retained_accessibility/elements.rs),
+translated to AccessKit nodes by the
+[mapping](../../../crates/graphics/src/app/windows_accessibility/mapping.rs) and
+served by the provider. A pattern method resolves the live provider under the
+read lock, checks that the element still has the pattern and releases the lock
+before a press enters the inbox. A relation names only providers of the
+published tree; its `SAFEARRAY` holds its own references. Menu, tooltip,
+live-region and selection events compare presented frames, so an empty tree
+after a resize or a failed frame raises none of them. The list of overlays and
+their limits is in the
+[overlay report](../overlay-accessibility-1339/README.md).
 
 ## Manifest and policy review
 
@@ -160,8 +178,8 @@ The delayed callback test holds Invoke and Focus requests across an empty
 frame, compares the returned runtime ID arrays and checks that only fresh
 requests enqueue and wake.
 
-The `windows-uia` job runs six exact test names and checks the passing count
-because libtest accepts a filter that matches nothing. The Progress case
+The `windows-uia` job runs eighteen exact test names and checks the passing
+count because libtest accepts a filter that matches nothing. The Progress case
 retains a read-only range across value and maximum changes, checks pattern
 withdrawal while indeterminate and rejects stale calls after replacement
 and destruction. Cross-compiling these tests does not exercise HWND or COM.

@@ -35,10 +35,18 @@ use crate::types::{Point, Rect, Size};
 use crate::walker::frames::FrameError;
 use crate::walker::{menubar as menubar_panel, trigger_visible, HitTestEntry};
 
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[cfg(any(
+    test,
+    all(target_os = "macos", feature = "appkit-host"),
+    all(target_os = "windows", feature = "windows-accessibility")
+))]
 mod paint_order;
 mod panels;
-#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[cfg(any(
+    test,
+    all(target_os = "macos", feature = "appkit-host"),
+    all(target_os = "windows", feature = "windows-accessibility")
+))]
 pub(super) use paint_order::paint_order;
 
 /// What a part stands for. Its owner is the node that paints it.
