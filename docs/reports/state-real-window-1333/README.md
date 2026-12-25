@@ -2,42 +2,63 @@
 
 Recorded for issue #1333. The design is
 [ADR 0026](../../architecture/0026-state-views-and-async.md). Recorded on 25
-December 2026 on an Apple M4 Max; the raw records are in
-[`20261225T162903Z-5a2112d0`](20261225T162903Z-5a2112d0/summary.md).
+December 2026 on an Apple M4 Max. The raw records:
 
-The records name a commit of the working branch. Its `crates` tree,
-`5a2112d0`, is the state of the code that ran; the merged code differs from it
-in one test only.
+- [`20261225T162903Z-5a2112d0`](20261225T162903Z-5a2112d0/summary.md): all five
+  runs, the first recording.
+- [`20261225T185047Z-97da24a3`](20261225T185047Z-97da24a3/summary.md): the large
+  data again, with a recorder that also keeps a redraw's time with the wait for
+  a drawable.
+
+The last part of a folder's name is the `crates` tree that ran. The commit in a
+record is one of the working branch.
 
 ## Results
 
-All five runs are valid: the screen was unlocked, every frame after the first
-was drawn, and the build is release.
+Every run is valid: the screen was unlocked, every frame after the first was
+drawn, and the build is release.
 
-**Large data (2 GiB).** After the window opened, no event took more than
-12.8 ms, closing included.
+**Large data (2 GiB).** No copy is made, and closing takes under 16 ms. That no
+frame takes more than 16 ms is **not shown for a busy machine**: two redraws of
+the second recording did.
 
-| Run | Redraw busy, median / max | Close event | Close until `run` returns | Peak memory |
-|---|---|---|---|---|
-| loaded, streamed for 30 s, closed | 2.65 / 12.74 ms | 6.99 ms | 13.43 ms | 2,501 MiB |
-| closed while loading | 0.35 / 8.94 ms | 5.71 ms | 13.62 ms | 1,212 MiB |
+| Run | Redraw busy, median / max | Redraw with the wait for a drawable, median / max | Close event | Close until `run` returns | Peak memory |
+|---|---|---|---|---|---|
+| streamed for 30 s, first | 2.65 / 12.74 ms | not kept; the longest wait was 17.33 ms | 6.99 ms | 13.43 ms | 2,501 MiB |
+| streamed for 30 s, second | 2.80 / 22.92 ms | 3.05 / 22.96 ms | 8.93 ms | 14.78 ms | 2,500 MiB |
+| closed while loading, first | 0.35 / 8.94 ms | not kept; the longest wait was 15.81 ms | 5.71 ms | 13.62 ms | 1,212 MiB |
+| closed while loading, second | 0.45 / 9.58 ms | 0.85 / 16.12 ms | 5.74 ms | 10.29 ms | 1,038 MiB |
 
-- No copy: the loading thread, the view and the reading thread saw the data at
-  the same address, its type has no `Clone`, and the peak is 453 MiB above the
-  2,048 MiB of data. The live table alone uses about as much.
-- The worker dropped the last reference: 21 ms, off the interface thread.
-- Loading took 0.46 s. All 795 pieces of text were accepted.
-- Opening the window took one event of 36 ms, before the first frame. It drew
-  no frame, but it is why `limit_met` is `false` in these two records.
+- **Busy time over 16 ms:** none of 855 redraws in the first recording, 2 of 509
+  in the second (22.92 and 16.21 ms). Builds ran on the machine during both.
+- **What the slow redraws were.** A temporary probe, not in the repository, read
+  the thread's processor time around each of 2,663 redraws in five more runs.
+  No redraw used more than 12.6 ms of it. Nine were busy for more than 16 ms,
+  up to 47.5 ms, all in one run, and used at most 5.4 ms. So the thread was
+  waiting, most likely for a processor. The probe cannot exclude a wait inside
+  the graphics system. A recording on a quiet machine is missing.
+- **The wait for a drawable** is what holds a window to the rate of its display:
+  one refresh at 60 Hz is 16.7 ms. Counted with it, 20 of the 509 redraws took
+  more than 16 ms.
+- **No copy:** the loading thread, the view and the reading thread saw the data
+  at the same address, its type has no `Clone`, and the peak is about 450 MiB
+  above the 2,048 MiB of data. The live table alone uses about as much.
+- The worker dropped the last reference, in about 22 ms, off the interface
+  thread.
+- Loading took 0.47 s. Every piece of text was accepted.
+- Opening the window took one event of 36 to 39 ms, before the first frame. It
+  drew no frame, but it alone would make `limit_met` `false`.
 
 **Live table (300 rows of 4 cells), 600 s each.**
 
-| Updates | Frames drawn | Redraw busy, median / p99 / max | View run and compare, median / max | Memory after 5 s / at the end | Processor, of one core |
+| Updates | Frames drawn | Redraw busy, median / p99 / max | Wake event, median / max | Memory after 5 s / at the end | Processor, of one core |
 |---|---|---|---|---|---|
 | 10 a second | 6,051 | 31.55 / 38.25 / 48.73 ms | 1.85 / 5.19 ms | 459 / 454 MiB | 35 % |
 | 1,000 a second | 20,419 | 26.95 / 32.50 / 51.81 ms | 1.80 / 6.30 ms | 459 / 455 MiB | 103 % |
 | none | 60, all at the start | 13.95 / 20.93 / 20.93 ms | none | 117 / 113 MiB | 0.23 % |
 
+- A wake event applies the updates. It also runs the view and compares the
+  result, except when the view waits for the next redraw, which then does it.
 - **Updates faster than the screen** do not pile up: 600,124 were accepted,
   none was refused, and the last run of the view saw 600,102 of them. The view ran 20,421 times for 20,421 redraws,
   two of which the system skipped before the first frame.
@@ -83,8 +104,8 @@ only: [`live_table.rs`](../../../crates/mikui/examples/live_table.rs) and
 **Frame time** is the time the interface thread is busy with one delivered
 event, from the delivery to its return, view runs included. The time blocked
 until the system gives a drawable is taken out and recorded apart. Both are
-kept by kind of event. The limit of 16 ms is on every event, and on the time
-from `CloseRequested` until `run` returns. Events over the limit are listed
+kept by kind of event, and since the second recording so is their sum. The limit
+of 16 ms is on the busy time of every event, and on the time from `CloseRequested` until `run` returns. Events over the limit are listed
 (the first 200) and counted, those before the first drawn frame apart.
 
 **The last reference** to the large data is the worker's. The application does
@@ -95,14 +116,16 @@ took, and the address of the data wherever it was seen.
 
 **Memory** is the physical footprint of the process, as in the
 [performance baseline](../../../examples/performance-baseline/README.md): at
-start, after 5 s and then every minute, before the close, and the peak that
+start, after 5 s and then every minute, before the close (not in
+`large-close-loading`), and the peak that
 the system kept. **Processor use** is the processor time of the process over
 the run, in percent of one core; `samples` has it at each reading.
 
 **A run is valid** when it was not asked for as a trial, the build is release,
 the screen stayed unlocked, at least one frame was drawn and none was skipped
 after the first drawn one. Other builds ran on the machine meanwhile, which can
-only make a frame slower; each record says so. The large data refuses to start
+only make a frame slower; each record says so. A run whose window is closed
+early, or whose data is loaded before the early close, is refused. The large data refuses to start
 with less than 8 GB of memory available, and the program refuses to run when
 `CI` is set.
 
