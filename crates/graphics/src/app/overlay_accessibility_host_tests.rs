@@ -1516,5 +1516,7 @@ pub(in crate::app) fn each_overlay(mut run: impl FnMut(&str, Owner, Surface)) {
     }
 }
 
+#[path = "overlay_accessibility_atspi_tests.rs"]
+mod atspi;
 #[path = "overlay_accessibility_uia_tests.rs"]
 mod uia;

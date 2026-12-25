@@ -135,6 +135,12 @@ mod tab;
 mod tree_binding;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
+#[cfg(any(
+    all(target_os = "linux", feature = "linux-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+#[path = "app/linux_accessibility/mapping.rs"]
+mod atspi_mapping;
 #[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
 mod linux_accessibility;
 #[cfg(any(

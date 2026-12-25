@@ -540,6 +540,8 @@ fn a_frame_is_announced_once() {
         },
         selected,
         multiple: false,
+        choice: None,
+        of: None,
         above: above.to_vec(),
     };
     let frame = |message: &str| {
@@ -554,11 +556,7 @@ fn a_frame_is_announced_once() {
     let all = |_| true;
     assert_eq!(
         heard.update(frame("Saved"), all, 0),
-        [
-            Notice::MenuOpened(2),
-            Notice::Selected(3),
-            Notice::Announced(4)
-        ]
+        [Notice::MenuOpened(2), Notice::Announced(4)]
     );
     assert_eq!(heard.update(frame("Saved"), all, 0), []);
     assert_eq!(heard.update(frame("Sent"), all, 0), [Notice::Announced(4)]);
@@ -649,4 +647,211 @@ fn a_tall_control_is_not_moved_back_and_forth() {
     let covering = from_below + shorter_by / 2.;
     offset(&mut owner, Some(covering));
     assert_eq!(focus(&mut owner), covering);
+}
+
+/// The fruit of a Combobox with `chosen` picked, open again and filtered so
+/// that the chosen row has no element.
+fn filtered_after_choosing(multiple: bool) -> (Owner, Surface, NativeSnapshot) {
+    let app = rest(
+        fruit().appearance(mikui_core::components::combobox::ComboboxAppearance {
+            multiple,
+            ..Default::default()
+        }),
+    );
+    open_combo(&app);
+    read(&app);
+    let (mut owner, surface) = owner_of(app);
+    let snapshot = turn(&mut owner, surface);
+    let (apple, _) = row(&owner, &snapshot, "Apple");
+    assert!(request(&owner, apple.id, NativeAction::Press));
+    turn(&mut owner, surface);
+    owner
+        .turn(
+            surface,
+            || {},
+            |app| {
+                if !multiple {
+                    let key = PhysicalKey::Code(KeyCode::ArrowDown);
+                    assert!(app.combobox_key(key, false, false));
+                    for _ in "Apple".chars() {
+                        let back = PhysicalKey::Code(KeyCode::Backspace);
+                        assert!(app.apply_focused_text_field_key(back, None));
+                    }
+                }
+                let filter = PhysicalKey::Code(KeyCode::KeyB);
+                assert!(app.apply_focused_text_field_key(filter, Some("Ban")));
+            },
+            |_| true,
+            |_, _, _, _| (),
+        )
+        .expect("published");
+    let snapshot = turn(&mut owner, surface);
+    let rows: Vec<_> = elements_of(&owner, &snapshot)
+        .into_iter()
+        .filter(|(_, element)| element.control == Control::ListItem)
+        .map(|(node, _)| node.name)
+        .collect();
+    assert_eq!(rows, [Some("Banana".to_owned())], "only Banana is shown");
+    (owner, surface, snapshot)
+}
+
+#[test]
+fn a_list_still_requires_its_choice_when_the_chosen_row_has_no_element() {
+    let (owner, _, snapshot) = filtered_after_choosing(false);
+    let list = elements_of(&owner, &snapshot)
+        .into_iter()
+        .find_map(|(_, element)| element.selection)
+        .expect("a list");
+    assert!(list.required && !list.multiple, "{list:?}");
+}
+
+#[test]
+fn a_chosen_option_with_no_row_is_still_another_choice() {
+    for multiple in [false, true] {
+        let (owner, _, snapshot) = filtered_after_choosing(multiple);
+        let (banana, element) = row(&owner, &snapshot, "Banana");
+        let details = &owner.published.as_ref().unwrap().providers.details;
+        let others = details.choices.others(banana.id).expect("a row of a list");
+        assert!(others, "multiple {multiple}");
+        let choice = Choice {
+            disabled: banana.disabled,
+            press: element.press,
+            selected: element.selected == Some(true),
+            multiple,
+            others,
+        };
+        let invalid = Request::Refuse(Refusal::Invalid);
+        if multiple {
+            // A list of several cannot drop the hidden one at once.
+            assert_eq!(elements::select_only(choice), invalid);
+        } else {
+            // Adding cannot keep the one it would replace.
+            assert_eq!(elements::add_to_selection(choice), invalid);
+        }
+    }
+}
+
+/// A trigger that only a hover opened is pinned by its press, not closed.
+#[test]
+fn a_hover_preview_does_not_say_that_it_collapses() {
+    let (mut owner, surface) = owner_of(mounted_navigation(false));
+    let closed = turn(&mut owner, surface);
+    let (trigger, _) = row(&owner, &closed, "Learn");
+    let [x0, y0, x1, y1] = placed(&mut owner, surface)
+        .1
+        .into_iter()
+        .find(|&(id, ..)| id == trigger.id)
+        .expect("placed")
+        .1;
+    let hovered = owner
+        .turn(
+            surface,
+            || {},
+            |app| {
+                app.pointer
+                    .update_cursor_raw((x0 + x1) / 2., (y0 + y1) / 2.);
+                assert!(app.update_navigation_hover());
+            },
+            |_| true,
+            |_, _, _, _| (),
+        )
+        .map(|()| turn(&mut owner, surface))
+        .expect("published");
+    let (now, element) = row(&owner, &hovered, "Learn");
+    assert_eq!(element.expanded, Some(true));
+    assert!(element.stays_open, "a press keeps the preview");
+    assert_eq!(
+        elements::expand(false, element.press, true, element.stays_open, false),
+        Request::Refuse(Refusal::Invalid)
+    );
+    // The press pins it; from then on a press closes it.
+    assert!(request(&owner, now.id, NativeAction::Press));
+    turn(&mut owner, surface);
+    let pinned = turn(&mut owner, surface);
+    let (_, element) = row(&owner, &pinned, "Learn");
+    assert_eq!(element.expanded, Some(true));
+    assert!(!element.stays_open);
+}
+
+/// What the choices of the next frame tell.
+fn tells(
+    owner: &mut Owner,
+    surface: Surface,
+    heard: &mut Heard<NativeNodeId>,
+) -> (NativeSnapshot, Vec<Notice<NativeNodeId>>) {
+    let snapshot = turn(owner, surface);
+    let details = &owner.published.as_ref().unwrap().providers.details;
+    let shown = elements::shown(&snapshot, details);
+    let notices = heard.update(shown, |id| snapshot.get(id).is_some(), NativeNodeId::WINDOW);
+    (snapshot, notices)
+}
+
+#[test]
+fn a_choice_is_told_when_it_changes_and_not_when_it_shows() {
+    let (mut owner, surface) = owner_of(rest(fruit()));
+    let mut heard = Heard::default();
+    let (closed, notices) = tells(&mut owner, surface, &mut heard);
+    assert_eq!(notices, []);
+    let editor = |snapshot: &NativeSnapshot| {
+        snapshot
+            .iter()
+            .find(|node| node.role == AccessRole::ComboBox)
+            .expect("a combo box")
+            .id
+    };
+    let control = editor(&closed);
+    let key = |owner: &mut Owner| {
+        owner
+            .turn(
+                surface,
+                || {},
+                |app| {
+                    let key = PhysicalKey::Code(KeyCode::ArrowDown);
+                    assert!(app.combobox_key(key, false, false));
+                },
+                |_| true,
+                |_, _, _, _| (),
+            )
+            .expect("published");
+    };
+    assert!(request(&owner, control, NativeAction::Focus));
+    turn(&mut owner, surface);
+    key(&mut owner);
+    let (open, notices) = tells(&mut owner, surface, &mut heard);
+    assert_eq!(notices, [], "opening");
+    // The choice closes the list in the same frame.
+    let (banana, _) = row(&owner, &open, "Banana");
+    assert!(request(&owner, banana.id, NativeAction::Press));
+    let (after, notices) = tells(&mut owner, surface, &mut heard);
+    assert!(after
+        .iter()
+        .all(|node| node.name.as_deref() != Some("Banana")));
+    assert_eq!(notices, [Notice::Chose(control)]);
+    // Opened again, its chosen row comes into view and is no new choice.
+    key(&mut owner);
+    assert_eq!(tells(&mut owner, surface, &mut heard).1, []);
+
+    // Scrolling brings rows and takes them away.
+    let (mut owner, surface) = owner_of(select_open(|| {}));
+    let mut heard = Heard::default();
+    let (open, _) = tells(&mut owner, surface, &mut heard);
+    let (two, _) = row(&owner, &open, "Two");
+    let highlighted = press_key(&mut owner, surface, KeyCode::ArrowDown);
+    assert_eq!(highlighted.focus, two.id);
+    assert_eq!(tells(&mut owner, surface, &mut heard).1, []);
+}
+
+/// The focus is told on the highlighted option while the editor keeps it.
+#[test]
+fn the_highlighted_option_is_the_focused_element() {
+    let (mut owner, surface) = owner_of(combo_open(|| {}));
+    turn(&mut owner, surface);
+    let snapshot = press_key(&mut owner, surface, KeyCode::ArrowDown);
+    let details = &owner.published.as_ref().unwrap().providers.details;
+    let (banana, _) = row(&owner, &snapshot, "Banana");
+    assert_eq!(elements::focused(&snapshot, details), banana.id);
+    assert_eq!(
+        snapshot.get(snapshot.focus).map(|node| node.role),
+        Some(AccessRole::ComboBox)
+    );
 }
