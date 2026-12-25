@@ -1065,6 +1065,12 @@ mod appkit {
                 pressable: false,
                 ..node(50, None, AccessibilityRole::StaticText, "Saves it", false)
             },
+            AccessibilityNode {
+                pressable: false,
+                ..node(60, None, disclosure, "Dessert", true)
+            },
+            node(70, None, group, "Saved", false),
+            item(71, 70, button, "Dismiss"),
         ];
         let values = [
             (10, AccessibilityValue::MenuBar),
@@ -1085,6 +1091,7 @@ mod appkit {
                 },
             ),
             (50, AccessibilityValue::HelpTag),
+            (60, AccessibilityValue::ComboboxText("Pear".into())),
         ];
         assert!(attachment.publish_with_values(
             attachment.generation().unwrap(),
@@ -1099,7 +1106,8 @@ mod appkit {
                 std::mem::transmute(objc_msgSend as *const ());
             send(children, at, index)
         };
-        let [bar, menu, list, popup, help] = [0, 1, 2, 3, 4].map(|index| child(view, index));
+        let [bar, menu, list, popup, help, combo, toast] =
+            [0, 1, 2, 3, 4, 5, 6].map(|index| child(view, index));
         for (object, role) in [
             (bar, c"AXMenuBar"),
             (child(bar, 0), c"AXMenuBarItem"),
@@ -1109,6 +1117,9 @@ mod appkit {
             (child(list, 0), c"AXStaticText"),
             (popup, c"AXPopUpButton"),
             (help, c"AXHelpTag"),
+            (combo, c"AXComboBox"),
+            (toast, c"AXGroup"),
+            (child(toast, 0), c"AXButton"),
         ] {
             assert_eq!(property(object, c"accessibilityRole"), role);
         }
@@ -1116,6 +1127,7 @@ mod appkit {
         assert_eq!(query::<isize>(checked, c"integerValue"), 1);
         assert_eq!(property(popup, c"accessibilityValue"), c"Plum");
         assert_eq!(property(help, c"accessibilityValue"), c"Saves it");
+        assert_eq!(property(combo, c"accessibilityValue"), c"Pear");
         assert_eq!(
             query::<Bool>(child(list, 0), c"isAccessibilitySelected"),
             Bool::from(true)

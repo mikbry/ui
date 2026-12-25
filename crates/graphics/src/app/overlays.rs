@@ -246,23 +246,29 @@ impl WgpuApp {
         self.set_overlay_focus(focus);
     }
 
+    /// Keep the height each content-sized panel was painted with. The walk
+    /// measured it itself, so this must run before the frame clears the dirty
+    /// flag: recorded later, it would call for a frame that changes nothing.
+    pub(super) fn record_overlay_extents(&self, layouts: &[crate::walker::NodeLayout]) {
+        let Some(core) = &self.core else { return };
+        let bounds = self.overlay_bounds();
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        for layer in overlay::layers(tree, bounds) {
+            if !overlay::is_content_sized(tree, layer.panel, bounds.width) {
+                continue;
+            }
+            if let Some(frame) = layouts.iter().find(|frame| frame.node == layer.panel) {
+                overlay::record_extent(tree, layer.panel, frame.rect.size.height);
+            }
+        }
+    }
+
     /// Reconcile spatial visibility once the walker has applied every scroll
     /// offset. Do not scroll the page back to a newly clipped trigger.
     pub(super) fn reconcile_anchored_layout(&mut self) -> bool {
         let Some(core) = &self.core else { return false };
         let bounds = self.overlay_bounds();
-        {
-            let mut core = core.borrow_mut();
-            let tree = core.tree_mut();
-            for layer in overlay::layers(tree, bounds) {
-                if !overlay::is_content_sized(tree, layer.panel, bounds.width) {
-                    continue;
-                }
-                if let Some(frame) = self.layouts.iter().find(|frame| frame.node == layer.panel) {
-                    overlay::record_extent(tree, layer.panel, frame.rect.size.height);
-                }
-            }
-        }
         let laid_out = |id| self.layouts.iter().any(|frame| frame.node == id);
         let visible = |id| {
             self.hit_tests.iter().any(|hit| {
@@ -692,6 +698,37 @@ mod tests {
             &core.tree().get(text).unwrap().kind,
             mikui_runtime::NodeKind::Text(props) if props.content == "After"
         ));
+    }
+
+    #[test]
+    fn a_frame_that_changes_a_drawers_height_leaves_the_tree_clean() {
+        let core = Mikui::new().child(
+            Drawer::new(Button::new("Open"), "Details")
+                .child(mikui_core::components::View::new().class("h-64")),
+        );
+        let root = core.tree().get(core.tree().root()).unwrap().children[0];
+        let (trigger, panel) = overlay::parts(core.tree(), root).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(600, 300, 1.0);
+        assert!(app.update_frame());
+        assert!(app.activate_overlay(trigger));
+        app.update_frame();
+        let height = |app: &WgpuApp| {
+            let frame = app.layouts.iter().find(|frame| frame.node == panel);
+            frame.unwrap().rect.size.height
+        };
+        let before = height(&app);
+        app.set_surface_size(600, 500, 1.0);
+        assert!(app.update_frame());
+        let painted = height(&app);
+        assert!(painted > before, "{painted} > {before}");
+        {
+            let core = app.core().unwrap().borrow();
+            assert!(!core.tree().is_dirty());
+            let layers = overlay::layers(core.tree(), app.overlay_bounds());
+            assert_eq!(layers[0].rect.height, painted);
+        }
+        assert!(!app.update_frame());
     }
 
     #[test]

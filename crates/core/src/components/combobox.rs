@@ -479,6 +479,8 @@ pub enum Interaction<'a> {
     Next,
     Confirm,
     Choose(usize),
+    /// Move the highlight to a visible, enabled option of the open list.
+    Highlight(usize),
 }
 
 /// Updates the live node and returns its projection and any action to dispatch.
@@ -545,6 +547,9 @@ pub fn interact(
         }
         Interaction::Confirm if was_open => model.confirm(),
         Interaction::Choose(index) if was_open && model.highlight(index) => model.confirm(),
+        Interaction::Highlight(index) if was_open => {
+            model.highlight(index);
+        }
         _ => {}
     }
     let committed = if was_open

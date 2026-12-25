@@ -148,6 +148,8 @@ pub enum AccessRole {
     Dialog,
     /// A [Self::Dialog] that asks for an answer.
     AlertDialog,
+    /// An update that asks to be noticed at once.
+    Alert,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -285,6 +287,9 @@ pub fn declared_access_semantics(
         Some("menuitemcheckbox") => AccessRole::MenuItemCheckbox(is("aria-checked")),
         Some("menuitemradio") => AccessRole::MenuItemRadio(is("aria-checked")),
         Some("tooltip") => AccessRole::Tooltip,
+        // Only on a component's own element: a text or view declared as an
+        // alert keeps the role hosts already publish for it.
+        Some("alert") if matches!(node.kind, NodeKind::Custom { .. }) => AccessRole::Alert,
         _ => return Some(semantics),
     };
     semantics.role = role;
@@ -566,6 +571,22 @@ mod tests {
     use super::*;
     use crate::props::{ButtonVariant, TextVariant};
     use crate::tree::AppTree;
+    use crate::view_geometry::ElementAttributes;
+
+    #[test]
+    fn a_declared_alert_role_is_kept_on_a_component_element() {
+        let mut tree = AppTree::new();
+        let custom = tree
+            .push_custom(tree.root(), "notice", serde_json::json!({}), "")
+            .unwrap();
+        let view = tree.push_view(tree.root(), "flex").unwrap();
+        for (id, role) in [(custom, AccessRole::Alert), (view, AccessRole::Generic)] {
+            tree.set_presentation(id, ElementAttributes(vec![("role", "alert".into())]));
+            let node = tree.get(id).unwrap();
+            let declared = declared_access_semantics(&tree, node, access_semantics(node));
+            assert_eq!(declared.unwrap().role, role);
+        }
+    }
 
     #[test]
     fn view_is_generic_and_carries_no_name() {

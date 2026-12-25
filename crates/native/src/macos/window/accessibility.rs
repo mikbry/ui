@@ -101,6 +101,9 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
     /// editor reports its expanded state and result feedback through the node.
     Combobox,
+    /// [Self::Combobox] with the text the editor holds, which becomes its
+    /// AXValue.
+    ComboboxText(String),
     /// Specializes a non-pressable [AccessibilityRole::Group] as a popup list
     /// of commands.
     Menu,
@@ -159,6 +162,7 @@ impl PartialEq for AccessibilityValue {
             (Self::MenuItem { checked: a }, Self::MenuItem { checked: b }) => a == b,
             (Self::ListOption { selected: a }, Self::ListOption { selected: b }) => a == b,
             (Self::PopUpButton { selected: a }, Self::PopUpButton { selected: b }) => a == b,
+            (Self::ComboboxText(a), Self::ComboboxText(b)) => a == b,
             (Self::IndeterminateProgress, Self::IndeterminateProgress)
             | (Self::Combobox, Self::Combobox)
             | (Self::Menu, Self::Menu)
@@ -221,7 +225,7 @@ impl AccessibilityValue {
                     && !bars.contains(&node.id)
                     && popup != Some(node.id)
             }
-            Self::Combobox => {
+            Self::Combobox | Self::ComboboxText(_) => {
                 matches!(node.role, AccessibilityRole::Disclosure { .. })
                     && !node.pressable
                     && !node.parent.is_some_and(|id| bars.contains(&id))
@@ -1216,6 +1220,7 @@ impl<'window> AccessibilityAttachment<'window> {
                         i32::from(*checked),
                     )),
                     Some(AccessibilityValue::PopUpButton { selected }) => Some(ns_string(selected)),
+                    Some(AccessibilityValue::ComboboxText(text)) => Some(ns_string(text)),
                     Some(
                         AccessibilityValue::Combobox
                         | AccessibilityValue::Menu

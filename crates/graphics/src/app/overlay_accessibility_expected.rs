@@ -190,6 +190,35 @@ pub(super) fn listing(name: &str) -> Option<&'static str> {
     Button "Continue" focus=1 actions=[Press] <- Button(Continue)
 "#
         }
+        "Combobox (default)" | "Combobox (multiple)" | "Combobox (popup)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- Custom(combobox) <panel>
+    ComboBox "Fruit" focus=0 <- TextField <trigger>
+      ListBox "Fruit" <- TextField <trigger>
+      ListBoxOption(false) "Apple" actions=[Press] <- TextField <trigger>
+      ListBoxOption(false) "Apricot" disabled <- TextField <trigger>
+      ListBoxOption(false) "Banana" actions=[Press] <- TextField <trigger>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
+        "Hover Card (HoverCard::new)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Generic - <- View
+    Button "Profile" focus=0 <- Custom(hover_card_trigger) <trigger>
+      Group - <- Custom(hover_card_trigger) <trigger>
+      StaticText "Card body" <- Custom(hover_card_trigger) <trigger>
+  Button "After" focus=1 actions=[Press] <- Button(After)
+"#
+        }
+        "Toast (ToastViewport + push_toast)" => {
+            r#"  StaticText "Text before" <- Text(Text before)
+  Button "After" focus=0 actions=[Press] <- Button(After)
+  Status "Saved" desc="Success" <- Custom(toast_viewport) <panel>
+  Button "Mark read" actions=[Press] <- Custom(toast_viewport) <panel>
+  Button "Minimise" actions=[Press] <- Custom(toast_viewport) <panel>
+  Button "Dismiss" actions=[Press] <- Custom(toast_viewport) <panel>
+"#
+        }
         _ => return None,
     })
 }

@@ -1,11 +1,11 @@
 # What a screen reader is given while an overlay is open
 
-Measurement for [#1339](https://github.com/mikbry/ui/issues/1339), before and
-after its first product step.
+Measurement for [#1339](https://github.com/mikbry/ui/issues/1339), before its
+product steps and after the first two.
 
 The sections from "Table" to "Not measured" record the state **before** that
 step, measured at `1d3775cc843bcc9e342ed19df107956b1be108d5` plus test-only
-changes. "After the first product step" records what changed.
+changes. The two "After" sections record what changed.
 
 ## Reproduce
 
@@ -313,3 +313,58 @@ Limits of this step:
   tooltip roles.
 - Not covered: Combobox, Hover Card, Toast, and the roles of Dialog, Alert
   Dialog, Drawer, Popover and Sidebar.
+
+## After the second product step
+
+The shared tree now also describes Combobox (all three appearances), Toast and
+`HoverCard::new`, and AppKit publishes them. The listings are asserted in
+`overlay_accessibility_expected.rs`; geometry, focus, clipping and hidden
+owners in `overlay_accessibility_step_tests.rs` and
+`overlay_accessibility_clip_tests.rs`; presses in
+`appkit_accessibility/overlay_tests.rs`. The real-window test
+`crates/native/tests/macos_window_owner.rs` reads back the combo box and its
+value, and a group with its button. No screen reader was run. The canvas and
+Console columns are as before.
+
+| Overlay and form | macOS before | macOS after | Windows and Linux before | Windows and Linux after |
+|---|---|---|---|---|
+| Combobox, default | partly | yes | no | no |
+| Combobox, `multiple` appearance | partly | yes; this renderer paints no chips | no | no |
+| Combobox, `popup` appearance | partly | yes | no | no |
+| Hover Card, `HoverCard::new` | no | yes | no | no |
+| Toast | no | yes; no announcement | no | no |
+
+What each one is:
+
+- Combobox: one focus stop, the editor, with its value, expanded state and, when
+  open, its list. The list holds the painted rows, or the empty message as text.
+  The highlighted row is the `active` element; on AppKit the focus stays on the
+  editor while it is on screen, and the editor's help names the row. With the
+  editor clipped away, the row, or else the list, is reported as focused. Pressing a row runs the
+  component's own selection.
+- Hover Card: the trigger has the expanded state and controls a group that holds
+  the painted text. The trigger cannot be pressed. The names come from the
+  component's state, since it declares none on its elements. With the focused
+  trigger clipped away, the card is reported as focused.
+- Toast: a status named by its message, with the severity as its description and
+  the painted buttons as children: "Mark read" (the row itself, while unread),
+  "Minimise" or "Restore", and "Dismiss". These names and the severity words are
+  derived by the graphics host. They take no focus. `role="alert"` on the
+  viewport element makes it an alert; the viewport does not declare it itself.
+  `role="alert"` changes a role only on a component's own element, so the
+  Questionnaire error text is published as before.
+- Behind a modal: the painted toasts take the pointer above a modal Drawer, so
+  they are published there. A Dialog, an Alert Dialog and the mobile Sidebar
+  paint no toast over themselves, so none is published.
+
+Limits of this step:
+
+- This renderer paints no chips, chip remove buttons, clear button, group
+  headings or option descriptions for a Combobox, so none is published.
+- A Combobox inside a Dialog is published closed: this renderer opens no list
+  while a Dialog is open.
+- AppKit has no announcement of a new toast. The native window class posts only
+  layout, value and focus changes.
+- Windows and Linux publish none of the parts, and have no roles for them yet.
+- Not covered: the roles of Dialog, Alert Dialog, Drawer, Popover and Sidebar,
+  Navigation Menu, and `HoverCard::with_trigger`.

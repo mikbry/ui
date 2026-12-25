@@ -200,12 +200,14 @@ The original follow-up scope below is retained as historical context.
   (controls, expanded, active, described-by). `mikui-graphics` builds this
   from the completed frame and scopes the tree to the open modal, and every
   host publishes and resolves against that same tree. It covers Dropdown
-  Menu, Context Menu, Menubar, Select and Tooltip. A trigger or menu
+  Menu, Context Menu, Menubar, Select, Combobox, Tooltip, Toast and
+  `HoverCard::new`. A trigger or menu
   bar with nothing painted keeps its place in the focus order, with empty
   bounds. The Windows and Linux
-  owners do not publish parts yet. Combobox, Hover Card, Toast and the
-  roles of the dialog surfaces are not described yet, and the web and
-  console hosts do not use this.
+  owners do not publish parts yet. Toasts stay outside the modal scope
+  where the pointer reaches them over a modal. The roles of the dialog
+  surfaces are not described yet, and the web and console hosts do not use
+  this.
 - **Standalone images remain unnamed.** As of #276, `ImageProps::alt`
   supplies the accessible name of an image-backed Avatar. The role stays
   `Image` and the node has no actions. Without an image the Avatar's
