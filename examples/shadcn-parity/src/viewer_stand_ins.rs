@@ -197,6 +197,11 @@ const WRITTEN: &[Written] = &[
     ("message-scroller/demo message-scroller/anchoring message-scroller/group-chat message-scroller/previous-context message-scroller/streaming message-scroller/opening-position message-scroller/load-history message-scroller/animation message-scroller/commands message-scroller/visibility message-scroller/scrollable", "Card", BOTH, "message_scroller", "tree.push_view(parent, recipe::HEADER)"),
     ("questionnaire/card questionnaire/validation", "Card", BOTH, "questionnaire/parts", "tree.set_presentation(form, style::CARD_SURFACE)"),
     ("skeleton/card", "Card header", BOTH, "viewer_skeleton", r#".class("flex flex-col gap-1")"#),
+    ("collapsible/file-tree", "Card header", BOTH, "viewer_collapsible", "CardContent::new().child(\n                Tabs::new()"),
+    ("calendar/presets", "Card footer", BOTH, "viewer_calendar", "calendar = calendar.preset(label,"),
+    ("carousel/demo carousel/size carousel/spacing carousel/api carousel/plugin carousel/rtl", "Card content", BOTH, "viewer_carousel", "Card::new().class(\"flex flex-col py-4\").child(\n                AspectRatio::new()"),
+    ("carousel/orientation", "Card content", BOTH, "viewer_carousel", ".class(\"flex items-center justify-center\")\n                .child(text)\n        } else {"),
+    ("input/inline", "Field", BOTH, "viewer_input", "fn inline() -> FieldGroup"),
     ("chart/demo", "Card", BOTH, "viewer_chart", "summary: Some("),
 ];
 
