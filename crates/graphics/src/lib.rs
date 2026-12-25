@@ -146,6 +146,8 @@ pub mod latin_text;
 pub mod bidi_text;
 #[cfg(feature = "opentype-shaping")]
 pub mod retained_label;
+#[cfg(winit_shell)]
+pub mod winit_platform;
 
 mod balance;
 #[cfg(all(test, feature = "slug"))]
@@ -181,6 +183,17 @@ pub fn paint_color(paint: mikui_style::element::Paint, theme: &WgpuTheme) -> Col
 pub fn css_fill(fill: Color, backdrop: Color, space: BlendSpace) -> Color {
     theme::css_neutral_fill(fill, backdrop, space)
 }
+#[cfg(winit_shell)]
+#[doc(hidden)]
+pub use app::shell::__debug_run_application;
+#[cfg(winit_shell)]
+pub use app::shell::run_application;
+#[cfg(all(native_shell, not(winit_shell)))]
+#[doc(hidden)]
+pub use high_level::run_application;
+#[cfg(native_shell)]
+#[doc(hidden)]
+pub use high_level::runs_on_winit;
 #[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use high_level::Mikui;
 pub use pointer::{

@@ -238,6 +238,14 @@ required-features = ["winit"]
 harness = false
 path = "tests/macos_shared_renderer.rs"
 
+# A core application on the winit platform: real hidden windows, one process
+# for each case. The loop cases need a window system and no GPU.
+[[test]]
+name = "winit_platform"
+required-features = ["winit"]
+harness = false
+path = "tests/winit_platform.rs"
+
 # These examples drive the winit shell or compare against winit events.
 [[example]]
 name = "appkit_input_probe"

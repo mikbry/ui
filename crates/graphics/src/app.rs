@@ -81,6 +81,8 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
+#[cfg(winit_shell)]
+pub(crate) mod shell;
 #[cfg(not(target_arch = "wasm32"))]
 mod spinner;
 #[cfg(not(target_arch = "wasm32"))]
@@ -8276,17 +8278,113 @@ pub fn __debug_apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyH
     apply_vibrancy(window)
 }
 
+/// Why the loop that drives a window has to end.
+#[cfg(winit_shell)]
+enum ShellEnd {
+    /// The user closed the window.
+    Close,
+    /// The window or its renderer could not start.
+    Start(String),
+    /// A frame could not be drawn.
+    Render(String),
+}
+
+#[cfg(winit_shell)]
+fn end_event_loop(event_loop: &ActiveEventLoop, end: Option<ShellEnd>) {
+    match end {
+        None => return,
+        Some(ShellEnd::Close) => {}
+        Some(ShellEnd::Start(error) | ShellEnd::Render(error)) => {
+            eprintln!("mikui-graphics: {error}");
+        }
+    }
+    event_loop.exit();
+}
+
 #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 impl ApplicationHandler for WgpuApp {
-    #[cfg(winit_shell)]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        let mut end = None;
+        self.shell_resumed(
+            |attributes| {
+                event_loop
+                    .create_window(attributes)
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string())
+            },
+            &mut end,
+        );
+        end_event_loop(event_loop, end);
+    }
+
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.set_surface_suspended(true);
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let mut end = None;
+        self.shell_window_event(window_id, event, &mut end);
+        end_event_loop(event_loop, end);
+    }
+
+    #[cfg(winit_shell)]
+    /// Resize-active redraw pump (#99). macOS fires `Resized` continuously
+    /// during a live-resize gesture; between events the OS may present a
+    /// frame at the new layer size before the next rendered frame catches
+    /// up, producing a visible scale-snap jerk on shrinking gestures. While
+    /// the pump is armed (set on `Resized` / `ScaleFactorChanged`), drive a
+    /// burst of redraws so frames keep pace with the Metal swapchain
+    /// transition, then let the pump decay so idle windows stay quiescent.
+    /// The pump decays on *presented* frames (consumed in
+    /// `handle_render_outcome_for_redraw` on `Drawn`), not on these ticks —
+    /// see ADR 0006 §"Resize-active redraw pump".
+    ///
+    /// This tick also advances `frame_counter` (#101), the monotonic clock the
+    /// active-resize-window guard (`WgpuApp::in_active_resize_window`) reads
+    /// to expire the `CursorMoved` M2 bridge a fixed number of frames after the
+    /// last `Resized` — keeping that bridge live across a fast gesture without
+    /// redrawing on idle pointer motion afterward.
+    ///
+    /// Also the sole consumer of `redraw_requested` (#179 review
+    /// follow-up): [`WgpuApp::set_ui_scale`] sets it on the winit-owned
+    /// path instead of arming the full resize pump (a `ui_scale` change
+    /// doesn't touch the renderer/surface config, so it needs one redraw,
+    /// not a 60-tick swapchain-transition bridge). Cleared unconditionally
+    /// every tick — a one-shot ask, not a standing need.
+    ///
+    /// Sleep until the earliest Spinner frame, caret or HoverCard transition,
+    /// Toast expiry or presentation retry. Without a deadline the window
+    /// can wait indefinitely.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let next_deadline = self.on_about_to_wait_tick();
+        event_loop.set_control_flow(match next_deadline {
+            Some(deadline) => ControlFlow::WaitUntil(deadline),
+            None => ControlFlow::Wait,
+        });
+    }
+}
+
+#[cfg(all(winit_shell, not(target_arch = "wasm32")))]
+impl WgpuApp {
+    /// The body of `resumed`. `open` creates the window, or hands over the one
+    /// the platform already made.
+    fn shell_resumed(
+        &mut self,
+        open: impl FnOnce(WindowAttributes) -> Result<Arc<Window>, String>,
+        end: &mut Option<ShellEnd>,
+    ) {
         // Headless mode: walk once for the smoke gate, then exit without
         // ever creating a window or wgpu surface. Lets CI validate the
         // walker + registry wiring end-to-end on machines without a
         // display server (acceptance criterion #18).
         if self.headless {
             self.rebuild_scene_from_tree();
-            event_loop.exit();
+            *end = Some(ShellEnd::Close);
             return;
         }
 
@@ -8297,11 +8395,10 @@ impl ApplicationHandler for WgpuApp {
         if self.state.is_some() {
             return;
         }
-        let window = match event_loop.create_window(self.window_attributes()) {
-            Ok(window) => Arc::new(window),
+        let window = match open(self.window_attributes()) {
+            Ok(window) => window,
             Err(error) => {
-                eprintln!("mikui-graphics: failed to create window: {error}");
-                event_loop.exit();
+                *end = Some(ShellEnd::Start(format!("failed to create window: {error}")));
                 return;
             }
         };
@@ -8398,23 +8495,19 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             Err(error) => {
-                eprintln!("mikui-graphics: failed to initialize renderer: {error}");
-                event_loop.exit();
+                *end = Some(ShellEnd::Start(format!(
+                    "failed to initialize renderer: {error}"
+                )));
             }
         }
     }
 
-    #[cfg(winit_shell)]
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.set_surface_suspended(true);
-    }
-
-    #[cfg(winit_shell)]
-    fn window_event(
+    /// The body of `window_event`.
+    fn shell_window_event(
         &mut self,
-        event_loop: &ActiveEventLoop,
         window_id: WindowId,
         event: WindowEvent,
+        end: &mut Option<ShellEnd>,
     ) {
         let window_matches = self
             .state
@@ -8431,7 +8524,7 @@ impl ApplicationHandler for WgpuApp {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => *end = Some(ShellEnd::Close),
             WindowEvent::Destroyed => {
                 self.set_surface_suspended(true);
                 self.toasts.clear_presentation();
@@ -8886,8 +8979,7 @@ impl ApplicationHandler for WgpuApp {
                         }
                         Ok(outcome) => outcome,
                         Err(error) => {
-                            eprintln!("mikui-graphics: render error: {error}");
-                            event_loop.exit();
+                            *end = Some(ShellEnd::Render(format!("render error: {error}")));
                             return;
                         }
                     }
@@ -8910,42 +9002,6 @@ impl ApplicationHandler for WgpuApp {
             }
             _ => {}
         }
-    }
-
-    #[cfg(winit_shell)]
-    /// Resize-active redraw pump (#99). macOS fires `Resized` continuously
-    /// during a live-resize gesture; between events the OS may present a
-    /// frame at the new layer size before the next rendered frame catches
-    /// up, producing a visible scale-snap jerk on shrinking gestures. While
-    /// the pump is armed (set on `Resized` / `ScaleFactorChanged`), drive a
-    /// burst of redraws so frames keep pace with the Metal swapchain
-    /// transition, then let the pump decay so idle windows stay quiescent.
-    /// The pump decays on *presented* frames (consumed in
-    /// `handle_render_outcome_for_redraw` on `Drawn`), not on these ticks —
-    /// see ADR 0006 §"Resize-active redraw pump".
-    ///
-    /// This tick also advances `frame_counter` (#101), the monotonic clock the
-    /// active-resize-window guard (`WgpuApp::in_active_resize_window`) reads
-    /// to expire the `CursorMoved` M2 bridge a fixed number of frames after the
-    /// last `Resized` — keeping that bridge live across a fast gesture without
-    /// redrawing on idle pointer motion afterward.
-    ///
-    /// Also the sole consumer of `redraw_requested` (#179 review
-    /// follow-up): [`WgpuApp::set_ui_scale`] sets it on the winit-owned
-    /// path instead of arming the full resize pump (a `ui_scale` change
-    /// doesn't touch the renderer/surface config, so it needs one redraw,
-    /// not a 60-tick swapchain-transition bridge). Cleared unconditionally
-    /// every tick — a one-shot ask, not a standing need.
-    ///
-    /// Sleep until the earliest Spinner frame, caret or HoverCard transition,
-    /// Toast expiry or presentation retry. Without a deadline the window
-    /// can wait indefinitely.
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let next_deadline = self.on_about_to_wait_tick();
-        event_loop.set_control_flow(match next_deadline {
-            Some(deadline) => ControlFlow::WaitUntil(deadline),
-            None => ControlFlow::Wait,
-        });
     }
 }
 

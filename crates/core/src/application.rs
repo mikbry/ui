@@ -539,6 +539,8 @@ impl<H: FnMut(EventContext<'_>)> Running<H> {
 
         let named = match &event {
             PlatformEvent::CloseRequested(window)
+            | PlatformEvent::Redraw(window)
+            | PlatformEvent::Native(window)
             | PlatformEvent::Resized { window, .. }
             | PlatformEvent::Input { window, .. } => Some(*window),
             _ => None,

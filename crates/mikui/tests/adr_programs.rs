@@ -209,9 +209,14 @@ mod counter {
         }
 
         /// Returns before anything opens, so it is safe to call here.
-        #[cfg(any(feature = "web", feature = "console", feature = "wgpu"))]
+        /// The winit window does run views: `winit_run.rs` runs this program.
+        #[cfg(any(
+            feature = "web",
+            feature = "console",
+            all(feature = "wgpu", not(any(target_os = "windows", target_os = "linux")))
+        ))]
         #[test]
-        fn a_real_window_does_not_run_a_view_yet() {
+        fn a_window_without_the_loop_does_not_run_a_view_yet() {
             let error = super::main().expect_err("no loop").to_string();
             assert!(error.contains("no loop to run a view again"), "{error}");
         }
