@@ -2,13 +2,8 @@
 //! Custom role hints and transient marked text must never supply AXValue,
 //! and a password supplies only its length.
 
-use super::{AccessibilityValue, WalkSnapshot};
-use mikui_runtime::{Node, NodeKind, TextFieldKind, TextFieldProps};
-
-pub(super) fn focusable(node: &Node, walk: &WalkSnapshot) -> bool {
-    matches!(&node.kind, NodeKind::TextField(field) if !field.disabled)
-        && walk.frames.get(node.id).is_ok()
-}
+use super::AccessibilityValue;
+use mikui_runtime::{TextFieldKind, TextFieldProps};
 
 pub(super) fn committed_value(field: &TextFieldProps) -> AccessibilityValue {
     if field.kind == TextFieldKind::Password {
@@ -27,6 +22,7 @@ mod password_tests;
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::app::native_routes::is_focus_control;
     use crate::WgpuRendererRegistry;
     use mikui_core::components::Mikui;
 

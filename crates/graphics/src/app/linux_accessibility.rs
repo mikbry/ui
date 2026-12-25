@@ -72,16 +72,23 @@ fn nodes(
             let role = match node.role {
                 AccessRole::Window => Role::Frame,
                 AccessRole::StaticText | AccessRole::Image | AccessRole::Heading(_) => Role::Label,
-                // Menu rows have no AT-SPI roles of their own here yet; they
-                // stay readable as labels.
+                // Fallbacks until these have their own AT-SPI roles here. The
+                // other overlay elements are panels with their names.
                 AccessRole::MenuItem
                 | AccessRole::MenuItemCheckbox(_)
-                | AccessRole::MenuItemRadio(_) => Role::Label,
-                AccessRole::Button => Role::Button,
+                | AccessRole::MenuItemRadio(_)
+                | AccessRole::ListBoxOption(_)
+                | AccessRole::Tooltip => Role::Label,
+                AccessRole::Button
+                | AccessRole::Link
+                | AccessRole::ComboBox
+                | AccessRole::ToggleButton(_)
+                | AccessRole::Radio(_)
+                | AccessRole::Checkbox(_) => Role::Button,
                 AccessRole::ProgressBar => Role::ProgressBar,
                 _ => Role::Panel,
             };
-            let [left, top, right, bottom] = surface.bounds(walk, node.source);
+            let [left, top, right, bottom] = surface.node_bounds(walk, node);
             let x = left.floor() as i32;
             let y = top.floor() as i32;
             Node {
@@ -104,7 +111,9 @@ fn nodes(
                 focusable: node.actions.contains(&NativeAction::Focus),
                 press: node.actions.contains(&NativeAction::Press),
                 focused: active && node.id == snapshot.focus,
-                live: role == Role::Label && node.source == live,
+                live: role == Role::Label
+                    && node.source == live
+                    && snapshot.part(node.id).is_none(),
                 active: active && role == Role::Frame,
             }
         })

@@ -439,7 +439,22 @@ impl AccessTree {
     }
 
     /// [`Self::retain`], with the identity of each element.
-    pub fn retain_targets(&mut self, mut include: impl FnMut(AccessTarget, &AccessNode) -> bool) {
+    pub fn retain_targets(&mut self, include: impl FnMut(AccessTarget, &AccessNode) -> bool) {
+        self.retain_where(true, include);
+    }
+
+    /// [`Self::retain_targets`], asking about each element by itself: a part
+    /// stays when its owner node is dropped, for a host that publishes what a
+    /// node paints and not the node.
+    pub fn retain_elements(&mut self, include: impl FnMut(AccessTarget, &AccessNode) -> bool) {
+        self.retain_where(false, include);
+    }
+
+    fn retain_where(
+        &mut self,
+        parts_follow_owner: bool,
+        mut include: impl FnMut(AccessTarget, &AccessNode) -> bool,
+    ) {
         let order = std::mem::take(&mut self.order);
         // Every verdict comes first: a part may hang before its owner.
         let verdicts: Vec<_> = order
@@ -458,8 +473,8 @@ impl AccessTree {
         for (target, kept) in order.into_iter().zip(verdicts) {
             let parent = self.parent_of(target).and_then(|id| parents[&id]);
             // A part may belong to a node that was never in the tree.
-            let owner_dropped =
-                matches!(target, AccessTarget::Part(part) if dropped.contains(&part.owner));
+            let owner_dropped = parts_follow_owner
+                && matches!(target, AccessTarget::Part(part) if dropped.contains(&part.owner));
             if owner_dropped || !kept {
                 parents.insert(target, parent);
                 match target {
@@ -1094,6 +1109,46 @@ mod tests {
                 assert_eq!(access.get(*child).unwrap().parent, Some(*id));
             }
         }
+    }
+
+    /// A host that maps what a node paints and not the node keeps its parts.
+    #[test]
+    fn retain_elements_keeps_the_parts_of_a_dropped_owner_and_prunes_links() {
+        let mut tree = AppTree::new();
+        let outer = tree.push_view(tree.root(), "flex flex-col").unwrap();
+        let owner = tree.push_view(outer, "h-8").unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let part = AccessTarget::Part(PartId { owner, key: 1 });
+        let build = || {
+            let mut access = compute_accessibility_tree(&tree, &layout);
+            let bounds = access.get(owner).unwrap().bounds;
+            let semantics = AccessSemantics {
+                role: AccessRole::Status,
+                name: None,
+                description: None,
+                disabled: false,
+                focusable: false,
+                actions: Vec::new(),
+            };
+            let id = PartId { owner, key: 1 };
+            assert!(access.add_part(id, Some(owner.into()), semantics, bounds));
+            access.set_controls(owner.into(), part);
+            access.set_controls(outer.into(), part);
+            access
+        };
+        let keep = |target: AccessTarget, _: &AccessNode| target != owner.into();
+
+        let mut follows = build();
+        follows.retain_targets(keep);
+        assert!(follows.node(part).is_none());
+        assert_eq!(follows.controls(outer.into()), None);
+
+        let mut stays = build();
+        stays.retain_elements(keep);
+        assert_eq!(stays.parent_of(part), Some(outer.into()));
+        assert_eq!(stays.node(part).unwrap().parent, Some(outer));
+        assert_eq!(stays.controls(outer.into()), Some(part));
+        assert_eq!(stays.controls(owner.into()), None);
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! Sidebar, Popover, a pressed Hover Card and Navigation Menu) and the
 //! triggers that open them.
 
+use std::collections::HashSet;
+
 use mikui_a11y::{AccessTarget, AccessTree};
 use mikui_core::components::{alert_dialog, dialog, overlay, popover};
 use mikui_runtime::{
@@ -196,15 +198,17 @@ fn place(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
     id: NodeId,
 ) {
     if access.get(id).is_some() {
         let rect = painted_rect(app, tree, walk, hits, id);
         access.set_bounds(id.into(), rect.map_or_else(unpainted, layout_rect));
+        placed.insert(id);
     }
     let Some(node) = tree.get(id) else { return };
     for &child in &node.children {
-        place(app, tree, walk, hits, access, child);
+        place(app, tree, walk, hits, access, placed, child);
     }
 }
 
@@ -217,10 +221,11 @@ pub(super) fn place_content(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
 ) {
     for open in open_panels(app, tree) {
         if access.get(open.panel).is_some() {
-            place(app, tree, walk, hits, access, open.panel);
+            place(app, tree, walk, hits, access, placed, open.panel);
         }
     }
 }
@@ -255,6 +260,7 @@ pub(super) fn panels(
     walk: &WalkSnapshot,
     hits: &Hits<'_>,
     access: &mut AccessTree,
+    placed: &mut HashSet<NodeId>,
 ) {
     let mut shown = Vec::new();
     for open in open_panels(app, tree) {
@@ -283,6 +289,7 @@ pub(super) fn panels(
                 });
             }
         }
+        placed.insert(id);
         // Open is what is painted.
         let Some(rect) = panel_rect(app, tree, walk, hits, id) else {
             access.set_bounds(target, unpainted());
@@ -326,18 +333,21 @@ pub(super) fn panels(
                 .next()
                 .and_then(|hit| painted(app, walk, hit, hit.rect));
             access.set_bounds(target, rect.map_or_else(unpainted, layout_rect));
+            placed.insert(id);
             if access.expanded(target).is_none() {
                 access.set_expanded(target, false);
             }
         } else if custom(tree, id, "navigation_menu").is_some() {
             let rect = painted_rect(app, tree, walk, hits, id);
             access.set_bounds(target, rect.map_or_else(unpainted, layout_rect));
+            placed.insert(id);
         } else if let Some(props) = custom(tree, id, "navigation_control") {
             let rect = hits
                 .of(id)
                 .next()
                 .and_then(|hit| painted(app, walk, hit, hit.rect));
             access.set_bounds(target, rect.map_or_else(unpainted, layout_rect));
+            placed.insert(id);
             // A mounted Navigation Menu has no panel node: the links it shows
             // are beside its triggers.
             if props["a11y"]["role"] == "button" {
