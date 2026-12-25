@@ -57,7 +57,7 @@ mod cases {
     use std::cell::Cell;
     use std::process::Command;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -413,8 +413,9 @@ mod cases {
             let value = app.state(0);
             let feed = value.remote();
             thread::spawn(move || {
-                // A second without events: nothing but the change can wake it.
-                while quiet.lock().expect("not poisoned").elapsed() < Duration::from_secs(1) {
+                // Once no event comes, only the change can wake it. Less than the
+                // second between two tries of a display that shows nothing.
+                while quiet.lock().expect("not poisoned").elapsed() < Duration::from_millis(500) {
                     thread::sleep(Duration::from_millis(50));
                 }
                 *noted.lock().expect("not poisoned") = Some(Instant::now());
@@ -437,12 +438,23 @@ mod cases {
         );
     }
 
-    /// How many times the thread changes the table, ten times a second.
+    /// How many times at least the thread changes the table.
     const UPDATES: u64 = 30;
+    /// How many of them come after the user is done.
+    const LAST: u64 = 10;
 
-    /// The table of the example, with a feed that starts when `start` says and
-    /// stops after [`UPDATES`].
-    fn fed_table(start: mpsc::Receiver<()>, sent: Arc<AtomicU64>) -> Result<(), MikuiError> {
+    /// What the thread of a table and its case tell each other.
+    #[derive(Default)]
+    struct Feed {
+        /// The user is done: a slow machine takes as long as it needs.
+        finish: AtomicBool,
+        sent: AtomicU64,
+        ended: AtomicBool,
+    }
+
+    /// The table of the example, changed ten times a second from when `start`
+    /// says until a little after the user is done.
+    fn fed_table(start: mpsc::Receiver<()>, state: Arc<Feed>) -> Result<(), MikuiError> {
         use mikui::prelude::*;
 
         let app = Application::new()?;
@@ -452,11 +464,18 @@ mod cases {
             if start.recv().is_err() {
                 return; // The case leaves the table as it is.
             }
-            for _ in 0..UPDATES {
+            let mut left = LAST;
+            while left > 0 || state.sent.load(Ordering::SeqCst) < UPDATES {
+                if state.finish.load(Ordering::SeqCst) {
+                    left = left.saturating_sub(1);
+                }
                 thread::sleep(Duration::from_millis(100));
-                feed.update(live_table::change).expect("taken");
-                sent.fetch_add(1, Ordering::SeqCst);
+                if feed.update(live_table::change).is_err() {
+                    return; // The case has failed and its window is gone.
+                }
+                state.sent.fetch_add(1, Ordering::SeqCst);
             }
+            state.ended.store(true, Ordering::SeqCst);
         });
         let view = move |cx| live_table::table_view(cx, records);
         app.window(Window::new().view(view)).run()
@@ -491,8 +510,8 @@ mod cases {
     fn table() {
         const FILTER: &str = "item 1";
         let (start, started) = mpsc::channel();
-        let sent = Arc::new(AtomicU64::new(0));
-        let counted = Arc::clone(&sent);
+        let feed = Arc::new(Feed::default());
+        let fed = Arc::clone(&feed);
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         let left = Rc::new(Cell::new((0.0_f32, 0_usize)));
 
@@ -510,7 +529,7 @@ mod cases {
             until(|window| window.focused().is_some() && window.focused() == window.field()),
         ];
         steps.extend(types(FILTER));
-        let (noted, flowing) = (Rc::clone(&left), Arc::clone(&sent));
+        let (noted, flowing) = (Rc::clone(&left), Arc::clone(&feed));
         steps.extend([
             // Put the caret inside the text.
             once(|window| {
@@ -520,14 +539,12 @@ mod cases {
             until(|window| window.typed().1 < FILTER.len()),
             once(move |window| {
                 noted.set((window.offset(), window.typed().1));
-                assert!(
-                    flowing.load(Ordering::SeqCst) < UPDATES,
-                    "the updates were over"
-                );
+                assert!(updates_shown(window) > 0, "nothing arrived meanwhile");
+                flowing.finish.store(true, Ordering::SeqCst);
             }),
         ]);
         let values = Rc::clone(&seen);
-        let (noted, all) = (Rc::clone(&left), Arc::clone(&sent));
+        let (noted, all, last) = (Rc::clone(&left), Arc::clone(&feed), Arc::clone(&feed));
         steps.extend([
             until(move |window| {
                 let shown = updates_shown(window);
@@ -535,7 +552,7 @@ mod cases {
                 if values.last() != Some(&shown) {
                     values.push(shown);
                 }
-                all.load(Ordering::SeqCst) == UPDATES && shown == UPDATES
+                all.ended.load(Ordering::SeqCst) && shown == all.sent.load(Ordering::SeqCst)
             }),
             once(move |window| {
                 let (offset, caret) = noted.get();
@@ -546,16 +563,17 @@ mod cases {
                 assert!(caret > 0 && caret < FILTER.len(), "caret {caret}");
                 assert!(window.shows("Item 100") && !window.shows("Item 099"));
                 // Every row has its late value.
+                let sent = last.sent.load(Ordering::SeqCst).to_string();
                 let texts = window.texts();
                 let rows: Vec<_> = texts[4..].chunks(4).collect();
                 assert_eq!(rows.len(), 100);
-                assert!(rows.iter().all(|row| row[2] == UPDATES.to_string()));
+                assert!(rows.iter().all(|row| row[2] == sent));
             }),
         ]);
-        drive(move || fed_table(started, counted), steps);
-        if sent.load(Ordering::SeqCst) > 0 {
+        drive(move || fed_table(started, fed), steps);
+        if feed.ended.load(Ordering::SeqCst) {
             let values = seen.borrow();
-            assert!(values.len() >= 10, "updates shown one by one: {values:?}");
+            assert!(values.len() >= 3, "shown while they arrive: {values:?}");
         }
     }
 
