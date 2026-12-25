@@ -3084,10 +3084,12 @@
   }
   [data-slot="drawer-placeholder"] { flex: 1 1 auto; }
   dialog:is([data-edge="top"], [data-edge="bottom"])[data-snaps="false"] {
-    & [data-slot="drawer-placeholder"][data-shape="block"] { flex: none; height: 20rem; }
-    & [data-slot="drawer-placeholder"][data-shape="ratio"] {
-      flex: none;
-      aspect-ratio: var(--mikui-shape);
+    /* Its own height, less what a short window takes. */
+    & > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"] {
+      flex: 0 1 auto;
+      min-height: 0;
+      &[data-shape="block"] { height: 20rem; }
+      &[data-shape="ratio"] { aspect-ratio: var(--mikui-shape); }
     }
   }
   [data-slot="drawer-close-button"] { display: none !important; }
@@ -3103,7 +3105,18 @@
       text-align: center;
     }
     dialog[data-slot="drawer-content"]:is([data-wide-edge="left"], [data-wide-edge="right"])
-      [data-slot="drawer-placeholder"][data-shape] { flex: 1 1 auto; height: auto; aspect-ratio: auto; }
+      > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"][data-shape] {
+      flex: 1 1 auto;
+      height: auto;
+      aspect-ratio: auto;
+    }
+    dialog:is([data-wide-edge="top"], [data-wide-edge="bottom"], [data-wide-edge="center"])[data-snaps="false"]
+      > [data-slot="drawer-body"] > [data-slot="drawer-placeholder"] {
+      flex: 0 1 auto;
+      min-height: 0;
+      &[data-shape="block"] { height: 20rem; }
+      &[data-shape="ratio"] { aspect-ratio: var(--mikui-shape); }
+    }
     dialog[data-slot="drawer-content"][data-wide-edge="center"] {
       gap: var(--mikui-wide-gap, 24px);
       padding: var(--mikui-wide-top, 24px) var(--mikui-wide-inline, 24px)

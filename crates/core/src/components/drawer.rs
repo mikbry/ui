@@ -2,7 +2,10 @@
 use super::{overlay, Button, Component, LowerToTree, LoweringRegistry, ScrollArea, View};
 pub use crate::headless::surface::{Edge, SnapPoint};
 use mikui_runtime::{
-    view_geometry::{CornerPinned, ElementAttributes, Frameless, Spacing, SpacingAt, ViewGeometry},
+    view_geometry::{
+        CornerPinned, ElementAttributes, FillFrom, Frameless, ShrinkToFit, Spacing, SpacingAt,
+        ViewGeometry,
+    },
     AppTree, ClassParseError, NodeId, TextVariant,
 };
 use mikui_style::drawer::{drawer, DrawerRecipe};
@@ -128,14 +131,13 @@ impl LowerToTree for Drawer {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let style = self.recipe;
-        let root = tree.push_view(
-            parent,
-            if self.in_footer {
-                "flex flex-col"
-            } else {
-                style.root
-            },
-        )?;
+        // In a footer the trigger is as wide as the buttons beside it.
+        let class: Vec<_> = style
+            .root
+            .split_whitespace()
+            .filter(|class| !self.in_footer || *class != "items-center")
+            .collect();
+        let root = tree.push_view(parent, class.join(" "))?;
         tree.set_presentation(
             root,
             ElementAttributes(vec![("data-slot", "drawer".into())]),
@@ -335,42 +337,42 @@ impl Drawer {
         if self.children.is_empty() {
             let body = tree.push_view(panel, style.body)?;
             tree.set_presentation(body, body_spacing);
+            tree.set_presentation(body, ShrinkToFit);
             tree.set_presentation(
                 body,
                 ElementAttributes(vec![("data-slot", "drawer-body".into())]),
             );
             if self.placeholder {
                 // A side panel's placeholder fills it, as one with snap points
-                // fills what its stop leaves.
-                let fixed = !side(self.edge) && self.stops.is_empty();
+                // fills what its stop leaves. Elsewhere it has its own height,
+                // less what a short window takes: the footer stays in the panel.
+                let own = |edge| !side(edge) && self.stops.is_empty();
+                let (narrow_own, wide_own) = (own(self.edge), own(wide));
                 let placeholder = View::new()
-                    .class(if fixed { "" } else { style.placeholder })
+                    .class(if narrow_own || wide_own {
+                        ""
+                    } else {
+                        style.placeholder
+                    })
                     .lower_to_tree(tree, body, registry)?;
                 let mut surface = style.placeholder_surface;
                 if self.ratio.is_some() {
                     surface.radius = 0.;
                 }
                 tree.set_presentation(placeholder, surface);
-                let shape = SpacingAt {
-                    height: (fixed && self.ratio.is_none()).then_some(space.placeholder_height),
-                    ratio: self.ratio.filter(|_| fixed),
+                tree.set_presentation(placeholder, ShrinkToFit);
+                let shape = |own: bool| SpacingAt {
+                    height: (own && self.ratio.is_none()).then_some(space.placeholder_height),
+                    ratio: self.ratio.filter(|_| own),
                     ..Default::default()
                 };
-                // From the breakpoint a panel that moves to a side fills it.
-                let fills = side(wide);
-                if fills && fixed {
-                    tree.set_presentation(
-                        placeholder,
-                        mikui_runtime::view_geometry::FillFrom(from),
-                    );
+                if narrow_own != wide_own {
+                    // A panel as high as its content has nothing to fill.
+                    tree.set_presentation(placeholder, FillFrom(if wide_own { 0. } else { from }));
                 }
                 tree.set_presentation(
                     placeholder,
-                    spacing(
-                        shape,
-                        if fills { SpacingAt::default() } else { shape },
-                        shape,
-                    ),
+                    spacing(shape(narrow_own), shape(wide_own), shape(wide_own)),
                 );
                 tree.set_presentation(
                     placeholder,

@@ -441,7 +441,7 @@ fn project_spacing(
             style.set_property(&format!("--mikui-{prefix}-{name}"), &format!("{px}px"))?;
         }
     }
-    if let Some(ratio) = spacing.narrow.ratio {
+    if let Some(ratio) = spacing.narrow.ratio.or(spacing.wide.ratio) {
         style.set_property("--mikui-shape", &ratio.to_string())?;
     }
     Ok(())

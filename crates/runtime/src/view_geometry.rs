@@ -195,3 +195,8 @@ pub struct CornerPinned {
 /// Grow to fill the column from this viewport width up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FillFrom(pub f32);
+
+/// Give up height, down to none, in a column that is too short for its content.
+/// Other Views keep the height of theirs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShrinkToFit;

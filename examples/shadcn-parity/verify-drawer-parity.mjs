@@ -235,6 +235,28 @@ const pass = (host, theme, cases, paint) => open(host, theme, async ({cdp, read,
   return found;
 });
 
+// In a window too short for the content the placeholder gives up its height, so
+// that the footer's buttons stay in the panel and can be pressed. The
+// reference's run past its panel, so only their place in ours is checked.
+const short = host => open(host, 'light', async ({cdp, read, drawn, settled}) => {
+  for (const [width, index] of [[448, 2], [640, 2], [640, 3]]) {
+    await resize(cdp, host, {width, height: 360});
+    const label = `${host} ${width}x360/${index}`;
+    await mouse(cdp, await settled(() => read(trigger(host, index)), `${label} trigger`));
+    const {window: [x, y, , height], placeholder, buttons} =
+      await settled(() => read(host === 'gpu' ? GPU_STATE : DOM_STATE(host)), `${label} panel`);
+    assert.ok(buttons.length, `${label} has no buttons`);
+    for (const [name, , top, , high] of buttons) {
+      assert.ok(top + high <= height && top >= placeholder[1] + placeholder[3],
+        `${label}: ${name} at ${top}, ${high} high, under a placeholder ${placeholder} in a panel ${height} high`);
+    }
+    const [, left, top, wide, high] = buttons.find(([name]) => name === 'Close');
+    await mouse(cdp, {x: x + left + wide / 2, y: y + top + high / 2});
+    await until(() => read(closed(host)), `${label}: Close closes it`);
+    await drawn();
+  }
+});
+
 // One after the other, so that no more than three pages are open.
 const collect = async (host, theme, cases) => ({
   ...await pass(host, theme, cases, false),
@@ -322,10 +344,11 @@ try {
   };
   const dumped = await run('light', cases);
   if (!only.length) await run('dark', dark);
+  if (!only.length) await Promise.all(['gpu', 'dom'].map(short));
   if (process.env.PARITY_DUMP) console.log(JSON.stringify(dumped));
   finish();
   console.log(`PASS Drawer geometry, lines and paint: ${Object.values(cases).flat().length} light cases`
-    + `${only.length ? '' : ' and 3 dark'} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
+    + `${only.length ? '' : ' and 3 dark, 3 in a short window'} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
 } finally {
   closeServer();
 }

@@ -2366,6 +2366,8 @@ fn layout_container(
     if let Some(at) = spacing {
         let height = at.ratio.map(|ratio| box_width / ratio).or(at.height);
         if let Some(height) = height {
+            // A column that already decided the height wins, as below.
+            let height = avail_height.filter(|_| force_height).unwrap_or(height);
             return ComputedNode::leaf(Size::new(box_width, height));
         }
     }
@@ -3359,7 +3361,10 @@ fn plan_children(
             ChildPlan {
                 id,
                 is_view: is_container(child, measure),
-                shrink_to_zero: (attachment_content || is_scroll_area(tree, id)) && !style.shrink_0,
+                shrink_to_zero: (attachment_content
+                    || is_scroll_area(tree, id)
+                    || tree.presentation::<geometry::ShrinkToFit>(id).is_some())
+                    && !style.shrink_0,
                 shrink_0: style.shrink_0
                     || attachment_item
                     || matches!(
