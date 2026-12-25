@@ -281,6 +281,11 @@ fn triggers() -> Vec<(&'static str, Make)> {
             }),
         ),
         ("menubar", of(|| menubar(3))),
+        ("combobox", of(fruit)),
+        (
+            "hover card",
+            of(|| HoverCard::new("Profile").content("Card body")),
+        ),
     ]
 }
 
@@ -292,6 +297,11 @@ fn trigger_bounds(app: &App, access: &AccessTree, name: &str) -> Vec<Rect> {
             vec![of(custom(&app.borrow(), "select").into())]
         }
         "context" => vec![of(custom(&app.borrow(), "context_menu_trigger").into())],
+        "combobox" => vec![of(nodes_where(&app.borrow(), |k| {
+            matches!(k, NodeKind::TextField(_))
+        })[0]
+            .into())],
+        "hover card" => vec![of(custom(&app.borrow(), "hover_card_trigger").into())],
         "menubar" => all(access, |node| {
             matches!(node.role, AccessRole::MenuBar | AccessRole::MenuItem)
         })
@@ -479,6 +489,35 @@ fn a_menubar_popup_is_published_when_its_bar_is_clipped_away() {
     assert_rows_on_labels(&app, &rows, 40.);
 }
 
+/// With no row to highlight and no bar on screen, the menu takes the report.
+#[test]
+fn a_menu_of_disabled_commands_keeps_the_focus_report_when_its_bar_is_clipped_away() {
+    let file = MenubarMenu::new("File")
+        .item_disabled("Row 0")
+        .item_disabled("Row 1");
+    let bar = Menubar::new("Commands").menu(file);
+    let wrapper = View::new().class("h-40 shrink-0").child(bar);
+    let app = shared_app(page(card("h-12", wrapper)), WIDE);
+    open_menubar(&app);
+    let view = parent_of_first(&app, Nesting::ScaledInsideCard);
+    scale(&app, view);
+    assert!(app.borrow().menubars.popup.is_some());
+    let access = read(&app);
+    let bar = role(&access, AccessRole::MenuBar)[0].0;
+    assert_eq!(rect(access.node(bar).unwrap().bounds).size.height, 0.);
+    let menu = role(&access, AccessRole::Menu)[0].0;
+    assert_eq!(access.active(bar), Some(menu));
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    {
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let (nodes, _, focus) =
+            super::super::appkit_accessibility::measure_nodes(&app.borrow(), walk.unwrap())
+                .unwrap();
+        let focused = nodes.iter().find(|node| Some(node.id) == focus);
+        assert_eq!(focused.and_then(|node| node.name.as_deref()), Some("File"));
+    }
+}
+
 /// What the rectangle of the first clip leaves of the node, on screen.
 fn clip_overlap(app: &App, node: NodeId) -> Rect {
     let clip = painted_clips(app)[0];
@@ -536,3 +575,6 @@ fn a_menubar_trigger_behind_a_rounded_corner_stays_out() {
     });
     assert_eq!(scaled, 0);
 }
+
+#[path = "overlay_accessibility_step_tests.rs"]
+mod step;

@@ -67,7 +67,7 @@ impl WgpuApp {
         self.shaped_view_labels.clear();
 
         // Ids and revisions can match, so the cache cannot tell on its own.
-        self.walk_cache = WalkCache::new();
+        self.walk_cache.flush();
         self.tree_repaint = true;
         self.redraw_requested = true;
     }

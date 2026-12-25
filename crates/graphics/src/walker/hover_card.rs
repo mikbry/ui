@@ -179,13 +179,17 @@ pub(crate) fn viewport_hit_entry<'a>(
         .find(|entry| admits(tree, entry, layouts, scroll_viewports, viewport, cursor))
 }
 
+/// A preview as painted: its trigger, its card and the text rectangle in it.
+pub(crate) type PaintedCard = (NodeId, Rect, Rect);
+
 pub(super) fn paint(
     tree: &AppTree,
     ctx: &mut WgpuRenderCtx<'_>,
     measure: &WgpuLeafMeasure<'_>,
     layouts: &[NodeLayout],
     scroll_viewports: &HashMap<NodeId, ScrollAreaViewport>,
-) {
+) -> Vec<PaintedCard> {
+    let mut painted = Vec::new();
     let viewport = ctx.scene.viewport;
     let ordinary_hits = ctx.hits.len();
     for index in 0..ordinary_hits {
@@ -244,6 +248,7 @@ pub(super) fn paint(
             style,
         });
         ctx.scene.pop_clip();
+        painted.push((trigger, rect, inner));
         // This is a pointer surface, never a keyboard stop or action.
         ctx.hits.push(HitTestEntry {
             node,
@@ -257,6 +262,7 @@ pub(super) fn paint(
             rounded_clip: None,
         });
     }
+    painted
 }
 
 #[cfg(all(test, native_shell))]

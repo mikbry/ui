@@ -7,7 +7,7 @@ use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
 use mikui_a11y::native::{
     HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
 };
-use mikui_a11y::{AccessNode, AccessTarget, AccessTree};
+use mikui_a11y::{AccessNode, AccessTarget, AccessTree, PartId};
 use mikui_core::headless::{MenubarFocus, MenubarSelection};
 use mikui_native::appkit::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
@@ -121,6 +121,7 @@ enum Dispatch {
     SelectPress(NodeId),
     ContextRow(NodeId, usize, bool),
     Option(NodeId, usize, bool),
+    Toast(PartId),
     Menubar(menus::Request),
 }
 
@@ -421,6 +422,7 @@ impl Published {
                 .map(Dispatch::Menubar),
                 PartKind::ContextItem(index) => Some(Dispatch::ContextRow(source, index, press)),
                 PartKind::ListOption(index) => Some(Dispatch::Option(source, index, press)),
+                PartKind::Toast(_) => press.then_some(Dispatch::Toast(part)),
                 _ => None,
             };
         }
@@ -487,8 +489,15 @@ fn routes(
                 | PartKind::ContextItem(_)
                 | PartKind::ListOption(_)
         );
-        let focus = runs && routed && !node.disabled;
-        let press = (focus && !node.actions.is_empty())
+        // A popup is focusable only to stand in for an owner that is off screen.
+        let stands_in = matches!(
+            kind,
+            PartKind::MenubarPopup(_) | PartKind::ListBox | PartKind::HoverCard
+        ) && node.focusable;
+        let focus = (runs || stands_in) && routed && !node.disabled;
+        // A toast button is pressed without taking focus.
+        let pressed = matches!(kind, PartKind::Toast(_)) && !node.disabled;
+        let press = ((focus || pressed) && !node.actions.is_empty())
             .then(|| PressRoute::Part(kind, overlay_accessibility::part_action(tree, part)));
         return (focus, press);
     }
@@ -507,9 +516,10 @@ fn routes(
     }
     let focus = routed
         && (is_focus_control(tree, walk, source)
-            || tree
-                .get(source)
-                .is_some_and(|node| props(node, "context_menu_trigger").is_some()));
+            || tree.get(source).is_some_and(|node| {
+                props(node, "context_menu_trigger").is_some()
+                    || props(node, "hover_card_trigger").is_some()
+            }));
     let press = focus
         .then(|| hits.of(source).find_map(|hit| press_route(app, tree, hit)))
         .flatten();
@@ -560,6 +570,9 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
         }
         Some(Dispatch::Option(node, index, press)) => {
             let mut app = app.borrow_mut();
+            if app.is_combobox_editor(node) {
+                return app.choose_combobox_option(node, index, press);
+            }
             app.blur_focused_text_field();
             app.set_focused_node(Some(node));
             app.invalidate_focus_paint();
@@ -588,6 +601,15 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
                 props["highlighted"] = index.into();
                 tree.set_custom_props(node, &props);
             }
+        }
+        Some(Dispatch::Toast(part)) => {
+            let mut app = app.borrow_mut();
+            // A toast past its deadline is gone, painted or not.
+            app.refresh_toasts(std::time::Instant::now());
+            let Some(action) = overlay_accessibility::toast_action(&app, part) else {
+                return false;
+            };
+            return app.apply_toast(action);
         }
         Some(Dispatch::ContextRow(trigger, index, press)) => {
             let mut app = app.borrow_mut();
@@ -927,7 +949,12 @@ fn native_nodes(
                 parent: parent.map(NativeNodeId::value),
                 role,
                 name: node.name.clone(),
-                help: node.description.clone(),
+                help: snapshot
+                    .part(node.id)
+                    .is_none()
+                    .then(|| combobox_help(tree, source))
+                    .flatten()
+                    .or_else(|| node.description.clone()),
                 bounds: [
                     frame.origin.x,
                     frame.origin.y,
@@ -946,24 +973,15 @@ fn native_nodes(
             continue;
         }
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
-        let mut name = node.name.clone();
+        let name = node.name.clone();
         let mut help = node.description.clone();
         let mut value = None;
         let role = match (&runtime.kind, node.role) {
             (NodeKind::TextField(field), AccessRole::TextField) => {
-                if let Some((_, state)) = super::combobox::owner(tree, source) {
-                    help = Some(super::combobox::accessibility_help(&state, &field.value));
-                    name = Some(state.label);
-                    value = Some(AccessibilityValue::Combobox);
-                    AccessibilityRole::Disclosure {
-                        expanded: state.model.is_open(),
-                    }
-                } else {
-                    value = Some(text_field::committed_value(field));
-                    AccessibilityRole::StaticText
-                }
+                value = Some(text_field::committed_value(field));
+                AccessibilityRole::StaticText
             }
-            (NodeKind::View(_), AccessRole::Generic | AccessRole::Group)
+            (NodeKind::View(_), AccessRole::Generic | AccessRole::Group | AccessRole::Alert)
             | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
             (_, AccessRole::Group) if props(runtime, "chart").is_some() => {
                 if !node.actions.contains(&NativeAction::Focus)
@@ -1116,11 +1134,6 @@ fn native_nodes(
                 };
                 let transparent = match wrapper.kind {
                     NodeKind::ScrollArea(_) | NodeKind::View(_) | NodeKind::Card(_) => true,
-                    // Only the retained editor may cross its own Combobox wrapper.
-                    NodeKind::Custom { .. } => {
-                        runtime.parent == Some(source)
-                            && matches!(value, Some(AccessibilityValue::Combobox))
-                    }
                     NodeKind::Table(_)
                     | NodeKind::TableSection(_)
                     | NodeKind::TableRow(_)
@@ -1179,6 +1192,15 @@ fn native_nodes(
     (nodes, focus, values)
 }
 
+/// What the list of a Combobox editor shows, read out as the editor's help.
+fn combobox_help(tree: &AppTree, editor: NodeId) -> Option<String> {
+    let NodeKind::TextField(field) = &tree.get(editor)?.kind else {
+        return None;
+    };
+    let (_, state) = super::combobox::owner(tree, editor)?;
+    Some(super::combobox::accessibility_help(&state, &field.value))
+}
+
 /// The AppKit role of a menu, list, tooltip or popup trigger, or of one of
 /// their rows. `None` leaves the element to the other rules.
 fn overlay_role(
@@ -1212,6 +1234,13 @@ fn overlay_role(
         AccessRole::StaticText if snapshot.part(node.id).is_some() => {
             (AccessibilityRole::StaticText, None)
         }
+        // A Combobox editor, which holds its value.
+        AccessRole::ComboBox if matches!(runtime.kind, NodeKind::TextField(_)) => (
+            disclosure(expanded == Some(true)),
+            Some(AccessibilityValue::ComboboxText(
+                snapshot.value(node.id)?.to_owned(),
+            )),
+        ),
         AccessRole::ComboBox => {
             let props = props(runtime, "select")?;
             (
@@ -1224,6 +1253,13 @@ fn overlay_role(
         AccessRole::Group if props(runtime, "context_menu_trigger").is_some() => {
             (AccessibilityRole::Group, None)
         }
+        // A toast or a preview, and the buttons of a toast.
+        AccessRole::Status | AccessRole::Alert | AccessRole::Group
+            if snapshot.part(node.id).is_some() =>
+        {
+            (AccessibilityRole::Group, None)
+        }
+        AccessRole::Button if snapshot.part(node.id).is_some() => (AccessibilityRole::Button, None),
         // A button that opens a menu says whether it is open.
         AccessRole::Button => (disclosure(expanded?), None),
         _ => return None,
@@ -2568,7 +2604,10 @@ mod tests {
         let [field, disabled, heading, plain] = initial.nodes.as_slice() else {
             panic!("expected two comboboxes, a heading and a plain text field")
         };
-        assert_eq!(initial.values[&field.id], AccessibilityValue::Combobox);
+        assert_eq!(
+            initial.values[&field.id],
+            AccessibilityValue::ComboboxText("Pear".into())
+        );
         assert_eq!(field.name.as_deref(), Some("Fruit"));
         assert_eq!(field.help.as_deref(), Some("Pear"));
         assert_eq!(
