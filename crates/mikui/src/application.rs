@@ -11,7 +11,8 @@ use mikui_core::state::{Resource, State, Task};
 
 /// An application and its windows.
 ///
-/// For now [`run`](Application::run) takes exactly one window.
+/// For now [`run`](Application::run) takes exactly one window. Only the
+/// Graphics renderer on winit runs views, states and tasks.
 ///
 /// ```no_run
 /// use mikui::prelude::*;
@@ -26,6 +27,8 @@ use mikui_core::state::{Resource, State, Task};
 #[derive(Debug)]
 pub struct Application {
     inner: CoreApplication,
+    /// How many windows were declared; the core does not tell.
+    windows: usize,
 }
 
 impl Application {
@@ -46,7 +49,7 @@ impl Application {
             let inner = inner.register::<mikui_console::ConsoleResizable>();
             #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
             let inner = inner.register::<mikui_graphics::sidebar::WgpuSidebar>();
-            Ok(Self { inner })
+            Ok(Self { inner, windows: 0 })
         }
     }
 
@@ -103,6 +106,7 @@ impl Application {
     /// to the page. On the Console renderer neither has an effect yet.
     pub fn window(mut self, window: Window) -> Self {
         self.inner = self.inner.window(window);
+        self.windows += 1;
         self
     }
 
@@ -131,6 +135,16 @@ impl Application {
         }
         #[cfg(feature = "wgpu")]
         {
+            // Refused here, before the platform opens anything.
+            if self.windows != 1 {
+                return Err(MikuiError::initialization(format!(
+                    "this platform takes exactly one window; the application has {}",
+                    self.windows
+                )));
+            }
+            if mikui_graphics::runs_on_winit()? {
+                return mikui_graphics::run_application(self.inner);
+            }
             self.prepare()?.run()
         }
         #[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]

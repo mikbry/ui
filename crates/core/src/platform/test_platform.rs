@@ -4,8 +4,9 @@
 //! completion timing are scripted; time is virtual.
 //!
 //! Each turn of [`Platform::run`] takes one of: a queued event, a pending wake,
-//! a deferred clipboard completion, the earliest timer. After a wake, a waiting
-//! completion or timer goes before the next wake. Without
+//! a deferred clipboard completion, the earliest timer, a requested redraw.
+//! After a wake, a waiting completion, timer or redraw goes before the next
+//! wake. [`PlatformEvent::Waiting`] is not delivered. Without
 //! `block_for_wake` (not on `wasm32`), the loop ends when none is left.
 //! `Break` leaves undelivered events, timers and completions for the next run.
 
@@ -30,6 +31,8 @@ pub struct TestWindow {
     pub cursor: CursorKind,
     /// The last IME caret area and whether the input method is on.
     pub ime_area: Option<(Rect, bool)>,
+    /// How often a redraw was asked for.
+    pub redraw_requests: usize,
 }
 
 /// When clipboard callbacks run.
@@ -75,6 +78,8 @@ pub struct TestPlatform {
     windows: BTreeMap<WindowId, TestWindow>,
     last_window: u64,
     events: VecDeque<PlatformEvent>,
+    /// Windows with a redraw not yet delivered, each once, oldest first.
+    redraws: VecDeque<WindowId>,
     now: Duration,
     timers: Vec<Timer>,
     timer_order: u64,
@@ -109,6 +114,7 @@ impl TestPlatform {
             windows: BTreeMap::new(),
             last_window: 0,
             events: VecDeque::new(),
+            redraws: VecDeque::new(),
             now: Duration::ZERO,
             timers: Vec::new(),
             timer_order: 0,
@@ -234,6 +240,8 @@ impl TestPlatform {
         while let Some(event) = self.events.pop_front() {
             let window = match &event {
                 PlatformEvent::CloseRequested(window)
+                | PlatformEvent::Redraw(window)
+                | PlatformEvent::Native(window)
                 | PlatformEvent::Resized { window, .. }
                 | PlatformEvent::Input { window, .. } => Some(*window),
                 _ => None,
@@ -274,6 +282,8 @@ impl TestPlatform {
                 continue;
             } else if let Some(token) = self.take_timer() {
                 PlatformEvent::Timer(token)
+            } else if let Some(window) = self.redraws.pop_front() {
+                PlatformEvent::Redraw(window)
             } else {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(deadline) = deadline {
@@ -288,10 +298,10 @@ impl TestPlatform {
         }
     }
 
-    // A wake that asks for another one must not starve completions and timers.
+    // A wake that asks for another one must not starve other work.
     fn yields_to_other_work(&mut self) -> bool {
         std::mem::take(&mut self.after_wake)
-            && !(self.completions.is_empty() && self.timers.is_empty())
+            && !(self.completions.is_empty() && self.timers.is_empty() && self.redraws.is_empty())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -321,6 +331,7 @@ impl Platform for TestPlatform {
                 options: options.clone(),
                 cursor: CursorKind::Default,
                 ime_area: None,
+                redraw_requests: 0,
             },
         );
         Ok(id)
@@ -328,6 +339,7 @@ impl Platform for TestPlatform {
 
     fn close_window(&mut self, id: WindowId) {
         self.windows.remove(&id);
+        self.redraws.retain(|&window| window != id);
     }
 
     fn run(&mut self, mut app: ApplicationState) -> Result<(), PlatformError> {
@@ -387,6 +399,16 @@ impl Platform for TestPlatform {
     fn share(&mut self, request: &ShareRequest) -> Result<(), PlatformError> {
         self.shares.push(request.clone());
         self.share_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    fn request_redraw(&mut self, id: WindowId) {
+        let Some(window) = self.windows.get_mut(&id) else {
+            return;
+        };
+        window.redraw_requests += 1;
+        if !self.redraws.contains(&id) {
+            self.redraws.push_back(id);
+        }
     }
 }
 

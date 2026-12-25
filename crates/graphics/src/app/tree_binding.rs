@@ -16,7 +16,7 @@ impl WgpuApp {
     /// Drop what the host holds for the previous tree outside the store. The
     /// new tree can use the same ids, so nothing here may act on one. What the
     /// mouse and keyboard are doing now is not the tree's, and stays.
-    fn tree_replaced(&mut self) {
+    pub(super) fn tree_replaced(&mut self) {
         // A held press loses its target; its release must do nothing else.
         if self.navigation_pointer_press
             || self.comboboxes.press.is_some()

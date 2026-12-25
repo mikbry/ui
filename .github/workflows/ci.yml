@@ -531,6 +531,14 @@ jobs:
             args="$args --exclude mikui-py"
           fi
           cargo test $args --locked
+      - name: Test the winit platform with a display
+        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
+        run: |
+          # winit loads the X11 and keyboard libraries at run time.
+          sudo apt-get install -y --no-install-recommends xvfb xauth libx11-6 libx11-xcb1 \
+            libxcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0
+          MIKUI_REQUIRE_DISPLAY=1 timeout 600 xvfb-run -a \
+            cargo test --locked -p mikui-graphics --all-features --test winit_platform
       - name: Run retained accessibility tests without a display
         if: runner.os == 'Linux' && matrix.leg.name == 'mikui-graphics-compile'
         run: |
