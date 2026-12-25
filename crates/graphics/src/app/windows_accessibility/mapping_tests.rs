@@ -158,3 +158,49 @@ fn complete_accesskit_updates_map_labels_focus_and_actions() {
         Some((providers.admissions[&new_id.0].0, NativeAction::Press))
     );
 }
+
+#[test]
+fn every_overlay_form_maps_to_readable_fallback_roles() {
+    use crate::app::overlay_accessibility_tests::contract::clips::step::panels::hosts::each_overlay;
+    use accesskit::Role;
+    use mikui_runtime::AccessRole;
+
+    each_overlay(|name, mut owner, surface| {
+        owner
+            .turn(
+                surface,
+                || {},
+                |_| {},
+                |_| true,
+                |snapshot, walk, _, providers| {
+                    let update = mapping::update(snapshot, walk, surface, None, providers);
+                    assert_eq!(update.nodes.len(), snapshot.iter().count(), "{name}");
+                    for ((_, node), projected) in update.nodes.iter().zip(snapshot.iter()) {
+                        assert_ne!(node.role(), Role::GenericContainer, "{name}");
+                        let expected = match projected.role {
+                            AccessRole::Menu
+                            | AccessRole::MenuBar
+                            | AccessRole::ListBox
+                            | AccessRole::Dialog
+                            | AccessRole::AlertDialog
+                            | AccessRole::Status
+                            | AccessRole::Alert
+                            | AccessRole::Navigation => Role::Group,
+                            AccessRole::MenuItem
+                            | AccessRole::MenuItemCheckbox(_)
+                            | AccessRole::MenuItemRadio(_)
+                            | AccessRole::ListBoxOption(_)
+                            | AccessRole::Tooltip => Role::Label,
+                            AccessRole::Button | AccessRole::Link | AccessRole::ComboBox => {
+                                Role::Button
+                            }
+                            _ => continue,
+                        };
+                        assert_eq!(node.role(), expected, "{name}");
+                        assert!(node.live().is_none(), "{name}: nothing announces");
+                    }
+                },
+            )
+            .expect("published");
+    });
+}

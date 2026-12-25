@@ -577,4 +577,4 @@ fn a_menubar_trigger_behind_a_rounded_corner_stays_out() {
 }
 
 #[path = "overlay_accessibility_step_tests.rs"]
-mod step;
+pub(in crate::app) mod step;

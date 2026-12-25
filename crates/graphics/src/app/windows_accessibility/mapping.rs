@@ -16,15 +16,30 @@ pub(super) fn update(
             AccessRole::StaticText => Role::Label,
             AccessRole::Heading(_) => Role::Heading,
             AccessRole::Image => Role::Image,
-            AccessRole::Button => Role::Button,
+            // Fallbacks until these have their own roles here. Keep their
+            // names readable: a generic container is skipped.
+            AccessRole::Button
+            | AccessRole::Link
+            | AccessRole::ComboBox
+            | AccessRole::ToggleButton(_)
+            | AccessRole::Radio(_)
+            | AccessRole::Checkbox(_) => Role::Button,
             AccessRole::ProgressBar => Role::ProgressIndicator,
             AccessRole::Generic | AccessRole::ScrollView | AccessRole::Group => Role::Group,
-            // Menus and tooltips have no UIA roles of their own here yet.
-            // Keep their names readable: a generic container is skipped.
-            AccessRole::Menu | AccessRole::MenuBar => Role::Group,
+            // None of these announces by itself as a group.
+            AccessRole::Menu
+            | AccessRole::MenuBar
+            | AccessRole::ListBox
+            | AccessRole::Dialog
+            | AccessRole::AlertDialog
+            | AccessRole::Status
+            | AccessRole::Alert
+            | AccessRole::Navigation => Role::Group,
             AccessRole::MenuItem
             | AccessRole::MenuItemCheckbox(_)
-            | AccessRole::MenuItemRadio(_) => Role::Label,
+            | AccessRole::MenuItemRadio(_)
+            | AccessRole::ListBoxOption(_)
+            | AccessRole::Tooltip => Role::Label,
             _ => Role::GenericContainer,
         };
         let mut node = Node::new(role);
@@ -39,7 +54,11 @@ pub(super) fn update(
             } else if role != Role::Window {
                 node.set_label(name.as_str());
             }
-            if matches!(role, Role::Label | Role::Heading) && projected.source == live {
+            // A part shares its owner's source and is never the live Text.
+            if matches!(role, Role::Label | Role::Heading)
+                && projected.source == live
+                && snapshot.part(projected.id).is_none()
+            {
                 node.set_live(Live::Polite);
             }
         }
@@ -63,7 +82,7 @@ pub(super) fn update(
                 NativeAction::Press => Action::Click,
             });
         }
-        let [x0, y0, x1, y1] = surface.bounds(walk, projected.source);
+        let [x0, y0, x1, y1] = surface.node_bounds(walk, projected);
         node.set_bounds(Rect { x0, y0, x1, y1 });
         for child in &projected.children {
             node.push_child(NodeId(providers.ids[child]));

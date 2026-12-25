@@ -1050,10 +1050,10 @@ fn an_inline_select_scaled_inside_a_scroll_area_is_clipped_as_painted() {
     }
 }
 
-/// Windows and Linux do not route a focus request to a trigger, so the ones the
-/// keyboard skips must not say they take focus.
+/// Windows and Linux route a focus request to a trigger the keyboard skips,
+/// and it moves the bar's Tab stop there.
 #[test]
-fn hosts_that_cannot_move_a_menubar_stop_do_not_offer_it() {
+fn a_focus_request_moves_the_menubar_stop_on_these_hosts() {
     use crate::app::retained_accessibility::{Owner, Surface};
 
     let app = app_with(
@@ -1067,26 +1067,40 @@ fn hosts_that_cannot_move_a_menubar_stop_do_not_offer_it() {
         height: WIDE.1,
         dpi_scale: 1.0,
     };
-    let focusable = owner
-        .turn(
-            surface,
-            || {},
-            |_| {},
-            |_| true,
-            |snapshot, _, _, _| {
-                snapshot
-                    .iter()
-                    .filter(|node| node.name.as_deref() == Some("Edit"))
-                    .map(|node| node.focusable)
-                    .collect::<Vec<_>>()
-            },
-        )
-        .expect("published");
-    assert_eq!(focusable, [false]);
+    let turn = |owner: &mut Owner| {
+        owner
+            .turn(
+                surface,
+                || {},
+                |_| {},
+                |_| true,
+                |snapshot, _, _, providers| {
+                    let edit = snapshot
+                        .iter()
+                        .find(|node| node.name.as_deref() == Some("Edit"))
+                        .expect("the trigger");
+                    let id = providers.ids[&edit.id];
+                    (edit.focusable, id, snapshot.focus == edit.id)
+                },
+            )
+            .expect("published")
+    };
+    let (focusable, id, focused) = turn(&mut owner);
+    assert!(focusable && !focused);
+    let providers = &owner.published.as_ref().unwrap().providers;
+    let generation = providers.admissions.clone();
+    owner.inbox.lock().unwrap().publish(providers);
+    assert!(owner.inbox.lock().unwrap().enqueue(
+        &generation,
+        id,
+        mikui_a11y::native::NativeAction::Focus
+    ));
+    let (focusable, _, focused) = turn(&mut owner);
+    assert!(focusable && focused);
 }
 
 #[path = "overlay_accessibility_clip_tests.rs"]
-mod clips;
+pub(in crate::app) mod clips;
 
 fn walked(app: &App) -> u32 {
     read(app);

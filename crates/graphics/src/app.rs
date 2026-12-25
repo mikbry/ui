@@ -104,6 +104,13 @@ mod appkit_input;
 pub use appkit_input::AppKitRetainedInput;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod combobox;
+#[cfg(any(
+    all(target_os = "macos", feature = "appkit-host"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+mod native_routes;
 #[cfg(not(target_arch = "wasm32"))]
 mod navigation_menu;
 #[cfg(any(

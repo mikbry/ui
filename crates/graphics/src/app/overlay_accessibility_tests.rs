@@ -20,7 +20,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[path = "overlay_accessibility_contract_tests.rs"]
-mod contract;
+pub(in crate::app) mod contract;
+
+#[path = "overlay_accessibility_host_checks.rs"]
+mod host_checks;
 
 const WIDE: (u32, u32) = (800, 600);
 const NARROW: (u32, u32) = (400, 600);
@@ -483,7 +486,8 @@ fn record(name: &str, mut open: Open) {
     #[cfg(not(all(target_os = "macos", feature = "appkit-host")))]
     out.push_str("AppKit nodes: not built in this feature set\n");
 
-    // The Windows/Linux owner, through its own `turn` (which runs `retain`).
+    // The Windows/Linux owner, through its own `turn`.
+    let focused_node = open.app.interaction.focused_node;
     let before = open.panel.and_then(|id| node_frame(&open.app, id));
     let app = std::mem::replace(
         &mut open.app,
@@ -513,7 +517,20 @@ fn record(name: &str, mut open: Open) {
             captured = Some(snapshot.clone());
             host_bounds = snapshot
                 .iter()
-                .map(|node| (node.id, surface.bounds(walk, node.source)))
+                .map(|node| {
+                    // The surface is the viewport here.
+                    let bounds = match node.bounds {
+                        Some(rect) if node.source.is_some() => [
+                            rect.origin.x,
+                            rect.origin.y,
+                            rect.origin.x + rect.size.width,
+                            rect.origin.y + rect.size.height,
+                        ]
+                        .map(f64::from),
+                        _ => surface.bounds(walk, None),
+                    };
+                    (node.id, bounds)
+                })
                 .collect();
             frames = Some(open.panel.and_then(|id| walk.frames.get(id).ok()));
         },
@@ -527,12 +544,13 @@ fn record(name: &str, mut open: Open) {
     // Keep the app for printing node kinds.
     let _ = writeln!(
         out,
-        "Windows/Linux owner snapshot after retain (turn published: {}):",
+        "Windows/Linux owner snapshot (turn published: {}):",
         published.is_some()
     );
     assert!(published.is_some(), "{name}: the owner publishes");
     open.app = app_for_kinds(&core);
     let snapshot = captured.expect("a snapshot");
+    host_checks::assert_published(name, &shared_tree, focused_node, &snapshot);
     snapshot_lines(&mut out, &open, &snapshot, &host_bounds);
     println!("{out}");
 }

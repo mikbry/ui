@@ -1347,3 +1347,6 @@ fn a_nested_popover_is_its_card() {
         );
     }
 }
+
+#[path = "overlay_accessibility_host_tests.rs"]
+pub(in crate::app) mod hosts;

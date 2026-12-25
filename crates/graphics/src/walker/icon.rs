@@ -43,6 +43,10 @@ thread_local! {
     static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// How many times the full cache was emptied, by any thread.
+#[cfg(all(feature = "slug", test))]
+static CLEARS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The paint of one layer, before the node's colour is known.
 #[cfg(feature = "slug")]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,6 +165,8 @@ fn layers_of(image: &IconImage, mirrored: bool) -> Arc<IconLayers> {
             }
             if cache.len() >= LAYER_CACHE_LIMIT {
                 cache.clear();
+                #[cfg(test)]
+                CLEARS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
             let layers = Arc::new(build_layers(document.document(), mirrored));
             cache.insert(
@@ -784,18 +790,27 @@ pub(super) mod tests {
     #[test]
     fn the_layer_cache_returns_the_same_layers_for_the_same_document() {
         let source = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 31 31"><path d="M1 1h5" stroke="currentColor"/></svg>"#;
-        let image = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
-        let builds = BUILDS.with(std::cell::Cell::get);
-        let first = layers_of(&image, false);
-        // Another test building icons meanwhile (the suite runs in parallel)
-        // does not count into this test's builds.
-        std::thread::spawn(move || {
-            let elsewhere = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
-            layers_of(&elsewhere, false);
-        })
-        .join()
-        .unwrap();
-        let second = layers_of(&image.clone(), false);
+        // The cache is shared and emptied when full. An attempt during which
+        // another test filled it says nothing, so it is made again.
+        let (builds, first, second) = loop {
+            let clears = CLEARS.load(std::sync::atomic::Ordering::SeqCst);
+            // A new document each time, which no attempt has cached.
+            let image = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
+            let builds = BUILDS.with(std::cell::Cell::get);
+            let first = layers_of(&image, false);
+            // Another test building icons meanwhile (the suite runs in
+            // parallel) does not count into this test's builds.
+            std::thread::spawn(move || {
+                let elsewhere = IconImage::Document(mikui_svg::parse_svg(source).unwrap().into());
+                layers_of(&elsewhere, false);
+            })
+            .join()
+            .unwrap();
+            let second = layers_of(&image.clone(), false);
+            if CLEARS.load(std::sync::atomic::Ordering::SeqCst) == clears {
+                break (builds, first, second);
+            }
+        };
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(
             BUILDS.with(std::cell::Cell::get) - builds,

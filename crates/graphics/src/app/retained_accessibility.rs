@@ -1,19 +1,35 @@
 //! Shared retained owner for UIA and AT-SPI. The real walk, presentation
 //! gate and action validation can run without a window or native bus.
+//!
+//! It publishes the shared tree's elements, painted parts included, keyed by
+//! [`AccessTarget`], and runs their actions through the routes AppKit uses.
 
-use super::{overlay_accessibility, WalkSnapshot, WgpuApp};
+use super::native_routes::{dispatch_action, Dispatch};
+use super::{WalkSnapshot, WgpuApp};
 use mikui_a11y::native::{
-    HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
+    HostActions, NativeAction, NativeNode, NativeNodeId, NativeProjection, NativeSnapshot,
 };
 use mikui_a11y::AccessTarget;
-use mikui_runtime::{ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx};
+use mikui_runtime::AppTree;
+#[cfg(test)]
+use mikui_runtime::{NodeId, NodeKind};
+use publication::{offers, Identity, Offers};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 
+mod publication;
 #[cfg(test)]
 pub(super) mod tests;
+
+#[cfg(test)]
+impl Published {
+    /// The action a press on the node `source` would run.
+    fn action_of(&self, source: NodeId) -> mikui_runtime::ActionId {
+        self.identities[&AccessTarget::Node(source)].action()
+    }
+}
 
 type Request = (NativeNodeId, NativeAction);
 
@@ -32,20 +48,22 @@ pub(super) struct Providers {
 impl Providers {
     fn stage(
         snapshot: &NativeSnapshot,
-        buttons: &Buttons,
+        identities: &Identities,
         previous: Option<&Published>,
     ) -> Option<Self> {
         let mut last = previous.map_or(0, |p| p.providers.last);
         let mut ids = HashMap::from([(NativeNodeId::WINDOW, 0)]);
         let mut admissions = Admissions::new();
         for node in snapshot.iter() {
-            let Some(source) = node.source else { continue };
+            let Some(target) = target(snapshot, node.id) else {
+                continue;
+            };
             let retained = previous.and_then(|p| {
                 let id = *p.providers.ids.get(&node.id)?;
                 let actions = p.providers.admissions.get(&id);
                 let unchanged = match actions {
                     Some((_, old)) => {
-                        *old == node.actions && p.buttons.get(&source) == buttons.get(&source)
+                        *old == node.actions && p.identities.get(&target) == identities.get(&target)
                     }
                     None => node.actions.is_empty(),
                 };
@@ -70,6 +88,17 @@ impl Providers {
         })
     }
 }
+
+/// The element behind a projected node. Parts of one owner share its source,
+/// so the source alone does not say which one a node is.
+fn target(snapshot: &NativeSnapshot, id: NativeNodeId) -> Option<AccessTarget> {
+    snapshot
+        .part(id)
+        .map(AccessTarget::Part)
+        .or_else(|| snapshot.get(id)?.source.map(AccessTarget::Node))
+}
+
+type Identities = HashMap<AccessTarget, Identity>;
 
 // One slot per attachment. A terminal close cannot be undone by a redraw
 // that was already presenting when the window was destroyed.
@@ -143,21 +172,59 @@ impl Surface {
 
     // Match the actual viewport used to encode the frame, including UI zoom.
     // The platform adapter owns any conversion to screen coordinates.
+    #[cfg(test)]
     pub(super) fn bounds(self, walk: &WalkSnapshot, source: Option<NodeId>) -> [f64; 4] {
-        let w = f64::from(self.width);
-        let h = f64::from(self.height);
         let Some(id) = source else {
-            return [0., 0., w, h];
+            return self.window_bounds();
         };
-        let frame = walk.frames.get(id).expect("only visible nodes projected");
+        let frame = walk.frames.get(id).ok();
+        self.scale(
+            walk,
+            frame.map_or([0.; 4], |frame| {
+                [
+                    frame.origin.x,
+                    frame.origin.y,
+                    frame.width_end(),
+                    frame.height_end(),
+                ]
+            }),
+        )
+    }
+
+    fn window_bounds(self) -> [f64; 4] {
+        [0., 0., f64::from(self.width), f64::from(self.height)]
+    }
+
+    /// Where a projected element is, on the surface.
+    #[cfg(any(
+        test,
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    ))]
+    pub(super) fn node_bounds(self, walk: &WalkSnapshot, node: &NativeNode) -> [f64; 4] {
+        if node.source.is_none() {
+            return self.window_bounds();
+        }
+        let edges = node.bounds.map_or([0.; 4], |rect| {
+            [
+                rect.origin.x,
+                rect.origin.y,
+                rect.origin.x + rect.size.width,
+                rect.origin.y + rect.size.height,
+            ]
+        });
+        self.scale(walk, edges)
+    }
+
+    fn scale(self, walk: &WalkSnapshot, [x0, y0, x1, y1]: [f32; 4]) -> [f64; 4] {
         let viewport = walk.frames.viewport();
-        let sx = w / f64::from(viewport.width);
-        let sy = h / f64::from(viewport.height);
+        let sx = f64::from(self.width) / f64::from(viewport.width);
+        let sy = f64::from(self.height) / f64::from(viewport.height);
         [
-            f64::from(frame.origin.x) * sx,
-            f64::from(frame.origin.y) * sy,
-            f64::from(frame.width_end()) * sx,
-            f64::from(frame.height_end()) * sy,
+            f64::from(x0) * sx,
+            f64::from(y0) * sy,
+            f64::from(x1) * sx,
+            f64::from(y1) * sy,
         ]
     }
 }
@@ -169,46 +236,8 @@ pub(super) struct Published {
     epoch: u64,
     walk: WalkSnapshot,
     projection: NativeProjection,
-    buttons: Buttons,
+    identities: Identities,
     pub(super) providers: Providers,
-}
-
-enum Dispatch {
-    Focus(NodeId),
-    Invoke(NodeId, LocalAction),
-}
-
-// A registry can be replaced without touching the tree or even changing
-// ActionId. Compare the actual allocation without keeping user code alive.
-type WeakAction = std::rc::Weak<RefCell<dyn FnMut(&mut RuntimeCtx)>>;
-
-struct ButtonRoute {
-    action: ActionId,
-    handler: WeakAction,
-}
-
-impl PartialEq for ButtonRoute {
-    fn eq(&self, other: &Self) -> bool {
-        self.action == other.action && self.handler.ptr_eq(&other.handler)
-    }
-}
-
-type Buttons = HashMap<NodeId, ButtonRoute>;
-
-fn button_actions(app: &WgpuApp, tree: &AppTree) -> Buttons {
-    let order: HashSet<_> = app.focus_order().into_iter().collect();
-    app.hit_test_entries()
-        .iter()
-        .filter_map(|hit| {
-            let NodeKind::Button(button) = &tree.get(hit.node)?.kind else {
-                return None;
-            };
-            let action = button.on_press?;
-            let handler = Rc::downgrade(tree.actions().get(action)?);
-            (!hit.disabled && hit.action == Some(action) && order.contains(&hit.node))
-                .then_some((hit.node, ButtonRoute { action, handler }))
-        })
-        .collect()
 }
 
 impl Published {
@@ -219,21 +248,18 @@ impl Published {
             && self.revision == tree.subtree_revision(tree.root())
     }
 
-    fn resolve_route(
-        &self,
-        live: &mikui_a11y::AccessTree,
-        buttons: &Buttons,
-        (id, action): Request,
-    ) -> Option<NodeId> {
-        self.projection.resolve_request(id, action, live, |node| {
-            let routed = buttons
-                .get(&node.id)
-                .is_some_and(|route| Some(route) == self.buttons.get(&node.id));
-            HostActions {
-                focus: routed,
-                press: routed,
-            }
-        })
+    fn resolve_route(&self, live: &Offers, (id, action): Request) -> Option<AccessTarget> {
+        self.projection
+            .resolve_target_request(id, action, &live.access, |target, _| {
+                let offer = live
+                    .by_target
+                    .get(&target)
+                    .filter(|offer| Some(&offer.identity) == self.identities.get(&target));
+                HostActions {
+                    focus: offer.is_some_and(|offer| offer.focus.is_some()),
+                    press: offer.is_some_and(|offer| offer.press.is_some()),
+                }
+            })
     }
 
     fn ready(&self, app: &WgpuApp, tree: &AppTree) -> bool {
@@ -242,13 +268,11 @@ impl Published {
         }
         // Presentation can withdraw a local handler through a core alias
         // without changing dirty state, epoch or subtree revision.
-        let live = overlay_accessibility::tree(app, tree, &self.walk);
-        let buttons = button_actions(app, tree);
+        let live = offers(app, tree, &self.walk);
         self.providers.admissions.values().all(|(id, actions)| {
-            actions.iter().all(|action| {
-                self.resolve_route(&live, &buttons, (*id, *action))
-                    .is_some()
-            })
+            actions
+                .iter()
+                .all(|action| self.resolve_route(&live, (*id, *action)).is_some())
         })
     }
 
@@ -258,15 +282,12 @@ impl Published {
         if self.surface != surface || !self.current(tree) {
             return None;
         }
-        let live = overlay_accessibility::tree(app, tree, &self.walk);
-        let buttons = button_actions(app, tree);
-        let target = self.resolve_route(&live, &buttons, request)?;
+        let mut live = offers(app, tree, &self.walk);
+        let target = self.resolve_route(&live, request)?;
+        let offer = live.by_target.remove(&target)?;
         match request.1 {
-            NativeAction::Focus => Some(Dispatch::Focus(target)),
-            NativeAction::Press => buttons[&target]
-                .handler
-                .upgrade()
-                .map(|handler| Dispatch::Invoke(target, handler)),
+            NativeAction::Focus => offer.focus,
+            NativeAction::Press => offer.press,
         }
     }
 }
@@ -345,34 +366,6 @@ impl Owner {
         true
     }
 
-    fn dispatch(app: &RefCell<WgpuApp>, dispatch: Dispatch) {
-        match dispatch {
-            Dispatch::Focus(id) => {
-                let mut app = app.borrow_mut();
-                app.bind_interaction();
-                app.blur_focused_text_field();
-                if app.interaction.focused_node != Some(id) {
-                    app.set_focused_node(Some(id));
-                    app.invalidate_focus_paint();
-                }
-                app.scroll_into_view(id);
-            }
-            Dispatch::Invoke(id, handler) => {
-                let Ok(mut handler) = handler.try_borrow_mut() else {
-                    return;
-                };
-                let mut ctx = RuntimeCtx::default();
-                let tree = app.borrow_mut().begin_native_press(id);
-                // No app, tree, provider or inbox borrow across user code.
-                handler(&mut ctx);
-                drop(handler);
-                let mut app = app.borrow_mut();
-                app.finish_local_action(ctx);
-                app.finish_native_press(id, tree);
-            }
-        }
-    }
-
     pub(super) fn turn<T>(
         &mut self,
         surface: Surface,
@@ -392,17 +385,17 @@ impl Owner {
             return None;
         }
         let dispatch = pending.and_then(|request| {
-            self.published
-                .as_ref()?
-                .resolve(&self.app.borrow(), surface, request)
+            let published = self.published.as_ref()?;
+            let dispatch = published.resolve(&self.app.borrow(), surface, request)?;
+            Some((dispatch, request.1 == NativeAction::Focus))
         });
         let (_, walk) = WgpuApp::update_owner_frame(
             &self.app,
             || {},
             || {
-                if let Some(dispatch) = dispatch {
-                    let focus = matches!(dispatch, Dispatch::Focus(_));
-                    Self::dispatch(&self.app, dispatch);
+                // No app, tree, provider or inbox borrow spans the call.
+                if let Some((dispatch, focus)) = dispatch {
+                    dispatch_action(&self.app, Some(dispatch));
                     if focus {
                         focus_window();
                     }
@@ -433,50 +426,23 @@ impl Owner {
                 projection.retire();
             }
         }
-        let mut access = overlay_accessibility::tree(&app, tree, &walk);
-        // These hosts move no menubar's Tab stop, so only that stop takes focus.
-        let order = app.focus_order();
-        let skipped: Vec<_> = access
-            .targets()
-            .map(|(target, _)| target)
-            .filter(|&target| {
-                overlay_accessibility::is_bar_trigger(&access, target)
-                    && !order.contains(&target.owner())
-            })
-            .collect();
-        for target in skipped {
-            access.amend(target, |node| node.focusable = false);
-        }
-        // These hosts do not map painted parts yet.
-        access.retain_targets(|target, node| {
-            matches!(target, AccessTarget::Node(_)) && walk.frames.get(node.id).is_ok() && tree.get(node.id).is_some_and(|node| {
-                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "progress")
-                    || matches!(
-                        node.kind,
-                        NodeKind::View(_)
-                            | NodeKind::Card(_)
-                            | NodeKind::ScrollArea(_)
-                            | NodeKind::Text(_)
-                            | NodeKind::Image(_)
-                            // A named icon only: `mikui-a11y` already omitted
-                            // every decorative one from `access`.
-                            | NodeKind::Icon(_)
-                            | NodeKind::Button(_)
-                    )
-            })
-        });
-        let buttons = button_actions(&app, tree);
-        let routed = |id: &NodeId| buttons.contains_key(id);
+        let offers = offers(&app, tree, &walk);
         let snapshot = projection
-            .update(&access, "", walk.focused_node.filter(routed), |node| {
-                let focus = routed(&node.id);
+            .update_targets(&offers.access, "", offers.focused, |target, _| {
+                let offer = offers.by_target.get(&target);
                 HostActions {
-                    focus,
-                    press: focus,
+                    focus: offer.is_some_and(|offer| offer.focus.is_some()),
+                    press: offer.is_some_and(|offer| offer.press.is_some()),
                 }
             })
             .ok()?;
-        let providers = Providers::stage(snapshot, &buttons, self.published.as_ref())?;
+        // Keep what each action runs, not the handlers.
+        let identities = offers
+            .by_target
+            .into_iter()
+            .map(|(target, offer)| (target, offer.identity))
+            .collect();
+        let providers = Providers::stage(snapshot, &identities, self.published.as_ref())?;
         let update = map(snapshot, &walk, &self.identity, &providers);
         let candidate = Published {
             surface,
@@ -485,7 +451,7 @@ impl Owner {
             epoch: tree.epoch(),
             walk,
             projection,
-            buttons,
+            identities,
             providers,
         };
         drop(core);
