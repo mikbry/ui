@@ -105,6 +105,9 @@ struct Stats {
     origin: Option<(Instant, u128)>,
     busy: Vec<Times>,
     wait: Vec<Times>,
+    /// Both together: how long the event kept the interface thread.
+    elapsed: Vec<Times>,
+    elapsed_over_after_first_frame: u64,
     after_settle: [u64; KINDS.len()],
     drawn: u64,
     skipped: u64,
@@ -122,6 +125,8 @@ impl Stats {
             origin: None,
             busy: KINDS.iter().map(|_| Times::new()).collect(),
             wait: KINDS.iter().map(|_| Times::new()).collect(),
+            elapsed: KINDS.iter().map(|_| Times::new()).collect(),
+            elapsed_over_after_first_frame: 0,
             after_settle: [0; KINDS.len()],
             drawn: 0,
             skipped: 0,
@@ -135,9 +140,10 @@ impl Stats {
     }
 
     fn add(&mut self, event: &Delivered, closing: bool) {
-        let (origin, epoch) = *self
-            .origin
-            .get_or_insert_with(|| (event.started, epoch_ms()));
+        let (origin, epoch) = *self.origin.get_or_insert_with(|| {
+            let since = event.started.elapsed().as_millis();
+            (event.started, epoch_ms().saturating_sub(since))
+        });
         let at = event.started.saturating_duration_since(origin);
         let busy = event.total.saturating_sub(event.drawable_wait);
         let kind = KINDS
@@ -146,11 +152,13 @@ impl Stats {
             .unwrap_or(KINDS.len() - 1);
         self.busy[kind].add(busy);
         self.wait[kind].add(event.drawable_wait);
+        self.elapsed[kind].add(event.total);
         if at >= SETTLE && !closing {
             self.after_settle[kind] += 1;
         }
         // Before this event's own frame.
         let after_first_frame = self.drawn > 0;
+        self.elapsed_over_after_first_frame += u64::from(after_first_frame && event.total > LIMIT);
         let last = self.minutes.len() - 1;
         let minute = &mut self.minutes[(at.as_secs() as usize / 60).min(last)];
         minute.events += 1;
@@ -194,11 +202,12 @@ impl Stats {
         for (index, kind) in KINDS.iter().enumerate() {
             if self.busy[index].count > 0 {
                 kinds.push(format!(
-                    r#""{kind}":{{"count":{},"after_settle":{},"busy_ms":{},"drawable_wait_ms":{}}}"#,
+                    r#""{kind}":{{"count":{},"after_settle":{},"busy_ms":{},"drawable_wait_ms":{},"elapsed_ms":{}}}"#,
                     self.busy[index].count,
                     self.after_settle[index],
                     self.busy[index].json(),
-                    self.wait[index].json()
+                    self.wait[index].json(),
+                    self.elapsed[index].json()
                 ));
             }
         }
@@ -217,7 +226,7 @@ impl Stats {
             })
             .collect();
         format!(
-            r#""events":{},"events_after_settle":{},"settle_s":{},"by_kind":{{{}}},"frames":{{"drawn":{},"skipped":{},"skipped_after_first_drawn":{}}},"by_minute":[{}],"over_limit":{{"limit_ms":{},"count":{},"after_first_frame":{},"events":[{}]}}"#,
+            r#""events":{},"events_after_settle":{},"settle_s":{},"by_kind":{{{}}},"frames":{{"drawn":{},"skipped":{},"skipped_after_first_drawn":{}}},"by_minute":[{}],"over_limit":{{"limit_ms":{},"count":{},"after_first_frame":{},"with_drawable_wait_after_first_frame":{},"events":[{}]}}"#,
             self.busy.iter().map(|t| t.count).sum::<u64>(),
             self.after_settle.iter().sum::<u64>(),
             SETTLE.as_secs(),
@@ -229,6 +238,7 @@ impl Stats {
             LIMIT.as_millis(),
             self.over,
             self.over_after_first_frame,
+            self.elapsed_over_after_first_frame,
             self.listed.join(",")
         )
     }
@@ -465,15 +475,19 @@ fn record(args: &Args) -> Result<(), Failure> {
         })
     };
 
-    // Read off the interface thread, just before the window is closed.
+    // Read off the interface thread, just before the window is closed. Not
+    // while the data loads: the load would go on until the reading ends.
+    let read_memory = args.mode != Mode::LargeCloseLoading;
     let before_close = Arc::new(Mutex::new(String::from("null")));
     let closer = Arc::clone(&due);
     let last = Arc::clone(&before_close);
     thread::spawn(move || {
         if armed.recv().is_ok() {
             thread::sleep(delay);
-            if let Ok(memory) = footprint_json() {
-                *last.lock().unwrap_or_else(PoisonError::into_inner) = memory;
+            if read_memory {
+                if let Ok(memory) = footprint_json() {
+                    *last.lock().unwrap_or_else(PoisonError::into_inner) = memory;
+                }
             }
             closer.store(true, SeqCst);
             let _ = wake.set(1);
@@ -490,12 +504,19 @@ fn record(args: &Args) -> Result<(), Failure> {
     // All of it is allocated before the window exists.
     let stats = Rc::new(RefCell::new(Stats::new(delay.as_secs() as usize / 60 + 8)));
     let measured = Rc::clone(&stats);
-    let mut asked = false;
+    let asked = Rc::new(Cell::new(false));
+    // View runs up to the last redraw, and the most from one to the next.
+    let between = Rc::new(Cell::new((0_u64, 0_u64)));
+    let (asking, counting, ran) = (Rc::clone(&asked), Rc::clone(&between), Rc::clone(&runs));
     mikui_graphics::__debug_measure_next_run(move |event| {
+        if event.kind == "redraw" {
+            let (before, most) = counting.get();
+            counting.set((ran.get(), most.max(ran.get() - before)));
+        }
         let closing = due.load(SeqCst);
         measured.borrow_mut().add(event, closing);
-        let close = closing && !asked && event.kind == "wake";
-        asked |= close;
+        let close = closing && !asking.get() && event.kind == "wake";
+        asking.set(asking.get() || close);
         close.then_some(DebugInput::Close)
     });
     app.window(window).run()?;
@@ -522,10 +543,13 @@ fn record(args: &Args) -> Result<(), Failure> {
     if stats.busy.iter().all(|times| times.count == 0) {
         return Err("no event was recorded: is the window on winit? (MIKUI_APPKIT=winit)".into());
     }
+    if !asked.get() {
+        return Err("the window was closed before the run was over".into());
+    }
     let (closed_at, close_busy) = stats.closed_at.ok_or("the window was not closed")?;
     let close_to_return = returned.duration_since(closed_at);
     let mut json = format!(
-        r#"{{"mode":"{}","seconds":{},"build_profile":"{}","available_bytes":{available},{},"close":{{"event_busy_ms":{:.2},"until_run_returns_ms":{:.2}}},"view_runs":{},"runs_within_frames":{}"#,
+        r#"{{"mode":"{}","seconds":{},"build_profile":"{}","available_bytes":{available},{},"close":{{"event_busy_ms":{:.2},"until_run_returns_ms":{:.2}}},"view_runs":{},"most_view_runs_between_redraws":{}"#,
         args.name,
         args.seconds,
         if cfg!(debug_assertions) {
@@ -537,7 +561,7 @@ fn record(args: &Args) -> Result<(), Failure> {
         ms(close_busy),
         ms(close_to_return),
         runs.get(),
-        runs.get() <= stats.drawn + 1,
+        between.get().1,
     );
     if large {
         let told = told.lock().unwrap_or_else(PoisonError::into_inner);
@@ -548,6 +572,9 @@ fn record(args: &Args) -> Result<(), Failure> {
             .collect();
         let same = told.addresses.windows(2).all(|pair| pair[0].1 == pair[1].1);
         let freed = told.freed.ok_or("the data was not dropped")?;
+        if args.mode == Mode::LargeCloseLoading && told.loaded.is_some() {
+            return Err("the data was loaded before the window was closed".into());
+        }
         write!(
             json,
             r#","data":{{"bytes":{},"percent_loaded":{},"load_ms":{},"addresses":[{}],"same_address":{same},"freed_off_interface_thread":{},"free_ms":{:.2},"pieces_accepted":{},"pieces_refused":{}}}"#,

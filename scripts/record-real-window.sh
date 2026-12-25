@@ -65,7 +65,10 @@ cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || die "the record and the memory readings are macOS only"
 command -v jq >/dev/null || die "jq is needed"
 
-screen_locked() { ioreg -n Root -d1 | grep -q 'CGSSessionScreenIsLocked"=Yes'; }
+screen_locked() {
+    # Not `grep -q`: with pipefail, closing the pipe early would hide a match.
+    ioreg -n Root -d1 | grep 'CGSSessionScreenIsLocked"=Yes' >/dev/null
+}
 if ! $trial && screen_locked; then
     die "the screen is locked, so no frame would be drawn; unlock it, or use --trial"
 fi
@@ -193,13 +196,14 @@ done
 
 # One row for each run, in the order they ran.
 {
-    echo "| Run | Valid | Drawn / skipped | Redraw busy, median / max ms | Wake busy, max ms | Over 16 ms (after first frame) | Close until return ms | Footprint start / last / peak MiB | Processor % | Events after 5 s | View runs |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Run | Valid | Drawn / skipped | Redraw busy, median / max ms | Redraw with the wait for a drawable, median / max ms | Wake busy, max ms | Over 16 ms (after first frame) | Close until return ms | Footprint start / last / peak MiB | Processor % | Events after 5 s | View runs |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|"
     for mode in "${modes[@]}"; do
         jq -r 'def mib: if . == null then "-" else . / 1048576 | floor end;
             "| \(.mode) | \(if .valid then "yes" else "no, trial" end) " +
             "| \(.frames.drawn) / \(.frames.skipped) " +
             "| \(.by_kind.redraw.busy_ms.median // "-") / \(.by_kind.redraw.busy_ms.max // "-") " +
+            "| \(.by_kind.redraw.elapsed_ms.median // "-") / \(.by_kind.redraw.elapsed_ms.max // "-") " +
             "| \(.by_kind.wake.busy_ms.max // "-") " +
             "| \(.over_limit.count) (\(.over_limit.after_first_frame)) " +
             "| \(.close.until_run_returns_ms) " +

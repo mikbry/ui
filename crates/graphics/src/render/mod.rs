@@ -1398,6 +1398,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
                 return Ok(RenderOutcome::Skipped);
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                crate::frame_probe::frame(false);
                 return Ok(RenderOutcome::NeedsReconfigure);
             }
         };
