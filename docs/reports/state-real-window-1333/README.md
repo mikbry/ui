@@ -27,7 +27,8 @@ was drawn, and the build is release.
   2,048 MiB of data. The live table alone uses about as much.
 - The worker dropped the last reference: 21 ms, off the interface thread.
 - Loading took 0.46 s. All 795 pieces of text were accepted.
-- Opening the window took one event of 36 ms, before the first frame.
+- Opening the window took one event of 36 ms, before the first frame. It drew
+  no frame, but it is why `limit_met` is `false` in these two records.
 
 **Live table (300 rows of 4 cells), 600 s each.**
 
