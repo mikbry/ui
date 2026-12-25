@@ -1148,6 +1148,7 @@ fn intrinsic_horizontal_padding_px(
     style: &ResolvedStyle,
     measure: &dyn LeafMeasure,
     custom_insets: Option<Insets>,
+    viewport_width: f32,
 ) -> f32 {
     let (start, end) = if let Some(edges) =
         tree.presentation::<mikui_runtime::view_geometry::InlinePadding>(node.id)
@@ -1173,7 +1174,7 @@ fn intrinsic_horizontal_padding_px(
         .map_or(0., |insets| insets.inline)
         + tree
             .presentation::<geometry::Spacing>(node.id)
-            .map_or(0., |spacing| spacing.narrow.inline);
+            .map_or(0., |spacing| spacing.at(viewport_width).inline);
     (start + border + insets.left + extra) + (end + border + insets.right + extra)
 }
 
@@ -1472,8 +1473,14 @@ fn natural_width(
             // its children's un-inset width, and the border clips into
             // content final layout correctly left room for.
             let geometry = view_geometry::for_node(tree, id);
-            let padding =
-                intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets);
+            let padding = intrinsic_horizontal_padding_px(
+                tree,
+                node,
+                style,
+                measure,
+                custom_insets,
+                viewport_width,
+            );
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
@@ -1663,8 +1670,14 @@ fn min_content_width(
             // #513 review round 11: same ScrollArea border-inset widening
             // as `natural_width`'s matching arm — a ScrollArea's shrink
             // floor must leave room for its own border too.
-            let padding =
-                intrinsic_horizontal_padding_px(tree, node, style, measure, custom_insets);
+            let padding = intrinsic_horizontal_padding_px(
+                tree,
+                node,
+                style,
+                measure,
+                custom_insets,
+                viewport_width,
+            );
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: resolve direction against `viewport_width` — see
             // `natural_width`'s matching comment.

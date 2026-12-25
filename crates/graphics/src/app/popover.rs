@@ -158,6 +158,41 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_the_popover_around_a_select_that_a_view_disabled() {
+        use mikui_core::components::{Select, SelectOption};
+
+        let view = |disabled| {
+            let select =
+                Select::native("Letter").item(SelectOption::new("a", "A").disabled(disabled));
+            Mikui::new().child(Popover::new("Show", "Options").child(select))
+        };
+        let mut app = WgpuApp::with_app_tree(view(false), WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(360.0, 320.0));
+        assert!(app.apply_tab_press(false));
+        activate(&mut app, KeyCode::Enter);
+        let id = app.focused_node().unwrap();
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(app.select_is_open(id));
+        assert!(app.popovers.top().is_some());
+
+        let (next, _) = view(true).into_parts();
+        let mut retired = mikui_runtime::tree::Retired::default();
+        {
+            let mut core = app.core().unwrap().borrow_mut();
+            let tree = core.tree_mut();
+            let (root, next_root) = (tree.root(), next.root());
+            mikui_runtime::reconcile::reconcile(tree, root, next, next_root, &mut retired).unwrap();
+        }
+        app.rebuild_scene_from_tree();
+        assert!(!app.select_is_open(id));
+        // The key still reaches the Select first.
+        assert_eq!(app.focused_node(), Some(id));
+
+        assert!(app.apply_escape_press());
+        assert!(!app.popovers.top().is_some());
+    }
+
+    #[test]
     fn short_panel_reveals_the_highlight_and_commits_that_option_once() {
         use crate::components::{SELECT_OPTION_ROW_HEIGHT_PX, SELECT_TRIGGER_HEIGHT_PX};
         use mikui_core::components::Select;

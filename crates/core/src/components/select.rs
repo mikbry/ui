@@ -38,7 +38,45 @@ fn declare(
         super::follow_item(live, id, kind, "highlighted", &options);
         super::keep_in_range(live, id, kind, ("selected", &selected), "options");
         super::keep_in_range(live, id, kind, ("highlighted", &highlighted), "options");
+        // A list with nothing to choose could not be used.
+        if let NodeKind::Custom { props, .. } = kind {
+            if !can_choose(props) {
+                props["open"] = json!(false);
+            }
+        }
     });
+    // What an open list keeps outside its props survives a comparison.
+    tree.set_after_run(id, |live, id, _| {
+        let open = matches!(
+            live.get(id).map(|node| &node.kind),
+            Some(NodeKind::Custom { props, .. }) if props["open"] == true
+        );
+        if !open {
+            set_raised(live, id, false);
+        }
+    });
+}
+
+fn can_choose(props: &Value) -> bool {
+    props["disabled"] != true
+        && rows(props).any(|row| {
+            matches!(
+                row,
+                Row::Option {
+                    disabled: false,
+                    ..
+                }
+            )
+        })
+}
+
+/// Whether `id` is an open list on which every choice is refused.
+fn is_stuck_open(tree: &AppTree, id: NodeId) -> bool {
+    matches!(
+        tree.get(id).map(|node| &node.kind),
+        Some(NodeKind::Custom { type_name, props })
+            if type_name == "select" && props["open"] == true && !can_choose(props)
+    )
 }
 
 /// A Native Select option. Labels can be translated independently of values.
@@ -724,6 +762,18 @@ pub fn open(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
 /// Closes the list without committing the highlight — the Escape entry
 /// point.
 pub fn close(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
+    // A list that cannot be used refuses every change but this one.
+    if is_stuck_open(tree, id) {
+        clear_typeahead(tree, id);
+        let NodeKind::Custom { props, .. } = &tree.get(id)?.kind else {
+            return None;
+        };
+        let mut props = props.clone();
+        props["open"] = json!(false);
+        tree.set_custom_props(id, &props);
+        set_raised(tree, id, false);
+        return None;
+    }
     activate_with(tree, id, |headless| headless.close())
 }
 
@@ -772,6 +822,9 @@ pub fn highlight_previous(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
 /// Handle a trigger key through the same model on retained hosts.
 pub fn key_down(tree: &mut AppTree, id: NodeId, key: &str) -> Option<ActionId> {
     use crate::headless::KeyboardInteractable;
+    if key == "Escape" && is_stuck_open(tree, id) {
+        return close(tree, id);
+    }
     let native = supports_typeahead(tree, id);
     activate_with(tree, id, |select| {
         if native {

@@ -507,6 +507,8 @@ pub fn layers_measured(
         .filter(|entry| visible(tree, entry.node, viewport))
         .filter_map(|entry| layer(tree, entry.node, viewport))
         .collect();
+    // A panel as high as its content starts at the most it may take.
+    let limits: Vec<f32> = layers.iter().map(|layer| layer.rect.height).collect();
     for layer in &mut layers {
         if !is_content_sized(tree, layer.panel, viewport.width) {
             continue;
@@ -531,11 +533,20 @@ pub fn layers_measured(
         }
         if let Some(recipe) = tree.presentation::<PanelRecipe>(back.panel) {
             // A parent as high as its content takes the front panel's height,
-            // or its far end would show past the front one.
+            // up to its own limit, or its far end would show past the front
+            // one.
             if matches!(front.swipe, Some(Edge::Top | Edge::Bottom))
                 && is_content_sized(tree, back.panel, viewport.width)
             {
-                back.rect.height = front.rect.height;
+                let height = front.rect.height.min(limits[index - 1]);
+                if front.swipe == Some(Edge::Bottom) {
+                    back.rect.y += back.rect.height - height;
+                }
+                back.rect.height = height;
+                // Held at its own limit, it stays on its edge of the window.
+                if height < front.rect.height {
+                    continue;
+                }
             }
             let peek = recipe.stack_offset;
             match front.swipe {
@@ -686,7 +697,10 @@ pub fn swipe(tree: &mut AppTree, dx: f32, dy: f32, viewport: Bounds) -> Option<N
     } else {
         top.rect.height
     };
-    let pos = tree.binding::<Position>(top.root).copied()?;
+    let mut pos = tree.binding::<Position>(top.root).copied()?;
+    // A later run of the view may have taken the stored stop away; the panel
+    // then shows the last one.
+    pos.snap = pos.snap.min(count.saturating_sub(1));
     match pos.release(side, dx, dy, extent, count) {
         Release::Close => dismiss(tree, false),
         Release::Stay => None,
